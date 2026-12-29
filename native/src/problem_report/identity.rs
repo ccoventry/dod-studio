@@ -31,6 +31,64 @@ pub fn flattened(name: &str) -> String {
         .collect()
 }
 
+/// One of this PC's environment variables.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Variable {
+    pub name: String,
+    pub value: String,
+    /// The value in the 8-bit ANSI code page, when it differs from its UTF-8
+    /// bytes.
+    pub ansi_value: Option<Vec<u8>>,
+}
+
+/// The environment variables Studio has. Any can hold a password, so they are
+/// never printed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Variables(Vec<Variable>);
+
+impl Variables {
+    pub fn iter(&self) -> impl Iterator<Item = &Variable> {
+        self.0.iter()
+    }
+
+    /// Those of this process.
+    fn of_this_process() -> Self {
+        let text = |s: std::ffi::OsString| s.to_string_lossy().into_owned();
+        std::env::vars_os()
+            .map(|(name, value)| (text(name), text(value)))
+            .collect()
+    }
+}
+
+impl FromIterator<Variable> for Variables {
+    fn from_iter<T: IntoIterator<Item = Variable>>(variables: T) -> Self {
+        Self(variables.into_iter().collect())
+    }
+}
+
+impl FromIterator<(String, String)> for Variables {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(variables: T) -> Self {
+        let variable = |(name, value): (String, String)| Variable {
+            ansi_value: ansi_form(&value),
+            name,
+            value,
+        };
+        variables.into_iter().map(variable).collect()
+    }
+}
+
+impl std::fmt::Debug for Variables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Variables({} hidden)", self.0.len())
+    }
+}
+
+/// `text` in the 8-bit ANSI code page, when it has a form there that differs
+/// from its UTF-8 bytes.
+fn ansi_form(text: &str) -> Option<Vec<u8>> {
+    win::ansi_bytes(text).filter(|ansi| ansi != text.as_bytes())
+}
+
 /// The names a report takes out of the files it attaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identity {
@@ -62,6 +120,10 @@ pub struct Identity {
     /// That folder's name in the 8-bit ANSI code page, when it differs from
     /// its UTF-8 bytes (a non-ASCII folder). Only crash dumps use it.
     pub home_ansi: Option<Vec<u8>>,
+    /// The environment variables Studio has: a game gets them from Studio, so
+    /// a crash dump can hold their values. Only crash dumps are searched for
+    /// them.
+    pub variables: Variables,
 }
 
 impl Identity {
@@ -144,12 +206,12 @@ impl Identity {
             .unwrap_or_default();
         let mut identity = Self::from_profile(&profile);
         identity.take_short_path(win::short_path(std::path::Path::new(&profile)).as_deref());
-        let ansi = |name: &str| win::ansi_bytes(name).filter(|ansi| ansi != name.as_bytes());
-        identity.ansi_name = identity.profile_name().and_then(ansi);
-        identity.home_ansi = identity.home_folder().and_then(ansi);
+        identity.ansi_name = identity.profile_name().and_then(ansi_form);
+        identity.home_ansi = identity.home_folder().and_then(ansi_form);
         identity.account_name = std::env::var("USERNAME").ok().filter(|n| !n.is_empty());
         identity.computer_name = std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty());
         identity.steam_logins = crate::sys::steam::remembered_accounts();
+        identity.variables = Variables::of_this_process();
         identity
     }
 
@@ -331,6 +393,7 @@ mod tests {
     fn this_pc_has_a_profile_and_no_short_name_equal_to_the_long_one() {
         let identity = Identity::for_this_pc();
         assert!(identity.profile_name().is_some());
+        assert!(identity.variables.iter().next().is_some());
         let long = identity.profile_name().unwrap().to_string();
         assert!(
             identity
@@ -338,5 +401,17 @@ mod tests {
                 .as_deref()
                 .is_none_or(|s| !s.eq_ignore_ascii_case(&long))
         );
+    }
+
+    #[test]
+    fn a_printed_identity_shows_no_variable() {
+        let variables = [("CHAT_TOKEN".to_string(), "q7Rt2mZx9LbW".to_string())];
+        let identity = Identity {
+            variables: variables.into_iter().collect(),
+            ..Identity::from_profile(r"D:\Users\Name")
+        };
+        let printed = format!("{identity:?}");
+        assert!(printed.contains("1 hidden"));
+        assert!(!printed.contains("q7Rt2mZx9LbW") && !printed.contains("CHAT_TOKEN"));
     }
 }

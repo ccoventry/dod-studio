@@ -20,6 +20,11 @@ pub(super) const MIN_BARE_WORD_CHARS: usize = 6;
 /// (#1621).
 const MODULE_EXTENSIONS: [&str; 2] = [".dll", ".exe"];
 
+/// [`MODULE_EXTENSIONS`] in `width`.
+pub(super) fn module_extensions(width: Width) -> Vec<Vec<u16>> {
+    MODULE_EXTENSIONS.iter().map(|e| width.encode(e)).collect()
+}
+
 /// Where a word is masked.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WordPlace {
@@ -86,7 +91,7 @@ fn is_whole_word(units: &Units<'_>, at: usize, end: usize, encoded: &[Vec<u16>])
 /// Whether a module's extension follows `end` ([`MODULE_EXTENSIONS`])
 /// and ends there: `client.dll`, not `fraglord77.dllx` or a host's
 /// `.exelon.example`.
-fn is_module_name(units: &Units<'_>, end: usize, extensions: &[Vec<u16>]) -> bool {
+pub(super) fn is_module_name(units: &Units<'_>, end: usize, extensions: &[Vec<u16>]) -> bool {
     extensions.iter().any(|e| {
         match_literal(units, end, e)
             .is_some_and(|ext_end| !units.get(ext_end).is_some_and(is_name_unit))
@@ -337,7 +342,7 @@ pub(super) fn mask_words(
     let width = words.width;
     let encoded = encoded_separators(width);
     let unc = width.encode(r"\\?\UNC\");
-    let extensions: Vec<Vec<u16>> = MODULE_EXTENSIONS.iter().map(|e| width.encode(e)).collect();
+    let extensions = module_extensions(width);
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {

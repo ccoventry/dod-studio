@@ -19,7 +19,7 @@ fn identity() -> Identity {
     }
 }
 
-fn wide(s: &str) -> Vec<u8> {
+pub(super) fn wide(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
@@ -49,7 +49,7 @@ fn environment() -> String {
 
 /// Masks `text` in a piece of memory that starts before it, in both widths,
 /// and gives back what is left of it.
-fn masked(text: &str) -> String {
+pub(super) fn masked(text: &str) -> String {
     in_both_widths(text, masked_memory)
 }
 
@@ -67,7 +67,7 @@ fn in_both_widths(text: &str, mask: impl Fn(&[u8]) -> Vec<u8>) -> String {
 
 /// Masks `memory` in a piece that starts with something else, and checks that
 /// it stays.
-fn masked_memory(memory: &[u8]) -> Vec<u8> {
+pub(super) fn masked_memory(memory: &[u8]) -> Vec<u8> {
     let start = [1, 0, 0];
     let left = masked_piece(&[&start, memory].concat());
     assert_eq!(left[..start.len()], start);
@@ -76,7 +76,7 @@ fn masked_memory(memory: &[u8]) -> Vec<u8> {
 
 /// Masks `memory`, a whole piece between two others, and checks that those,
 /// the dump's tables and its length stay.
-fn masked_piece(memory: &[u8]) -> Vec<u8> {
+pub(super) fn masked_piece(memory: &[u8]) -> Vec<u8> {
     let (before, after) = (b"before".as_slice(), b"after".as_slice());
     let mut bytes = dump_of(
         &[(0x1000, before), (0x5000, memory), (0x9000, after)],
@@ -92,7 +92,7 @@ fn masked_piece(memory: &[u8]) -> Vec<u8> {
     bytes[start..end].to_vec()
 }
 
-fn holds(bytes: &[u8], text: &str) -> bool {
+pub(super) fn holds(bytes: &[u8], text: &str) -> bool {
     let holds = |needle: &[u8]| {
         bytes
             .windows(needle.len())

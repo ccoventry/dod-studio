@@ -13,6 +13,8 @@
 //! - the value of any other setting named like a password ([`settings`]), and
 //!   email addresses ([`emails`]) and sign-in tokens ([`tokens`]) wherever
 //!   they stand;
+//! - the values of those variables and settings, and of the variables Studio
+//!   has itself, where they stand without their name ([`bare_values`]);
 //! - the profile folder's name (its 8.3 short name, ANSI, case and
 //!   URL-encoded forms) after `Users`, after the folder a profile kept
 //!   elsewhere sits in (`E:\Profiles\<name>`, or its short name), after the
@@ -22,9 +24,8 @@
 //!   `@<PC>`; and whatever folder stands before `\AppData` ([`paths`]);
 //! - that name as a word or a part of a name anywhere else, by the logs' rules
 //!   for what is the user's name ([`own_name`]);
-//! - this PC's name, every Steam sign-in (those this PC remembers and
-//!   the one the dump's own `SteamUser=` names) and the variables' values that
-//!   look like a password, as words of their own, when
+//! - this PC's name and every Steam sign-in (those this PC remembers and
+//!   the one the dump's own `SteamUser=` names) as words of their own, when
 //!   they are long enough not to turn up by chance; a shorter PC name only
 //!   as a share's host (`\\PC\share`); never as a module's name
 //!   (`client.dll`) ([`words`]).
@@ -37,6 +38,7 @@
 //! word of its own and stays, and so does a short sign-in outside its
 //! variables (#1621: the dialog's privacy line says so).
 
+mod bare_values;
 mod emails;
 mod environment;
 mod memory;
@@ -48,9 +50,8 @@ mod units;
 mod variables;
 mod words;
 
-use std::collections::BTreeSet;
-
 use super::identity::Identity;
+use bare_values::{BareValues, mask_bare_values};
 use memory::{FilePiece, PieceKind};
 use paths::{PathTargets, mask_profile_paths};
 use units::{Units, Width};
@@ -67,7 +68,7 @@ const PROGRESS_STEP_BYTES: usize = 1024 * 1024;
 
 /// How many passes [`mask_in_mode`] makes over a dump and over a text, each
 /// once per code-unit width.
-const DUMP_PASSES: usize = 9 * WIDTHS.len();
+const DUMP_PASSES: usize = 10 * WIDTHS.len();
 const TEXT_PASSES: usize = 3 * WIDTHS.len();
 
 /// Counts the passes over a dump and reports how far they are, at most every
@@ -180,16 +181,10 @@ pub(super) enum Mode {
 }
 
 /// The words the word pass masks: this PC's name, every Steam sign-in, those
-/// `identity` remembers and `sign_ins`, each once, and `secrets`.
-fn words_for(
-    identity: &Identity,
-    sign_ins: &[String],
-    secrets: &BTreeSet<String>,
-    width: Width,
-) -> WordList {
+/// `identity` remembers and `sign_ins`, each once.
+fn words_for(identity: &Identity, sign_ins: &[String], width: Width) -> WordList {
     let mut names: Vec<&str> = Vec::new();
-    let held = sign_ins.iter().chain(secrets);
-    for name in identity.steam_logins.iter().chain(held) {
+    for name in identity.steam_logins.iter().chain(sign_ins) {
         if !names.iter().any(|s| s.eq_ignore_ascii_case(name)) {
             names.push(name);
         }
@@ -209,8 +204,8 @@ fn words_for(
 /// variables, addresses and tokens were masked too. Each pass skips an offset
 /// on its first unit.
 ///
-/// The variables go first in both widths, so a sign-in or a password a
-/// variable holds is masked as a word in both. The paths go before the
+/// The variables go first in both widths, so a sign-in or a password one
+/// holds is masked where it stands alone in both. The paths go before the
 /// words: a PC name or sign-in that is also the folder a name hangs off
 /// (`Users`) would otherwise hide that folder from the path pass.
 pub fn mask_bytes_with_progress(
@@ -260,19 +255,29 @@ impl Pieces<'_> {
 }
 
 /// Masks what a dump holds that no name of this PC's leads to: every
-/// environment variable's value, password-like settings, email addresses and
-/// tokens. Returns how many, and the variables' values that look like a
-/// password, a token or an ID.
-fn mask_secrets(dump: &mut Pieces<'_>) -> (usize, BTreeSet<String>) {
-    let mut secrets = BTreeSet::new();
+/// environment variable's value and password-like settings, then the copies of
+/// those and of Studio's own variables' values that stand without their name,
+/// then email addresses and tokens. Returns how many.
+fn mask_secrets(dump: &mut Pieces<'_>, identity: &Identity) -> usize {
+    let mut values = BareValues::of_this_pc(identity);
     let mut masked = dump.in_each_width_by_kind(|units, kind, ticker| {
-        environment::mask_blocks(units, kind, &mut secrets, ticker)
+        environment::mask_blocks(units, kind, &mut values, ticker)
     });
-    masked += dump.in_each_width_by_kind(environment::mask_values);
-    masked += dump.in_each_width(settings::mask_secret_settings);
+    masked += dump.in_each_width_by_kind(|units, kind, ticker| {
+        environment::mask_values(units, kind, &mut values, ticker)
+    });
+    masked += dump
+        .in_each_width(|units, ticker| settings::mask_secret_settings(units, &mut values, ticker));
+    // Before the addresses and tokens: masking a part of a copy would hide the
+    // rest of it from this.
+    let lists = WIDTHS.map(|width| (width, values.in_width(width)));
+    masked += dump.in_each_width_by_kind(|units, kind, ticker| {
+        let of_width = lists.iter().find(|(width, _)| *width == units.width);
+        of_width.map_or(0, |(_, list)| mask_bare_values(units, kind, list, ticker))
+    });
     masked += dump.in_each_width(|units, ticker| emails::mask_emails(units, Mode::Dump, ticker));
     masked += dump.in_each_width(tokens::mask_tokens);
-    (masked, secrets)
+    masked
 }
 
 /// [`mask_bytes_with_progress`] for a dump or a text file ([`Mode`]).
@@ -297,17 +302,14 @@ fn mask_in_mode(
         sign_ins.extend(found.steam_logins);
         found.count
     });
-    let mut secrets = BTreeSet::new();
     if mode == Mode::Dump {
-        let (count, found) = mask_secrets(&mut text);
-        masked += count;
-        secrets = found;
+        masked += mask_secrets(&mut text, identity);
     }
     masked += text.in_each_width(|units, ticker| {
         let targets = PathTargets::new(identity, units.width, mode);
         mask_profile_paths(units, &targets, ticker)
     });
-    let words = WIDTHS.map(|width| (width, words_for(identity, &sign_ins, &secrets, width)));
+    let words = WIDTHS.map(|width| (width, words_for(identity, &sign_ins, width)));
     masked += text.in_each_width(|units, ticker| {
         let of_width = words.iter().find(|(width, _)| *width == units.width);
         of_width.map_or(0, |(_, words)| mask_words(units, words, mode, ticker))
@@ -320,6 +322,8 @@ fn mask_in_mode(
     masked
 }
 
+#[cfg(test)]
+mod bare_value_tests;
 #[cfg(test)]
 mod dump_tests;
 #[cfg(test)]

@@ -4,6 +4,7 @@
 //! ([`secrets`](crate::problem_report::secrets)).
 
 use super::Ticker;
+use super::bare_values::{BareValues, Source};
 use super::units::Units;
 use crate::problem_report::secrets::secret_values;
 
@@ -38,8 +39,13 @@ fn is_text_one_byte_off(units: &Units<'_>, at: usize) -> bool {
     })
 }
 
-/// Masks the value of every password-like setting. Returns how many.
-pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_>) -> usize {
+/// Masks the value of every password-like setting, and adds it to `values`.
+/// Returns how many.
+pub(super) fn mask_secret_settings(
+    units: &mut Units<'_>,
+    values: &mut BareValues,
+    ticker: &mut Ticker<'_>,
+) -> usize {
     let step = units.width.bytes();
     let mut masked = 0;
     let mut line = String::new();
@@ -62,6 +68,10 @@ pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_
             for value in secret_values(&line) {
                 let from = at + value.start * step;
                 if !units.is_masked(from, value.len()) {
+                    // A character that isn't ASCII is not in `line` as itself.
+                    if !line[value.clone()].contains(NOT_ASCII) {
+                        values.add("", &line[value.clone()], None, Source::PasswordSetting);
+                    }
                     units.mask_run(from, value.len());
                     masked += 1;
                 }

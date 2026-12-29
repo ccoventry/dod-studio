@@ -17,7 +17,8 @@
 //! What can stay of a value:
 //! - what comes after a NUL that other data wrote into it;
 //! - all of it where other data overwrote the `=` too, or, where the piece
-//!   starts in the value, up to seven letters;
+//!   starts in the value, up to seven letters, unless [`bare_values`] knows the
+//!   value from elsewhere;
 //!
 //! and, where fewer than three letters (A to Z), digits or marks of a name
 //! stand right before the `=`:
@@ -29,10 +30,12 @@
 //! - text in which such letters leave no eight others in a row.
 //!
 //! None of these can be told from code and numbers.
+//!
+//! [`bare_values`]: super::bare_values
 
-use std::collections::BTreeSet;
 use std::ops::Range;
 
+use super::bare_values::{BareValues, Source};
 use super::memory::PieceKind;
 use super::units::{Units, Width, match_literal, run_end};
 use super::{PROGRAM_EXTENSIONS, Ticker};
@@ -58,6 +61,13 @@ const KEPT_VARIABLES: [&str; 16] = [
     "SystemRoot",
     "windir",
 ];
+
+/// Whether the value of a variable named `name` stays.
+pub(super) fn is_kept_name(name: &str) -> bool {
+    KEPT_VARIABLES
+        .iter()
+        .any(|kept| kept.eq_ignore_ascii_case(name))
+}
 
 /// The fewest variables in a row that are a block.
 const MIN_BLOCK_VARIABLES: usize = 2;
@@ -92,13 +102,6 @@ const MIN_TEXT_UNITS: usize = 8;
 /// variables: a program file's ID there is 16 or 20 bytes of any value, and a
 /// debugger finds no names without it.
 const MIN_TABLE_TEXT_UNITS: usize = 24;
-
-/// The shortest value also masked where it stands without its name.
-const MIN_REPEATED_VALUE_CHARS: usize = 12;
-
-/// The most values looked for elsewhere: far more than any environment holds,
-/// and a limit for data that only reads like one.
-const MAX_REPEATED_VALUES: usize = 1_000;
 
 /// One variable, by where its name, its value and the NUL after it are.
 struct Variable {
@@ -324,16 +327,43 @@ impl<'u, 'b> Reader<'u, 'b> {
         start..end
     }
 
-    /// `range` as text, or `None` when it isn't ASCII.
-    fn ascii(&self, range: &Range<usize>) -> Option<String> {
-        range
-            .clone()
-            .step_by(self.step())
-            .map(|at| {
-                let unit = u8::try_from(self.units.get(at)?).ok()?;
-                unit.is_ascii().then(|| char::from(unit))
-            })
-            .collect()
+    /// `range` as text. What is none becomes U+FFFD.
+    fn text(&self, range: &Range<usize>) -> String {
+        match self.units.width {
+            Width::Narrow => String::from_utf8_lossy(&self.units.bytes[range.clone()]).into_owned(),
+            Width::Wide => {
+                let units = range
+                    .clone()
+                    .step_by(self.step())
+                    .map_while(|at| self.units.get(at));
+                char::decode_utf16(units)
+                    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                    .collect()
+            }
+        }
+    }
+
+    /// Adds the value of `variable`, which is not masked yet, to those looked
+    /// for without their name. The dump's own tables hold no variable.
+    fn learn(&self, variable: &Variable, source: Source, values: &mut BareValues) {
+        if self.kind == PieceKind::Tables {
+            return;
+        }
+        let value = match source {
+            // One that other data overwrote the end of is looked for up to
+            // there.
+            Source::Text => {
+                let end = run_end(self.units, variable.value.start, MAX_VALUE_UNITS, |u| {
+                    (0x20..0x7F).contains(&u)
+                });
+                variable.value.start..end.min(variable.value.end)
+            }
+            Source::Environment | Source::PasswordSetting => variable.value.clone(),
+        };
+        let bytes = &self.units.bytes[value.clone()];
+        let ansi = (self.units.width == Width::Narrow && std::str::from_utf8(bytes).is_err())
+            .then(|| bytes.to_vec());
+        values.add(&self.text(&variable.name), &self.text(&value), ansi, source);
     }
 
     /// Whether `variable`'s value stays. A name with no NUL before it can be
@@ -348,11 +378,7 @@ impl<'u, 'b> Reader<'u, 'b> {
         self.units.before(variable.name.start) == Some(0)
             && plain_end == value.end
             && self.is_ended(value)
-            && self.ascii(&variable.name).is_some_and(|name| {
-                KEPT_VARIABLES
-                    .iter()
-                    .any(|kept| kept.eq_ignore_ascii_case(&name))
-            })
+            && is_kept_name(&self.text(&variable.name))
     }
 
     /// Masks `range`; returns whether it held anything not masked before.
@@ -366,20 +392,15 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 
     /// Masks the values of `block` and what is left of a variable before it,
-    /// and adds the values that look like a password, a token or an ID to
-    /// `secrets`. Returns how many it masked.
-    fn mask_block(&mut self, block: &[Variable], secrets: &mut BTreeSet<String>) -> usize {
+    /// and adds them to `values`. Returns how many it masked.
+    fn mask_block(&mut self, block: &[Variable], values: &mut BareValues) -> usize {
         let rest = self.rest_before(block[0].name.start);
         let mut masked = usize::from(self.mask(&rest));
         for variable in block {
             if self.is_kept(variable) {
                 continue;
             }
-            if secrets.len() < MAX_REPEATED_VALUES
-                && let Some(value) = self.ascii(&variable.value).filter(|v| looks_secret(v))
-            {
-                secrets.insert(value);
-            }
+            self.learn(variable, Source::Environment, values);
             masked += usize::from(self.mask(&variable.value));
         }
         masked
@@ -493,31 +514,13 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 }
 
-/// Whether `value` reads as a password, a token or an ID rather than a word,
-/// a setting or a folder: letters and digits, long enough to be no one else's,
-/// in one word, and no program file's name, which a debugger needs.
-fn looks_secret(value: &str) -> bool {
-    let is_program_file = value.rsplit_once('.').is_some_and(|(_, ending)| {
-        PROGRAM_EXTENSIONS
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(ending))
-    });
-    !is_program_file
-        && value.len() >= MIN_REPEATED_VALUE_CHARS
-        && value.contains(|c: char| c.is_ascii_digit())
-        && value.contains(|c: char| c.is_ascii_alphabetic())
-        && !value.contains(|c: char| c.is_ascii_whitespace() || c.is_ascii_control())
-        && !value.contains(['\\', ';'])
-}
-
 /// Masks the values in every block of environment variables in a piece of a
-/// dump, and adds those that look like a password, a token or an ID to
-/// `secrets`: the program can have copied one elsewhere ([`looks_secret`]).
+/// dump, and adds them to `values`: the program can have copied one elsewhere.
 /// Returns how many it masked.
 pub(super) fn mask_blocks(
     units: &mut Units<'_>,
     kind: PieceKind,
-    secrets: &mut BTreeSet<String>,
+    values: &mut BareValues,
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let len = units.bytes.len();
@@ -532,7 +535,7 @@ pub(super) fn mask_blocks(
             (Vec::new(), false)
         };
         if is_block {
-            masked += reader.mask_block(&row, secrets);
+            masked += reader.mask_block(&row, values);
         }
         // Past a row that is no block too: one that starts later in it isn't
         // one either (in UTF-16, at the same byte of a unit; at the other one
@@ -545,9 +548,11 @@ pub(super) fn mask_blocks(
 impl Reader<'_, '_> {
     /// Masks the value of every variable found by its `=` that `counts` takes,
     /// but for those that stay ([`KEPT_VARIABLES`]), and what is left of one
-    /// before the first of them where the piece starts. Returns how many.
+    /// before the first of them where the piece starts, and adds them to
+    /// `values`. Returns how many.
     fn mask_each_value(
         &mut self,
+        values: &mut BareValues,
         ticker: &mut Ticker<'_>,
         counts: impl Fn(&mut Self, &Variable) -> bool,
     ) -> usize {
@@ -569,6 +574,7 @@ impl Reader<'_, '_> {
                 masked += usize::from(self.mask(&rest));
             }
             if !self.is_kept(&variable) {
+                self.learn(&variable, Source::Text, values);
                 masked += usize::from(self.mask(&variable.value));
             }
             at = variable.value.end;
@@ -581,17 +587,19 @@ impl Reader<'_, '_> {
 /// Masks what follows every `=` in a piece of a dump, whatever stands before
 /// the name, but for the variables that stay ([`KEPT_VARIABLES`]) and what
 /// isn't text ([`Reader::is_text`]); and, in a piece of memory, the end of a
-/// value it starts with. Returns how many it masked.
+/// value it starts with. Adds those that read like a password to `values`.
+/// Returns how many it masked.
 pub(super) fn mask_values(
     units: &mut Units<'_>,
     kind: PieceKind,
+    values: &mut BareValues,
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let mut reader = Reader::new(units, kind);
     // Those with a sure name first: another `=` before one (`AB=1`, a line
     // break, `IER=`) would take it for a part of its own, shorter value.
-    let mut masked = reader.mask_each_value(ticker, |r, v| r.has_a_sure_name(v.name.end));
-    masked += reader.mask_each_value(ticker, Reader::is_text);
+    let mut masked = reader.mask_each_value(values, ticker, |r, v| r.has_a_sure_name(v.name.end));
+    masked += reader.mask_each_value(values, ticker, Reader::is_text);
     if kind == PieceKind::Memory {
         masked += reader.mask_first_text();
     }
