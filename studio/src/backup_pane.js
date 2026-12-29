@@ -3,7 +3,9 @@
 // folder, and Back Up, which copies the ones that don't. Check Backups only
 // compares; nothing is copied until Back Up is pressed, and nothing is ever
 // moved, replaced or deleted (native::demo_backup). A copy counts once it was
-// read back, so a row turns to Backed up only then.
+// read back, so a row turns to Backed up only then. A job's result shows as
+// soon as it is known: asking the backup folders' drives again can take a
+// while when one is a network drive that is off, so nothing waits for that.
 //
 // The two folder lists are saved with the settings (backup_folders.js). A
 // change to either empties the table: what it said was about other folders.
@@ -16,7 +18,7 @@ import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
   afterCopy, backupTotals, copyProgressView, copyQuestion, copyResultLine, demoState, demosToCopy,
-  listedDemos, roomLine, scanProgressView, targetFolder,
+  listedDemos, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
 import { createFolderList } from './folder_list.js';
@@ -25,8 +27,25 @@ import { createClock, hideBar, showBar } from './progress_view.js';
 import { STRINGS } from './strings.js';
 import { themedConfirm } from './themed_confirm.js';
 import { durationTextMs } from './time_format.js';
+import { showToast } from './toast.js';
 
 const S = STRINGS.BACKUPS;
+
+/** The most left-out folders the status line names. */
+const LEFT_OUT_NAMED = 3;
+
+// The copy job under way, settled when it ends.
+let copying = null;
+
+/** Whether demos are being copied now. */
+export const isBackingUp = () => copying !== null;
+
+/** Asks the running copy job to stop, and resolves when it has. */
+export async function stopBackup() {
+  if (!copying) return;
+  await cancelDemoBackup().catch(() => {}); // logged by ipc_bridge
+  await copying;
+}
 
 /** Wires the tab. `onSettingsChange()` saves the app settings when a folder
  *  is added or removed. Returns `refresh()`, which asks the backup folders'
@@ -38,6 +57,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   const cancelBtn = $('cancel-btn');
   const targetWrap = $('target-wrap');
   const targetSelect = $('target');
+  const sizeWrap = $('size-too-wrap');
+  const sizeBox = $('size-too');
   const progress = $('progress');
   const status = $('status');
   const current = $('current');
@@ -48,16 +69,23 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   // is null until a check has run on the folders as they are.
   let demos = null;
   let notConnected = [];
+  let notLookedIn = []; // the backup folders among them
+  let leftOut = [];
   let folderStates = [];
+  let asked = 0; // counts askFolders' questions: an older answer is dropped
+  let opened = false; // the drives are asked only once the tab is shown
   let pickedTarget = '';
   let job = ''; // 'check' or 'copy' while one runs
+  let cancelling = false;
+  let aboutCheck = false; // the status line is checkedLine()'s
   let view = null;
   const clock = createClock({ redraw: () => { if (view) draw(view); } });
 
   const stateOf = (folder) => folderStates.find((s) => s.path === folder);
   const target = () => targetFolder(folderStates, pickedTarget);
+  const toCopy = () => demosToCopy(demos ?? [], sizeBox.checked);
 
-  const listText = (EMPTY) => ({ EMPTY, REMOVE: S.REMOVE, REMOVE_TITLE: S.REMOVE_TITLE });
+  const listText = (EMPTY) => ({ EMPTY, REMOVE: S.REMOVE, REMOVE_TITLE: S.REMOVE_TITLE, removeLabel: S.removeLabel });
   const demoList = createFolderList({
     listEl: $('demo-folder-list'),
     addBtn: $('add-demo-folder-btn'),
@@ -93,19 +121,43 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   function forgetCheck() {
     demos = null;
     notConnected = [];
-    status.textContent = '';
+    notLookedIn = [];
+    leftOut = [];
+    say('');
     render();
   }
 
   /** Asks each backup folder's drive whether it is there and how full it is. */
   async function askFolders() {
+    if (!opened) return;
+    asked += 1;
+    const question = asked;
     const { backupFolders } = getBackupFolders();
+    let states = [];
     try {
-      folderStates = backupFolders.length ? (await demoBackupFolders(backupFolders)) ?? [] : [];
+      if (backupFolders.length) states = (await demoBackupFolders(backupFolders)) ?? [];
     } catch {
-      folderStates = []; // logged by ipc_bridge; the check itself says what is wrong
+      // Logged by ipc_bridge; the check itself says what is wrong.
     }
+    if (question !== asked) return;
+    folderStates = states;
     renderControls();
+    if (aboutCheck) sayChecked();
+  }
+
+  /** Writes the status line, read out by a screen reader unless it is one of
+   *  a job's many progress lines. */
+  function say(text, { quiet = false } = {}) {
+    aboutCheck = false;
+    status.setAttribute('aria-live', quiet ? 'off' : 'polite');
+    status.textContent = text;
+  }
+
+  /** The status line about the demos listed now. */
+  function sayChecked() {
+    const text = checkedLine();
+    if (status.textContent !== text) say(text);
+    aboutCheck = true;
   }
 
   function render() {
@@ -122,9 +174,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     const canCheck = demoFolders.length > 0 && backupFolders.length > 0;
     checkBtn.disabled = !!job || !canCheck;
     checkBtn.title = canCheck ? S.CHECK_TITLE : S.CHECK_NEEDS_FOLDERS;
-    cancelBtn.disabled = !job;
+    cancelBtn.disabled = !job || cancelling;
     renderTarget();
-    const missing = demosToCopy(demos ?? []).length;
+    sizeWrap.hidden = backupTotals(demos ?? []).sizeOnly === 0;
+    sizeBox.disabled = !!job;
+    const missing = toCopy().length;
     copyBtn.textContent = missing ? S.copyButton(missing) : S.COPY_BUTTON;
     copyBtn.title = whyNoCopy(missing);
     copyBtn.disabled = !!job || copyBtn.title !== '';
@@ -132,7 +186,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
 
   function whyNoCopy(missing) {
     if (!demos) return S.COPY_NEEDS_CHECK;
-    if (!missing) return S.COPY_NOTHING;
+    if (!missing) return S.copyNothing(backupTotals(demos).sizeOnly);
     return target() ? '' : S.COPY_NO_FOLDER;
   }
 
@@ -156,10 +210,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
       body.replaceChildren(tr);
       return;
     }
-    body.replaceChildren(...listedDemos(demos).map(demoRow));
+    const copied = new Set(toCopy());
+    body.replaceChildren(...listedDemos(demos).map((demo) => demoRow(demo, copied.has(demo))));
   }
 
-  function demoRow(demo) {
+  function demoRow(demo, copied) {
     const state = demoState(demo);
     const name = document.createElement('td');
     const file = document.createElement('div');
@@ -179,12 +234,12 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     const chip = document.createElement('span');
     chip.className = `backup-state backup-state-${state}`;
     chip.textContent = S.STATE[state];
-    chip.title = S.STATE_TITLE[state];
+    chip.title = stateTitle(demo);
     stateCell.append(chip);
 
     const where = document.createElement('td');
     where.append(...demo.copies.map(copyLine));
-    const note = demo.failed ? S.notCopied(demo.failed) : (demo.in_cloud && S.IN_CLOUD_NOTE);
+    const note = demo.failed ? S.notCopied(demo.failed) : (copied && demo.in_cloud && S.IN_CLOUD_NOTE);
     if (note) {
       const el = document.createElement('div');
       el.className = demo.failed ? 'backup-failed' : 'text-muted';
@@ -209,11 +264,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   }
 
   function draw(next) {
-    // Cancel was pressed: the line says so until the job has ended.
-    if (job && cancelBtn.disabled) return;
+    if (cancelling) return; // the line says so until the job has ended
+    const first = !view;
     view = next;
     showBar(progress, view);
-    status.textContent = view.text + clock.suffix();
+    say(view.text + clock.suffix(), { quiet: !first });
     current.textContent = view.current ?? '';
   }
 
@@ -224,21 +279,23 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     renderControls();
     clock.start();
     draw(firstView);
+    let failure = '';
     try {
       const answer = await work();
       return { answer, elapsed: durationTextMs(clock.ms()) };
     } catch (err) {
-      status.textContent = String(err);
+      failure = String(err);
       return null;
     } finally {
-      const text = status.textContent;
       job = '';
+      cancelling = false;
       view = null;
       clock.stop();
       hideBar(progress);
       current.textContent = '';
-      status.textContent = text;
-      await askFolders();
+      say(failure);
+      renderControls();
+      askFolders();
     }
   }
 
@@ -249,12 +306,13 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     if (job === 'copy') draw({ ...copyProgressView(payload), current: payload?.file ?? '' });
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
-  /** The status line about the demos listed now. */
   function checkedLine() {
+    const named = leftOut.slice(0, LEFT_OUT_NAMED).map(shownPath);
     return [
       S.checked(backupTotals(demos)),
-      roomLine(demos, target()),
-      notConnected.length ? S.notLookedIn(notConnected) : '',
+      roomLine(toCopy(), target()),
+      notConnected.length ? S.notConnected(notConnected) : '',
+      named.length ? S.leftOut(named, leftOut.length - named.length) : '',
     ].filter(Boolean).join(' ');
   }
 
@@ -264,48 +322,64 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     const done = await run('check', scanProgressView(null), () => scanDemoBackups(demoFolders, backupFolders));
     if (!done) return;
     if (done.answer.cancelled) {
-      status.textContent = S.CHECK_CANCELLED;
+      say(S.CHECK_CANCELLED);
       return;
     }
     demos = done.answer.demos;
-    notConnected = [...done.answer.missing_folders, ...done.answer.missing_backups];
+    notLookedIn = done.answer.missing_backups;
+    notConnected = [...done.answer.missing_folders, ...notLookedIn];
+    leftOut = done.answer.left_out ?? [];
     render();
-    status.textContent = checkedLine();
+    sayChecked();
   });
 
   copyBtn.addEventListener('click', async () => {
     const to = target();
-    const missing = demosToCopy(demos ?? []);
-    if (!to || !missing.length) return;
-    const unreachable = folderStates.filter((s) => !s.exists).map((s) => s.path);
-    const question = copyQuestion(demos, unreachable);
+    const wanted = toCopy();
+    if (!to || !wanted.length) return;
+    const question = copyQuestion(wanted, notLookedIn);
     if (question && !(await themedConfirm(question, { title: S.TITLE, confirmLabel: S.CONFIRM_OK }))) return;
     demos = demos.map((d) => ({ ...d, failed: '' }));
-    const done = await run('copy', copyProgressView(null), () => copyDemoBackups({
-      demos: missing.map((d) => d.path), folders: getBackupFolders().demoFolders, backup: to.path,
+    const running = run('copy', copyProgressView(null), () => copyDemoBackups({
+      demos: wanted.map((d) => d.path), folders: getBackupFolders().demoFolders, backup: to.path,
     }));
+    copying = running;
+    const done = await running;
+    copying = null;
     if (!done) return;
     demos = afterCopy(demos, done.answer);
     render();
-    status.textContent = copyResultLine(done.answer, done.elapsed);
+    say(copyResultLine(done.answer, done.elapsed));
   });
 
   cancelBtn.addEventListener('click', async () => {
-    cancelBtn.disabled = true;
-    status.textContent = S.CANCELLING;
-    try {
-      await cancelDemoBackup();
-    } catch {
-      // ipc_bridge logged it; the job goes on and says so itself.
-    }
+    cancelling = true;
+    renderControls();
+    say(S.CANCELLING);
+    // False: it came before the job had started, or as it ended.
+    const stopping = await cancelDemoBackup().catch(() => false); // logged by ipc_bridge
+    if (stopping !== false || !job) return;
+    cancelling = false;
+    renderControls();
+    showToast(S.CANCEL_FAILED, 'error');
   });
 
   targetSelect.addEventListener('change', () => {
     pickedTarget = targetSelect.value;
-    if (demos) status.textContent = checkedLine();
+    if (demos) sayChecked();
+  });
+
+  sizeBox.addEventListener('change', () => {
+    render();
+    if (demos) sayChecked();
   });
 
   onBackupFoldersLoaded(() => { forgetCheck(); askFolders(); });
   render();
-  return { refresh: () => { if (!job) askFolders(); } };
+  return {
+    refresh: () => {
+      opened = true;
+      if (!job) askFolders();
+    },
+  };
 }

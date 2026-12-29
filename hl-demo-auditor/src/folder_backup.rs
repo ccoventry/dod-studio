@@ -20,11 +20,16 @@ use crate::keys::head_hash;
 use crate::lanes::{Readers, drive_of};
 use crate::{AuditProgress, KeyCache, Stamp, canonical_unopened, stamp_unopened, tail_hash};
 
-/// How a backup file was matched with a demo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// How a backup file was matched with a demo, the surest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Likeness {
-    /// The same size, first 64 KiB and last 64 KiB.
-    Contents,
+    /// Every byte: both whole-file hashes are remembered, as for the copies
+    /// Studio makes.
+    Whole,
+    /// The same size, first 64 KiB and last 64 KiB. What is between them was
+    /// not compared.
+    Ends,
     /// The same size, and one of the two is only in the cloud, unread.
     SizeOnly,
 }
@@ -41,7 +46,7 @@ pub struct FolderCopy {
 pub struct DemoStatus {
     pub path: PathBuf,
     pub size: u64,
-    /// The copies matched by contents first, then by path.
+    /// The surest match first, then by path.
     pub copies: Vec<FolderCopy>,
     /// The demo can't be read, so whether it is backed up can't be told.
     pub unreadable: bool,
@@ -71,6 +76,16 @@ enum Contents {
     NotNeeded,
 }
 
+impl Contents {
+    /// The whole file's hash, when an earlier read left it.
+    fn whole_file(&self) -> Option<u64> {
+        match self {
+            Self::Known { full, .. } => *full,
+            _ => None,
+        }
+    }
+}
+
 /// One file of either side.
 struct Side {
     path: PathBuf,
@@ -85,41 +100,45 @@ impl Side {
     }
 }
 
+/// What a search for backups works with.
+pub struct BackupSearch<'a> {
+    /// Whether reading a file would download it; such a file is not opened.
+    pub in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// Every file's contents as an earlier read left them, added to.
+    pub cache: &'a mut KeyCache,
+    pub cancel: &'a AtomicBool,
+    pub progress: &'a Option<Sender<AuditProgress>>,
+}
+
+impl BackupSearch<'_> {
+    fn send(&self, msg: AuditProgress) {
+        send(self.progress, msg);
+    }
+}
+
 /// Finds each of `demos`' copies among `backups`, the demo files in the
-/// backup folders. `in_cloud` says whether reading a file would download it;
-/// such a file is not opened. Reads the first and last 64 KiB of the files
-/// that share a size across the two sides and that `cache` doesn't remember,
-/// several at a time, and remembers them. Sends one `Keying` with the number
-/// of files, then one `Hashing` for each. `None` when cancelled.
+/// backup folders. Reads the first and last 64 KiB of the files that share a
+/// size across the two sides and that the cache doesn't remember, several at
+/// a time, and remembers them. Sends one `Keying` with the number of files,
+/// then one `Hashing` for each. `None` when cancelled.
 pub fn find_folder_backups(
     demos: &[PathBuf],
     backups: &[PathBuf],
-    in_cloud: &mut dyn FnMut(&Path) -> bool,
-    cancel: &AtomicBool,
-    progress: &Option<Sender<AuditProgress>>,
-    cache: &mut KeyCache,
+    search: &mut BackupSearch<'_>,
 ) -> Option<FolderBackups> {
     let readers = Readers::system();
-    let mut demos = look_at(demos, &readers, cancel)?;
-    let mut backups = look_at(backups, &readers, cancel)?;
+    let mut demos = look_at(demos, &readers, search.cancel)?;
+    let mut backups = look_at(backups, &readers, search.cancel)?;
     for file in demos.iter().chain(&backups) {
-        cache.mark_seen(&file.canonical);
+        search.cache.mark_seen(&file.canonical);
     }
-    send(progress, AuditProgress::Keying(demos.len() + backups.len()));
+    search.send(AuditProgress::Keying(demos.len() + backups.len()));
 
     let demo_sizes: HashSet<u64> = demos.iter().filter_map(Side::size).collect();
     let backup_sizes: HashSet<u64> = backups.iter().filter_map(Side::size).collect();
     let mut reads = 0;
     for (files, other_sizes) in [(&mut demos, &backup_sizes), (&mut backups, &demo_sizes)] {
-        reads += learn_contents(
-            files,
-            other_sizes,
-            in_cloud,
-            &readers,
-            cancel,
-            progress,
-            cache,
-        )?;
+        reads += learn_contents(files, other_sizes, &readers, search)?;
     }
 
     let mut by_size: HashMap<u64, Vec<&Side>> = HashMap::new();
@@ -174,12 +193,11 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
 fn learn_contents(
     files: &mut [Side],
     other_sizes: &HashSet<u64>,
-    in_cloud: &mut dyn FnMut(&Path) -> bool,
     readers: &Readers,
-    cancel: &AtomicBool,
-    progress: &Option<Sender<AuditProgress>>,
-    cache: &mut KeyCache,
+    search: &mut BackupSearch<'_>,
 ) -> Option<usize> {
+    let (cancel, progress) = (search.cancel, search.progress);
+    let cache = &mut *search.cache;
     let hashing = |path: &Path| {
         let path = path.to_string_lossy().into_owned();
         send(progress, AuditProgress::Hashing(path));
@@ -202,7 +220,7 @@ fn learn_contents(
                 full: entry.full,
             };
             hashing(&file.path);
-        } else if in_cloud(&file.path) {
+        } else if (search.in_cloud)(&file.path) {
             file.contents = Contents::InCloud;
             hashing(&file.path);
         } else {
@@ -302,7 +320,10 @@ fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCo
         .filter(|file| file.canonical != demo.canonical)
         .filter_map(|file| {
             let likeness = match (&demo.contents, &file.contents) {
-                (a, b) if surely_same(a, b) => Likeness::Contents,
+                (a, b) if surely_same(a, b) => match (a.whole_file(), b.whole_file()) {
+                    (Some(_), Some(_)) => Likeness::Whole,
+                    _ => Likeness::Ends,
+                },
                 (Contents::InCloud, Contents::InCloud | Contents::Known { .. })
                 | (Contents::Known { .. }, Contents::InCloud)
                     if !crowded || same_name(file) =>

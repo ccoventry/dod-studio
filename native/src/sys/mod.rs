@@ -15,6 +15,8 @@ pub mod disk;
 /// Whether an install's engine DLLs are builds goldsrc-hooks was checked
 /// against, for the unsupported-build warning.
 pub mod engine_build;
+/// Whether two paths lead to the same file or folder (#1331).
+pub mod file_identity;
 /// A remove refused because another program has the file open (#2013).
 pub mod file_in_use;
 /// Moving a file without replacing one at the new name (#1553).

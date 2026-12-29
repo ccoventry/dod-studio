@@ -1456,7 +1456,8 @@ export async function cancelAudit() {
 
 // ── Demo Auditor: Backups (#1331) ───────────────────────────────────────────
 
-/** Each backup folder now: `[{ path, exists, free_bytes (null when unknown) }]`. */
+/** Each backup folder now: `[{ path, exists, free_bytes (null when unknown),
+ *  kept_free_bytes }]`. */
 export async function demoBackupFolders(folders) {
   return invoke("demo_backup_folders", { folders })
     .catch((err) => {
@@ -1466,8 +1467,9 @@ export async function demoBackupFolders(folders) {
 }
 
 /** Which demos in `folders` have a copy in one of `backups`: `{ demos: [{ path,
- *  size_bytes, copies: [{ path, size_only }], in_cloud, unreadable }],
- *  missing_folders, missing_backups, cancelled }`. */
+ *  size_bytes, copies: [{ path, likeness: 'whole' | 'ends' | 'size_only' }],
+ *  in_cloud, unreadable }], missing_folders, missing_backups, left_out,
+ *  cancelled }`. */
 export async function scanDemoBackups(folders, backups) {
   return invoke("scan_demo_backups", { folders, backups })
     .catch((err) => {
@@ -1486,6 +1488,7 @@ export async function copyDemoBackups({ demos, folders, backup }) {
     });
 }
 
+/** Resolves false when no scan or copy ran. */
 export async function cancelDemoBackup() {
   return invoke("cancel_demo_backup")
     .catch((err) => {

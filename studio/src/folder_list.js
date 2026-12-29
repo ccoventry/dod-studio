@@ -10,7 +10,7 @@ import { pickPath } from './pick_path.js';
  * @param {object} list
  *   listEl, addBtn  the `<ul>` and the Add button;
  *   field, dialogTitle  the picker's id (PICK_FIELDS) and title;
- *   text  { EMPTY, REMOVE, REMOVE_TITLE };
+ *   text  { EMPTY, REMOVE, REMOVE_TITLE, removeLabel(folder) };
  *   getFolders()  the folders now; onChange(folders)  after an add or a remove;
  *   noteFor(folder)  { text, title, warn } beside a folder, or null.
  * @returns {{ render: Function, setLocked: Function }}
@@ -39,6 +39,8 @@ export function createFolderList({
     remove.className = 'audit-folder-remove';
     remove.textContent = text.REMOVE;
     remove.title = text.REMOVE_TITLE;
+    remove.setAttribute('aria-label', text.removeLabel(folder));
+    remove.dataset.folder = folder;
     remove.disabled = locked;
     remove.addEventListener('click', () => onChange(getFolders().filter((f) => f !== folder)));
     li.append(remove);
@@ -47,6 +49,8 @@ export function createFolderList({
 
   function render() {
     const folders = getFolders();
+    // The rows are made anew, so the one that had the focus gets it back.
+    const focused = listEl.contains(document.activeElement) ? document.activeElement.dataset.folder : undefined;
     listEl.replaceChildren(...folders.map(row));
     if (!folders.length) {
       const li = document.createElement('li');
@@ -55,6 +59,10 @@ export function createFolderList({
       listEl.append(li);
     }
     addBtn.disabled = locked;
+    if (focused !== undefined) {
+      const again = [...listEl.querySelectorAll('button')].find((b) => b.dataset.folder === focused);
+      (again ?? addBtn).focus();
+    }
   }
 
   addBtn.addEventListener('click', async () => {

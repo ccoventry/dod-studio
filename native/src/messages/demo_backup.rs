@@ -3,12 +3,17 @@
 
 use std::fmt::Display;
 
-use crate::demo_backup::{CopyReport, Scan};
+use hl_demo_auditor::Likeness;
+
+use crate::demo_backup::{CopyReport, Scan, ScannedDemo};
 use crate::utils::duration_text::duration_text;
 use crate::utils::plural::counted;
 
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 const BYTES_PER_GB: f64 = 1024.0 * BYTES_PER_MB;
+
+/// The most folders the activity log names as left out of one scan.
+const LEFT_OUT_NAMED: usize = 5;
 
 /// The most demos the activity log names as failed in one job; the rest are
 /// counted.
@@ -50,6 +55,25 @@ pub fn inside_backup(folder: impl Display, backup: impl Display) -> String {
 
 pub fn not_from_scan(path: impl Display) -> String {
     format!("{path} is not a demo in one of the scanned folders")
+}
+
+/// The scanned folder a demo is in went away since the scan.
+pub fn folder_gone(folder: impl Display) -> String {
+    format!(
+        "{folder} can't be reached. If it is on a USB drive or a network drive, connect that and check again."
+    )
+}
+
+/// The place for a copy is a link back to the demos.
+pub fn leads_back(folder: impl Display) -> String {
+    format!("{folder} is a link back to the demos themselves, so a copy there would be no backup")
+}
+
+/// Another program has the demo open to write.
+pub fn being_written(path: impl Display) -> String {
+    format!(
+        "{path} is being written to by another program. If the game is recording it, back it up once that has ended."
+    )
 }
 
 /// The original can't be read, or a copy can't be compared with it.
@@ -110,11 +134,12 @@ pub fn scan_cancelled(secs: f64) -> String {
 
 /// How a scan ended; `reads` files had to be opened.
 pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
-    let count = |which: fn(&crate::demo_backup::ScannedDemo) -> bool| {
-        scan.demos.iter().filter(|d| which(d)).count()
-    };
+    let count = |which: fn(&ScannedDemo) -> bool| scan.demos.iter().filter(|d| which(d)).count();
     let backed_up = count(|d| !d.copies.is_empty());
-    let size_only = count(|d| !d.copies.is_empty() && d.copies.iter().all(|c| c.size_only));
+    let size_only = count(|d| {
+        let mut copies = d.copies.iter();
+        !d.copies.is_empty() && copies.all(|c| c.likeness == Likeness::SizeOnly)
+    });
     let unreadable = count(|d| d.unreadable);
     let not_there = if scan.missing_backups.is_empty() {
         String::new()
@@ -125,11 +150,29 @@ pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
         )
     };
     format!(
-        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable; opened {}, the rest remembered{not_there}",
+        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable; opened {}, the rest remembered{not_there}{}",
         duration_text(secs),
         demos(scan.demos.len()),
         scan.demos.len() - backed_up - unreadable,
         counted(reads, "file", "files"),
+        left_out(&scan.left_out),
+    )
+}
+
+/// The folders a scan did not look in, the first few by name.
+fn left_out(folders: &[String]) -> String {
+    if folders.is_empty() {
+        return String::new();
+    }
+    let named = &folders[..folders.len().min(LEFT_OUT_NAMED)];
+    let more = match folders.len() - named.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "; {} left out, being links or closed to Studio: {}{more}",
+        counted(folders.len(), "folder", "folders"),
+        listed(named)
     )
 }
 
@@ -182,21 +225,25 @@ mod tests {
 
     #[test]
     fn a_scan_counts_what_is_backed_up_and_names_what_it_could_not_look_in() {
-        let demo = |copies: &[bool]| ScannedDemo {
+        let demo = |copies: &[Likeness]| ScannedDemo {
             path: "D:/a.dem".into(),
             size_bytes: 1,
             copies: copies
                 .iter()
-                .map(|&size_only| BackupCopy {
+                .map(|&likeness| BackupCopy {
                     path: "E:/a.dem".into(),
-                    size_only,
+                    likeness,
                 })
                 .collect(),
             in_cloud: false,
             unreadable: false,
         };
         let mut scan = Scan {
-            demos: vec![demo(&[false, true]), demo(&[true]), demo(&[])],
+            demos: vec![
+                demo(&[Likeness::Ends, Likeness::SizeOnly]),
+                demo(&[Likeness::SizeOnly]),
+                demo(&[]),
+            ],
             ..Scan::default()
         };
         assert_eq!(
@@ -205,6 +252,10 @@ mod tests {
         );
         scan.missing_backups = vec!["E:/backup".into()];
         assert!(scan_ended(&scan, 4, 2.1).ends_with("not looked in: E:/backup"));
+        scan.left_out = (1..8).map(|i| format!("D:/{i}")).collect();
+        assert!(scan_ended(&scan, 4, 2.1).ends_with(
+            "E:/backup; 7 folders left out, being links or closed to Studio: D:/1, D:/2, D:/3, D:/4, D:/5 and 2 more"
+        ));
     }
 
     #[test]

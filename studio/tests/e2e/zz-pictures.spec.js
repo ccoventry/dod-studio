@@ -9,11 +9,11 @@ const cloud = 'G:\\My Drive\\DoD demos';
 const d = (name, size, copies = [], folder = league) => ({ path: `${folder}\\${name}`, size_bytes: size * MB, copies, in_cloud: false, unreadable: false });
 const DEMOS = [
   d('2026-11-02_scrim_flash.dem', 84.2), d('2026-10-30_pug_avalanche.dem', 61.7), d('demo0031.dem', 12.4, [], 'D:\\Demos'),
-  d('scrim_night_3maps.dem', 143.9, [{ path: `${cloud}\\Demos\\league\\scrim_night_3maps.dem`, size_only: true }]),
-  d('nifty_5k_v_xyz_avalanche.dem', 72.6, [{ path: `${usb}\\2025\\demo0012.dem`, size_only: false }]),
+  d('scrim_night_3maps.dem', 143.9, [{ path: `${cloud}\\Demos\\league\\scrim_night_3maps.dem`, likeness: 'size_only' }]),
+  d('nifty_5k_v_xyz_avalanche.dem', 72.6, [{ path: `${usb}\\2025\\demo0012.dem`, likeness: 'whole' }]),
   d('tag_v_xyz_flash_2026-10-30.dem', 90.3, [
-    { path: `${usb}\\Demos\\league\\tag_v_xyz_flash_2026-10-30.dem`, size_only: false },
-    { path: `${cloud}\\Demos\\league\\tag_v_xyz_flash_2026-10-30.dem`, size_only: true },
+    { path: `${usb}\\Demos\\league\\tag_v_xyz_flash_2026-10-30.dem`, likeness: 'whole' },
+    { path: `${cloud}\\Demos\\league\\tag_v_xyz_flash_2026-10-30.dem`, likeness: 'size_only' },
   ]),
 ];
 
@@ -30,8 +30,8 @@ for (const newUi of [false, true]) {
       window.__mockInvokeHandlers = {
         get_settings: () => ({ setup_dismissed: true, pinned_folders: [], new_ui: newUi, backup_demo_folders: ['D:\\Demos'], backup_folders: [usb, cloud] }),
         hook_dll_override_allowed: () => true,
-        demo_backup_folders: () => [{ path: usb, exists: true, free_bytes: 212 * 1024 * MB }, { path: cloud, exists: true, free_bytes: 41 * 1024 * MB }],
-        scan_demo_backups: () => ({ demos: DEMOS, missing_folders: [], missing_backups: [], cancelled: false }),
+        demo_backup_folders: () => [{ path: usb, exists: true, free_bytes: 212 * 1024 * MB, kept_free_bytes: 1024 * MB }, { path: cloud, exists: true, free_bytes: 41 * 1024 * MB, kept_free_bytes: 1024 * MB }],
+        scan_demo_backups: () => ({ demos: DEMOS, missing_folders: [], missing_backups: [], left_out: [], cancelled: false }),
         copy_demo_backups: () => new Promise(() => {}),
       };
     }, { DEMOS, usb, cloud, newUi, MB });

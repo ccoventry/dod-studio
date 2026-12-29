@@ -12,12 +12,12 @@ const demo = (name, copies = [], more = {}) => ({
   path: `${DEMOS}\\league\\${name}`, size_bytes: 80 * MB, copies, in_cloud: false, unreadable: false, ...more,
 });
 const FOUND = [
-  demo('avalanche.dem', [{ path: `${USB}\\Demos\\league\\avalanche.dem`, size_only: false }]),
+  demo('avalanche.dem', [{ path: `${USB}\\Demos\\league\\avalanche.dem`, likeness: 'whole' }]),
   demo('flash.dem'),
-  demo('kalt.dem', [{ path: `${CLOUD}\\old name.dem`, size_only: true }]),
+  demo('kalt.dem', [{ path: `${CLOUD}\\old name.dem`, likeness: 'size_only' }]),
   demo('anzio.dem'),
 ];
-const connected = (path, gb = 200) => ({ path, exists: true, free_bytes: gb * 1024 * MB });
+const connected = (path, gb = 200) => ({ path, exists: true, free_bytes: gb * 1024 * MB, kept_free_bytes: 1024 * MB });
 
 /** Opens the tab with saved folders and a backend that answers at once, but
  *  for the check and the copy, which the test ends. */
@@ -37,13 +37,15 @@ async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states
   }, { folders, backups, states, picked });
   await page.goto('/index.html');
   await waitForBoot(page);
+  // The drives are left alone until the tab is shown.
+  expect(await calls(page, 'demo_backup_folders')).toEqual([]);
   await page.locator('.nav-tab-btn[data-nav="demo-auditor"]').click();
   await page.locator('[data-auditor-tab="backups"]').click();
 }
 
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
 const finish = (page, name, answer) => page.evaluate(([n, a]) => window[`__finish${n}`](a), [name, answer]);
-const found = (demos, more = {}) => ({ demos, missing_folders: [], missing_backups: [], cancelled: false, ...more });
+const found = (demos, more = {}) => ({ demos, missing_folders: [], missing_backups: [], left_out: [], cancelled: false, ...more });
 const status = (page) => page.locator('#backup-status');
 const rows = (page) => page.locator('#backup-body tr');
 
@@ -81,8 +83,8 @@ test('a check shows its progress, then every demo, the ones with no backup first
   await expect(rows(page).locator('.backup-demo-name')).toHaveText(['flash.dem', 'anzio.dem', 'kalt.dem', 'avalanche.dem']);
   await expect(rows(page).locator('.backup-state')).toHaveText(['Not backed up', 'Not backed up', 'Size match', 'Backed up']);
   await expect(rows(page).nth(2)).toContainText('G:\\My Drive\\DoD demos\\old name.dem');
-  await expect(status(page)).toHaveText('4 demos: 2 backed up (1 by size only), 2 not backed up. 160.0 MB to copy, 200.00 GB free.');
-  await expect(page.locator('#footer-audit-summary')).toHaveText('Demos checked: 4 | Backed up: 2 | Not backed up: 2');
+  await expect(status(page)).toHaveText('4 demos: 1 backed up, 2 not backed up, 1 size match. 160.0 MB to copy, 200.00 GB free.');
+  await expect(page.locator('#footer-audit-summary')).toHaveText('Demos checked: 4 | Backed up: 1 | Size match: 1 | Not backed up: 2');
   await expect(page.locator('#backup-progress')).toBeHidden();
   expect(await calls(page, 'scan_demo_backups')).toEqual([{ folders: [DEMOS], backups: [USB, CLOUD] }]);
   expect(await calls(page, 'copy_demo_backups')).toEqual([]);
@@ -126,13 +128,89 @@ test('Cancel says so until the job ends, and what was finished stays', async ({ 
   await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 2 Demos');
 });
 
-test('with a backup folder not connected, Back Up asks first', async ({ page }) => {
-  await openTab(page, { states: [connected(USB)] });
+/** Holds the answers to "is this folder there" from now on; the test sends
+ *  them with `answerFolders`, by the question's place. */
+const holdFolders = (page) => page.evaluate(() => {
+  window.__folderAnswers = [];
+  window.__mockInvokeHandlers.demo_backup_folders = () => new Promise((resolve) => { window.__folderAnswers.push(resolve); });
+});
+const answerFolders = (page, i, states) => page.evaluate(([n, a]) => window.__folderAnswers[n](a), [i, states]);
+
+test('the result shows while a backup folder is still being asked', async ({ page }) => {
+  await openTab(page);
+  await holdFolders(page);
+  await check(page);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(status(page)).toContainText('4 demos: 1 backed up');
+  await expect(page.locator('#backup-cancel-btn')).toBeDisabled();
+  await answerFolders(page, 0, [connected(USB, 7), connected(CLOUD)]);
+  await expect(status(page)).toContainText('160.0 MB to copy, 7.00 GB free.');
+});
+
+test('an older answer about the folders never replaces a newer one', async ({ page }) => {
+  await openTab(page, { backups: [USB] });
+  await expect(page.locator('#backup-target-wrap')).toBeHidden();
+  await expect(page.locator('#backup-folder-list')).toContainText('200.00 GB free');
+  await holdFolders(page);
+  for (const tab of ['split', 'backups', 'split', 'backups']) await page.locator(`[data-auditor-tab="${tab}"]`).click();
+  await page.waitForFunction(() => window.__folderAnswers.length === 2);
+  await answerFolders(page, 1, [connected(USB, 5)]);
+  await expect(page.locator('#backup-folder-list')).toContainText('5.00 GB free');
+  await answerFolders(page, 0, [connected(USB, 9)]);
+  await expect(page.locator('#backup-folder-list')).toContainText('5.00 GB free');
+});
+
+test('a folder list keeps the focus when its drives answer, and names each Remove', async ({ page }) => {
+  await openTab(page);
+  await holdFolders(page);
+  for (const tab of ['split', 'backups']) await page.locator(`[data-auditor-tab="${tab}"]`).click();
+  const remove = page.getByRole('button', { name: `Remove ${CLOUD}` });
+  await remove.focus();
+  await answerFolders(page, 0, [connected(USB), connected(CLOUD, 3)]);
+  await expect(page.locator('#backup-folder-list')).toContainText('3.00 GB free');
+  await expect(remove).toBeFocused();
+});
+
+test('a cancel that does not get through can be pressed again', async ({ page }) => {
+  await openTab(page);
+  await check(page);
+  await page.click('#backup-copy-btn');
+  await page.evaluate(() => { window.__mockInvokeHandlers.cancel_demo_backup = () => false; });
+  await page.click('#backup-cancel-btn');
+  await expect(page.locator('#backup-cancel-btn')).toBeEnabled();
+  await page.evaluate(() => window.__mockEmit('demo_backup_copy_progress', { step: 'copying', file: 'a.dem', demo: 2, demos: 2, done_bytes: 1, total_bytes: 2 }));
+  await expect(status(page)).toContainText('Copying 2 of 2');
+  await page.evaluate(() => { window.__mockInvokeHandlers.cancel_demo_backup = () => true; });
+  await page.click('#backup-cancel-btn');
+  await expect(status(page)).toHaveText('Cancelling…');
+  await expect(page.locator('#backup-cancel-btn')).toBeDisabled();
+});
+
+test('size matches are copied too once their box is ticked', async ({ page }) => {
+  await openTab(page);
+  await expect(page.locator('#backup-size-too-wrap')).toBeHidden();
+  await check(page);
+  await page.check('#backup-size-too');
+  await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 3 Demos');
+  await expect(status(page)).toContainText('240.0 MB to copy');
+  await page.click('#backup-copy-btn');
+  await expect.poll(async () => (await calls(page, 'copy_demo_backups')).at(-1)?.demos).toEqual([FOUND[1], FOUND[2], FOUND[3]].map((d) => d.path));
+});
+
+test('folders the check left out are named', async ({ page }) => {
+  await openTab(page);
+  await check(page, found(FOUND, { left_out: ['a', 'b', 'c', 'd', 'e'].map((n) => `${DEMOS}\\${n}`) }));
+  await expect(status(page)).toContainText('Not looked in, being links or closed to Studio: D:\\Demos\\a, D:\\Demos\\b, D:\\Demos\\c and 2 more.');
+});
+
+// The folder is connected by the time Back Up is pressed: it was still never
+// looked in.
+test('with a backup folder the check could not reach, Back Up asks first', async ({ page }) => {
+  await openTab(page);
   await check(page, found(FOUND, { missing_backups: [CLOUD] }));
   await expect(status(page)).toContainText(`Not connected, so not checked: ${CLOUD}.`);
-  await expect(page.locator('#backup-target-wrap')).toBeHidden();
   await page.click('#backup-copy-btn');
-  await expect(page.locator('#themed-confirm-message')).toContainText("isn't connected");
+  await expect(page.locator('#themed-confirm-message')).toContainText("didn't look in");
   await page.click('#themed-confirm-cancel-btn');
   expect(await calls(page, 'copy_demo_backups')).toEqual([]);
 });

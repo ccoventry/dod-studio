@@ -1,6 +1,6 @@
 use super::*;
 use crate::lanes::{Lane, drive_of, plan_lanes, seek_penalty};
-use crate::walk::{scan_roots_with, walk_roots};
+use crate::walk::{Want, scan_roots_with, walk_roots};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -1185,7 +1185,12 @@ fn the_walk_lists_zips_only_when_asked() {
     d.file("pack.tar", b"never");
     let cancel = AtomicBool::new(false);
     let roots = [d.0.clone()];
-    let (demos, mut zips) = walk_roots(&roots, &pool(2), None, true, &cancel, &None);
+    let want = Want {
+        zips: true,
+        ..Want::default()
+    };
+    let found = walk_roots(&roots, &pool(2), None, want, &cancel, &None);
+    let (demos, mut zips) = (found.demos, found.zips);
     zips.sort();
     let names: Vec<_> = zips.iter().map(|z| z.file_name().unwrap()).collect();
     let rar = cfg!(all(windows, feature = "rar"));

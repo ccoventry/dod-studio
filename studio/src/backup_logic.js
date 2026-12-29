@@ -13,17 +13,28 @@ const S = STRINGS.BACKUPS;
 /// The order the states are listed in: what needs doing first.
 const STATE_ORDER = ['missing', 'unreadable', 'size', 'contents'];
 
+const isSizeOnly = (copy) => copy.likeness === 'size_only';
+
 /// A demo's state: `missing` and `unreadable` have no backup, `size` only one
 /// matched by its size, `contents` a sure one.
 export function demoState(demo) {
-  if (demo.copies.some((c) => !c.size_only)) return 'contents';
+  if (demo.copies.some((c) => !isSizeOnly(c))) return 'contents';
   if (demo.copies.length) return 'size';
   return demo.unreadable ? 'unreadable' : 'missing';
 }
 
-/// The demos Back Up copies, in the order they were found.
-export function demosToCopy(demos) {
-  return demos.filter((d) => demoState(d) === 'missing');
+/// What a row's state means, for its tooltip.
+export function stateTitle(demo) {
+  const state = demoState(demo);
+  const whole = demo.copies.some((c) => c.likeness === 'whole');
+  return S.STATE_TITLE[state === 'contents' && whole ? 'whole' : state];
+}
+
+/// The demos Back Up copies, in the order they were found: the ones with no
+/// backup, and with `sizeToo` those with only a size match.
+export function demosToCopy(demos, sizeToo = false) {
+  const states = sizeToo ? ['missing', 'size'] : ['missing'];
+  return demos.filter((d) => states.includes(demoState(d)));
 }
 
 /// The demos as the table lists them: by state, then as they were found.
@@ -40,35 +51,39 @@ const bytesOf = (demos) => demos.reduce((sum, d) => sum + d.size_bytes, 0);
 /// The counts the status line and the footer show.
 export function backupTotals(demos) {
   const count = (state) => demos.filter((d) => demoState(d) === state).length;
-  const sizeOnly = count('size');
   return {
     total: demos.length,
-    backedUp: count('contents') + sizeOnly,
-    sizeOnly,
+    backedUp: count('contents'),
+    sizeOnly: count('size'),
     missing: count('missing'),
     unreadable: count('unreadable'),
   };
 }
 
-/// What Back Up would copy to the folder whose state is `target`, in a line,
-/// or '' when there is nothing to copy. `free_bytes` is null when unknown.
-export function roomLine(demos, target) {
-  const missing = demosToCopy(demos);
-  if (!missing.length || !target) return '';
-  const bytes = bytesOf(missing);
+/// How much `toCopy` (demosToCopy) is and whether it fits in the folder
+/// whose state is `target`, or '' when there is nothing to copy. `free_bytes`
+/// is null when unknown, as on a network share; `kept_free_bytes` of it stay
+/// free.
+export function roomLine(toCopy, target) {
+  if (!toCopy.length || !target) return '';
+  const bytes = bytesOf(toCopy);
   const size = gbOrMbText(bytes);
   const free = target.free_bytes;
   if (free === null || free === undefined) return S.toCopy(size, '');
-  return bytes > free ? S.noRoomForAll(size, gbOrMbText(free)) : S.toCopy(size, gbOrMbText(free));
+  const kept = target.kept_free_bytes ?? 0;
+  return bytes + kept > free
+    ? S.noRoomForAll(size, gbOrMbText(free), gbOrMbText(kept))
+    : S.toCopy(size, gbOrMbText(free));
 }
 
-/// What to ask before copying `demos`, or '' when the click is answer enough:
-/// a download from the cloud, or a backup folder nobody looked in.
-export function copyQuestion(demos, notConnected) {
-  const inCloud = demosToCopy(demos).filter((d) => d.in_cloud);
+/// What to ask before copying `toCopy`, or '' when the click is answer enough:
+/// a download from the cloud, or backup folders the check didn't look in
+/// (`notLookedIn`), connected since or not.
+export function copyQuestion(toCopy, notLookedIn) {
+  const inCloud = toCopy.filter((d) => d.in_cloud);
   const reasons = [];
   if (inCloud.length) reasons.push(S.confirmCloud(inCloud.length, gbOrMbText(bytesOf(inCloud))));
-  if (notConnected.length) reasons.push(S.confirmNotConnected(notConnected));
+  if (notLookedIn.length) reasons.push(S.confirmNotLookedIn(notLookedIn));
   return reasons.length ? [...reasons, S.CONFIRM_QUESTION].join(' ') : '';
 }
 
@@ -98,7 +113,7 @@ export function afterCopy(demos, report) {
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      return { ...demo, in_cloud: false, failed: '', copies: [...demo.copies, { path: to, size_only: false }] };
+      return { ...demo, in_cloud: false, failed: '', copies: [{ path: to, likeness: 'whole' }, ...demo.copies] };
     }
     return failures.has(demo.path) ? { ...demo, failed: failures.get(demo.path) } : demo;
   });

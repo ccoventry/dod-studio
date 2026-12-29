@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::{Duration, SystemTime};
 
-use super::copy::copy_demos_with;
+use super::copy::{CopyTools, copy_demos_with};
 use super::*;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::PARTIAL_SUFFIX;
@@ -84,9 +84,39 @@ impl Folders {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(&CopyProgress),
     ) -> CopyReport {
+        self.copy_in_cloud(request, free, &mut |_| false, cancel, progress)
+    }
+
+    /// [`Self::copy_with`] with the files `in_cloud` names only in the cloud.
+    fn copy_in_cloud(
+        &self,
+        request: &CopyRequest,
+        free: Option<u64>,
+        in_cloud: &mut dyn FnMut(&Path) -> bool,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(&CopyProgress),
+    ) -> CopyReport {
         let roots = outermost_roots(&request.folders);
-        let mut cache = KeyCache::default();
-        copy_demos_with(request, &roots, &|_| free, &mut cache, cancel, progress)
+        let backup = outermost_roots(std::slice::from_ref(&request.backup));
+        let mut tools = CopyTools {
+            free: &|_| free,
+            in_cloud,
+            cache: &mut KeyCache::default(),
+            cache_file: &self.cache_file(),
+            cancel,
+            progress,
+        };
+        copy_demos_with(request, &roots, &backup, &mut tools)
+    }
+
+    /// Links `link` to the folder `target`.
+    fn link_folder(&self, link: &str, target: &str) {
+        let (link, target) = (self.path(link), self.path(target));
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        crate::sys::junction::create(&link, &target).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
     }
 
     /// Every file under the backup folder, sorted.
@@ -130,7 +160,7 @@ fn a_scan_says_which_demos_are_backed_up_and_where() {
         scan.demos[1].copies,
         [BackupCopy {
             path: text(&copy),
-            size_only: false
+            likeness: Likeness::Ends
         }]
     );
     assert_eq!(scan.demos[1].size_bytes, 10);
@@ -221,6 +251,8 @@ fn the_missing_demos_are_copied_with_their_folders_bytes_and_dates() {
     assert_eq!(fs::read(&demo).unwrap(), long_demo(1), "the original stays");
     assert_eq!(f.backup_files(), ["backup/demos/league/w1/a.dem"]);
     assert_eq!(f.backed_up(), [("demos/league/w1/a.dem".into(), true)]);
+    // Every byte of a copy Studio made was compared, and the scan knows.
+    assert_eq!(f.scan().demos[0].copies[0].likeness, Likeness::Whole);
 }
 
 #[test]
@@ -287,6 +319,44 @@ fn a_cancel_keeps_the_finished_copies_and_nothing_of_the_one_under_way() {
 }
 
 #[test]
+fn a_cancelled_job_leaves_no_empty_folders() {
+    let f = Folders::new("empty_folders");
+    let demo = f.write("demos/league/w1/a.dem", &long_demo(1));
+    f.write("backup/readme.txt", b"mine");
+    fs::create_dir_all(f.path("backup/empty")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let report = f.copy_with(&f.request(&[&demo]), None, &cancel, &mut |p| {
+        if p.done_bytes > 0 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert!(report.cancelled);
+    assert!(!f.path("backup/demos").exists());
+    assert!(f.path("backup/empty").exists(), "not this job's folder");
+}
+
+#[test]
+fn a_job_saves_what_it_copied_as_it_goes() {
+    let f = Folders::new("saves");
+    let demos: Vec<PathBuf> = (10..21)
+        .map(|i| f.write(&format!("demos/{i}.dem"), format!("HLDEMO {i}").as_bytes()))
+        .collect();
+    let demos: Vec<&Path> = demos.iter().map(PathBuf::as_path).collect();
+    let mut saved_at = None;
+    f.copy_with(
+        &f.request(&demos),
+        None,
+        &AtomicBool::new(false),
+        &mut |p| {
+            if saved_at.is_none() && f.cache_file().exists() {
+                saved_at = Some(p.demo);
+            }
+        },
+    );
+    assert_eq!(saved_at, Some(11), "a Studio closed here knows ten copies");
+}
+
+#[test]
 fn a_demo_the_drive_has_no_room_for_fails_and_a_smaller_one_is_copied() {
     let f = Folders::new("no_room");
     let big = f.write("demos/big.dem", &long_demo(1));
@@ -322,22 +392,31 @@ fn a_backup_folder_that_goes_away_stops_the_job() {
     assert_eq!(report.failed, []);
 }
 
+/// Windows keeps a writer out for as long as the copy reads the demo;
+/// elsewhere the copy is dropped.
 #[test]
-fn a_demo_written_to_while_it_is_copied_has_no_copy() {
+fn a_demo_written_to_while_it_is_copied_has_no_half_copy() {
     use std::io::Write;
     let f = Folders::new("changed");
     let demo = f.write("demos/a.dem", &long_demo(1));
-    let mut grown = false;
+    let mut refused = None;
     let request = f.request(&[&demo]);
     let report = f.copy_with(&request, None, &AtomicBool::new(false), &mut |p| {
-        if p.done_bytes > 0 && !grown {
-            grown = true;
-            let mut file = fs::OpenOptions::new().append(true).open(&demo).unwrap();
-            file.write_all(b"more").unwrap();
+        if p.done_bytes > 0 && refused.is_none() {
+            let file = fs::OpenOptions::new().append(true).open(&demo);
+            refused = Some(file.is_err());
+            if let Ok(mut file) = file {
+                file.write_all(b"more").unwrap();
+            }
         }
     });
-    assert!(report.failed[0].why.contains("changed while"), "{report:?}");
-    assert_eq!(f.backup_files(), Vec::<String>::new());
+    assert_eq!(refused, Some(cfg!(windows)));
+    if cfg!(windows) {
+        assert_eq!(report.copied.len(), 1);
+    } else {
+        assert!(report.failed[0].why.contains("changed while"), "{report:?}");
+        assert_eq!(f.backup_files(), Vec::<String>::new());
+    }
 }
 
 /// A drive that says it wrote what it didn't.
@@ -405,4 +484,159 @@ fn a_folder_says_whether_it_is_there() {
     let states = folder_states(&[text(&f.path("backup")), text(&f.path("gone"))]);
     assert!(states[0].exists && !states[1].exists);
     assert_eq!(states[1].free_bytes, None);
+}
+
+#[test]
+fn a_hard_link_to_the_demo_is_no_backup() {
+    let f = Folders::new("hard_link");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let link = f.path("backup/demos/a.dem");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    fs::hard_link(&demo, &link).unwrap();
+    assert_eq!(f.backed_up(), [("demos/a.dem".into(), false)]);
+    let report = f.copy(&[&demo]);
+    assert_eq!(report.copied[0].to, text(&f.path("backup/demos/a (2).dem")));
+    assert!(report.copied[0].made);
+    assert_eq!(f.backed_up(), [("demos/a.dem".into(), true)]);
+}
+
+#[test]
+fn a_folder_that_leads_back_to_the_demos_is_no_backup() {
+    let f = Folders::new("leads_back");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.link_folder("backup/demos", "demos");
+    let scan = f.scan();
+    assert_eq!(scan.demos[0].copies, []);
+    assert_eq!(scan.left_out, [text(&f.path("backup/demos"))]);
+    let report = f.copy(&[&demo]);
+    assert!(report.failed[0].why.contains("link back"), "{report:?}");
+    let there: Vec<_> = fs::read_dir(f.path("demos")).unwrap().collect();
+    assert_eq!(there.len(), 1, "nothing was put among the demos");
+}
+
+/// A mapped drive and its network name are two paths to one folder, as a
+/// folder and a link to it are.
+#[test]
+fn one_folder_picked_by_two_paths_is_refused_as_its_own_backup() {
+    let f = Folders::new("two_paths");
+    f.write("demos/league/a.dem", b"HLDEMO one");
+    f.link_folder("other name", "demos");
+    let by_text = |path: &str| Root {
+        canonical: f.path(path),
+        ..Root::new(&f.path(path))
+    };
+    let (demos, other) = (by_text("demos"), by_text("other name"));
+    assert_ne!(demos.canonical, other.canonical);
+    assert_eq!(other.place_of(&demos), Some(PathBuf::new()));
+    let league = by_text("demos/league");
+    assert_eq!(other.place_of(&league), Some(PathBuf::from("league")));
+    assert_eq!(league.place_of(&other), None);
+    assert!(matches!(
+        f.scan_of(&["demos"], &["other name"]),
+        Err(BackupError::InsideBackup { .. })
+    ));
+}
+
+#[test]
+fn a_linked_folder_is_named_not_skipped_silently() {
+    let f = Folders::new("linked");
+    f.write("demos/a.dem", b"HLDEMO one");
+    f.write("elsewhere/b.dem", b"HLDEMO two");
+    f.link_folder("demos/more", "elsewhere");
+    let scan = f.scan();
+    assert_eq!(scan.demos.len(), 1);
+    assert_eq!(scan.left_out, [text(&f.path("demos/more"))]);
+}
+
+#[test]
+fn a_demo_whose_folder_is_gone_says_so() {
+    let f = Folders::new("folder_gone");
+    let here = f.write("demos/a.dem", b"HLDEMO one");
+    let away = f.path("usb/b.dem");
+    let mut request = f.request(&[&away, &here]);
+    request.folders.push(text(&f.path("usb")));
+    let report = f.copy_with(&request, None, &AtomicBool::new(false), &mut |_| {});
+    assert!(
+        report.failed[0].why.contains("can't be reached"),
+        "{report:?}"
+    );
+    assert_eq!(report.copied.len(), 1);
+}
+
+/// Else the first folder's demos would go to `dod` while the other's drive is
+/// away and to `one/dod` once it is back.
+#[test]
+fn a_folder_that_is_not_there_still_counts_for_the_names() {
+    let f = Folders::new("names");
+    let demo = f.write("one/dod/a.dem", b"HLDEMO one");
+    let mut request = f.request(&[&demo]);
+    request.folders = ["one/dod", "two/dod"].map(|p| text(&f.path(p))).to_vec();
+    f.copy_with(&request, None, &AtomicBool::new(false), &mut |_| {});
+    assert_eq!(f.backup_files(), ["backup/one/dod/a.dem"]);
+}
+
+#[test]
+fn demos_and_copies_only_in_the_cloud_are_told_apart() {
+    let f = Folders::new("cloud_scan");
+    f.write("demos/far.dem", b"HLDEMO far away");
+    f.write("demos/here.dem", b"HLDEMO here");
+    let copy = f.write("backup/old name.dem", b"HLDEMO size");
+    let request = ScanRequest {
+        folders: vec![text(&f.path("demos"))],
+        backups: vec![text(&f.path("backup"))],
+    };
+    let mut in_cloud = |path: &Path| path == copy || path.ends_with("far.dem");
+    let no_cancel = AtomicBool::new(false);
+    let scan = scan_with(&request, &f.cache_file(), &mut in_cloud, &no_cancel, None).unwrap();
+    let [far, here] = &scan.demos[..] else {
+        panic!("two demos, not {scan:?}");
+    };
+    assert!(far.in_cloud && far.copies.is_empty());
+    assert!(!here.in_cloud);
+    assert_eq!(here.copies[0].likeness, Likeness::SizeOnly);
+}
+
+#[test]
+fn a_file_in_the_cloud_under_the_copys_name_is_not_opened() {
+    let f = Folders::new("cloud_copy");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    // The same demo, which only opening it would show.
+    let there = f.write("backup/demos/a.dem", &long_demo(1));
+    let report = f.copy_in_cloud(
+        &f.request(&[&demo]),
+        None,
+        &mut |path| path == there,
+        &AtomicBool::new(false),
+        &mut |p| assert_ne!(p.step, CopyStep::Comparing),
+    );
+    assert_eq!(report.copied[0].to, text(&f.path("backup/demos/a (2).dem")));
+}
+
+#[test]
+fn a_partial_copy_an_ended_studio_left_is_cleared() {
+    let f = Folders::new("left_behind");
+    let demo = f.write("demos/a.dem", b"HLDEMO one");
+    let left = f.write(&format!("backup/demos/a.dem.77{PARTIAL_SUFFIX}"), b"HLD");
+    let fresh = f.write(&format!("backup/demos/b.dem.88{PARTIAL_SUFFIX}"), b"HLD");
+    let hours_ago = SystemTime::now() - Duration::from_secs(3 * 60 * 60);
+    let file = fs::OpenOptions::new().write(true).open(&left).unwrap();
+    file.set_modified(hours_ago).unwrap();
+    drop(file);
+    f.copy(&[&demo]);
+    assert!(!left.exists());
+    assert!(fresh.exists(), "another Studio may be writing it");
+}
+
+/// The game holds the demo it records open to write.
+#[cfg(windows)]
+#[test]
+fn a_demo_still_being_recorded_is_not_backed_up() {
+    let f = Folders::new("recording");
+    let demo = f.write("demos/a.dem", b"HLDEMO half");
+    let recording = fs::OpenOptions::new().append(true).open(&demo).unwrap();
+    let report = f.copy(&[&demo]);
+    assert!(report.failed[0].why.contains("being written"), "{report:?}");
+    assert_eq!(f.backup_files(), Vec::<String>::new());
+    drop(recording);
+    assert!(f.copy(&[&demo]).copied[0].made);
 }

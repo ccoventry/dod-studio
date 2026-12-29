@@ -4,19 +4,18 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use hl_demo_auditor::AuditProgress;
 use native::demo_backup::{
-    self, CopyProgress, CopyReport, CopyRequest, CopyStep, FolderState, Scan, ScanRequest,
+    self, CopyProgress, CopyReport, CopyRequest, FolderState, Scan, ScanRequest,
 };
+use native::messages::demo_backup as messages;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::audit_manager::key_cache_file;
-
-/// The least time between two copy progress events (CLAUDE.md's ~33 ms).
-const PROGRESS_EVERY: Duration = Duration::from_millis(33);
+use crate::copy_throttle::{Moment, throttled};
 
 /// One scan or copy at a time: a scan during a copy would list the demos
 /// still to come as not backed up.
@@ -28,15 +27,22 @@ pub struct DemoBackupManager {
 
 impl DemoBackupManager {
     /// Takes the one place there is, until the answer is dropped. Refused and
-    /// logged when a scan or a copy runs.
-    fn start(&self) -> Result<Running, String> {
+    /// logged, by `not_started`'s line, when a scan or a copy runs.
+    fn start(&self, not_started: fn(&str) -> String) -> Result<Running, String> {
         if self.running.swap(true, Ordering::SeqCst) {
             let why = crate::messages::DEMO_BACKUP_ALREADY_RUNNING.to_string();
-            native::log_markdown(&native::messages::demo_backup::copy_not_started(&why));
+            native::log_markdown(&not_started(&why));
             return Err(why);
         }
         self.cancel.store(false, Ordering::SeqCst);
         Ok(Running(Arc::clone(&self.running)))
+    }
+
+    /// Asks the running job to stop; false when none runs, so that a cancel
+    /// that came before its job started isn't taken for one that worked.
+    fn stop(&self) -> bool {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.running.load(Ordering::SeqCst)
     }
 }
 
@@ -95,7 +101,7 @@ pub async fn scan_demo_backups(
     folders: Vec<String>,
     backups: Vec<String>,
 ) -> Result<Scan, String> {
-    let running = state.start()?;
+    let running = state.start(|why| messages::scan_failed(why))?;
     let cancel = Arc::clone(&state.cancel);
     let request = ScanRequest { folders, backups };
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -120,8 +126,7 @@ pub async fn scan_demo_backups(
 }
 
 /// Copies `demos`, found by a scan of `folders`, to `backup`, emitting
-/// `demo_backup_copy_progress` ([`CopyProgress`]) at most every
-/// [`PROGRESS_EVERY`], and at once when the demo or the step changes.
+/// `demo_backup_copy_progress` ([`CopyProgress`], [`throttled`]).
 /// [`cancel_demo_backup`] stops it; the copies finished by then stay. A demo
 /// that fails is in the report.
 #[tauri::command]
@@ -132,7 +137,7 @@ pub async fn copy_demo_backups(
     folders: Vec<String>,
     backup: String,
 ) -> Result<CopyReport, String> {
-    let running = state.start()?;
+    let running = state.start(|why| messages::copy_not_started(why))?;
     let cancel = Arc::clone(&state.cancel);
     let request = CopyRequest {
         demos,
@@ -141,7 +146,12 @@ pub async fn copy_demo_backups(
     };
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let _running = running;
-        let mut send = throttled(|p| {
+        let moment = |p: &CopyProgress| Moment {
+            demo: p.demo,
+            step: p.step,
+            finished: p.done_bytes == p.total_bytes,
+        };
+        let mut send = throttled(moment, |p| {
             let _ = app_handle.emit("demo_backup_copy_progress", p);
         });
         demo_backup::copy_demos(&request, &key_cache_file(), &cancel, &mut send)
@@ -150,48 +160,46 @@ pub async fn copy_demo_backups(
     .await
 }
 
-/// Stops the running scan or copy at its next file or chunk.
+/// Stops the running scan or copy at its next file or chunk; false when none
+/// runs.
 #[tauri::command]
-pub fn cancel_demo_backup(state: tauri::State<'_, DemoBackupManager>) {
-    state.cancel.store(true, Ordering::SeqCst);
-}
-
-/// Calls `send` with each progress, at most every [`PROGRESS_EVERY`] while it
-/// is about one demo's one step.
-fn throttled(mut send: impl FnMut(&CopyProgress)) -> impl FnMut(&CopyProgress) {
-    let mut last: Option<(Instant, usize, CopyStep)> = None;
-    move |p: &CopyProgress| {
-        let same_step = |&(at, demo, step): &(Instant, usize, CopyStep)| {
-            demo == p.demo && step == p.step && at.elapsed() < PROGRESS_EVERY
-        };
-        let finished = p.done_bytes == p.total_bytes;
-        if !finished && last.as_ref().is_some_and(same_step) {
-            return;
-        }
-        last = Some((Instant::now(), p.demo, p.step));
-        send(p);
-    }
+pub fn cancel_demo_backup(state: tauri::State<'_, DemoBackupManager>) -> bool {
+    state.stop()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn start(manager: &DemoBackupManager) -> Result<Running, String> {
+        manager.start(|why| messages::copy_not_started(why))
+    }
+
     #[test]
     fn a_second_job_is_refused_until_the_first_ends() {
         let manager = DemoBackupManager::default();
-        let first = manager.start().ok();
+        let first = start(&manager).ok();
         assert!(first.is_some());
-        assert!(manager.start().is_err());
+        assert!(start(&manager).is_err());
         drop(first);
-        assert!(manager.start().is_ok());
+        assert!(start(&manager).is_ok());
+    }
+
+    #[test]
+    fn a_cancel_says_whether_there_was_a_job_to_stop() {
+        let manager = DemoBackupManager::default();
+        assert!(!manager.stop());
+        let running = start(&manager).ok();
+        assert!(manager.stop());
+        drop(running);
+        assert!(!manager.stop());
     }
 
     #[test]
     fn a_new_job_forgets_the_last_ones_cancel() {
         let manager = DemoBackupManager::default();
         manager.cancel.store(true, Ordering::SeqCst);
-        let _running = manager.start().ok();
+        let _running = start(&manager).ok();
         assert!(!manager.cancel.load(Ordering::SeqCst));
     }
 
@@ -214,39 +222,6 @@ mod tests {
                 done: 1,
                 current: "D:/demos/a.dem".into(),
             }
-        );
-    }
-
-    #[test]
-    fn a_new_demo_a_new_step_and_the_end_are_sent_at_once() {
-        let mut sent = Vec::new();
-        let at = |step, demo, done_bytes| CopyProgress {
-            step,
-            file: "a.dem".into(),
-            demo,
-            demos: 2,
-            done_bytes,
-            total_bytes: 100,
-        };
-        let mut send = throttled(|p| sent.push((p.step, p.demo, p.done_bytes)));
-        for p in [
-            at(CopyStep::Copying, 1, 0),
-            at(CopyStep::Copying, 1, 10),
-            at(CopyStep::Checking, 1, 25),
-            at(CopyStep::Copying, 2, 50),
-            at(CopyStep::Checking, 2, 100),
-        ] {
-            send(&p);
-        }
-        drop(send);
-        assert_eq!(
-            sent,
-            [
-                (CopyStep::Copying, 1, 0),
-                (CopyStep::Checking, 1, 25),
-                (CopyStep::Copying, 2, 50),
-                (CopyStep::Checking, 2, 100),
-            ]
         );
     }
 }

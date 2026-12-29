@@ -1424,15 +1424,16 @@
               </div>
               <div class="panel-body">
                 <p class="split-hint" data-str="BACKUPS.HINT"></p>
+                <p class="split-hint" data-str="BACKUPS.HINT_MATCHING"></p>
                 <div class="backup-folders">
                   <div>
-                    <label data-str="BACKUPS.DEMO_FOLDERS_LABEL">Folders with demos:</label>
-                    <ul id="backup-demo-folder-list" class="audit-folder-list"></ul>
+                    <span id="backup-demo-folders-label" data-str="BACKUPS.DEMO_FOLDERS_LABEL">Folders with demos:</span>
+                    <ul id="backup-demo-folder-list" class="audit-folder-list" aria-labelledby="backup-demo-folders-label"></ul>
                     <button id="backup-add-demo-folder-btn" type="button" data-str="BACKUPS.ADD_DEMO_FOLDER">Add Folder…</button>
                   </div>
                   <div>
-                    <label data-str="BACKUPS.BACKUP_FOLDERS_LABEL">Backup folders:</label>
-                    <ul id="backup-folder-list" class="audit-folder-list"></ul>
+                    <span id="backup-folders-label" data-str="BACKUPS.BACKUP_FOLDERS_LABEL">Backup folders:</span>
+                    <ul id="backup-folder-list" class="audit-folder-list" aria-labelledby="backup-folders-label"></ul>
                     <button id="backup-add-folder-btn" type="button" data-str="BACKUPS.ADD_BACKUP_FOLDER">Add Backup Folder…</button>
                   </div>
                 </div>
@@ -1440,11 +1441,12 @@
                   <button id="backup-check-btn" class="primary-btn" disabled data-str="BACKUPS.CHECK_BUTTON">Check Backups</button>
                   <button id="backup-copy-btn" class="primary-btn" disabled data-str="BACKUPS.COPY_BUTTON">Back Up</button>
                   <label id="backup-target-wrap" class="backup-target" hidden data-str-title="BACKUPS.TARGET_TITLE"><span data-str="BACKUPS.TARGET_LABEL">to</span> <select id="backup-target"></select></label>
+                  <label id="backup-size-too-wrap" class="backup-target" hidden data-str-title="BACKUPS.SIZE_TOO_TITLE"><input type="checkbox" id="backup-size-too" /> <span data-str="BACKUPS.SIZE_TOO">Also copy size matches</span></label>
                   <button id="backup-cancel-btn" disabled data-str="BACKUPS.CANCEL_BUTTON">Cancel</button>
                 </div>
                 <div id="backup-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
                 <p class="status-indicator">
-                  <span id="backup-status"></span>
+                  <span id="backup-status" aria-live="polite"></span>
                   <br><span id="backup-current" class="text-muted audit-status-current"></span>
                 </p>
               </div>

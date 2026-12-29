@@ -1,15 +1,17 @@
 import { describe, it, expect } from 'vitest';
+import { STRINGS } from './strings.js';
 import {
   afterCopy, backupTotals, copyProgressView, copyQuestion, copyResultLine, demoState, demosToCopy,
-  listedDemos, roomLine, scanProgressView, targetFolder,
+  listedDemos, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 
 const MB = 1024 * 1024;
 const demo = (path, copies = [], more = {}) => ({
   path, size_bytes: 100 * MB, copies, in_cloud: false, unreadable: false, ...more,
 });
-const sure = { path: 'E:\\b\\x.dem', size_only: false };
-const bySize = { path: 'G:\\b\\x.dem', size_only: true };
+const sure = { path: 'E:\\b\\x.dem', likeness: 'ends' };
+const whole = { ...sure, likeness: 'whole' };
+const bySize = { path: 'G:\\b\\x.dem', likeness: 'size_only' };
 
 describe('a demo\'s state (#1331)', () => {
   it('is a size match only when every copy is one', () => {
@@ -27,35 +29,46 @@ describe('a demo\'s state (#1331)', () => {
   it('copies the missing ones only, never one it could not read', () => {
     const demos = [demo('a', [bySize]), demo('b'), demo('c', [], { unreadable: true })];
     expect(demosToCopy(demos).map((d) => d.path)).toEqual(['b']);
+    expect(demosToCopy(demos, true).map((d) => d.path)).toEqual(['a', 'b']);
   });
 
-  it('counts a size match as backed up, and says how many', () => {
+  it('never counts a size match as a sure backup', () => {
     const demos = [demo('a', [sure]), demo('b', [bySize]), demo('c'), demo('d', [], { unreadable: true })];
-    expect(backupTotals(demos)).toEqual({ total: 4, backedUp: 2, sizeOnly: 1, missing: 1, unreadable: 1 });
+    expect(backupTotals(demos)).toEqual({ total: 4, backedUp: 1, sizeOnly: 1, missing: 1, unreadable: 1 });
+    const S = STRINGS.BACKUPS;
+    expect(S.footer(backupTotals(demos))).toBe('Demos checked: 4 | Backed up: 1 | Size match: 1 | Not backed up: 1');
+    expect(S.copyNothing(1)).toMatch(/1 is matched by size only/);
+    expect(S.copyNothing(0)).toBe('Every demo that could be read has a backup.');
+  });
+
+  it('says which copies were compared whole', () => {
+    expect(stateTitle(demo('a', [bySize, whole]))).toMatch(/^Compared whole/);
+    expect(stateTitle(demo('a', [sure]))).toMatch(/middle was not compared/);
+    expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
   });
 });
 
 describe('what there is to copy', () => {
-  const target = (free_bytes) => ({ path: 'E:\\b', exists: true, free_bytes });
+  const target = (free_bytes, kept_free_bytes = 0) => ({ path: 'E:\\b', exists: true, free_bytes, kept_free_bytes });
 
   it('says how much there is and how much room', () => {
-    const demos = [demo('a'), demo('b'), demo('c', [sure])];
+    const demos = [demo('a'), demo('b')];
     expect(roomLine(demos, target(300 * MB))).toBe('200.0 MB to copy, 300.0 MB free.');
-    expect(roomLine(demos, target(150 * MB))).toBe('200.0 MB to copy, and only 150.0 MB free: Studio copies what fits.');
+    expect(roomLine(demos, target(150 * MB))).toBe('200.0 MB to copy, and only 150.0 MB free: Studio copies what fits and leaves 0.0 MB free.');
+    // What Studio keeps free counts too: each of these copies would be refused.
+    expect(roomLine(demos, target(300 * MB, 1024 * MB))).toBe('200.0 MB to copy, and only 300.0 MB free: Studio copies what fits and leaves 1.00 GB free.');
     expect(roomLine(demos, target(null))).toBe('200.0 MB to copy.');
-    expect(roomLine([demo('c', [sure])], target(1))).toBe('');
+    expect(roomLine([], target(1))).toBe('');
     expect(roomLine(demos, null)).toBe('');
   });
 
-  it('asks only before a download or with a backup folder not connected', () => {
+  it('asks only before a download or with a backup folder the check did not look in', () => {
     expect(copyQuestion([demo('a')], [])).toBe('');
-    // One that has a backup downloads nothing.
-    expect(copyQuestion([demo('a', [bySize], { in_cloud: true })], [])).toBe('');
     expect(copyQuestion([demo('a', [], { in_cloud: true })], [])).toBe(
       '1 demo (100.0 MB) is only in the cloud, so backing it up downloads it first. Back up anyway?',
     );
     expect(copyQuestion([demo('a')], ['F:\\usb'])).toBe(
-      "A backup folder isn't connected (F:\\usb), so demos that are only backed up there get another copy. Back up anyway?",
+      "The check didn't look in F:\\usb, which wasn't connected, so demos that are only backed up there get another copy. Back up anyway?",
     );
   });
 
@@ -95,7 +108,7 @@ describe('after a copy', () => {
 
   it('gives each copied demo its copy and each failed one its reason', () => {
     const [a, b, c, d] = afterCopy([demo('a', [], { failed: 'before', in_cloud: true }), demo('b'), demo('c'), demo('d')], report);
-    expect(a.copies).toEqual([{ path: 'E:\\b\\a.dem', size_only: false }]);
+    expect(a.copies).toEqual([{ path: 'E:\\b\\a.dem', likeness: 'whole' }]);
     expect([a.failed, a.in_cloud]).toEqual(['', false]);
     expect(demoState(b)).toBe('contents');
     expect([c.failed, demoState(c)]).toEqual(['c could not be read: gone', 'missing']);

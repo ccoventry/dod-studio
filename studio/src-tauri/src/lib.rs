@@ -22,6 +22,7 @@ mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
 mod copy_progress;
+mod copy_throttle;
 mod crash_maps_manager;
 mod crash_notice_cmd;
 mod damaged_demo_notices;

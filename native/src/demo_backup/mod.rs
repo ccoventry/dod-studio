@@ -13,19 +13,24 @@
 //!
 //! A backup folder inside a scanned folder is fine: its files count as backups,
 //! not as demos to back up. A scanned folder inside a backup folder is
-//! refused, since its demos would be their own backups.
+//! refused, since its demos would be their own backups, by whatever paths the
+//! two were picked (`sys::file_identity`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-use hl_demo_auditor::{AuditProgress, KeyCache, Likeness, find_folder_backups, scan_roots};
+use hl_demo_auditor::{
+    AuditProgress, BackupSearch, KeyCache, Likeness, find_folder_backups, scan_roots_and_left_out,
+};
 use serde::Serialize;
 
 use crate::log_markdown;
 use crate::messages::demo_backup as messages;
+use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::sys::cloud_file::CloudCheck;
+use crate::sys::file_identity::is_same_file;
 
 mod copy;
 mod layout;
@@ -69,6 +74,8 @@ pub struct FolderState {
     pub exists: bool,
     /// Free bytes on its drive; `None` when that can't be told.
     pub free_bytes: Option<u64>,
+    /// How many of those a copy job leaves free.
+    pub kept_free_bytes: u64,
 }
 
 /// Each of `folders` as it is now. Asks the drives again, so a drive plugged
@@ -86,6 +93,7 @@ pub fn folder_states(folders: &[String]) -> Vec<FolderState> {
                 free_bytes: exists
                     .then(|| crate::sys::disk::get_available_bytes(path))
                     .flatten(),
+                kept_free_bytes: FREE_SPACE_HEADROOM_BYTES,
             }
         })
         .collect()
@@ -102,8 +110,7 @@ pub struct ScanRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BackupCopy {
     pub path: String,
-    /// Matched by its size alone: one of the two is only in the cloud.
-    pub size_only: bool,
+    pub likeness: Likeness,
 }
 
 /// One demo in the scanned folders, backed up when `copies` isn't empty.
@@ -112,7 +119,7 @@ pub struct ScannedDemo {
     pub path: String,
     pub size_bytes: u64,
     pub copies: Vec<BackupCopy>,
-    /// Not backed up, and copying it downloads it from the cloud first.
+    /// Not surely backed up, and copying it downloads it from the cloud first.
     pub in_cloud: bool,
     /// It couldn't be read, so it can't be compared.
     pub unreadable: bool,
@@ -127,6 +134,9 @@ pub struct Scan {
     /// them was looked at.
     pub missing_folders: Vec<String>,
     pub missing_backups: Vec<String>,
+    /// Folders inside the others whose demos were not looked at: links to a
+    /// folder elsewhere, and ones that can't be opened.
+    pub left_out: Vec<String>,
     /// Cancelled: `demos` is empty, since half an answer would call demos not
     /// backed up whose copies it never reached.
     pub cancelled: bool,
@@ -142,23 +152,39 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: Option<Sender<AuditProgress>>,
 ) -> Result<Scan, BackupError> {
+    let mut cloud = CloudCheck::new();
+    let mut in_cloud = |path: &Path| cloud.is_online_only(path);
+    let scan = scan_with(request, cache_file, &mut in_cloud, cancel, progress)?;
+    if !scan.cancelled {
+        cloud.log_drives_met();
+    }
+    Ok(scan)
+}
+
+/// [`scan`] with the files that are only in the cloud told by `in_cloud`.
+fn scan_with(
+    request: &ScanRequest,
+    cache_file: &Path,
+    in_cloud: &mut dyn FnMut(&Path) -> bool,
+    cancel: &AtomicBool,
+    progress: Option<Sender<AuditProgress>>,
+) -> Result<Scan, BackupError> {
     let started = Instant::now();
     let (roots, backups) = check_folders(&request.folders, &request.backups)
         .inspect_err(|e| log_markdown(&messages::scan_failed(e)))?;
     log_markdown(&messages::scan_started(roots.len(), backups.len()));
 
-    let (demos, copies) = list_files(&roots, &backups, cancel, &progress);
+    let listed = list_files(&roots, &backups, cancel, &progress);
     let mut cache = KeyCache::load(cache_file);
-    let mut cloud = CloudCheck::new();
-    let found = find_folder_backups(
-        &demos,
-        &copies,
-        &mut |path| cloud.is_online_only(path),
+    let mut search = BackupSearch {
+        in_cloud: &mut *in_cloud,
+        cache: &mut cache,
         cancel,
-        &progress,
-        &mut cache,
-    );
-    if found.is_some() {
+        progress: &progress,
+    };
+    let found = find_folder_backups(&listed.demos, &listed.copies, &mut search);
+    // What is in a folder left out was not found, and is not gone.
+    if found.is_some() && listed.left_out.is_empty() {
         let walked: Vec<PathBuf> = roots
             .iter()
             .chain(&backups)
@@ -180,29 +206,49 @@ pub fn scan(
         log_markdown(&messages::scan_cancelled(secs));
         return Ok(scan);
     };
-    scan.demos = found
-        .demos
-        .into_iter()
-        .map(|demo| ScannedDemo {
-            in_cloud: demo.copies.is_empty()
-                && !demo.unreadable
-                && cloud.is_online_only(&demo.path),
+    // A drive that went away during the walk is named itself, not each of its
+    // folders.
+    let went_away = |folder: &Path| {
+        let mut missing = scan.missing_folders.iter().chain(&scan.missing_backups);
+        missing.any(|gone| folder.starts_with(gone))
+    };
+    let left_out = listed.left_out.iter().filter(|f| !went_away(f));
+    let left_out = left_out.map(|f| text(f)).collect();
+    scan.left_out = left_out;
+    let links_possible = share_a_drive(&roots, &backups);
+    for demo in found.demos {
+        // A hard link to the demo is the demo, not a second copy.
+        let copies: Vec<BackupCopy> = demo
+            .copies
+            .into_iter()
+            .filter(|copy| !links_possible || !is_same_file(&copy.path, &demo.path))
+            .map(|copy| BackupCopy {
+                path: text(&copy.path),
+                likeness: copy.likeness,
+            })
+            .collect();
+        let surely = copies.iter().any(|c| c.likeness != Likeness::SizeOnly);
+        scan.demos.push(ScannedDemo {
+            in_cloud: !surely && !demo.unreadable && in_cloud(&demo.path),
             path: text(&demo.path),
             size_bytes: demo.size,
-            copies: demo
-                .copies
-                .into_iter()
-                .map(|copy| BackupCopy {
-                    path: text(&copy.path),
-                    size_only: copy.likeness == Likeness::SizeOnly,
-                })
-                .collect(),
+            copies,
             unreadable: demo.unreadable,
-        })
-        .collect();
-    cloud.log_drives_met();
+        });
+    }
     log_markdown(&messages::scan_ended(&scan, found.reads, secs));
     Ok(scan)
+}
+
+/// Whether a file in `roots` can be one in `backups` by another name: only
+/// files on one drive can, and only then is each pair worth asking about.
+fn share_a_drive(roots: &[Root], backups: &[Root]) -> bool {
+    let drives = |roots: &[Root]| -> Vec<u64> {
+        let known = roots.iter().filter_map(|r| r.identity);
+        known.map(|id| id.volume()).collect()
+    };
+    let of_backups = drives(backups);
+    drives(roots).iter().any(|drive| of_backups.contains(drive))
 }
 
 /// The folders with demos and the backup folders that are there, once it is
@@ -222,7 +268,7 @@ fn check_folders(
     for root in &roots {
         if let Some(backup) = backup_roots
             .iter()
-            .find(|b| root.canonical.starts_with(&b.canonical))
+            .find(|backup| backup.place_of(root).is_some())
         {
             return Err(BackupError::InsideBackup {
                 folder: root.given.clone(),
@@ -233,27 +279,48 @@ fn check_folders(
     Ok((roots, backup_roots))
 }
 
-/// The demos in `roots`, without those in a backup folder inside one of them,
-/// and the demos in `backups`, both by path.
+/// The demo files on both sides, by path.
+struct Listed {
+    /// Without those in a backup folder inside a scanned one.
+    demos: Vec<PathBuf>,
+    copies: Vec<PathBuf>,
+    /// [`Scan::left_out`].
+    left_out: Vec<PathBuf>,
+}
+
 fn list_files(
     roots: &[Root],
     backups: &[Root],
     cancel: &AtomicBool,
     progress: &Option<Sender<AuditProgress>>,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
+) -> Listed {
     let walk = |roots: &[Root]| {
         let folders: Vec<PathBuf> = roots.iter().map(|r| r.given.clone()).collect();
-        let mut files = scan_roots(&folders, cancel, progress);
-        files.sort();
-        files
+        let mut walked = scan_roots_and_left_out(&folders, cancel, progress);
+        walked.demos.sort();
+        walked
     };
-    let mut demos = walk(roots);
-    demos.retain(|demo| {
-        !roots
-            .iter()
-            .any(|root| backups.iter().any(|backup| root.has_in(demo, backup)))
-    });
-    (demos, walk(backups))
+    // Each backup folder inside a scanned one, by the path the walk finds it.
+    let of_backups: Vec<PathBuf> = roots
+        .iter()
+        .flat_map(|root| {
+            let places = backups.iter().filter_map(|backup| root.place_of(backup));
+            places.map(|place| root.given.join(place))
+        })
+        .collect();
+    let mut found = walk(roots);
+    let in_backup = |path: &Path| of_backups.iter().any(|backup| path.starts_with(backup));
+    found.demos.retain(|demo| !in_backup(demo));
+    let copies = walk(backups);
+    let mut left_out = found.left_out;
+    left_out.extend(copies.left_out);
+    left_out.sort();
+    left_out.dedup();
+    Listed {
+        demos: found.demos,
+        copies: copies.demos,
+        left_out,
+    }
 }
 
 fn missing(folders: &[String]) -> Vec<String> {

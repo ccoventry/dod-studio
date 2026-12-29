@@ -33,10 +33,12 @@ fn find(
     find_folder_backups(
         demos,
         backups,
-        &mut |path| cloud.iter().any(|c| c == path),
-        &AtomicBool::new(false),
-        &None,
-        cache,
+        &mut BackupSearch {
+            in_cloud: &mut |path| cloud.iter().any(|c| c == path),
+            cache,
+            cancel: &AtomicBool::new(false),
+            progress: &None,
+        },
     )
     .unwrap()
 }
@@ -58,7 +60,7 @@ fn a_renamed_copy_in_another_folder_counts_and_a_demo_with_none_does_not() {
         &[],
         &mut KeyCache::default(),
     );
-    assert_eq!(copies(&found.demos[0]), [(&*copy, Likeness::Contents)]);
+    assert_eq!(copies(&found.demos[0]), [(&*copy, Likeness::Ends)]);
     assert_eq!(found.demos[1].path, missing);
     assert_eq!(found.demos[1].copies, []);
     // The demo whose size no backup has is not opened.
@@ -79,7 +81,7 @@ fn every_folder_holding_the_demo_is_listed_by_path() {
     );
     assert_eq!(
         copies(&found.demos[0]),
-        [(&*nas, Likeness::Contents), (&*usb, Likeness::Contents)]
+        [(&*nas, Likeness::Ends), (&*usb, Likeness::Ends)]
     );
 }
 
@@ -120,7 +122,7 @@ fn a_remembered_file_in_the_cloud_is_matched_by_what_it_held() {
     let mut cache = KeyCache::default();
     find(std::slice::from_ref(&demo), &backups, &[], &mut cache);
     let found = find(&[demo], &backups, &backups, &mut cache);
-    assert_eq!(copies(&found.demos[0]), [(&*same, Likeness::Contents)]);
+    assert_eq!(copies(&found.demos[0]), [(&*same, Likeness::Ends)]);
     assert_eq!(found.reads, 0);
 }
 
@@ -201,10 +203,12 @@ fn a_cancel_gives_no_answer() {
     let found = find_folder_backups(
         &demo,
         &demo,
-        &mut |_| false,
-        &AtomicBool::new(true),
-        &None,
-        &mut KeyCache::default(),
+        &mut BackupSearch {
+            in_cloud: &mut |_| false,
+            cache: &mut KeyCache::default(),
+            cancel: &AtomicBool::new(true),
+            progress: &None,
+        },
     );
     assert_eq!(found, None);
 }
@@ -217,4 +221,41 @@ fn a_file_has_the_name_the_duplicates_check_gives_it() {
     let demo = f.write("demos/a.dem", &demo_of(1));
     assert_eq!(canonical_unopened(&demo), fs::canonicalize(&demo).unwrap());
     assert_eq!(stamp_unopened(&demo), crate::stamp(&demo));
+}
+
+/// A copy with the right size and ends can still have a bad middle, so the
+/// answer says which copies were compared whole.
+#[test]
+fn a_copy_is_whole_only_when_every_byte_of_both_was_read() {
+    let f = Folders::new("whole");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    let likeness =
+        |cache: &mut KeyCache| find(&demo, &copy, &[], cache).demos[0].copies[0].likeness;
+    for path in [&demo[0], &copy[0]] {
+        assert_eq!(likeness(&mut cache), Likeness::Ends);
+        let (canonical, stamp) = (canonical_unopened(path), stamp_unopened(path).unwrap());
+        cache.remember_contents(&canonical, stamp, crate::content_hashes(path).unwrap());
+    }
+    assert_eq!(likeness(&mut cache), Likeness::Whole);
+}
+
+#[test]
+fn the_walk_names_the_folders_it_left_out() {
+    let f = Folders::new("left_out");
+    f.write("demos/a.dem", &demo_of(1));
+    f.write("demos/node_modules/never.dem", &demo_of(1));
+    let deep: PathBuf = std::iter::repeat_n("d", 33).collect();
+    f.write(&format!("demos/{}/b.dem", deep.display()), &demo_of(2));
+    let gone = f.0.join("gone");
+    let walked = crate::scan_roots_and_left_out(
+        &[f.0.join("demos"), gone.clone()],
+        &AtomicBool::new(false),
+        &None,
+    );
+    assert_eq!(walked.demos, [f.0.join("demos/a.dem")]);
+    let mut left_out = walked.left_out;
+    left_out.sort();
+    assert_eq!(left_out, [f.0.join("demos").join(deep), gone]);
 }

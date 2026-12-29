@@ -8,12 +8,17 @@
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use crate::sys::file_identity::FileIdentity;
+
 /// A folder the user picked, as given and as its canonical path. Files are
 /// walked under `given` and compared under `canonical`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Root {
     pub(super) given: PathBuf,
     pub(super) canonical: PathBuf,
+    /// Which folder it is by any path: a mapped drive and its network name
+    /// have canonical paths of their own.
+    pub(super) identity: Option<FileIdentity>,
 }
 
 impl Root {
@@ -21,30 +26,48 @@ impl Root {
         Self {
             given: given.to_path_buf(),
             canonical: std::fs::canonicalize(given).unwrap_or_else(|_| given.to_path_buf()),
+            identity: FileIdentity::of(given),
         }
     }
 
-    /// Whether `file`, walked under this folder, is inside `other`.
-    pub(super) fn has_in(&self, file: &Path, other: &Root) -> bool {
-        file.strip_prefix(&self.given)
-            .is_ok_and(|rest| self.canonical.join(rest).starts_with(&other.canonical))
+    /// `other`'s path below this folder, empty when they are one folder, and
+    /// `None` when it is elsewhere.
+    pub(super) fn place_of(&self, other: &Root) -> Option<PathBuf> {
+        let is_this = |folder: &Path| {
+            folder == self.canonical
+                || (self.identity.is_some() && FileIdentity::of(folder) == self.identity)
+        };
+        let here = other.canonical.ancestors().find(|folder| is_this(folder))?;
+        other
+            .canonical
+            .strip_prefix(here)
+            .ok()
+            .map(Path::to_path_buf)
     }
 }
 
 /// `folders` that are there, without repeats or a folder inside another of
 /// them, whose walk finds its demos already.
 pub(super) fn outermost_roots(folders: &[String]) -> Vec<Root> {
+    outermost(folders, |folder| folder.is_dir())
+}
+
+/// [`outermost_roots`] with the folders that aren't there now too.
+pub(super) fn outermost_listed(folders: &[String]) -> Vec<Root> {
+    outermost(folders, |_| true)
+}
+
+fn outermost(folders: &[String], wanted: impl Fn(&Path) -> bool) -> Vec<Root> {
     let mut roots: Vec<Root> = Vec::new();
     for folder in folders.iter().map(|f| Path::new(f.trim())) {
-        if folder.as_os_str().is_empty() || !folder.is_dir() {
+        if folder.as_os_str().is_empty() || !wanted(folder) {
             continue;
         }
         let root = Root::new(folder);
-        let inside = |a: &Root, b: &Root| a.canonical.starts_with(&b.canonical);
-        if roots.iter().any(|other| inside(&root, other)) {
+        if roots.iter().any(|other| other.place_of(&root).is_some()) {
             continue;
         }
-        roots.retain(|other| !inside(other, &root));
+        roots.retain(|other| root.place_of(other).is_none());
         roots.push(root);
     }
     roots
@@ -58,6 +81,8 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    /// `roots` are all the listed folders, there or not, so that a folder
+    /// keeps its name while another one's drive is away.
     pub(super) fn new(roots: &[Root]) -> Self {
         let parts: Vec<Vec<String>> = roots.iter().map(|r| names_in(&r.given)).collect();
         let named = roots
@@ -76,6 +101,12 @@ impl Layout {
             let plain = rest.components().all(|c| matches!(c, Component::Normal(_)));
             (plain && rest.file_name().is_some()).then(|| name.join(rest))
         })
+    }
+
+    /// The listed folder `demo` is in.
+    pub(super) fn folder_of(&self, demo: &Path) -> Option<&Path> {
+        let mut folders = self.named.iter().map(|(folder, _)| folder.as_path());
+        folders.find(|folder| demo.starts_with(folder))
     }
 }
 
@@ -181,6 +212,7 @@ mod tests {
         let root = |path: &str| Root {
             given: PathBuf::from(path),
             canonical: PathBuf::from(path),
+            identity: None,
         };
         let layout = Layout::new(&[root("/games/demos"), root("/old/pov")]);
         let place = |demo: &str| layout.place_of(Path::new(demo));
