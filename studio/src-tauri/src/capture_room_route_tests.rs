@@ -1493,26 +1493,30 @@ fn a_hold_deletes_no_kept_take_for_a_clip_to_spare() {
 }
 
 /// A hold for another drive sends its clip there at the clip's own size, so
-/// this batch's takes there don't raise what it asks for either.
+/// this batch's takes there don't raise what it asks for either. Nor does
+/// what exports have claimed there, which it only waits for.
 #[test]
 fn a_hold_for_another_drive_asks_for_no_clip_to_spare() {
-    let batch = Batch::with_a_take_on_e();
-    let fx = Fx::default();
-    let check = batch
-        .router(take_on_e(Some(10 * GB), 10 * GB), &fx)
-        .check(1);
-    let check = check.expect("the batch holds");
-    assert_eq!(check.waiting_on, e_drive());
-    assert_eq!(check.cleanup_pieces(), (vec![20 * GB], None));
+    for claimed in [0, 50 * GB] {
+        let batch = Batch::with_a_take_on_e();
+        let fx = Fx::default();
+        let mut read = take_on_e(Some(10 * GB), 10 * GB);
+        read.exports.insert("e", claimed);
+        let check = batch.router(read, &fx).check(1).expect("the batch holds");
+        assert_eq!(check.waiting_on, e_drive());
+        assert_eq!(check.resume_extra_bytes(), claimed);
+        assert_eq!(check.cleanup_pieces(), (vec![20 * GB], None));
+    }
 }
 
 /// The clip's own drive can't be read, e has the room, and the clip can't be
 /// sent before the game says it holds: the hold stays, with nothing for
-/// clean-up to delete on e. Room exports have claimed there is asked for.
+/// clean-up to delete on e. Nor when exports have claimed most of that room:
+/// they give it back as they end, and a deleted take is gone.
 #[test]
 fn a_hold_for_a_drive_with_room_deletes_nothing_there() {
     const KEPT: [(&str, u64); 2] = [("e", 30 * GB), ("e", 30 * GB)];
-    for (claimed, deleted) in [(0, vec![]), (390 * GB, vec![0])] {
+    for claimed in [0, 390 * GB] {
         let batch = Batch::new();
         batch.clip_before_stops();
         lock_or_recover(&batch.state).watching = Some(1);
@@ -1528,7 +1532,8 @@ fn a_hold_for_a_drive_with_room_deletes_nothing_there() {
         assert_eq!(look.waiting_on, e_drive());
         assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
         assert!(!look.resume(), "not let go toward h");
-        assert_eq!(deletes(&look, "e", &KEPT), deleted, "{claimed} claimed");
+        let deleted = deletes(&look, "e", &KEPT);
+        assert!(deleted.is_empty(), "{claimed} claimed: {deleted:?}");
     }
 }
 
