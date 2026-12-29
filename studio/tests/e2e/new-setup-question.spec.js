@@ -55,7 +55,7 @@ test('just the commands asks for two steps, by keyboard too', async ({ page }) =
   expect(await saved(page, 'setup_dismissed')).toBe(false);
   // One line in place of the checklist, for what the answer needs alone.
   await expect(notice(page)).toContainText("Setup isn't finished: Half-Life and HLAE are missing.");
-  await expect(page.locator('#master-demo-table')).toBeVisible();
+  await expect(page.getByText('No demos yet. Add some with + Add demos')).toBeVisible();
   await notice(page).getByRole('button', { name: 'Open Setup' }).click();
   await expect(page.locator('#setup-step-title')).toHaveText('2. Set up Day of Defeat for movies');
 });
