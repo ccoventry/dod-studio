@@ -68,7 +68,7 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
     ),
     (
         "client.dll+0x4a3f0",
-        "The map places a model that this demo never loaded, most likely because it was recorded on another build of the map (#1495). The hook guards this; its map_model_guard log line says why it didn't.",
+        "The map places a model that wasn't loaded: the demo being played doesn't name it, or its file is missing from the install (#1495). Other demos on this map can play fine. The hook guards this; its map_model_guard log line says why it didn't.",
     ),
     (
         "client.dll+0x888a9",
@@ -267,6 +267,17 @@ mod tests {
 [13:00:04.001] [demo     4.000] [dodstudio_goldsrc_hooks] CRASH:   eip=0x3d06c839 eax=0x0
 [13:00:04.002] [demo     4.000] [dodstudio_goldsrc_hooks] CRASH:   [esp+0x010] hw.dll+0x6c900
 ";
+
+    /// A crash is remembered by map, so its cause is shown for every demo on it.
+    #[test]
+    fn no_known_cause_speaks_of_one_demo_as_this_one() {
+        for (site, cause) in KNOWN_CRASHES {
+            assert!(
+                !cause.to_lowercase().contains("this demo"),
+                "{site}: {cause}"
+            );
+        }
+    }
 
     #[test]
     fn reads_the_last_sessions_crash_and_the_map_it_was_on() {

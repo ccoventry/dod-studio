@@ -7,9 +7,9 @@
 //! itself, in a loop inside `CStudioModelRenderer::StudioDrawModel`
 //! (`client.dll+0x4a3e0`; `env_models` has how they get there). Which models
 //! are placed comes from the player's copy of the map; which are loaded comes
-//! from the demo, whose server named every model it used. A demo recorded on
-//! another build of the map can lack one. The engine's `Mod_Extradata` then
-//! returns NULL for it, and the loop reads the model's header without a check:
+//! from the demo, whose server named every model it used. When one of the
+//! map's isn't loaded, the engine's `Mod_Extradata` returns NULL for it, and
+//! the loop reads the model's header without a check:
 //!
 //! ```text
 //! CRASH: access violation (0xc0000005) at client.dll+0x4a3f0 -- reading 0xa8
@@ -17,16 +17,14 @@
 //!
 //! Two HLTV demos of early 2004 do that at load on both engine builds: today's
 //! `dod_donner` places `models/mapmodels/wood_barrel1.mdl` twice, and neither
-//! demo loads it.
+//! demo names it. Most likely their server ran another build of the map.
 //!
 //! ## The fix: leave that model out
 //!
 //! A detour right after the call. A model with a header is drawn as before.
 //! Without one, the stub goes on with the next, by the way the loop itself
 //! takes for a model out of sight, once the call's one argument is off the
-//! stack. The renderer keeps the last header it had, not the NULL. The demo's
-//! server most likely ran a build of the map without that model, so the player
-//! never saw it either.
+//! stack. The renderer keeps the last header it had, not the NULL.
 //!
 //! It is on by default, like `tempent_fix`: it only acts where the game would
 //! otherwise end. `GOLDSRC_HOOKS_MAP_MODEL_GUARD=0` turns it off for a session.
@@ -64,22 +62,26 @@ const NAME_LEN: usize = 64;
 /// Where the stub goes for a model with a header, and for one without.
 static RESUME: AtomicUsize = AtomicUsize::new(0);
 static SKIP_TO: AtomicUsize = AtomicUsize::new(0);
-/// How many draws were skipped, and `esi` at the last one.
+/// How many draws were skipped, and how many [`poll`] has looked at.
 static SKIPPED: AtomicU32 = AtomicU32::new(0);
-static LAST: AtomicUsize = AtomicUsize::new(0);
+static LOOKED_AT: AtomicU32 = AtomicU32::new(0);
+/// `esi` at each skipped model since [`poll`] last looked, by the loop's own
+/// count of models left in `ebx`: 1 to 192, where `AddEnvModel` stops.
+static MISSING: [AtomicUsize; MAX_MODELS + 1] = [const { AtomicUsize::new(0) }; MAX_MODELS + 1];
+const MAX_MODELS: usize = 192;
 /// The `client.dll` base the jump was written into, or 0.
 static INSTALLED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// See [`detour::Detour`] on why it is never undone.
 static DETOUR: Mutex<Option<detour::Detour>> = Mutex::new(None);
-/// What [`poll`] logged last: the count and the model's name.
-static LOGGED: Mutex<(u32, String)> = Mutex::new((0, String::new()));
+/// The models [`poll`] has named on this map.
+static NAMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The stub, hand-assembled.
 ///
 /// ```asm
 /// test eax, eax
 /// jnz  .game
-/// mov  [LAST], esi
+/// mov  [ebx*4 + MISSING], esi
 /// lock inc dword ptr [SKIPPED]
 /// add  esp, 4                      ; Mod_Extradata's argument
 /// jmp  dword ptr [SKIP_TO]
@@ -87,10 +89,10 @@ static LOGGED: Mutex<(u32, String)> = Mutex::new((0, String::new()));
 /// <the stolen instructions>
 /// jmp  dword ptr [RESUME]
 /// ```
-fn stub(last: usize, skipped: usize, skip_to: usize, resume: usize) -> Vec<u8> {
+fn stub(missing: usize, skipped: usize, skip_to: usize, resume: usize) -> Vec<u8> {
     let absolute = |address: usize| (address as u32).to_le_bytes();
-    let mut skip = vec![0x89, 0x35]; // mov [abs32], esi
-    skip.extend_from_slice(&absolute(last));
+    let mut skip = vec![0x89, 0x34, 0x9d]; // mov [ebx*4 + abs32], esi
+    skip.extend_from_slice(&absolute(missing));
     skip.extend_from_slice(&[0xf0, 0xff, 0x05]); // lock inc dword ptr [abs32]
     skip.extend_from_slice(&absolute(skipped));
     skip.extend_from_slice(&[0x83, 0xc4, 0x04]); // add esp, 4
@@ -123,7 +125,7 @@ unsafe fn install_at(top: usize) -> Result<detour::Detour, String> {
     RESUME.store(target + STOLEN.len(), Ordering::Release);
     SKIP_TO.store(top + NEXT_AT, Ordering::Release);
     let code = stub(
-        LAST.as_ptr() as usize,
+        MISSING.as_ptr() as usize,
         SKIPPED.as_ptr() as usize,
         SKIP_TO.as_ptr() as usize,
         RESUME.as_ptr() as usize,
@@ -178,7 +180,7 @@ pub fn install() {
     }
     // The status line and `poll` must not speak for an earlier copy.
     INSTALLED_BASE.store(0, Ordering::Release);
-    LAST.store(0, Ordering::Release);
+    forget_map();
     let report = match install_in(base) {
         Ok(detour) => {
             *lock_recover::lock_or_recover(&DETOUR) = Some(detour);
@@ -203,34 +205,44 @@ fn name_of(stored: &[u8]) -> String {
     String::from_utf8_lossy(&stored[..end]).into_owned()
 }
 
-/// Whether a skip is worth a log line: a model not named last time, or ten
-/// times as many as then. The count grows with every frame.
-fn due(logged: &(u32, String), now: u32, name: &str) -> bool {
-    logged.1 != name || crate::tempent_fix::worth_logging(logged.0, now)
+/// Starts over with the next map, whose models are named again.
+pub fn forget_map() {
+    for slot in &MISSING {
+        slot.store(0, Ordering::Release);
+    }
+    lock_recover::lock_or_recover(&NAMED).clear();
 }
 
-/// Logs a model that was left out. Runs every frame from `commands::poll`, on
-/// the engine's thread as the draws do; one atomic load until one was.
+/// Logs each model that was left out, once for a map. Runs every frame from
+/// `commands::poll`, on the engine's thread as the draws do; two atomic loads
+/// while none is.
 pub fn poll() {
-    let last = LAST.load(Ordering::Acquire);
-    if last < NAME_BACK {
+    let skipped = SKIPPED.load(Ordering::Acquire);
+    if LOOKED_AT.load(Ordering::Relaxed) == skipped {
         return;
     }
-    LAST.store(0, Ordering::Release);
-    // Safety: `last` is `esi` from a draw since the last frame: it points
-    // into the table in client.dll's own data, past the name it steps back to.
-    let stored = unsafe { std::slice::from_raw_parts((last - NAME_BACK) as *const u8, NAME_LEN) };
-    let (name, now) = (name_of(stored), SKIPPED.load(Ordering::Relaxed));
-    let mut logged = lock_recover::lock_or_recover(&LOGGED);
-    if !due(&logged, now, &name) {
-        return;
+    LOOKED_AT.store(skipped, Ordering::Relaxed);
+    let mut named = lock_recover::lock_or_recover(&NAMED);
+    for slot in &MISSING {
+        let stored = slot.swap(0, Ordering::AcqRel);
+        if stored < NAME_BACK {
+            continue;
+        }
+        // Safety: `esi` from a draw since the last frame: it points into the
+        // table in client.dll's own data, past the name it steps back to.
+        let name = name_of(unsafe {
+            std::slice::from_raw_parts((stored - NAME_BACK) as *const u8, NAME_LEN)
+        });
+        if named.contains(&name) {
+            continue;
+        }
+        unsafe {
+            crate::debug::report(&format!(
+                "map_model_guard: the map places {name}, but it isn't loaded (the demo doesn't name it, or its file is missing here) -- left out instead of crashing the game (#1495)"
+            ))
+        };
+        named.push(name);
     }
-    unsafe {
-        crate::debug::report(&format!(
-            "map_model_guard: the map places {name}, which this demo never loaded -- left out instead of crashing (draws skipped so far: {now})"
-        ))
-    };
-    *logged = (now, name);
 }
 
 /// The `ds_debug_status` line, or `None` when it was never installed.
@@ -238,14 +250,18 @@ pub fn status_line() -> Option<String> {
     if INSTALLED_BASE.load(Ordering::Relaxed) == 0 {
         return None;
     }
-    let what = match SKIPPED.load(Ordering::Relaxed) {
-        0 => "none left out".to_string(),
-        n => format!(
-            "draws skipped: {n}, last {}",
-            lock_recover::lock_or_recover(&LOGGED).1
-        ),
+    Some(status_text(
+        SKIPPED.load(Ordering::Relaxed),
+        &lock_recover::lock_or_recover(&NAMED),
+    ))
+}
+
+fn status_text(skipped: u32, named: &[String]) -> String {
+    let on_this_map = match named {
+        [] => String::new(),
+        names => format!("; left out on this map: {}", names.join(", ")),
     };
-    Some(format!("map model crash guard: on, {what}"))
+    format!("map model crash guard: on, draws skipped: {skipped}{on_this_map}")
 }
 
 #[cfg(test)]
@@ -259,8 +275,8 @@ mod tests {
             stub(0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444),
             vec![
                 0x85, 0xc0,                               // test eax, eax
-                0x75, 0x16,                               // jnz  .game
-                0x89, 0x35, 0x11, 0x11, 0x11, 0x11,       // mov  [LAST], esi
+                0x75, 0x17,                               // jnz  .game
+                0x89, 0x34, 0x9d, 0x11, 0x11, 0x11, 0x11, // mov  [ebx*4 + MISSING], esi
                 0xf0, 0xff, 0x05, 0x22, 0x22, 0x22, 0x22, // lock inc dword [SKIPPED]
                 0x83, 0xc4, 0x04,                         // add  esp, 4
                 0xff, 0x25, 0x33, 0x33, 0x33, 0x33,       // jmp  dword [SKIP_TO]
@@ -297,19 +313,22 @@ mod tests {
     }
 
     #[test]
-    fn a_model_is_logged_once_and_then_by_tens() {
-        let logged = (4, "models/a.mdl".to_string());
-        assert!(due(&logged, 5, "models/b.mdl"), "another model");
-        assert!(!due(&logged, 9, "models/a.mdl"));
-        assert!(due(&logged, 10, "models/a.mdl"));
-        assert!(due(&(0, String::new()), 1, "models/a.mdl"));
+    fn the_status_line_names_what_is_left_out() {
+        assert_eq!(
+            status_text(0, &[]),
+            "map model crash guard: on, draws skipped: 0"
+        );
+        assert_eq!(
+            status_text(6, &["models/a.mdl".to_string(), "models/b.mdl".to_string()]),
+            "map model crash guard: on, draws skipped: 6; left out on this map: models/a.mdl, models/b.mdl"
+        );
     }
 
     /// The game's loop, byte for byte where the guard reads or writes it, run
     /// over three stored models with a stand-in for `Mod_Extradata`.
     #[cfg(target_arch = "x86")]
     #[test]
-    fn a_model_without_a_header_is_left_out_and_the_rest_are_drawn() {
+    fn every_model_without_a_header_is_left_out_and_named() {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
         };
@@ -368,6 +387,7 @@ mod tests {
             table[index * 0xb0 + 0xac..][..4].copy_from_slice(&model.to_le_bytes());
         }
         table[0xb0..0xb0 + 12].copy_from_slice(b"models/b.mdl");
+        table[2 * 0xb0..2 * 0xb0 + 12].copy_from_slice(b"models/c.mdl");
         let mut renderer = [0u8; 0x80];
         let draw: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(at) };
         let first = table.as_ptr() as usize + NAME_BACK;
@@ -375,15 +395,18 @@ mod tests {
         draw(first, renderer.as_mut_ptr() as usize);
         assert_eq!(DRAWN.load(Ordering::Relaxed), 2);
         assert_eq!(SKIPPED.load(Ordering::Relaxed), 1);
-        assert_eq!(LAST.load(Ordering::Relaxed), first + 0xb0);
-        assert_eq!(name_of(&table[0xb0..0xb0 + NAME_LEN]), "models/b.mdl");
+        poll();
+        assert_eq!(*NAMED.lock().unwrap(), ["models/b.mdl"]);
 
-        // The last one missing: the renderer keeps the header it had.
+        // The next map, with two missing, the last one among them: both are
+        // named, and the renderer keeps the header it had.
+        forget_map();
         table[2 * 0xb0 + 0xac..][..4].fill(0);
         draw(first, renderer.as_mut_ptr() as usize);
         assert_eq!(DRAWN.load(Ordering::Relaxed), 3);
         assert_eq!(SKIPPED.load(Ordering::Relaxed), 3);
         assert_eq!(renderer[0x4c..0x50], (header.as_ptr() as u32).to_le_bytes());
-        LAST.store(0, Ordering::Relaxed);
+        poll();
+        assert_eq!(*NAMED.lock().unwrap(), ["models/c.mdl", "models/b.mdl"]);
     }
 }

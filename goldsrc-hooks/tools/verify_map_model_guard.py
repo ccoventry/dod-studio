@@ -12,6 +12,8 @@ binaries can prove:
   3. `NEXT` is at `NEXT_AT`, and the loop itself jumps there for a model out
      of sight, with the stack where it was at the loop's top. At the jump one
      argument is still on it, which is the `add esp, 4` of the stub.
+     Before its top, the loop puts `esi` `NAME_BACK` past the first model's
+     start and the number of models in `ebx`.
   4. Nothing branches into the bytes the jump replaces, and no relocated
      address points into them.
 
@@ -51,7 +53,7 @@ MOD_EXTRADATA = 4 * 4
 def constants():
     text = RUST.read_text(encoding="utf-8")
     out = {}
-    for name in ("DETOUR_AT", "NEXT_AT"):
+    for name in ("DETOUR_AT", "NEXT_AT", "NAME_BACK"):
         m = re.search(rf"const {name}: usize = (0x[0-9a-f]+);", text)
         if not m:
             sys.exit(f"{name} not found in {RUST}")
@@ -123,6 +125,9 @@ def check(path, c):
         problems.append(f"the loop's end is not at +{nxt:#x}")
         return problems
 
+    # lea esi, [ecx + NAME_BACK]; mov ebx, eax
+    if img[top - 8 : top] != b"\x8d\xb1" + struct.pack("<I", c["NAME_BACK"]) + b"\x8b\xd8":
+        problems.append("the loop does not start with esi at NAME_BACK and the count in ebx")
     if img[target - 6 : target - 4] != b"\xff\x15":
         problems.append(f"no call through an address just before +{target:#x}")
     tables = {struct.unpack("<I", m.group(1))[0] for m in STUDIO_TABLE.finditer(img[t0:t1])}

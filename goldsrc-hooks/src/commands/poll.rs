@@ -432,7 +432,7 @@ pub fn poll() {
     // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
     crate::sprite_blend::poll();
     crate::tempent_fix::poll();
-    // One atomic load unless a map model was left out of the last frame.
+    // Two atomic loads unless a map model was left out of the last frame.
     crate::map_model_guard::poll();
     crate::hull_trace_guard::poll();
     // One atomic load unless a demo just stopped on a damaged frame.
@@ -568,6 +568,7 @@ fn log_level_changes() {
     let hash = analysis::fnv1a::fnv1a32(&[name]);
     if LAST.swap(hash, Ordering::Relaxed) != hash {
         unsafe { crate::debug::report(&format!("level: {}", String::from_utf8_lossy(name))) };
+        crate::map_model_guard::forget_map();
     }
 }
 
