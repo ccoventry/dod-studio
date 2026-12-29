@@ -614,8 +614,8 @@ impl CopyJob<'_, '_> {
         same.into_iter().find(is_another).map(|(to, _)| to)
     }
 
-    /// Refuses `to`, a file of `source`'s size and name, when it is or may be
-    /// that demo by another path.
+    /// Refuses `to`, a file that can have `source`'s contents, when it is or
+    /// may be that demo by another path.
     fn check_not_the_demo(&mut self, source: &Path, to: &Path) -> Result<(), CopyError> {
         let Some(root) = self.layout.folder_of(source) else {
             return Ok(());

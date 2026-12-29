@@ -24,9 +24,11 @@
 //! Not told: two folders that a program keeps the same, such as a folder of
 //! this PC's that a cloud program syncs and a drive that shows that cloud, of
 //! one account or of two that share it. Their files are two, but a delete in
-//! one deletes in the other. Nor a server that shows such a cloud as a share. Nor a copy of Studio's own
-//! that a NAS has since made one file with the demo, under both names, to save
-//! room: a delete of one name leaves the other. Nor every one of Studio's own
+//! one deletes in the other. Nor a server that shows such a cloud as a share,
+//! nor one folder of a server listed by its share and by another program's
+//! drive whose list of it is old. Nor a copy of Studio's own that a NAS has
+//! since made one file with the demo, under both names, to save room: a delete
+//! of one name leaves the other. Nor every one of Studio's own
 //! copies where the demos' folder was since set to one that joins their disk and
 //! the backup's: the first copy asked about answers for its folder.
 
@@ -262,8 +264,8 @@ pub(super) struct OwnFolders<'a> {
     sure: HashSet<PathBuf>,
     /// The folders of those in doubt.
     folders_in_doubt: HashSet<PathBuf>,
-    /// A demo and a copy of which the one may be the other.
-    pairs_in_doubt: HashSet<(PathBuf, PathBuf)>,
+    /// A demo and a copy of which the one may be the other, by [`pair_key`].
+    pairs_in_doubt: HashSet<(String, String)>,
 }
 
 impl<'a> OwnFolders<'a> {
@@ -295,8 +297,7 @@ impl<'a> OwnFolders<'a> {
     }
 
     fn doubt_pair(&mut self, demo: &Path, copy: &Path) {
-        let pair = (demo.to_path_buf(), copy.to_path_buf());
-        self.pairs_in_doubt.insert(pair);
+        self.pairs_in_doubt.insert(pair_key(demo, copy));
     }
 
     /// Whether `demo`, found in `root`, and `copy`, found in `backup`, are one
@@ -406,12 +407,18 @@ impl<'a> OwnFolders<'a> {
         let is_beside_one = copy
             .parent()
             .is_some_and(|f| self.folders_in_doubt.contains(f));
-        let pair = (demo.to_path_buf(), copy.to_path_buf());
         of_trees
-            || self.pairs_in_doubt.contains(&pair)
+            || self.pairs_in_doubt.contains(&pair_key(demo, copy))
             || self.in_doubt.contains(copy)
             || (is_beside_one && !self.sure.contains(copy))
     }
+}
+
+/// The texts of two paths: a scan's rows hold them so, and a name with a broken
+/// character isn't its text.
+fn pair_key(demo: &Path, copy: &Path) -> (String, String) {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    (text(demo), text(copy))
 }
 
 /// Whether Studio made the file at `copy` from `demo`.
@@ -850,6 +857,7 @@ mod tests {
         assert_eq!(ask(&demos, &shared("copy")), Folders::Apart);
         assert_eq!(ask(&shared("demos"), &shared("copy")), Folders::Apart);
         assert_eq!(ask(&demos, &dir.join("copy")), Folders::Apart);
+        assert_eq!(drives.place_of(&shared("demos")), Place::Share);
         for folder in ["demos", "copy"] {
             let left = std::fs::read_dir(dir.join(folder)).unwrap().count();
             assert_eq!(left, 1, "only the demo");
@@ -891,6 +899,7 @@ mod tests {
             assert_eq!(question(&each.0, &each.1), Question::OfEachFile);
         }
     }
+
     #[cfg(windows)]
     #[test]
     fn a_google_account_is_one_place_by_any_path() {

@@ -942,10 +942,9 @@ fn a_file_found_for_one_demo_is_no_copy_of_the_one_it_may_be() {
     let b = f.write("demos/team/b.dem", &long_demo(1));
     f.write("backup/demos/a.dem", &long_demo(1));
     let mut ask = |pair: &Pair<'_>| match pair {
-        Pair::Files { demo, .. } | Pair::Renamed { demo, .. } if demo.ends_with("b.dem") => Told {
-            folders: Answer::CantTell,
-            holds: Holds::ThisPair,
-        },
+        Pair::Files { demo, .. } | Pair::Renamed { demo, .. } if demo.ends_with("b.dem") => {
+            MAY_BE_IT
+        }
         _ => Told {
             folders: Answer::Apart,
             holds: Holds::ThisPair,
@@ -958,6 +957,55 @@ fn a_file_found_for_one_demo_is_no_copy_of_the_one_it_may_be() {
         f.backup_files(),
         ["backup/demos/a.dem", "backup/demos/team/b.dem"]
     );
+}
+
+const MAY_BE_IT: Told = Told {
+    folders: Answer::CantTell,
+    holds: Holds::ThisPair,
+};
+
+#[test]
+fn a_copy_this_job_made_serves_a_second_demo_where_no_drive_tells() {
+    let f = Folders::new("own_twin_made");
+    let a = f.write("demos/a.dem", &long_demo(1));
+    let b = f.write("demos/team/b.dem", &long_demo(1));
+    let report = f.copy_asking(&[&a, &b], &mut |_| MAY_BE_IT, &mut KeyCache::default());
+    let made: Vec<_> = report.copied.iter().map(|c| c.made).collect();
+    assert_eq!(made, [true, false], "{report:?}");
+    assert_eq!(f.backup_files(), ["backup/demos/a.dem"]);
+}
+
+#[test]
+fn a_demo_linked_to_a_file_found_for_another_gets_its_own_copy() {
+    let f = Folders::new("own_twin_link");
+    let a = f.write("demos/a.dem", &long_demo(1));
+    let there = f.write("backup/demos/a.dem", &long_demo(1));
+    let b = f.path("demos/team/b.dem");
+    fs::create_dir_all(b.parent().unwrap()).unwrap();
+    fs::hard_link(there, &b).unwrap();
+    let report = f.copy_told(&[&a, &b], Answer::Apart, &mut KeyCache::default());
+    let made: Vec<_> = report.copied.iter().map(|c| c.made).collect();
+    assert_eq!(made, [false, true], "{report:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_demo_with_a_broken_name_keeps_its_doubt() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = Folders::new("own_broken_name");
+    fs::create_dir_all(f.path("demos")).unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"a\xFF.dem");
+    fs::write(f.path("demos").join(name), long_demo(1)).unwrap();
+    f.write("backup/a.dem", &long_demo(1));
+    let request = ScanRequest {
+        folders: vec![text(&f.path("demos"))],
+        backups: vec![text(&f.path("backup"))],
+    };
+    let cancel = AtomicBool::new(false);
+    let scan = f
+        .scan_with(&request, &mut |_| false, &mut |_| MAY_BE_IT, &cancel)
+        .unwrap();
+    assert!(scan.demos[0].copies[0].may_be_demo);
 }
 
 #[test]
