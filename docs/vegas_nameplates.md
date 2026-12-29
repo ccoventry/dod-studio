@@ -77,7 +77,7 @@ A nameplate already on the timeline keeps the look it was added with: to give it
 
 One nameplate over a cut clip, or over back-to-back clips of one player, comes in once and goes out once. With any other word in these two or in `CORNER`, the script says so and adds nothing.
 
-A slide is made of Pan/Crop keyframes on the nameplate's event, which stay where they are when you change the event's length. So if a nameplate slides out and you move its end, open Event Pan/Crop and move the last two keyframes to the new end; a fade follows the event's end by itself. To have sliding nameplates somewhere else, change `CORNER` or `MARGIN` and add them again: Track Motion moves the whole track, and sideways it cuts the slide off where the frame's edge was.
+A slide is made of Pan/Crop keyframes on the nameplate's event, which stay where they are when you change the event's length. So if a nameplate slides out and you move its end, open Event Pan/Crop and move the last two keyframes to the new end; a fade follows the event's end by itself. To move one sliding nameplate in Event Pan/Crop, change every keyframe. To have them all somewhere else, change `CORNER` or `MARGIN` and add them again: Track Motion moves the whole track, and sideways it cuts the slide off where the frame's edge was.
 
 `vegas/tests/NameplateMergeTest.cs` covers the settings and the slide's path without VEGAS (`vegas\tests\run.ps1`), and `vegas/tests/nameplates_in_vegas.py` measures the nameplates in the pictures VEGAS shows.
 

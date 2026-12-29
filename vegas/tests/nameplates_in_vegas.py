@@ -11,8 +11,8 @@ usage: python -I nameplates_in_vegas.py <new folder> --ffmpeg <ffmpeg.exe>
 --only make stops before VEGAS, --only check reads an earlier run again. Everything is written in the
 new folder, whose path can't have a space.
 
-VEGAS is started and closed with the kill marker test's code, kill_markers_in_vegas.py, looked for
-beside this file unless --kit names another folder: it won't start while a VEGAS is open or a project
+VEGAS is started and closed with the kill marker test's code, kill_markers_in_vegas.py, which comes with
+the kill marker script (#2384). It is looked for beside this file unless --kit names another folder. It won't start while a VEGAS is open or a project
 waits to be recovered, never answers a window and never ends VEGAS by force. Nothing is saved and
 nothing is rendered in VEGAS. Exits non-zero when a check fails.
 """
@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "[DoD Studio] Nameplates.cs"
@@ -31,34 +32,53 @@ FPS = 60
 # A nameplate is red on its left quarter, and shown at a fifth of the frame's height, a 25th from its edges.
 PLATE_W, PLATE_H, RED = 400, 100, 100
 HEIGHT, MARGIN, MOVE = 0.2, 0.04, 0.25
-SQUARE = (640, 360, 1)
-# (name, IN_STYLE, OUT_STYLE, CORNER, the project's size and pixel aspect, the timeline).
+
+
+class Frame(NamedTuple):
+    """A project's frame, and the shape of its pixels."""
+    width: int
+    height: int
+    pixel_aspect: float
+
+
+class Scene(NamedTuple):
+    """The settings one copy of the script gets, and the timeline (a method of
+    NameplatesInVegas.cs) it runs on."""
+    name: str
+    come: str
+    go: str
+    corner: str
+    timeline: str
+    frame: Frame = Frame(640, 360, 1)
+
+
+TALL, WIDE_PIXELS, WIDER_PIXELS = Frame(576, 640, 1), Frame(480, 360, 1.3333), Frame(360, 288, 1.4568)
 SCENES = [
-    ("as shipped", "Fade", "Fade", "BottomLeft", SQUARE, "Usual"),
-    ("cut", "Cut", "Cut", "BottomLeft", SQUARE, "Usual"),
-    ("slide bottom left", "Slide", "Slide", "BottomLeft", SQUARE, "Usual"),
-    ("slide top right", "Slide", "Slide", "TopRight", SQUARE, "Usual"),
-    ("slide in fade out", "Slide", "Fade", "BottomRight", SQUARE, "Usual"),
-    ("fade in slide out", "Fade", "Slide", "TopLeft", SQUARE, "Usual"),
-    ("tall bottom left", "Slide", "Slide", "BottomLeft", (576, 640, 1), "One"),
-    ("tall top right", "Slide", "Slide", "TopRight", (576, 640, 1), "One"),
-    ("wide pixels bottom left", "Slide", "Slide", "BottomLeft", (480, 360, 1.3333), "One"),
-    ("wide pixels top right", "Slide", "Slide", "TopRight", (480, 360, 1.3333), "One"),
-    ("wider pixels bottom left", "Slide", "Slide", "BottomLeft", (360, 288, 1.4568), "One"),
-    ("wider pixels top right", "Slide", "Slide", "TopRight", (360, 288, 1.4568), "One"),
-    ("tiny clips", "Slide", "Slide", "BottomLeft", SQUARE, "Tiny"),
-    ("overlap, fade", "Fade", "Fade", "BottomLeft", SQUARE, "Overlap"),
-    ("overlap, cut", "Cut", "Cut", "BottomLeft", SQUARE, "Overlap"),
-    ("overlap, slide", "Slide", "Slide", "BottomLeft", SQUARE, "Overlap"),
-    ("changed afterwards", "Slide", "Slide", "BottomLeft", SQUARE, "Changed"),
-    ("typos", "Slied", "Fade", "BottomRigth", SQUARE, "One"),
+    Scene("as shipped", "Fade", "Fade", "BottomLeft", "Usual"),
+    Scene("cut", "Cut", "Cut", "BottomLeft", "Usual"),
+    Scene("slide bottom left", "Slide", "Slide", "BottomLeft", "Usual"),
+    Scene("slide top right", "Slide", "Slide", "TopRight", "Usual"),
+    Scene("slide in fade out", "Slide", "Fade", "BottomRight", "Usual"),
+    Scene("fade in slide out", "Fade", "Slide", "TopLeft", "Usual"),
+    Scene("tall bottom left", "Slide", "Slide", "BottomLeft", "One", TALL),
+    Scene("tall top right", "Slide", "Slide", "TopRight", "One", TALL),
+    Scene("wide pixels bottom left", "Slide", "Slide", "BottomLeft", "One", WIDE_PIXELS),
+    Scene("wide pixels top right", "Slide", "Slide", "TopRight", "One", WIDE_PIXELS),
+    Scene("wider pixels bottom left", "Slide", "Slide", "BottomLeft", "One", WIDER_PIXELS),
+    Scene("wider pixels top right", "Slide", "Slide", "TopRight", "One", WIDER_PIXELS),
+    Scene("tiny clips", "Slide", "Slide", "BottomLeft", "Tiny"),
+    Scene("overlap, fade", "Fade", "Fade", "BottomLeft", "Overlap"),
+    Scene("overlap, cut", "Cut", "Cut", "BottomLeft", "Overlap"),
+    Scene("overlap, slide", "Slide", "Slide", "BottomLeft", "Overlap"),
+    Scene("changed afterwards", "Slide", "Slide", "BottomLeft", "Changed"),
+    Scene("typos", "Slied", "Fade", "BottomRigth", "One"),
 ]
 
 
 def load_kit(folder):
     path = Path(folder) / "kill_markers_in_vegas.py"
     if not path.exists():
-        sys.exit(f"{path} isn't there: pass --kit with the folder it is in.")
+        sys.exit(f"{path} isn't there: it comes with the kill marker script (#2384). Pass --kit with the folder it is in.")
     spec = importlib.util.spec_from_file_location("kill_markers_in_vegas", path)
     kit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kit)
@@ -100,13 +120,13 @@ def joined_script(folder, source):
     """The script's `using` lines once, a copy of its class per scene, and the runner."""
     head, body = source.split("public class EntryPoint", 1)
     copies, calls = "", []
-    for number, (name, come, go, corner, (width, height, aspect), timeline) in enumerate(SCENES):
+    for number, scene in enumerate(SCENES):
         copy = replaced(body, "MessageBox.Show(text, TITLE, MessageBoxButtons.OK, MessageBoxIcon.Information);", "EntryPoint.Said(text);")
-        for setting, value in (("IN_STYLE", come), ("OUT_STYLE", go), ("CORNER", corner)):
+        for setting, value in (("IN_STYLE", scene.come), ("OUT_STYLE", scene.go), ("CORNER", scene.corner)):
             shipped = "BottomLeft" if setting == "CORNER" else "Fade"
             copy = replaced(copy, f'const string {setting} = "{shipped}";', f'const string {setting} = "{value}";')
         copies += f"public class Script{number}{copy}\n"
-        calls.append(f'        Scene("{name}", {width}, {height}, {aspect}, delegate {{ {timeline}(delegate {{ new Script{number}().FromVegas(vegas); }}); }});')
+        calls.append(f'        Scene("{scene.name}", {scene.frame.width}, {scene.frame.height}, {scene.frame.pixel_aspect}, delegate {{ {scene.timeline}(delegate {{ new Script{number}().FromVegas(vegas); }}); }});')
     runner = (HERE / "NameplatesInVegas.cs").read_text(encoding="utf-8")
     return head + copies + replaced(replaced(runner, "%FOLDER%", str(folder)), "%SCENES%", "\n".join(calls))
 
@@ -129,12 +149,14 @@ class Seen:
         run = subprocess.run([ff, "-v", "error", "-i", str(path), "-vf", f"scale={width}:{height}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True)
         # The clips have next to no red; both parts of a nameplate have it full.
         red, green = run.stdout[0::3], run.stdout[1::3]
-        self.light = max(red) / 255
+        # A project of 8-bit video levels shows black at 16 and white at 235.
+        black, brightest = min(red), max(red)
+        self.light = (brightest - black) / (255 - black)
         self.left = self.right = self.top = self.bottom = self.red = 0
         if self.light < 0.12:
             self.light = 0
             return
-        half = max(red) / 2
+        half = (black + brightest) / 2
         columns = [x for x in range(width) if max(red[x::width]) > half]
         rows = [y for y in range(height) if max(red[y * width:(y + 1) * width]) > half]
         self.left, self.right, self.top, self.bottom = columns[0], columns[-1] + 1, rows[0], rows[-1] + 1
@@ -146,7 +168,7 @@ class Seen:
 
 
 def read_scenes(kit, folder):
-    scenes, scene, wrong = {}, None, []
+    scenes, scene, wrong, previews = {}, None, [], []
     for line in kit.read(str(folder / "results.txt")).splitlines():
         kind, *parts = line.split("\t")
         if kind == "SCENE":
@@ -164,39 +186,47 @@ def read_scenes(kit, folder):
             scene[kind][int(parts[0])] = parts[1]
         elif kind in ("ERROR", "STOPPED"):
             wrong.append(line)
+        elif kind == "PREVIEW":
+            previews.append(parts[0])
         elif kind == "VERSION":
             print("note  VEGAS " + " ".join(parts))
-    return scenes, wrong
+    kit.check("no trouble in VEGAS", not wrong, " / ".join(wrong))
+    kit.check("the preview is set as it was", len(previews) == 2 and previews[0] == previews[1], " / ".join(previews))
+    return scenes
 
 
 def check(kit, folder, ff):
-    scenes, wrong = read_scenes(kit, folder)
-    kit.check("no trouble in VEGAS", not wrong, " / ".join(wrong))
+    results = read_scenes(kit, folder)
     note_sizes(folder)
-    for name, come, go, corner, size, timeline in SCENES:
-        scene = scenes.get(name)
-        if scene is None:
-            kit.check(f"{name}: ran", False)
+    for scene in SCENES:
+        result = results.get(scene.name)
+        if result is None:
+            kit.check(f"{scene.name}: ran", False)
             continue
-        look = Look(kit, folder, ff, name, come, go, corner, size)
-        if name == "typos":
-            kit.check(f"{name}: adds nothing", not scene["plates"])
-            kit.check(f"{name}: says what is wrong", len(scene["boxes"]) == 1 and 'IN_STYLE is "Slied"' in scene["boxes"][0] and 'CORNER is "BottomRigth"' in scene["boxes"][0], str(scene["boxes"]))
-        elif timeline in ("Usual", "One"):
-            look.at_timeline(scene, [(0, 3), (4, 0.3), (6, 2)] if timeline == "Usual" else [(0, 3)])
-        elif timeline == "Tiny":
-            look.added(scene, [(0, round(1 / FPS, 2)), (1, round(2 / FPS, 2))])
-        elif timeline == "Overlap":
-            look.added(scene, [(0, 2), (1.5, 1)])
-            sheet(folder, ff, name, scene["OVERLAP"])
+        look = Look(kit, folder, ff, scene)
+        if scene.name == "typos":
+            boxes = result["boxes"]
+            kit.check("typos: adds nothing", not result["plates"])
+            kit.check("typos: says what is wrong", len(boxes) == 1 and 'IN_STYLE is "Slied"' in boxes[0] and 'CORNER is "BottomRigth"' in boxes[0], str(boxes))
+        elif scene.timeline in ("Usual", "One"):
+            look.at_timeline(result, [(0, 3), (4, 0.3), (6, 2)] if scene.timeline == "Usual" else [(0, 3)])
+        elif scene.timeline == "Tiny":
+            look.added(result, [(0, round(1 / FPS, 2)), (1, round(2 / FPS, 2))])
+        elif scene.timeline == "Overlap":
+            look.added(result, [(0, 2), (1.5, 1)])
+            sheet(folder, ff, scene.name, result["OVERLAP"])
         else:
-            look.at_changes(scene)
+            look.at_changes(result)
 
 
 def note_sizes(folder):
     """VEGAS may still use an earlier preview size when a picture is saved, which makes it softer."""
-    sizes = {struct.unpack(">II", path.read_bytes()[16:24]) for path in (folder / "pictures").glob("*.png")}
+    sizes = {picture_size(path) for path in (folder / "pictures").glob("*.png")}
     print("note  the pictures are " + ", ".join(f"{w}x{h}" for w, h in sorted(sizes)))
+
+
+def picture_size(path):
+    return struct.unpack(">II", path.read_bytes()[16:24])
 
 
 def sheet(folder, ff, name, pictures):
@@ -214,17 +244,22 @@ def sheet(folder, ff, name, pictures):
 class Look:
     """Checks one scene's nameplates against its settings."""
 
-    def __init__(self, kit, folder, ff, name, come, go, corner, size):
-        self.kit, self.folder, self.ff, self.name, self.come, self.go = kit, folder, ff, name, come, go
-        self.right = corner.endswith("Right")
-        columns, self.height, aspect = size
-        self.width = round(columns * aspect)
+    def __init__(self, kit, folder, ff, scene):
+        self.kit, self.folder, self.ff = kit, folder, ff
+        self.name, self.come, self.go, self.frame = scene.name, scene.come, scene.go, scene.frame
+        self.right = scene.corner.endswith("Right")
+        self.width, self.height = round(scene.frame.width * scene.frame.pixel_aspect), scene.frame.height
         self.shown = HEIGHT * self.height * PLATE_W / PLATE_H
         margin = MARGIN * self.height
         self.left = self.width - margin - self.shown if self.right else margin
-        self.top = margin if corner.startswith("Top") else self.height * (1 - HEIGHT) - margin
+        self.top = margin if scene.corner.startswith("Top") else self.height * (1 - HEIGHT) - margin
         # From the side of the frame to the far edge of a resting nameplate.
         self.whole = margin + self.shown
+
+    def has_shape(self, size):
+        """In square pixels, as VEGAS saves them, or in the project's own; a
+        smaller preview is a pixel or two off."""
+        return any(abs(size[0] * self.height - size[1] * width) <= 3 * self.height for width in (self.width, self.frame.width))
 
     def seen(self, picture):
         return Seen(self.ff, self.folder / "pictures" / picture, self.width, self.height)
@@ -251,6 +286,9 @@ class Look:
             self.kit.check(f"{where}: fades only where asked", all(abs(a - b) <= 1 / FPS for a, b in zip(plate["fades"], wanted)), f"{plate['fades']}, wanted {wanted}")
             bad = [p for p in plate["pictures"].values() if p != "none" and not p.endswith(".png")]
             self.kit.check(f"{where}: VEGAS gave every picture", not bad, str(bad))
+            sizes = {picture_size(self.folder / "pictures" / p) for p in plate["pictures"].values() if p.endswith(".png")}
+            odd = [size for size in sizes if not self.has_shape(size)]
+            self.kit.check(f"{where}: the pictures have the frame's shape", not odd, f"{odd} for a frame of {self.width}x{self.height}")
             seen = {frame: self.seen(p) for frame, p in plate["pictures"].items() if p.endswith(".png")}
             self.at_plate(where, seen, round(plate["length"] * FPS), move * FPS)
 
@@ -301,7 +339,7 @@ class Look:
         keys = [float(key[0]) for plate in scene["plates"] for key in plate["keys"]]
         self.kit.check(f"{self.name}: the keyframes stay when the end moves", [round(k, 2) for k in keys] == [0, 0.25, 2.75, 3], str(keys))
         seen = {frame: self.seen(p) for frame, p in scene["MOVED"].items() if p.endswith(".png")}
-        sliding = [s for s in seen.values() if s.light and s.right - s.left > 8 and s.right < 100 + self.whole - 8]
+        sliding = [s for s in seen.values() if s.light and s.right - s.left > 8 and s.right < 100 + self.shown]
         self.kit.check(f"{self.name}: a track moved 100 pixels cuts the slide off there", bool(sliding) and all(near(s.left, 100) for s in sliding), said(seen, sorted(seen)))
 
 

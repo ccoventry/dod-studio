@@ -33,11 +33,14 @@ public class EntryPoint
         VideoRenderQuality quality = vegas.Project.Preview.RenderQuality;
         bool fullSize = vegas.Project.Preview.FullSize;
         VideoPreviewSize size = vegas.Project.Preview.PreviewSize;
+        LogPreview();
         Try(Scenes);
+        // Before and after: VEGAS may carry them into the next project.
         Try(delegate { SetPreview(quality, fullSize, size); });
         // Drops the test timeline, so closing VEGAS asks nothing.
         Try(delegate { vegas.NewProject(false, false); });
         Try(delegate { SetPreview(quality, fullSize, size); });
+        Try(LogPreview);
         Log("DONE");
     }
 
@@ -63,7 +66,7 @@ public class EntryPoint
             vegas.Project.Video.Width = width;
             vegas.Project.Video.Height = height;
             vegas.Project.Video.PixelAspectRatio = pixelAspect;
-            SetPreview(VideoRenderQuality.Best, true, VideoPreviewSize.Full);
+            Try(delegate { SetPreview(VideoRenderQuality.Best, true, VideoPreviewSize.Full); });
             timeline();
         }
         catch (Exception e) { Log("ERROR", name, e.ToString()); }
@@ -221,11 +224,17 @@ public class EntryPoint
         return string.IsNullOrEmpty(project.FilePath) && project.Tracks.Count == 0 && project.Markers.Count == 0;
     }
 
+    /// The size stays on Full while FullSize is on, so it goes last.
     static void SetPreview(VideoRenderQuality quality, bool fullSize, VideoPreviewSize size)
     {
         vegas.Project.Preview.RenderQuality = quality;
         vegas.Project.Preview.FullSize = fullSize;
         vegas.Project.Preview.PreviewSize = size;
+    }
+
+    static void LogPreview()
+    {
+        Log("PREVIEW", vegas.Project.Preview.RenderQuality + ", " + vegas.Project.Preview.PreviewSize + ", full size " + vegas.Project.Preview.FullSize);
     }
 
     static string ResultsFile()
