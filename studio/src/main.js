@@ -9,7 +9,7 @@ import { initRollFloors } from './roll_floors.js';
 import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { startAfterDamage } from './after_damage_rows.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
-import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
+import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureBusy, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
@@ -521,7 +521,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // and offer to capture the ones it never got to (#20).
   createBatchCatchUp({ getDemos: queue.getDemos, getTakeIndex: () => takeIndex,
     getSessionPath: projectSession.currentPath, isLoading: projectSession.isLoading, onStatusChange: onHighlightStatusChange,
-    openProject, startCapture: startCaptureFromOffer, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
+    openProject, startCapture: startCaptureFromOffer, isCaptureBusy, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
   startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,

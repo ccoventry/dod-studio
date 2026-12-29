@@ -20,8 +20,9 @@ const stays = expect.objectContaining({ sticky: true, action: expect.anything() 
 
 /** The catch-up with a stand-in backend. `disk` holds what it finds for each
  *  batch when it looks again: the batch as it still waits, unless a test
- *  changes it; a batch taken out is settled. */
-function studio(batches, { yes = true, demos = [{ path: 'a.dem', streaks: [highlight()] }] } = {}) {
+ *  changes it; a batch taken out is settled. `offerFor` is what the real offer to
+ *  capture the rest needs, in place of a stand-in. */
+function studio(batches, { yes = true, demos = [{ path: 'a.dem', streaks: [highlight()] }], offerFor } = {}) {
   const disk = new Map(batches.map((b) => [b.session_id, { ...b, blocks: [] }]));
   const looking = { remove: vi.fn() };
   const toast = vi.fn(() => looking);
@@ -36,7 +37,7 @@ function studio(batches, { yes = true, demos = [{ path: 'a.dem', streaks: [highl
   const offer = vi.fn(async () => {});
   const catchUp = createBatchCatchUp({
     getDemos: () => demos, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange,
-    resume: { offer },
+    ...(offerFor || { resume: { offer } }),
     io: { catchUp: async () => ({ batches }), checkAgain, listen: async () => () => {}, toast, log: vi.fn(), showResult: vi.fn() },
     forgetIo: { confirm, forget },
   });
@@ -65,7 +66,7 @@ describe('Forget these clips', () => {
     expect(s.toast).toHaveBeenLastCalledWith("Forgot 6 clips: DoD Studio won't look for them again. No video was deleted.", 'info', expect.any(Number));
   });
 
-  it('names one drive once, and none when a folder has no letter', async () => {
+  it('names one drive once, three as a list, and none when a folder has no letter', async () => {
     const s = studio([waiting('session_a', 1, { missing_folders: ['e:/one', 'E:/two'] })], { yes: false });
     await s.catchUp.start();
     await s.press();
@@ -74,6 +75,10 @@ describe('Forget these clips', () => {
     await network.catchUp.start();
     await network.press();
     expect(network.confirm.mock.calls[0][0]).toContain('if the drive comes back,');
+    const three = studio([waiting('session_a', 1, { missing_folders: ['E:/a', 'F:/b', 'G:/c'] })], { yes: false });
+    await three.catchUp.start();
+    await three.press();
+    expect(three.confirm.mock.calls[0][0]).toContain('if drives E:, F: and G: come back,');
   });
 
   it('marks no highlight and leaves the project unchanged', async () => {
@@ -135,6 +140,27 @@ describe('Forget these clips', () => {
     expect(s.offer).toHaveBeenCalledTimes(1); // not on the drive: missing like any other
   });
 
+  it('offers the missing clips only once a running batch has ended', async () => {
+    const demos = [{ path: 'a.dem', streaks: [highlight()] }, { path: 'b.dem', streaks: [{ ...highlight(), selected: true }] }];
+    const ticks = () => demos.map((demo) => !!demo.streaks[0].selected);
+    let busy = true;
+    const startCapture = vi.fn(async () => {});
+    const resumeIo = {
+      confirm: vi.fn(async () => { expect(busy).toBe(false); return true; }), toast: vi.fn(), showHighlights: vi.fn(),
+      wait: vi.fn(async () => {
+        expect(ticks()).toEqual([false, true]); // the running batch's own
+        busy = false;
+      }),
+    };
+    const s = studio([waiting('session_a', 1)], { demos, offerFor: { startCapture, isCaptureBusy: () => busy, resumeIo } });
+    await s.catchUp.start();
+    s.disk.set('session_a', waiting('session_a', 0, { blocks: [clip('session_a', false)], missing_folders: [] }));
+    await s.press();
+    expect(resumeIo.wait).toHaveBeenCalledTimes(1);
+    expect(ticks()).toEqual([true, false]);
+    expect(startCapture).toHaveBeenCalledTimes(1);
+  });
+
   it('says it is looking only while it looks', async () => {
     const s = studio([waiting('session_a', 1)], { yes: false });
     await s.catchUp.start();
@@ -180,5 +206,19 @@ describe('Forget these clips', () => {
     expect(s.forget).not.toHaveBeenCalled();
     expect(s.looking.remove).toHaveBeenCalled();
     expect(s.toast).toHaveBeenLastCalledWith('2 clips were not forgotten: no answer', 'error', 0, stays);
+  });
+
+  it('counts only the clips it asked about when the look at the yes fails', async () => {
+    const s = studio([waiting('session_a', 2), waiting('session_b', 1)]);
+    await s.catchUp.start();
+    s.disk.delete('session_b'); // settled by another window
+    s.confirm.mockImplementationOnce(async () => {
+      s.checkAgain.mockRejectedValueOnce(new Error('no answer'));
+      return true;
+    });
+    await s.press();
+    expect(s.toast).toHaveBeenLastCalledWith('2 clips were not forgotten: no answer', 'error', 0, stays);
+    await s.press();
+    expect(s.checkAgain.mock.calls[2]).toEqual([['session_a']]);
   });
 });

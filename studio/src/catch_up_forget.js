@@ -64,8 +64,9 @@ export function createForgetClips({
   }
 
   async function ask(batches) {
+    let asked = batches;
     try {
-      const asked = await stillWaiting(batches);
+      asked = await stillWaiting(batches);
       if (!asked.length) return;
       const clips = clipsIn(asked);
       const yes = await confirm(S.forgetMessage(clips, asked.length, foldersOf(asked)), { title: S.forgetTitle(clips), confirmLabel: S.forgetButton(clips), destructive: true });
@@ -73,7 +74,7 @@ export function createForgetClips({
       const waiting = await stillWaiting(asked);
       if (waiting.length) await forgetAll(waiting);
     } catch (err) {
-      sayWithButton(S.notForgotten(clipsIn(batches), err?.message || err), 'error', batches);
+      sayWithButton(S.notForgotten(clipsIn(asked), err?.message || err), 'error', asked);
     }
   }
 

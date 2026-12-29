@@ -13,7 +13,8 @@ const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the folder', 
 const drivesComeBack = (folders) => {
   const letters = [...new Set(folders.map((folder) => /^[a-z]:/i.exec(folder)?.[0].toUpperCase()))];
   if (!letters.length || !letters.every(Boolean)) return 'the drive comes back';
-  return plural(letters.length, `drive ${letters[0]} comes back`, `drives ${letters.join(' and ')} come back`);
+  const [last, ...others] = [...letters].reverse();
+  return plural(letters.length, `drive ${last} comes back`, `drives ${others.reverse().join(', ')} and ${last} come back`);
 };
 const clipsOfBatches = (n, batches) => `${counted(n, 'clip', 'clips')} of ${plural(batches, 'a capture batch', `${batches} capture batches`)}`;
 
@@ -200,6 +201,7 @@ export const CAPTURE_STRINGS = {
     CAPTURE_BUTTON: 'Capture them now',
     CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
+    ASKS_AGAIN: 'A capture batch is running: DoD Studio asks again once it has ended.',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
