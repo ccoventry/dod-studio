@@ -22,6 +22,7 @@ import {
 import { batchSettingsPayload, isCaptureRunning, isCaptureStarting, getCommandsState } from './capture_pane.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { ensureSteamReady } from './steam_guard.js';
+import { clearCodecNotice } from './capture_codec_ui.js';
 import { setTestCaptureBatch } from './obs_test_flag.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { confirmOpenGameMapBuilds } from './map_build_confirm.js';
@@ -226,6 +227,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
         }
       }));
       setTestCaptureBatch(true);
+      clearCodecNotice(); // the last batch's
       await startCaptureBatch(payload);
       return await done;
     } finally {

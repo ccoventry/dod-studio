@@ -329,16 +329,14 @@ The finish, in the take folder (`take0000\all\video.mp4`, `take0000\sound.wav`):
 
 ## Not measured
 
-The test steps for these are listed on #1863.
+What the first study left open; "Measured since" has what came later. The test steps are listed on #1863.
 
 - Other maps, 1080p, stock textures, other GPUs and a wider sample of moments (#1860).
 - Takes on an NVMe drive: Ut Video's speed and the 60 s mux may both be limited by the SATA SSD here.
-- A p4 capture in the same launch as the Ut Video captures, and more than one run of each.
+- A p4 capture in the same launch as the Ut Video captures.
 - What holds p4 under its ceiling on POST clip 2 and the 60 s clip (GPU and CPU use were not logged), and
   the game's own frame rate while recording.
 - Picture against sound in a take: only sound was compared with sound.
-- VEGAS import of POST's files and of any p4 file: same codec, profile (Main), level and container as the
-  PRE p6 files VEGAS imported (ffprobe), not imported themselves.
 - Each repeated frame matched against a still view in the Ut Video take.
 - `-sws_flags accurate_rnd+full_chroma_int` through the pipe: its colours on a take and its fps cost.
 - HUD and alpha passes straight to NVENC (they stay on Ut Video).

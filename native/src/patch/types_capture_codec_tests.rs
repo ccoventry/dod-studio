@@ -366,6 +366,18 @@ fn test_the_finished_picture_keeps_the_games_colours() {
         ours.iter().all(|c| c.abs() < 0.5),
         "blue, green, red: {ours:?}"
     );
+    // The same picture a render to 4:2:0 makes from a Ut Video take (`gbrp`).
+    let flags = convert(value_after(args, "-sws_flags"));
+    let recorded = |picture: &[u8]| pipe("bgr24", &flags, picture);
+    let take = pipe("bgr24", &["-pix_fmt", "gbrp"].map(String::from), &game);
+    let rendered = pipe("gbrp", &["-pix_fmt", "yuv420p"].map(String::from), &take);
+    let straight = recorded(&game);
+    assert_eq!(straight.len(), rendered.len());
+    let most = straight.iter().zip(&rendered).map(|(a, b)| a.abs_diff(*b));
+    assert!(most.max().unwrap() <= 1, "not a render's colours");
+    // Pure red's brightness tells the colour matrix: 81 is BT.601, limited.
+    let red = [0, 0, 255].repeat(320 * 180);
+    assert_eq!(recorded(&red)[0], 81);
     // For whoever wonders whether the flags are still needed.
     let fast = off(&["-pix_fmt", "yuv420p"].map(String::from));
     eprintln!("blue, green, red: {ours:?} off, {fast:?} without the flags");

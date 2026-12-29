@@ -3,7 +3,8 @@
 //!
 //! Where a video's half-size colour planes sit against its picture is a tag
 //! on each frame, its chroma location. FFmpeg's H.264 decoder sets one
-//! (`left`), even on lossless RGB; Ut Video and FFV1 frames and BMP files
+//! (`left`), even on lossless RGB, and so does its HEVC one, for a take
+//! recorded with HEVC (NVENC); Ut Video and FFV1 frames and BMP files
 //! carry none. FFmpeg 9.1 follows the tag when it makes a 4:2:2 or 4:2:0
 //! picture, and 7.1 and 8.1 ignore it, so an x264 take rendered with slightly
 //! different colour than the same frames from any other codec, on 9.1 only.
