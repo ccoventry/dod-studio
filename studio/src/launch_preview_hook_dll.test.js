@@ -109,6 +109,15 @@ describe('Launch Preview without the hook DLL (#2409)', () => {
     expect(elements['#btn-launch-preview'].disabled).toBe(false);
   });
 
+  it('gives the keyboard focus back to the button after the refusal', async () => {
+    ipc.previewHookDllMissing.mockResolvedValue(TEXT);
+    const button = elements['#btn-launch-preview'];
+    button.focus = vi.fn(() => expect(button.disabled).toBe(false));
+    globalThis.document.activeElement = globalThis.document.body;
+    await click();
+    expect(button.focus).toHaveBeenCalledTimes(1);
+  });
+
   it('goes on to the Google Drive question and the preview when the hook DLL is found', async () => {
     ipc.previewHookDllMissing.mockResolvedValue(null);
     await click();

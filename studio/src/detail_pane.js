@@ -277,6 +277,11 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   if (btnLaunchPreview) {
+    // Greyed out, the button lost the focus, and couldn't get it back from a question.
+    const freeButton = () => {
+      updatePreviewButtonStates();
+      if (document.activeElement === document.body) btnLaunchPreview.focus({ preventScroll: true });
+    };
     btnLaunchPreview.addEventListener('click', async () => {
       const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim();
       const hlPath = document.querySelector('#hl-path-input')?.value?.trim();
@@ -301,7 +306,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // (#2409's review).
       const noHookDll = await previewHookDllRefusal();
       if (noHookDll) {
-        updatePreviewButtonStates();
+        freeButton();
         return showToast(STRINGS.IPC.previewFailed(noHookDll), 'error');
       }
       if (parts.length > 1) {
@@ -313,9 +318,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // swaps its repaired copy into the queue, which is previewed instead
       // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.
       const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
-      updatePreviewButtonStates();
-      // Greyed out, the button couldn't get the focus back from a question.
-      if (document.activeElement === document.body) btnLaunchPreview.focus({ preventScroll: true });
+      freeButton();
       if (!cut.go) return cut.split?.length && showToast(cutOffStopLine(cut, true), 'error');
       const toPreview = demoToPreview(previewDemo, cut);
       if (!toPreview) {

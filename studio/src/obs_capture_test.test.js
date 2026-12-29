@@ -81,6 +81,14 @@ describe('Test OBS capture without the hook DLL (#2409)', () => {
     expect(elements['obs-capture-test-btn'].disabled).toBe(false);
   });
 
+  it('names the setting where the new look has it', async () => {
+    globalThis.document.documentElement = { classList: { contains: (name) => name === 'new-ui' } };
+    ipc.hookDllMissing.mockResolvedValue('pick it in Configuration > Paths > GoldSrc Hooks DLL.');
+    createObsCaptureTest({ getState: () => ({}) });
+    await elements['obs-capture-test-btn'].handlers.click();
+    expect(elements['obs-test-result'].textContent).toBe('pick it in Settings, under Advanced > Hook DLL.');
+  });
+
   it('Find my highest steady FPS is refused the same way, once', async () => {
     ipc.hookDllMissing.mockResolvedValue(TEXT);
     createObsCaptureTest({ getState: () => ({}) });

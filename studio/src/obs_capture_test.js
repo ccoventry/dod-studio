@@ -26,6 +26,7 @@ import {
   gameCell, FRAME_TIMES_ON, FRAME_TIMES_OFF,
 } from './obs_capture_test_logic.js';
 import { fileNameOf } from './path_display.js';
+import { placesNow } from './place_names.js';
 
 /** How long after the batch's last status line its takes may still arrive. */
 const TAKES_GRACE_MS = 5000;
@@ -242,7 +243,7 @@ export function createObsCaptureTest({ getState, persist }) {
     setRunning(true);
     const refusal = await precheck();
     if (refusal) {
-      showResult([refusal], 'error');
+      showResult([placesNow(refusal)], 'error');
       setRunning(false);
       return false;
     }
