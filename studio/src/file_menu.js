@@ -11,18 +11,22 @@ import { STRINGS } from './strings.js';
 
 const S = STRINGS.FILE_MENU;
 
-const VIDEO = /\.(mov|mp4|avi|mkv)$/i;
+// What play_video takes: native's VIDEO_EXTENSIONS (hlcr/clip_id/relink.rs).
+const VIDEO = /\.(mov|mp4|avi|mkv|m4v)$/i;
 
-/** Marks `node` as the row of the file or folder at `path`; no path, no menu. */
-export function markFile(node, path) {
+/** Marks `node` as the row of the file or folder at `path`; no path, no menu. A row
+ *  with no button in it says `isTabStop`, so the keys can reach its menu. */
+export function markFile(node, path, { isTabStop = false } = {}) {
   if (path) node.dataset.filePath = path;
   else delete node.dataset.filePath;
+  if (path && isTabStop) node.tabIndex = 0;
+  else if (isTabStop) node.removeAttribute('tabindex');
 }
 
 /** The items for the file or folder at `path`; only a video can be played. */
 export function fileMenuItems(path, { play, reveal, copy }) {
   return [
-    VIDEO.test(path) && { label: S.PLAY, onSelect: () => play(path) },
+    VIDEO.test(path) && { label: S.PLAY, title: S.PLAY_TITLE, onSelect: () => play(path) },
     { label: S.SHOW_IN_FOLDER, onSelect: () => reveal(path) },
     { label: STRINGS.CONTEXT_MENU.COPY_PATH, onSelect: () => copy(path) },
   ];
@@ -31,10 +35,9 @@ export function fileMenuItems(path, { play, reveal, copy }) {
 /* The IPC wrappers already toast and log a failure. */
 const act = {
   play: (path) => playVideo(path).catch(() => {}), // play_video.rs logs it
-  reveal(path) {
-    logFrontendEvent(STRINGS.CONTEXT_MENU.openFolderLog(path));
-    revealInExplorer(path).catch(() => {}); // it already toasts and logs the failure
-  },
+  reveal: (path) => revealInExplorer(path)
+    .then(() => logFrontendEvent(STRINGS.CONTEXT_MENU.openFolderLog(path)))
+    .catch(() => {}), // it already toasts and logs the failure
   copy: (path) => copyText(path, STRINGS.CONTEXT_MENU.WHAT_PATH, S.copiedLog(path)),
 };
 

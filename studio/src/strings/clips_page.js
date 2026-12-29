@@ -4,6 +4,9 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { SHARED_STRINGS } from './shared.js';
+
+const { FILE_MENU } = SHARED_STRINGS;
 
 const clipCount = (n) => counted(n, 'clip', 'clips');
 
@@ -102,9 +105,9 @@ export const CLIPS_PAGE_STRINGS = {
     CAPTURE_ONE: 'Capture',
     CAPTURE_AGAIN: 'Capture again',
     CAPTURE_ONE_TITLE: 'Captures just this clip, with every check a batch makes. The ticks stay as they are.',
-    PLAY: 'Play',
-    PLAY_TITLE: "Opens the finished video in the PC's own player. A big ProRes file may not play smoothly there.",
-    SHOW_VIDEO: 'Show in folder',
+    PLAY: FILE_MENU.PLAY,
+    PLAY_TITLE: FILE_MENU.PLAY_TITLE,
+    SHOW_VIDEO: FILE_MENU.SHOW_IN_FOLDER,
     SHOW_VIDEO_TITLE: 'Shows the finished video in its folder',
     VIDEO_GONE: "The video isn't where it was saved. Find Moved Videos, under ⋯ at the top, looks for it.",
     SHOW_LOG: 'Show render log',

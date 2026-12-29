@@ -1009,7 +1009,7 @@ export function initOverviewsPane() {
       title.textContent = name;
       if (footer) footer.textContent = STRINGS.OVERVIEWS.footer(name, scene.areas.length, scene.faces.length);
       const { areas, faces, flagNames } = fit.unplaced;
-      markFile(saveStatus, '');
+      markFile(saveStatus, '', { isTabStop: true });
       saveStatus.textContent = areas + faces + flagNames ? STRINGS.OVERVIEWS.keptAside(fit.unplaced) : '';
     } catch {
       if (token === loadToken) {
@@ -1031,7 +1031,7 @@ export function initOverviewsPane() {
     if (!scene) return;
     saveBtn.disabled = true;
     saveStatus.textContent = STRINGS.OVERVIEWS.SAVING;
-    markFile(saveStatus, '');
+    markFile(saveStatus, '', { isTabStop: true });
     // Neither step can be measured: the block slides.
     showBar(saveBar, { indeterminate: true });
     try {
@@ -1071,7 +1071,7 @@ export function initOverviewsPane() {
       if (kept.length) lines.push(STRINGS.OVERVIEWS.backedUp(kept.length));
       saveStatus.textContent = lines.join(' ');
       saveStatus.title = STRINGS.OVERVIEWS.savedPaths(written, kept);
-      markFile(saveStatus, written[0]);
+      markFile(saveStatus, written[0], { isTabStop: true });
       showToast(STRINGS.OVERVIEWS.savedToast(scene.map), 'success');
       const entry = maps.find((m) => m.name === scene.map);
       if (entry) {

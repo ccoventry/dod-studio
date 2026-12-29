@@ -5,7 +5,8 @@ const labels = (path) => fileMenuItems(path, {}).filter(Boolean).map((item) => i
 
 describe('fileMenuItems', () => {
   it('plays a video, and only that', () => {
-    expect(labels('D:\\out\\clip.MOV')).toEqual(['Play', 'Show in folder', 'Copy Path']);
+    ['MOV', 'mp4', 'avi', 'mkv', 'm4v'].forEach((type) => expect(labels(`D:\\out\\clip.${type}`)).toEqual(['Play', 'Show in folder', 'Copy Path']));
+    expect(fileMenuItems('D:\\out\\clip.mov', {})[0].title).toMatch(/ProRes file may not play smoothly/);
     expect(labels('D:\\out\\dod_anzio.bmp')).toEqual(['Show in folder', 'Copy Path']);
     expect(labels('D:\\captures\\take0001')).toEqual(['Show in folder', 'Copy Path']);
   });
@@ -18,10 +19,11 @@ describe('fileMenuItems', () => {
 
 describe('markFile', () => {
   it('unmarks what no longer names a file', () => {
-    const node = { dataset: {} };
-    markFile(node, 'D:\\a.bmp');
-    expect(node.dataset.filePath).toBe('D:\\a.bmp');
-    markFile(node, '');
+    const node = { dataset: {}, removeAttribute() { delete node.tabIndex; } };
+    markFile(node, 'D:\\a.bmp', { isTabStop: true });
+    expect(node).toMatchObject({ dataset: { filePath: 'D:\\a.bmp' }, tabIndex: 0 });
+    markFile(node, '', { isTabStop: true });
     expect(node.dataset).toEqual({});
+    expect(node.tabIndex).toBeUndefined();
   });
 });

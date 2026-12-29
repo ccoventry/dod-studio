@@ -160,7 +160,7 @@ export function initBlenderPane() {
     resultsList.replaceChildren(...items.map((path) => {
       const li = document.createElement('li');
       li.textContent = path;
-      markFile(li, path);
+      markFile(li, path, { isTabStop: true });
       return li;
     }));
   }

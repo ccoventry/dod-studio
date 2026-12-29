@@ -231,7 +231,7 @@ fn audit_manager_messages_match_their_original_inline_text() {
     );
     assert_eq!(
         path_no_longer_exists("demo.dem"),
-        format!("Path no longer exists: {}", "demo.dem")
+        "There is nothing at demo.dem: it was moved, deleted or not made yet."
     );
     assert_eq!(
         failed_to_open_explorer("not found"),

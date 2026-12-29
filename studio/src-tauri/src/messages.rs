@@ -779,7 +779,7 @@ pub fn audit_folder_not_found(path: &Path) -> String {
 pub const NO_AUDIT_FOLDERS: &str = "Add a folder to check, or choose All drives.";
 
 pub fn path_no_longer_exists(path: &str) -> String {
-    format!("Path no longer exists: {}", path)
+    format!("There is nothing at {path}: it was moved, deleted or not made yet.")
 }
 
 pub fn failed_to_open_explorer(err: impl Display) -> String {

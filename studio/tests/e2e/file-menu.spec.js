@@ -19,7 +19,11 @@ test("in a capture history, a video plays, a take's folder is shown, and what is
   await goto(page, '/tests/e2e/capture-history.html');
   await page.locator('.capture-history-toggle').first().click();
   const take = page.locator('.capture-history-line[data-take-status="exists"]');
-  await take.locator('.capture-history-render').first().click({ button: 'right', position: { x: 5, y: 5 } });
+  const render = (text) => take.locator('.capture-history-render', { hasText: text });
+  // One that failed made no video, and doesn't show its take's menu instead.
+  await render('codec not found').click({ button: 'right', position: { x: 5, y: 5 } });
+  await expect(menu(page)).toHaveCount(0);
+  await render('live.mov').click({ button: 'right', position: { x: 5, y: 5 } });
   expect(await labels(page)).toEqual(['Play', 'Show in folder', 'Copy Path']);
   await page.evaluate(() => { window.__mockInvokeHandlers.play_video = () => null; });
   await item(page, 'Play').click();
@@ -62,6 +66,9 @@ test("a folder's row in Configuration has it beside its box, for what the box sa
     document.querySelector('[data-capture-subtab="configuration"]').click();
     document.querySelector('[data-tab="tab-drive-overrides"]').click();
   });
+  await page.locator('#render-export-dir-list .list-editor-browse-btn').click({ button: 'right' });
+  await expect(menu(page)).toHaveAccessibleName('Actions for clips');
+  await page.keyboard.press('Escape');
   const row = page.locator('#target-drive-list .list-editor-row');
   await row.locator('.list-editor-field').fill('E:/other');
   await row.locator('.list-editor-browse-btn').click({ button: 'right' });
