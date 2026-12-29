@@ -61,6 +61,7 @@
 //! eye moved a p95 6 units per frame with the setting at 0 (and at 1 before
 //! this), and 0.9 with it on; the roll p95 1.1 degrees against 0.
 
+use std::cell::Cell;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -68,7 +69,7 @@ use crate::engine::{self, UserMsgHookFn};
 use crate::names::console_name;
 use crate::pov_live_bob::{NUDGE, View};
 use crate::setting::Cvar;
-use crate::stair_smoothing::{self, RecordedFrames, Sample, Stair};
+use crate::stair_smoothing::{self, Carried, RecordedFrames, Sample, Stair};
 
 pub const FLASH_NAME: &str = console_name!("view_hide_headshot_red_screen");
 pub const SHAKE_NAME: &str = console_name!("view_hide_screen_shake");
@@ -203,10 +204,14 @@ fn learn(sums: [f32; 2], live: &View, recorded: &View) -> [f32; 2] {
     ]
 }
 
-/// The recorder's stair smoothing worked out on the rendered frames
-/// (`stair_smoothing::carry`), for when the demo's recorded frames are not to
-/// hand: `oldz` and its time, as f32 bits.
-static STAIR: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+thread_local! {
+    /// The recorder's stair smoothing worked out on the rendered frames
+    /// (`stair_smoothing::carry`), for when the demo's recorded frames are
+    /// not to hand. The engine draws on one thread.
+    static STAIR: Cell<Carried> = const {
+        Cell::new(Carried::new(Stair { oldz: 0.0, time: 0.0 }))
+    };
+}
 
 /// The client clock at the last [`unshake`], as f32 bits.
 static LAST_NOW: AtomicU32 = AtomicU32::new(0);
@@ -323,7 +328,7 @@ struct StairFrame<'a> {
 /// draw and where it came from. The recorded frames are looked up by the
 /// recorded view's own time and body, which are what the demo player handed
 /// over.
-fn stair_at(state: Stair, frame: StairFrame) -> (Stair, Option<(f32, StairSource)>) {
+fn stair_at(state: Carried, frame: StairFrame) -> (Carried, Option<(f32, StairSource)>) {
     let own_eye = alive(frame.view) && !frame.spectating;
     let sample = stair_sample(frame.view, own_eye);
     let (state, rendered) = stair_smoothing::carry(state, &sample, frame.same_demo, frame.shaking);
@@ -338,13 +343,8 @@ fn stair_at(state: Stair, frame: StairFrame) -> (Stair, Option<(f32, StairSource
 
 /// [`stair_at`] on the state kept in [`STAIR`].
 fn carry_recorders_stair(frame: StairFrame) -> Option<(f32, StairSource)> {
-    let [oldz, time] = STAIR
-        .each_ref()
-        .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
-    let (state, stair) = stair_at(Stair { oldz, time }, frame);
-    for (slot, value) in STAIR.iter().zip([state.oldz, state.time]) {
-        slot.store(value.to_bits(), Ordering::Relaxed);
-    }
+    let (state, stair) = stair_at(STAIR.get(), frame);
+    STAIR.set(state);
     stair
 }
 

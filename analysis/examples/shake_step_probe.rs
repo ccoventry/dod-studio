@@ -41,7 +41,8 @@
 //! until the demo is read); and `recorded`, `RecordedFrames::at` with that
 //! fallback (what the hook draws). It counts the misses of more than 4 units
 //! (a run of rendered frames counts once) and the respawns inside a window
-//! each one misses.
+//! each one misses. `ALWAYS=1` counts the whole demo as one shake, for its
+//! respawns and steps where few fall inside a real one.
 //!
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
@@ -64,7 +65,7 @@ use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
 )]
 mod stair_smoothing;
 
-use stair_smoothing::{RecordedFrames, Sample, Stair, carry, read, step};
+use stair_smoothing::{Carried, RecordedFrames, Sample, Stair, carry, read, step};
 
 const NUDGE: f32 = 1.0 / 32.0;
 /// How long past a shake's own end the hook keeps correcting the view
@@ -407,12 +408,13 @@ struct HookRun {
 fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
     let each = client_offsets(rows);
     let frames = recorded_frames(rows);
-    let shaking = |t: f32| windows.iter().any(|w| t >= w.0 && t <= w.1 + MARGIN);
+    let always = std::env::var_os("ALWAYS").is_some();
+    let shaking = |t: f32| always || windows.iter().any(|w| t >= w.0 && t <= w.1 + MARGIN);
     let mut old = Stair {
         oldz: 0.0,
         time: 0.0,
     };
-    let mut fallback = old;
+    let mut fallback = Carried::new(old);
     let mut run = HookRun::default();
     let mut respawn_at = f32::MIN;
     let mut last_respawn = usize::MAX;
@@ -422,7 +424,12 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
     let mut t = first.time;
     let mut b = 1;
     while b < rows.len() {
+        // The file's clock starts over at a directory entry: the renders go on
+        // from there.
         while b < rows.len() && rows[b].time < t {
+            if rows[b].time < rows[b - 1].time {
+                t = rows[b].time;
+            }
             b += 1;
         }
         let Some(rb) = rows.get(b) else { break };

@@ -126,10 +126,10 @@ fn recorded_step() -> RecordedFrames {
 }
 
 /// A state 10 under a body at 0, last worked out at 4.99.
-const LOW: Stair = Stair {
+const LOW: Carried = Carried::new(Stair {
     oldz: -10.0,
     time: 4.99,
-};
+});
 
 #[test]
 fn the_recorded_frames_are_asked_with_the_recorded_time_and_body() {
@@ -172,7 +172,7 @@ fn a_dead_or_spectated_view_leaves_the_state_alone() {
     let mut dead = view([0.0, 0.0, 22.0], [0.0, 0.0, 30.0], 0.0);
     dead.health = 0;
     let (state, stair) = stair_at(LOW, frame(&dead, true, true));
-    assert_eq!(state, LOW);
+    assert_eq!(state.stair, LOW.stair);
     assert_eq!(stair, Some((0.0, StairSource::Rendered)));
     // A teammate's eye: nothing drawn either.
     let watched = view([0.0, 0.0, 52.0 + NUDGE], [0.0, 0.0, 30.0], 0.0);
@@ -180,10 +180,11 @@ fn a_dead_or_spectated_view_leaves_the_state_alone() {
         spectating: true,
         ..frame(&watched, true, true)
     };
-    assert_eq!(stair_at(LOW, spectated), (LOW, None));
+    let (state, stair) = stair_at(LOW, spectated);
+    assert_eq!((state.stair, stair), (LOW.stair, None));
     // The recorder's own living eye on the same frame does step it.
     let (state, _) = stair_at(LOW, frame(&watched, true, true));
-    assert_ne!(state, LOW);
+    assert_ne!(state.stair, LOW.stair);
 }
 
 #[test]
@@ -192,10 +193,10 @@ fn outside_a_shake_or_after_a_seek_the_state_is_read_off_the_view() {
     let eye = view([0.0, 0.0, 30.0 + 22.0 - 6.0 + NUDGE], [0.0, 0.0, 30.0], 0.0);
     let (state, stair) = stair_at(LOW, frame(&eye, true, false));
     assert_eq!(stair, None, "nothing to take out");
-    assert!((state.oldz - 24.0).abs() < 1e-4, "{state:?}");
+    assert!((state.stair.oldz - 24.0).abs() < 1e-4, "{state:?}");
     // A seek inside a shake: read again, nothing carried from before.
     let (state, stair) = stair_at(LOW, frame(&eye, false, true));
-    assert!((state.oldz - 24.0).abs() < 1e-4, "{state:?}");
+    assert!((state.stair.oldz - 24.0).abs() < 1e-4, "{state:?}");
     assert_eq!(stair, Some((0.0, StairSource::Rendered)));
 }
 

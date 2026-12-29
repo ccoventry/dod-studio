@@ -65,7 +65,8 @@
 //!   misses of more than 4 units at any rate from [`RecordedFrames`], which
 //!   shows the lookup and the blend are right (the bullet above is what
 //!   shows the code matches the recorder). [`carry`] on the rendered frames
-//!   misses 66, 18, 19 and 23 times (in 9-12 demos), the respawns among them.
+//!   missed 66, 18, 19 and 23 times (in 9-12 demos), 1, 3, 6 and 7 respawns
+//!   among them, before it drew the way into a spawn on the body (#1760).
 //!
 //! In water (`waterlevel` 2 or more) the client also moves the eye by a
 //! water offset (`client.dll+0x4f545`..`+0x4f6a6`), which is not worked out
@@ -149,6 +150,49 @@ pub(crate) fn step(state: Stair, sample: &Sample) -> (Stair, f32) {
     }
 }
 
+/// Where a rendered frame stands against the recorder's last respawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Life {
+    /// Alive, and at least two recorded frames past the respawn.
+    Settled,
+    /// Not the recorder's own living eye.
+    Away,
+    /// On the first living recorded frame, whose client time this is.
+    Spawning(f32),
+}
+
+/// The smoothing as [`carry`] keeps it from one rendered frame to the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Carried {
+    pub stair: Stair,
+    life: Life,
+}
+
+impl Carried {
+    /// The smoothing at `stair`, with no respawn on its way.
+    pub(crate) const fn new(stair: Stair) -> Self {
+        let life = Life::Settled;
+        Self { stair, life }
+    }
+}
+
+impl Life {
+    /// Whether this frame's body is still on its way to the spawn, and where
+    /// the next frame stands. The demo player blends the body from the last
+    /// dead frame to the first living one and hands it over with the living
+    /// one's time, so every render with that time is on the way; the first
+    /// render of the next recorded time has the spawn's height, and the state
+    /// is still at the last blend's.
+    fn next(self, time: f32) -> (bool, Self) {
+        match self {
+            Self::Settled => (false, Self::Settled),
+            Self::Away => (true, Self::Spawning(time)),
+            Self::Spawning(at) if at == time => (true, self),
+            Self::Spawning(_) => (true, Self::Settled),
+        }
+    }
+}
+
 /// What a rendered frame does with the state when the recorded frames are
 /// not to hand: the new state and the offset to draw. `same_demo` is false
 /// after a seek, a restart or another demo; `shaking` is true while a shake
@@ -157,20 +201,36 @@ pub(crate) fn step(state: Stair, sample: &Sample) -> (Stair, f32) {
 /// Outside a shake the state is read off the recorded eye, which is the
 /// recorder's; inside one it is carried on as the client carries it. A view
 /// that is not the recorder's own living eye leaves it alone, as the
-/// client's own smoothing stands still then: a respawn inside a shake then
-/// sees the time since the death and draws no dip.
-pub(crate) fn carry(state: Stair, sample: &Sample, same_demo: bool, shaking: bool) -> (Stair, f32) {
-    if !same_demo {
-        return (read(sample), 0.0);
-    }
+/// client's own smoothing stands still then, and the way into the spawn
+/// ([`Life::next`]) counts as on the body: worked out from there, a respawn
+/// inside a shake started up to 18 units low (#1760).
+pub(crate) fn carry(
+    was: Carried,
+    sample: &Sample,
+    same_demo: bool,
+    shaking: bool,
+) -> (Carried, f32) {
     if !sample.own_eye {
-        return (state, 0.0);
+        let stair = if same_demo { was.stair } else { read(sample) };
+        let life = Life::Away;
+        return (Carried { stair, life }, 0.0);
     }
-    if shaking {
-        step(state, sample)
+    if !same_demo {
+        return (Carried::new(read(sample)), 0.0);
+    }
+    let (into_the_spawn, life) = was.life.next(sample.time);
+    let (stair, drawn) = if into_the_spawn {
+        let on_the_body = Stair {
+            oldz: sample.body[2],
+            time: sample.time,
+        };
+        (on_the_body, 0.0)
+    } else if shaking {
+        step(was.stair, sample)
     } else {
         (read(sample), 0.0)
-    }
+    };
+    (Carried { stair, life }, drawn)
 }
 
 /// One recorded frame and the offset the recorder's client drew on it.
@@ -515,16 +575,16 @@ mod tests {
 
     #[test]
     fn carry_follows_the_recorded_eye_outside_a_shake_and_works_it_out_inside() {
-        let start = read(&at(0.0, 0.0, 1.0));
+        let start = Carried::new(read(&at(0.0, 0.0, 1.0)));
         // Outside: read off the recorded eye, nothing drawn.
         let (state, drawn) = carry(start, &at(16.0, -14.0, 1.01), true, false);
         assert_eq!(drawn, 0.0);
-        close(state.oldz, 2.0, 1e-4);
+        close(state.stair.oldz, 2.0, 1e-4);
         // Inside: carried on from there.
         let (state, drawn) = carry(state, &at(16.0, 0.0, 1.03), true, true);
         close(drawn, -14.0 + 0.02 * SPEED, 1e-3);
-        close(state.oldz, 16.0 - 14.0 + 0.02 * SPEED, 1e-3);
-        assert_eq!(state.time, 1.03);
+        close(state.stair.oldz, 16.0 - 14.0 + 0.02 * SPEED, 1e-3);
+        assert_eq!(state.stair.time, 1.03);
     }
 
     #[test]
@@ -533,22 +593,18 @@ mod tests {
             oldz: -500.0,
             time: 90.0,
         };
-        let (state, drawn) = carry(old, &at(40.0, -6.0, 3.0), false, true);
+        let (state, drawn) = carry(Carried::new(old), &at(40.0, -6.0, 3.0), false, true);
         assert_eq!(drawn, 0.0);
-        close(state.oldz, 34.0, 1e-4);
-        assert_eq!(state.time, 3.0);
+        close(state.stair.oldz, 34.0, 1e-4);
+        assert_eq!(state.stair.time, 3.0);
     }
 
     #[test]
     fn a_respawn_inside_a_shake_is_not_smoothed() {
         // solifotw-m00cat1, 24:01:88: alive, dead for 2 s at -43.97 off the
         // ground inside a shake, then the spawn at 116.03 on the ground.
-        let (mut state, _) = carry(
-            read(&at(100.0, 0.0, 10.0)),
-            &at(100.0, 0.0, 10.0),
-            true,
-            true,
-        );
+        let alive = at(100.0, 0.0, 10.0);
+        let (mut state, _) = carry(Carried::new(read(&alive)), &alive, true, true);
         for i in 1..200 {
             let (next, drawn) = carry(state, &dead(-43.97, 10.0 + i as f32 * 0.01), true, true);
             assert_eq!(drawn, 0.0);
@@ -556,12 +612,44 @@ mod tests {
         }
         let (_, drawn) = carry(state, &at(116.03, 0.0, 12.007), true, true);
         assert_eq!(drawn, 0.0, "the client's smoothing stood still for 2 s");
-        // A death of 0.05 s and a spawn 30 higher is smoothed, as the client
-        // does (35 of 1,081 respawns outside shakes start that low).
-        let (state, _) = carry(read(&at(0.0, 0.0, 20.0)), &at(0.0, 0.0, 20.0), true, true);
-        let (state, _) = carry(state, &dead(-40.0, 20.03), true, true);
-        let (_, drawn) = carry(state, &at(30.0, 0.0, 20.05), true, true);
-        close(drawn, -18.0, 1e-4);
+    }
+
+    #[test]
+    fn the_blend_into_a_respawn_is_not_smoothed() {
+        // The demo player's renders between the last dead frame (-43.97) and
+        // the first living one (116.03), all with the living one's time and
+        // `onground`, then between that and the next recorded frame.
+        let (mut state, _) = carry(
+            Carried::new(read(&at(-43.97, 0.0, 12.0))),
+            &dead(-43.97, 12.0),
+            true,
+            true,
+        );
+        for z in [-20.0, 36.0, 90.0, 110.0] {
+            let (next, drawn) = carry(state, &at(z, 0.0, 12.007), true, true);
+            assert_eq!(drawn, 0.0, "{z}");
+            state = next;
+        }
+        let (state, drawn) = carry(state, &at(116.03, 0.0, 12.02), true, true);
+        assert_eq!(drawn, 0.0, "the first render past the spawn frame");
+        let (state, drawn) = carry(state, &at(116.03, 0.0, 12.02), true, true);
+        assert_eq!(drawn, 0.0);
+        // From there a step up is a step up again.
+        let (_, drawn) = carry(state, &at(132.03, 0.0, 12.03), true, true);
+        close(drawn, -16.0 + 0.01 * SPEED, 1e-3);
+    }
+
+    #[test]
+    fn a_respawn_just_before_a_shake_is_not_smoothed_either() {
+        let (state, _) = carry(
+            Carried::new(read(&at(0.0, 0.0, 5.0))),
+            &dead(0.0, 5.0),
+            true,
+            false,
+        );
+        let (state, _) = carry(state, &at(40.0, -9.0, 5.01), true, false);
+        let (_, drawn) = carry(state, &at(100.0, 0.0, 5.01), true, true);
+        assert_eq!(drawn, 0.0);
     }
 
     /// The crouch that ends on a step (ktps9w9-m00cat-clinic-m2-harr-allies,
