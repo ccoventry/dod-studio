@@ -60,13 +60,13 @@ function groupByKey(demos, keyOf, sortKey = (g) => g.label) {
   return [...named, ...last].map((g) => {
     const text = countedHeader(g.label, g.demos);
     // A header that cuts its label short has the whole of it in the tooltip.
-    return { text, title: g.title || (text.includes(g.label) ? '' : g.label), demos: g.demos };
+    return { text, label: g.label, title: g.title || (text.includes(g.label) ? '' : g.label), demos: g.demos };
   });
 }
 
 /**
- * The shown demos in groups, `[{ text, title, demos }]` in display order:
- * `text` is the header line, `title` its tooltip (may be empty). Null for
+ * The shown demos in groups, `[{ text, label, title, demos }]` in display order:
+ * `text` is the header line, `label` what it calls the group, without its counts, `title` its tooltip (may be empty). Null for
  * GROUP_BY.NONE, which shows the queue's own order.
  *
  * `matches`: the session-numbered match summaries (queue_match_groups.js).
@@ -80,7 +80,8 @@ export function groupDemos(demos, by, { matches = [], recorderOf = () => null } 
       return groupedQueue(list, matches).map((g) => {
         // Which signal called the half, from the first demo that has one.
         const detail = g.demos.find((d) => d.match_info?.detail)?.match_info.detail;
-        return { text: matchHeaderText(g.match, g.demos), title: detail ? W.halfTooltip(detail) : '', demos: g.demos };
+        const text = matchHeaderText(g.match, g.demos);
+        return { text, label: text, title: detail ? W.halfTooltip(detail) : '', demos: g.demos };
       });
     case GROUP_BY.PLAYER: {
       // One group per player id, labelled the way the Player filter lists

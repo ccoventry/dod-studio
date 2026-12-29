@@ -12,6 +12,8 @@ import { rowMenuButton } from './row_menu_button.js';
 
 // Each heading checkbox's demo paths, to work its state out again.
 const pathsOf = new WeakMap();
+// Each heading row's `{ paths, label }` for its menu (queue_heading_menu.js).
+const menuFacts = new WeakMap();
 
 function setState(cb, state) {
   cb.checked = state === 'all';
@@ -19,12 +21,13 @@ function setState(cb, state) {
 }
 
 /**
- * The heading's `<tr>`. `header` is queue_group_by.js's `{ text, title, demos }`;
+ * The heading's `<tr>`. `header` is queue_group_by.js's `{ text, label, title, demos }`;
  * `index` its place among the headings (to find it again after a redraw);
  * `isChecked(path)` whether a demo is ticked; `onTick(paths, ticked)` runs
- * on a click of the box with the paths it covers.
+ * on a click of the box with the paths it covers. `drawn` are the paths of the demos
+ * drawn under it, which its menu is about.
  */
-export function headingRow(header, { index, isChecked, onTick }) {
+export function headingRow(header, { index, drawn, isChecked, onTick }) {
   const W = STRINGS.WORKSPACE;
   const tr = document.createElement('tr');
   tr.className = 'queue-match-header';
@@ -49,13 +52,12 @@ export function headingRow(header, { index, isChecked, onTick }) {
   label.className = 'queue-heading-text';
   td.append(cb, label, rowMenuButton(tr, W.headingMenuButton(header.text)));
   tr.appendChild(td);
+  menuFacts.set(tr, { paths: drawn, label: header.label });
   return tr;
 }
 
-/** The shown demos' paths under the heading `tr`, and what it says. */
-export function underHeading(tr) {
-  return { paths: pathsOf.get(tr.querySelector('.queue-heading-cb')) ?? [], text: tr.querySelector('.queue-heading-text').textContent };
-}
+/** The paths of the demos drawn under the heading `tr`, and what it calls the group. */
+export const underHeading = (tr) => menuFacts.get(tr);
 
 /** Works every heading checkbox's state out again from the row ticks. */
 export function syncHeadingChecks(tableBody, isChecked) {

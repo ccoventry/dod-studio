@@ -87,6 +87,11 @@ describe('the Demos page\'s words in the new look', () => {
     expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
   });
 
+  it('ask about a group by its name, cut, and its count with commas', () => {
+    expect(INSTEAD.MAIN.removeGroupConfirm(1204, 'an old name / '.repeat(20))).toMatch(/^Remove 1,204 demos under "an old name .{60,80}…" from the /);
+    expect(STRINGS.WORKSPACE.headingRemove(1204)).toBe('Remove these 1,204 demos from Queue...');
+  });
+
   it('cut a player\'s many names in a heading, never its counts', () => {
     const heading = INSTEAD.WORKSPACE.groupHeader('an old name / '.repeat(20), 3, 12);
     expect(heading.length).toBeLessThan(115);

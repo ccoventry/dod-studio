@@ -61,7 +61,41 @@ test('today\'s look has the menu and no ⋯', async ({ page }) => {
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   const heading = headings(page).first();
   await expect(heading.locator('.demo-card-menu')).toBeHidden();
+  // The menu's arrows are not the list's, which opens the next demo.
+  const opened = await page.locator('#master-demo-table-body tr.selected').count();
+  await heading.getByRole('checkbox').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.context-menu-item.active')).toHaveText(/^Remove/);
+  await expect(page.locator('#master-demo-table-body tr.selected')).toHaveCount(opened);
+  await page.keyboard.press('Escape');
+  await expect(heading.getByRole('checkbox')).toBeFocused();
   await still(page, heading);
   await heading.click({ button: 'right' });
   await expect(item(page, 'Remove')).toBeVisible();
+});
+
+test('the other groups keep their ticks, on the boxes too, when one is removed', async ({ page }) => {
+  await byMap(page);
+  const last = cards(page).last();
+  await last.getByRole('checkbox').check();
+  const name = await last.locator('.demo-card-file').textContent();
+  const heading = headings(page).first();
+  await still(page, heading);
+  await heading.click({ button: 'right' });
+  await item(page, 'Remove').click();
+  await page.locator('#clear-all-confirm-btn:visible, #themed-confirm-ok-btn:visible').click();
+  await expect(headings(page)).toHaveCount(5);
+  await expect(cards(page).filter({ hasText: name }).getByRole('checkbox')).toBeChecked();
+  await expect(headings(page).last().getByRole('checkbox')).toBeChecked();
+});
+
+test('Remove is dimmed with the reason during a batch', async ({ page }) => {
+  await byMap(page);
+  await page.evaluate(() => window.__mockEmit('capture_status', { running: true }));
+  const heading = headings(page).first();
+  await still(page, heading);
+  await heading.click({ button: 'right' });
+  await expect(item(page, 'Remove')).toHaveAttribute('aria-disabled', 'true');
+  await expect(item(page, 'Remove')).toHaveAttribute('title', /batch/i);
 });

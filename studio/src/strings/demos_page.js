@@ -119,6 +119,7 @@ export const DEMOS_PAGE_STRINGS = {
           `${headingName(label)} · ${counted(demos, 'demo', 'demos')}, ${counted(highlights, 'highlight', 'highlights')}`,
       },
       MAIN: {
+        removeGroupConfirm: (count, heading) => WORKSPACE_STRINGS.MAIN.removeGroupConfirm(count, headingName(heading)),
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
           'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'testDemosStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',

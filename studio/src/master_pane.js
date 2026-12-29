@@ -23,7 +23,7 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
-import { arrangeQueueRows, demosInRowOrder } from './demo_groups_logic.js';
+import { arrangeQueueRows, demosInRowOrder, demosUnderHeadings } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
@@ -553,14 +553,14 @@ export function clearCheckedPaths() {
 
 /** Replaces the checked set outright — used by Clear Selected (main.js) to
  *  restore the checkboxes on rows it left untouched because a search filter
- *  hid them. Those demos were never acted on, so their checked state
+ *  hid them, and by a heading's Remove for the rows still shown. Those demos were never acted on, so their checked state
  *  shouldn't be wiped just because clearCheckedPaths() runs as part of the
  *  same click (it resets everything, including rows the action never saw). */
 export function setCheckedDemoPaths(paths) {
   checkedPaths.clear();
   ticks.forgetAnchor();
   (paths || []).forEach((p) => checkedPaths.add(p));
-  syncClearSelectedButtonState();
+  ticks.refresh();
 }
 
 /** Clear Selected only makes sense with something checked. Runs on every draw
@@ -666,6 +666,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   // group's parts count, a part listed twice once).
   ticks.startDraw(demosInRowOrder(arranged).map((d) => d.path));
   let headingCount = 0;
+  const under = demosUnderHeadings(arranged);
   arranged.forEach(({ header, demo, group, shown, part }) => {
     if (group) {
       tableBody.appendChild(groupQueueRow(group, shown, selectedDemoIdx, tableBody));
@@ -674,6 +675,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     if (header) {
       tableBody.appendChild(headingRow(header, {
         index: headingCount++,
+        drawn: under.get(header).map((d) => d.path),
         isChecked: (p) => checkedPaths.has(p),
         onTick: (paths, ticked) => ticks.tickGroup(paths, ticked, (n, t) => STRINGS.WORKSPACE.headingCheckLog(header.text, n, t)),
       }));

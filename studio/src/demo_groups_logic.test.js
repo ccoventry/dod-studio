@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DECISION, arrangeQueueRows, decisionsToSave, demosInRowOrder, foundSetOf, groupOf, groupView, isSetWhole,
+  DECISION, arrangeQueueRows, decisionsToSave, demosInRowOrder, demosUnderHeadings, foundSetOf, groupOf, groupView, isSetWhole,
   normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision, withPartReplaced,
 } from './demo_groups_logic.js';
 
@@ -333,5 +333,18 @@ describe('previewPartOf (#1646 part 2)', () => {
     expect(previewPartOf([empty, b])).toBe(b);
     expect(previewPartOf([empty, { streaks: [] }])).toBe(empty);
     expect(previewPartOf([])).toBeNull();
+  });
+});
+
+describe('demosUnderHeadings (#1111)', () => {
+  it('has a group\'s parts all where its row is, and none where only a part of it would be', () => {
+    const [one, two, other] = [{ path: 'p1' }, { path: 'p2' }, { path: 'x' }];
+    const day1 = { text: 'day 1' };
+    const day2 = { text: 'day 2' };
+    const view = { id: 'g', parts: [one, two], numbers: [1, 2] };
+    const rows = [{ header: day1 }, { demo: one }, { demo: other }, { header: day2 }, { demo: two }];
+    const under = demosUnderHeadings(arrangeQueueRows(rows, (d) => (d === other ? null : view), () => false));
+    expect(under.get(day1)).toEqual([one, two, other]);
+    expect(under.get(day2)).toEqual([]);
   });
 });

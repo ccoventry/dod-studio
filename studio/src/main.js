@@ -449,7 +449,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // And on its groups' headings: queue_heading_menu.js.
-  startQueueHeadingMenu(document.querySelector('#master-demo-table-body'), { startReview: reviewMode.startReview, removeUnderHeading: (...args) => removeUnderHeading(...args) });
+  startQueueHeadingMenu(document.querySelector('#master-demo-table-body'), { startReview: reviewMode.startReview, inQueueOrder, batchGuard, removeUnderHeading: (...args) => removeUnderHeading(...args) });
   // The in-game Review tab's From the start / From here (#1142).
   startReviewFromGame({ getDemos: queue.getDemos, startReview: reviewMode.startReview, isScanning,
     scan: (paths) => triggerAutoScan(paths, { pickedFiles: true }) });

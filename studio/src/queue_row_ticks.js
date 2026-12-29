@@ -88,6 +88,11 @@ export function createQueueRowTicks({ checkedPaths, afterChange }) {
       this.tickPaths(paths, ticked, logLine);
       range.anchorOn(paths);
     },
+    /** `checkedPaths` changed out there: puts every drawn box in line with it. */
+    refresh() {
+      refreshBoxes();
+      afterChange();
+    },
     /** Select All and Clear Selected: the next Shift-click acts as a plain click. */
     forgetAnchor() {
       range.reset();

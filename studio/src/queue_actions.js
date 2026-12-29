@@ -1,5 +1,5 @@
 // queue_actions.js
-// The Master Demo Queue's Clear Untracked / Selected / All, and the shared
+// The Master Demo Queue's Clear Untracked / Selected / All, a group heading's Remove, and the shared
 // "tracked work at risk" modal they and the row delete button ask through.
 // Moved out of main.js (#683), which owns the queue: it's reassigned there,
 // so it's reached through getDemos() rather than held.

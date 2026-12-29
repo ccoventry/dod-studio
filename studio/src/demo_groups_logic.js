@@ -248,6 +248,14 @@ export function demosInRowOrder(arranged, { hiddenParts = false } = {}) {
   return [...new Set(arranged.flatMap((row) => (row.group ? partsOf(row) : row.demo ? [row.demo] : [])))];
 }
 
+/** The demos drawn under each heading of `arrangeQueueRows`' rows, a Map by header. A
+ *  group's are all under its row, which may not be where a part's own date or
+ *  folder has its heading. */
+export function demosUnderHeadings(arranged) {
+  const starts = arranged.flatMap((row, i) => (row.header ? [i] : []));
+  return new Map(starts.map((start, n) => [arranged[start].header, demosInRowOrder(arranged.slice(start + 1, starts[n + 1]))]));
+}
+
 /** The part of a group Launch Preview plays (a preview plays one demo
  *  file): the one holding the first ticked highlight, else the first part
  *  with any highlight, else the first part; null for no parts. */
