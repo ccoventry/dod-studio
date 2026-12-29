@@ -278,7 +278,7 @@ export function isRangeModified(streak) {
  * capture pass without selecting it yet — so it is exactly the kind of
  * on-purpose signal this predicate exists to protect.
  */
-function isHighlightTracked(streak) {
+export function isHighlightTracked(streak) {
   if (!streak) return false;
   if (streak.status === HIGHLIGHT_STATUS.PENDING || streak.status === HIGHLIGHT_STATUS.CAPTURED || streak.status === HIGHLIGHT_STATUS.RENDERED) return true;
   if (streak.notes && streak.notes.trim()) return true;

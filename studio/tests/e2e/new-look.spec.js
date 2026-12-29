@@ -180,14 +180,12 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
 });
 
-test('at the smallest window every part of Demos scrolls into view, and the Analyzer shows every tab', async ({ page }) => {
+test('at the smallest window both sides of Demos fit, and the Analyzer shows every tab', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await boot(page, { on: true });
   await page.locator('#master-demo-table-body tr').first().click();
-  const launch = page.locator('#btn-launch-standalone-game');
-  await page.locator('#main-content-split').hover({ position: { x: 10, y: 10 } });
-  await page.mouse.wheel(400, 0);
-  await expect(launch).toBeInViewport({ ratio: 1 });
+  const detail = await page.locator('#detail-pane').boundingBox();
+  expect(detail.x + detail.width).toBeLessThanOrEqual(800);
   await line(page, 'analyzer').click();
   for (const tab of await page.locator('#pane-demo-analyzer .analyzer-subtab-btn').all()) {
     if (await tab.isVisible()) await expect(tab).toBeInViewport({ ratio: 1 });

@@ -38,6 +38,7 @@ import { DEMOS_PAGE_STRINGS } from './strings/demos_page.js';
 import { LIKELY_KEEPS_STRINGS } from './strings/likely_keeps.js';
 import { CLIPS_BATCH_STRINGS } from './strings/clips_batch.js';
 import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
+import { HIGHLIGHTS_SIDE_STRINGS } from './strings/highlights_side.js';
 import { SETTINGS_PAGE_STRINGS } from './strings/settings_page.js';
 import { HELP_SETUP_PAGES_STRINGS } from './strings/help_setup_pages.js';
 import { POP_UPS_STRINGS } from './strings/pop_ups.js';
@@ -74,6 +75,7 @@ export const STRINGS = {
   ...LIKELY_KEEPS_STRINGS,
   ...CLIPS_BATCH_STRINGS,
   ...CLIPS_PAGE_STRINGS,
+  ...HIGHLIGHTS_SIDE_STRINGS,
   ...SETTINGS_PAGE_STRINGS,
   ...HELP_SETUP_PAGES_STRINGS,
   ...POP_UPS_STRINGS,
