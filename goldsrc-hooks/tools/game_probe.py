@@ -87,13 +87,14 @@ Examples:
     # with a hook DLL built elsewhere.
     python goldsrc-hooks/tools/game_probe.py --install pre --at-launch ^
         --demo ktps8w1-stealth_soul_lenn_h1 --dll <path to dodstudio_goldsrc_hooks.dll> ^
-        --step "waitfor Playing demo from dodstudio_probe" --step "wait 20" --step "shot after"
+        --step "waitfor Playing demo from dstest_probe" --step "wait 20" --step "shot after"
 
     python goldsrc-hooks/tools/game_probe.py --check     # only the refusal checks
 
 A demo started from the menu goes through the remote pipe, since the engine
 cuts its launch command line at every '-'; `--at-launch` plays a copy named
-dodstudio_probe.dem instead, deleted afterwards.
+dstest_probe.dem instead, deleted afterwards. The prefix is every test-made
+demo's (docs/pr_rules.md), so Studio's scans leave out one a crash left behind.
 
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
@@ -849,10 +850,10 @@ def run(args):
         source = install / args.game / f"{args.demo}.dem"
         if not source.is_file():
             raise Refused(f"demo not found: {source}")
-        probe_copy = install / args.game / "dodstudio_probe.dem"
+        probe_copy = install / args.game / "dstest_probe.dem"
         import shutil
         shutil.copyfile(source, probe_copy)
-        game_cmd += f" +{args.play} dodstudio_probe"
+        game_cmd += f" +{args.play} dstest_probe"
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()

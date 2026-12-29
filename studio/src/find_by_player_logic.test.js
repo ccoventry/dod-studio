@@ -121,6 +121,11 @@ describe('progressView', () => {
 });
 
 describe('summaryText', () => {
+  it('counts the test-made demos it left out (#2135)', () => {
+    expect(summaryText({ demosFound: 3, testDemos: 2 }, [], '1 s')).toContain('2 test demos left out');
+    expect(summaryText({ demosFound: 3 }, [], '1 s')).not.toContain('left out');
+  });
+
   it('says what was found, what the project lacks and what was skipped', () => {
     const outcome = { demosFound: 30, copiesSkipped: 4, fromCache: 20, readNow: 6, inCloud: 2, unreadable: 1 };
     const rows = [{ inProject: true }, { inProject: false }, { inProject: false }];

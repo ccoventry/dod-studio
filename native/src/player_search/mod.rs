@@ -41,6 +41,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::sys::folder_walk::{Step, Walker};
+use hl_demo_auditor::test_demos::TestDemoFilter;
 
 /// Progress reports at most this often, as CLAUDE.md asks of every
 /// background job.
@@ -144,6 +145,8 @@ pub struct SearchOutcome {
     pub matches: Vec<DemoMatch>,
     /// Demo files the listing found.
     pub demos_found: usize,
+    /// Test-made demos the listing left out (`hl_demo_auditor::test_demos`).
+    pub test_demos: usize,
     /// Files skipped as copies of another found demo (same key).
     pub copies_skipped: usize,
     /// Demos whose roster came from the cache.
@@ -272,6 +275,8 @@ impl SearchRun<'_> {
         self.outcome.folders_not_found = missing.iter().map(|f| f.display().to_string()).collect();
         let mut seen = HashSet::new();
         let mut demos = Vec::new();
+        let test_filter = TestDemoFilter::saved(&listed_roots);
+        let mut test_demos = 0;
         let (cancel, reporter) = (self.cancel, &self.reporter);
         let walk = Walker::new()
             .skip_system_folders()
@@ -280,8 +285,12 @@ impl SearchRun<'_> {
                     return Step::Stop;
                 }
                 if found.is_demo() && seen.insert(hl_demo_auditor::comparable_path(&found.path)) {
-                    demos.push(found.path.clone());
-                    reporter.update(|s| s.demos_found += 1);
+                    if test_filter.hides(&found.path) {
+                        test_demos += 1;
+                    } else {
+                        demos.push(found.path.clone());
+                        reporter.update(|s| s.demos_found += 1);
+                    }
                 }
                 Step::Enter
             });
@@ -290,6 +299,7 @@ impl SearchRun<'_> {
         // recording under the converted name (#1553).
         let (demos, _kept) = crate::patch::protocol47_files::kept::without_kept_originals(demos);
         self.outcome.demos_found = demos.len();
+        self.outcome.test_demos = test_demos;
         self.reporter.end_step();
         Listing {
             demos,

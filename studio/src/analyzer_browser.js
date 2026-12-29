@@ -57,6 +57,7 @@ let localFoldersScanTriggered = false;
 const quickLinkCountCache = new Map(); // path -> demo_count
 
 let currentFolderDemos = []; // DemoFileEntry[] for currentDir only
+let currentFolderTestDemos = 0; // test-made demos the listing left out (#2135)
 // The folder whose file names are still being read: the Demos table says so
 // instead of showing the last folder's demos.
 let listingDir = null;
@@ -463,6 +464,7 @@ async function setCurrentDir(path) {
   browserError = null;
   const demos = listing.demos;
   currentFolderDemos = demos;
+  currentFolderTestDemos = listing.test_demos ?? 0;
   startPlayerIndex(demos);
   readDemoHeadsInto(demos, {
     read: readDemoHeads,
@@ -558,8 +560,11 @@ function renderDemoTable() {
     tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.READING_FOLDER}</td></tr>`;
     return;
   }
+  const testDemosRow = currentFolderTestDemos > 0
+    ? `<tr><td colspan="4" class="table-empty">${esc(STRINGS.ANALYZER.testDemosNote(currentFolderTestDemos))}</td></tr>`
+    : '';
   if (currentFolderDemos.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_IN_FOLDER}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_IN_FOLDER}</td></tr>${testDemosRow}`;
     return;
   }
   const list = sortedFilteredDemos();
@@ -580,7 +585,7 @@ function renderDemoTable() {
       <td>${esc(mapCellText(entry, { reading: STRINGS.ANALYZER.MAP_READING, dash: STRINGS.ANALYZER.EMPTY_DASH }))}</td>
       <td>${esc(demoDateDisplay(entry))}</td>
     </tr>`;
-  }).join('');
+  }).join('') + testDemosRow;
 
   tbody.querySelectorAll('tr[data-path]').forEach((tr) => {
     tr.addEventListener('click', () => selectDemo(tr.dataset.path));

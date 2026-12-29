@@ -163,6 +163,7 @@ export function summaryText(outcome, rows, seconds) {
     startsUnread: outcome.startsUnread ?? 0,
     inCloud: outcome.inCloud ?? 0,
     unreadable: outcome.unreadable ?? 0,
+    testDemos: outcome.testDemos ?? 0,
     notFound: outcome.foldersNotFound ?? [],
     seconds,
     cancelled: Boolean(outcome.cancelled),
