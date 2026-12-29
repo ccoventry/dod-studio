@@ -11,12 +11,13 @@
 use super::autosave::write_autosave_to;
 use super::{
     HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
-    last_finished_output,
+    last_finished_output, requeue,
 };
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
+use native::hlcr::take_meta::RenderOutcome;
 use native::log_markdown;
 use native::shared::paths::take_key;
 use serde::Serialize;
@@ -164,13 +165,31 @@ fn is_stub(clip: &ClipData) -> bool {
     clip.img_folder.is_empty() && clip.video_file.is_none() && clip.frame_count == 0
 }
 
+/// Whether `job`, a Finished row, was finished by the render of a take that
+/// was at its path before the one the scan found there: its own video is in
+/// the take's history as a render that can't be this take's
+/// (`HistoryEntry::may_be_its_render`), and no other one finished the take
+/// (#2365). A row whose video is not in the history says nothing, so it stays
+/// Finished.
+fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
+    take.finished_output.is_none()
+        && !job.output_path.is_empty()
+        && take.history.iter().any(|h| {
+            h.attempt.output_path == job.output_path
+                && h.attempt.stream == attempt_stream(&take.clip)
+                && h.attempt.outcome == RenderOutcome::Finished
+                && !h.may_be_its_render
+        })
+}
+
 /// Merges a scan into the job list (#772):
 /// - Rendering and Queued rows stay as they are (status, progress, codec,
 ///   fps, history, current attempt); a Queued recovered stub gets its
 ///   scanned take filled in, which it needs to render.
 /// - Finished, Error and Cancelled rows found again are refreshed (take,
 ///   history, output) and keep their status and id, so the Render tab keeps
-///   their tick.
+///   their tick. A Finished one whose take was replaced by another since
+///   (`finished_another_take`) goes back to Queued.
 /// - Takes the list didn't have are added at the end with fresh ids, staged
 ///   the way a scan stages them: Finished when rendered before, else Queued.
 /// - Rows whose take folder is gone are dropped, unless Rendering.
@@ -250,11 +269,15 @@ pub(super) fn merge_scan(
             summary.kept += 1;
             merged.push(job);
         } else if let Some(take) = found {
-            if job.status == "Finished"
-                && let Some((path, size)) = take.finished_output
-            {
-                job.output_path = path;
-                job.output_size_bytes = size;
+            if job.status == "Finished" {
+                if finished_another_take(&job, &take) {
+                    requeue(&mut job);
+                    job.output_path = String::new();
+                    summary.pending += 1;
+                } else if let Some((path, size)) = take.finished_output {
+                    job.output_path = path;
+                    job.output_size_bytes = size;
+                }
             }
             job.clip = take.clip;
             job.history = take.history;
@@ -504,6 +527,57 @@ mod tests {
         assert!(Arc::ptr_eq(&r.cancel_flag, &flag));
         assert_eq!(summary.kept, 1);
         assert_eq!(summary.added, 0);
+    }
+
+    /// A finished render of `all` to `output_path`, as the history lists it.
+    fn finished_render(output_path: &str, may_be_its_render: bool) -> HistoryEntry {
+        HistoryEntry {
+            attempt: native::hlcr::take_meta::RenderAttempt {
+                started_unix_ms: 1,
+                stream: "all".to_string(),
+                codec: "prores".to_string(),
+                custom_codec_args: String::new(),
+                fps: 300,
+                outcome: RenderOutcome::Finished,
+                output_path: output_path.to_string(),
+                output_size_bytes: Some(4),
+                error: None,
+                take: None,
+                take_recorded_unix_ms: None,
+            },
+            output_exists: true,
+            may_be_its_render,
+        }
+    }
+
+    /// #2365: a take rendered in this session, deleted outside Studio and
+    /// recorded again at the same path before the next scan has never been
+    /// rendered, so its row is queued again rather than left Finished. A row
+    /// whose own render is still the take's, or isn't in the history, stays.
+    #[test]
+    fn a_finished_row_whose_take_was_replaced_is_queued_again() {
+        let scan_with = |history: Vec<HistoryEntry>| {
+            let mut finished = row("7", "T:/a", "Finished");
+            finished.output_path = "V:/a.mov".to_string();
+            finished.output_size_bytes = Some(4);
+            finished.progress = 100;
+            let mut found = scanned("T:/a", 999);
+            found.history = history;
+            let (rows, summary) = merge(vec![finished], vec![found], &[]);
+            assert_eq!((rows.len(), summary.refreshed), (1, 1));
+            assert_eq!(rows[0].id, "7");
+            assert_eq!(rows[0].clip.frame_count, 999);
+            let r = &rows[0];
+            (r.status.clone(), r.output_path.clone(), summary.pending)
+        };
+        let queued = ("Queued".to_string(), String::new(), 1);
+        let kept = ("Finished".to_string(), "V:/a.mov".to_string(), 0);
+
+        assert_eq!(scan_with(vec![finished_render("V:/a.mov", false)]), queued);
+        // Its video was moved, so the scan found no finished output for it.
+        assert_eq!(scan_with(vec![finished_render("V:/a.mov", true)]), kept);
+        assert_eq!(scan_with(vec![finished_render("V:/b.mov", false)]), kept);
+        assert_eq!(scan_with(Vec::new()), kept);
     }
 
     #[test]
@@ -758,7 +832,7 @@ mod tests {
     /// a render started after the take was recorded stages it Finished.
     #[test]
     fn a_new_take_at_a_rendered_takes_path_is_staged_to_render() {
-        use native::hlcr::take_meta::{self, RenderAttempt, RenderOutcome, SessionMeta};
+        use native::hlcr::take_meta::{self, RenderAttempt, SessionMeta};
         use native::hlcr::take_recorded::recorded_unix_ms;
         let dir = crate::test_support::Scratch::new("read_scanned_new_take_2365");
         let folder = dir.path().join("X");
