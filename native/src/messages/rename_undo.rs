@@ -16,6 +16,11 @@ pub const FOLDER_GONE: &str = "its folder isn't there now (is its drive connecte
 /// An Undo that found another drive under the letter of the demo's own.
 pub const OTHER_DRIVE: &str = "another drive has that letter now, not the one the demo is on";
 
+/// An Undo where Windows gives a number for the drive now and gave none at the
+/// rename, or the other way round.
+pub const DRIVE_NOT_TOLD: &str =
+    "Windows doesn't say whether this is the drive it was renamed on, so it was left alone";
+
 /// An Undo that found another demo under the name it gave.
 pub const OTHER_DEMO: &str =
     "another demo has that name now (its size is different), so it was left alone";

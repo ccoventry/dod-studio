@@ -1416,15 +1416,38 @@ fn an_undo_waits_for_the_drive_the_demo_is_on() {
         refusal.map(|n| n.retry)
     };
     assert_eq!(refused(&on_stick, true, Some(7)), None);
-    assert_eq!(
-        refused(&on_stick, true, None),
-        None,
-        "a drive that tells none"
-    );
     assert_eq!(refused(&on_stick, false, None), Some(Retry::WhenItEnds));
     assert_eq!(refused(&on_stick, true, Some(8)), Some(Retry::WhenItEnds));
     let gone = logged(&dir.join("gone"), "a.dem", "b.dem");
     assert_eq!(refused(&gone, true, None), Some(Retry::Unknown));
+}
+
+/// A drive that has a number only now, or only had one then, may be another
+/// one with a demo of the same name and size on it.
+#[test]
+fn an_undo_leaves_a_demo_on_a_drive_it_cannot_tell() {
+    let dir = Scratch::new("rename_undo_untold_drive");
+    std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+    let on = |volume| LoggedRename {
+        volume,
+        ..logged(&dir, "a.dem", "b.dem")
+    };
+    let why = |l: &LoggedRename, now| {
+        let refusal = l.refusal_on(true, now, Retry::WhenItEnds);
+        refusal.map(|n| (n.why, n.retry == Retry::WhenItEnds))
+    };
+    let untold = Some((
+        crate::messages::rename_undo::DRIVE_NOT_TOLD.to_string(),
+        true,
+    ));
+    assert_eq!(why(&on(Some(7)), None), untold);
+    assert_eq!(why(&on(None), Some(7)), untold);
+    assert_eq!(why(&on(None), None), None, "a drive that never has one");
+    let old_log = LoggedRename {
+        size_bytes: None,
+        ..on(None)
+    };
+    assert_eq!(why(&old_log, Some(7)), None, "a log from before either");
 }
 
 /// A stick that is out for a month may be lost: it no longer holds back the

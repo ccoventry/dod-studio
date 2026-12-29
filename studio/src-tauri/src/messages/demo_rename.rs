@@ -3,14 +3,72 @@
 use std::fmt::Display;
 
 use native::demo_rename::RenameOutcome;
+use native::utils::duration_text::duration_text;
+use native::utils::plural::counted;
+
+/// List Demos starts.
+pub fn list_started(folder: impl Display) -> String {
+    format!("[rename] listing the demos in {folder} and its subfolders")
+}
+
+/// What List Demos came to, for its end line.
+pub struct ListCounts {
+    pub listed: usize,
+    /// Demos in the folder, more than `listed` when it was cancelled.
+    pub found: usize,
+    /// Of the found ones, those the analyzer cache had.
+    pub cached: usize,
+    /// Listed demos that couldn't be read.
+    pub unread: usize,
+}
+
+/// List Demos ends.
+pub fn list_ended(counts: &ListCounts, secs: f64, cancelled: bool) -> String {
+    let how = if cancelled {
+        "cancelled after"
+    } else {
+        "done in"
+    };
+    let mut line = format!(
+        "[rename] list {how} {}: {} of {}, {} in the analyzer cache",
+        duration_text(secs),
+        counts.listed,
+        counted(counts.found, "demo", "demos"),
+        counts.cached
+    );
+    if counts.unread > 0 {
+        line.push_str(&format!(", {} not read", counts.unread));
+    }
+    line
+}
+
+/// List Demos could not start.
+pub fn list_failed(err: impl Display) -> String {
+    format!("[rename] list failed: {err}")
+}
+
+/// A demo List Demos couldn't read, so it gets no new name.
+pub fn list_unread(path: impl Display, err: impl Display) -> String {
+    format!("[rename] {path} could not be read: {err}")
+}
+
+/// A rename of `asked` demos starts.
+pub fn rename_started(asked: usize) -> String {
+    format!("[rename] renaming {}", counted(asked, "demo", "demos"))
+}
+
+/// Undo Last Rename starts.
+pub const UNDO_STARTED: &str = "[rename] undoing the last rename";
 
 /// The activity log's line for a rename batch or its undo: how many were
-/// asked for, how many went through, and where the undo log is.
-pub fn outcome_log(what: &str, asked: usize, outcome: &RenameOutcome) -> String {
+/// asked for, how many went through, how long it took, and where the undo log
+/// is.
+pub fn outcome_log(what: &str, asked: usize, outcome: &RenameOutcome, secs: f64) -> String {
     let mut line = format!(
-        "[rename] {what} {} of {asked} {}",
+        "[rename] {what} {} of {} in {}",
         outcome.renamed.len(),
-        native::utils::plural::plural(asked, "demo", "demos")
+        counted(asked, "demo", "demos"),
+        duration_text(secs)
     );
     if !outcome.failed.is_empty() {
         line.push_str(&format!(", {} failed", outcome.failed.len()));
@@ -43,8 +101,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            outcome_log("renamed", 0, &outcome),
-            "[rename] renamed 0 of 0 demos, undo log logs/1.json"
+            outcome_log("renamed", 0, &outcome, 0.2),
+            "[rename] renamed 0 of 0 demos in 0.2 s, undo log logs/1.json"
         );
         let outcome = RenameOutcome {
             failed: vec![RenameFailure {
@@ -55,8 +113,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            outcome_log("renamed", 1, &outcome),
-            "[rename] renamed 0 of 1 demo, 1 failed"
+            outcome_log("renamed", 1, &outcome, 0.2),
+            "[rename] renamed 0 of 1 demo in 0.2 s, 1 failed"
+        );
+        assert_eq!(rename_started(1), "[rename] renaming 1 demo");
+    }
+
+    #[test]
+    fn the_list_line_says_what_was_not_listed_or_read() {
+        let mut counts = ListCounts {
+            listed: 8,
+            found: 8,
+            cached: 3,
+            unread: 0,
+        };
+        assert_eq!(
+            list_ended(&counts, 4.0, false),
+            "[rename] list done in 4.0 s: 8 of 8 demos, 3 in the analyzer cache"
+        );
+        counts.listed = 5;
+        counts.unread = 1;
+        assert_eq!(
+            list_ended(&counts, 4.0, true),
+            "[rename] list cancelled after 4.0 s: 5 of 8 demos, 3 in the analyzer cache, 1 not read"
         );
     }
 }

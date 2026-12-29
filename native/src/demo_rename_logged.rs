@@ -139,6 +139,13 @@ impl LoggedRename {
         if now.parent().is_some_and(|folder| !folder.is_dir()) {
             return not_done(m::FOLDER_GONE, Retry::Unknown);
         }
+        // A log from before both were kept says nothing of its drive. One that
+        // never had a number is told by the demo's size alone, or no rename on
+        // it could ever be undone.
+        let logs_its_drive = self.size_bytes.is_some() || self.volume.is_some();
+        if logs_its_drive && self.volume != volume {
+            return not_done(m::DRIVE_NOT_TOLD, missing_drive);
+        }
         let size = std::fs::metadata(now).ok()?.len();
         if self.size_bytes.is_some_and(|logged| logged != size) {
             return not_done(m::OTHER_DEMO, Retry::Unknown);

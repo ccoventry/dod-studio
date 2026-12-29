@@ -7,7 +7,8 @@
 use std::path::Path;
 
 /// The serial number of the volume `path` is on, or `None` when it can't be
-/// read (the drive away, a path Windows can't resolve, another OS).
+/// read (the drive away, a path Windows can't resolve, another OS). On a
+/// `subst` drive, which has none of its own, that of the drive behind it.
 #[cfg(windows)]
 pub fn serial_of(path: &Path) -> Option<u32> {
     use std::os::windows::ffi::OsStrExt;
@@ -25,6 +26,8 @@ pub fn serial_of(path: &Path) -> Option<u32> {
             file_system_name_size: u32,
         ) -> i32;
     }
+    let behind = super::subst_drive::path_behind(path);
+    let path = behind.as_deref().unwrap_or(path);
     let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut root = vec![0u16; 1024];
     // SAFETY: `name` is NUL-terminated and `root` is valid for its length.
