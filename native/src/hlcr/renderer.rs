@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::config::{RenderCodec, RenderConfig};
 use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
+use super::take_meta::StopsShort;
 use lock_recover::lock_or_recover;
 
 mod chroma_siting;
@@ -15,11 +16,13 @@ mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod recount;
 mod segment_board;
 mod segment_plan;
 pub mod segment_runners;
 mod segment_runs;
 mod segmented;
+mod stops_short;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
@@ -32,6 +35,8 @@ pub enum RenderUpdate {
     Status(String, String),                 // (job_id, status_text)
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
     Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
+    StopsShort(String, StopsShort), // (job_id, where the video stops), before its Finished
+    Frames(String, usize), // (job_id, the frames its take has now, when not the row's count)
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }
 
@@ -85,7 +90,7 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
 /// above, which also caps the learned figure. For the Render footer's
 /// whole-queue "Required (Estimated)" figure (called for every
 /// Queued/Rendering job) and the room made before a batch. `setting_fps` is
-/// Render Settings' Source FPS: the rate is the one the render reads the
+/// the one its render is given: the rate is the one the render reads the
 /// frames at (`take_meta::render_fps`), decided here so no caller decides
 /// it its own way (#1918).
 pub fn job_reservation_estimate(
@@ -253,6 +258,18 @@ fn ledger_key(dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
+/// What the renders in `ledger` (`run_render_job`'s reservations) have
+/// claimed on `volume`, a `sys::disk::volume_key`. The keys are compared as
+/// they are ([`ledger_key`]): the volume of a key read as a path is another
+/// name than the key's, without its trailing `\`.
+pub fn reserved_on(ledger: &HashMap<PathBuf, u64>, volume: &str) -> u64 {
+    ledger
+        .iter()
+        .filter(|(key, _)| key.as_os_str() == volume)
+        .map(|(_, &bytes)| bytes)
+        .sum()
+}
+
 /// What [`try_reserve`] found: the directory it reserved on, if any, and the
 /// ones it passed over before it.
 #[derive(Debug, PartialEq)]
@@ -401,6 +418,7 @@ pub async fn run_render_job(
     if is_exiting() {
         return;
     }
+    let clip = recount::with_frames_now(clip, &job_id, &tx).await;
     let mut job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
     let fps_used = job.fps_used;
 
@@ -585,7 +603,7 @@ pub fn segments_fit_under(export_dir: &Path) -> bool {
 /// (#1451), the clip otherwise (`job_reservation_estimate`). For the take
 /// cleanup that makes room before a batch starts, so a long take gets the
 /// room to render in segments. Reads the take's wav header and, for an AVI
-/// take, its video header.
+/// take, its video header; lists the folder of a frame sequence.
 pub fn job_peak_reservation_estimate(
     clip: &ClipData,
     codec: RenderCodec,
@@ -785,7 +803,7 @@ fn log_render_fps(job: &RenderJob, fps_used: u32, fps_from_take: bool) {
         let source = if fps_from_take {
             crate::messages::render::FPS_FROM_TAKE.to_string()
         } else {
-            crate::messages::render::fps_from_render_settings(job.take_folder.display())
+            crate::messages::render::fps_from_row(job.take_folder.display())
         };
         crate::log_markdown(&crate::messages::render::render_fps(
             &job.job_id,

@@ -6,6 +6,7 @@
 use std::fmt::Display;
 
 use crate::hlcr::kill_times::NoKillTimes;
+use crate::hlcr::take_meta::StopsShort;
 use crate::utils::plural::{counted, plural};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -151,9 +152,11 @@ pub fn no_export_folder_with_room(folders: usize, needed: u64, note: impl Displa
 
 pub const FPS_FROM_TAKE: &str = "the rate the take was captured at";
 
-pub fn fps_from_render_settings(take_folder: impl Display) -> String {
+/// The rate the job was queued with, for a take whose own file has none: its
+/// batch's capture rate where Studio knows it (#2010), else the setting's.
+pub fn fps_from_row(take_folder: impl Display) -> String {
     format!(
-        "Render Settings' Source FPS (the take doesn't say what it was captured at; {take_folder})"
+        "the rate its row shows: its batch's capture rate if known, else Render Settings' Source FPS (the take's own file doesn't say what it was captured at; {take_folder})"
     )
 }
 
@@ -262,6 +265,35 @@ pub fn segment_short(
 ) -> String {
     format!(
         "[render] job {job_id}: segment {number} came out with {frames} of its {expected} frames (the take ends early there); rendering it in one piece"
+    )
+}
+
+/// How many of FFmpeg's last lines [`stops_short`] quotes: it prints its
+/// reason last, and a damaged take can print one a frame.
+const STOPS_SHORT_LOG_LINES: usize = 3;
+
+/// A finished video stops before its take does: the take could not be read
+/// further. `ffmpeg_log` is what FFmpeg printed, `None` when it said nothing
+/// (an empty frame file).
+pub fn stops_short(
+    job_id: impl Display,
+    take_folder: impl Display,
+    short: StopsShort,
+    ffmpeg_log: Option<&str>,
+) -> String {
+    let lines: Vec<&str> = ffmpeg_log
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let said = match &lines[lines.len().saturating_sub(STOPS_SHORT_LOG_LINES)..] {
+        [] => "FFmpeg gave no reason".to_string(),
+        last => format!("FFmpeg said: {}", last.join(" / ")),
+    };
+    format!(
+        "[render] job {job_id}: the video stops at frame {} of {}: the take can't be read further. The video is kept, and take cleanup leaves the take alone ({take_folder}). {said}",
+        short.frames, short.of
     )
 }
 
@@ -587,8 +619,8 @@ mod tests {
             "[render-fps] job j1 — reading the frames at 60 fps, the rate the take was captured at"
         );
         assert_eq!(
-            fps_from_render_settings("D:/t"),
-            "Render Settings' Source FPS (the take doesn't say what it was captured at; D:/t)"
+            fps_from_row("D:/t"),
+            "the rate its row shows: its batch's capture rate if known, else Render Settings' Source FPS (the take's own file doesn't say what it was captured at; D:/t)"
         );
     }
 
@@ -620,6 +652,30 @@ mod tests {
             kill_times("j1", &Err(NoKillTimes::LengthOff)),
             "[render] job j1: the video gets no kill times: the take is not as long as planned"
         );
+    }
+
+    #[test]
+    fn a_video_that_stops_short_says_where_and_why() {
+        let short = StopsShort {
+            frames: 70,
+            of: 120,
+        };
+        let line = stops_short(
+            "7",
+            "D:/t/take0000",
+            short,
+            Some("a\nb\n\nc\nd: I/O error\n"),
+        );
+        assert!(
+            line.contains("the video stops at frame 70 of 120: the take can't be read further"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with("FFmpeg said: b / c / d: I/O error"),
+            "{line}"
+        );
+        let line = stops_short("7", "D:/t/take0000", short, None);
+        assert!(line.ends_with("FFmpeg gave no reason"), "{line}");
     }
 
     #[test]

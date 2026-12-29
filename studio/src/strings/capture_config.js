@@ -134,7 +134,7 @@ export const CAPTURE_CONFIG_STRINGS = {
         `Connected — OBS ${obsVersion} (obs-websocket ${websocketVersion})`,
     // Read-only — DoD Studio always targets its own fixed profile/scene, there
     // is nothing here for the user to change.
-    obsUsingSummary: (profile, scene) => `Using OBS profile "${profile}", scene "${scene}"`,
+    obsUsingSummary: (profile, scene) => `Records with OBS profile "${profile}", scene "${scene}"`,
     obsCanvasSummary: (canvas, output, fps) => `Canvas ${canvas}, output ${output} @ ${Math.round(fps)} fps`,
     obsRecordingToSummary: (directory) => `Recording to ${directory}`,
     obsMissingRequests: (requests) => `This OBS is missing: ${requests.join(', ')} — capture cannot run.`,
@@ -157,7 +157,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OBS_ENABLE_HINT:
         'OBS 28+: enable this under Tools → WebSocket Server Settings (the checkbox, not the Connect Info panel).',
     OBS_PROVISION_HINT:
-        'DoD Studio manages its own OBS profile/scene ([DoD-Studio]) — your own setup is never touched.',
+        'DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.',
     // ── Orphaned recording left by a previous run ───────────────────────────
     OBS_ORPHAN_TITLE: 'OBS is still recording',
     obsOrphanPrompt: (directory) =>

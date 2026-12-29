@@ -471,7 +471,7 @@ pub fn room_hold_short_before_kept(short: impl Display) -> String {
 /// A clip never settled into a take.
 pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; left for after the batch"
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; any take there is left for the Render tab"
     )
 }
 

@@ -11,6 +11,8 @@ directly are overwritten by the next sync.
 
 ## Pages
 
+- **[Guide](Guide)** — from a folder of demos to a finished clip, and what each
+  page of DoD Studio is for.
 - **[Commands](Commands)** — every `ds_*` console variable and command
   the DoD Studio hook DLL adds to the game, with defaults and what each does.
   Each has its own page, in sections like HUD, spectating and demo playback.

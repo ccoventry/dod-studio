@@ -1,6 +1,8 @@
 //! Who a problem report hides (#934): the Windows profile folder and the
 //! other spellings of its name that a log or a crash dump can hold.
 
+use super::code_page::ansi_form;
+
 /// The folder that holds every profile, as a path segment (any case).
 pub const USERS_FOLDER: &str = "users";
 
@@ -29,6 +31,37 @@ pub fn flattened(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_alphanumeric() { c } else { '-' })
         .collect()
+}
+
+/// The environment variables Studio has, by name and value. Any can hold a
+/// password, so they are never printed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Variables(Vec<(String, String)>);
+
+impl Variables {
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(n, v)| (n.as_str(), v.as_str()))
+    }
+
+    /// Those of this process.
+    fn of_this_process() -> Self {
+        let text = |s: std::ffi::OsString| s.to_string_lossy().into_owned();
+        std::env::vars_os()
+            .map(|(name, value)| (text(name), text(value)))
+            .collect()
+    }
+}
+
+impl FromIterator<(String, String)> for Variables {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(variables: T) -> Self {
+        Self(variables.into_iter().collect())
+    }
+}
+
+impl std::fmt::Debug for Variables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Variables({} hidden)", self.0.len())
+    }
 }
 
 /// The names a report takes out of the files it attaches.
@@ -62,6 +95,10 @@ pub struct Identity {
     /// That folder's name in the 8-bit ANSI code page, when it differs from
     /// its UTF-8 bytes (a non-ASCII folder). Only crash dumps use it.
     pub home_ansi: Option<Vec<u8>>,
+    /// The environment variables Studio has: a game gets them from Studio, so
+    /// a crash dump can hold their values. Only crash dumps are searched for
+    /// them.
+    pub variables: Variables,
 }
 
 impl Identity {
@@ -144,12 +181,12 @@ impl Identity {
             .unwrap_or_default();
         let mut identity = Self::from_profile(&profile);
         identity.take_short_path(win::short_path(std::path::Path::new(&profile)).as_deref());
-        let ansi = |name: &str| win::ansi_bytes(name).filter(|ansi| ansi != name.as_bytes());
-        identity.ansi_name = identity.profile_name().and_then(ansi);
-        identity.home_ansi = identity.home_folder().and_then(ansi);
+        identity.ansi_name = identity.profile_name().and_then(ansi_form);
+        identity.home_ansi = identity.home_folder().and_then(ansi_form);
         identity.account_name = std::env::var("USERNAME").ok().filter(|n| !n.is_empty());
         identity.computer_name = std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty());
         identity.steam_logins = crate::sys::steam::remembered_accounts();
+        identity.variables = Variables::of_this_process();
         identity
     }
 
@@ -180,20 +217,8 @@ mod win {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetShortPathNameW(long_path: *const u16, short_path: *mut u16, length: u32) -> u32;
-        fn WideCharToMultiByte(
-            code_page: u32,
-            flags: u32,
-            wide: *const u16,
-            wide_len: i32,
-            multi: *mut u8,
-            multi_len: i32,
-            default_char: *const u8,
-            used_default: *mut i32,
-        ) -> i32;
     }
 
-    /// The ANSI code page (`CP_ACP`).
-    const CP_ACP: u32 = 0;
     const MAX_PATH_CHARS: usize = 1024;
 
     /// `path`'s 8.3 short form, or `None` when Windows can't give one
@@ -208,39 +233,11 @@ mod win {
             .filter(|&n| n > 0 && n < out.len())?;
         Some(String::from_utf16_lossy(&out[..len]))
     }
-
-    /// `name` in the ANSI code page, or `None` when it has no exact form
-    /// there.
-    pub fn ansi_bytes(name: &str) -> Option<Vec<u8>> {
-        let wide: Vec<u16> = name.encode_utf16().collect();
-        let wide_len = i32::try_from(wide.len()).ok().filter(|&n| n > 0)?;
-        let mut out = vec![0u8; wide.len() * 4];
-        let mut used_default = 0i32;
-        // SAFETY: both buffers are valid for the lengths passed.
-        let len = unsafe {
-            WideCharToMultiByte(
-                CP_ACP,
-                0,
-                wide.as_ptr(),
-                wide_len,
-                out.as_mut_ptr(),
-                out.len() as i32,
-                std::ptr::null(),
-                &mut used_default,
-            )
-        };
-        let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
-        (used_default == 0).then(|| out[..len].to_vec())
-    }
 }
 
 #[cfg(not(windows))]
 mod win {
     pub fn short_path(_path: &std::path::Path) -> Option<String> {
-        None
-    }
-
-    pub fn ansi_bytes(_name: &str) -> Option<Vec<u8>> {
         None
     }
 }
@@ -331,6 +328,7 @@ mod tests {
     fn this_pc_has_a_profile_and_no_short_name_equal_to_the_long_one() {
         let identity = Identity::for_this_pc();
         assert!(identity.profile_name().is_some());
+        assert!(identity.variables.iter().next().is_some());
         let long = identity.profile_name().unwrap().to_string();
         assert!(
             identity
@@ -338,5 +336,17 @@ mod tests {
                 .as_deref()
                 .is_none_or(|s| !s.eq_ignore_ascii_case(&long))
         );
+    }
+
+    #[test]
+    fn a_printed_identity_shows_no_variable() {
+        let variables = [("CHAT_TOKEN".to_string(), "q7Rt2mZx9LbW".to_string())];
+        let identity = Identity {
+            variables: variables.into_iter().collect(),
+            ..Identity::from_profile(r"D:\Users\Name")
+        };
+        let printed = format!("{identity:?}");
+        assert!(printed.contains("1 hidden"));
+        assert!(!printed.contains("q7Rt2mZx9LbW") && !printed.contains("CHAT_TOKEN"));
     }
 }
