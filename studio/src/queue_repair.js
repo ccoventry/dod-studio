@@ -21,6 +21,7 @@ import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { ALREADY_REPAIRING, isAlreadyRepairing } from './repair_error.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
+import { dispatches } from './capture_pane_logic.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
@@ -65,6 +66,7 @@ export function createQueueRepair({
     // Beside what a rescan set aside with a piece that was queued (#2368).
     if (holder) keepSetAside(holder, [...highlightsSetAside(holder), ...result.setAside]);
     renameUidsInTakeIndex(getTakeIndex(), renames);
+    dispatches.follow(renames); // a batch may be capturing them
     const report = describe(result);
     report.log.forEach((line) => logFrontendEvent(line));
     if (report.toast) showToast(report.toast.text, report.toast.type, 10000);

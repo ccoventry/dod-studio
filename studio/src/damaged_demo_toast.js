@@ -9,9 +9,8 @@
 // (queue_repair.js: the repaired copy takes its place and keeps its work);
 // any other is repaired beside itself, as the Demo Auditor's Repair does, on
 // the queue's progress line. While a capture batch runs the toast has no
-// Repair (the batch is reading the demo, and a queued repair swaps rows the
-// batch marks takes on), and Studio's own working copies (dodstudio_*.dem) get
-// no toast at all: the user never chose them.
+// Repair (the batch is reading the demo), and Studio's own working copies
+// (dodstudio_*.dem) get no toast at all: the user never chose them.
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';

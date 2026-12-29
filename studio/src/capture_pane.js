@@ -27,7 +27,7 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, dispatches, pointAtQueue } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary } from './finish_clips.js';
@@ -149,11 +149,6 @@ let currentGetTakeIndex = null;
 // unrelated (editing the drive list, restarting) happened to refresh it.
 // See issue #13.
 let currentOnBatchFinished = null;
-// The most recent batch dispatched from this window: its session id and the
-// live streak objects, in the exact order they were sent. The backend's take
-// manifest indexes into that same order, which is what lets a verified block
-// resolve back to the highlights it actually recorded.
-const dispatches = createDispatches();
 let unlistenTakesVerified = null;
 
 function notifySettingsChange() {
@@ -816,6 +811,7 @@ export function markClipCaptured(clip) {
   const dispatch = clip && dispatches.of(clip.session_id);
   if (!dispatch) return;
   const takeIndex = currentGetTakeIndex ? currentGetTakeIndex() : null;
+  pointAtQueue(dispatch, currentGetState?.()?.currentScannedDemos);
   const { advanced, markCleared } = markBlockCaptured(clip, dispatch, takeIndex);
   if ((advanced > 0 || markCleared) && currentOnStatusChange) currentOnStatusChange();
 }
@@ -1120,6 +1116,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     listen('capture_takes_verified', (event) => {
       const payload = event.payload || {};
       const dispatch = dispatches.of(payload.session_id);
+      pointAtQueue(dispatch, currentGetState?.()?.currentScannedDemos);
       batchVerified(payload, dispatch);
       const blocks = payload.blocks || [];
       const total = payload.total_count ?? blocks.length;
