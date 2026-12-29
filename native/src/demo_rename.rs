@@ -251,7 +251,7 @@ pub struct RenameOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct RenameLog {
     created_unix_secs: u64,
-    renames: Vec<RenamePair>,
+    renames: Vec<LoggedRename>,
     #[serde(default)]
     undone: bool,
     /// The renames left are the ones an Undo was refused for now, kept to
@@ -413,6 +413,12 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     if let Err(e) = move_with_cache(&from, &to) {
         // Nothing moved, so nothing is half done.
         cancel();
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(NotDone {
+                why: crate::messages::RENAME_TARGET_EXISTS.to_string(),
+                retry: Retry::Never,
+            });
+        }
         return Err(NotDone {
             retry: retry_of(&e),
             why: e.to_string(),
@@ -422,7 +428,7 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     // is renamed whole, with its record, or not at all.
     let mut moved: Vec<(PathBuf, PathBuf)> = vec![(from.clone(), to.clone())];
     for (k, name) in &planned[1..] {
-        match move_kept(k, name) {
+        match move_with_cache(k, name) {
             Ok(()) => moved.push((k.clone(), name.clone())),
             Err(e) => {
                 let retry = retry_of(&e);
@@ -482,10 +488,17 @@ fn put_back(moved: &[(PathBuf, PathBuf)], why: String) -> (String, bool) {
     (text, false)
 }
 
-/// Renames `from` to `to`, moving its analyzer cache entry with it.
+/// Renames `from` to `to`, moving its analyzer cache entry with it. Never
+/// replaces a file: one that took the name since [`refusal`] looked is found
+/// by the move itself.
 fn move_with_cache(from: &Path, to: &Path) -> std::io::Result<()> {
     let old_cache = crate::analyzer_cache_path(from);
-    std::fs::rename(from, to)?;
+    if same_file(from, to) {
+        // A change of case alone: the same file under a new spelling.
+        std::fs::rename(from, to)?;
+    } else {
+        crate::sys::file_move::move_no_replace(from, to)?;
+    }
     if let Some(old_cache) = old_cache {
         crate::move_analyzer_cache_entry(&old_cache, to);
     }
@@ -510,20 +523,6 @@ fn plan_kept(kept: &Path, demo: &Path, planned: &[(PathBuf, PathBuf)]) -> std::i
         return Ok(name);
     }
     Err(std::io::ErrorKind::AlreadyExists.into())
-}
-
-/// Moves the kept original `kept` to `name` ([`plan_kept`]). Never
-/// replaces a file.
-fn move_kept(kept: &Path, name: &Path) -> std::io::Result<()> {
-    if same_file(kept, name) {
-        // A change of case alone: the same file under a new spelling.
-        return move_with_cache(kept, name);
-    }
-    crate::sys::file_move::move_no_replace(kept, name)?;
-    if let Some(old_cache) = crate::analyzer_cache_path(kept) {
-        crate::move_analyzer_cache_entry(&old_cache, name);
-    }
-    Ok(())
 }
 
 /// How long a refused record follow lasts.
@@ -559,7 +558,7 @@ pub fn apply_reporting(
         match rename_one(pair, convert_records) {
             Ok(()) => {
                 outcome.renamed.push((*pair).clone());
-                log.renamed((*pair).clone());
+                log.renamed(LoggedRename::of((*pair).clone()));
             }
             Err(not_done) => outcome.failed.push(RenameFailure {
                 from: pair.from.clone(),
@@ -619,8 +618,8 @@ impl<'a> BatchLog<'a> {
 
     /// Adds a rename just done: the log file for the first, then a line in
     /// its journal for it and any whose line could not be added before.
-    fn renamed(&mut self, pair: RenamePair) {
-        self.log.renames.push(pair);
+    fn renamed(&mut self, rename: LoggedRename) {
+        self.log.renames.push(rename);
         if self.failed {
             return;
         }
@@ -771,7 +770,7 @@ fn read_log_with_journals(path: &Path, journals: Journals, taken: &[PathBuf]) ->
 /// Whether the log at `path` (with its journals) still holds just
 /// `renames`, not undone. One that can't be read is taken as unchanged: the
 /// save then writes it again.
-fn still_as_saved(path: &Path, renames: &[RenamePair]) -> bool {
+fn still_as_saved(path: &Path, renames: &[LoggedRename]) -> bool {
     let Some(on_disk) = read_log(path) else {
         return true;
     };
@@ -873,7 +872,8 @@ pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
 }
 
 /// Puts the newest batch not undone yet back, last rename first. A demo that
-/// has since moved or been renamed again is reported and left alone. The log
+/// has since moved or been renamed again is reported and left alone, and so
+/// is another demo that has its name now ([`LoggedRename::undo_refusal`]). The log
 /// then keeps only the renames refused for now (a convert holding the
 /// record, a file in use), so the next Undo tries them again (#1561). Once
 /// none is left, or that next Undo puts none of them back either, it is
@@ -907,7 +907,7 @@ pub fn undo_last_reporting(
                 .renames
                 .iter()
                 .rev()
-                .map(|pair| RenameFailure {
+                .map(|LoggedRename { pair, .. }| RenameFailure {
                     from: pair.to.clone(),
                     to: pair.from.clone(),
                     error: crate::messages::RENAME_UNDO_LOG_BUSY.to_string(),
@@ -922,18 +922,22 @@ pub fn undo_last_reporting(
     };
     let mut outcome = RenameOutcome::default();
     let total = log.renames.len();
-    let mut again: Vec<(RenamePair, Retry)> = Vec::new();
-    for (i, pair) in log.renames.iter().rev().enumerate() {
+    let mut again: Vec<(LoggedRename, Retry)> = Vec::new();
+    for (i, logged) in log.renames.iter().rev().enumerate() {
+        let pair = &logged.pair;
         let back = RenamePair {
             from: pair.to.clone(),
             to: pair.from.clone(),
         };
-        match rename_one(&back, convert_records) {
+        match logged
+            .undo_refusal()
+            .map_or_else(|| rename_one(&back, convert_records), Err)
+        {
             Ok(()) => outcome.renamed.push(back),
             Err(not_done) => {
                 let retry = retry_with_later_rename(&again, pair, &back, not_done.retry);
                 if retry != Retry::Never {
-                    again.push((pair.clone(), retry));
+                    again.push((logged.clone(), retry));
                 }
                 outcome.failed.push(RenameFailure {
                     from: back.from,
@@ -968,7 +972,7 @@ pub fn undo_last_reporting(
 /// where B is still taken by the file that goes back to A. Else `retry`
 /// (#1561).
 fn retry_with_later_rename(
-    again: &[(RenamePair, Retry)],
+    again: &[(LoggedRename, Retry)],
     pair: &RenamePair,
     back: &RenamePair,
     retry: Retry,
@@ -981,7 +985,7 @@ fn retry_with_later_rename(
     let target_taken = Path::new(&back.to).exists();
     again
         .iter()
-        .find(|(later, _)| {
+        .find(|(LoggedRename { pair: later, .. }, _)| {
             (source_missing && same_path(Path::new(&later.from), Path::new(&pair.to)))
                 || (target_taken && same_path(Path::new(&later.to), Path::new(&pair.from)))
         })
@@ -997,7 +1001,7 @@ fn retry_with_later_rename(
 /// new name. Says in the activity log how many wait or were given up.
 fn keep_for_next_undo(
     log: &mut RenameLog,
-    again: Vec<(RenamePair, Retry)>,
+    again: Vec<(LoggedRename, Retry)>,
     none_back: bool,
     path: &Path,
 ) -> Vec<RenamePair> {
@@ -1006,7 +1010,7 @@ fn keep_for_next_undo(
     let (given_up, mut waiting): (Vec<_>, Vec<_>) = again
         .into_iter()
         .partition(|(_, retry)| give_up && *retry == Retry::Unknown);
-    let given_up: Vec<RenamePair> = given_up.into_iter().map(|(p, _)| p).collect();
+    let given_up: Vec<RenamePair> = given_up.into_iter().map(|(l, _)| l.pair).collect();
     if !given_up.is_empty() {
         crate::log_markdown(&m::rename_undo_given_up(given_up.len(), path.display()));
     }
@@ -1016,11 +1020,15 @@ fn keep_for_next_undo(
         crate::log_markdown(&m::rename_undo_waiting(waiting.len(), path.display()));
         // Back in the order they were renamed, for the next Undo's reverse.
         waiting.reverse();
-        log.renames = waiting.into_iter().map(|(p, _)| p).collect();
+        log.renames = waiting.into_iter().map(|(l, _)| l).collect();
         log.retrying = true;
     }
     given_up
 }
+
+#[path = "demo_rename_logged.rs"]
+mod logged;
+use logged::LoggedRename;
 
 #[path = "demo_rename_journal.rs"]
 mod journal;

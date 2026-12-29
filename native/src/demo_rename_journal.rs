@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{RenamePair, file_name};
+use super::{LoggedRename, file_name};
 
 /// The journal of the log at `path`: the renames added since the log was
 /// last written whole, one JSON line each (#1945).
@@ -14,7 +14,7 @@ pub(super) fn journal_of(path: &Path) -> PathBuf {
     path.with_extension("journal")
 }
 
-/// Adds `pairs` to `journal`, one line each, in one write, so a Studio cut
+/// Adds `renames` to `journal`, one line each, in one write, so a Studio cut
 /// off mid-write leaves at worst a torn last line, which [`read_journal`]
 /// skips. Each write starts with a newline, so a line torn by a write that
 /// failed partway (a full disk, a network folder that dropped) is never
@@ -22,14 +22,14 @@ pub(super) fn journal_of(path: &Path) -> PathBuf {
 /// which a closed or crashed Studio does not need (the system writes it),
 /// only a power cut. The file is opened for each write and closed after it,
 /// so an Undo in another Studio can always take it aside.
-pub(super) fn append_to_journal(journal: &Path, pairs: &[RenamePair]) -> std::io::Result<()> {
+pub(super) fn append_to_journal(journal: &Path, renames: &[LoggedRename]) -> std::io::Result<()> {
     use std::io::Write;
-    if pairs.is_empty() {
+    if renames.is_empty() {
         return Ok(());
     }
     let mut lines = vec![b'\n'];
-    for pair in pairs {
-        lines.extend(serde_json::to_vec(pair)?);
+    for rename in renames {
+        lines.extend(serde_json::to_vec(rename)?);
         lines.push(b'\n');
     }
     std::fs::OpenOptions::new()
@@ -42,7 +42,7 @@ pub(super) fn append_to_journal(journal: &Path, pairs: &[RenamePair]) -> std::io
 /// The renames in `journal`, in order; none when there is none. A line that
 /// can't be read (torn by a Studio cut off mid-write) is skipped, and so is
 /// the empty line each write starts with.
-pub(super) fn read_journal(journal: &Path) -> Vec<RenamePair> {
+pub(super) fn read_journal(journal: &Path) -> Vec<LoggedRename> {
     let Ok(bytes) = std::fs::read(journal) else {
         return Vec::new();
     };

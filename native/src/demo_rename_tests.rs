@@ -76,6 +76,11 @@ fn pair(dir: &Path, from: &str, to: &str) -> RenamePair {
     }
 }
 
+/// [`pair`] as the log holds it; the demo isn't there, so it has no size.
+fn logged(dir: &Path, from: &str, to: &str) -> LoggedRename {
+    LoggedRename::of(pair(dir, from, to))
+}
+
 #[test]
 fn a_batch_renames_logs_and_undoes() {
     let dir = Scratch::new("demo_rename_batch");
@@ -212,7 +217,7 @@ fn undo_after_a_batch_cut_off_puts_back_the_journals_renames_too() {
     let mut batch = BatchLog::new(&logs);
     for (from, to) in [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")] {
         std::fs::rename(dir.join(from), dir.join(to)).unwrap();
-        batch.renamed(pair(&dir, from, to));
+        batch.renamed(logged(&dir, from, to));
     }
     let log = batch.path.clone().unwrap();
     // Cut off: no finish, and half a line from a write the cut stopped.
@@ -275,23 +280,26 @@ fn a_journal_taken_aside_leaves_later_lines_to_a_new_journal() {
         &logs,
         &RenameLog {
             created_unix_secs: 1,
-            renames: vec![pair(&dir, "a.dem", "x.dem")],
+            renames: vec![logged(&dir, "a.dem", "x.dem")],
             undone: false,
             retrying: false,
             folded: Vec::new(),
         },
     )
     .unwrap();
-    append_to_journal(&journal_of(&log), &[pair(&dir, "b.dem", "y.dem")]).unwrap();
+    append_to_journal(&journal_of(&log), &[logged(&dir, "b.dem", "y.dem")]).unwrap();
     let taken = take_journal(&log).unwrap().unwrap();
-    append_to_journal(&journal_of(&log), &[pair(&dir, "c.dem", "z.dem")]).unwrap();
+    append_to_journal(&journal_of(&log), &[logged(&dir, "c.dem", "z.dem")]).unwrap();
     assert_eq!(
         read_log_without_live_journal(&log).unwrap().renames,
-        vec![pair(&dir, "a.dem", "x.dem"), pair(&dir, "b.dem", "y.dem")]
+        vec![
+            logged(&dir, "a.dem", "x.dem"),
+            logged(&dir, "b.dem", "y.dem")
+        ]
     );
     assert_eq!(
         read_journal(&journal_of(&log)),
-        vec![pair(&dir, "c.dem", "z.dem")]
+        vec![logged(&dir, "c.dem", "z.dem")]
     );
     assert_eq!(taken_journals(&log), vec![taken]);
 }
@@ -304,7 +312,7 @@ fn a_torn_journal_line_does_not_swallow_the_next_write() {
     let dir = Scratch::new("demo_rename_journal_torn_write");
     let journal = dir.join("rename_1_000.journal");
     std::fs::write(&journal, b"{\"from\":\"a").unwrap();
-    let next = pair(&dir, "b.dem", "y.dem");
+    let next = logged(&dir, "b.dem", "y.dem");
     append_to_journal(&journal, std::slice::from_ref(&next)).unwrap();
     assert_eq!(read_journal(&journal), vec![next]);
 }
@@ -323,7 +331,7 @@ fn a_batch_end_that_cannot_take_the_journal_aside_counts_each_rename_once() {
     for (from, to) in renames {
         std::fs::write(dir.join(from), from).unwrap();
         std::fs::rename(dir.join(from), dir.join(to)).unwrap();
-        batch.renamed(pair(&dir, from, to));
+        batch.renamed(logged(&dir, from, to));
     }
     let log = batch.path.clone().unwrap();
     // Readable, but not movable: a sharing violation.
@@ -365,7 +373,7 @@ fn a_journal_held_across_the_last_rename_keeps_its_undo_in_a_log_of_its_own() {
         }
         std::fs::write(dir.join(from), from).unwrap();
         std::fs::rename(dir.join(from), dir.join(to)).unwrap();
-        batch.renamed(pair(&dir, from, to));
+        batch.renamed(logged(&dir, from, to));
     }
     assert!(batch.finish().is_some());
     drop(held);
@@ -397,7 +405,7 @@ fn an_undo_that_cannot_take_the_journal_aside_says_why_for_each_rename() {
     for (from, to) in renames {
         std::fs::write(dir.join(from), from).unwrap();
         std::fs::rename(dir.join(from), dir.join(to)).unwrap();
-        batch.renamed(pair(&dir, from, to));
+        batch.renamed(logged(&dir, from, to));
     }
     let log = batch.path.clone().unwrap();
     // Cut off: no finish, so the journal is still there.
@@ -434,19 +442,19 @@ fn a_folded_journal_left_behind_is_not_read_again() {
     std::fs::create_dir_all(&logs).unwrap();
     let mut entry = RenameLog {
         created_unix_secs: 1,
-        renames: vec![pair(&dir, "a.dem", "x.dem")],
+        renames: vec![logged(&dir, "a.dem", "x.dem")],
         undone: false,
         retrying: true,
         folded: Vec::new(),
     };
     let log = write_log(&logs, &entry).unwrap();
-    append_to_journal(&journal_of(&log), &[pair(&dir, "b.dem", "y.dem")]).unwrap();
+    append_to_journal(&journal_of(&log), &[logged(&dir, "b.dem", "y.dem")]).unwrap();
     let taken = take_journal(&log).unwrap().unwrap();
     entry.folded.push(file_name(&taken));
     save_log(&log, &entry).unwrap();
     assert_eq!(
         read_log(&log).unwrap().renames,
-        vec![pair(&dir, "a.dem", "x.dem")]
+        vec![logged(&dir, "a.dem", "x.dem")]
     );
     assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
 }
@@ -1242,4 +1250,78 @@ fn a_rename_whose_files_cannot_be_put_back_keeps_its_temporary_record() {
     let back = [(dir.join("a.dem"), dir.join("b.dem"))];
     give_up(Some(&prepared), &back, "why".into());
     assert_eq!(follow_tmps(&records), 0);
+}
+
+/// The one file in `dir` named `name`, as text.
+fn text_of(dir: &Path, name: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+
+/// A demo recorded, copied or found on another stick under the name a rename
+/// gave: Undo took it for the renamed one and gave it that one's old name.
+#[test]
+fn an_undo_leaves_another_demo_that_has_the_name_now_alone() {
+    let dir = Scratch::new("rename_undo_other_demo");
+    let (logs, records) = (dir.join("logs"), dir.join("records"));
+    std::fs::write(dir.join("a.dem"), b"mine").unwrap();
+    apply(&[pair(dir.path(), "a.dem", "b.dem")], &logs, &records);
+    std::fs::rename(dir.join("b.dem"), dir.join("kept.dem")).unwrap();
+    std::fs::write(dir.join("b.dem"), b"another demo").unwrap();
+    let undone = undo_last(&logs, &records);
+    assert!(undone.renamed.is_empty(), "{undone:?}");
+    assert_eq!(
+        undone.failed[0].error,
+        crate::messages::RENAME_UNDO_OTHER_DEMO
+    );
+    assert_eq!(
+        text_of(dir.path(), "b.dem").as_deref(),
+        Some("another demo")
+    );
+    assert_eq!(text_of(dir.path(), "a.dem"), None);
+    // The renamed demo back under its name: the Undo still works.
+    std::fs::rename(dir.join("kept.dem"), dir.join("b.dem")).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("mine"));
+}
+
+/// Undo pressed while the stick is out: it said the demos were gone and the
+/// batch was never offered again.
+#[test]
+fn an_undo_while_the_drive_is_out_can_be_tried_again() {
+    let dir = Scratch::new("rename_undo_drive_out");
+    let (logs, records, stick) = (dir.join("logs"), dir.join("records"), dir.join("stick"));
+    std::fs::create_dir(&stick).unwrap();
+    std::fs::write(stick.join("a.dem"), b"mine").unwrap();
+    apply(&[pair(&stick, "a.dem", "b.dem")], &logs, &records);
+    std::fs::rename(&stick, dir.join("out")).unwrap();
+    let undone = undo_last(&logs, &records);
+    assert_eq!(
+        undone.failed[0].error,
+        crate::messages::RENAME_UNDO_FOLDER_GONE
+    );
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(1), "still offered");
+    std::fs::rename(dir.join("out"), &stick).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(&stick, "a.dem").as_deref(), Some("mine"));
+}
+
+/// The move itself refuses a taken name, whatever the look before it said.
+#[test]
+fn a_move_never_replaces_a_demo_that_took_the_name_meanwhile() {
+    let dir = Scratch::new("rename_no_replace");
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let e = move_with_cache(&dir.join("a.dem"), &dir.join("b.dem")).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("a"));
+    assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("b"));
+}
+
+/// A log written before sizes were kept still undoes.
+#[test]
+fn a_log_without_sizes_still_undoes() {
+    let line = br#"{"from":"C:/d/a.dem","to":"C:/d/b.dem"}"#;
+    let logged: LoggedRename = serde_json::from_slice(line).unwrap();
+    assert_eq!(logged.size_bytes, None);
+    assert_eq!(serde_json::to_vec(&logged).unwrap(), line);
 }
