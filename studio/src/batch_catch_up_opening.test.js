@@ -114,6 +114,27 @@ describe("a batch caught up on while its project is being opened", () => {
     expect(t.toast).toHaveBeenCalledTimes(1);
   });
 
+  it('waits for every file being read when a second project is opened meanwhile', async () => {
+    const other = 'D:/p/other.dodstudio';
+    disk.files[other] = JSON.stringify({ version: '0.12.0', demos: [] });
+    let read;
+    const asItWas = disk.files[PATH];
+    const slowly = new Promise((resolve) => { read = () => resolve(asItWas); });
+    disk.readForOpen = async (path) => (path === PATH && read ? slowly : disk.files[path]);
+    const t = studio();
+    const opening = t.session.openProject(PATH);
+    await settle();
+    await t.session.openProject(other);
+    const marking = t.catchUp.applyBatches([batch]);
+    for (let i = 0; i < 4; i += 1) await settle();
+    expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Pending');
+    disk.readForOpen = null; // a save's look at the file answers at once
+    read();
+    await Promise.all([opening, marking]);
+    expect(statusIn(t.demos())).toBe('Captured');
+    expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
+  });
+
   it('marks only the file when another project is open', async () => {
     disk.files['D:/p/other.dodstudio'] = JSON.stringify({ version: '0.12.0', demos: queue() });
     const t = studio();
@@ -125,6 +146,16 @@ describe("a batch caught up on while its project is being opened", () => {
 });
 
 describe('a project saved to another file', () => {
+  it('names a .json project\'s new file to the batch once it is switched to .dodstudio', async () => {
+    const [json, renamed] = ['D:/p/m.json', 'D:/p/m.dodstudio'];
+    disk.files[json] = disk.files[PATH];
+    const onSavedAs = vi.fn(async () => {});
+    const t = studio({ onSavedAs, offerConvert: async () => renamed });
+    await t.session.openProject(json);
+    expect(t.session.currentPath()).toBe(renamed);
+    expect(onSavedAs.mock.calls).toEqual([[renamed]]);
+  });
+
   it('names the file to the batch running from it, before the save is done', async () => {
     const told = [];
     const onSavedAs = vi.fn(async (path) => { await settle(); told.push(path); });

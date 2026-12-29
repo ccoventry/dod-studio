@@ -63,19 +63,21 @@ pub fn session_ran_while_closed(session: impl Display, captured: usize, total: u
     )
 }
 
-/// A batch left alone because another Studio window is still running it.
+/// A batch left alone because another Studio window is running it, or checking
+/// its takes itself.
 pub fn another_studio_has_it(session: impl Display) -> String {
     format!(
-        "[batch-catch-up] session {session}: another DoD Studio window is still running it, so its takes are not checked here"
+        "[batch-catch-up] session {session}: another DoD Studio window has it in hand, so its takes are not checked here"
     )
 }
 
-/// Clips of a batch that couldn't be looked for in `folders`, whose drives
-/// aren't there.
+/// Clips of a batch left for a later start: `folders`, theirs or the project's,
+/// are on drives that aren't there.
 pub fn clips_out_of_reach(session: impl Display, count: usize, folders: impl Display) -> String {
     format!(
-        "[batch-catch-up] session {session}: {} not be looked for, as {folders} can't be reached; the batch is checked again at the next start",
-        plural(count, "1 clip could", &format!("{count} clips could"))
+        "[batch-catch-up] session {session}: {} not be checked, as {folders} can't be reached; a later start checks {}",
+        plural(count, "1 clip could", &format!("{count} clips could")),
+        plural(count, "it", "them")
     )
 }
 
@@ -148,7 +150,7 @@ mod tests {
         );
         assert_eq!(
             clips_out_of_reach("s1", 1, "E:/caps"),
-            "[batch-catch-up] session s1: 1 clip could not be looked for, as E:/caps can't be reached; the batch is checked again at the next start"
+            "[batch-catch-up] session s1: 1 clip could not be checked, as E:/caps can't be reached; a later start checks it"
         );
         assert_eq!(
             games_without_hlae(2),

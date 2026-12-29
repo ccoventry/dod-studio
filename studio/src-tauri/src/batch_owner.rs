@@ -47,6 +47,20 @@ pub(crate) fn claim(dir: &Path, session_id: &str) -> Option<BatchOwner> {
     }
 }
 
+/// Removes the lock files in `dir` nobody holds: a Studio that crashed leaves
+/// its own, and a batch that is never caught up on (a Test Capture, a
+/// manifest since deleted) would keep it for good.
+pub(crate) fn sweep(dir: &Path) {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let locks = entries
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "lock"));
+    for path in locks {
+        // Dropped at once, which removes the file.
+        let _ = path.file_stem().and_then(|id| claim(dir, id.to_str()?));
+    }
+}
+
 impl Drop for BatchOwner {
     fn drop(&mut self) {
         // Removed before the lock goes, so it isn't another Studio's by then.
@@ -70,6 +84,23 @@ mod tests {
         drop(first);
         assert!(claim(&dir, "session_a").is_some());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_sweep_removes_only_the_locks_nobody_holds() {
+        let dir = Scratch::new("batch_owner_sweep");
+        let _held = claim(&dir, "session_a").expect("nobody has it");
+        std::fs::write(dir.path().join("session_b.lock"), b"").unwrap();
+        std::fs::write(dir.path().join("session_b.json"), b"{}").unwrap();
+        sweep(&dir);
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["session_a.lock", "session_b.json"]);
+        assert!(claim(&dir, "session_a").is_none(), "still held");
     }
 
     /// A Studio that crashed leaves the file, with nobody's lock on it.

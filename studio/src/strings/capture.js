@@ -7,7 +7,7 @@ import { counted, plural } from '../plural.js';
 const NO_MAP_NAMES_MAX = 5;
 
 /** Why clips of a batch from before Studio closed were not looked for, and when they will be. */
-const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the capture folder', 'the capture folders')} ${folders.join(', ')} can't be reached. `
+const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')} can't be reached. `
   + `Studio checks ${plural(n, 'it', 'them')} the next time it starts with the drive connected.`;
 
 export const CAPTURE_STRINGS = {
@@ -143,9 +143,10 @@ export const CAPTURE_STRINGS = {
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
-    // Its clips on a capture drive that isn't there: checked at a later start.
+    // Its clips left for a later start, as their drive or the project's isn't there.
     noneChecked: (n, folders) => `A capture batch ran while DoD Studio was closed, but its ${plural(n, 'clip', `${n} clips`)} could not be checked: ${clipsOutOfReach(n, folders)}`,
-    someNotChecked: (n, folders) => ` ${n} could not be checked: ${clipsOutOfReach(n, folders)}`,
+    someNotChecked: (n, folders) => ` ${n} more could not be checked: ${clipsOutOfReach(n, folders)}`,
+    OTHERS_CHECKED: ' Its other clips were checked at an earlier start.',
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
@@ -169,6 +170,8 @@ export const CAPTURE_STRINGS = {
     message: (captured, total, left) => (captured === 0
       ? `A capture batch stopped before the end while DoD Studio was closed, and none of its ${total === 1 ? 'clip is' : `${total} clips are`} on disk.`
       : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
+    // When only some of the batch's clips could be checked at this start.
+    messageForSome: (captured, total, left) => `${counted(total, 'clip', 'clips')} of a capture batch that ran while DoD Studio was closed ${plural(total, 'was', 'were')} checked now: ${captured} on disk and marked Captured, ${left} not captured.`,
     inProject: (name) => `Capture them now? Studio opens the project ${name}, ticks just those highlights and starts a capture batch.`,
     // For a clip that was captured alone.
     inProjectAlone: (name) => `Capture it now? Studio opens the project ${name} and captures just that clip. The ticks stay as they are.`,

@@ -1524,7 +1524,11 @@ pub async fn start_capture_batch_impl(
                 streak_uids,
                 streak_sources,
                 one_alone,
-                project_path: lock_or_recover(&saved_project).take().or(project_path),
+                project_path: crate::batch_project::project_for_manifest(
+                    &patcher_config.session_id,
+                    &saved_project,
+                    project_path,
+                ),
                 settings: Some(native::hlcr::take_settings::CaptureSettings::from_config(
                     &patcher_config,
                     env!("CARGO_PKG_VERSION"),

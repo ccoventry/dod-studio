@@ -64,7 +64,8 @@ const UPDATE_TOAST_MS = 12000;
  *   (demo_groups.js, #1646). offerCopies() from queue_covered_demos.js asks
  *   about demos that are copies of others, and getKeptCopies()/
  *   setKeptCopies(raw) are the ones the user kept (#1963). onSavedAs(path) is
- *   told, and waited for, when a save makes `path` the project's file.
+ *   told, and waited for, when a save or a switch to `.dodstudio` makes `path`
+ *   the project's file.
  */
 export function createProjectSession({
   getDemos,
@@ -478,8 +479,9 @@ export function createProjectSession({
 
   // How many opens are under way, every question an open asks included.
   let opensRunning = 0;
-  // The project file being read, until its demos are the queue.
-  let loadingPath = null;
+  // How many project files are being read, each until its demos are the
+  // queue: a second one can be opened while a slow drive reads the first.
+  let filesLoading = 0;
 
   // openProjectFile, counted for isOpening(). The list of moved demos is about
   // the project being replaced, so it closes first (#1964).
@@ -500,7 +502,9 @@ export function createProjectSession({
   // itself). `rescanOffer: false` leaves out only the offer.
   async function openProjectFile(selected, { quiet = false, rescanOffer = !quiet } = {}) {
     openProgress.opening();
-    loadingPath = selected;
+    let loading = true;
+    filesLoading += 1;
+    const loaded = () => { if (loading) filesLoading -= 1; loading = false; };
     try {
       const opened = openProjectText(await readProjectFile(selected));
       const { data } = opened;
@@ -553,7 +557,7 @@ export function createProjectSession({
         openProgress.opened(STRINGS.MAIN.projectOpenedLine(data.demos.length));
         logFrontendEvent(projectOpenedLine(selected, data.demos.length));
         loadDemos(data.demos);
-        if (loadingPath === selected) loadingPath = null;
+        loaded();
         if (!quiet) {
           showToast(STRINGS.MAIN.loadedDemosToast(data.demos.length), 'success');
           const onSearch = openProgress.searching();
@@ -577,7 +581,7 @@ export function createProjectSession({
       if (!quiet) showToast(STRINGS.MAIN.LOAD_PROJECT_ERROR, 'error');
       return false;
     } finally {
-      if (loadingPath === selected) loadingPath = null;
+      loaded();
       openProgress.opened();
       openProgress.searched();
     }
@@ -600,6 +604,7 @@ export function createProjectSession({
     currentSessionPath = renamed;
     updateSessionFileIndicator();
     onProjectRenamed(path, renamed);
+    await onSavedAs(renamed);
     if (hasUnsavedChanges) await saveProjectSession();
   }
 
@@ -709,7 +714,7 @@ export function createProjectSession({
     /** Whether a project is being opened, up to its last question's answer. */
     isOpening: () => opensRunning > 0,
     /** Whether the project being opened is not the queue yet. */
-    isLoading: () => loadingPath !== null,
+    isLoading: () => filesLoading > 0,
     saveIfOnlyChange,
   };
 }

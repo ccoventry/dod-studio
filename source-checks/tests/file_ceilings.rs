@@ -67,12 +67,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
-    // and `through` fields a highlight carries to the page. Raised to 2345
+    // and `through` fields a highlight carries to the page. Raised to 2349
     // for a batch in hand of one Studio window at a time and marked in the
     // file its project was last saved in: the claim, the saved path's field
     // and reset, and their way to the manifest (the logic is in
     // batch_owner.rs and batch_project.rs).
-    ("studio/src-tauri/src/capture_manager.rs", 2345),
+    ("studio/src-tauri/src/capture_manager.rs", 2349),
     // The batch's poll loop and nothing else. Over the prompt with "Stop after
     // this clip": which marker starts and ends a clip, and the end of a hold
     // the hook could not report (the ask itself is in stop.rs).

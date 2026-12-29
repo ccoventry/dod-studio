@@ -89,7 +89,9 @@ export function createBatchResume({ openProject, getSessionPath, getDemos, onSel
     const left = result.total - result.captured;
     const [inProject, inQueue] = batch.one_alone ? [S.inProjectAlone, S.IN_QUEUE_ALONE] : [S.inProject, S.IN_QUEUE];
     const where = project ? inProject(fileName(project)) : inQueue;
-    return `${S.message(result.captured, result.total, left)}\n\n${where}`;
+    // Clips on a drive that isn't there are checked apart from the others.
+    const message = batch.unchecked > 0 || batch.others_checked ? S.messageForSome : S.message;
+    return `${message(result.captured, result.total, left)}\n\n${where}`;
   }
 
   /**

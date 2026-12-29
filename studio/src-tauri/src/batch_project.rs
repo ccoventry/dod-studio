@@ -12,6 +12,7 @@ use crate::capture_manager::CaptureManager;
 use lock_recover::lock_or_recover;
 use native::log_markdown;
 use std::path::Path;
+use std::sync::Mutex;
 
 /// Told by `project_session.js` when a save makes `path` the project's file.
 /// Does nothing while no batch runs.
@@ -44,6 +45,33 @@ fn project_saved_in(manifests: &Path, manager: &CaptureManager, path: String) {
             Path::new(&path).display(),
         ));
     }
+}
+
+/// The project file for the manifest of the batch `session_id`, started from
+/// `started_from`: the one saved since, if any, which is used up.
+pub(crate) fn project_for_manifest(
+    session_id: &str,
+    saved: &Mutex<Option<String>>,
+    started_from: Option<String>,
+) -> Option<String> {
+    let Some(saved) = lock_or_recover(saved).take() else {
+        return started_from;
+    };
+    log_markdown(&crate::messages::batch::batch_project_saved(
+        session_id,
+        Path::new(&saved).display(),
+    ));
+    Some(saved)
+}
+
+/// Where the project a batch named as `path` is now: a `.json` project
+/// switched to `.dodstudio` since (`project_convert`) has only the new name.
+pub(crate) fn project_file_now(path: String) -> String {
+    let old = Path::new(&path);
+    crate::project_convert::converted_path(old)
+        .filter(|new| new.is_file() && !old.exists())
+        .and_then(|new| new.into_os_string().into_string().ok())
+        .unwrap_or(path)
 }
 
 #[cfg(test)]
@@ -110,6 +138,29 @@ mod tests {
             lock_or_recover(&manager.saved_project).as_deref(),
             Some("D:/p/new.dodstudio")
         );
+    }
+
+    #[test]
+    fn the_file_saved_before_the_manifest_wins_and_is_used_once() {
+        let saved = Mutex::new(Some("D:/p/new.dodstudio".to_string()));
+        let started_from = Some("D:/p/old.dodstudio".to_string());
+        let named = |saved| project_for_manifest("session_a", saved, started_from.clone());
+        assert_eq!(named(&saved).as_deref(), Some("D:/p/new.dodstudio"));
+        assert_eq!(named(&saved).as_deref(), Some("D:/p/old.dodstudio"));
+    }
+
+    #[test]
+    fn a_project_switched_to_dodstudio_is_found_under_its_new_name() {
+        let dir = Scratch::new("batch_project_switched");
+        let (old, new) = (dir.path().join("m.json"), dir.path().join("m.dodstudio"));
+        let now = || project_file_now(old.display().to_string());
+        // Neither there: the name the batch had, for the message.
+        assert_eq!(now(), old.display().to_string());
+        std::fs::write(&new, "{}").unwrap();
+        assert_eq!(now(), new.display().to_string());
+        // Both there: the batch's own.
+        std::fs::write(&old, "{}").unwrap();
+        assert_eq!(now(), old.display().to_string());
     }
 
     #[test]

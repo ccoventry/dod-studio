@@ -17,9 +17,10 @@
 // the file as it was before. A batch with no project is
 // marked in the open queue, which matches only if those demos are loaded.
 //
-// A batch with clips on a capture drive that isn't there comes back at the
-// next start (`unchecked`, catch_up_drives.rs): the clips found are marked,
-// and nothing is said of the rest but why.
+// A batch with clips on a drive that isn't there, its own or the project's,
+// comes back at the next start with those clips alone (`unchecked`,
+// catch_up_drives.rs): the others are dealt with now, once, and nothing is
+// said of the rest but why.
 //
 // A batch that is caught up on in the open queue also has its captured
 // highlights unticked there (batch_untick.js), as at the end of a watched one.
@@ -134,7 +135,8 @@ export function capturedTakes(batch) {
  * Marks `batch`'s captured highlights in `demos` and records its takes in
  * `takeIndex`, both in place. Status only moves forward, with the same rule
  * as a watched batch: a hand-set Rendered is overruled, a verified one is
- * kept. Returns `{ captured, total, marked, markedRendered, changed }`.
+ * kept. Returns `{ captured, total, marked, markedRendered, changed }`;
+ * `total` leaves out the clips left for a later start.
  */
 export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const takes = capturedTakes(batch);
@@ -184,19 +186,20 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
 }
 
 /** A take with no video is a set-up fault to fix (#2082): an error. */
-function toastKind(result) {
+function toastKind(batch, result) {
   if (result.noVideo > 0 || result.obsSalvaged > 0) return 'error';
-  return result.captured < result.total ? 'info' : 'success';
+  return result.captured < result.total || batch.unchecked > 0 ? 'info' : 'success';
 }
 
 /** The catch-up toast's text for `batch` and its `result`, before its note. */
 function caughtUpText(batch, result) {
   const S = STRINGS.BATCH_CATCH_UP;
-  const { unchecked = 0, missing_folders: folders = [] } = batch;
-  if (unchecked > 0 && unchecked === result.total) return S.noneChecked(unchecked, folders);
+  const { unchecked = 0, missing_folders: folders = [], others_checked: othersChecked } = batch;
+  if (unchecked > 0 && result.total === 0) return S.noneChecked(unchecked, folders);
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
     + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
+    + (othersChecked ? S.OTHERS_CHECKED : '')
     + (unchecked > 0 ? S.someNotChecked(unchecked, folders) : '');
 }
 
@@ -245,7 +248,7 @@ export function createBatchCatchUp({
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
       if (!result.changed) {
-        return { result, note: result.captured > 0 ? ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` : '' };
+        return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
@@ -263,6 +266,10 @@ export function createBatchCatchUp({
     }
   }
 
+  function logLine(line) {
+    Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
+  }
+
   /** Resolves once no project is being read: until then getSessionPath()
    *  doesn't say yet which one is open. */
   async function projectLoaded() {
@@ -272,13 +279,21 @@ export function createBatchCatchUp({
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
   function reportFile(batch, { result, note, failed }) {
     io.toast(`${caughtUpText(batch, result)}${note}`,
-      failed ? 'error' : toastKind(result));
+      failed ? 'error' : toastKind(batch, result));
     return failed ? null : result;
   }
 
   /** Marks `batch` and toasts what it found. Resolves its counts, or null
    *  when its project file could not be updated. */
   async function applyBatch(batch) {
+    // Nothing to mark: the project's file, if it can be read at all, and the
+    // open queue stay as they are.
+    if (!(batch.blocks || []).some((block) => block.captured)) {
+      const result = applyCaughtUpBatch(batch, [], {});
+      logLine(STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG);
+      io.toast(caughtUpText(batch, result), toastKind(batch, result));
+      return result;
+    }
     const project = batch.project_path;
     await projectLoaded();
     let inFile = null;
@@ -300,15 +315,15 @@ export function createBatchCatchUp({
     if (inFile && !result.changed) return reportFile(batch, inFile);
     let note = '';
     if (saved) note = ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}`;
-    else if (!result.changed && result.captured > 0) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
+    else if (!result.changed) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
     const open = getSessionPath();
     let line;
-    if (!result.changed) line = result.captured > 0 ? STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG : STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG;
+    if (!result.changed) line = STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG;
     else if (saved) line = STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(open) || open);
     else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
     else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
-    Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
-    io.toast(`${caughtUpText(batch, result)}${note}`, toastKind(result));
+    logLine(line);
+    io.toast(`${caughtUpText(batch, result)}${note}`, toastKind(batch, result));
     return result;
   }
 
@@ -320,9 +335,9 @@ export function createBatchCatchUp({
       let unfinished = null;
       for (const batch of batches || []) {
         const result = await applyBatch(batch);
-        // Clips that couldn't be looked for are neither missing (Last Batch)
-        // nor to be captured again: the batch comes back at the next start.
-        if (batch.unchecked > 0) continue;
+        // All its clips wait for their drive: neither missing (Last Batch)
+        // nor to be captured again.
+        if (!batch.blocks?.length) continue;
         io.showResult?.(batch, getDemos());
         if (result && result.captured < result.total) unfinished = { batch, result };
       }
