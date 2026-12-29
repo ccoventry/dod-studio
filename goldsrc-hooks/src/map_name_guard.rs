@@ -125,13 +125,9 @@ pub fn install() {
             "map_name_guard: installed (with no map loaded the spectator panel gets an empty map name, not a crash) (#1965)"
                 .to_string()
         }
-        Err(why) => {
-            // The status line must not speak for an earlier copy.
-            REAL.store(0, Ordering::Release);
-            format!(
-                "map_name_guard: not installed -- {why}; the spectator panel can crash the game when a demo ends by itself (#1965)"
-            )
-        }
+        Err(why) => format!(
+            "map_name_guard: not installed -- {why}; the spectator panel can crash the game when a demo ends by itself (#1965)"
+        ),
     };
     unsafe { crate::debug::report(&said) };
 }
@@ -150,7 +146,8 @@ unsafe fn install_at(base: usize) -> Result<(), String> {
         {
             return Ok(());
         }
-        check(image, base)?;
+        // The status line must not speak for an earlier copy.
+        check(image, base).inspect_err(|_| REAL.store(0, Ordering::Release))?;
     }
     // Safety: `check` found the entry inside the image, holding the jump to
     // a function with `file_base`'s signature.
@@ -283,8 +280,8 @@ mod tests {
             client[FILE_BASE_RVA] ^= 1;
             assert!(install_at(base).is_err());
             assert_eq!(slot_of(&client), base + THUNK_RVA);
+            assert_eq!(REAL.load(Ordering::Relaxed), 0, "nothing is guarded");
         }
-        REAL.store(0, Ordering::Release);
     }
 
     /// A stand-in for the game's function: marks the buffer.

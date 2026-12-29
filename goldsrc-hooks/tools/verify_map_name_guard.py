@@ -26,7 +26,8 @@ Constants are read out of `map_name_guard.rs` rather than restated.
 Usage:
     python -I goldsrc-hooks/tools/verify_map_name_guard.py [client.dll ...]
 
-Defaults to both movie installs. Needs `pip install pefile`.
+Defaults to both movie installs. Needs `pip install pefile capstone`
+(`survey_client_dll` imports the second).
 """
 
 import re
@@ -36,12 +37,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from survey_client_dll import GENGFUNCS  # noqa: E402
-
 try:
     import pefile
+
+    from survey_client_dll import GENGFUNCS
 except ImportError:  # pragma: no cover - developer tooling
-    sys.exit("needs `pip install pefile`")
+    sys.exit("needs `pip install pefile capstone`")
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
 DEFAULT_DLLS = [
