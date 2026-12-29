@@ -11,6 +11,7 @@
 // - 'demos': watching and looking through demos
 
 import { logFrontendEvent } from './ipc_bridge.js';
+import { effectiveSetting, setOpenProjectSetting } from './project_settings.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.SETUP_PAGE;
@@ -34,7 +35,8 @@ let saved = NOT_ASKED;
  *  it by itself again. Today's look has a flag of its own (setup_wiring.js). */
 let closed = false;
 
-/** The codec and frame rate "Watching and sharing" took the place of, in this run. */
+/** The codec and frame rate "Watching and sharing" took the place of, in this run, with
+ *  the open project's own rate as `projectFps`. */
 let replaced = null;
 
 /** The answer as one of Setup's own three: 'capture', 'commands' or 'demos'. */
@@ -77,6 +79,9 @@ export function setSetupUse(use) {
 
 const clipSettings = () => ({ codec: codecSelect().value, fps: fpsInput().value });
 
+/** The capture frame rate in effect: the open project's own (#1085), else the field's. */
+const fpsInEffect = () => effectiveSetting('capture_fps', Number(fpsInput().value));
+
 const areSharing = ({ codec, fps }) => codec === CLIP_SETTINGS.sharing.codec && fps === CLIP_SETTINGS.sharing.fps;
 
 /** `run(answer)` on a pick in Settings, which leaves the clips' settings alone and goes
@@ -90,13 +95,15 @@ export function onSetupUsePicked(run) {
   });
 }
 
-/** Fills Configuration's own fields, as typing there does, so what listens hears it. */
-function useClipSettings({ codec, fps }) {
+/** Fills Configuration's own fields, as typing there does, so what listens hears it, and
+ *  gives the open project its rate, which it may lack though the field shows it (#1085). */
+function useClipSettings({ codec, fps, projectFps = Number(fps) }) {
   for (const [field, value] of [[codecSelect(), codec], [fpsInput(), fps]]) {
     if (field.value === value) continue;
     field.value = value;
     for (const type of ['input', 'change']) field.dispatchEvent(new Event(type, { bubbles: true }));
   }
+  setOpenProjectSetting('capture_fps', projectFps);
   logFrontendEvent(S.clipSettingsLog(codec, fps));
 }
 
@@ -106,14 +113,14 @@ function useClipSettings({ codec, fps }) {
  * @param {{ before: string, forClips: boolean }} pick  the answer it replaces, and
  *   whether it was given to "The finished clips are for", which names what it sets.
  *   Any other answer sets nothing, but puts back what "Watching and sharing" replaced
- *   in this run, unless it was changed since.
+ *   in this run, unless it was changed since, here or in the open project.
  */
 export function applyClipSettings(answer, { before, forClips }) {
   const now = clipSettings();
   if (forClips) {
-    if (answer === 'sharing') replaced = now;
+    if (answer === 'sharing') replaced = { ...now, projectFps: fpsInEffect() };
     useClipSettings(CLIP_SETTINGS[answer]);
-  } else if (before === 'sharing' && replaced && areSharing(now)) {
+  } else if (before === 'sharing' && replaced && areSharing({ ...now, fps: String(fpsInEffect()) })) {
     useClipSettings(replaced);
   }
   if (answer !== 'sharing') replaced = null;

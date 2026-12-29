@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), setProjectFolders: vi.fn(async () => {}) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
 import { applyClipSettings, applySetupUseSettings, closeSetup, isSetupClosed, kindOfUse, onSetupUsePicked, readSetupUse, setSetupUse, setupUseSettings } from './setup_use.js';
 import { questionHtml } from './setup_question.js';
+import { createProjectSettings, effectiveSetting } from './project_settings.js';
 
 let page;
 const field = (value) => ({
@@ -95,6 +97,35 @@ describe('the codec and frame rate that go with an answer', () => {
     page['#config-capture-fps'].value = '30';
     applyClipSettings('demos', { before: 'sharing', forClips: false });
     expect(clips()).toEqual(['h264', '30']);
+  });
+});
+
+describe('with a project open that has its own frame rate (#1085)', () => {
+  const projectFps = () => effectiveSetting('capture_fps', null);
+  let session;
+  beforeEach(() => {
+    session = createProjectSettings({ markDirty: () => {} });
+    session.setBlock({ picture: { captureFps: 300 } });
+  });
+  afterEach(() => session.clear());
+
+  it('an answer reaches the project, though the field shows that rate already', () => {
+    applyClipSettings('editing', { before: '', forClips: true });
+    expect([clips()[1], projectFps()]).toEqual(['120', 120]);
+  });
+
+  it("the project gets its own rate back, and the app's settings theirs", () => {
+    applyClipSettings('sharing', { before: 'editing', forClips: true });
+    expect(projectFps()).toBe(60);
+    applyClipSettings('commands', { before: 'sharing', forClips: false });
+    expect([clips()[1], projectFps()]).toEqual(['120', 300]);
+  });
+
+  it('nothing is put back over a rate the project was given since', () => {
+    applyClipSettings('sharing', { before: 'editing', forClips: true });
+    session.setBlock({ picture: { captureFps: 240 } });
+    applyClipSettings('commands', { before: 'sharing', forClips: false });
+    expect([clips()[1], projectFps()]).toEqual(['60', 240]);
   });
 });
 
