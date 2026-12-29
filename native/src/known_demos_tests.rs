@@ -27,6 +27,10 @@ impl Library {
         self.root.join("app").join("player_search.json")
     }
 
+    fn whole_files(&self) -> PathBuf {
+        self.root.join("app").join("audit_keys.json")
+    }
+
     /// Writes `ci_fixture.dem`, or its first `bytes` (a copy cut off there).
     fn demo(&self, name: &str, bytes: Option<usize>) -> PathBuf {
         let fixture = crate::test_support::ci_fixture();
@@ -45,6 +49,7 @@ impl Library {
         Stores {
             known: self.file(),
             rosters: self.rosters(),
+            whole_files: self.whole_files(),
             own_folders: vec![self.root.join("own")],
         }
     }
@@ -322,18 +327,6 @@ fn with_a_backup(tag: &str) -> (Library, ProjectDemo) {
     (library, stick)
 }
 
-fn compared_with(library: &Library, demo: &ProjectDemo) -> Vec<(String, bool)> {
-    let known = KnownDemos::load(&library.file());
-    let entry = &known.disk.files[&comparable_path(Path::new(&demo.path))];
-    let mut compared: Vec<_> = entry
-        .compared
-        .iter()
-        .map(|(key, c)| (key.rsplit(['\\', '/']).next().unwrap().into(), c.is_same))
-        .collect();
-    compared.sort();
-    compared
-}
-
 #[test]
 fn an_identical_copy_nobody_scanned_is_no_other_copy_and_the_whole_one_is() {
     let (library, stick) = with_a_backup("known_demos_identical");
@@ -344,14 +337,12 @@ fn an_identical_copy_nobody_scanned_is_no_other_copy_and_the_whole_one_is() {
 
     for row in [&stick, &older] {
         // On the list nothing is read, so neither can be told from the demo.
-        let _ = std::fs::remove_file(library.file());
+        let _ = std::fs::remove_file(library.whole_files());
         assert!(library.look(row, false).copies[0].is_empty());
+        assert!(!library.whole_files().exists());
         let look = library.look(row, true);
         assert_eq!(names(&look.copies[0]), ["whole.dem"]);
-        assert_eq!(
-            compared_with(&library, row),
-            [("backup.dem".into(), true), ("whole.dem".into(), false)]
-        );
+        assert_eq!(look.read_whole.files, 3);
         // From then on the list knows it too.
         assert_eq!(names(&library.look(row, false).copies[0]), ["whole.dem"]);
     }
@@ -368,13 +359,8 @@ fn a_file_is_compared_again_only_once_it_changed() {
         false
     };
 
-    library.look_with(&stick, true, &count);
-    assert_eq!(asked.get(), 0);
-    // A new scan of the same file changes nothing about that.
-    let path = PathBuf::from(&stick.path);
-    library.scanned(&path, whole());
-    library.look_with(&stick, true, &count);
-    assert_eq!(asked.get(), 0);
+    let look = library.look_with(&stick, true, &count);
+    assert_eq!((asked.get(), look.read_whole.files), (0, 0));
 
     let backup = library.root.join("backup.dem");
     let full = crate::test_support::ci_fixture();
@@ -386,26 +372,8 @@ fn a_file_is_compared_again_only_once_it_changed() {
     library.search();
     let look = library.look_with(&stick, true, &count);
     assert!(asked.get() > 0);
+    assert_eq!(look.read_whole.files, 1);
     assert_eq!(names(&look.copies[0]), ["backup.dem", "whole.dem"]);
-}
-
-#[test]
-fn a_comparison_of_a_file_that_changed_since_is_not_kept() {
-    let (library, stick) = with_a_backup("known_demos_stale_outcome");
-    library.look(&stick, true);
-    let mut known = KnownDemos::load(&library.file());
-    let path = Path::new(&stick.path);
-    let stamp = hl_demo_auditor::stamp(path).unwrap();
-    let outcome = Compared {
-        modified_ns: 1,
-        is_same: true,
-    };
-
-    let before = Stamp { size: 1, ..stamp };
-    known.note_compared(path, before, "other".into(), outcome);
-    assert_eq!(known.at(path, stamp).unwrap().compared.len(), 2);
-    known.note_compared(path, stamp, "other".into(), outcome);
-    assert_eq!(known.at(path, stamp).unwrap().compared.len(), 3);
 }
 
 /// On Windows an entry's key is in lower case.
@@ -437,7 +405,7 @@ fn an_undamaged_demo_is_compared_with_nothing() {
     let look = library.look(&sound, true);
 
     assert_eq!(names(&look.copies[0]), ["backup.dem", "whole.dem"]);
-    assert_eq!(compared_with(&library, &sound), []);
+    assert_eq!(look.read_whole.files, 0);
 }
 
 #[test]
@@ -448,7 +416,7 @@ fn a_copy_of_its_size_is_not_read_from_the_cloud_and_is_named_when_its_drive_is_
     for online_only in [&in_the_cloud, itself] {
         let look = library.look_with(&stick, true, online_only);
         assert!(look.copies[0].is_empty());
-        assert_eq!(compared_with(&library, &stick), []);
+        assert_eq!(look.read_whole.files, 0);
     }
 
     let mut away = KnownDemos::default()
