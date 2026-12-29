@@ -44,6 +44,9 @@ struct FileEntry {
     modified_ns: u64,
     /// The demo key's text.
     key: String,
+    /// The path as it was found; missing in a file an older version saved.
+    #[serde(default)]
+    path: Option<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -53,6 +56,18 @@ struct OnDisk {
     files: HashMap<String, FileEntry>,
     /// By key text.
     rosters: HashMap<String, Roster>,
+}
+
+/// A file of a recording, as a search found it ([`RosterCache::files_of`]).
+pub struct RecordingFile<'a> {
+    /// Its [`hl_demo_auditor::comparable_path`].
+    pub key: &'a str,
+    /// Its path as it was found, unless an older version found it.
+    pub path: Option<&'a str>,
+    pub stamp: Stamp,
+    pub recording: &'a str,
+    pub length_secs: Option<f32>,
+    pub maps: &'a [String],
 }
 
 /// The cache in memory; [`RosterCache::save`] writes it back.
@@ -100,6 +115,7 @@ impl RosterCache {
             size: stamp.size,
             modified_ns: stamp.modified_ns,
             key: key.to_string(),
+            path: Some(path.display().to_string()),
         };
         let previous = self
             .disk
@@ -108,9 +124,49 @@ impl RosterCache {
         self.changed |= previous != Some(entry);
     }
 
+    /// Notes how `path`, whose key is known, is spelled, for an older entry.
+    pub fn note_spelling(&mut self, path: &Path) {
+        let key = hl_demo_auditor::comparable_path(path);
+        if let Some(entry) = self.disk.files.get_mut(&key).filter(|e| e.path.is_none()) {
+            entry.path = Some(path.display().to_string());
+            self.changed = true;
+        }
+    }
+
     /// The roster read for the demo with `key`.
     pub fn roster(&self, key: &str) -> Option<&Roster> {
         self.disk.rosters.get(key)
+    }
+
+    /// Which recording the file at `path` is, by the roster of the key it had
+    /// when it last had `stamp`: the outer `None` when no search has looked.
+    pub fn recording_of(&self, path: &Path, stamp: Stamp) -> Option<Option<String>> {
+        self.key_of(path, stamp)
+            .and_then(|key| self.roster(key))
+            .filter(|roster| roster.recording_read)
+            .map(|roster| roster.recording.clone())
+    }
+
+    /// The remembered files whose recording is one of `recordings`.
+    pub fn files_of<'a>(
+        &'a self,
+        recordings: &'a HashSet<&str>,
+    ) -> impl Iterator<Item = RecordingFile<'a>> {
+        self.disk.files.iter().filter_map(|(key, entry)| {
+            let roster = self.roster(&entry.key)?;
+            let recording = roster.recording.as_deref()?;
+            recordings.contains(recording).then_some(RecordingFile {
+                key,
+                path: entry.path.as_deref(),
+                stamp: Stamp {
+                    size: entry.size,
+                    modified_ns: entry.modified_ns,
+                },
+                recording,
+                length_secs: roster.length_secs,
+                maps: &roster.maps,
+            })
+        })
     }
 
     /// Whether the roster for `key` is missing or lacks the map list: the

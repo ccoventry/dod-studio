@@ -90,6 +90,7 @@ import { createSettingValues } from './setting_values.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createQueueCoveredDemos } from './queue_covered_demos.js';
+import { createOutsideCopies } from './outside_copies.js';
 import { createHltvPicker } from './review_hltv_picker.js';
 import { createSetup } from './setup_wiring.js';
 import { offerPinnedReview } from './pinned_review.js';
@@ -196,7 +197,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart, openDemo: queue.open,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
     onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
-    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
+    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange, outside: createOutsideCopies({ getDemos: queue.getDemos }), scan: (paths, opts) => triggerAutoScan(paths, opts),
   });
   // File → Open Recent (#935), saved in the settings file.
   const recentProjects = createRecentProjects({ openProject, persistAppSettings: () => persistAppSettings(), heldReason: batchGuard.heldReason });

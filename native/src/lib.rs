@@ -113,6 +113,9 @@ pub mod player_index;
 pub mod player_overrides;
 /// Find by Player: every demo a player is in, read fast (#2061).
 pub mod player_search;
+
+/// The demos Studio has opened, for telling a demo of a better copy (#1584).
+pub mod known_demos;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
 /// Leaving the demos DoD Studio's own tests made out of folder scans (#2135).

@@ -68,6 +68,62 @@ describe('a scan and copies of one recording', () => {
     expect(refreshMapWarnings).toHaveBeenCalledWith([], '');
   });
 
+  it('settles what it adds the way its caller says, and takes none of it for a copy of the demo it is besides (#1584)', async () => {
+    const stick = demoOf('stick', [1], { file_key: '200-same', file_tail: 'end' });
+    const whole = demoOf('whole', [1, 2], { file_key: '200-same', file_tail: 'end' });
+    const other = demoOf('other', [8]);
+    h.outcome = { demos: [whole], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, stick], leaveOutAll(stick));
+    const settle = vi.fn(async () => ({ leftOut: [], replaced: [{ demo: stick, keepers: [whole] }] }));
+    await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(settle).toHaveBeenCalledWith([whole], { takeBackMarks: expect.any(Function), cancelled: false, copies: [] });
+    // Its caller says how it went.
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.demos).toEqual([other, stick, whole]);
+    // Any other scan of it still skips it as the same file.
+    const plain = make([other, stick], leaveOutAll(stick));
+    await plain.scan.triggerAutoScan([whole.path], { settle });
+    expect(plain.demos).toEqual([other, stick]);
+  });
+
+  it('tells the settler of a cancel, says nothing of its own, and leaves open what was when both demos are gone', async () => {
+    const [first, reading, stick, whole] = [demoOf('first', [7]), demoOf('reading', [8]), demoOf('stick', [1]), demoOf('whole', [1, 2])];
+    h.outcome = { demos: [whole], unchanged: 0, copies: [], cancelled: true };
+    const t = make([first, reading, stick]);
+    t.selected = 1;
+    const settle = vi.fn(async (added) => {
+      t.demos = [first, reading];
+      return { leftOut: added.map((demo) => ({ demo, keepers: [stick] })), replaced: [] };
+    });
+    await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
+    expect(settle.mock.calls[0][1].cancelled).toBe(true);
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.selected).toBe(1);
+  });
+
+  it('tells the settler too when nothing could be read, and leaves open what was', async () => {
+    const [first, reading] = [demoOf('first', [7]), demoOf('reading', [8])];
+    for (const cancelled of [true, false]) {
+      h.outcome = { demos: [], unchanged: 0, copies: [], cancelled };
+      const t = make([first, reading]);
+      t.selected = 1;
+      const settle = vi.fn(async () => ({ leftOut: [], replaced: [] }));
+      await t.scan.triggerAutoScan(['E:/whole.dem'], { besides: reading, settle });
+      expect(settle).toHaveBeenCalledWith([], { takeBackMarks: expect.any(Function), cancelled, copies: [] });
+      expect(t.selected).toBe(1);
+    }
+  });
+
+  it('tells the settler which row the file is a copy of', async () => {
+    const [stick, away] = [demoOf('stick', [1]), demoOf('away', [1, 2])];
+    h.outcome = { demos: [], unchanged: 1, copies: [{ path: 'E:/whole.dem', same_as: away.path, queued: true }], cancelled: false };
+    const t = make([stick, away]);
+    const settle = vi.fn(async () => ({ leftOut: [], replaced: [] }));
+    await t.scan.triggerAutoScan(['E:/whole.dem'], { besides: stick, settle });
+    expect(settle.mock.calls[0][1].copies).toEqual([{ demo: { path: 'E:/whole.dem', name: 'whole.dem' }, sameAs: away, queued: true }]);
+  });
+
   it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
     const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
     const copy = (n, row, queued) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued });

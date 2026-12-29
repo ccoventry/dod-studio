@@ -41,6 +41,7 @@ pub mod hlae_release;
 pub mod hook_dll;
 pub mod kill_gaps;
 pub mod killfeed_layout;
+pub mod known_demos;
 pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;

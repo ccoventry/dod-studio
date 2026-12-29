@@ -12,9 +12,9 @@
 // the latest mark of a highlight wins. A write that fails is queued again for
 // the next change. The last one, as Studio closes, has no next change: it
 // tries again a few times, then says what isn't saved and asks before Studio
-// goes on without it, or stays open (#2439). Two queued
-// copies of one file share their saved marks: one cleared on a copy goes once
-// no other copy has one there.
+// goes on without it, or stays open (#2439). Two
+// queued copies of one file share their saved marks: one cleared on a copy goes
+// once no other copy has one there.
 //
 // Bringing in: a demo sync() hasn't seen before (one a scan just added) is
 // looked up by its contents (`source_key`, size + head hash), so a moved,

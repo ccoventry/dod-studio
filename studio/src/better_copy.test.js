@@ -49,6 +49,15 @@ describe('a better copy of a demo in the project (#1584)', () => {
     });
   });
 
+  it('is the whole one beside a repaired copy, which a repair made a little longer', () => {
+    const repaired = demoOf('stick_repaired', [1, 2], { playback_frames: 104000 });
+    expect(found(repaired, whole())).toEqual(['whole.dem', WORSE.REPAIRED]);
+    expect(found(repaired, whole({ playback_frames: 80000 }))).toBeNull();
+    expect(found(repaired, whole({ signon_maps: ['dod_flash'] }))).toBeNull();
+    // The demo it was repaired from needed the repair.
+    expect(found(repaired, demoOf('stick', [1, 2, 3]))).toBeNull();
+  });
+
   it('is none where nothing but the files\' age tells them apart', () => {
     expect(found(whole(), demoOf('older', [1, 2, 3], { modified_unix_secs: 1 }))).toBeNull();
     expect(found(whole({ stall_stop_secs: 500 }), demoOf('older', [1, 2, 3]))).toEqual(['older.dem', WORSE.OTHER]);
@@ -90,6 +99,10 @@ describe('what the notice says', () => {
     expect(words(stick(), whole({ tickrate: 100, playback_frames: 147000 }))).toEqual({
       what: 'This copy is damaged after 11:40.', which: 'The good one is whole.dem, 24:30, in C:\\demos',
     });
+  });
+
+  it('says what a repaired copy is', () => {
+    expect(words(demoOf('stick_repaired', [1, 2], { playback_frames: 104000 }), whole()).what).toBe('This copy is a repaired one, with gaps where the damage was.');
   });
 
   it('says damage at the very start without a time', () => {

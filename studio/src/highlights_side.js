@@ -154,7 +154,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
       onFilled: (saysDamage) => pane.classList.toggle('highlights-says-damage', saysDamage),
     });
     pane.prepend(header, better.node);
-    undo.push(() => [header, better.node].forEach((node) => node.remove()), () => pane.classList.remove('highlights-says-damage'), greyWhileSending(review));
+    undo.push(better.stop, () => [header, better.node].forEach((node) => node.remove()), () => pane.classList.remove('highlights-says-damage'), greyWhileSending(review));
     return ({ demos, name, whole }) => {
       header.hidden = demos.length === 0;
       better.fill(demos);

@@ -197,8 +197,9 @@ function keepArrows(undo) {
 
 /**
  * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review
- *   button's count, copies.betterOf(demo) says which better copy the project has of a demo
- *   (queue_covered_demos.js), and persist() saves the settings file.
+ *   button's count, copies.betterOf(demo) says which better copy there is of a demo and
+ *   copies.onOutsideChange(listener) when that may have changed (queue_covered_demos.js),
+ *   and persist() saves the settings file.
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   page is already that way.
  */
@@ -262,6 +263,7 @@ export function createDemosPage({ getDemos, reviewMode, copies, persist }) {
       window.removeEventListener('focus', lookAgain);
       pane.classList.remove('demos-none');
     });
+    undo.push(copies.onOutsideChange(() => setQueueLook(look)));
     setQueueLook(look);
     refresh(undefined);
   }

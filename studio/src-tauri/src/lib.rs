@@ -47,6 +47,7 @@ mod hlae_release_cmd;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
+mod known_demos_cmd;
 mod launch_error_boxes;
 mod local_copies_manager;
 mod manifest_file;
@@ -288,6 +289,7 @@ pub fn run() {
             demo_cache_cmd::cancel_demo_cache,
             player_search_cmd::find_demos_by_player,
             player_search_cmd::cancel_player_search,
+            known_demos_cmd::other_demo_copies,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,
