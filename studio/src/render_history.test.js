@@ -49,4 +49,9 @@ describe('historyLines', () => {
       '2026-09-29 09:05 · prores @ 300fps · clip.mov, 1000 B',
     ]);
   });
+
+  it('says where a video that ends before its take stops', () => {
+    const [line] = historyLines([attempt({ stops_short: { frames: 70, of: 120 } })], size);
+    expect(line).toMatch(/clip\.mov, 1000 B, stops at frame 70 of 120$/);
+  });
 });

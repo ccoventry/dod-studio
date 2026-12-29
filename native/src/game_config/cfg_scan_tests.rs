@@ -229,6 +229,343 @@ fn a_config_nothing_execs_sets_nothing_but_is_still_reported() {
     assert_eq!(scan.unreferenced[0].file_name().unwrap(), "movie.cfg");
 }
 
+/// `userconfig.cfg` runs only when a config that runs execs it (#2273): the
+/// engine does not run it by itself.
+#[test]
+fn a_userconfig_nothing_execs_sets_nothing() {
+    let dir = scratch("userconfig_alone");
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+    std::fs::write(
+        dir.join("userconfig.cfg"),
+        "r_decals \"0\"\nmirv_fov \"105\"\n",
+    )
+    .unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(
+        scan.effective("r_decals").unwrap().file_name(),
+        "config.cfg"
+    );
+    assert!(scan.effective("mirv_fov").is_none(), "{:?}", scan.settings);
+    assert_eq!(scan.unreferenced.len(), 1);
+    assert_eq!(scan.unreferenced[0].file_name().unwrap(), "userconfig.cfg");
+}
+
+#[test]
+fn a_userconfig_execd_from_config_cfg_counts_where_the_exec_is() {
+    // The engine's own shape: every config.cfg it saves ends with this line.
+    let dir = scratch("userconfig_from_config");
+    std::fs::write(
+        dir.join("config.cfg"),
+        "r_decals \"300\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "r_decals \"0\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("r_decals").unwrap();
+    assert_eq!(effective.value, "0");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+    assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
+}
+
+#[test]
+fn a_userconfig_execd_from_autoexec_cfg_counts() {
+    let dir = scratch("userconfig_from_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "exec userconfig.cfg\n").unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "mirv_fov \"105\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("mirv_fov").unwrap();
+    assert_eq!(effective.value, "105");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+    assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
+}
+
+/// `config.cfg` runs after `autoexec.cfg` (`docs/goldsrc_dod_quirks.md`,
+/// "Command Precedence"), so for a cvar both set, config.cfg's value holds.
+#[test]
+fn a_config_cfg_value_wins_over_autoexec_cfg() {
+    let dir = scratch("config_after_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "r_decals \"100\"\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+
+    let effective = scan(&dir).effective("r_decals").unwrap().clone();
+    assert_eq!(effective.value, "300");
+    assert_eq!(effective.file_name(), "config.cfg");
+}
+
+#[test]
+fn a_userconfig_execd_from_config_cfg_wins_over_autoexec_cfg() {
+    let dir = scratch("userconfig_after_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "r_decals \"100\"\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "r_decals \"300\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "r_decals \"0\"\n").unwrap();
+
+    let effective = scan(&dir).effective("r_decals").unwrap().clone();
+    assert_eq!(effective.value, "0");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+}
+
+/// The game runs a config at every `exec` of it, so one that both
+/// autoexec.cfg and config.cfg exec runs again after config.cfg and its
+/// value holds.
+#[test]
+fn a_userconfig_execd_from_autoexec_and_config_cfg_counts_at_its_last_run() {
+    let dir = scratch("userconfig_twice");
+    std::fs::write(dir.join("autoexec.cfg"), "exec userconfig.cfg\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "fps_max \"100\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "fps_max \"60\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("fps_max").unwrap();
+    assert_eq!(effective.value, "60");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+    assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
+}
+
+#[test]
+fn a_renamed_name_in_a_config_execd_twice_is_listed_once() {
+    let dir = scratch("renamed_twice");
+    std::fs::write(dir.join("autoexec.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dir.join("movie.cfg"), "dodstudio_hide_scoreboard 1\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.renamed.len(), 1, "{:?}", scan.renamed);
+    assert_eq!(scan.renamed[0].file_name(), "movie.cfg");
+}
+
+/// The stock `valve.rc` execs `autoexec.cfg`, and the game runs it there
+/// only: it is not run again as an entry point of its own.
+#[test]
+fn an_autoexec_cfg_a_valve_rc_runs_is_read_once() {
+    let dir = scratch("valve_rc_runs_autoexec");
+    std::fs::write(
+        dir.join("valve.rc"),
+        "exec autoexec.cfg\nr_decals \"200\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("autoexec.cfg"),
+        "r_decals \"100\"\nfps_max \"72\"\n",
+    )
+    .unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("r_decals").unwrap();
+    assert_eq!(effective.value, "200");
+    assert_eq!(effective.file_name(), "valve.rc");
+    let autoexec_line_1 = scan
+        .settings
+        .iter()
+        .filter(|s| s.file_name() == "autoexec.cfg" && s.line == 1)
+        .count();
+    assert_eq!(autoexec_line_1, 1, "{:?}", scan.settings);
+    assert_eq!(scan.files_read, 2);
+}
+
+/// `config.cfg` runs again once the command line is done
+/// (`ForceReloadProfile`), even when a `valve.rc` exec'd it first.
+#[test]
+fn a_config_cfg_a_valve_rc_runs_still_runs_last() {
+    let dir = scratch("valve_rc_runs_config");
+    std::fs::write(dir.join("valve.rc"), "exec config.cfg\n").unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "fps_max \"72\"\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "fps_max \"100\"\n").unwrap();
+
+    let effective = scan(&dir).effective("fps_max").unwrap().clone();
+    assert_eq!(effective.value, "100");
+    assert_eq!(effective.file_name(), "config.cfg");
+}
+
+/// A config the game runs twice keeps only its last copy of each line, so the
+/// warnings and Show Setting Values list the line once, where it counts.
+#[test]
+fn a_config_execd_twice_lists_its_line_once_at_its_last_place() {
+    let dir = scratch("userconfig_listed_once");
+    std::fs::write(dir.join("autoexec.cfg"), "exec userconfig.cfg\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "r_decals \"300\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "r_decals \"0\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let pool = stated_values(&scan, &[], &["r_decals 4096".to_string()], 1, &[], &[]);
+    let (_, values) = pool
+        .iter()
+        .find(|(cvar, _)| cvar.eq_ignore_ascii_case("r_decals"))
+        .unwrap();
+    let values: Vec<&str> = values.iter().map(|v| v.value.as_str()).collect();
+    assert_eq!(values, ["300", "0", "4096"], "{:?}", scan.settings);
+    assert_eq!(scan.effective("r_decals").unwrap().value, "0");
+    assert_eq!(scan.files_read, 3, "different files, not runs");
+}
+
+/// Two copies of one cvar on one line are two commands, not a repeat.
+#[test]
+fn two_commands_on_one_line_are_both_kept() {
+    let dir = scratch("two_on_a_line");
+    std::fs::write(dir.join("config.cfg"), "fps_max 60; fps_max 70\n").unwrap();
+
+    let values: Vec<String> = scan(&dir).settings.into_iter().map(|s| s.value).collect();
+    assert_eq!(values, ["60", "70"]);
+}
+
+/// Each `exec` runs the file again, also under one entry point.
+#[test]
+fn a_config_execd_twice_under_one_entry_point_is_read_at_both() {
+    let dir = scratch("twice_in_one_file");
+    std::fs::write(
+        dir.join("config.cfg"),
+        "exec movie.cfg\nfps_max \"100\"\nexec movie.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("movie.cfg"), "fps_max \"60\"\n").unwrap();
+
+    let effective = scan(&dir).effective("fps_max").unwrap().clone();
+    assert_eq!(effective.value, "60");
+    assert_eq!(effective.file_name(), "movie.cfg");
+}
+
+/// The file limit counts different files: one config exec'd many times
+/// does not use it up before `config.cfg`.
+#[test]
+fn a_config_execd_many_times_does_not_crowd_out_config_cfg() {
+    let dir = scratch("many_reruns");
+    std::fs::write(dir.join("autoexec.cfg"), "exec reset.cfg\n".repeat(70)).unwrap();
+    std::fs::write(dir.join("reset.cfg"), "fps_max \"72\"\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("r_decals").unwrap().value, "300");
+    assert_eq!(scan.files_read, 3);
+}
+
+#[test]
+fn a_folder_of_many_configs_stops_at_the_file_limit() {
+    let dir = scratch("many_files");
+    let execs: String = (0..MAX_FILES + 10)
+        .map(|n| format!("exec part{n}.cfg\n"))
+        .collect();
+    std::fs::write(dir.join("config.cfg"), execs).unwrap();
+    for n in 0..MAX_FILES + 10 {
+        std::fs::write(dir.join(format!("part{n}.cfg")), "fps_max 1\n").unwrap();
+    }
+
+    assert_eq!(scan(&dir).files_read, MAX_FILES);
+}
+
+/// A file that will not read as text is read again at each `exec`, and each
+/// try counts toward the read limit, so such a loop of execs stops.
+#[test]
+fn rereads_of_an_unreadable_config_count_toward_the_read_limit() {
+    let dir = scratch("unreadable_reruns");
+    let mut autoexec = "exec bad.cfg\n".repeat(MAX_READS + 10);
+    autoexec.push_str("exec good.cfg\n");
+    std::fs::write(dir.join("autoexec.cfg"), autoexec).unwrap();
+    std::fs::write(dir.join("bad.cfg"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    std::fs::write(dir.join("good.cfg"), "fps_max \"72\"\n").unwrap();
+
+    let scan = scan(&dir);
+    assert!(scan.effective("fps_max").is_none(), "{:?}", scan.settings);
+}
+
+/// One config exec'd over and over, from `autoexec.cfg`, in `dir`: 300
+/// lines of `movie.cfg`, read 30 times.
+fn movie_cfg_execd_30_times(dir: &Path) {
+    let movie: String = (0..300)
+        .map(|n| format!("movie_cvar{n} \"{n}\"\n"))
+        .collect();
+    std::fs::write(dir.join("movie.cfg"), movie).unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "exec movie.cfg\n".repeat(30)).unwrap();
+}
+
+/// The settings cap counts different lines: one config exec'd over and over
+/// does not fill it before `config.cfg`.
+#[test]
+fn a_config_execd_many_times_does_not_fill_the_settings_cap() {
+    let dir = scratch("settings_cap_reruns");
+    movie_cfg_execd_30_times(&dir);
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("r_decals").unwrap().value, "300");
+    assert_eq!(scan.settings.len(), 301);
+}
+
+/// The copies of a config read over and over are trimmed mid-walk, so they
+/// do not pile up, each row keeps its origin, and the final trim leaves the
+/// same rows in the same order.
+#[test]
+fn copies_of_a_config_read_over_and_over_are_trimmed_as_the_walk_goes() {
+    let dir = scratch("settings_trim_reruns");
+    movie_cfg_execd_30_times(&dir);
+
+    let mut walk = Walk::default();
+    let mut out = CfgScan::default();
+    read_config(
+        &dir.join("autoexec.cfg"),
+        &[dir.to_path_buf()],
+        &mut walk,
+        &mut out,
+        true,
+    );
+    assert!(
+        out.settings.len() < 2 * MAX_SETTINGS,
+        "{}",
+        out.settings.len()
+    );
+    assert_eq!(walk.origins.len(), out.settings.len());
+
+    walk.keep_last_copies(&mut out);
+    let rows: Vec<(String, usize)> = out
+        .settings
+        .iter()
+        .map(|s| (s.file_name(), s.line))
+        .collect();
+    let movie_lines: Vec<(String, usize)> =
+        (1..=300).map(|n| ("movie.cfg".to_string(), n)).collect();
+    assert_eq!(rows, movie_lines);
+}
+
+/// A large config exec'd over and over stops at the parse budget, not at
+/// the read limit.
+#[test]
+fn rereads_of_a_large_config_stop_at_the_parse_budget() {
+    let dir = scratch("parse_budget_reruns");
+    // One long line of spaces: as large as a file may be, quick to parse.
+    let big = " ".repeat(MAX_FILE_BYTES as usize - 1024);
+    std::fs::write(dir.join("big.cfg"), big).unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "exec big.cfg\n".repeat(MAX_READS)).unwrap();
+
+    let mut walk = Walk::default();
+    let mut out = CfgScan::default();
+    read_config(
+        &dir.join("autoexec.cfg"),
+        &[dir.to_path_buf()],
+        &mut walk,
+        &mut out,
+        true,
+    );
+    assert!(walk.parsed <= MAX_PARSED_BYTES, "{}", walk.parsed);
+    assert!(
+        walk.parsed > MAX_PARSED_BYTES - MAX_FILE_BYTES,
+        "{}",
+        walk.parsed
+    );
+}
+
 fn init(commands: &[&str]) -> Vec<String> {
     commands.iter().map(|c| c.to_string()).collect()
 }
@@ -1306,6 +1643,29 @@ fn an_initial_exec_follows_the_files_it_execs_in_turn_from_any_folder() {
         .map(|s| (s.cvar.as_str(), s.value.as_str()))
         .collect();
     assert_eq!(set, [("fps_max", "100"), ("hud_deathnotice_time", "12")]);
+}
+
+/// A file an Initial Command's config execs twice lists its line once, at
+/// its last place.
+#[test]
+fn an_initial_exec_lists_a_line_read_twice_once() {
+    let root = install(
+        "initial_exec_twice",
+        &[
+            ("dod/movie.cfg", "exec a.cfg\nfps_max 1\nexec a.cfg\n"),
+            ("dod/a.cfg", "r_decals \"5\"\n"),
+        ],
+    );
+    let followed = follow_initial_exec(&root.join("dod"), "exec movie.cfg").unwrap();
+    let rows: Vec<(String, usize)> = followed
+        .settings
+        .iter()
+        .map(|s| (s.file_name(), s.line))
+        .collect();
+    assert_eq!(
+        rows,
+        [("movie.cfg".to_string(), 2), ("a.cfg".to_string(), 1)]
+    );
 }
 
 #[test]

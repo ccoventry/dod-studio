@@ -263,6 +263,7 @@ mod tests {
                 outcome: RenderOutcome::Finished,
                 output_path: "D:/clips/a.mov".into(),
                 output_size_bytes: Some(10),
+                stops_short: None,
                 error: None,
             }],
             ..SessionMeta::new(String::new(), 0)
