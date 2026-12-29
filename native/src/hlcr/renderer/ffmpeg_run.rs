@@ -15,6 +15,7 @@ use super::partial_output::{self, Reserved};
 use super::segment_board::CombinedProgress;
 use super::{
     RenderJob, RenderUpdate, is_exiting, rate_key, record_output_size, remove_partial_output,
+    stops_short,
 };
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
@@ -32,7 +33,10 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
         total_frames: job.clip.frame_count,
     };
     match run_to_end(job, args, &job.take_folder, Some(whole_take), None).await {
-        RunEnd::Succeeded { .. } => finish_render(job, output),
+        RunEnd::Succeeded { last_frame, log } => {
+            stops_short::report(job, &output.partial, last_frame, log.as_deref());
+            finish_render(job, output);
+        }
         RunEnd::Exiting => {}
         RunEnd::NotStarted(reason) => job.refuse(reason),
         RunEnd::Cancelled => {
@@ -105,8 +109,12 @@ pub(super) enum ProgressTo<'a> {
 #[derive(Debug)]
 pub(super) enum RunEnd {
     /// It exited with success, having written `last_frame` frames by its
-    /// last `frame=` line (`None` if it printed none).
-    Succeeded { last_frame: Option<usize> },
+    /// last `frame=` line (`None` if it printed none). `log` is what it
+    /// printed as errors all the same, like a frame it couldn't read.
+    Succeeded {
+        last_frame: Option<usize>,
+        log: Option<String>,
+    },
     /// Cancel was seen; FFmpeg was ended.
     Cancelled,
     /// Studio is closing (#1439): send nothing, rename nothing.
@@ -190,7 +198,10 @@ pub(super) async fn run_to_end(
     let err_log = finished_stderr(stderr_log).await;
 
     match exit_status {
-        Ok(status) if status.success() => RunEnd::Succeeded { last_frame },
+        Ok(status) if status.success() => RunEnd::Succeeded {
+            last_frame,
+            log: err_log,
+        },
         Ok(status) => {
             let exit_code = status
                 .code()

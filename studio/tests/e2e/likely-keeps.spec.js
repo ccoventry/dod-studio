@@ -2,6 +2,7 @@
 // plays, its ticks, how often each kind was kept and the change it offers. Every
 // highlight and mark here is made up.
 import { test, expect } from './fixtures.js';
+import { pressMenuButton } from './menu_press.js';
 import { bootList } from './new-demos-list-data.js';
 import { makeKinds, makeSavedMarks } from './likely-keeps-data.js';
 
@@ -10,6 +11,9 @@ const covers = (page) => page.locator('#review-covers-select');
 const boxes = (page) => page.getByRole('group', { name: 'What counts as a likely Keep' });
 const box = (page, name) => boxes(page).getByRole('checkbox', { name, exact: true });
 const kept = (page, id) => page.locator('.demos-likely-kind', { has: page.locator(`#likely-${id}-cb`) }).locator('.demos-likely-kept');
+/** A mark of the open demo's highlight `n`: a press on the one it has clears it. */
+const mark = (page, n, word) => page.locator('#detail-streaks-list .highlights-item').nth(n)
+  .getByRole('group', { name: 'Review' }).getByRole('button', { name: word });
 const foot = (page) => page.locator('.demos-likely-foot');
 
 /** Boots with `demos` queued, the review library holding `saved`, and Likely Keeps picked. */
@@ -31,13 +35,9 @@ async function bootLikely(page, { demos = makeKinds(), saved = {}, change = true
   if (change) await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
 }
 
-/** Takes one of the three demos out of the queue. Its menu opens once the list is still: a scroll closes it.
- *  Studio asks first only when the demo `hasWork`. */
+/** Takes one of the three demos out of the queue. Studio asks first only when the demo `hasWork`. */
 async function removeDemo(page, name, { hasWork }) {
-  const more = page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu');
-  await more.scrollIntoViewIfNeeded();
-  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
-  await more.click();
+  await pressMenuButton(page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu'));
   await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
   if (hasWork) await page.locator('#clear-all-confirm-btn').click();
   await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
@@ -46,12 +46,12 @@ async function removeDemo(page, name, { hasWork }) {
 test('it plays the unmarked highlights of the ticked kinds, and leaves the others for Unmarked', async ({ page }) => {
   await bootLikely(page, { change: false });
   await expect(page.locator('.demos-likely-head')).toHaveText('3 or more kills, melee kill, noscopeChange');
-  await expect(page.locator('.demos-tick-words')).toContainText('Review plays: Likely Keeps');
-  await expect(review(page)).toHaveText('Review 3 highlights');
+  await expect(page.locator('.demos-review-plays')).toContainText('Review plays: Likely Keeps');
+  await expect(review(page)).toHaveText('Review 3 highlights in the game');
   await review(page).click();
   await expect(page.locator('.toast').last()).toContainText('Reviewing 3 highlights in Day of Defeat.');
   await covers(page).selectOption('unmarked');
-  await expect(review(page)).toHaveText('Review 7 highlights');
+  await expect(review(page)).toHaveText('Review 7 highlights in the game');
   await expect(page.locator('.demos-likely')).toBeHidden();
 });
 
@@ -62,17 +62,17 @@ test('the count and the saved settings follow each tick, the kills number and th
     return [s.review_covers, s.review_likely_kinds, s.review_likely_min_kills, s.review_likely_weapon];
   });
   await box(page, 'Wallshot').check();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
   await box(page, 'Headshot').check();
-  await expect(review(page)).toHaveText('Review 5 highlights');
+  await expect(review(page)).toHaveText('Review 5 highlights in the game');
   await box(page, 'Melee kill').uncheck();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
   await boxes(page).getByLabel('Kills', { exact: true }).selectOption('2');
-  await expect(review(page)).toHaveText('Review 5 highlights');
+  await expect(review(page)).toHaveText('Review 5 highlights in the game');
   await expect(box(page, '2 or more kills')).toBeChecked();
   await boxes(page).getByLabel('Weapon', { exact: true }).selectOption('Garand');
   await box(page, 'Kill with Garand').check();
-  await expect(review(page)).toHaveText('Review 6 highlights');
+  await expect(review(page)).toHaveText('Review 6 highlights in the game');
   await expect.poll(saved).toEqual(['likely', ['kills', 'noscope', 'wallshot', 'headshot', 'weapon'], 2, 'Garand']);
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(boxes(page)).toBeHidden();
@@ -83,12 +83,12 @@ test('a review with nothing to play says why', async ({ page }) => {
   await bootLikely(page);
   for (const name of ['3 or more kills', 'Melee kill', 'Noscope']) await box(page, name).uncheck();
   await expect(foot(page)).toHaveText('Tick at least one, or nothing plays.');
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
   await review(page).click();
   await expect(page.locator('.toast').last()).toContainText('Likely Keeps has nothing ticked.');
   await box(page, 'Noscope').check();
   await page.locator('#demo-search-input').fill('plain');
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
   await review(page).click();
   await expect(page.locator('.toast').last()).toContainText('No likely Keeps left. Pick Unmarked for the other 1 highlight.');
 });
@@ -114,10 +114,10 @@ test('marks from other projects show how often each kind was kept, and offer one
   await expect(foot(page).getByRole('status')).toHaveText('You keep 45% of wallshots that no other tick plays.');
   // Nothing changes until it is pressed.
   await expect(box(page, 'Wallshot')).not.toBeChecked();
-  await expect(review(page)).toHaveText('Review 3 highlights');
+  await expect(review(page)).toHaveText('Review 3 highlights in the game');
   await foot(page).getByRole('button', { name: 'Tick Wallshot' }).click();
   await expect(box(page, 'Wallshot')).toBeChecked();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
   await expect(foot(page)).toHaveText('These ticks fit your marks.');
   await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeFocused();
 });
@@ -151,11 +151,10 @@ test('a cleared mark stops counting at once, and a mark that leaves with its dem
   const skipped = demos[0].streaks[3];
   const library = { saved: { name: 'saved.dem', highlights: { 1: skipped } } };
   await bootLikely(page, { demos, saved: library });
-  const mark = page.locator('#detail-pane .streak-curation-select');
   await expect(kept(page, 'kills')).toHaveText('0 of 1 so far');
-  await mark.nth(3).selectOption('');
+  await mark(page, 3, 'Skip').click();
   await expect(kept(page, 'kills')).toHaveText('');
-  await mark.nth(0).selectOption('Keep');
+  await mark(page, 0, 'Keep').click();
   await expect(kept(page, 'kills')).toHaveText('1 of 1 so far');
   // Taken out of the queue, as with another project: the library has the new mark by then.
   await page.evaluate((keep) => {
@@ -176,11 +175,10 @@ test('a mark cleared before its demo leaves stays out, and answering reads the l
   await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
   // The first is marked only in another project, the last here too.
   await expect(kept(page, 'kills')).toHaveText('0 of 2 so far');
-  const mark = page.locator('#detail-pane .streak-curation-select');
-  await mark.nth(0).selectOption('Keep');
+  await mark(page, 0, 'Keep').click();
   await expect(kept(page, 'kills')).toHaveText('1 of 2 so far');
-  await mark.nth(0).selectOption('');
-  await mark.nth(3).selectOption('');
+  await mark(page, 0, 'Keep').click();
+  await mark(page, 3, 'Skip').click();
   await expect(kept(page, 'kills')).toHaveText('');
   expect(await page.evaluate(() => window.__libraryReads)).toBe(1);
   await page.evaluate(() => { window.__mockInvokeHandlers.review_library_all = () => ({}); });
@@ -194,7 +192,7 @@ test('a library that can\'t be read leaves the ticks working', async ({ page }) 
   await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
   await expect(page.locator('.toast').last()).toContainText('damaged');
   await box(page, 'Wallshot').check();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
 });
 
 test('today\'s look doesn\'t offer it, and a review there still plays it when it was left on', async ({ page }) => {

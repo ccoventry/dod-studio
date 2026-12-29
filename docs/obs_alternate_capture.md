@@ -9,7 +9,9 @@
 > **The scene is auto-provisioned.** A dedicated `[DoD-Studio]` profile *and* scene, created and
 > **re-verified/repaired on every connect** (`native/src/obs/provision.rs`; see its doc comment), so there is no scene picker.
 > The "detect and state, never mutate" discipline narrowed to its actual point: never mutate the user's *own*
-> profiles/scenes. **Markers now also arrive over the game's events pipe** (`native/src/obs/pipe_tail.rs`, #434 step 1);
+> profiles/scenes. What a connection check or a batch does switch in their live OBS (the profile, the scene, the mute of
+> Desktop Audio and Mic/Aux) is written down and put back when it ends (`native/src/obs/borrowed.rs`).
+> **Markers now also arrive over the game's events pipe** (`native/src/obs/pipe_tail.rs`, #434 step 1);
 > `qconsole.log` stays the source until the pipe connects and for a game without the hook. Where the text below says
 > `qconsole.log`, read "log, or pipe".
 
@@ -532,6 +534,11 @@ depending on it twice. The measurement removed the reason: markers reach `qconso
 3. On **`STOP_RECORD`** for block *i*, send `StopRecord`.
 4. `StopRecord` returns `outputPath`.
 
+Block *i* is the next one of the plan, moved up by the markers that say where the batch is
+(`DEMO_START`, `NEXT_CLIP`, and the hook's word that it skipped a demo): a demo the game skips, or
+that stops early, sends no `AUDIO_SYNC` for the clips it had left, so a plain count would record every
+later clip into an earlier clip's folder (`native/src/obs/take_folders.rs`).
+
 Three properties make this work, and two of them are now measured rather than argued:
 
 - **OBS's start latency fits the lead many times over.** `AUDIO_SYNC` fires
@@ -718,6 +725,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | End Process hl.exe | Identical to `quit` | Same |
 | **`disconnect` in console** | **Nothing — hl.exe is alive and idle at the menu** (a seeking batch moves on to its next clip instead, measured 2026-10-26) | **Marker-silence watchdog**, fired live at 5 min 0 s |
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
+| The hook refuses the batch file | `BATCH_PROBLEM` with no demo named, then the menu | The batch ends at once, with the hook's words as the reason |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
 | OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
@@ -735,6 +743,13 @@ minutes with nothing wrong. Hence a five-minute floor plus an adaptive term of t
 longest gap the batch has already survived — a batch that has demonstrated a four-minute gap is not
 stalled at five. Tripping it kills the game and loses the batch, so it is biased towards waiting too
 long.
+
+A seeking batch has no breadcrumbs: the hook echoes nothing between a clip's `START_RECORD` and its
+`STOP_RECORD`. So while a clip records, its planned length (read from the batch file, in the demo's
+own seconds) comes on top of that deadline, and doesn't widen it afterwards. A demo the hook skips
+mid-clip ends that allowance too. The hook's news about the game or a review (`GAME_FROZEN`,
+`DEMO_DAMAGED`, `DEMO_ENTITY_LIMIT`, `KILLFEED_LAYOUT`, `REVIEW_*`) is not counted as a marker here,
+in any mode.
 
 **The last two rows cannot be fixed on the way out.** Release builds set `panic = "abort"`, so a
 panic runs no destructor, and a force-quit or a power cut runs nothing at all. From outside the
@@ -797,7 +812,7 @@ destroyed after its graphics are already shut down. The tests closed OBS with a 
 From its stack, every frame of which is inside OBS, and from OBS's own issue
 obsproject/obs-studio#13248, which OBS closed as fixed by its PR obsproject/obs-studio#13347, it
 is OBS's bug rather than Studio's. Studio never closes OBS: at the end of a batch
-`ObsSession::finish` only puts the user's scene and profile back and drops the WebSocket
+`ObsSession::finish` only puts the user's scene, sound and profile back and drops the WebSocket
 connection, and "Launch OBS" starts it and forgets it. Whether a normal close (OBS's X or its tray
 menu) crashes too is still to be tested (#2351).
 

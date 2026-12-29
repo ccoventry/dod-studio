@@ -51,7 +51,7 @@ test.describe('master_pane multi-map demos (#217)', () => {
     await gotoHarness(page);
     const split = row(page, 'here.dem').locator('.multimap-split-btn');
     await expect(split).toHaveText('2 maps · Split');
-    await expect(split).toHaveAttribute('title', /recorded 2 maps \(dod_lennon2, dod_lennon2\)/);
+    await expect(split).toHaveAttribute('title', /recorded 2 maps \(dod_lennon2 each time\)/);
   });
 
   test('clicking it hands the demo over without selecting the row', async ({ page }) => {

@@ -28,8 +28,6 @@ use serde_json::{Map, Value};
 pub struct KeptFields {
     raw: Map<String, Value>,
     unread: Vec<Unread>,
-    /// Whether the player has been told about `unread` (#1623).
-    told: bool,
     /// The settings file couldn't be read at all, so these are a fresh
     /// install's settings (`defaults_for_existing_install`), until the player
     /// has been told (#1820).
@@ -47,19 +45,10 @@ struct Unread {
 }
 
 impl KeptFields {
-    /// Where the unparsed values sit, for the activity log.
+    /// Where the unparsed values sit, for the activity log and the toast that
+    /// says a setting shows its default (#1623).
     pub fn unread_paths(&self) -> Vec<&str> {
         self.unread.iter().map(|u| u.path.as_str()).collect()
-    }
-
-    /// The unparsed values' paths the first time it is asked, for the toast
-    /// that says a setting shows its default (#1623); empty after that, and
-    /// when there are none.
-    pub fn take_unread_notice(&mut self) -> Vec<String> {
-        if std::mem::replace(&mut self.told, true) {
-            return Vec::new();
-        }
-        self.unread.iter().map(|u| u.path.clone()).collect()
     }
 
     /// Marks these settings as standing in for a file that couldn't be read.
@@ -99,7 +88,6 @@ pub fn read(text: &str) -> Option<AppSettings> {
     settings.kept = KeptFields {
         raw,
         unread,
-        told: false,
         reset: false,
     };
     Some(settings)
