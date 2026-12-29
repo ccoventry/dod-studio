@@ -62,12 +62,13 @@ pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
     read(block)
 }
 
-/// Whether the take folder or its block folder holds a `dodstudio_take.json`.
+/// Whether the take folder or its block folder holds a `dodstudio_take.json`
+/// (`take_meta::holds_file`).
 pub fn holds_take_file(take_folder: &Path) -> bool {
     let block = block_folder_of(take_folder).unwrap_or(take_folder);
     [take_folder, block]
         .iter()
-        .any(|dir| dir.join(super::take_meta::TAKE_FILE).exists())
+        .any(|dir| super::take_meta::holds_file(dir))
 }
 
 /// Whether two paths name the same folder, spelled as records key them

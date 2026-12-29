@@ -143,6 +143,32 @@ fn a_partial_a_crash_left_goes_with_the_json() {
     assert_eq!(take_record::read(&block).unwrap().capture_fps, 120);
 }
 
+/// A power cut on a drive without a journal can leave only the partial: a
+/// whole one is the take's file, half of one is listed as left alone.
+#[test]
+fn a_folder_with_only_a_whole_partial_is_not_passed_over_in_silence() {
+    let setup = Setup::new("partial_only");
+    let only_partial = |block: &str| {
+        let folder = setup.json_only("session_1", block, 120);
+        std::fs::rename(folder.join(TAKE_FILE), folder.join(TAKE_FILE_PARTIAL)).unwrap();
+        folder
+    };
+    let whole = only_partial("dodstudio_chain_01_b0");
+    let half = only_partial("dodstudio_chain_02_b0");
+    std::fs::write(half.join(TAKE_FILE_PARTIAL), b"{\"form").unwrap();
+    let plan = find(&setup.root());
+    assert_eq!(plan.folders, vec![whole.clone()]);
+    assert!(
+        matches!(plan.left_alone.as_slice(), [TidyError::Unreadable(folder)] if *folder == half),
+        "{:?}",
+        plan.left_alone
+    );
+    let run = tidy(&plan.folders, &setup.root());
+    assert!(run.failed.is_empty(), "{:?}", run.failed);
+    assert!(!whole.exists());
+    assert_eq!(take_record::read(&whole).unwrap().capture_fps, 120);
+}
+
 #[test]
 fn a_broken_json_is_left_alone_and_listed() {
     let setup = Setup::new("broken");

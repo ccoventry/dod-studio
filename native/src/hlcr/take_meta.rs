@@ -198,7 +198,7 @@ pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io:
 /// rendered and deleted while its batch ran (#861), has its record kept in
 /// app data instead, and that record is the one updated.
 pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
-    if !block_folder.join(TAKE_FILE).exists() && super::take_record::read(block_folder).is_some() {
+    if !holds_file(block_folder) && super::take_record::read(block_folder).is_some() {
         return super::take_record::keep(block_folder, meta);
     }
     save(&block_folder.join(TAKE_FILE), meta)
@@ -218,19 +218,31 @@ fn save(path: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     super::take_record::replace_whole(path, &json, rename_over)
 }
 
-/// The bytes of the take file `path`. When it is missing but a whole partial
-/// is beside it, that one's: a drive without a journal (exFAT) can lose the
-/// old name to a power cut before the new one is there.
+/// The bytes of the take file `path`, or its [`whole_partial`]'s when it is
+/// missing.
 fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     std::fs::read(path).or_else(|e| {
         if e.kind() != std::io::ErrorKind::NotFound {
             return Err(e);
         }
-        std::fs::read(super::take_record::partial_path(path))
-            .ok()
-            .filter(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).is_ok())
-            .ok_or(e)
+        whole_partial(path).ok_or(e)
     })
+}
+
+/// The bytes of the partial beside the take file `path`, when it is whole: it
+/// answers for a missing file, since a drive without a journal (exFAT) can
+/// lose the old name to a power cut before the new one is there.
+fn whole_partial(path: &Path) -> Option<Vec<u8>> {
+    std::fs::read(super::take_record::partial_path(path))
+        .ok()
+        .filter(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).is_ok())
+}
+
+/// Whether `dir` holds a take file, or a [`whole_partial`] that answers for
+/// one.
+pub(super) fn holds_file(dir: &Path) -> bool {
+    let file = dir.join(TAKE_FILE);
+    file.exists() || whole_partial(&file).is_some()
 }
 
 /// Adds what a take was planned to hold, and what it was captured with, to

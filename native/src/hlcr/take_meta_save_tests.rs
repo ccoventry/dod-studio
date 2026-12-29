@@ -146,3 +146,19 @@ fn a_save_waits_for_a_reader_that_lets_go() {
     assert_eq!(read_history(&take).len(), 1);
     assert!(!block.join(TAKE_FILE_PARTIAL).exists());
 }
+
+/// A delete that stopped kept a record, then a power cut left only the
+/// partial: what is written next must be what the next read finds.
+#[test]
+fn a_write_beside_a_whole_partial_is_what_the_next_read_finds() {
+    let records = Scratch::new("take_meta_save_records_partial_write");
+    super::super::take_record::use_store_for_test(records.path());
+    let (_root, block, take) = block_with_take("partial_write");
+    let old = SessionMeta::new("session_x", 60);
+    super::super::take_record::keep(&block, &old).expect("keep");
+    let whole = serde_json::to_vec(&old).unwrap();
+    std::fs::write(block.join(TAKE_FILE_PARTIAL), &whole).unwrap();
+    assert!(super::super::take_record::holds_take_file(&take));
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    assert_eq!(recorded_fps(&take), Some(120));
+}

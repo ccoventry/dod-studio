@@ -11,7 +11,7 @@
 //! What may go is narrow on purpose: a real folder strictly inside the folder
 //! the user picked, holding exactly one entry, a `dodstudio_take.json` this
 //! build can read (and at most the partial of it that a crash left, which
-//! goes with it). A folder holding anything else is never touched; one whose
+//! goes with it; a whole partial alone counts as the file). A folder holding anything else is never touched; one whose
 //! file or folder is read-only, whose file can't be read, whose record would
 //! replace another, or a `take*` folder whose block holds anything else is
 //! left alone and listed, so the user sees why. Never a Destinations folder
@@ -467,7 +467,8 @@ struct Listing {
     /// Real subfolders, links, junctions and the system folders left out.
     subfolders: Vec<PathBuf>,
     /// The folder's `dodstudio_take.json`, when that regular file is the
-    /// only entry in it, `partial` aside.
+    /// only entry in it, `partial` aside; or the partial, when that is the
+    /// only entry.
     only_take_file: Option<PathBuf>,
     /// A partial `dodstudio_take.json` a crash mid-write left.
     partial: Option<PathBuf>,
@@ -496,6 +497,8 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
             partial = Some(entry.path());
         }
     }
+    // Alone, the partial answers for the file (`take_meta::read_exact`).
+    let take_file = take_file.or_else(|| partial.take());
     Ok(Listing {
         subfolders,
         only_take_file: take_file.filter(|_| entries == 1 + usize::from(partial.is_some())),
