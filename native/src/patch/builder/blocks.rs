@@ -1,8 +1,9 @@
 //! Which highlights a batch records together: one chain job per demo and
-//! player, and inside each job one recording block per run of highlights
-//! close enough to share a take.
+//! player (and slot, on an HLTV demo), and inside each job one recording
+//! block per run of highlights close enough to share a take.
 
 use super::*;
+use crate::patch::viewdemo_clock::Clock;
 
 /// How highlights of one demo and player are ordered (and numbered in the
 /// Event List): first recorded kill, then last recorded kill, then the Kill
@@ -18,9 +19,9 @@ pub(super) fn highlight_order_key(s: &CaptureStreak) -> (i32, i32, usize, usize,
     )
 }
 
-/// One chain job's highlights: every highlight of one demo and one player,
-/// sorted by first recorded kill, each with its index in the batch's
-/// highlight list.
+/// One chain job's highlights: every highlight of one demo and one player
+/// (one slot of them on an HLTV demo), sorted by first recorded kill, each
+/// with its index in the batch's highlight list.
 pub(super) struct HighlightGroup<'a> {
     pub source_demo: &'a str,
     pub target_player: Option<&'a str>,
@@ -30,42 +31,57 @@ pub(super) struct HighlightGroup<'a> {
 
 impl HighlightGroup<'_> {
     /// The group's earliest highlight, which stands for the demo: its fps,
-    /// frame count, match start and spectator flag are the job's.
+    /// frame count, match start, spectator flag and slot are the job's.
     pub fn first(&self) -> &CaptureStreak {
         // `group_highlights` makes a group only from a highlight it pushes.
         self.highlights[0].1
     }
 }
 
-/// Groups a batch's highlights into chain jobs, one per demo and player, in
-/// the order their first highlights start.
+/// What makes two highlights one chain job's: demo, player, and the slot to
+/// spectate on an HLTV demo ([`spectated_slot`]).
+type JobKey<'a> = (&'a str, Option<&'a str>, Option<usize>);
+
+/// The slot the camera has to follow for `streak`, `None` on a POV demo,
+/// which shows its recorder. A name is not a slot: a player who reconnects
+/// can come back in another one, and two players can share a name. The camera
+/// is locked to one slot for a whole job, so each slot gets a job of its own.
+fn spectated_slot(streak: &CaptureStreak) -> Option<usize> {
+    streak.spectated.then_some(streak.player_index)
+}
+
+/// Groups a batch's highlights into chain jobs, one per demo and player (and
+/// slot, [`spectated_slot`]), in the order their first highlights start.
 ///
 /// Each highlight carries its index in `highlights` so the blocks built from
 /// a group can point back at the exact highlights the caller dispatched, even
 /// after [`cut_blocks`] collapses several into one recording.
 pub(super) fn group_highlights(highlights: &[CaptureStreak]) -> Vec<HighlightGroup<'_>> {
-    let mut grouped: std::collections::HashMap<(&str, Option<&str>), Vec<(usize, &CaptureStreak)>> =
+    let mut grouped: std::collections::HashMap<JobKey, Vec<(usize, &CaptureStreak)>> =
         std::collections::HashMap::new();
     for (idx, streak) in highlights.iter().enumerate() {
         grouped
-            .entry((streak.source_demo.as_str(), streak.target_player.as_deref()))
+            .entry((
+                streak.source_demo.as_str(),
+                streak.target_player.as_deref(),
+                spectated_slot(streak),
+            ))
             .or_default()
             .push((idx, streak));
     }
 
     let mut sorted_groups: Vec<_> = grouped.into_iter().collect();
     // The map's order is random per run, so groups whose first highlights
-    // share a tick are told apart by demo and player (#1191).
+    // share a tick are told apart by demo, player and slot (#1191).
     sorted_groups.sort_by_key(|(key, streaks)| {
         (
             streaks.iter().map(|(_, s)| s.start_tick).min().unwrap_or(0),
-            key.0,
-            key.1,
+            *key,
         )
     });
     sorted_groups
         .into_iter()
-        .map(|((source_demo, target_player), mut highlights)| {
+        .map(|((source_demo, target_player, _), mut highlights)| {
             // By first recorded kill, the frame the record start keys off:
             // `cut_blocks` keeps a block's first highlight's start, so a
             // highlight merged in later must not start before it. This is
@@ -106,8 +122,38 @@ pub(super) struct Blocks {
     pub kill_frames: Vec<Vec<i32>>,
 }
 
+/// Where a block's stages land on the clock the hook's batch runs on, in
+/// seconds: the times `runtime_batch` gives the ticks `schedule_clips`
+/// schedules, from the block's own kills.
+struct PlacedClip {
+    speed_drop: f64,
+    record_start: f64,
+    record_stop: f64,
+    post_roll_end: f64,
+}
+
+impl PlacedClip {
+    fn of(streak: &CaptureStreak, config: &PatcherConfig, demo_fps: f32, clock: &Clock) -> Self {
+        let clock = clock.of_clip(&block_kill_frames(streak));
+        let window = clip_window(streak, &streak.frame_times, config, demo_fps);
+        PlacedClip {
+            speed_drop: clock.seconds(window.speed_drop_tick),
+            record_start: clock.seconds(window.record_start_tick),
+            record_stop: clock.seconds(window.record_stop_tick),
+            post_roll_end: clock.seconds(window.post_roll_end_tick),
+        }
+    }
+}
+
 /// Cuts one chain job's highlights (sorted by first recorded kill) into
 /// recording blocks, at the demo's `demo_fps`.
+///
+/// A demo's records don't come at an even rate, so two clips that are apart
+/// by its average can still collide on `clock`, the one the hook runs the
+/// batch on; `None` when the batch is patched and plays by ticks. With a
+/// clock, both questions below are asked of the ticks and of the clock, and
+/// either can say the clips are too close: clips whose ticks overlap can't be
+/// scheduled apart, however long the clock says there is between them.
 ///
 /// Two separate questions, deliberately not conflated (they used to be,
 /// which made every roll-window collision collapse into one take full of
@@ -127,11 +173,13 @@ pub(super) fn cut_blocks(
     highlights: &[(usize, &CaptureStreak)],
     config: &PatcherConfig,
     demo_fps: f32,
+    clock: Option<&Clock>,
 ) -> Blocks {
     let dynamic_pre_roll_ticks = (config.pre_roll_seconds * demo_fps) as i32;
     let dynamic_post_roll_ticks = (config.post_roll_seconds * demo_fps) as i32;
     let start_lead_ticks = (config.record_start_lead * demo_fps) as i32;
     let stop_trail_ticks = (config.record_stop_trail * demo_fps) as i32;
+    let min_separation = take_separation_seconds(config);
 
     let mut merged_streaks: Vec<CaptureStreak> = Vec::new();
     let mut merged_sources: Vec<Vec<usize>> = Vec::new();
@@ -155,21 +203,38 @@ pub(super) fn cut_blocks(
             clippy::unwrap_used,
             reason = "past the first highlight the four lists are non-empty"
         )]
-        let prev_stop = last_kill_frame(merged_streaks.last().unwrap());
+        let previous = merged_streaks.last().unwrap();
+        let prev_stop = last_kill_frame(previous);
         let next_start = first_kill_frame(&current);
+        // A clock that starts again between the two (a map change) says
+        // nothing of how far apart they are. One that has already run past
+        // the earlier clip's time again is not told apart: the hook, which
+        // goes by this clock alone, could not keep two such takes apart
+        // either.
+        let placed = clock
+            .filter(|clock| clock.seconds(prev_stop) <= clock.seconds(next_start))
+            .map(|clock| {
+                (
+                    PlacedClip::of(previous, config, demo_fps, clock),
+                    PlacedClip::of(&current, config, demo_fps, clock),
+                )
+            });
 
         // Recordings overlap, or sit too close for a safe stop/start cycle.
         // OBS needs longer between takes than HLAE does: ~1.065s to
         // finalise a file after `StopRecord` returned, against HLAE's
         // ~0.28s (#9). So each mode brings its own separation, and the
         // HLAE one would ask OBS for a stop/start cycle it cannot service.
-        let min_separation_ticks = (take_separation_seconds(config) * demo_fps) as i32;
-        if blocks_merge(
+        let min_separation_ticks = (min_separation * demo_fps) as i32;
+        let takes_collide = blocks_merge(
             prev_stop,
             next_start,
             start_lead_ticks,
             stop_trail_ticks + min_separation_ticks,
-        ) {
+        ) || placed.as_ref().is_some_and(|(previous, next)| {
+            next.record_start - previous.record_stop < f64::from(min_separation)
+        });
+        if takes_collide {
             #[expect(
                 clippy::unwrap_used,
                 reason = "past the first highlight the four lists are non-empty"
@@ -214,7 +279,9 @@ pub(super) fn cut_blocks(
                 next_start,
                 start_lead_ticks + dynamic_pre_roll_ticks,
                 stop_trail_ticks + dynamic_post_roll_ticks,
-            );
+            ) || placed
+                .as_ref()
+                .is_some_and(|(previous, next)| next.speed_drop <= previous.post_roll_end);
             merged_streaks.push(current);
             merged_sources.push(vec![payload_idx]);
             chained_to_previous.push(rolls_collide);

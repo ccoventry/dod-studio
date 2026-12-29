@@ -16,6 +16,7 @@
 // (take_cleanup.test.js).
 import { listen } from '@tauri-apps/api/event';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { renderSizeText } from './byte_size.js';
@@ -221,7 +222,7 @@ function renderSetting({ choice, whenNeeded, whenNeededEnabled, hint }) {
     const label = document.querySelector('label[for="config-take-delete-when-needed"]');
     if (label) label.title = title;
   }
-  if (hintEl) hintEl.textContent = hint;
+  if (hintEl) hintEl.textContent = placesNow(hint);
 }
 
 /** The Render tab's take-delete bar, shared with Delete Take: one delete at a

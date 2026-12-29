@@ -165,6 +165,28 @@ export async function scanDirectory(scanId, scanPaths, known = [], workers = und
     });
 }
 
+/** For each of `demos` (outside_copies.js's), in order, the other files of its recording
+ *  that Studio knows of (#1584); null when that couldn't be asked. No toast: only a hint
+ *  goes missing. */
+export async function otherDemoCopies(demos, opened) {
+  return invoke("other_demo_copies", { demos, opened })
+    .catch((err) => {
+      console.error("IPC Execution Error (other_demo_copies):", err);
+      return null;
+    });
+}
+
+/** The demos of the match of the demo at `path` that Studio knows of (#1584): its HLTV
+ *  demos, or for an HLTV demo the POV ones; `loads`: the map loads it goes through. Each `{ path, files }`, `files` all of that
+ *  recording and `path` null for one not to be offered; null when that couldn't be asked. No toast: only a hint goes missing. */
+export async function matchDemosOf(path, isHltv, loads) {
+  return invoke("match_demos_of", { path, isHltv, loads })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demos_of):", err);
+      return null;
+    });
+}
+
 // What a rescan of `paths` has to do (#937): `{ cached, upgradable, to_parse,
 // bytes_to_parse }`, from the analyzer cache's file names and first bytes.
 // No toast on failure: the rescan prompt just leaves its time line out.
@@ -640,12 +662,12 @@ export async function takePovOwnSprayNotice() {
 }
 
 /** The settings values this version couldn't read, as paths into the
- *  settings file: the list once after the load, then empty (#1623). */
-export async function takeUnreadSettingsNotice() {
-  return invoke('take_unread_settings_notice')
+ *  settings file (#1623), or null when it couldn't be asked. */
+export async function unreadSettingsPaths() {
+  return invoke('unread_settings_paths')
     .catch((err) => {
-      console.error("IPC Execution Error (take_unread_settings_notice):", err);
-      return [];
+      console.error("IPC Execution Error (unread_settings_paths):", err);
+      return null;
     });
 }
 
@@ -966,7 +988,7 @@ export async function launchObs() {
 
 /** Configuration's Test OBS Connection (#147): connects with `settings`
  *  (`{ host, port, password, gameWidth, gameHeight, obsCaptureFps,
- *  obsRecordingQuality }`) and resolves the report. Rejects with the
+ *  obsRecordingQuality, setUp }`) and resolves the report. Rejects with the
  *  backend's reason, which the panel shows. */
 export async function obsTestConnection(settings) {
   return invoke("obs_test_connection", settings)
@@ -1184,11 +1206,11 @@ export async function takeCaptureStates(takeFolders) {
     });
 }
 
-/** The project's rendered videos (#1264): where each of `paths` is now, in
- *  order, the path itself, the same file name found in a render export
- *  folder, or null when missing. Resolves to null when the lookup failed. */
-export async function locateRenderedVideos(paths) {
-  return invoke("locate_rendered_videos", { paths })
+/** Where each of the project's rendered `videos` (`videoToLocate`) is now (#1264),
+ *  in order: its own path, the file of its name in a render export folder that is
+ *  it, or null when missing. Resolves to null when the lookup failed. */
+export async function locateRenderedVideos(videos) {
+  return invoke("locate_rendered_videos", { videos })
     .catch((err) => {
       console.error("IPC Execution Error (locate_rendered_videos):", err);
       return null;
@@ -1809,6 +1831,28 @@ export async function checkForUpdate(channel) {
     });
 }
 
+/** Has the backend ask GitHub for the newest HLAE, once a day at most (#1492).
+ *  Resolves to true when it asked and found a version; a failed look is
+ *  false, and the activity log's line is all that says so. */
+export async function lookForNewerHlae() {
+  return invoke("look_for_newer_hlae")
+    .catch((err) => {
+      console.error("IPC Execution Error (look_for_newer_hlae):", err);
+      return false;
+    });
+}
+
+/** The newer HLAE the last look found for the one at `hlaePath`:
+ *  `{ latest, installed, tested, untested, url }`, or null. No network. */
+export async function newerHlae(hlaePath) {
+  return invoke("newer_hlae", { hlaePath })
+    .then((newer) => newer ?? null)
+    .catch((err) => {
+      console.error("IPC Execution Error (newer_hlae):", err);
+      return null;
+    });
+}
+
 /** Downloads and installs whatever update the last checkForUpdate() call
  *  found — throws if none is pending. Progress arrives via the
  *  `update_download_progress`, `update_installing` and `update_ready`
@@ -2301,6 +2345,26 @@ export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
       console.error("IPC Execution Error (demo_repairable):", err);
+      throw err;
+    });
+}
+
+// Tries a repair of the damaged demo at `path` in memory (#2299): resolves
+// `{ tickrate, streaks }`, the highlights with a kill after `damageSecs` (the demo's
+// damage.read_up_to_secs), or null when nothing after it can be read or the try was
+// stopped. Progress arrives as `after_damage_progress` events with its `tryId`.
+export async function highlightsAfterDamage({ tryId, path, damageSecs, gamePath = undefined }) {
+  return invoke("highlights_after_damage", { tryId, path, damageSecs, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (highlights_after_damage):", err);
+      throw err;
+    });
+}
+
+export async function cancelHighlightsAfterDamage(tryId) {
+  return invoke("cancel_highlights_after_damage", { tryId })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_highlights_after_damage):", err);
       throw err;
     });
 }
