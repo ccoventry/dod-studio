@@ -63,6 +63,16 @@ describe('a batch whose demo is replaced while it runs (#1735)', () => {
     }));
   });
 
+  it('keeps the kills the batch records when the highlight in its place has more', () => {
+    const { now } = captured((original, takeIndex) => {
+      const repaired = fresh('C:/two_repaired.dem');
+      repaired.streaks.forEach((s) => { s.kills.push([s.end_tick + 40, s.kills[0][1] + 0.9, 'Colt']); s.victims.push('c'); });
+      renameUidsInTakeIndex(takeIndex, applyMatchedWork(original, matchSplitHighlights(original, [repaired])));
+      return repaired;
+    });
+    expect(now.streaks.map((s) => [s.status, s.start_index, s.end_index])).toEqual([['Captured', 0, 1], ['Captured', 0, 1], [undefined, undefined, undefined]]);
+  });
+
   it('leaves a highlight an Undo brought back to itself, for the next batch', () => {
     const [own, copys] = [hl(1000, 'K98'), hl(1000, 'K98')];
     noteSent([own]);
