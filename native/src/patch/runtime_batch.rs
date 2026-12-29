@@ -7,7 +7,7 @@
 //!
 //! - **Ticks become demo-player seconds.** The hook runs commands on the
 //!   `viewdemo` clock, the server time each kill's `viewdemo_times` entry is in.
-//!   A tick is placed by the nearest kill of the same demo: that kill's
+//!   A tick is placed by the nearest kill its clip records: that kill's
 //!   `viewdemo` time, plus the playback time between the two frames
 //!   (`viewdemo_clock.rs`, which the take plan reads its seconds from too).
 //! - **Most of each fast-forward becomes a seek.** Each `sys_fast_forward`
@@ -37,8 +37,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::patch::types::{CaptureStreak, PatchJob};
-use crate::patch::viewdemo_clock::clock_for;
+use crate::patch::builder::block_kill_frames;
+use crate::patch::types::{CaptureBlock, CaptureStreak, PatchJob};
+use crate::patch::viewdemo_clock::{Clock, clock_for};
 
 /// A batch the hook runs: its file, the copies of demos on another drive it
 /// plays from (`patch::source_copies`, for a hook DLL older than #779),
@@ -149,6 +150,45 @@ fn clean(line: &str) -> String {
     line.replace(['\r', '\n', '\t'], " ")
 }
 
+/// A job's clips in play order, each as the last tick that is its own and
+/// the clock its kills give. A tick between two clips goes with the nearer:
+/// the split is halfway through the fast-forward between them, or from the
+/// record stop to the next record start where they are chained.
+fn clip_clocks<'a>(
+    blocks: &[CaptureBlock],
+    commands: &[&(i32, String)],
+    streaks: &[CaptureStreak],
+    demo: &Clock<'a>,
+) -> Vec<(i32, Clock<'a>)> {
+    let last_tick = |i: usize| {
+        let Some(next) = blocks.get(i + 1) else {
+            return i32::MAX;
+        };
+        let (stop, start) = (blocks[i].record_stop_tick, next.record_start_tick);
+        let stage = |name: &str| {
+            commands
+                .iter()
+                .find(|(tick, c)| c == name && (stop..=start).contains(tick))
+                .map(|(tick, _)| *tick)
+        };
+        let ends = stage("sys_fast_forward").unwrap_or(stop);
+        let begins = stage("sys_normal_speed").unwrap_or(start);
+        ends + (begins - ends) / 2
+    };
+    let kill_frames = |block: &CaptureBlock| -> Vec<i32> {
+        let highlights = block.source_streak_indices.iter();
+        highlights
+            .filter_map(|&i| streaks.get(i))
+            .flat_map(block_kill_frames)
+            .collect()
+    };
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(i, block)| (last_tick(i), demo.of_clip(&kill_frames(block))))
+        .collect()
+}
+
 fn seconds_text(s: f64) -> String {
     format!("{s:.3}")
 }
@@ -204,6 +244,11 @@ pub fn batch_file_playing(
             .iter()
             .filter(|(_, c)| !c.contains("BREADCRUMB"))
             .collect();
+        let clips = clip_clocks(&job.blocks, &commands, streaks, &clock);
+        let seconds = |tick: i32| {
+            let clip = clips.iter().find(|(last_tick, _)| tick <= *last_tick);
+            clip.map_or(&clock, |(_, own)| own).seconds(tick)
+        };
         // Everything up to the opening fast-forward runs as soon as the demo
         // has loaded: the patched demo only waited there for the game to
         // settle, which the hook has already waited for. A demo that opens on
@@ -220,7 +265,7 @@ pub fn batch_file_playing(
             && first_fast.is_none()
             && let Some((tick, _)) = first_speed
         {
-            let at = seconds_text(clock.seconds(*tick));
+            let at = seconds_text(seconds(*tick));
             out.push(format!("at\t{at}\t{CLEAR_DECALS}"));
         }
         let pre_roll_after = |from: usize| -> Option<i32> {
@@ -232,12 +277,12 @@ pub fn batch_file_playing(
         for (i, (tick, command)) in commands.iter().enumerate() {
             let at = match first_fast {
                 Some(first) if *tick <= first => 0.0,
-                _ => clock.seconds(*tick),
+                _ => seconds(*tick),
             };
             if command == "sys_fast_forward" {
                 // Nothing after it to seek to: the demo ends here.
                 if let Some(to) = pre_roll_after(i) {
-                    let to = clock.seconds(to);
+                    let to = seconds(to);
                     // Not below 0, which the hook refuses the whole file for:
                     // the server's clock starts at 0 with each map.
                     let settle_from = (to - SETTLE_SECONDS).max(0.0);
@@ -474,6 +519,40 @@ mod tests {
     }
 
     #[test]
+    fn a_line_between_two_clips_is_timed_from_the_nearer_ones_kill() {
+        // 60 s of frames at the average rate, recorded over 70 s.
+        let mut streaks = [
+            streak("a.dem", &[(3000, 330.0)], 100.0),
+            streak("a.dem", &[(9000, 400.0)], 100.0),
+        ];
+        streaks[0].frame_times = Arc::new(Vec::new());
+        streaks[1].frame_times = Arc::new(Vec::new());
+        let mut job = job(
+            "a.dem",
+            &[
+                (200, "sys_fast_forward"),
+                (3500, "sys_record_stop"),
+                (3600, "sys_fast_forward"),
+                (5800, "with_the_first"),
+                (5801, "with_the_second"),
+                (8000, "sys_normal_speed"),
+                (8500, "sys_record_start"),
+            ],
+        );
+        job.blocks[0].record_stop_tick = 3500;
+        job.blocks.push(CaptureBlock {
+            block_index: 1,
+            source_streak_indices: vec![1],
+            record_start_tick: 8500,
+            ..job.blocks[0].clone()
+        });
+        let text = batch_file(&[job], &streaks, false).unwrap();
+        assert!(text.contains("at\t358.000\twith_the_first"), "{text}");
+        assert!(text.contains("at\t368.010\twith_the_second"), "{text}");
+        assert!(text.contains("at\t395.000\tsys_record_start"), "{text}");
+    }
+
+    #[test]
     fn without_frame_times_ticks_go_by_the_demo_fps() {
         let mut s = streak("a.dem", &[(3000, 330.0)], 100.0);
         s.frame_times = Arc::new(Vec::new());
@@ -563,6 +642,57 @@ mod tests {
             text.contains("at\t325.000\tds_map_clear_decals\n"),
             "{text}"
         );
+    }
+
+    /// The seek, the clear and the speed drop of a clip all go by its own
+    /// kill, also where another clip's, or another player's, is nearer. With
+    /// frames unevenly long, the nearest kill's clock put them seconds off.
+    #[test]
+    fn a_clips_seek_and_clear_go_by_its_own_kill() {
+        let uneven = |kills| {
+            let mut streak = streak("a.dem", kills, 100.0);
+            streak.frame_times = Arc::new(Vec::new());
+            streak
+        };
+        let streaks = [uneven(&[(3000, 330.0)]), uneven(&[(9000, 410.0)])];
+        let mut two_clips = job(
+            "a.dem",
+            &[
+                (200, "sys_fast_forward"),
+                (2500, "sys_normal_speed"),
+                (3500, "sys_record_stop"),
+                (3600, "sys_fast_forward"),
+                (5000, "sys_normal_speed"),
+                (5500, "sys_record_start"),
+            ],
+        );
+        two_clips.blocks[0].record_stop_tick = 3500;
+        two_clips.blocks.push(CaptureBlock {
+            block_index: 1,
+            source_streak_indices: vec![1],
+            record_start_tick: 5500,
+            ..two_clips.blocks[0].clone()
+        });
+        let text = batch_file(&[two_clips], &streaks, true).unwrap();
+        assert!(text.contains("seek\t336.000\t340.000\n"), "{text}");
+        assert!(
+            text.contains("at\t370.000\tds_map_clear_decals\n"),
+            "{text}"
+        );
+        assert!(text.contains("at\t370.000\tsys_normal_speed\n"), "{text}");
+
+        // A clip in the demo's first seconds, which no seek leads to.
+        let streaks = [uneven(&[(3000, 330.0)]), uneven(&[(500, 290.0)])];
+        let near = job(
+            "a.dem",
+            &[(10, "sys_normal_speed"), (100, "sys_record_start")],
+        );
+        let text = batch_file(&[near], &streaks, true).unwrap();
+        assert!(
+            text.contains("at\t300.100\tds_map_clear_decals\n"),
+            "{text}"
+        );
+        assert!(text.contains("at\t300.100\tsys_normal_speed\n"), "{text}");
     }
 
     /// The hook refuses a whole file for one time below 0 (goldsrc-hooks
