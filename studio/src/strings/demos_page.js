@@ -120,7 +120,7 @@ export const DEMOS_PAGE_STRINGS = {
       },
       MAIN: {
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
-          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
+          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'testDemosStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
           'clearSummaryTracked', 'clearSummaryUntracked', 'filterScopeNote', 'removedUntrackedToast', 'keptWithTrackedWork',
           'exportPoolFree',
@@ -142,7 +142,7 @@ export const DEMOS_PAGE_STRINGS = {
         ...withBigNumbers(CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT, ['badgeTitle']),
         ANNIVERSARY_HINT: CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT.ANNIVERSARY_HINT.replace(/\d{4,}/g, withCommas),
       },
-      REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast']),
+      REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast', 'noLikelyLeft']),
       MISSING_DEMOS: {
         ...missingCounts,
         // One row's own look says its demo's name and no count.

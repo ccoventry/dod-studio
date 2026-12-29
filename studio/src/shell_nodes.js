@@ -1,5 +1,5 @@
 // shell_nodes.js
-// The new look's element helpers (page_shell.js, demos_page.js): making its own
+// The new look's element helpers (page_shell.js, demos_page.js, settings_page.js): making its own
 // elements and panels, and borrowing today's: a control the new look shows somewhere else is
 // today's own, moved, so its listeners, state and tooltip come with it.
 

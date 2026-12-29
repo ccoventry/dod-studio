@@ -11,7 +11,9 @@
 import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
-import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
+import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
+import { likelyTicks } from './review_settings.js';
+import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { watchReviewCopies } from './copy_progress.js';
@@ -198,16 +200,17 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       picked,
       hltvPlayers: hltvPlayersFor(hltvChoice(recorders), recorders, { demos: getDemos(), recorderOf, picked }),
       markOf: sameHighlights.markOf,
+      likely: likelyTicks(),
     };
   }
 
   async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
     fillHltvSelect();
-    const { picked, hltvPlayers, markOf } = takesNow();
+    const { picked, hltvPlayers, markOf, likely } = takesNow();
     const order = document.querySelector('#review-order-select')?.value;
     // The repeats of a highlight another copy holds are left out (#1584).
     const build = (demos, demoPaths) => dropRepeats(
-      buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf }),
+      buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf, likely }),
       sameHighlights.reviewSkips(),
     );
     let { highlights, skipped, notChosen, repeats } = build(getDemos(), paths);
@@ -216,7 +219,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       if (skipped > 0) why = STRINGS.REVIEW.ONLY_OLD_HIGHLIGHTS;
       else if (repeats > 0) why = STRINGS.SAME_HIGHLIGHT.onlyRepeats(repeats);
       else if (notChosen > 0) why = STRINGS.REVIEW.hltvNoneChosen(hltvSelect?.value, notChosen, picked.length);
-      else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
+      else if (paths.length > 0 && covers === REVIEW_COVERS.LIKELY) {
+        why = tickedKinds(likely).length ? STRINGS.REVIEW.noLikelyLeft(countOf(paths, REVIEW_COVERS.UNMARKED)) : STRINGS.REVIEW.NO_LIKELY_TICKS;
+      } else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
       showToast(why, 'info');
       return why;
     }
@@ -308,10 +313,15 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     startReview(inQueueOrder(paths), { covers, tickedAny });
   });
 
+  /** How many highlights of `paths`' demos a review with `covers` plays, by the boxes as they stand. */
+  function countOf(paths, covers) {
+    const { hltvPlayers, markOf, likely } = takesNow();
+    return countForReview(getDemos(), paths, { covers, hltvPlayers, markOf, likely, skips: sameHighlights.reviewSkips() });
+  }
+
   function countNow() {
     const { paths, covers } = clicked();
-    const { hltvPlayers, markOf } = takesNow();
-    return countForReview(getDemos(), paths, { covers, hltvPlayers, markOf, skips: sameHighlights.reviewSkips() });
+    return countOf(paths, covers);
   }
 
   const isReviewOf = (path) => (running && reviewedPaths.includes(path)) || [...onTheWay].some((r) => r.paths.includes(path));

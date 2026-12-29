@@ -6,6 +6,7 @@
 // the values and wires the controls.
 
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { escapeHtml } from './html.js';
 import { CURATION, isRangeModified } from './take_index.js';
 import { REVIEW_COLORS, statusColor } from './status_colors.js';
@@ -81,7 +82,7 @@ export function fieldsHtml(streak) {
         ${narrowed ? `<button type="button" class="kr-reset-btn" title="${H.KR_RESET_TITLE}">↺</button>` : ''}
       </div>
       <label class="highlight-field highlight-clip-name"><span>${H.CLIP_NAME_LABEL}</span>
-        <input type="text" class="streak-clip-name-input" spellcheck="false" title="${escapeHtml(H.CLIP_NAME_INPUT_TITLE)}" />
+        <input type="text" class="streak-clip-name-input" spellcheck="false" title="${escapeHtml(placesNow(H.CLIP_NAME_INPUT_TITLE))}" />
       </label>
       <textarea class="streak-notes-input" rows="1" aria-label="${H.NOTES_LABEL}" placeholder="${escapeHtml(H.NOTES_PLACEHOLDER)}">${escapeHtml(streak.notes)}</textarea>
     </div>`;

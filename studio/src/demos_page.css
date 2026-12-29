@@ -460,6 +460,78 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
   max-width: none !important;
 }
 
+/* Likely Keeps: what it plays on one line, and its boxes (likely_keeps_panel.js). */
+.demos-likely {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.demos-likely-head,
+.demos-likely-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+
+.demos-likely-head > span,
+.demos-likely-foot > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.demos-likely-toggle {
+  flex: none;
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.demos-likely-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 8px 0;
+  border: solid var(--line);
+  border-width: 1px 0;
+}
+
+.demos-likely-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--text-strong);
+}
+
+.demos-likely-kind input {
+  flex: none;
+  margin: 0;
+}
+
+.demos-page .demos-likely-kind select {
+  height: 24px;
+}
+
+.demos-likely-kept {
+  margin-left: auto;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.demos-likely-kept.is-few {
+  color: var(--muted);
+}
+
+.demos-page .demos-panel .demos-likely-offer {
+  flex: none;
+  height: 28px;
+  font-size: 12px;
+}
+
 /* The design's tick box, for the list's own. */
 .demos-tick-bar > input[type="checkbox"],
 html.new-ui #master-demo-table-body input[type="checkbox"] {

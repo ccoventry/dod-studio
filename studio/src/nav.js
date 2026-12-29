@@ -3,6 +3,22 @@
 // "View Match Telemetry" button jumping to the Demo Analyzer tab) can call it
 // without creating a circular import with main.js.
 
+/** Sent on the window each time a page is picked, the one already open too, by a
+ *  button or by one of Studio's own jumps: the new look's Help and Setup cover the
+ *  page these buttons open, and make way for it (page_shell.js). */
+export const PAGE_PICKED = 'pagepicked';
+
+let covered = false;
+
+/** Whether one of the new look's pages stands over the one today's buttons opened
+ *  (page_shell.js says so): that page's keys are off meanwhile. */
+export const isPageCovered = () => covered;
+export function setPageCovered(on) {
+  covered = on;
+}
+
+const announce = () => globalThis.window?.dispatchEvent?.(new Event(PAGE_PICKED));
+
 // In-workflow Studio phase — dev's SelectTab::Highlights/Configuration live
 // inside the single continuous Studio destination, not as separate top-level
 // nav tabs ("Batch Capture Config" was DRIFT, see docs/archive/tauri_parity_audit.md
@@ -48,6 +64,7 @@ function applyCaptureDetailSubtabDisplay() {
 export function setCaptureDetailSubtab(subtab) {
   activeCaptureDetailSubtab = subtab;
   applyCaptureDetailSubtabDisplay();
+  announce();
 }
 
 export function switchNavTab(navKey) {
@@ -108,4 +125,5 @@ export function switchNavTab(navKey) {
   document.querySelectorAll('.nav-tab-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.nav === navKey);
   });
+  announce();
 }

@@ -83,17 +83,23 @@ FRONTEND_ALSO = ["studio/src-tauri/tauri.conf.json"]
 # Web analyzer and Python: the wasm build's crates, the web analyzer's page and
 # tests, and every Python file CI compiles or tests. The page is bundled with
 # Studio's report modules and stylesheets (#238); all of studio/src/ rather than
-# today's list of them, so a new import needs no edit here.
+# today's list of them, so a new import needs no edit here. The wiki's pages and
+# the two lists build_wiki.py reads are here for test_build_wiki.py.
 WEB_AND_PYTHON = [
     "*.py", "web-analyzer/", "analysis/", "dod/", "dem-patch/", "lock-recover/", "localizations/",
     "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
+    "docs/wiki/", "goldsrc-hooks/ui/Commands.txt", "goldsrc-hooks/src/old_names.rs",
 ]
 
 # HD texture tools tests (#1797): the scripts and their tests, and the file
 # whose wheel URLs give the versions the job installs (hd_tools_pins.py).
 HD_TOOLS = ["goldsrc-hooks/tools/hd/", "native/src/hd/python.rs"]
 
-OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools"]
+# FFmpeg tests (#1687): three Windows jobs, so only for the crate that has them.
+# What its other crates do can't change an FFmpeg command line.
+FFMPEG = ["native/"]
+
+OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools", "ffmpeg"]
 
 
 def matches(path, pattern):
@@ -124,6 +130,7 @@ def decide(event, base, paths):
         "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
         "hd_tools": any_match(paths, HD_TOOLS),
+        "ffmpeg": any_match(paths, FFMPEG),
     }
     return {"everything": False, **areas}
 

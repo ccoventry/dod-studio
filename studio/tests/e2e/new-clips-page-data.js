@@ -119,3 +119,11 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
 
 /** The backend's word on the render list, which it sends at each change. */
 export const sendJobs = (page, jobs) => page.evaluate((list) => window.__mockEmit('render_jobs_snapshot', list), jobs);
+
+/** Opens a clip's ⋯ menu. Any scroll closes it, so the row is brought into view first. */
+export async function openMenu(clip) {
+  const more = clip.locator('.clip-more');
+  await more.scrollIntoViewIfNeeded();
+  await more.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+  await more.click();
+}

@@ -62,6 +62,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert!(!settings.pinned_folders_reviewed);
     // Settings saved before #531 keep walking into subfolders.
     assert!(settings.scan_include_subfolders);
+    // Settings saved before #2135 leave test-made demos out of scans.
+    assert!(!settings.show_test_demos);
 }
 
 #[test]
@@ -330,6 +332,49 @@ fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
     assert!(!settings.migrate_console_names());
 }
 
+/// `ds_hud_hide_voice_menus` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_hud_hide_command_menus` in every list at load, and so does the
+/// pre-#555 name. Clean clips applied before the rename still matches.
+#[test]
+fn the_old_voice_menus_name_moves_to_command_menus_on_load() {
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_hud_hide_command_menus", "ds_hud_hide_voice_menus"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![CustomCommandPayload {
+            command: "DS_Hud_Hide_Voice_Menus 0".to_string(),
+            relation: "After".to_string(),
+            offset_seconds: 0.5,
+        }],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_hide_voice_menus 1".to_string()],
+            custom_commands: Vec::new(),
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_hud_hide_command_menus 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_hud_hide_command_menus 1"]
+    );
+    assert!(!settings.migrate_console_names());
+}
+
 #[test]
 fn test_default_settings_serialize_and_deserialize_roundtrip() {
     let original = AppSettings::default();
@@ -376,6 +421,9 @@ fn fresh_install_defaults_and_missing_fields_match() {
         assert!(s.review_tick_yes);
         assert!(s.review_fast_forward);
         assert_eq!(s.review_fast_forward_gap, 8);
+        assert_eq!(s.review_likely_kinds, ["kills", "melee", "noscope"]);
+        assert_eq!(s.review_likely_min_kills, 3);
+        assert_eq!(s.review_likely_weapon, "BAR");
         assert!(s.pick_folders.is_empty());
         assert_eq!(s.local_copy_folder, "");
     }
@@ -466,6 +514,33 @@ fn the_new_look_roundtrips_and_an_older_file_has_it_off() {
     )
     .expect("a settings file");
     assert!(!older.new_ui);
+}
+
+#[test]
+fn only_a_fresh_install_is_asked_what_studio_is_for() {
+    assert_eq!(AppSettings::default().setup_use, "");
+    assert_eq!(
+        crate::settings_load::defaults_for_existing_install().setup_use,
+        "capture"
+    );
+    let older: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6}"#,
+    )
+    .expect("a settings file");
+    assert_eq!(older.setup_use, "capture");
+    // The question still open, or answered, is kept over a restart.
+    for answer in ["", "commands"] {
+        let original = AppSettings {
+            setup_use: answer.into(),
+            setup_closed: true,
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.setup_use, answer);
+        assert!(restored.setup_closed);
+    }
 }
 
 /// A settings file from before migration 3, with this Players table.

@@ -188,11 +188,12 @@ function keepArrows(undo) {
 }
 
 /**
- * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review button's count.
+ * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review
+ *   button's count, and persist() saves the settings file.
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   page is already that way.
  */
-export function createDemosPage({ getDemos, reviewMode }) {
+export function createDemosPage({ getDemos, reviewMode, persist }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
 
@@ -217,7 +218,7 @@ export function createDemosPage({ getDemos, reviewMode }) {
     };
     buildScanLine(page, { undo, onStep: (busy) => { reading = busy; sayDrop(); } });
     const filters = buildDemosFilters(page, undo);
-    const tickBar = buildTickBar(page, { getDemos, reviewMode, undo });
+    const tickBar = buildTickBar(page, { getDemos, reviewMode, persist, undo });
     keepArrows(undo);
     list.append(drop);
     list.before(key);

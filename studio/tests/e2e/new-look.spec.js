@@ -55,8 +55,9 @@ test('each line opens its page, is the one marked and names the page on top', as
     ['clips', 'Clips', '#render-studio-panel'],
     ['blender', 'Blender', '#pane-blender'],
     ['players', 'Players and sprays', '#tab-players'],
-    // From Players: Settings opens on a tab of its own.
-    ['settings', 'Settings', '#tab-path-routing'],
+    // From Players, one of Configuration's tabs, back to the page that took the others.
+    ['settings', 'Settings', '.settings-page'],
+    ['help', 'Help', '.help-page'],
     ['hd-textures', 'HD textures', '#pane-hd-textures'],
     ['analyzer', 'Analyzer', '#pane-demo-analyzer'],
     ['auditor', 'Auditor', '#pane-demo-auditor'],
@@ -94,12 +95,13 @@ test('the project card names the project, counts it and opens the File menu', as
   await expect(page.locator('#new-session-btn')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#new-session-btn')).toBeHidden();
-  // The menu keys still find both menus where they now are.
+  // The menu keys still find the menu where it now is.
   await page.keyboard.press('Alt+f');
   await expect(page.locator('#new-session-btn')).toBeFocused();
   await page.keyboard.press('Escape');
+  // Help is a page here (new-settings-pages.spec.js).
   await page.keyboard.press('Alt+h');
-  await expect(sidebar(page).locator('.menu-dropdown[data-menu="help"]')).toHaveClass(/open/);
+  await expect(page.locator('.shell-title')).toHaveText('Help');
 });
 
 test('the card says when a newer DoD Studio saved the project', async ({ page }) => {
@@ -122,16 +124,6 @@ test('the card says when a newer DoD Studio saved the project', async ({ page })
   expect(await card.locator('.shell-project-line').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 1000, height: 800 });
   await expect(card.locator('.shell-badge')).not.toHaveCSS('box-shadow', 'none');
-});
-
-test('Settings comes back to the tab it was on, after Players too', async ({ page }) => {
-  await boot(page, { on: true });
-  await line(page, 'settings').click();
-  await page.locator('.config-tab-btn[data-tab="tab-timing-options"]').click();
-  await line(page, 'players').click();
-  await expect(page.locator('#tab-players')).toBeVisible();
-  await line(page, 'settings').click();
-  await expect(page.locator('#tab-timing-options')).toBeVisible();
 });
 
 test('Open the game starts it from any page and says so until it is up', async ({ page }) => {

@@ -82,8 +82,8 @@ page keeps a checklist until the required items are set.
 - **Make clips look right:** an in-game DoD Studio window, spectating that looks
   like POV (gun animations, gunshots, crosshair, scope), a bigger kill feed
   with sharper icons, and switches that hide the scoreboard, spectator bars,
-  voice menus, the red head-hit screen and more. Command profiles such as
-  **Clean clips** set them in one go.
+  command and voice menus, the red head-hit screen and more. Command profiles
+  such as **Clean clips** set them in one go.
 - **HD textures:** AI-upscaled map textures, models, sprites, HUD icons and
   skies, built from the HD Textures page.
 - **Players:** give each player their own spray and crosshair in your clips.
@@ -226,8 +226,8 @@ filled in. It is posted only when you press Submit there.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
-- [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
-  list, and links back here.
+- [Wiki](https://github.com/ccoventry/dod-studio/wiki): a page for each
+  in-game command and setting, in sections, with a line to copy.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in
   each version.
 

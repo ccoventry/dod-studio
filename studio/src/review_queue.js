@@ -15,6 +15,7 @@
 //    unticks.
 // Status is left alone: it records what the pipeline did, not the user's call.
 
+import { fitsLikely } from './likely_keeps.js';
 import { listedStreaks } from './queue_filters.js';
 import { streakUid, setCuration, CURATION } from './take_index.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -27,6 +28,8 @@ const MARK_FOR_ANSWER = { yes: CURATION.KEEP, maybe: CURATION.MAYBE, no: CURATIO
 export const REVIEW_COVERS = {
   ALL: 'all',
   UNMARKED: 'unmarked',
+  // The unmarked ones of the kinds ticked for it (likely_keeps.js); the rest wait for Unmarked.
+  LIKELY: 'likely',
   KEEP: 'keep',
   MAYBE: 'maybe',
   SKIP: 'skip',
@@ -51,8 +54,9 @@ const ownMark = (streak) => streak.curation;
 
 /** True when a review covering `covers` includes this highlight. `markOf`
  *  gives its Review mark: its own, or (#1584) the answer shown on it from
- *  another copy of the recording. */
-export function coveredByReview(streak, covers = REVIEW_COVERS.ALL, markOf = ownMark) {
+ *  another copy of the recording. `likely`: Likely Keeps' ticks, the starting ones by default. */
+export function coveredByReview(streak, covers = REVIEW_COVERS.ALL, markOf = ownMark, likely = undefined) {
+  if (covers === REVIEW_COVERS.LIKELY) return !markOf(streak) && fitsLikely(streak, likely);
   if (covers === REVIEW_COVERS.UNMARKED) return !markOf(streak);
   if (covers === REVIEW_COVERS.TICKED) return !!streak.selected;
   const mark = MARK_FOR_COVERS[covers];
@@ -175,9 +179,9 @@ function hasDemoTimes(streak) {
 /**
  * What a review of `checkedPaths`' demos plays, demo by demo: `taken`, `[{ demo,
  * streaks }]`, and what it leaves out (`skipped`, `notChosen`, as buildReviewQueue
- * gives them, with its `covers` and `hltvPlayers`).
+ * gives them, with its `covers`, `hltvPlayers` and `likely`).
  */
-function takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf }) {
+function takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf, likely }) {
   const byPath = new Map((demos || []).map((d) => [d.path, d]));
   const taken = [];
   let skipped = 0;
@@ -188,7 +192,7 @@ function takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf }) {
     if (!demo) continue;
     const players = typeof hltvPlayers === 'function' ? hltvPlayers(demo) : hltvPlayers;
     const streaks = listedStreaks(demo).filter((s) => {
-      if (!coveredByReview(s, covers, markOf)) return false;
+      if (!coveredByReview(s, covers, markOf, likely)) return false;
       if (isHltvHighlight(demo, s) && !hltvPlayerChosen(s, players)) {
         notChosen += 1;
         return false;
@@ -209,8 +213,8 @@ function takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf }) {
  * dropRepeats give for the same demos, boxes and `skips`, without making the
  * rows the game is sent, so it can follow every draw of a long queue.
  */
-export function countForReview(demos, checkedPaths, { covers = REVIEW_COVERS.ALL, hltvPlayers = null, markOf = ownMark, skips } = {}) {
-  const { taken } = takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf });
+export function countForReview(demos, checkedPaths, { covers = REVIEW_COVERS.ALL, hltvPlayers = null, markOf = ownMark, likely, skips } = {}) {
+  const { taken } = takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf, likely });
   if (!skips?.size) return taken.reduce((sum, { streaks }) => sum + streaks.length, 0);
   const keys = taken.flatMap(({ demo, streaks }) => streaks.map((s) => streakUid(demo.path, s)));
   return withoutRepeats(keys, (key) => key, skips).length;
@@ -224,12 +228,12 @@ export function countForReview(demos, checkedPaths, { covers = REVIEW_COVERS.ALL
  * the player the game's camera goes on. A highlight with no demo-player
  * times (a project saved before they existed) can't be found in the demo,
  * so it is counted in `skipped` instead. `how` is the order, or
- * `{ order, markOf }` when the Review box reads marks through `markOf`
- * (coveredByReview).
+ * `{ order, markOf, likely }` when the Review box reads marks through `markOf`
+ * or plays Likely Keeps by `likely`'s ticks (coveredByReview).
  */
 export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL, hltvPlayers = null, how = REVIEW_ORDER.TIME) {
-  const { order = REVIEW_ORDER.TIME, markOf = ownMark } = typeof how === 'object' && how ? how : { order: how };
-  const { taken, skipped, notChosen } = takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf });
+  const { order = REVIEW_ORDER.TIME, markOf = ownMark, likely } = typeof how === 'object' && how ? how : { order: how };
+  const { taken, skipped, notChosen } = takeForReview(demos, checkedPaths, { covers, hltvPlayers, markOf, likely });
   const highlights = [];
   for (const { demo, streaks } of taken) {
     const rows = [];
