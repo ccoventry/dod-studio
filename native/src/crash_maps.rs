@@ -67,6 +67,10 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
         "The demo player's event list read a freed array on a second viewdemo (#1392, 25th Anniversary build). The hook guards this; its demoplayer_dict_cache log line says why it didn't.",
     ),
     (
+        "client.dll+0x4a3f0",
+        "The map places a model that this demo never loaded, most likely because it was recorded on another build of the map (#1495). The hook guards this; its map_model_guard log line says why it didn't.",
+    ),
+    (
         "client.dll+0x888a9",
         "DoD's client ran `spec_mode` with no map loaded and wrote past the stack (#1965). Not the map's fault. The hook guards this; its spec_mode_guard log line says why it didn't.",
     ),
