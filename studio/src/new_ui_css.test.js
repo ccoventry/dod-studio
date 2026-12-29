@@ -77,7 +77,7 @@ describe('a main button of the new look', () => {
   it.each([
     ['new_ui.css', 'html.new-ui button.primary-btn'],
     ['demos_page.css', 'html.new-ui .demos-review-row #review-highlights-btn'],
-    ['pop_ups.css', 'html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn)'],
+    ['pop_ups.css', 'html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn)'],
   ])('%s paints it so, under the pointer and when it can\'t be pressed too', (file, button) => {
     const rule = (state) => read(file).split(`${button}${state} {`)[1].split('}')[0];
     expect(rule('')).toContain('background: var(--button);');

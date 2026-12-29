@@ -76,6 +76,18 @@ test('each line opens its page, is the one marked and names the page on top', as
   await expect(line(page, 'map-lighting')).toHaveAttribute('title', /isn't built yet/);
 });
 
+test('the update window has one main button, also with both of its own there', async ({ page }) => {
+  await boot(page, { on: true });
+  await page.evaluate(() => { document.querySelector('#update-modal').style.display = 'flex'; });
+  const [install, restart] = [page.locator('#download-install-update-btn'), page.locator('#restart-to-apply-btn')];
+  const show = (button) => button.evaluate((el) => { el.style.display = 'inline-block'; });
+  await show(install);
+  await expect(install).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await show(restart);
+  await expect(restart).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await expect(install).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
 test('a main button shows the keyboard where it is on a page that isn\'t redrawn, and can be read when it can\'t be pressed', async ({ page }) => {
   await boot(page, { on: true });
   await line(page, 'auditor').click();

@@ -136,20 +136,20 @@ html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn:disa
   color: var(--muted);
 }
 
-/* The update window's answer: its two buttons take turns, and today's look has neither
-   as a main button. */
-html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn) {
+/* The update window's answer, which today's look has as a plain button: Download & Install,
+   or Restart once that shows. A check after a download can bring both. */
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn) {
   border-color: var(--button);
   background: var(--button);
   color: var(--button-ink);
 }
 
-html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn):hover:not(:disabled) {
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):hover:not(:disabled) {
   border-color: var(--button-line);
   background: var(--button-hover);
 }
 
-html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn):disabled {
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):disabled {
   border-color: var(--line);
   background: var(--panel-raised);
   color: var(--muted);
