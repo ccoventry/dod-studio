@@ -11,10 +11,11 @@ usage: python -I nameplates_in_vegas.py <new folder> --ffmpeg <ffmpeg.exe>
 --only make stops before VEGAS, --only check reads an earlier run again. Everything is written in the
 new folder, whose path can't have a space.
 
-VEGAS is started and closed with the kill marker test's code, kill_markers_in_vegas.py, which comes with
-the kill marker script (#2384). It is looked for beside this file unless --kit names another folder. It won't start while a VEGAS is open or a project
-waits to be recovered, never answers a window and never ends VEGAS by force. Nothing is saved and
-nothing is rendered in VEGAS. Exits non-zero when a check fails.
+VEGAS is started and closed with the kill marker test's code, kill_markers_in_vegas.py, which comes
+with the kill marker script (#2384). It is looked for beside this file unless --kit names another
+folder. It won't start while a VEGAS is open or a project waits to be recovered, never answers a
+window and never ends VEGAS by force. Nothing is saved and nothing is rendered in VEGAS. Exits
+non-zero when a check fails.
 """
 import argparse
 import importlib.util
