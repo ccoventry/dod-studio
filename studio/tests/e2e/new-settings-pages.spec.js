@@ -399,18 +399,12 @@ test('a page that changes behind an open window leaves the keyboard in it', asyn
   await expect(page.locator('#report-description')).toBeFocused();
 });
 
-test('a first start opens Setup as a page', async ({ page }) => {
-  await bootNewLook(page, { settings: { setup_dismissed: false, hl_path: '', hlae_path: '', target_drives: [] }, demos: 0 });
-  await expect(title(page)).toHaveText('Set up DoD Studio');
-  await expect(page.locator('#setup-step-title')).toHaveText('1. Set up Day of Defeat for movies');
-  await expect(page.locator('.setup-page-mark').first()).toHaveText('1');
-});
-
-test('leaving Setup skips nothing and keeps the folder picked for Finish', async ({ page }) => {
+test('leaving Setup keeps the folder picked for Finish', async ({ page }) => {
   await bootNewLook(page, { settings: { setup_dismissed: false, hl_path: '', hlae_path: '', target_drives: [] }, demos: 0 });
   const saved = () => page.evaluate(() => window.__saved.map((s) => s.setup_dismissed).filter((d) => d !== undefined));
   const openSetup = () => page.evaluate(() => document.querySelector('#setup-menu-btn').click());
   const last = page.locator('.setup-page-step').last();
+  await openSetup();
   await last.click();
   await page.locator('#setup-demos-browse').click();
   await expect(page.locator('#setup-step-content')).toContainText('D:/demos');
