@@ -22,7 +22,7 @@ const damage = { read_up_to_secs: 700, bytes_unread: 9_000_000, reason: 'a gap' 
 const stickOf = (ks, extra = {}) => demoOf('stick', ks, { file_key: '200-stick', playback_frames: 40000, damage, ...extra });
 const wholeOf = (ks, extra = {}) => demoOf('whole', ks, { file_key: '200-whole', ...extra });
 
-function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {}, isBroughtIn, saveMarks } = {}) {
+function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {}, isBroughtIn, lookedUp } = {}) {
   const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [], scans: [], tookBack: 0, refused: [], told: 0 };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
@@ -48,7 +48,7 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
       opened: vi.fn(), refuse: (demo, path) => { t.refused.push([demo.name, path]); }, tell: () => { t.told += 1; }, onChange: () => () => {},
     },
     isBroughtIn,
-    saveMarks,
+    lookedUp,
     // `sameAs`: the row it is a copy of; `afterScan`: what the user answers about that.
     scan: async ([path], { besides, settle }) => {
       t.scans.push([path, besides.name]);
@@ -60,7 +60,6 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
       }
       t.demos.push(demo);
       t.onLook?.();
-      await t.beforeSettle?.();
       t.settled = await settle([demo], { takeBackMarks: (n) => { t.tookBack += n; }, cancelled: t.cancelled });
       return true;
     },
@@ -342,6 +341,7 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
 
   describe('with saved marks on the copy that came in', () => {
     // review_library.js itself, with a note saved for the first highlight and a mark for the second.
+    // The scan goes on in the turn that has it look them up, as queue_scan.js does.
     async function broughtWithMarks(change = () => {}) {
       const stick = stickOf([marked(1, { curation: 'Keep', notes: 'mine' })]);
       const whole = wholeOf([1, 2]);
@@ -356,10 +356,9 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
       };
       let t = null;
       const library = createReviewLibrary({ getDemos: () => t.demos, hasProjectFile: () => false, bridge, saveDelayMs: 0, log: () => {} });
-      t = bring(stick, whole, { isBroughtIn: library.isBroughtIn, saveMarks: library.sync, markDirty: () => library.sync() });
+      t = bring(stick, whole, { isBroughtIn: library.isBroughtIn, lookedUp: library.lookedUp, markDirty: () => library.sync() });
       library.noteLoaded();
-      t.onLook = () => { t.lookedUp = library.sync(); };
-      t.beforeSettle = () => t.lookedUp;
+      t.onLook = () => { library.sync(); };
       await t.copies.switchCopy(stick);
       expect(whole.streaks.map((s) => [s.curation, s.notes])).toEqual([['Keep', expect.stringMatching(/saved note[^]*mine/)], ['Keep', undefined]]);
       library.sync();
@@ -373,6 +372,28 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
 
     it('Undo takes it out again, and they are saved as they were', async () => {
       expect(await broughtWithMarks()).toEqual({ names: ['other.dem', 'stick.dem'], notes: [[undefined, 'saved note'], ['Keep', undefined]] });
+    });
+
+    it('Undo leaves the marks saved that the two share, having one size and start', async () => {
+      const stick = stickOf([marked(1, { curation: 'Keep', notes: 'mine' })]);
+      const whole = wholeOf([1, 2]);
+      [stick, whole].forEach((d) => d.streaks.forEach((s) => { s.source_key = '200-same'; }));
+      const saved = new Map([[highlightId(stick.streaks[0]), libraryEntry(stick.streaks[0])]]);
+      const bridge = {
+        get: async () => ({ '200-same': { highlights: structuredClone(Object.fromEntries(saved)) } }),
+        update: async (key, name, entries) => Object.entries(entries).forEach(([id, entry]) => (entry ? saved.set(id, structuredClone(entry)) : saved.delete(id))),
+      };
+      let t = null;
+      const library = createReviewLibrary({ getDemos: () => t.demos, bridge, saveDelayMs: 0, log: () => {} });
+      t = bring(stick, whole, { isBroughtIn: library.isBroughtIn, lookedUp: library.lookedUp, markDirty: () => library.sync() });
+      library.noteLoaded();
+      t.onLook = () => { library.sync(); };
+      expect(await t.copies.switchCopy(stick)).toBe(true);
+      await library.flush();
+      t.toasts.at(-1).undo();
+      await library.flush();
+      expect(t.names()).toEqual(['other.dem', 'stick.dem']);
+      expect([...saved.values()]).toEqual([expect.objectContaining({ curation: 'Keep', notes: 'mine' })]);
     });
 
     it('Undo keeps it once one of them has other work', async () => {

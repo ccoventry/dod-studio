@@ -91,7 +91,7 @@ function offerEntry({ demo, keepers }, gone) {
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, replaceDemos(demos) queue_state.js's replace (it
  *   redraws and marks the project unsaved), getTakeIndex();
- *   lookedUp(), isBroughtIn(streak) and saveMarks() (its sync) review_library.js's, so a demo's
+ *   lookedUp() and isBroughtIn(streak) review_library.js's, so a demo's
  *   saved marks are on it first, and are told from the project's own work;
  *   isHeld() whether a batch or a review may still name highlights by id;
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
@@ -113,7 +113,6 @@ export function createQueueCoveredDemos({
   getTakeIndex,
   lookedUp = async () => null,
   isBroughtIn = () => false,
-  saveMarks = () => {},
   isHeld = () => false,
   replaceInGroup = () => {},
   openDemo = () => {},
@@ -521,7 +520,7 @@ export function createQueueCoveredDemos({
 
   const { betterOf, switchCopy, isSwitching } = createCopySwitch({
     getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn, saveMarks,
+    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn, lookedUp,
   });
 
   return {
