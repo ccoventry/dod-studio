@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/src/settings_page.css" />
     <link rel="stylesheet" href="/src/setup_page.css" />
     <link rel="stylesheet" href="/src/help_page.css" />
+    <link rel="stylesheet" href="/src/pop_ups.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-str="NAV.APP_TITLE">DoD Studio</title>
     <!-- Classic, not a module, and first: it notices when the modules never start. -->
@@ -708,6 +709,11 @@
                 <div class="control-group">
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
+                </div>
+                <!-- #2135: test_demos_setting.js. -->
+                <div class="control-group">
+                  <input type="checkbox" id="config-show-test-demos" />
+                  <label for="config-show-test-demos" data-str="CAPTURE_CONFIG.SHOW_TEST_DEMOS_LABEL" data-str-title="CAPTURE_CONFIG.SHOW_TEST_DEMOS_TITLE">Show Test Demos</label>
                 </div>
               </div>
               <div class="input-row">

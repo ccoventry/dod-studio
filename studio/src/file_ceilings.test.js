@@ -29,15 +29,18 @@ const CEILINGS = {
   'detail_pane.js': 640, // lowered from 705 to its size (621) plus 3%: what a highlight's boxes do is wired in highlight_fields.js, which the new look's Clips page shares (the UI facelift)
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2569, // +21: lookForNewerHlae and newerHlae, the two calls behind the Setup page's word on a newer HLAE (#1492); +11: reviewLibraryAll, every saved Review mark, for the Likely Keeps percentages (the UI facelift); +7: stopBatchAfterClip, the batch's end between two clips; +11: playVideo, a finished clip in the PC's own player; +11: captureFolderDrives, the drive a capture folder's files land on past a junction, for the Setup window's free-space line (#2056); +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
+  'ipc_bridge.js': 2570, // +22: lookForNewerHlae and newerHlae, the two calls behind the Setup page's word on a newer HLAE (#1492); +11: reviewLibraryAll, every saved Review mark, for the Likely Keeps percentages (the UI facelift); +7: stopBatchAfterClip, the batch's end between two clips; +11: playVideo, a finished clip in the PC's own player; +11: captureFolderDrives, the drive a capture folder's files land on past a junction, for the Setup window's free-space line (#2056); +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,
+  // Over the prompt with #2262's refusals while a queued demo's job runs: its
+  // size (612) plus 3%.
+  'strings/workspace.js': 630,
   'overview_draw.js': 908,
   'master_pane.js': 914, // +3: a field of Configuration or Render keeps its arrows, and nav.js's isPageCovered, so they leave the queue alone under a page of the new look (#2462); +22: the new look's hooks (the queue's rows as cards, its kills chips), their logic in demo_card.js, demos_page.js and demos_filters.js (the UI facelift)
-  'project_session.js': 686,
+  'project_session.js': 703, // +17: every way of replacing the project also asks refuseDuringDemoJobs, again after the prompt and the picker, its logic in queue_demo_jobs.js (#2262)
   'finish_clips.js': 716, // its size (696) plus 3%: past 600 with a batch's take that a scan or a Start by hand has in hand (#440), still one job
   'project_demos.js': 667, // its size (648) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
 };
