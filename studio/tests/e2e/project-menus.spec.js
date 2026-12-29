@@ -171,3 +171,18 @@ test("in today's look the File button has no menu of its own", async ({ page }) 
   await page.locator('#file-menu-btn').click({ button: 'right' });
   await expect(menu(page)).toHaveCount(0);
 });
+
+test('the Menu key\'s menu on a line stays, and File with it, as the key comes up', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'monday').focus();
+  await page.keyboard.press('ContextMenu');
+  const first = item(page, 'Open Folder in Explorer');
+  await expect(first).toBeFocused();
+  // Windows' own event for the key, on what its key down focused.
+  await first.evaluate((el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0 })));
+  await expect(menu(page)).toHaveCount(1);
+  await expect(first).toBeFocused();
+  await expect(file(page)).toHaveClass(/open/);
+  await expect(row(page, 'monday')).toBeVisible();
+});
