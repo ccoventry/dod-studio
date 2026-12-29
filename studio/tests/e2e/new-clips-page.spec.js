@@ -715,6 +715,18 @@ test('an out of date VEGAS script is marked beside Export, and beside its own bu
   await expect(page.locator('#vegas-script-install-btn + #vegas-script-install-mark')).toBeVisible();
 });
 
+test('the VEGAS scripts window opens from Export and gives the focus back to it', async ({ page }) => {
+  await bootClips(page, { vegasScripts: [vegasScript('nameplates', 'different')] });
+  const exports = page.getByRole('button', { name: 'Export', exact: true });
+  await exports.click();
+  await menuItem(page, 'Add Scripts to VEGAS…').click();
+  await expect(page.getByRole('dialog', { name: 'Add Scripts to VEGAS' })).toBeVisible();
+  await expect(page.locator('#vegas-scripts-install-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#vegas-scripts-modal')).toBeHidden();
+  await expect(exports).toBeFocused();
+});
+
 test('no clips yet says where they come from', async ({ page }) => {
   const demos = makeDemos();
   demos.forEach((d) => { d.streaks = d.streaks.map(({ curation: _c, status: _s, selected: _t, clipName: _n, notes: _o, start_index: _a, end_index: _e, ...plain }) => plain); });
