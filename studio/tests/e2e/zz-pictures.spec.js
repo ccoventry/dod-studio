@@ -41,6 +41,7 @@ for (const width of [1000, 1300, 1900]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/index.html');
     await waitForBoot(page);
+    await page.getByRole('button', { name: 'Skip setup for now' }).click();
     await page.evaluate(() => {
       document.querySelector('[data-capture-subtab="configuration"]').click();
       document.querySelector('[data-tab="tab-pipeline"]').click();
