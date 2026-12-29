@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Owns everything a batch has made so far, from before its first link or
-/// copy, the demos patched straight into `dod/` included. Dropped before [`Leftovers::launched`], it removes the copies and
-/// links and stops the readers, so a batch that ends early (a failed copy,
-/// too little room, OBS refusing, a launch that fails) leaves the game
-/// folder as it found it. Once the game is launched, the batch's own
-/// teardown (`send_batch_end`) decides what stays; the readers still stop
-/// when this drops.
+/// copy, the demos patched straight into `dod/` included. Dropped before
+/// [`Leftovers::launched`], it removes the copies and links and stops the
+/// readers, so a batch that ends early (a failed copy, too little room, OBS
+/// refusing, a launch that fails) leaves the game folder as it found it. Once
+/// the game is launched, the batch's own teardown (`send_batch_end`) decides
+/// what stays; the readers still stop when this drops.
 #[derive(Default)]
 pub(super) struct Leftovers {
     demo_copies: Vec<PathBuf>,

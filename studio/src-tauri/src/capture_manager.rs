@@ -2038,11 +2038,11 @@ pub async fn start_capture_batch_impl(
                         }
                         EngineEvent::ClipRecorded(tick) => {
                             records.clip_stopped();
-                            clips.clip_recorded(secs(started));
+                            let clip = after_clip.clip_recorded(tick);
+                            clips.clip_recorded(clip, secs(started));
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
-                            let clip = after_clip.clip_recorded(tick);
                             let _ = app_emitter
                                 .emit("capture_clip_recorded", serde_json::json!({ "clip": clip }));
                         }

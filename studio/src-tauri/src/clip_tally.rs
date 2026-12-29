@@ -80,9 +80,12 @@ impl ClipTally {
         self.done = before_this_demo + clip_idx.saturating_sub(1);
     }
 
-    /// The current clip's recording ended.
-    pub(crate) fn clip_recorded(&mut self, at: f64) {
-        self.recorded = self.done as usize + 1;
+    /// A clip's recording ended. `place`: the clip's place in the batch, from
+    /// 0, or `None` for one the plan doesn't have, which counts as the next one.
+    /// `done` doesn't say it: a clip recorded straight after another has no
+    /// `NEXT_CLIP` of its own.
+    pub(crate) fn clip_recorded(&mut self, place: Option<usize>, at: f64) {
+        self.recorded = place.unwrap_or_else(|| self.recorded.max(self.done as usize)) + 1;
         self.settled_at = at;
     }
 
@@ -176,7 +179,7 @@ mod tests {
         clips.demo_loading(2, 10);
         for (recorded, left) in [(1, 380), (2, 360), (5, 300)] {
             let at = 180.0 + 20.0 * f64::from(recorded);
-            clips.clip_recorded(at);
+            clips.clip_recorded(Some(9 + recorded as usize), at);
             clips.fast_forward_to(recorded + 1, 10);
             assert_eq!(clips.seconds_left(at), Some(left), "after {recorded}");
         }
@@ -185,7 +188,7 @@ mod tests {
         let mut clips = tally(&[10, 10, 10]);
         clips.demo_loading(1, 10);
         clips.fast_forward_to(10, 10);
-        clips.clip_recorded(200.0);
+        clips.clip_recorded(Some(9), 200.0);
         clips.demo_skipped(2, 380.0);
         clips.demo_loading(3, 10);
         assert_eq!(clips.seconds_left(380.0), Some(200));
@@ -197,19 +200,45 @@ mod tests {
     fn a_demo_that_ends_after_its_last_clip_keeps_that_clip_in_the_pace() {
         let mut clips = tally(&[2, 2]);
         clips.demo_loading(1, 2);
-        clips.clip_recorded(20.0);
+        clips.clip_recorded(Some(0), 20.0);
         clips.fast_forward_to(2, 2);
-        clips.clip_recorded(40.0);
+        clips.clip_recorded(Some(1), 40.0);
         clips.demo_skipped(1, 40.0);
         clips.demo_loading(2, 2);
         assert_eq!(clips.seconds_left(40.0), Some(40));
 
         let mut clips = tally(&[1, 1, 1, 1]);
         clips.demo_loading(1, 1);
-        clips.clip_recorded(20.0);
+        clips.clip_recorded(Some(0), 20.0);
         clips.demo_skipped(1, 20.0);
         clips.demo_loading(2, 1);
         assert_eq!(clips.seconds_left(20.0), Some(60));
+    }
+
+    /// Two highlights so close that the game records on from one into the
+    /// next: no `NEXT_CLIP` comes between them. Also with markers that name
+    /// no clip of the plan.
+    #[test]
+    fn clips_recorded_back_to_back_stay_in_the_pace_after_a_skip() {
+        for known in [true, false] {
+            let place = |at: usize| known.then_some(at);
+            let mut clips = tally(&[2, 2]);
+            clips.demo_loading(1, 2);
+            clips.clip_recorded(place(0), 20.0);
+            clips.clip_recorded(place(1), 40.0);
+            clips.demo_skipped(1, 40.0);
+            clips.demo_loading(2, 2);
+            assert_eq!(clips.seconds_left(40.0), Some(40));
+
+            let mut clips = tally(&[4, 4]);
+            clips.demo_loading(1, 4);
+            clips.clip_recorded(place(0), 20.0);
+            clips.clip_recorded(place(1), 40.0);
+            clips.clip_recorded(place(2), 60.0);
+            clips.demo_skipped(1, 70.0);
+            clips.demo_loading(2, 4);
+            assert_eq!(clips.seconds_left(70.0), Some(80));
+        }
     }
 
     /// A demo that stops part way: only the clips after its last recorded one
@@ -219,7 +248,7 @@ mod tests {
         let mut clips = tally(&[4, 4]);
         clips.demo_loading(1, 4);
         clips.fast_forward_to(2, 4);
-        clips.clip_recorded(100.0);
+        clips.clip_recorded(Some(1), 100.0);
         clips.fast_forward_to(3, 4);
         clips.demo_skipped(1, 130.0);
         clips.demo_loading(2, 4);
@@ -231,7 +260,7 @@ mod tests {
         let mut clips = tally(&[2, 2, 2]);
         clips.demo_loading(1, 2);
         clips.fast_forward_to(2, 2);
-        clips.clip_recorded(100.0);
+        clips.clip_recorded(Some(1), 100.0);
         clips.demo_skipped(2, 100.0);
         clips.demo_loading(3, 2);
         assert_eq!(clips.done, 4);
