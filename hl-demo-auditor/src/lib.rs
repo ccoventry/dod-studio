@@ -1,6 +1,3 @@
-// Every `allow` says why it is there (#2034).
-#![warn(clippy::allow_attributes_without_reason)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -14,6 +11,7 @@ mod keys;
 mod lanes;
 pub mod messages;
 pub mod repair;
+pub mod test_demos;
 mod walk;
 mod zips;
 /// The demo key's hash, defined once in `analysis` (#1107).

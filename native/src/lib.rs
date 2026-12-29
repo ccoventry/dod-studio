@@ -114,6 +114,8 @@ pub mod player_overrides;
 pub mod player_search;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
+/// Leaving the demos DoD Studio's own tests made out of folder scans (#2135).
+pub mod test_demos;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -620,8 +622,8 @@ fn write_log_line<S: std::fmt::Display>(
             {
                 let _ = writeln!(
                     f,
-                    "\n(session continues past midnight — see activity_{}.md)\n",
-                    today
+                    "\n{}\n",
+                    messages::activity_log::continues_past_midnight(&today)
                 );
                 let _ = f.sync_all();
             }
@@ -636,8 +638,8 @@ fn write_log_line<S: std::fmt::Display>(
                 )]
                 let _ = writeln!(
                     f,
-                    "(continued from activity_{}.md — same session, crossed midnight)\n",
-                    last_date.as_deref().unwrap()
+                    "{}\n",
+                    messages::activity_log::continued_from(last_date.as_deref().unwrap())
                 );
                 let _ = f.sync_all();
             }

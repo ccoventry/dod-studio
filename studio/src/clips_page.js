@@ -1,0 +1,368 @@
+// clips_page.js
+// The new look's Clips page, in the Render tab's place: every clip of the project with
+// what comes next for it, from its capture to its video. A header with the tabs, the
+// menus and the one main button; the running batch, or how the last one ended
+// (clips_batch_strip.js); search and filters; the tick bar; the list
+// (clips_table.js); and under it the way to today's render list, which stays whole on
+// the page behind "Render list". The highlights are the project's own and the renders
+// the Render tab's, so nothing here is kept twice. Off, everything is back where it was.
+
+import { borrow, button, el, find } from './shell_nodes.js';
+import { createCaptureHistory } from './capture_history.js';
+import { createClipDetails } from './clip_details.js';
+import { createClipMenu } from './clip_menu.js';
+import { refreshClipNamePreview } from './clip_name_ui.js';
+import { createClipsBatch } from './clips_batch.js';
+import { buildBatchStrip } from './clips_batch_strip.js';
+import { buildClipsFilters, buildTabs } from './clips_filters.js';
+import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
+import { clipStatus, passesFilters, sortClips } from './clips_page_logic.js';
+import { buildClipsRun } from './clips_run.js';
+import { createClipsSource } from './clips_source.js';
+import { createClipsTable } from './clips_table.js';
+import { buildClipsTickBar } from './clips_tick_bar.js';
+import { refreshLaunchGuard } from './capture_pane.js';
+import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
+import { deleteNotes } from './clip_takes.js';
+import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
+import { watchRenderStarts } from './render_queue.js';
+import { isSkipped } from './take_index.js';
+import { captureOf } from './take_record.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.CLIPS_PAGE;
+
+/** page_shell.js's name for this page, on the root while it is open. */
+const PAGE = 'clips';
+
+/** On the root while the render list is shown in the clips' place, while it has rows,
+ *  and while no clip is ticked (clips_page.css). */
+const RENDER_LIST = 'clips-render-list';
+const HAS_RENDERS = 'clips-has-renders';
+const NONE_TICKED = 'clips-none-ticked';
+
+const openDemos = () => find('.capture-detail-subtab-btn[data-capture-subtab="highlights"]').click();
+
+/** The table: its headings, its list and the words an empty one says. */
+function buildTable(parent) {
+  const columns = el('div', 'clip-row clips-columns');
+  // Each cell says what it is in its own words.
+  columns.setAttribute('aria-hidden', 'true');
+  const { CLIP, DEMO, TIME, KILLS, STATUS } = S.COLUMNS;
+  columns.append(...['', CLIP, DEMO, TIME, KILLS, STATUS, ''].map((word) => el('span', '', word)));
+  const list = el('div', 'clips-list');
+  const empty = el('p', 'clips-empty');
+  const table = el('div', 'clips-table');
+  table.append(columns, list, empty);
+  parent.append(table);
+  return {
+    list,
+    sayEmpty(shown, total) {
+      columns.hidden = !shown;
+      empty.hidden = shown > 0;
+      empty.textContent = total ? S.NONE_MATCH : S.EMPTY;
+    },
+  };
+}
+
+/** The line under the list: how many clips, the render list's switch, Scan for Takes and
+ *  the way to more clips. */
+function buildFoot(parent, { undo, onSwitch }) {
+  const foot = el('div', 'clips-foot');
+  parent.append(foot);
+  const total = el('span', 'clips-total');
+  const renderList = button('clips-text-btn', S.RENDER_LIST, { title: S.RENDER_LIST_TITLE, onClick: onSwitch });
+  foot.append(total, renderList);
+  undo.push(() => foot.remove(), borrow(find('#scan-render-btn'), foot));
+  foot.append(button('clips-text-btn clips-add', S.ADD_CLIPS, { title: S.ADD_CLIPS_TITLE, onClick: openDemos }));
+  return ({ shown, all, rest, renders, inRenderList }) => {
+    total.textContent = S.clipsShown(shown, all, rest);
+    renderList.textContent = inRenderList ? S.BACK_TO_CLIPS : S.renderList(renders);
+  };
+}
+
+/** `work` once per frame, however often it is asked for: a render's news comes several
+ *  times a second, and one change to the project can be heard of twice. */
+function oncePerFrame(work) {
+  let waiting = false;
+  return () => {
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(() => { waiting = false; work(); });
+  };
+}
+
+/** Runs `work` at each change of the element `selector` names, until undone. */
+function follow(selector, options, { work, undo }) {
+  const observer = new MutationObserver(work);
+  observer.observe(find(selector), options);
+  undo.push(() => observer.disconnect());
+}
+
+/**
+ * @param {object} app  getDemos(), getTakeIndex(), getProjectTeams(), markDirty() for a
+ *   change to the project, queue (queue_state.js) and sameHighlights
+ *   (queue_same_highlights.js), whose drawings show the changes made here.
+ * @returns {{ show: () => void, hide: () => void, openOn: Function, batch: object }}  The
+ *   first two do nothing when the page is already that way. openOn({ paths, name, streak }) opens it
+ *   with only those demos' clips, all for no paths, and with `streak`'s details open.
+ *   batch is the capture batch for the other pages, the look on or off: isRunning(), no
+ *   test's; last(), clips_batch.js's result(); and onNews(listener).
+ */
+export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markDirty, queue, sameHighlights }) {
+  const root = document.documentElement;
+  const drawSoon = oncePerFrame(draw);
+  const stripSoon = oncePerFrame(() => { if (open) parts.batch.refresh(); });
+  const listeners = []; // batch.onNews()'s
+  const batch = createClipsBatch({
+    onNews({ rows }) {
+      (rows ? drawSoon : stripSoon)();
+      listeners.forEach((listener) => listener());
+    },
+  });
+  const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
+  const history = createCaptureHistory({
+    getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
+    videoLabel: STRINGS.CLIPS_PAGE.SHOW_VIDEO,
+  });
+  // What hide() undoes, last first; null while hidden.
+  let undo = null;
+  // The page's parts, each made by show().
+  let parts = null;
+  let tab = '';
+  // What Show just these cut the list down to, `{ uids, first }`, or null. Those of
+  // `first` are at the top: they are what is left to do.
+  let only = null;
+  let shown = [];
+  // Whether it is the page in the window, and not only there to open.
+  let open = false;
+  // Today's drawings of the highlights are behind what was changed here: drawn again once
+  // the page is left, not at every tick.
+  let behind = false;
+  // What openOn() asked for, until the window is here.
+  let wanted = null;
+  let drawing = false;
+  let drawAgain = false;
+
+  /** The clips the filters and the tab let through, with the open one: an edit that no
+   *  longer matches must not take it away. */
+  function inList(all, passing) {
+    const kept = parts.rows.openStreak();
+    const listed = new Set(tab ? passing.filter(({ streak }) => clipStatus(streak) === tab) : passing);
+    return all.filter((clip) => listed.has(clip) || clip.streak === kept);
+  }
+
+  const passes = (clip) => (!only || only.uids.has(clip.uid)) && passesFilters(clip, parts.filters.value());
+
+  /** Cuts the list down to a batch's clips, all of them in sight; null: no longer. */
+  function showOnly(wanted) {
+    only = wanted;
+    if (only) {
+      tab = '';
+      parts.filters.empty();
+    }
+    filtered();
+  }
+
+  /** Draws what is known now: after a tick or a render's news. A box taken out of the
+   *  page as it is typed in says so at once, and that change asks for a draw inside this
+   *  one: it is drawn after it. */
+  function draw() {
+    if (drawing) drawAgain = true;
+    if (!open || drawing) return;
+    drawing = true;
+    try {
+      do {
+        drawAgain = false;
+        drawOnce();
+      } while (drawAgain);
+    } finally {
+      drawing = false;
+    }
+  }
+
+  function drawOnce() {
+    source.readRenders();
+    const all = source.all();
+    parts.filters.refresh(all);
+    const passing = all.filter(passes);
+    parts.drawTabs(passing, tab);
+    shown = sortClips(inList(all, passing), parts.filters.sort(), getTakeIndex());
+    if (only) shown = [...shown.filter(({ uid }) => only.first.has(uid)), ...shown.filter(({ uid }) => !only.first.has(uid))];
+    parts.rows.draw(shown, source.viewOf);
+    parts.table.sayEmpty(shown.length, all.length);
+    parts.tickBar.refresh();
+    parts.run.refresh();
+    parts.batch.refresh();
+    const renders = renderJobs().length;
+    const counted = (clips) => clips.filter((clip) => clip.counted).length;
+    const uncounted = all.filter((clip) => !clip.counted);
+    const skipped = uncounted.filter(({ streak, keys }) => isSkipped(streak) && keys.length).length;
+    const rest = { skipped, left: uncounted.length - skipped };
+    parts.drawFoot({ shown: counted(shown), all: counted(all), rest, renders, inRenderList: root.classList.contains(RENDER_LIST) });
+    root.classList.toggle(HAS_RENDERS, renders > 0);
+    root.classList.toggle(NONE_TICKED, source.ticked().length === 0);
+  }
+
+  /** After another tab or filter was picked: an open clip it leaves out closes. */
+  function filtered() {
+    const streak = parts.rows.openStreak();
+    const clip = source.all().find((one) => one.streak === streak);
+    if (clip && !(passes(clip) && (!tab || clipStatus(streak) === tab))) parts.rows.close();
+    draw();
+  }
+
+  /** Reads the project again, then draws. */
+  function collect() {
+    if (!open) return;
+    source.collect();
+    draw();
+  }
+
+  /** Today's drawings of the highlights, after what was changed here. */
+  function redrawToday() {
+    behind = false;
+    queue.renderQueue();
+    queue.redrawSelected();
+  }
+
+  /** A tick or an edit made here, or its Undo, whose toast can outlast the page. */
+  function changed() {
+    markDirty();
+    refreshLaunchGuard();
+    refreshClipNamePreview();
+    if (!open) {
+      redrawToday();
+      return;
+    }
+    source.keepAll();
+    behind = true;
+    collect();
+  }
+
+  const render = (takes) => renderTakes(takes, draw);
+  const finish = (takes) => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key));
+
+  function showInDemos({ demo }) {
+    const at = getDemos().indexOf(demo);
+    if (at >= 0) queue.select(demo, at);
+    behind = true;
+    openDemos();
+  }
+
+  /** Shows what openOn() asked for: whatever the page was cut down to before is over. */
+  function showWanted() {
+    if (!open || !wanted) return;
+    const { paths, name, streak } = wanted;
+    wanted = null;
+    only = null;
+    tab = '';
+    root.classList.remove(RENDER_LIST);
+    parts.filters.pickDemos({ paths, name }, source.all());
+    if (streak) parts.rows.openOn(streak);
+    else parts.rows.close();
+    draw();
+  }
+
+  function openOn(pick) {
+    // Pressed in a toast from before the look was off, it opens today's page.
+    wanted = undo && pick;
+    // As the sidebar opens it (page_shell.js): today's buttons, the outer one first.
+    ['.nav-tab-btn[data-nav="workspace"]', '.capture-detail-subtab-btn[data-capture-subtab="render"]'].forEach((bar) => find(bar).click());
+    showWanted();
+  }
+
+  function build() {
+    const panel = find('#render-studio-panel');
+    const page = el('div', 'clips-page');
+    panel.prepend(page);
+    undo.push(() => page.remove());
+    const header = el('div', 'clips-header');
+    page.append(header);
+    header.append(el('h1', 'clips-title', STRINGS.NEW_UI.PAGES.CLIPS));
+    const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
+    buildClipsMenus(header);
+    const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
+    const batchStrip = buildBatchStrip(page, { news: batch, source, render, finish, only: { get: () => only, set: showOnly } });
+    const filters = buildClipsFilters(page, filtered);
+    const tickBar = buildClipsTickBar(page, {
+      source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
+    });
+    const strip = buildWorkStrip(page, undo);
+    const table = buildTable(page);
+    const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
+    const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
+    const rows = createClipsTable(table.list, {
+      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, thumbOf: source.thumbOf, onEdit: changed }),
+      same: sameHighlights,
+      onTick: changed,
+      onAction: (clip, id) => menu.run(clip, source.viewOf(clip), id),
+      onMenu: (clip, where) => menu.open(clip, source.viewOf(clip), where),
+    });
+    const drawFoot = buildFoot(panel, { undo, onSwitch: () => { root.classList.toggle(RENDER_LIST); draw(); } });
+    return { drawTabs, run, batch: batchStrip, filters, tickBar, strip, table, rows, drawFoot };
+  }
+
+  /** The window came to the page, or left it. */
+  function turn(now) {
+    if (now === open) return;
+    open = now;
+    if (open) {
+      // A watch in the game shows its steps in Highlight Details, or here while this is
+      // open; a batch, its bar and lines in the bottom bar.
+      const back = [borrow(find('#watch-progress'), parts.strip), parts.batch.borrowLines()];
+      parts.giveBack = () => back.forEach((giveBack) => giveBack());
+      collect();
+      showWanted();
+      return;
+    }
+    parts.giveBack();
+    parts.rows.close();
+    only = null;
+    source.letGo();
+    root.classList.remove(RENDER_LIST, HAS_RENDERS, NONE_TICKED);
+    if (behind) redrawToday();
+  }
+
+  function show() {
+    if (undo) return;
+    undo = [];
+    parts = build();
+    // As the sidebar's card (page_shell.js): these are written at every change to the project.
+    const project = { work: oncePerFrame(collect), undo };
+    follow('#session-file-indicator', { childList: true }, project);
+    follow('#demo-list-footer', { childList: true }, project);
+    // The Render tab draws its rows at each word from the renders, their pictures and checks.
+    const renders = oncePerFrame(draw);
+    follow('#render-jobs-tbody', { childList: true, subtree: true }, { work: renders, undo });
+    undo.push(watchRenderStarts(renders));
+    // Its clock redraws it every second, and the time left in the strip with it.
+    follow('#batch-status', { childList: true }, { work: stripSoon, undo });
+    follow('#cancel-batch-btn', { attributeFilter: ['disabled'] }, { work: stripSoon, undo });
+    const look = () => turn(root.dataset.page === PAGE);
+    follow(':root', { attributeFilter: ['data-page'] }, { work: look, undo });
+    // The arrow keys open the next demo from anywhere on the Studio tab (master_pane.js);
+    // here they scroll, or move in the box they are in.
+    const keepArrows = (e) => { if (open && ['ArrowUp', 'ArrowDown'].includes(e.key)) e.stopPropagation(); };
+    document.addEventListener('keydown', keepArrows);
+    undo.push(() => document.removeEventListener('keydown', keepArrows), () => turn(false));
+    look();
+  }
+
+  function hide() {
+    if (!undo) return;
+    const steps = undo.reverse();
+    undo = null;
+    wanted = null;
+    steps.forEach((step) => step());
+  }
+
+  return {
+    show, hide, openOn,
+    batch: {
+      isRunning: () => !!batch.run() && !batch.run().test,
+      last: batch.result,
+      onNews: (listener) => listeners.push(listener),
+    },
+  };
+}

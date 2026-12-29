@@ -583,7 +583,14 @@ pub(crate) fn split_file_recycling(
         let (k, i, outcome) = match job {
             Job::Settled(k, i, outcome) => (k, i, outcome),
             Job::Check(k, cut) => {
-                let checked = |fraction| report(k, cut.index, "checking", fraction, None);
+                // A check under way when Cancel comes runs to its end, unsaved
+                // ([`check_and_save`]); its bar stays where it was, since a full
+                // one beside "Cancelled" reads as written.
+                let checked = |fraction| {
+                    if !cancel() {
+                        report(k, cut.index, "checking", fraction, None);
+                    }
+                };
                 (
                     k,
                     cut.index,

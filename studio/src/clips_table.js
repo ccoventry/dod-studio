@@ -1,0 +1,129 @@
+// clips_table.js
+// The new look's Clips page's list: a row per clip (clip_row.js), the open one's details
+// under its row. A row is drawn again only when what it says changed, and a render's
+// progress, which comes several times a second, is written into the row that is there, so
+// it never takes a button away from under a press, and a list of hundreds stays quick.
+
+import { el } from './shell_nodes.js';
+import { clipRow } from './clip_row.js';
+import { caretOf } from './clip_details.js';
+import { shiftTickStreaks } from './streak_range_tick.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.CLIPS_PAGE;
+
+/**
+ * @param {HTMLElement} list
+ * @param {object} app  details (clip_details.js), same (queue_same_highlights.js),
+ *   onTick(streaks) after ticks changed, onAction(clip, id), onMenu(clip, { at, byKey }).
+ */
+export function createClipsTable(list, { details, same, onTick, onAction, onMenu }) {
+  /** streak -> { item, row, from, clip } for the rows in the page. */
+  let drawn = new Map();
+  /** The same for every row drawn so far, so one a filter hid comes back as it was. */
+  const made = new WeakMap();
+  let openStreak = null;
+  let redraw = () => {};
+
+  function handlers(entry) {
+    const { streak } = entry.clip;
+    return {
+      shiftTick(e) {
+        const boxes = [...drawn.values()].map((other) => ({ streak: other.clip.streak, cb: other.row.querySelector('.clip-tick') }));
+        shiftTickStreaks(boxes, streak, e, { same, afterChange: () => {} });
+      },
+      tick(on) {
+        streak.selected = on;
+        onTick();
+      },
+      open() {
+        openStreak = openStreak === streak ? null : streak;
+        redraw();
+      },
+      action: (id) => onAction(entry.clip, id),
+      menu(toggle, e) {
+        const box = toggle?.getBoundingClientRect();
+        onMenu(entry.clip, { at: box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, byKey: !!toggle && e.detail === 0 });
+      },
+    };
+  }
+
+  /** Puts `row` in place of the entry's, with the focus on the same control. */
+  function swapRow(entry, row) {
+    const at = entry.row?.contains(document.activeElement) ? document.activeElement.className : null;
+    if (entry.row) entry.row.replaceWith(row);
+    else entry.item.prepend(row);
+    entry.row = row;
+    if (at) [...row.querySelectorAll('button, input')].find((node) => node.className === at)?.focus({ preventScroll: true });
+  }
+
+  function drawOne(clip, view) {
+    const entry = made.get(clip.streak) ?? { item: el('div', 'clip-item'), row: null, from: '' };
+    made.set(clip.streak, entry);
+    entry.clip = clip;
+    const open = clip.streak === openStreak;
+    const live = view.line?.live ? view.line.text : null;
+    const from = JSON.stringify([live === null ? view : { ...view, line: 'live' }, open]);
+    if (entry.from !== from) {
+      entry.item.setAttribute('role', 'listitem');
+      entry.item.classList.toggle('clip-is-open', open);
+      swapRow(entry, clipRow(view, { open, on: handlers(entry) }));
+      entry.from = from;
+    }
+    if (live !== null) entry.row.querySelector('.clip-line').textContent = live;
+    entry.row.querySelector('.clip-tick').checked = clip.streak.selected === true;
+    const inside = entry.item.children[1];
+    const wanted = open ? details.of(clip) : undefined;
+    if (inside !== wanted) {
+      inside?.remove();
+      if (wanted) {
+        entry.item.append(wanted);
+        details.settleFocus(entry.row.querySelector('.clip-open'));
+      }
+    }
+    return entry;
+  }
+
+  /** Runs `move`, and gives the focus and the caret back to the box that had them: one
+   *  that is moved loses them. */
+  function keepFocus(move) {
+    const box = document.activeElement;
+    const inList = list.contains(box);
+    const caret = inList ? caretOf(box) : null;
+    move();
+    if (!inList || box === document.activeElement || !list.contains(box)) return;
+    box.focus({ preventScroll: true });
+    if (caret) box.setSelectionRange(...caret);
+  }
+
+  /** Draws `clips` in order; `viewOf(clip)` is clip_view.js's. */
+  function draw(clips, viewOf) {
+    redraw = () => draw(clips, viewOf);
+    const next = new Map(clips.map((clip) => [clip.streak, drawOne(clip, viewOf(clip))]));
+    drawn.forEach((entry, streak) => { if (!next.has(streak)) entry.item.remove(); });
+    // In place unless the order changed: a moved row loses its focus and its hover.
+    keepFocus(() => {
+      let at = 0;
+      next.forEach(({ item }) => {
+        if (list.children[at] !== item) list.insertBefore(item, list.children[at] ?? null);
+        at += 1;
+      });
+    });
+    drawn = next;
+  }
+
+  /** Opens `streak`'s details, drawn with the next draw(), which must list it, and
+   *  brings its row into sight then. */
+  function openOn(streak) {
+    openStreak = streak;
+    requestAnimationFrame(() => {
+      const row = drawn.get(streak)?.row;
+      row?.scrollIntoView({ block: 'start' });
+      row?.querySelector('.clip-open').focus({ preventScroll: true });
+    });
+  }
+
+  list.setAttribute('role', 'list');
+  list.setAttribute('aria-label', S.LIST_LABEL);
+  return { draw, openStreak: () => openStreak, close: () => { openStreak = null; }, openOn };
+}

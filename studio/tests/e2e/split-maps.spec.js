@@ -160,6 +160,26 @@ test.describe('Split Maps', () => {
     await expect(three.locator('.split-result')).toHaveText('Wrote 1 demo, 1 failed.');
   });
 
+  test('a status word stays whole in a narrow window', async ({ page }) => {
+    await page.setViewportSize({ width: 500, height: 700 });
+    await gotoHarness(page);
+    await findDemos(page);
+    await page.evaluate(() => { window.__holdSplit = true; });
+    const three = demo(page, 'three.dem');
+    await three.locator('.split-go').click();
+    await page.evaluate(() => window.__releaseSplit('cancelled'));
+    for (const [k, word] of [[0, 'Finished'], [1, 'Cancelled']]) {
+      const cell = three.locator('tbody tr').nth(k).locator('.split-map-status');
+      await expect(cell).toHaveText(word);
+      const lines = await cell.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      });
+      expect(lines, word).toBe(1);
+    }
+  });
+
   test('Split is greyed out while no map is ticked', async ({ page }) => {
     await gotoHarness(page);
     await findDemos(page);

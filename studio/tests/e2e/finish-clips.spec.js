@@ -33,7 +33,7 @@ function job(id, block, status, extra = {}) {
 async function gotoHarness(page) {
   await page.addInitScript(() => {
     window.__mockInvokeHandlers = {
-      queue_render_batch: (args) => ({ total: args.payload.render_directories.length, added: args.payload.render_directories.length, clears: 4 }),
+      queue_render_batch: (args) => ({ total: args.payload.render_directories.length, added: args.payload.render_directories.length, clears: 4, batches_ended: 2, cancels: 1 }),
       get_export_pool_free_gb: () => 100,
       get_render_required_estimate_gb: () => 0,
     };
@@ -64,7 +64,7 @@ test('queues and starts the batch\'s own takes, then reports progress and the en
   await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
   // #2023: the Start carries the queue's Clear Queue count, so a Clear Queue in between is a warning.
   const [started] = await invocations(page, 'start_queued_render');
-  expect(started).toEqual({ handoff: false, clearsSeen: 4, endsSeen: null, cancelsSeen: null });
+  expect(started).toEqual({ handoff: true, clearsSeen: 4, endsSeen: 2, cancelsSeen: 1 });
   const [queued] = await invocations(page, 'queue_render_batch');
   expect(queued.payload).toMatchObject({
     render_directories: [BLOCK_A, BLOCK_B],
@@ -118,6 +118,19 @@ test('waits for a busy Render tab instead of replacing its batch', async ({ page
 
   await emit(page, 'render_jobs_snapshot', [job('0', 'D:\\older', 'Finished')]);
   await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
+});
+
+test('a batch take that a Scan for Takes queued is taken out and queued as the finish step wants it', async ({ page }) => {
+  await gotoHarness(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await emit(page, 'render_jobs_snapshot', [job('0', 'D:\\older', 'Queued'), job('1', BLOCK_A, 'Queued')]);
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(page.locator('#batch-status')).toContainText('waiting for the Render tab');
+
+  await emit(page, 'render_jobs_snapshot', [job('0', 'D:\\older', 'Cancelled'), job('1', BLOCK_A, 'Queued')]);
+  await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
+  expect(await invocations(page, 'remove_render_jobs')).toEqual([{ jobIds: ['1'] }]);
+  expect((await invocations(page, 'queue_render_batch'))[0].payload.render_directories).toEqual([BLOCK_A, BLOCK_B]);
 });
 
 test('a cancelled batch is not finished', async ({ page }) => {
@@ -242,6 +255,29 @@ test('the footer says the clips are ready after Set it up closed the message', a
   await warnings(page).getByRole('button', { name: 'Set it up' }).click();
   await expect(page.locator('#batch-status')).toContainText('Clips not finished yet');
   await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Finished'), job('1', BLOCK_B, 'Finished')]);
+  await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
+});
+
+const newLook = (page) => page.evaluate(() => document.documentElement.classList.add('new-ui'));
+
+test('in the new look the button to the renders names the Clips page', async ({ page }) => {
+  await gotoHarness(page);
+  await newLook(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(page.locator('#toast-container').getByRole('button', { name: 'View in Clips', exact: true })).toBeVisible();
+});
+
+test('in the new look the message names the Clips page, and still goes once the clips are rendered', async ({ page }) => {
+  await gotoHarness(page);
+  await newLook(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toContainText('Start Render Batch in the Clips page\'s Render list.');
+  await expect(page.locator('#batch-status')).toContainText('then use the Clips page.');
+  await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Finished'), job('1', BLOCK_B, 'Finished')]);
+  await expect(warnings(page)).toHaveCount(0);
   await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
 });
 

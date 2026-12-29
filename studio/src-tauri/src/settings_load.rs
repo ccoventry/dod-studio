@@ -1,6 +1,6 @@
 //! Reading the settings file at start-up: missing (a fresh install), read,
 //! or there but unreadable, which starts Studio with a fresh install's
-//! settings (finishing clips aside, `defaults_for_existing_install`) and says
+//! settings (but for the few `defaults_for_existing_install` names) and says
 //! so in the activity log and a toast (#1820).
 //! `AppSettings::load_or_default` acts on what this finds.
 
@@ -44,12 +44,13 @@ pub(crate) fn read_file(path: &Path) -> Loaded {
 }
 
 /// What stands in for saved settings that can't be read: a fresh install's,
-/// except "Finish clips automatically", which only a truly fresh install
-/// starts with (#440). The file says this install already existed, and it may
-/// have had that off.
+/// except "Finish clips automatically" (#440) and Setup's question about what
+/// Studio is for, which only a truly fresh install starts with. The file says
+/// this install already existed, and it may have had the first off.
 pub(crate) fn defaults_for_existing_install() -> AppSettings {
     AppSettings {
         finish_clips_after_batch: false,
+        setup_use: crate::settings_manager::setup_use_of_existing_install(),
         ..AppSettings::default()
     }
 }

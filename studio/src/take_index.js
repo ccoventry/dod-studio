@@ -278,7 +278,7 @@ export function isRangeModified(streak) {
  * capture pass without selecting it yet — so it is exactly the kind of
  * on-purpose signal this predicate exists to protect.
  */
-function isHighlightTracked(streak) {
+export function isHighlightTracked(streak) {
   if (!streak) return false;
   if (streak.status === HIGHLIGHT_STATUS.PENDING || streak.status === HIGHLIGHT_STATUS.CAPTURED || streak.status === HIGHLIGHT_STATUS.RENDERED) return true;
   if (streak.notes && streak.notes.trim()) return true;
@@ -295,6 +295,13 @@ function isHighlightTracked(streak) {
 export function isClipInProject(demoPath, streak, takenUids) {
   if (isSkipped(streak)) return false;
   return isHighlightTracked(streak) || takenUids.has(streakUid(demoPath, streak));
+}
+
+/** How many highlights of `demos` are clips of the project. */
+export function countClips(demos, takeIndex) {
+  const taken = new Set(Object.values(takeIndex || {}).flat());
+  return (demos || []).reduce((sum, demo) =>
+    sum + (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken)).length, 0);
 }
 
 /** True if any of a demo's highlights are tracked (see isHighlightTracked), or

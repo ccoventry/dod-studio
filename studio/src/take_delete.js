@@ -44,13 +44,13 @@ export function totalBytes(sizes) {
 }
 
 /** The confirm dialog's content for measured takes; `queued` is how many
- *  queued renders go with them. */
-export function confirmContent(sizes, formatSize, queued = 0) {
+ *  queued renders go with them, `notes` what else to know before a yes. */
+export function confirmContent(sizes, formatSize, queued = 0, notes = []) {
   const n = sizes.length;
   const total = formatSize(totalBytes(sizes));
-  const footer = queued > 0
-    ? `${STRINGS.RENDER.deleteTakeQueuedNote(queued)} ${STRINGS.RENDER.DELETE_TAKE_CONFIRM_FOOTER}`
-    : STRINGS.RENDER.DELETE_TAKE_CONFIRM_FOOTER;
+  const footer = [
+    ...notes, ...(queued > 0 ? [STRINGS.RENDER.deleteTakeQueuedNote(queued)] : []), STRINGS.RENDER.DELETE_TAKE_CONFIRM_FOOTER,
+  ].join(' ');
   return {
     title: STRINGS.RENDER.deleteTakeConfirmTitle(n),
     message: STRINGS.RENDER.deleteTakeConfirmMessage(n, total),
@@ -105,7 +105,7 @@ export function createTakeDelete({ measure, remove, confirm, showToast, formatSi
     onBusyChange?.(value);
   }
 
-  async function deleteTakes(folders) {
+  async function deleteTakes(folders, notes) {
     const takeFolders = uniqueTakeFolders(folders);
     if (running || takeFolders.length === 0) return;
     setRunning(true);
@@ -119,7 +119,7 @@ export function createTakeDelete({ measure, remove, confirm, showToast, formatSi
         return;
       }
       showProgress(null);
-      const content = confirmContent(sizes, formatSize, queuedJobCount(getJobs?.(), takeFolders));
+      const content = confirmContent(sizes, formatSize, queuedJobCount(getJobs?.(), takeFolders), notes);
       const ok = await confirm(content.message, content);
       if (!ok) return;
 

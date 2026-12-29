@@ -1,0 +1,1059 @@
+/* clips_page.css: the new look's Clips page (clips_page.js and the files it draws
+   with). A rule on something of today's is under `html.new-ui`, and a `.clips-` or
+   `.clip-` class is only in the page while the look is on, so none applies while it is
+   off (new_ui_css.test.js). Its colours are tokens.css's. Today's boxes and nav.js use
+   inline styles, which the `!important`s here answer. */
+
+/* ── The page: its own title in place of the top bar, the list the only part that
+   scrolls ──────────────────────────────────────────────────────────────────── */
+
+html.new-ui[data-page="clips"] .shell-topbar {
+  display: none;
+}
+
+html.new-ui[data-page="clips"] #pane-details-config {
+  padding: 0;
+  background: var(--bg);
+}
+
+html.new-ui[data-page="clips"] #render-studio-panel {
+  flex: 1;
+  display: flex !important;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 24px 0;
+  border: 0;
+  background: none;
+}
+
+/* Today's page stays whole under the new one: its buttons are pressed from the menus,
+   and its list is what "Render list" shows. */
+html.new-ui[data-page="clips"] #render-studio-panel > :not(.clips-page, .clips-foot),
+html.new-ui.clips-render-list .clips-page > :is(.clips-find, .clips-tick-bar, .clips-table),
+html.new-ui.clips-render-list .clips-page .clips-tabs {
+  display: none;
+}
+
+html.new-ui[data-page="clips"].clips-render-list #render-studio-panel > :is(#render-selection-row, #render-jobs-wrap, .action-footer) {
+  display: flex;
+  flex: none;
+}
+
+html.new-ui[data-page="clips"].clips-render-list #render-studio-panel > #render-jobs-wrap {
+  display: block;
+  flex: 1 1 0px;
+  min-height: 160px;
+  max-height: none !important;
+}
+
+/* The list's own big picture of a take, there only while one is pointed at. */
+html.new-ui[data-page="clips"].clips-render-list #render-studio-panel > #take-preview-hover:not([hidden]) {
+  display: block;
+}
+
+.clips-page {
+  flex: 1 1 0px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+html.new-ui.clips-render-list .clips-page {
+  flex: none;
+}
+
+.clips-page [hidden],
+html.new-ui[data-page="clips"] :is(#render-status, #batch-status).clips-idle,
+html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"]) #render-status {
+  display: none !important;
+}
+
+/* ── Buttons, boxes and panels ─────────────────────────────────────────────── */
+
+.clips-control {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.clips-control:hover:not(:disabled) {
+  background: var(--panel-raised);
+  border-color: var(--border-accent);
+}
+
+.clips-icon-btn {
+  width: 34px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.clips-text-btn {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.clips-text-btn:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+
+.clips-page :is(button, input, select, textarea):focus-visible,
+.clips-foot :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The design's tick box; its class twice, to pass base.css's rule for every checkbox. */
+.clip-tick.clip-tick {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 6px;
+}
+
+.clip-tick.clip-tick:is(:checked, :indeterminate) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.clip-tick:checked::before {
+  content: "";
+  width: 5px;
+  height: 10px;
+  margin-top: -2px;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.clip-tick:indeterminate::before {
+  content: "";
+  width: 9px;
+  height: 2px;
+  background: var(--accent-ink);
+}
+
+/* ── Header ────────────────────────────────────────────────────────────────── */
+
+.clips-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.clips-title {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.5px;
+  color: var(--text-strong);
+}
+
+.clips-tabs {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-left: 10px;
+}
+
+.clips-tab {
+  padding: 6px 0 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.clips-tab:hover:not(:disabled) {
+  background: none;
+  color: var(--text-strong);
+}
+
+.clips-tab[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+/* A clip's status is a dot in its colour and its word. */
+.clips-tab[style]::before,
+.clip-status-word::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--clip-status);
+}
+
+.clips-tab-count {
+  margin-left: 6px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.clips-header > .clips-icon-btn {
+  margin-left: auto;
+}
+
+/* The main button: capture's colour, render's, or one into the other. */
+.clips-run {
+  --run-from: var(--status-captured);
+  --run-to: var(--status-rendered);
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+.clips-run[data-mode="capture"] {
+  --run-to: var(--status-captured);
+}
+
+.clips-run[data-mode="render"] {
+  --run-from: var(--status-rendered);
+}
+
+.clips-run > button {
+  height: 40px;
+  border: 0;
+  color: var(--accent-ink);
+}
+
+/* As wide for each of its three jobs, so it doesn't move under the pointer. */
+.clips-run-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 244px;
+  padding: 0 10px 0 16px;
+  border-radius: 10px 0 0 10px;
+  background: linear-gradient(90deg, var(--run-from), var(--run-to));
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.clips-run-more {
+  width: 36px;
+  padding: 0;
+  border-left: 1px solid var(--accent-ink) !important;
+  border-radius: 0 10px 10px 0;
+  background: var(--run-to);
+}
+
+.clips-run-more .shell-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.clips-run > button:hover:not([aria-disabled="true"]) {
+  filter: brightness(1.08);
+}
+
+.clips-run-btn:hover:not([aria-disabled="true"]) {
+  background: linear-gradient(90deg, var(--run-from), var(--run-to));
+}
+
+.clips-run-more:hover:not(:disabled) {
+  background: var(--run-to);
+}
+
+.clips-run > .clips-run-btn[aria-disabled="true"] {
+  background: var(--panel-raised);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* It stands beside the number it is part of. */
+.clips-run-again {
+  margin: 0 -4px 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.clips-run-again:empty {
+  display: none;
+}
+
+.clips-run-count {
+  min-width: 26px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--shade-40);
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.clips-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 320px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px var(--shade-40);
+}
+
+.clips-run-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding: 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-strong);
+  font-size: 14px;
+  text-align: left;
+}
+
+.clips-run-choice > .clip-second {
+  grid-column: 1 / -1;
+}
+
+.clips-run-choice:hover:not(:disabled) {
+  background: var(--panel-raised);
+}
+
+.clips-run-choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.clips-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.clips-panel > p {
+  margin: 0;
+  padding: 0 10px 8px;
+}
+
+/* ── The running batch, and how the last one ended ─────────────────────────── */
+
+.clips-strip {
+  --strip-colour: var(--status-captured);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.clips-strip[data-work="render"] {
+  --strip-colour: var(--status-rendered);
+}
+
+.clips-strip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 34px;
+}
+
+/* What it says takes the room its buttons leave, or a line of its own. */
+.clips-strip-doing,
+.clips-strip-row > .clips-strip-words {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.clips-strip-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.clips-strip-title {
+  font-size: 15px;
+  color: var(--text-strong);
+}
+
+.clips-strip-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.clips-strip-note {
+  flex-basis: 100%;
+  color: var(--warn-orange);
+}
+
+.clips-strip-row > .clips-control,
+.clips-strip-again {
+  height: 32px;
+}
+
+.clips-strip-row > .clips-control:is(:disabled, [aria-disabled="true"]) {
+  color: var(--muted);
+}
+
+.clips-strip-again {
+  flex: none;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: linear-gradient(90deg, var(--status-captured), var(--status-rendered));
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.clips-strip-again:hover:not(:disabled) {
+  background: linear-gradient(90deg, var(--status-captured), var(--status-rendered));
+  filter: brightness(1.08);
+}
+
+.clips-strip-again:disabled {
+  background: var(--panel-raised);
+  color: var(--muted);
+}
+
+.clips-strip-close {
+  width: 28px;
+  height: 28px;
+  font-size: 20px;
+  line-height: 1;
+  text-decoration: none;
+  color: var(--muted);
+}
+
+.clips-strip .progress-bar-container {
+  margin: 8px 0 0 !important;
+}
+
+.clips-strip .progress-bar-fill {
+  background: var(--strip-colour);
+}
+
+/* Today's bar is the capture's; "When a batch finishes" uses it too, and the strip
+   has a bar of its own for renders. */
+.clips-strip:not([data-work="capture"]) #capture-progress-container {
+  display: none !important;
+}
+
+/* The strip's own × closes it. */
+html.new-ui .clips-strip-takes .batch-results-close {
+  display: none;
+}
+
+html.new-ui .clips-strip-takes .batch-results {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+html.new-ui .clips-strip-takes .batch-results-table button {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+
+.clips-strip-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clips-strip-lines > p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.clips-strip-lines > p:empty,
+.clips-strip-lines > .clips-said {
+  display: none !important;
+}
+
+/* ── Search and filters ────────────────────────────────────────────────────── */
+
+.clips-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.clips-find .clips-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  color: var(--text-strong);
+  font-size: 13px;
+}
+
+/* The word and its box as one control. */
+.clips-select {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 34px;
+  padding-left: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.clips-select:focus-within {
+  border-color: var(--accent);
+}
+
+.clips-select select {
+  flex: 1;
+  min-width: 0;
+  max-width: 190px;
+  height: 100%;
+  padding: 0 22px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background-color: transparent;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.clips-select option {
+  background: var(--panel);
+}
+
+/* ── Tick bar ──────────────────────────────────────────────────────────────── */
+
+.clips-tick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 10px 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.clips-tick-words {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.clips-room {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  color: var(--muted);
+}
+
+.clips-tick-bar > .clips-control {
+  height: 30px;
+}
+
+.clips-room[hidden] + .clips-control {
+  margin-left: auto;
+}
+
+/* ── What today's jobs say of their work ───────────────────────────────────── */
+
+.clips-work {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.clips-work:not(:has(> :not([hidden], :empty, .clips-idle, [style*="display: none"]))),
+html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"]) .clips-work:not(:has(> :not([hidden], :empty, .clips-idle, [style*="display: none"], #render-status))),
+.clips-work > p:empty {
+  display: none;
+}
+
+.clips-work p,
+.clips-work > div {
+  margin: 0 !important;
+}
+
+/* ── The list ──────────────────────────────────────────────────────────────── */
+
+.clips-table {
+  flex: 1 1 0px;
+  min-height: 160px;
+  overflow: hidden auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-input);
+  container: clips / inline-size;
+}
+
+.clip-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 2.5fr) minmax(0, 1.3fr) 52px minmax(0, 1.3fr) minmax(0, 1.2fr) 168px;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 9px 12px 9px 16px;
+}
+
+.clips-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Rows out of sight aren't laid out, so hundreds open at once. */
+.clip-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+/* What is brought into sight stops under the column names, which stay on top. */
+.clip-item :is(.clip-row, button, input, select, textarea) {
+  scroll-margin-top: 40px;
+}
+
+.clip-item:hover {
+  background: var(--panel);
+}
+
+.clip-is-open {
+  background: var(--panel);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Greyed by colour, not see-through, so its words stay readable. */
+/* Not its buttons: they work as any other row's. */
+.clip-dimmed > :not(.clip-actions) {
+  --text-strong: var(--muted);
+  --text: var(--muted);
+}
+
+.clip-dimmed .clip-name {
+  font-weight: 500;
+}
+
+.clip-dimmed .clip-status-word {
+  color: var(--muted);
+}
+
+.clip-dimmed :is(.clip-badge, .clip-tick:disabled),
+.clip-dimmed .clip-status-word::before {
+  opacity: 0.6;
+}
+
+.clip-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  text-align: left;
+}
+
+.clip-open:hover:not(:disabled) {
+  background: none;
+}
+
+.clip-open:hover:not(:disabled) .clip-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.clip-badge {
+  flex: none;
+  width: 40px;
+  padding: 7px 0;
+  border-radius: 9px;
+  background: var(--panel-raised);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.clip-badge small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.clip-text {
+  min-width: 0;
+}
+
+.clip-text > span,
+.clip-row > div > span {
+  display: block;
+}
+
+.clip-name {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.clip-first {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.clip-second {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.clip-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.clip-demo,
+.clip-time {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.clip-time {
+  font-size: 13px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.clip-status-word {
+  color: var(--clip-status);
+}
+
+/* Where it is in the running batch: a dot only for the clip at work and what the status
+   colours have a word for. */
+.clip-place-now { --clip-status: var(--status-captured); }
+.clip-place-next { --clip-status: var(--status-pending); }
+.clip-place-skipped { --clip-status: var(--danger-light); }
+
+.clip-place-waiting,
+.clip-place-recorded {
+  --clip-status: var(--muted);
+}
+
+.clip-status-word:is(.clip-place-waiting, .clip-place-recorded)::before {
+  display: none;
+}
+
+.clip-status:has(> :is(.clip-place-waiting, .clip-place-recorded)) > .clip-second {
+  padding-left: 0;
+}
+
+.clip-item:has(> .clip-now) {
+  background: var(--accent-wash);
+}
+
+.clip-status > .clip-second {
+  padding-left: 15px;
+}
+
+.clip-problem {
+  color: var(--danger-light);
+}
+
+.clip-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.clip-actions > .clip-action[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.clip-actions > button {
+  height: 32px;
+}
+
+.clips-empty {
+  margin: 0;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Not wide enough for the columns: the demo, time and kills go under the name. */
+@container clips (max-width: 900px) {
+  .clips-columns {
+    display: none;
+  }
+
+  .clip-item :is(.clip-row, button, input, select, textarea) {
+    scroll-margin-top: 0;
+  }
+
+  .clip-row {
+    grid-template-columns: 20px minmax(0, 1.4fr) 48px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tick name name status actions"
+      ". demo time kills kills";
+  }
+
+  .clip-tick { grid-area: tick; }
+  .clip-open { grid-area: name; }
+  .clip-demo { grid-area: demo; padding-left: 52px; }
+  .clip-time { grid-area: time; }
+  .clip-kills { grid-area: kills; }
+  .clip-status { grid-area: status; }
+  .clip-actions { grid-area: actions; }
+}
+
+/* ── An open clip ──────────────────────────────────────────────────────────── */
+
+.clip-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 16px;
+  padding: 4px 16px 16px 102px;
+  font-size: 12px;
+}
+
+.clip-details > * {
+  grid-area: auto;
+  grid-column: 2;
+  margin: 0;
+}
+
+.clip-details > .clip-details-picture {
+  grid-row: 1 / span 4;
+  grid-column: 1;
+}
+
+.clip-details-picture:empty {
+  display: none;
+}
+
+.clip-picture-btn {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+}
+
+.clip-picture-btn img {
+  display: block;
+  width: 192px;
+  border-radius: 8px;
+}
+
+.clip-details-marks,
+.clip-details-marks > * {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.clip-details-marks {
+  gap: 8px 20px;
+}
+
+.clip-details .streak-curation-select,
+.clip-details .streak-status-select {
+  flex: none;
+  height: 28px;
+  padding: 0 24px 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.clip-details :is(input, textarea) {
+  min-height: 28px;
+  border-radius: 8px;
+}
+
+.clip-details .same-highlight-slot:empty {
+  display: none;
+}
+
+.clip-details > .capture-history-list {
+  grid-column: 1 / -1;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+@container clips (max-width: 900px) {
+  .clip-details {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 48px;
+  }
+
+  .clip-details > *,
+  .clip-details > .clip-details-picture {
+    grid-row: auto;
+    grid-column: 1;
+  }
+}
+
+/* ── Under the list ────────────────────────────────────────────────────────── */
+
+.clips-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+html.new-ui .clips-foot #scan-render-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.clips-add {
+  margin-left: auto;
+}
+
+/* The bottom bar: how a batch would run, then the renders while there are any. The page's
+   own button starts it, its strip shows and stops it, and its tick bar has the room. */
+html.new-ui[data-page="clips"] #pinned-action-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+html.new-ui[data-page="clips"] #footer-capture-studio {
+  display: flex !important;
+}
+
+html.new-ui[data-page="clips"]:not(.clips-has-renders) #footer-render-studio,
+html.new-ui[data-page="clips"] #footer-capture-studio .capture-studio-footer-row,
+html.new-ui[data-page="clips"] #render-batch-progress,
+html.new-ui[data-page="clips"].clips-none-ticked #disk-space-warning-banner {
+  display: none !important;
+}
+
+/* ── Narrow windows ───────────────────────────────────────────────────────── */
+
+@media (max-width: 1150px) {
+  html.new-ui[data-page="clips"] #render-studio-panel {
+    padding: 12px 16px 0;
+  }
+
+  .clips-tabs {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+
+  .clips-tab {
+    padding-top: 0;
+  }
+}
+
+/* The search over the three boxes, each with a third of the row. */
+@media (max-width: 900px) {
+  .clips-find .clips-search {
+    flex-basis: 100%;
+  }
+
+  .clips-select {
+    flex: 1 1 0;
+  }
+
+  .clips-select select {
+    max-width: none;
+  }
+}
+
+/* A low window's room goes to the list. */
+@media (max-height: 720px) {
+  .clips-page {
+    gap: 8px;
+  }
+
+  .clips-tick-bar {
+    padding-block: 5px;
+  }
+
+  .clips-foot {
+    padding: 7px 0 8px;
+  }
+
+  html.new-ui[data-page="clips"] #pinned-action-bar {
+    gap: 4px;
+    padding-block: 6px;
+  }
+}

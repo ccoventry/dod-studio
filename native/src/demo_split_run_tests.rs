@@ -197,6 +197,28 @@ fn a_cancelled_split_says_so_for_every_map() {
 }
 
 #[test]
+fn a_cancelled_maps_check_reports_no_more_progress() {
+    let (_dir, demo) = scratch_with_fixture("cancel_check");
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut checks = 0;
+    let report = split_file_report(
+        &demo,
+        Keep::These(&[0]),
+        &[],
+        &mut |p| {
+            if p.stage == "checking" {
+                checks += 1;
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        },
+        &|| stop.load(std::sync::atomic::Ordering::SeqCst),
+    )
+    .unwrap();
+    assert!(report.cancelled && report.written.is_empty());
+    assert_eq!(checks, 1, "the bar moved on after Cancel");
+}
+
+#[test]
 fn checks_run_side_by_side_up_to_the_limit_and_keep_their_order() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let now = AtomicUsize::new(0);
