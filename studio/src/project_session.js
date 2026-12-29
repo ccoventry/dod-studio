@@ -147,16 +147,21 @@ export function createProjectSession({
     return hasUnsavedChanges && hasSavableProject();
   }
 
+  /** What to know of an open project a newer build saved, or ''. */
+  function newerProjectNote() {
+    if (!currentSessionPath || !isNewerProject(openedFile)) return '';
+    return canSaveOver(openedFile) ? STRINGS.PROJECT_FILE.NEWER_TITLE : STRINGS.PROJECT_FILE.NEEDS_COPY_TITLE;
+  }
+
   function updateSessionFileIndicator() {
     const el = document.querySelector('#session-file-indicator');
     if (!el) return;
     const dirtySuffix = hasUnsavedChanges ? ' • unsaved' : '';
-    const newer = currentSessionPath && isNewerProject(openedFile);
+    const newer = newerProjectNote();
     el.classList.toggle('newer-project', !!newer);
     if (newer) {
-      const S = STRINGS.PROJECT_FILE;
-      el.textContent = `${fileNameOf(currentSessionPath)}${dirtySuffix} • ${S.MADE_WITH_NEWER}`;
-      el.title = `${currentSessionPath}\n${canSaveOver(openedFile) ? S.NEWER_TITLE : S.NEEDS_COPY_TITLE}`;
+      el.textContent = `${fileNameOf(currentSessionPath)}${dirtySuffix} • ${STRINGS.PROJECT_FILE.MADE_WITH_NEWER}`;
+      el.title = `${currentSessionPath}\n${newer}`;
     } else if (currentSessionPath) {
       const filename = fileNameOf(currentSessionPath) || currentSessionPath;
       el.textContent = filename + dirtySuffix;
@@ -679,6 +684,7 @@ export function createProjectSession({
     noteOwnChange,
     saveProjectSession,
     needsSavePrompt,
+    newerProjectNote,
     requestUnsavedChangesConfirmation,
     saveTargetLine,
     openProject,

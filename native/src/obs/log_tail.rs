@@ -2,7 +2,7 @@
 //!
 //! `-condebug` makes GoldSrc mirror the console into `qconsole.log` beside
 //! `hl.exe`, and the pipeline already echoes a marker at every stage boundary
-//! (`native/src/patch/builder.rs`, `build_safe_echos`). This turns that into a
+//! (`native/src/patch/builder/timing.rs`, `build_safe_echos`). This turns that into a
 //! stream of typed events.
 //!
 //! **Measured behaviour this relies on**, from a real 17-block batch at 120fps
