@@ -142,12 +142,21 @@ What is still allowed:
 - **`reconnect` while a demo plays.** There it joins nothing, so it is left as
   the engine has it.
 
+**The engine can't restart itself either** (#2354): a change of video mode ends
+in `_restart`, which starts the engine again inside the same `hl.exe`. On the
+pre-Anniversary build that game came back with none of our commands, so most
+likely without this refusal, while both DLLs were still loaded.
+`src/restart_guard.rs` makes `_restart` do nothing and says what to do instead.
+
 Limits:
 
 - A `+connect` on the game's launch line runs before the DLL has wrapped
   anything. DoD Studio never puts one there.
 - If the DLL can't find `connect` in the engine's command list, nothing is
   refused, and it says so in the console and the log.
+- The same goes for `_restart`: not found, the engine still restarts, and the
+  console and the log say to start the game again yourself after a change of
+  video mode.
 - `GOLDSRC_HOOKS_ALLOW_CONNECT=1`, set before the game starts, turns it off,
   for someone who knowingly tests on their own server. The log says so.
 
