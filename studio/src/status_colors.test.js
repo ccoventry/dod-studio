@@ -11,9 +11,9 @@ describe('HIGHLIGHT_STATUS (#35)', () => {
 
 describe('highlight status colours (#527)', () => {
   it('Pending is orange, Captured blue, Rendered green, None grey', () => {
-    expect(statusColor('Pending')).toBe('var(--warn-orange)');
-    expect(statusColor('Captured')).toBe('var(--info-bright)');
-    expect(statusColor('Rendered')).toBe('var(--ok)');
+    expect(statusColor('Pending')).toBe('var(--status-pending)');
+    expect(statusColor('Captured')).toBe('var(--status-captured)');
+    expect(statusColor('Rendered')).toBe('var(--status-rendered)');
     expect(statusColor('None')).toBe('var(--text-dim)');
   });
 
@@ -31,7 +31,7 @@ describe('highlight status colours (#527)', () => {
   });
 
   it('queue count columns use the status colour, grey at zero', () => {
-    expect(statusCountColor('Captured', 3)).toBe('var(--info-bright)');
+    expect(statusCountColor('Captured', 3)).toBe('var(--status-captured)');
     expect(statusCountColor('Captured', 0)).toBe('var(--text-dim)');
   });
 });

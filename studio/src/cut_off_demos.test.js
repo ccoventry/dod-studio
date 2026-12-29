@@ -5,6 +5,7 @@ vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 
 const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs, copiesInQueue, cutOffStopLine, stalledAmong } = await import('./cut_off_demos.js');
 const { runRepairJob } = await import('./queue_repair_hint.js');
+const { ALREADY_REPAIRING } = await import('./repair_error.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
 
@@ -111,6 +112,13 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(out.go).toBe(true);
     expect([...out.repaired]).toEqual([[CUT, null], [CUT2, null]]);
     expect(log.mock.calls.some(([l]) => l.includes('not repaired'))).toBe(false);
+  });
+
+  it('a repair turned away because one started elsewhere runs is one not repaired', async () => {
+    const repair = vi.fn().mockResolvedValue(ALREADY_REPAIRING);
+    const { result, log } = run([CUT], { found: [CUT], answer: 'repair', repair });
+    expect([...(await result).repaired]).toEqual([]);
+    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: not repaired, captured as it is, up to the cut: cut_match.dem');
   });
 
   it('Repair first runs as the path\'s one repair job: one already running is waited on, not started again', async () => {

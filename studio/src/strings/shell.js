@@ -148,9 +148,14 @@ export const SHELL_STRINGS = {
     killEngineFailed: (err) => `Failed to close running engine processes: ${err}`,
     cancelScanError: (err) => `Cancel scan error: ${err}`,
     settingsLoadFailed: (err) => `Failed to load settings: ${err}`,
-    // Logged when a save is skipped because the startup load failed: saving the
-    // form then would write its blank defaults over the file (#1820 review).
-    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the settings could not be loaded at startup, and saving now would replace them with the blank form. Restart DoD Studio.',
+    // The settings file was read, but filling the form from it threw partway
+    // (settings_sync.js, #2445): the toast, and the activity log's line.
+    SETTINGS_FILL_FAILED: "DoD Studio could not show all of your settings, so no setting you change now is saved. Your saved ones stay as they are. Restart DoD Studio before you capture. If this comes back, use Help → Report a problem.",
+    settingsFillFailedLog: (message, stack) => `[settings] Filling the form from the loaded settings failed: ${message}\n${stack}`,
+    // Logged when a save is skipped because the settings could not be read, or
+    // the form not filled from them, at startup: saving the form then would
+    // write its blank defaults over the file (#1820 review, #2445).
+    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the form could not be filled from the settings file at startup, and saving now would replace saved settings with blank ones. Restart DoD Studio.',
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,
@@ -158,6 +163,7 @@ export const SHELL_STRINGS = {
     matchGroupsFailed: (err) => `Grouping the demos by match failed: ${err}`,
     deletionFailed: (err) => `Deletion failed: ${err}`,
     cancelAuditError: (err) => `Cancel audit error: ${err}`,
+    videoPlayFailed: (err) => `Could not play the video: ${err}`,
     folderOpenFailed: (err) => `Could not open folder: ${err}`,
     logFileOpenFailed: (err) => `Could not open the log file: ${err}`,
     updateCheckFailed: (err) => `Update check failed: ${err}`,

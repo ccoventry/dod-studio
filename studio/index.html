@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/src/icon.png" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/tokens.css" />
+    <link rel="stylesheet" href="/src/new_ui.css" />
+    <link rel="stylesheet" href="/src/demos_page.css" />
+    <link rel="stylesheet" href="/src/clips_page.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-str="NAV.APP_TITLE">DoD Studio</title>
     <!-- Classic, not a module, and first: it notices when the modules never start. -->
@@ -379,6 +383,14 @@
                 <button id="goldsrc-hooks-browse-btn" data-str="CAPTURE_CONFIG.BROWSE_BUTTON">Browse</button>
               </div>
               <div id="goldsrc-hooks-path-warning" class="path-warning" style="display: none;"></div>
+              <!-- Shown in local and debug builds (new_ui_switch.js). -->
+              <div class="input-row" id="new-ui-row" style="display: none;">
+                <label for="config-new-ui" data-str="NEW_UI.SWITCH_LABEL" data-str-title="NEW_UI.SWITCH_TITLE">New look (unfinished):</label>
+                <label class="setting-switch">
+                  <input type="checkbox" id="config-new-ui" />
+                  <span class="setting-switch-slider"></span>
+                </label>
+              </div>
               <div class="input-row">
                 <label data-str="CAPTURE_CONFIG.HLAE_FFMPEG_LABEL">HLAE FFmpeg:</label>
                 <span id="hlae-ffmpeg-status" style="flex: 1; font-size: 0.85em; opacity: 0.85;"></span>
@@ -622,7 +634,7 @@
                       <option value="keep" data-str="CAPTURE_CONFIG.KILL_GAPS_KEEP">Keep</option>
                       <option value="fast_forward" data-str="CAPTURE_CONFIG.KILL_GAPS_FAST_FORWARD">Fast-forward</option>
                     </select>
-                    <input type="number" step="0.5" min="1.5" max="16" id="config-kill-gap-speed" value="4" style="width: 60px;" />
+                    <input type="number" step="0.5" min="1.5" max="4" id="config-kill-gap-speed" value="4" style="width: 60px;" />
                     <span data-str="CAPTURE_CONFIG.KILL_GAPS_SPEED_UNIT">x</span>
                   </div>
                   <p class="setting-hint" data-str="CAPTURE_CONFIG.KILL_GAPS_HINT">Fast-forward speeds up a long wait between two kills inside the clip.</p>

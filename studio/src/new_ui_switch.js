@@ -1,0 +1,68 @@
+// new_ui_switch.js
+// The unfinished new look's switch, Configuration > Paths > New look. It is shown,
+// and does anything, only in a debug build or one made on this PC: the builds the
+// row above it (hook_dll_row.js) is for. An installed release draws today's look
+// whatever is saved. Off by default.
+
+import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createClipsPage } from './clips_page.js';
+import { countPageClips } from './clips_page_logic.js';
+import { createDemosPage } from './demos_page.js';
+import { createPageShell } from './page_shell.js';
+import { STRINGS } from './strings.js';
+
+const BOX = '#config-new-ui';
+
+/** The last value loaded or saved, for when the box isn't on the page. */
+let saved = false;
+
+/** What settings_sync.js saves as `new_ui`. */
+export function readNewUi() {
+  return document.querySelector(BOX)?.checked ?? saved;
+}
+
+/** What settings_sync.js loads into the box. */
+export function applyNewUi(value) {
+  saved = value === true;
+  const box = document.querySelector(BOX);
+  if (box) box.checked = saved;
+}
+
+/** What the sidebar shows of the project: `{ path, unsaved, newer, clips, demos }`,
+ *  `newer` being what to know when a newer build saved it. */
+export function projectSummary({ session, demos, takeIndex }) {
+  return {
+    path: session.currentPath(),
+    // A project with nothing in it has nothing to save, whatever was changed.
+    unsaved: session.needsSavePrompt(),
+    newer: session.newerProjectNote(),
+    demos: demos.length,
+    clips: countPageClips(demos, takeIndex),
+  };
+}
+
+/**
+ * Shows the switch where it applies and the new look while it is on.
+ * @param {object} app  session from project_session.js, getDemos(),
+ *   getTakeIndex(), reviewMode (review_mode.js's, for its count), `clips` with what
+ *   else clips_page.js needs of the project, and persist() to save the settings file.
+ */
+export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, clips, persist }) {
+  if (!await hookDllOverrideAllowed()) return;
+  const box = document.querySelector(BOX);
+  document.querySelector('#new-ui-row').style.display = '';
+  const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
+  const demosPage = createDemosPage({ getDemos, reviewMode });
+  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips })];
+  const show = () => pages.forEach((page) => page.show());
+  // The frame last: the pages stand in it.
+  const hide = () => pages.toReversed().forEach((page) => page.hide());
+  if (box.checked) show();
+  box.addEventListener('change', () => {
+    saved = box.checked;
+    if (saved) show();
+    else hide();
+    logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
+    persist();
+  });
+}

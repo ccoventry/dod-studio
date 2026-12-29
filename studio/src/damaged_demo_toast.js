@@ -15,7 +15,8 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
-import { repairProgressView, repairResultText } from './repair_view.js';
+import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
+import { ALREADY_REPAIRING, isAlreadyRepairing } from './repair_error.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { queueProgress } from './queue_progress.js';
 import { findQueuedDemo } from './review_from_game.js';
@@ -56,7 +57,8 @@ export function isWorkingCopy(path) {
  * Repairs the demo a notice names. `deps`: getDemos() the Master Demo Queue,
  * repairQueuedDemo(demo) queue_repair.js's, repair(path) (repairDemo),
  * listenProgress(fn) for repair_progress events, and progress (the queue's
- * line). Resolves the verdict ('repaired', 'not_damaged', ... or 'failed').
+ * line). Resolves the verdict ('repaired', 'not_damaged', ..., 'failed', or
+ * 'not started' while another repair of the demo runs).
  */
 export async function repairFromNotice(notice, {
   getDemos, repairQueuedDemo, repair = repairDemo,
@@ -64,7 +66,11 @@ export async function repairFromNotice(notice, {
 }) {
   const path = notice.demo;
   const queued = findQueuedDemo(getDemos(), path);
-  if (queued) return (await repairQueuedDemo(queued)) ? 'repaired' : 'not repaired';
+  if (queued) {
+    const answer = await repairQueuedDemo(queued);
+    if (answer === ALREADY_REPAIRING) return 'not started';
+    return answer ? 'repaired' : 'not repaired';
+  }
   const name = fileNameOf(path);
   const head = R.queueHead(name);
   const job = progress.begin({ text: head });
@@ -87,9 +93,10 @@ export async function repairFromNotice(notice, {
     if (endLine) showToast(endLine, verdict === 'repaired' ? 'success' : 'warning', 8000);
   } catch (err) {
     noteRepairFailed(path, err);
-    verdict = 'failed';
-    endLine = R.queueFailed(name, err);
-    showToast(endLine, 'error', 8000);
+    verdict = isAlreadyRepairing(err) ? 'not started' : 'failed';
+    const { text, type } = repairFailedToast(name, err);
+    endLine = text;
+    showToast(text, type, 8000);
   } finally {
     unlisten();
   }

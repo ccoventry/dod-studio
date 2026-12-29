@@ -48,6 +48,8 @@ pub struct CaughtUpBatch {
     /// `source_streak_indices` count.
     pub streak_uids: Vec<String>,
     pub streak_sources: Vec<String>,
+    /// One clip captured alone, whose tick is left as it is.
+    pub one_alone: bool,
     pub blocks: Vec<VerifiedBlock>,
     /// The manifest's mode and rates, which `batch_catch_up.js` records with
     /// each take as a watched batch does.
@@ -90,6 +92,10 @@ fn catch_up_one(
     log: Option<&str>,
     log_path: &Path,
 ) -> CaughtUpBatch {
+    // A build before #2450 planned the batch with passwords as typed.
+    if let Some(settings) = &mut manifest.settings {
+        settings.hide_passwords();
+    }
     follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
@@ -115,6 +121,7 @@ fn catch_up_one(
         project_path: manifest.project_path,
         streak_uids: manifest.streak_uids,
         streak_sources: manifest.streak_sources,
+        one_alone: manifest.one_alone,
         blocks,
         capture_mode: manifest.capture_mode,
         capture_fps: manifest.capture_fps,
@@ -254,6 +261,7 @@ mod tests {
             agr_fps: 0,
             streak_uids: uids.iter().map(|s| s.to_string()).collect(),
             streak_sources: uids.iter().map(|_| "a.dem".to_string()).collect(),
+            one_alone: false,
             project_path: Some("p.json".to_string()),
             settings: None,
         }
@@ -268,16 +276,18 @@ mod tests {
         std::fs::write(done.join("00000.tga"), b"x").unwrap();
         let missing = takes.path().join("b1");
 
-        let m = manifest(
+        let mut m = manifest(
             "session_a",
             vec![block(&done, 0, vec![0, 1]), block(&missing, 1, vec![2])],
             &["u0", "u1", "u2"],
         );
+        m.one_alone = true;
         crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
 
         let batches = catch_up_in(&manifests, None, &no_log());
         assert_eq!(batches.len(), 1);
         let b = &batches[0];
+        assert!(b.one_alone);
         assert_eq!(b.session_id, "session_a");
         assert_eq!(b.project_path.as_deref(), Some("p.json"));
         assert_eq!(b.streak_uids, vec!["u0", "u1", "u2"]);
@@ -366,6 +376,34 @@ mod tests {
         );
         let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
         assert_eq!(beside.settings, Some(settings));
+    }
+
+    #[test]
+    fn a_batch_planned_by_an_older_build_is_caught_up_without_its_password() {
+        let manifests = Scratch::new("catch_up_password");
+        let takes = Scratch::new("catch_up_password_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let mut m = manifest("session_p", vec![block(&done, 0, vec![0])], &["u0"]);
+        m.capture_fps = 120;
+        m.capture_mode = "frame_sequence".to_string();
+        let mut as_typed = native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["rcon_password madeup1".to_string()],
+            ..Default::default()
+        };
+        as_typed.hash = as_typed.hash_of();
+        let old_hash = as_typed.hash.clone();
+        m.settings = Some(as_typed);
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let sent = batches[0].capture_settings.as_ref().expect("settings");
+        assert_eq!(sent.lines, ["rcon_password <hidden>"]);
+        assert_eq!(sent.hash, sent.hash_of());
+        assert_ne!(sent.hash, old_hash, "the old one was over the password");
+        let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
+        assert_eq!(beside.settings.as_ref(), Some(sent));
     }
 
     #[test]

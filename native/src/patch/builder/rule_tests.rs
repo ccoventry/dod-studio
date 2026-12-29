@@ -409,8 +409,8 @@ fn check_every_case(rule: impl Fn(&Case) -> Vec<String>) {
     if let Some(input) = first_failing {
         let shown: Vec<&String> = failures.iter().take(8).collect();
         panic!(
-            "{} violation(s), first {}:\n{}\nfirst failing input:\n{input}",
-            failures.len(),
+            "{}, first {}:\n{}\nfirst failing input:\n{input}",
+            crate::utils::plural::counted(failures.len(), "violation", "violations"),
             shown.len(),
             shown
                 .iter()

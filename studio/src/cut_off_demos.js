@@ -20,9 +20,11 @@
 import { cancelDemoRepair, demosWithoutDirectory, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
 import { repairEndedSince, repairJobFor, repairJobsEnded, runRepairJob } from './queue_repair_hint.js';
+import { leftUnrepaired } from './repair_error.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { clockFloor, durationTextMs } from './time_format.js';
 import { STRINGS } from './strings.js';
+import { isPicked } from './capture_pick.js';
 
 // What Repair first runs on a queue entry: `(demo) => repaired demo entry |
 // true (its copy not added) | false (not repaired)`. Without it, Repair first
@@ -74,7 +76,7 @@ export function copiesInQueue(repaired) {
 }
 
 /** How many of `demo`'s highlights are picked. */
-const pickedCount = (demo) => (demo?.streaks || []).filter((s) => s.selected === true).length;
+const pickedCount = (demo) => (demo?.streaks || []).filter(isPicked).length;
 
 /**
  * What Repair first left out of a batch (#1983): for each demo of `before`
@@ -201,7 +203,7 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
           break;
         }
         // null: the job threw (runRepairJob logged it), so nothing was split.
-        if ((rowJob || ended).kind === 'repairSplit' && copy !== false && copy !== null) {
+        if ((rowJob || ended).kind === 'repairSplit' && !leftUnrepaired(copy) && copy !== null) {
           split.push(name);
           continue;
         }
@@ -212,7 +214,7 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
         copy = demo ? await repair(demo).catch(() => null) : false;
         run.path = null;
       }
-      if (copy === false) notRepaired.push(name);
+      if (leftUnrepaired(copy)) notRepaired.push(name);
       else repaired.set(path, typeof copy === 'object' ? copy : null);
     }
   } finally {

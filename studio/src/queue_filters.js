@@ -45,8 +45,16 @@ export const KILLS_FILTER = {
   HEADSHOT: 'headshot',
 };
 
+/** Each kills filter's test on a demo's highlights. */
+const PASSES_KILLS = {
+  [KILLS_FILTER.WITH_KILLS]: (own) => own.some((s) => (s.kill_count || 0) > 0),
+  [KILLS_FILTER.MULTI_KILL]: (own) => own.some((s) => (s.kill_count || 0) >= 2),
+  [KILLS_FILTER.HEADSHOT]: (own) => own.some(hasHeadshot),
+};
+
 /**
- * Whether `demo` passes the quick filters: `kills` (a KILLS_FILTER value),
+ * Whether `demo` passes the quick filters: `kills` (a KILLS_FILTER value, or a
+ * list of them that must all pass: the new look's chips, demos_filters.js),
  * `ownerOnly` (hide demos with no resolvable recording player) and
  * `trackedOnly` (hide demos with no tracked work, #127: `isDemoTracked`, the
  * rule behind the row's bookmark badge and Clear Untracked). `keepPath` is the
@@ -57,10 +65,5 @@ export function matchesQuickFilters(demo, { kills = KILLS_FILTER.ALL, ownerOnly 
   const hasOwner = demo.local_player_index !== null && demo.local_player_index !== undefined;
   if (ownerOnly && !hasOwner) return false;
   if (trackedOnly && !isDemoTracked(demo) && !(keepPath && demo.path === keepPath)) return false;
-  if (kills === KILLS_FILTER.ALL) return true;
-  const own = listedStreaks(demo);
-  if (kills === KILLS_FILTER.WITH_KILLS) return own.some((s) => (s.kill_count || 0) > 0);
-  if (kills === KILLS_FILTER.MULTI_KILL) return own.some((s) => (s.kill_count || 0) >= 2);
-  if (kills === KILLS_FILTER.HEADSHOT) return own.some(hasHeadshot);
-  return true;
+  return [kills].flat().every((kind) => PASSES_KILLS[kind]?.(listedStreaks(demo)) ?? true);
 }

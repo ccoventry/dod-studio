@@ -6,6 +6,7 @@
 
 import { saveSettings, logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 import { getCommandsState, getFastForwardStep, setFastForwardStep } from './capture_pane.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { readReviewSettings, applyReviewSettings } from './review_settings.js';
@@ -25,6 +26,7 @@ import { readResumableRenders, applyResumableRenders } from './resumable_renders
 import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
+import { readNewUi, applyNewUi } from './new_ui_switch.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
 import { getLocalCopyFolder, setLocalCopyFolder } from './local_copies.js';
@@ -41,12 +43,27 @@ import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
  *   and currentCaptureMode().
  */
 export function createSettingsSync({ getState, currentCaptureMode }) {
-  // Set when the startup load failed: the form then holds its blank defaults
-  // (Flush Decals off over a saved on, empty paths), so no save may write them
-  // over the file (#1820 review).
+  // Set when the startup load failed, reading the file or filling the form from
+  // it (#2445): some or all of the form then holds its blank defaults (Flush
+  // Decals off over a saved on, empty paths), so no save may write them over
+  // the file (#1820 review).
   let loadFailed = false;
   function settingsLoadFailed() {
     loadFailed = true;
+  }
+
+  /** The startup load threw. After a failed read there is nothing to add:
+   *  getSettings has shown its toast. Otherwise the file was read and the
+   *  error came while the form was being filled, so what comes after it is
+   *  still blank: saves stop the same way, and the user is told (#2445). */
+  function settingsFillFailed(err) {
+    console.error('Error loading startup settings:', err);
+    if (loadFailed) return;
+    settingsLoadFailed();
+    const message = err?.message ?? String(err);
+    logFrontendEvent(STRINGS.IPC.settingsFillFailedLog(message, err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+    // Sticky: it says that this session's changes are not saved.
+    showToast(STRINGS.IPC.SETTINGS_FILL_FAILED, 'error', 0, { sticky: true });
   }
 
   /** Saves the settings file. A failed save is toasted by saveSettings and
@@ -219,6 +236,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       // "Keep free on the Windows drive" (#1430).
       windows_drive_keep_free_gb: readWindowsDriveKeepFree(),
       render_resumable: readResumableRenders(),
+      new_ui: readNewUi(),
       ...rescanOfferSettings(),
     };
     // Reflects a just-flipped toggle immediately, rather than waiting on the
@@ -233,7 +251,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     return { failed: false };
   }
 
-  return { persistAppSettings, settingsLoadFailed };
+  return { persistAppSettings, settingsLoadFailed, settingsFillFailed };
 }
 
 /**
@@ -449,4 +467,5 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
+  applyNewUi(settings.new_ui);
 }
