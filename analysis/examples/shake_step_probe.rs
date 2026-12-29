@@ -52,13 +52,16 @@
 //!
 //! `at most .. units off` is where the recorded body or eye moves, so the
 //! lookup can know the place. Counted apart are the renders where both stand
-//! while the client's code, run on the recorded frames, still climbs. The
-//! recorder's own eye is at rest there (it ended the step sooner, and a shake
-//! would move it), so nothing in the recording tells one moment of that climb
-//! from another. The lookup takes the time then, and is off by what the climb
-//! does meanwhile. `goes back` is the most a drawn height drops from one
-//! render to the next where the smoothing itself doesn't. `SHOW=1` prints
-//! every render more than 0.05 units off.
+//! while the client's code, run on the recorded frames, still climbs, most
+//! often because the recorder's client ended the step sooner: nothing in the
+//! recording tells one moment of that climb from another. The lookup goes by
+//! the time then, and only an answer inside that climb is counted apart. A
+//! shaken eye that has stopped climbing can also pass one point twice, and
+//! under `--playdemo` the lookup may take the wrong pass; that one stays in
+//! `at most`. The events count every render. `goes back` is the most the drawn
+//! eye drops from one render to the next beyond what the smoothing and the
+//! body do. `SHOW=1` prints every render more than 0.05 units off, with its
+//! time on the viewdemo bar.
 //!
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
@@ -101,11 +104,11 @@ const MISS: f32 = 4.0;
 /// recording tells its place.
 const OFF: f32 = 0.05;
 /// A recorded body and eye that move less than this between two frames, in
-/// units, stand: the lookup takes any place this near.
+/// units, stand: it is the furthest off a line the lookup still accepts.
 const STANDS: f32 = 0.05;
-/// How many recorded frames either way [`stands`] looks: the ones `playdemo`
-/// keeps.
-const KEPT: usize = 31;
+/// How many recorded lines up to the named frame the lookup reads under
+/// `playdemo`.
+const PLAYDEMO_LINES: usize = 30;
 /// How long after a respawn a miss counts as the respawn's, in seconds.
 const RESPAWN_SPAN: f32 = 0.15;
 
@@ -402,12 +405,12 @@ struct Misses {
     respawns: usize,
     /// The largest error where the recording tells the place, in units.
     worst: f32,
-    /// Renders more than [`OFF`] off where it doesn't ([`stands`]), and the
+    /// Renders more than [`OFF`] off where it can't ([`stands`]), and the
     /// largest error of those.
     untold: usize,
     worst_untold: f32,
-    /// The most a drawn height drops from one render to the next where the
-    /// smoothing doesn't.
+    /// The most the drawn eye drops from one render to the next beyond what
+    /// the smoothing and the body do.
     back: f32,
     in_run: bool,
     respawn_counted: bool,
@@ -504,17 +507,34 @@ fn blended(
     (a, b, f)
 }
 
-/// Whether the recorded body and eye stand at `body` and `eye` around frame
-/// `at` while the client's smoothing (`each`) still moves: the recording
-/// doesn't tell which moment of it a render there is.
-fn stands(rows: &[Row], each: &[f32], at: usize, body: [f32; 3], eye: [f32; 3]) -> bool {
+/// Whether the recording can't tell the moment of a render at `body` and
+/// `eye` that names frame `at`, and `drawn` is one it may be: on the lines the
+/// lookup reads there, the recorded body and eye stand while the client's
+/// smoothing (`each`) moves past `drawn`.
+fn stands(
+    rows: &[Row],
+    each: &[f32],
+    at: usize,
+    (body, eye): ([f32; 3], [f32; 3]),
+    drawn: f32,
+    player: Player,
+) -> bool {
     let apart = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>();
     let near = |sim, org, r: &Row| (apart(sim, r.sim) + apart(org, r.org)).sqrt() < STANDS;
-    let to = (at + KEPT).min(rows.len() - 1);
-    (at.saturating_sub(KEPT)..to).any(|p| {
-        let (a, b) = (&rows[p], &rows[p + 1]);
-        near(a.sim, a.org, b) && near(body, eye, b) && (each[p + 1] - each[p]).abs() > OFF
-    })
+    let lines = match player {
+        Player::Viewdemo => 1,
+        Player::Playdemo => PLAYDEMO_LINES,
+    };
+    let (low, high) = (at.saturating_sub(lines)..at)
+        .filter(|&p| {
+            let (a, b) = (&rows[p], &rows[p + 1]);
+            near(a.sim, a.org, b) && near(body, eye, b)
+        })
+        .flat_map(|p| [each[p], each[p + 1]])
+        .fold((f32::MAX, f32::MIN), |(low, high), z| {
+            (low.min(z), high.max(z))
+        });
+    high - low > OFF && (low - OFF..=high + OFF).contains(&drawn)
 }
 
 /// The hook's view of one demo at `fps` rendered frames a second.
@@ -532,8 +552,8 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
     let mut respawn_at = f32::MIN;
     let mut last_respawn = usize::MAX;
     let mut last_found: Option<bool> = None;
-    // The last render's truth and what each way drew.
-    let mut last_drawn: Option<(f32, [f32; 3])> = None;
+    // The last render's body height, truth and what each way drew.
+    let mut last_drawn: Option<(f32, f32, [f32; 3])> = None;
     let show = std::env::var_os("SHOW").is_some();
     let mut read_at = vec![f32::MIN; rows.len()];
     let mut read_up_to = 0;
@@ -632,16 +652,18 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
         let each_way = [old_drawn, fallback_drawn, drawn];
         for (way, (m, got)) in run.misses.iter_mut().zip(each_way).enumerate() {
             let error = (got - truth).abs();
-            let untold = error > OFF && stands(rows, &each, named, body, sample.eye);
+            let untold = error > OFF && stands(rows, &each, named, (body, sample.eye), got, player);
             m.add(error, untold, after_respawn, respawn_start);
-            if let Some((was_truth, was)) = last_drawn {
-                let dropped = (was[way] - got) - (was_truth - truth).max(0.0);
-                m.back = m.back.max(dropped);
+            if let Some((was_z, was_truth, was)) = last_drawn {
+                let body_fell = was_z - body[2];
+                let allowed = (body_fell + was_truth - truth).max(body_fell).max(0.0);
+                m.back = m.back.max(body_fell + was[way] - got - allowed);
             }
             if show && way == 2 && error > OFF {
                 let in_tail = !windows.iter().any(|w| rn.rtime >= w.0 && rn.rtime <= w.1);
                 println!(
-                    "    client {:.6} drawn {got:+.2} smoothing {truth:+.2} recorded eye {:+.2}{}{}",
+                    "    {:.3} client {:.6} drawn {got:+.2} smoothing {truth:+.2} recorded eye {:+.2}{}{}",
+                    rn.svc,
                     rn.rtime,
                     sample.eye_below,
                     if untold { ", stands" } else { ", MOVES" },
@@ -653,7 +675,7 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
                 );
             }
         }
-        last_drawn = Some((truth, each_way));
+        last_drawn = Some((body[2], truth, each_way));
     }
     run
 }
