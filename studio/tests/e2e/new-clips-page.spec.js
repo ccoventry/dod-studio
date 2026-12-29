@@ -701,6 +701,20 @@ test('Export and ⋯ press today\'s buttons', async ({ page }) => {
   await expect(page.locator('.context-menu-item')).toHaveText(['Find Moved Videos', 'Tidy Take Folders…']);
 });
 
+/** A VEGAS script's row, its copy in VEGAS's script menu in the state `installed`. */
+const vegasScript = (id, installed) => ({ id, file_name: `[DoD Studio] ${id}.cs`, installed, old_copies: [] });
+
+test('an out of date VEGAS script is marked beside Export, and beside its own button with the look off (#1928)', async ({ page }) => {
+  await bootClips(page, { vegasScripts: [vegasScript('nameplates', 'different')] });
+  const mark = page.locator('#vegas-script-install-mark');
+  await expect(mark).toBeVisible();
+  await expect(page.locator('.clips-control:text-is("Export") + #vegas-script-install-mark')).toHaveText('⚠ 1');
+  await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveAccessibleDescription(/1 of your VEGAS scripts is out of date/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await page.locator('[data-capture-subtab="render"]').click();
+  await expect(page.locator('#vegas-script-install-btn + #vegas-script-install-mark')).toBeVisible();
+});
+
 test('no clips yet says where they come from', async ({ page }) => {
   const demos = makeDemos();
   demos.forEach((d) => { d.streaks = d.streaks.map(({ curation: _c, status: _s, selected: _t, clipName: _n, notes: _o, start_index: _a, end_index: _e, ...plain }) => plain); });

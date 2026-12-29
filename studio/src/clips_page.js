@@ -248,7 +248,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     page.append(header);
     header.append(el('h1', 'clips-title', STRINGS.NEW_UI.PAGES.CLIPS));
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
-    buildClipsMenus(header);
+    buildClipsMenus(header, undo);
     const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
     const batchStrip = buildBatchStrip(page, { news: batch, source, render, finish, only: { get: () => only, set: showOnly } });
     const filters = buildClipsFilters(page, filtered);
