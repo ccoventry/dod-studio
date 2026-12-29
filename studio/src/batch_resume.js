@@ -37,13 +37,14 @@ export function countListed(demos, uids) {
 /**
  * Ticks exactly the highlights in `demos` whose ids are in `uids` and unticks
  * every other one, in place, so Start Capture Batch captures just those.
- * Returns how many it ticked.
+ * Returns how many it ticked. A Skip highlight stays unticked: no batch takes
+ * it (#44).
  */
 export function applySelectOnly(demos, uids) {
   const wanted = new Set(uids);
   let ticked = 0;
   (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => {
-    streak.selected = wanted.has(streakUid(demo.path, streak));
+    streak.selected = wanted.has(streakUid(demo.path, streak)) && !isSkipped(streak);
     if (streak.selected) ticked += 1;
   }));
   return ticked;
@@ -60,6 +61,8 @@ function fileName(path) {
 
 /** How often the offer looks again while another dialog is open. */
 const DIALOG_POLL_MS = 500;
+/** Long enough to read why nothing was offered. */
+const OTHER_BATCH_TOAST_MS = 12000;
 
 const defaultIo = {
   confirm: themedConfirm,
@@ -77,10 +80,13 @@ const defaultIo = {
  *   Open Recent route (resolves whether it opened), getSessionPath() the open
  *   project file or null, getDemos() the queue, onSelectionChange() to redraw
  *   the tables and mark the project unsaved, and startCapture(one) Start Capture
- *   Batch's click, for the highlight `one` alone if given (capture_pane.js). `io` swaps the dialog and toasts out in
- *   tests.
+ *   Batch's click, for the highlight `one` alone if given (capture_pane.js), and
+ *   isCaptureBusy() whether a batch runs or is about to. `io` swaps the dialog
+ *   and toasts out in tests.
  */
-export function createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange, startCapture, io = defaultIo }) {
+export function createBatchResume({
+  openProject, getSessionPath, getDemos, onSelectionChange, startCapture, isCaptureBusy = () => false, io = defaultIo,
+}) {
   /** The question, or null when there is nothing Studio could resume. */
   function question(batch, result, uids) {
     const S = STRINGS.BATCH_RESUME;
@@ -108,6 +114,12 @@ export function createBatchResume({ openProject, getSessionPath, getDemos, onSel
     // dialog the user has open is answered first, or it would be replaced
     // and its caller never hear back.
     while (io.dialogOpen?.()) await io.wait(DIALOG_POLL_MS);
+    // The user has started another batch since: a yes would be refused, and
+    // could close the game that batch runs in.
+    if (isCaptureBusy()) {
+      io.toast(S.otherBatchRunning(result.total - result.captured), 'info', OTHER_BATCH_TOAST_MS);
+      return;
+    }
     const yes = await io.confirm(text, { title: S.TITLE, confirmLabel: batch.one_alone ? S.CAPTURE_ONE_BUTTON : S.CAPTURE_BUTTON, cancelLabel: S.NOT_NOW_BUTTON });
     if (!yes) return;
 

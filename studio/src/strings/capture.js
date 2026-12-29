@@ -105,6 +105,7 @@ export const CAPTURE_STRINGS = {
     // each clip (#1981): its close only cancels.
     OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip recording now is cut short.',
     CANCEL_RUNNING_AND_CLOSE_LOG: 'Closing DoD Studio: cancelling the running capture batch first',
+    WAITING_FOR_CANCEL_LOG: 'Closing DoD Studio: waiting for the cancelled capture batch to end first',
     // The batch's start has not reached the game yet (#545): Studio waits for
     // it before asking, so the game does not sit at its main menu.
     WAIT_TITLE: 'Closing DoD Studio',
@@ -170,6 +171,8 @@ export const CAPTURE_STRINGS = {
     CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
+    // Not offered, as another batch runs or is about to.
+    otherBatchRunning: (left) => `The batch that ran while DoD Studio was closed left ${counted(left, 'clip', 'clips')} uncaptured. Another capture batch is running, so capture ${plural(left, 'it', 'them')} once that one has ended.`,
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {

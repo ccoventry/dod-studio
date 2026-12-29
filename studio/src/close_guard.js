@@ -8,7 +8,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
 import { batchSerial } from './batch_serial.js';
-import { isCaptureRunning } from './capture_pane.js';
+import { isCaptureCancelled, isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
@@ -51,7 +51,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
-    if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, batchId: batchSerial }))) return;
+    if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, isCancelled: isCaptureCancelled, batchId: batchSerial }))) return;
     // Renders and a combine can't go on without Studio: closing stops them
     // (#1439, #1496).
     if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return;

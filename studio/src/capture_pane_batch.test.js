@@ -39,7 +39,7 @@ globalThis.document = {
 };
 globalThis.window = { addEventListener() {} };
 
-const { initCaptureUI } = await import('./capture_pane.js');
+const { initCaptureUI, isCaptureBusy, isCaptureRunning } = await import('./capture_pane.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueScan } = await import('./queue_scan.js');
@@ -57,7 +57,7 @@ initCaptureUI(
   () => ({ targetDrives: ['D:\\takes'], currentScannedDemos: demos, projectPath: 'C:\\projects\\a.dodstudio' }),
   () => {}, () => {}, () => takeIndex, () => {}, async () => true,
 );
-const { [ '#start-capture-btn' ]: start } = page;
+const { [ '#start-capture-btn' ]: start, [ '#cancel-batch-btn' ]: cancel } = page;
 const sessionOf = () => ipc.calls.findLast(([name]) => name === 'start_capture_batch')[1].payload.session_id;
 
 /** Presses Start with `streak` ticked in the queue's one demo, and has the game report. */
@@ -142,5 +142,41 @@ describe('a demo whose row was swapped while its batch ran', () => {
     await startBatch(own);
     await endBatch();
     expect(own).toMatchObject({ status: 'Captured', selected: false });
+  });
+});
+
+describe('a Start refused because a batch runs', () => {
+  it('leaves that batch its Cancel button and its close question', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    // The other batch reports as this one is being sent.
+    ipc.answers.start_capture_batch = async () => {
+      await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 5, status: 'Capturing' });
+      throw new Error('A capture batch is already running.');
+    };
+    await start.click();
+    expect(cancel.disabled).toBe(false);
+    expect(isCaptureRunning()).toBe(true);
+    expect(start.disabled).toBe(true);
+  });
+
+  it('brings Start back and takes Cancel away when no batch runs', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    ipc.answers.start_capture_batch = async () => { throw new Error('No streaks.'); };
+    await start.click();
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    expect(cancel.disabled).toBe(true);
+    expect(isCaptureBusy()).toBe(false);
+  });
+});
+
+describe('Cancel Batch', () => {
+  it('counts the batch as running until the game has closed and its takes are checked', async () => {
+    await startBatch();
+    await cancel.click();
+    await new Promise((resolve) => { setTimeout(resolve, 0); }); // the cancel's answer
+    expect(ipc.calls.some(([name]) => name === 'cancel_capture_batch')).toBe(true);
+    expect(isCaptureRunning()).toBe(true);
+    await send('capture_status', { running: false, cancelled: true });
+    expect(isCaptureRunning()).toBe(false);
   });
 });

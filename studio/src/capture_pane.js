@@ -67,15 +67,23 @@ let unlistenPatchingFinished = null;
 // Tracks whether a batch is actively running so refreshLaunchGuard() never
 // re-enables Start Capture out from under the capture_status "running" lock.
 let capturingInFlight = false;
+// Cancel Batch was pressed, until that batch ends.
+let cancelAsked = false;
 // Start Capture's checks before the batch (#953): while they run,
 // refreshLaunchGuard() leaves Start greyed out too.
 let precheck = null;
 // The batch's footer line and bar (#952), with its time left (#643).
 let captureProgress = null;
 
-/** Whether a capture batch is running right now (#545's close prompt). */
+/** Whether a capture batch is running right now (#545's close prompt), a
+ *  cancelled one included until its game has closed and its takes are checked. */
 export function isCaptureRunning() {
-  return capturingInFlight;
+  return capturingInFlight || !!captureProgress?.isRunning();
+}
+
+/** Whether Cancel Batch was pressed on the batch that still runs. */
+export function isCaptureCancelled() {
+  return cancelAsked && isCaptureRunning();
 }
 
 /** Whether Start Capture's checks are running, before the batch's first
@@ -116,10 +124,9 @@ function holdsStart() {
   return capturingInFlight || isCaptureStarting() || document.querySelector('#cancel-batch-btn')?.disabled === false;
 }
 
-/** Whether a batch is in the way of one more: holdsStart(), or a cancelled one
- *  whose game is still closing and whose takes are not checked yet. */
+/** Whether a batch is in the way of one more: one running, or about to. */
 export function isCaptureBusy() {
-  return holdsStart() || !!captureProgress?.isRunning();
+  return holdsStart() || isCaptureRunning();
 }
 // getState callback captured from initCaptureUI() so refreshLaunchGuard()
 // can be called with no args from other panes (e.g. main.js after a target
@@ -1014,6 +1021,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       } else {
         capturingInFlight = false;
         batchStopped(!testBatch && payload.no_take_check !== true); // the close prompt's cancel waits for the take check's marks (#1981)
+        cancelAsked = false;
         // The line says how it ended; the toasts below say it too.
         captureProgress.end(payload);
         setBatchRunning(false);
@@ -1482,6 +1490,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         .catch((err) => {
           console.error("IPC Execution Error (start_capture_batch):", err);
           showToast(STRINGS.CAPTURE.startBatchError(err), "error");
+          // Refused as another batch runs: Cancel and the close question are that one's.
+          if (captureProgress.isRunning()) return;
           if (cancelBtn) cancelBtn.disabled = true;
           capturingInFlight = false;
           // The batch never started, so the reminder must not be left standing.
@@ -1499,6 +1509,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       cancelCaptureBatch()
         .then(() => {
           capturingInFlight = false;
+          cancelAsked = captureProgress.isRunning();
           refreshLaunchGuard();
         })
         .catch((err) => {
