@@ -9,14 +9,15 @@ export const BETTER_COPY_STRINGS = {
   BETTER_COPY: {
     // By better_copy.js's WORSE.
     what: {
-      damaged: ({ part, clock }) => `${it(part)} is damaged after ${clock}.`,
-      cutOff: ({ part, clock }) => `${it(part)} was cut off at ${clock}.`,
+      damaged: ({ part, clock }) => (clock ? `${it(part)} is damaged after ${clock}.` : `${it(part)} is damaged from its start.`),
+      cutOff: ({ part, clock }) => (clock ? `${it(part)} was cut off at ${clock}.` : `${it(part)} was cut off at its start.`),
       shorter: ({ part }) => `You have a longer copy of ${part ?? 'this demo'}.`,
       other: ({ part }) => `You have a better copy of ${part ?? 'this demo'}.`,
     },
     which: ({ name, length, folder, repaired }) => `${repaired ? 'The repaired one is' : 'The good one is'} ${name}${length ? `, ${length}` : ''}, in ${folder}`,
     SWITCH: 'Switch to it',
     SWITCH_TITLE: 'Puts the other copy in this one\'s place, with your marks, notes, kills to clip, ticks, clip names and takes. No file is deleted.',
+    SWITCHING: 'Checking its file…',
     KEEP: 'Keep this one',
     KEEP_TITLE: 'Keeps both in the project and doesn\'t say this again for this demo',
     CARD: 'Better copy in the project',

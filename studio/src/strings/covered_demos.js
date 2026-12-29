@@ -127,6 +127,7 @@ export const COVERED_DEMOS_STRINGS = {
     SWITCH_UNREAD: "Nothing was switched: DoD Studio couldn't look at the other copy's file.",
     switchGone: (name) => `Nothing was switched: the file of ${name} is gone, or changed since it was scanned.`,
     switchLacksWork: (name, better) => `Nothing was switched: ${name} holds marks or notes from an earlier scan on highlights that ${better} doesn't have.`,
+    SWITCH_UNDO_HELD: 'Not now: a batch, a review, a split or a repair is using these demos. Press Undo once it has ended.',
     SWITCH_UNDO_GONE: "It can't be undone any more: the demos in the project changed.",
     switchedLog: (path, better) => `[copies] switched on the Demos page: ${path} left the project for ${better}`,
     switchUndoneLog: (path, better) => `[copies] switch undone: ${path} is back beside ${better}, with the work as it was`,

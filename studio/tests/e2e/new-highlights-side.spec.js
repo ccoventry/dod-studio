@@ -109,9 +109,11 @@ test('a highlight is one line: what it is, Watch, three marks and an arrow', asy
 
 test('a damaged demo with a whole copy in the project says so, and Switch brings the work to it, with Undo (#1584)', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
-  await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED });
+  await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED, scanned: true });
   await page.evaluate(() => { window.__mockInvokeHandlers.changed_demos = () => []; });
-  const notice = side(page).getByRole('status').filter({ hasText: 'This copy' });
+  const notice = side(page).locator('.highlights-better');
+  const review = side(page).locator('.highlights-review');
+  await expect(side(page).getByRole('status').filter({ hasText: 'This copy is damaged after 10:00. The good one is' })).toHaveCount(1);
   await expect(notice).toContainText('This copy is damaged after 10:00.');
   await expect(notice).toContainText('The good one is kalt_full.dem, 38:00, in E:/old league');
   // It says the damage, so today's warning isn't there twice; the card keeps its Repair.
@@ -124,8 +126,16 @@ test('a damaged demo with a whole copy in the project says so, and Switch brings
   await page.evaluate(() => [...document.querySelectorAll('.highlights-item button')].find((b) => b.textContent === 'Maybe').click());
   await expect(notice.getByRole('button', { name: 'Keep this one' })).toBeFocused();
 
+  // Refused while the other copy's file is gone, and the button is there to press again.
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => false); });
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(toast(page)).toContainText('Nothing was switched: the file of kalt_full.dem is gone');
+  await expect(notice.getByRole('button', { name: 'Switch to it' })).toBeFocused();
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => true); });
+
   await notice.getByRole('button', { name: 'Switch to it' }).click();
   await expect(side(page).locator('.highlights-title')).toHaveText('kalt_full.dem');
+  await expect(review).toBeFocused();
   await expect(page.locator('.demo-card')).toHaveCount(1);
   await expect(lines(page).first().locator('.highlights-note')).toHaveText('Three on the bridge');
   await expect(chosen(lines(page).first())).toHaveText('Maybe');
@@ -137,6 +147,7 @@ test('a damaged demo with a whole copy in the project says so, and Switch brings
   await expect(page.locator('.demo-card')).toHaveCount(2);
   await notice.getByRole('button', { name: 'Keep this one' }).click();
   await expect(notice).toHaveCount(0);
+  await expect(review).toBeFocused();
   await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
   await expect(card(page, NAMES.DAMAGED)).not.toContainText('Better copy');
 });

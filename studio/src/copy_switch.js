@@ -5,18 +5,25 @@
 // (queue_covered_demos.js, which makes this with its own steps), with Undo.
 
 import { betterCopyOf } from './better_copy.js';
+import { copyHolders } from './covered_demos.js';
 import { broughtAlong, rememberWork, undoWork } from './switch_undo.js';
 import { highlightsSetAside } from './set_aside.js';
 import { allFound, setAsideFoundIn } from './rescan_carry.js';
-import { namesFor } from './copy_names.js';
+import { NAMES_TOAST_MS, namesFor } from './copy_names.js';
 import { demoJobOf } from './queue_demo_jobs.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.COVERED_DEMOS;
 
-/** How long the messages naming the demos stay up. */
-const NAMES_TOAST_MS = 12000;
+/** Which rows were ticked before a switch: the one that left, whose tick passes to the
+ *  good copy, or both. */
+const ONLY_IT = 'only it';
+const BOTH = 'both';
+
+/** What betterCopyOf's answers go by: they are worked out again when one of these changes. */
+const shapeOf = (demos) => demos.flatMap((d) => [d, d.streaks, d.missing, d.damage, d.playback_frames, d.path]);
+const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
  * @param {object} steps  createQueueCoveredDemos' own app parts of these names, and of
@@ -27,22 +34,32 @@ export function createCopySwitch({
   getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
   isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals,
 }) {
-  // betterOf's answers for the queue `of`: asked for each row of a draw, and a demo's
-  // highlights only change between turns.
-  let answers = null;
+  // betterOf's answers and what they went by. Every card of a draw asks, and each mark
+  // draws the list again.
+  let known = { shape: [], holders: null, answers: new Map() };
+  // Checked once a turn, as the queue changes between turns, or with its list of demos.
+  let checked = null;
+
+  function answersNow() {
+    const demos = getDemos();
+    if (checked === demos) return known;
+    checked = demos;
+    queueMicrotask(() => { checked = null; });
+    const shape = shapeOf(demos);
+    if (!sameShape(shape, known.shape)) known = { shape, holders: null, answers: new Map() };
+    return known;
+  }
 
   /** The better copy of `demo` in the project (betterCopyOf's answer), or null, also
    *  for one the user chose to keep. */
   function betterOf(demo) {
     if (isKept(demo)) return null;
-    const demos = getDemos();
-    if (answers?.of !== demos) {
-      const mine = { of: demos, found: new Map() };
-      answers = mine;
-      queueMicrotask(() => { if (answers === mine) answers = null; });
+    const now = answersNow();
+    if (!now.answers.has(demo)) {
+      now.holders ??= copyHolders(getDemos());
+      now.answers.set(demo, betterCopyOf(demo, getDemos(), now.holders));
     }
-    if (!answers.found.has(demo)) answers.found.set(demo, betterCopyOf(demo, demos));
-    return answers.found.get(demo);
+    return now.answers.get(demo);
   }
 
   /** Why nothing can take `demo` out or put it back now, in words, or null. */
@@ -52,34 +69,42 @@ export function createCopySwitch({
   }
 
   /** Puts `demo` back after a switch to `better`, with the work as it was. */
-  function undoSwitch({ demo, better, at, ticked, before, after, inGroup }) {
+  function undoSwitch(done) {
+    const { demo, better, at, ticked, before, after, inGroup } = done;
     const demos = getDemos();
-    const isThere = demos.includes(better) && !demos.some((d) => d.path === demo.path);
-    const why = isThere ? heldBack(better) : S.SWITCH_UNDO_GONE;
-    if (why) {
-      toast(why, 'info', NAMES_TOAST_MS);
+    if (!demos.includes(better) || demos.some((d) => d.path === demo.path)) {
+      toast(S.SWITCH_UNDO_GONE, 'info', NAMES_TOAST_MS);
       return;
     }
-    const checked = new Set(checkedRows.get());
+    if (heldBack(better)) {
+      // Pressed, a message goes with its button: this one has it again.
+      sayWithUndo(S.SWITCH_UNDO_HELD, 'info', done);
+      return;
+    }
+    const rows = new Set(checkedRows.get());
     undoWork(before, after, getTakeIndex());
     if (inGroup) replaceInGroup(better, demo);
     onMoved(better.streaks);
     replaceDemos(demos.toSpliced(at, 0, demo));
-    if (ticked.demo) checked.add(demo.path);
-    if (!ticked.better) checked.delete(better.path);
-    checkedRows.set([...checked]);
+    if (ticked) rows.add(demo.path);
+    if (ticked === ONLY_IT) rows.delete(better.path);
+    checkedRows.set([...rows]);
     openDemo(demo);
     log(S.switchUndoneLog(demo.path, fileNameOf(better.path)));
     regroupMatches();
   }
 
+  function sayWithUndo(text, type, done) {
+    toast(text, type, NAMES_TOAST_MS, { action: { label: STRINGS.HIGHLIGHTS.UNDO, onClick: () => undoSwitch(done) } });
+  }
+
   /** The plan to switch `demo` to `better`, or why not, in words: `{ plan }` or `{ why }`.
    *  Asked again once the disk was looked at, as the queue can have changed meanwhile. */
   function planFor(demo, better) {
+    const found = getDemos().includes(demo) ? betterOf(demo) : null;
+    if (!better || found?.better !== better) return { why: S.SWITCH_NOTHING };
     const why = heldBack(demo) ?? heldBack(better);
     if (why) return { why };
-    const found = getDemos().includes(demo) ? betterCopyOf(demo, getDemos()) : null;
-    if (found?.better !== better) return { why: S.SWITCH_NOTHING };
     if (!allFound(demo, [{ found: setAsideFoundIn(demo, better) }])) {
       const { name, keepers } = namesFor({ demo, keepers: [better] });
       return { why: S.switchLacksWork(name, keepers[0]) };
@@ -98,8 +123,9 @@ export function createCopySwitch({
   function makeSwitch(plan) {
     const { demo, keepers: [better], moves } = plan;
     const at = getDemos().indexOf(demo);
-    const checked = checkedRows.get();
-    const ticked = { demo: checked.includes(demo.path), better: checked.includes(better.path) };
+    const rows = checkedRows.get();
+    const both = rows.includes(better.path) ? BOTH : ONLY_IT;
+    const ticked = rows.includes(demo.path) ? both : null;
     const before = rememberWork([better, demo], getTakeIndex());
     const claimed = new Set();
     const [done] = takeOut([plan], null, claimed);
@@ -108,9 +134,8 @@ export function createCopySwitch({
     log(S.switchedLog(demo.path, better.path));
     done.workLines.forEach((line) => log(line));
     const more = better.streaks.length - new Set(moves.map((m) => m.to)).size;
-    toast(S.switchedToast(namesFor(plan).keepers[0], { ...workTotals([done]), ...broughtAlong(before, better), more }), 'success', NAMES_TOAST_MS, {
-      action: { label: STRINGS.HIGHLIGHTS.UNDO, onClick: () => undoSwitch({ demo, better, at, ticked, before, after, inGroup: done.inGroup }) },
-    });
+    sayWithUndo(S.switchedToast(namesFor(plan).keepers[0], { ...workTotals([done]), ...broughtAlong(before, better), more }), 'success',
+      { demo, better, at, ticked, before, after, inGroup: done.inGroup });
     openDemo(better);
     regroupMatches();
   }

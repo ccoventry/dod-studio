@@ -37,7 +37,7 @@ import { hasWork, workLossLines, workText } from './split_carry.js';
 import { first } from './copy_order.js';
 import { gaveWayCount, highlightsSetAside, keepSetAside } from './set_aside.js';
 import { allFound, applyRescanWork, matchSetAside, setAsideFoundIn } from './rescan_carry.js';
-import { namesFor } from './copy_names.js';
+import { NAMES_TOAST_MS, namesFor } from './copy_names.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { queueProgress } from './queue_progress.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -50,9 +50,6 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.COVERED_DEMOS;
-
-/** How long the messages naming the demos stay up. */
-const NAMES_TOAST_MS = 12000;
 
 /** Demos a scan left out that get a log line each; the rest share one line of names. */
 export const LEFT_OUT_LINES_MAX = 20;

@@ -72,7 +72,7 @@ const REPAIRED = { repaired: true };
 export const REPAIRABLE_BYTES = 5000 * 30;
 
 /** Whether Repair may bring back part of `demo` that its scan couldn't read. */
-function hasUnreadPart(demo) {
+export function hasUnreadPart(demo) {
   return !!demo.damage && !(demo.damage.bytes_unread < REPAIRABLE_BYTES);
 }
 

@@ -6,53 +6,78 @@
 // copy is, and nothing said so. The new look's Demos page says it with a Switch
 // (better_copy_notice.js).
 //
+// A demo damaged at a gap is read only up to it, so its highlights, maps and length say
+// nothing of the rest. Another copy is called good for it only when its file is about as
+// large, or it is the whole of what a repair of this very demo gave: a short cut that
+// ends past the gap has less than Repair could bring back.
+//
 // Pure: nothing here touches the page, the disk or the queue.
 
-import { canStandIn, copiesBestFirst, copyHolders, cutOffMoves, isWholeCopy } from './covered_demos.js';
+import { canStandIn, copiesBestFirst, copyHolders, cutOffMoves, hasUnreadPart, isWholeCopy } from './covered_demos.js';
+import { hasKillClock } from './kill_clock.js';
+import { fileStem, isRepairOf, repairedFrom } from './repaired_names.js';
 import { recordingKind } from './same_highlight.js';
-import { repairedFrom } from './repaired_names.js';
 import { scannedCutOff } from './repair_view.js';
 import { scanIsCurrent } from './scan_version.js';
 
 /** What is wrong with the copy that has a better one. */
 export const WORSE = Object.freeze({ DAMAGED: 'damaged', CUT_OFF: 'cutOff', SHORTER: 'shorter', OTHER: 'other' });
 
-/** How much longer the better copy must be to be called longer: a rewritten copy
- *  gains or loses a frame or two. */
-const LONGER_SHARE = 0.01;
+/** How much longer the better copy must be to be called longer, and how much smaller its
+ *  file can be than a damaged one's and still have all of it: a rewritten copy gains or
+ *  loses a frame or two. */
+const SAME_SHARE = 0.01;
 
-function whatIsWorse(demo, better) {
-  if (scannedCutOff(demo)) return WORSE.CUT_OFF;
-  if (demo.damage) return WORSE.DAMAGED;
-  const more = (better.playback_frames || 0) - (demo.playback_frames || 0);
-  return more > (better.playback_frames || 0) * LONGER_SHARE ? WORSE.SHORTER : WORSE.OTHER;
+/** A demo's file size in bytes, which its key starts with (`<size>-<hash>`). */
+const sizeOf = (demo) => Number(/^(\d+)-/.exec(demo.file_key || '')?.[1] ?? NaN);
+
+/** Whether the demo at `path` is a repaired copy of the one at `original`, not a Split
+ *  Maps piece of one. */
+function isWholeRepairOf(path, original) {
+  return isRepairOf(path, original) && /_repaired(-\d+)?$/.test(fileStem(path));
 }
 
-/** Whether two demos can be one recording, before their kills are compared. */
-function mayBeCopies(a, b) {
-  const kind = recordingKind(a);
-  return kind !== null && kind === recordingKind(b) && !!a.map_name
-    && String(a.map_name).toLowerCase() === String(b.map_name || '').toLowerCase();
+/** Whether `better` has what `demo`'s scan couldn't read of it, as far as can be told. */
+function hasUnread(better, demo) {
+  return !hasUnreadPart(demo) || isWholeRepairOf(better.path, demo.path)
+    || sizeOf(better) >= sizeOf(demo) * (1 - SAME_SHARE);
+}
+
+/** What `demo` lacks that `better` has (WORSE), or null when only the files' age or names
+ *  put one before the other. */
+function whatIsWorse(demo, better) {
+  if (scannedCutOff(demo) && !hasUnreadPart(demo)) return WORSE.CUT_OFF;
+  if (demo.damage) return WORSE.DAMAGED;
+  const more = (better.playback_frames || 0) - (demo.playback_frames || 0);
+  if (more > (better.playback_frames || 0) * SAME_SHARE) return WORSE.SHORTER;
+  const faultOnlyIn = (has) => has(demo) && !has(better);
+  const faults = [(d) => d.no_camera_data === true, (d) => !hasKillClock(d), (d) => d.stall_stop_secs > 0];
+  return faults.some(faultOnlyIn) ? WORSE.OTHER : null;
+}
+
+/** The demos of `demos` that may be copies of `demo`: those that share a highlight with
+ *  it, or, for one damaged before its first highlight, its file's size and start. */
+function copiesOf(demo, demos, holders) {
+  if (demo.streaks?.length > 0) return [...new Set(demo.streaks.flatMap((s) => (holders.get(s) || []).map((h) => h.demo)))];
+  if (!demo.damage) return [];
+  return demos.filter((d) => d !== demo && d.file_key === demo.file_key && recordingKind(d) !== null && recordingKind(d) === recordingKind(demo));
 }
 
 /**
  * The best copy of `demo` in `demos` that is better than it and has all of it the scan
  * could read: `{ better, worse, repaired, moves }`, or null. `worse` is one of WORSE,
  * `repaired` whether the better one is a repaired copy, and `moves` findCoveredDemos'
- * for it. A demo with no highlights is told by its file's size and start alone, as a
- * copy damaged on the way keeps both.
+ * for it. `holders` is copyHolders' answer for `demos`, the slow part.
  */
-export function betterCopyOf(demo, demos) {
+export function betterCopyOf(demo, demos, holders = copyHolders(demos)) {
   if (demo.missing || !scanIsCurrent(demo) || !(demo.signon_maps?.length > 0)) return null;
-  const others = demos.filter((d) => d !== demo && scanIsCurrent(d) && !d.missing && mayBeCopies(demo, d));
-  if (others.length === 0) return null;
-  const holders = copyHolders([demo, ...others]);
   const none = new Set();
-  const isCopy = (d) => (demo.streaks?.length > 0
-    ? cutOffMoves(demo, [d], holders) !== null
-    : !!demo.damage && !!demo.file_key && d.file_key === demo.file_key);
-  const copies = others.filter((d) => canStandIn(d, demo, none) && isWholeCopy(d, demo) && isCopy(d));
+  const isGood = (d) => !d.missing && scanIsCurrent(d) && canStandIn(d, demo, none) && isWholeCopy(d, demo)
+    && hasUnread(d, demo) && cutOffMoves(demo, [d], holders) !== null;
+  const copies = copiesOf(demo, demos, holders).filter(isGood);
+  if (copies.length === 0) return null;
   const [better] = copiesBestFirst([demo, ...copies], { gone: none });
-  if (better === demo) return null;
-  return { better, worse: whatIsWorse(demo, better), repaired: repairedFrom(better.path) !== null, moves: cutOffMoves(demo, [better], holders) };
+  const worse = better === demo ? null : whatIsWorse(demo, better);
+  if (!worse) return null;
+  return { better, worse, repaired: repairedFrom(better.path) !== null, moves: cutOffMoves(demo, [better], holders) };
 }

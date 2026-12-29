@@ -125,7 +125,6 @@ html.new-ui #detail-pane .detail-damage-warning button {
 
 /* A demo the project has a better copy of. Its line says the damage too, so the damage
    warning goes while it is there; Repair stays on the demo's card. */
-.highlights-better-area[hidden],
 html.new-ui .highlights-says-damage .detail-damage-warning {
   display: none;
 }
@@ -158,6 +157,11 @@ html.new-ui .highlights-says-damage .detail-damage-warning {
   margin-top: 2px;
   font-size: 13px;
   color: var(--muted);
+}
+
+html.new-ui #detail-pane .highlights-better button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
 }
 
 html.new-ui #detail-pane .highlights-better-keep {

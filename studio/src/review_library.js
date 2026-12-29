@@ -167,6 +167,15 @@ export function createReviewLibrary({
     pending.get(key).changes.set(id, streak);
   }
 
+  /** `streak`, or, once it has nothing to save, the same highlight in another queued copy
+   *  of `demo`'s file that has: the two share one saved mark, and a switch between copies
+   *  or its Undo (copy_switch.js) empties one of them and leaves the other as it was. */
+  function workOfCopy(demo, id, streak) {
+    if (hasLibraryWork(streak)) return streak;
+    const copies = getDemos().filter((d) => d !== demo && demoKey(d) === demoKey(demo));
+    return copies.flatMap((d) => d.streaks || []).find((s) => highlightId(s) === id && hasLibraryWork(s)) ?? streak;
+  }
+
   /** Writes what changed now, after any write already under way. Resolves
    *  once it is on disk (or failed). */
   function flush() {
@@ -212,7 +221,8 @@ export function createReviewLibrary({
         }
         if (signatures.get(streak) === signature) continue;
         signatures.set(streak, signature);
-        queueChange(key, fileNameOf(demo.path), highlightId(streak), streak);
+        const id = highlightId(streak);
+        queueChange(key, fileNameOf(demo.path), id, workOfCopy(demo, id, streak));
       }
     }
     rememberQueue();

@@ -4,6 +4,9 @@
 
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 
+/** How long a message that names demos stays up. */
+export const NAMES_TOAST_MS = 12000;
+
 /** `demo`'s and its keepers' names for a message: file names, with the
  *  folder added when a copy has the same name. */
 export function namesFor({ demo, keepers }) {
