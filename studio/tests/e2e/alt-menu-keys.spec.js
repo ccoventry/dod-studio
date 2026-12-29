@@ -200,3 +200,24 @@ test('a right click on a text box closes an open File menu, so the keys belong t
   await expect(page.locator('.context-menu-item.active')).toHaveText('Paste');
   await expect(search).toBeFocused();
 });
+
+test('a right-click menu over a line of the open File menu leaves File open as the Menu key comes up (#1111)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.keyboard.press('Alt+f');
+  await expect(file).toHaveClass(/open/);
+  // The menu that a line's own key down opens, by the app's one way to make one.
+  await page.evaluate(async () => {
+    const { createContextMenu } = await import('/src/context_menu.js');
+    createContextMenu().open({ at: { x: 200, y: 200 }, items: [{ label: 'Copy Path' }], focusFirst: true });
+  });
+  const item = page.locator('.context-menu-item');
+  await expect(item).toBeFocused();
+  // Then Windows' own event for the key, on what has the focus.
+  await item.evaluate((el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0 })));
+  await expect(item).toBeFocused();
+  await expect(file).toHaveClass(/open/);
+  // Anywhere else closes both.
+  await page.evaluate(() => document.querySelector('#master-demo-table').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  await expect(item).toHaveCount(0);
+  await expect(file).not.toHaveClass(/open/);
+});
