@@ -370,6 +370,7 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     let sorted = skip_known(
         vec![a, b.clone(), c.clone()],
         &known,
+        &mut read_whole(&scratch),
         &|| false,
         &mut |done, total| reported.push((done, total)),
     )
@@ -384,6 +385,11 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     assert!(sorted.copies.is_empty());
     // Another size, which the analyzer cache tells by itself.
     assert!(sorted.replaced.is_empty());
+}
+
+/// The memory of whole demos read, in `scratch`.
+fn read_whole(scratch: &Scratch) -> WholeFiles<'static> {
+    WholeFiles::new(scratch.path().join("audit_keys.json"), &|| false)
 }
 
 /// #1972: a copy damaged after its start put over a queued demo is scanned
@@ -413,6 +419,7 @@ fn a_queued_demos_end_is_compared_or_filled_in() {
         skip_known(
             vec![a.clone()],
             std::slice::from_ref(known),
+            &mut read_whole(&scratch),
             &|| false,
             &mut |_, _| {},
         )
@@ -433,6 +440,59 @@ fn a_queued_demos_end_is_compared_or_filled_in() {
     assert_eq!(sorted.replaced, vec![a.clone()]);
 }
 
+/// A copy damaged in its middle has the size, start and end of the whole demo
+/// (#1584). It is scanned beside it, and the page hears that it is no copy,
+/// where a true one of either is skipped.
+#[test]
+fn a_copy_damaged_in_its_middle_is_scanned_and_said_to_differ() {
+    let scratch = Scratch::new("skip_damaged_middle");
+    let bytes = vec![7u8; 400_000];
+    let mut damaged = bytes.clone();
+    damaged[150_000..200_000].fill(0);
+    let demo = |name: &str, bytes: &[u8]| {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let (whole, stick) = (demo("whole.dem", &bytes), demo("stick.dem", &damaged));
+    let (again, stick_again) = (demo("again.dem", &bytes), demo("stick 2.dem", &damaged));
+    let row = queued_row(KnownDemo {
+        cut_off: false,
+        path: whole.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&whole).unwrap(),
+        file_tail: DemoEnd::of(&whole).map(|end| end.text().to_owned()),
+    });
+    let sorted = skip_known(
+        vec![again.clone(), stick_again.clone(), stick.clone()],
+        &[row],
+        &mut read_whole(&scratch),
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(sorted.to_scan, vec![stick.clone()]);
+    let mut copies: Vec<_> = sorted
+        .copies
+        .iter()
+        .map(|c| (PathBuf::from(&c.path), PathBuf::from(&c.same_as), c.queued))
+        .collect();
+    copies.sort();
+    assert_eq!(
+        copies,
+        [
+            (again.clone(), whole.clone(), true),
+            (stick_again, stick.clone(), false)
+        ]
+    );
+    let mut differing: Vec<_> = sorted
+        .differing
+        .iter()
+        .map(|d| (PathBuf::from(&d.path), PathBuf::from(&d.other)))
+        .collect();
+    differing.sort();
+    assert_eq!(differing, [(stick.clone(), again), (stick, whole)]);
+}
+
 /// Cancel during the "checking which demos are already queued" step ends it
 /// at the file where the stop was asked, not after the whole folder (#1992):
 /// the step returns nothing and no further file is keyed.
@@ -447,9 +507,13 @@ fn cancel_stops_keying_at_the_file_it_was_asked_on() {
         })
         .collect();
     let keyed = std::cell::Cell::new(0u32);
-    let out = skip_known(files, &[], &|| keyed.get() >= 3, &mut |done, _| {
-        keyed.set(done)
-    });
+    let out = skip_known(
+        files,
+        &[],
+        &mut read_whole(&scratch),
+        &|| keyed.get() >= 3,
+        &mut |done, _| keyed.set(done),
+    );
     assert!(out.is_none());
     assert_eq!(keyed.get(), 3, "no file past the stop is keyed");
 }
@@ -485,6 +549,7 @@ fn identical_copies_are_skipped_before_parsing() {
             queued.clone(),
         ],
         &known,
+        &mut read_whole(&scratch),
         &|| false,
         &mut |_, _| {},
     )
@@ -665,6 +730,7 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     let sorted = skip_known(
         vec![copy.clone(), demo.clone()],
         &known.map(queued_row),
+        &mut read_whole(&scratch),
         &|| false,
         &mut |_, _| {},
     )
@@ -701,6 +767,7 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     let sorted = skip_known(
         vec![demo.clone(), kept.clone(), lone.clone()],
         &[],
+        &mut read_whole(&scratch),
         &|| false,
         &mut |_, _| {},
     )
@@ -758,7 +825,8 @@ fn a_whole_demo_beside_its_cut_off_copy(end_saved: bool) {
     };
     let scan = |paths: &[&PathBuf], known: &[QueuedDemo]| {
         let paths = paths.iter().map(|p| p.to_path_buf()).collect();
-        let sorted = skip_known(paths, known, &|| false, &mut |_, _| {}).unwrap();
+        let mut whole = read_whole(&scratch);
+        let sorted = skip_known(paths, known, &mut whole, &|| false, &mut |_, _| {}).unwrap();
         let copies: Vec<_> = sorted
             .copies
             .into_iter()

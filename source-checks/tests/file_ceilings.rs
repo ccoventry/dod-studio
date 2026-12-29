@@ -98,8 +98,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `flag_tags`, and the game's maps, passed to each demo's facts
     // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
     // test-made demos out and its count goes to the page and the log (which
-    // demos those are is `hl_demo_auditor::test_demos`').
-    ("studio/src-tauri/src/scan_manager.rs", 1230),
+    // demos those are is `hl_demo_auditor::test_demos`'). +8: the demos that
+    // only look like copies go to the page and what reading them cost to the
+    // log (#1584); telling them is scan_copies.rs's and native's whole_files.rs's.
+    ("studio/src-tauri/src/scan_manager.rs", 1238),
     ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860

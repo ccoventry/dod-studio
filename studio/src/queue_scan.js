@@ -272,10 +272,10 @@ export function createQueueScan({
       }
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
-      // by key before parsing (`unparsedCopies`, each naming the queued or
-      // scanned demo it copies); the split below is a fallback for any that
-      // reach here parsed.
-      const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned);
+      // before parsing (`unparsedCopies`, each naming the queued or scanned
+      // demo it copies); the split below is a fallback for any that reach
+      // here parsed. Those it read whole and found to be none are said.
+      const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned, outcome.differing);
       // A protocol-47 original kept beside its converted demo (#1553) is
       // not the same file, so it is never offered in that row's place, and
       // picked on its own it would add nothing without a word: say why.

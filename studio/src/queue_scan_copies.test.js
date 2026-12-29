@@ -85,6 +85,16 @@ describe('a scan and copies of one recording', () => {
     expect(cancelled.offerIdenticalCopies.mock.calls.flatMap(([copies]) => copies)).toEqual([]);
   });
 
+  it('adds a demo with a row\'s size, start and end that the scan read whole and found to differ', async () => {
+    const alike = { file_key: '10-aa', file_tail: 'e1' };
+    const [whole, stick] = [{ ...demoOf('whole', [1, 2]), ...alike }, { ...demoOf('stick', [1]), ...alike }];
+    h.outcome = { demos: [stick], unchanged: 0, copies: [], differing: [{ path: stick.path, other: whole.path }], cancelled: false };
+    const t = make([whole]);
+    await t.scan.triggerAutoScan([stick.path], { pickedFiles: true });
+    expect(t.demos).toEqual([whole, stick]);
+    expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+  });
+
   it('counts no demo it left out as added before a cancel', async () => {
     const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
     h.outcome = { demos: [short], unchanged: 0, copies: [], cancelled: true };

@@ -4,6 +4,7 @@
 
 use crate::scan_manager::ScanCap;
 use native::utils::plural::counted;
+use native::whole_files::Reads;
 use std::fmt::Display;
 
 /// Scan paths that no longer exist, comma-separated in `paths`.
@@ -24,6 +25,16 @@ pub const CANCELLED_WHILE_CHECKING_NEW: &str =
 /// (#1737): it stops nothing that is running.
 pub fn cancel_ignored(asked: impl Display, running: impl Display) -> String {
     format!("[scan] Cancel for scan {asked} does not match the running scan {running}")
+}
+
+/// Demos read whole because another has their size, start and end (#1584).
+pub fn whole_demos_read(reads: &Reads) -> String {
+    let which = counted(reads.files, "demo", "demos");
+    format!(
+        "[scan] Read {which} whole ({} MB in {} ms) to tell copies of one size, start and end apart",
+        reads.bytes / 1_000_000,
+        reads.time.as_millis()
+    )
 }
 
 /// Queued demos whose file is another of the same size now (#1972).
@@ -111,6 +122,15 @@ mod tests {
 
     #[test]
     fn scan_lines_keep_their_wording() {
+        let reads = Reads {
+            files: 2,
+            bytes: 161_000_000,
+            time: std::time::Duration::from_millis(412),
+        };
+        assert_eq!(
+            whole_demos_read(&reads),
+            "[scan] Read 2 demos whole (161 MB in 412 ms) to tell copies of one size, start and end apart"
+        );
         assert_eq!(
             replaced_demos(1),
             "[scan] 1 demo in the queue has another file of the same size now: read in full, not from the cache"

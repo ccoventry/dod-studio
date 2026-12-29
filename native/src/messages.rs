@@ -67,6 +67,7 @@ pub mod test_demos;
 pub mod tool_versions;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
+pub mod whole_files;
 pub mod windows_drive;
 
 use std::fmt::Display;

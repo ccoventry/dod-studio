@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
+use crate::scan_copies::DifferingDemos;
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use hl_demo_auditor::repair::lost_directory_in;
 use hl_demo_auditor::test_demos::TestDemoFilter;
@@ -17,6 +18,7 @@ use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
 use native::sys::folder_walk::{Kind, Step, Walker};
+use native::whole_files::WholeFiles;
 use serde::{Deserialize, Serialize};
 
 /// Same shape as `capture_manager`'s `PATCH_CONCURRENCY`, for
@@ -143,6 +145,11 @@ pub struct ScanOutcome {
     pub unchanged: u32,
     #[serde(default)]
     pub copies: Vec<ScanCopy>,
+    /// Of the demos parsed, those with the key and end of a queued demo or of
+    /// another file of the scan that aren't copies of it: read whole, the two
+    /// differ (#1584). The page has only keys and ends to go by.
+    #[serde(default)]
+    pub differing: Vec<DifferingDemos>,
     /// Of the unchanged demos, those whose row has no `file_tail` yet, each
     /// with it (`scan_known::QueuedDemo::look_at`, #1972).
     #[serde(default)]
@@ -184,8 +191,8 @@ pub struct ScanOutcome {
     pub cap: ScanCap,
 }
 
-/// A scanned file with the same key and end as a queued demo at another path,
-/// or as another file in the same scan: the same demo under another name.
+/// A scanned file that is a queued demo at another path, or another file in
+/// the same scan, under another name (`scan_copies`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanCopy {
     pub path: String,
@@ -614,6 +621,8 @@ struct SortedFiles {
     /// Those of them whose rows have no end yet, with it.
     file_tails: Vec<KnownDemo>,
     copies: Vec<ScanCopy>,
+    /// Of `to_scan`, those that only look like copies.
+    differing: Vec<DifferingDemos>,
     /// Of `to_scan`, the queued demos whose file is another of the same size
     /// now, which the analyzer cache may not tell from the one it read.
     replaced: Vec<PathBuf>,
@@ -624,15 +633,16 @@ struct SortedFiles {
 /// copies skipped: files at a path `known` doesn't have that are a queued demo,
 /// or another file in this scan (`scan_copies`). A whole demo over or beside a
 /// copy of it cut off before its end is neither (#2059). Only a file's key
-/// (size and first 64 KB) is read and, where it fits, the last 64 KB, never the
-/// demo. That still takes seconds over a folder of hundreds of demos on a cold
-/// disk, so `on_key(done, total)` reports each file once both were read.
-/// `cancelled` is asked before each file is looked at (#1992): a stop ends the
-/// step after the file being read and returns `None`, so a Cancel Scan click
-/// never waits for the whole folder.
+/// (size and first 64 KB) is read and, where it fits, the last 64 KB, and where
+/// that fits too the demo, once (`whole`). That still takes seconds over a
+/// folder of hundreds of demos on a cold disk, so `on_key(done, total)` reports
+/// each file once all of it was read. `cancelled` is asked before each file is
+/// looked at (#1992): a stop ends the step after the file being read and
+/// returns `None`, so a Cancel Scan click never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[QueuedDemo],
+    whole: &mut WholeFiles<'_>,
     cancelled: &dyn Fn() -> bool,
     on_key: &mut dyn FnMut(u32, u32),
 ) -> Option<SortedFiles> {
@@ -655,7 +665,7 @@ fn skip_known(
     let comparable = known
         .iter()
         .filter(|k| !k.outdated || k.demo.file_tail.is_some());
-    let mut files = crate::scan_copies::ScannedFiles::beside(comparable.map(|k| &k.demo));
+    let mut files = crate::scan_copies::ScannedFiles::beside(comparable.map(|k| &k.demo), whole);
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
@@ -676,9 +686,17 @@ fn skip_known(
         on_key(i as u32 + 1, total);
         entries.push((path, key, queued));
     }
-    let mut identical = files.into_copies();
+    // Stopped in the last file, which then tells nothing.
+    if cancelled() {
+        return None;
+    }
+    let found = files.into_copies();
+    let mut identical = found.of;
 
-    let mut sorted = SortedFiles::default();
+    let mut sorted = SortedFiles {
+        differing: found.differing,
+        ..SortedFiles::default()
+    };
     for (path, key, queued) in entries {
         match queued {
             Some(QueuedFile::Unchanged { end_to_save }) => {
@@ -748,6 +766,7 @@ fn end_cancelled_before_parse(
         demos: Vec::new(),
         unchanged: 0,
         copies: Vec::new(),
+        differing: Vec::new(),
         file_tails: Vec::new(),
         cancelled: true,
         cached: 0,
@@ -928,24 +947,36 @@ pub async fn scan_directory_impl(
         // every demo in it, 5-10 s each.
         let keying_started = std::time::Instant::now();
         let last_keying_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
-        let Some(sorted) = skip_known(list, &known, &cancel_token, &mut |done, total| {
-            let now_ms = keying_started
-                .elapsed()
-                .as_millis()
-                .min(u32::MAX as u128 - 1) as u32;
-            if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
-                return;
-            }
-            events.emit(serde_json::json!({
-                "scanned": 0,
-                "found": 0,
-                "status": keying_status_line(done, total),
-                "cancelled": false,
-                "keying": true,
-                "keyed": done,
-                "total": total,
-            }));
-        }) else {
+        let mut whole = WholeFiles::new(crate::audit_manager::key_cache_file(), &cancel_token);
+        let sorted = skip_known(
+            list,
+            &known,
+            &mut whole,
+            &cancel_token,
+            &mut |done, total| {
+                let now_ms = keying_started
+                    .elapsed()
+                    .as_millis()
+                    .min(u32::MAX as u128 - 1) as u32;
+                if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
+                    return;
+                }
+                events.emit(serde_json::json!({
+                    "scanned": 0,
+                    "found": 0,
+                    "status": keying_status_line(done, total),
+                    "cancelled": false,
+                    "keying": true,
+                    "keyed": done,
+                    "total": total,
+                }));
+            },
+        );
+        let reads = whole.finish();
+        if reads.files > 0 {
+            log_markdown(&crate::messages::scan::whole_demos_read(&reads));
+        }
+        let Some(sorted) = sorted else {
             // Cancelled while checking which demos are queued (#1992).
             log_markdown(crate::messages::scan::CANCELLED_WHILE_CHECKING_NEW);
             return Ok(end_cancelled_before_parse(&events, cap));
@@ -956,6 +987,7 @@ pub async fn scan_directory_impl(
             unchanged,
             file_tails,
             copies,
+            differing,
             replaced,
         } = sorted;
         let cache_root = native::analyzer_cache_root();
@@ -1183,6 +1215,7 @@ pub async fn scan_directory_impl(
             demos: results,
             unchanged,
             copies,
+            differing,
             file_tails,
             cancelled: was_cancelled,
             cached,
