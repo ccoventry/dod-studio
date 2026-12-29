@@ -5,9 +5,9 @@ use std::fmt::Display;
 
 use hl_demo_auditor::Likeness;
 
-use crate::demo_backup::{CompareReport, CopyReport, FailedDemo, Scan, ScannedDemo};
+use crate::demo_backup::{CompareReport, CopyReport, FailedDemo, Found, Scan, ScannedDemo};
 use crate::utils::duration_text::duration_text;
-use crate::utils::plural::counted;
+use crate::utils::plural::{counted, plural};
 
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 const BYTES_PER_GB: f64 = 1024.0 * BYTES_PER_MB;
@@ -139,9 +139,9 @@ pub fn copy_differs(path: impl Display) -> String {
     )
 }
 
-/// The backup folder went away while demos were copied to it.
+/// The backup folder went away while demos were copied to it or compared.
 pub fn backup_folder_gone(folder: impl Display) -> String {
-    format!("{folder} can't be reached any more, so the backup stopped.")
+    format!("{folder} can't be reached any more, so Studio stopped.")
 }
 
 pub fn scan_started(folders: usize, backups: usize) -> String {
@@ -258,7 +258,7 @@ fn named<T>(items: &[T], what: &str, text: impl Fn(&T) -> String) -> Vec<String>
     lines
 }
 
-/// Comparing a file whole would download it.
+/// Comparing a file in full would download it.
 pub fn only_in_the_cloud(path: impl Display) -> String {
     format!("{path} is only in the cloud, and comparing it would download it.")
 }
@@ -268,35 +268,56 @@ pub fn is_the_demo(path: impl Display) -> String {
     format!("{path} is the demo itself by another path, so it is no backup.")
 }
 
+/// A match has the demo's size, start and end, and something else in between.
+/// Which of the two is the good one, a compare can't tell.
+pub fn differs_in_the_middle(copy: impl Display) -> String {
+    format!(
+        "{copy} starts and ends as this demo does but is not the same in between: one of the two is damaged or was changed. Keep both until you know which."
+    )
+}
+
 pub fn compare_started(count: usize) -> String {
     format!(
-        "[demo backup] comparing {} with their copies whole",
-        demos(count)
+        "[demo backup] comparing {} with {} copies in full",
+        demos(count),
+        plural(count, "its", "their")
     )
 }
 
 pub fn compare_not_started(why: impl Display) -> String {
-    format!("[demo backup] nothing compared whole: {why}")
+    format!("[demo backup] nothing compared in full: {why}")
 }
 
-/// How a compare job ended: a line for each copy that differs and each failure,
-/// then what it came to.
+/// How a compare job ended: a line for each copy that isn't the same and each
+/// demo that wasn't compared, then what it came to.
 pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
-    let (same, differ): (Vec<_>, Vec<_>) = report.compared.iter().partition(|c| c.same);
-    let mut lines = named(&differ, "different", |c| {
-        format!("{} is not the same as {}", c.copy, c.demo)
+    let count = |found: Found| report.compared.iter().filter(|c| c.found == found).count();
+    let others: Vec<_> = report
+        .compared
+        .iter()
+        .filter(|c| c.found != Found::Same)
+        .collect();
+    let mut lines = named(&others, "no sure backup", |c| {
+        format!("of {}: {}", c.demo, c.why.as_deref().unwrap_or_default())
     });
     lines.extend(failed(&report.failed, "compared"));
-    let ended = match report.cancelled {
-        true => "comparing whole cancelled",
-        false => "compared whole",
+    if report.from_memory > 0 {
+        lines.push(format!(
+            "[demo backup] {} could only be compared with what Windows holds in memory: the drive takes no other read",
+            counted(report.from_memory, "file", "files")
+        ));
+    }
+    let ended = match (&report.stopped, report.cancelled) {
+        (Some(why), _) => format!("comparing in full stopped ({why})"),
+        (None, true) => "comparing in full cancelled".to_string(),
+        (None, false) => "compared in full".to_string(),
     };
+    let (same, different) = (count(Found::Same), count(Found::Different));
     lines.push(format!(
-        "[demo backup] {ended} after {}: {} the same, {} different, {} not compared",
+        "[demo backup] {ended} after {}: {same} the same, {different} different, {} unreadable or in doubt, {} not compared",
         duration_text(secs),
-        same.len(),
-        differ.len(),
-        report.failed.len()
+        others.len() - different,
+        demos(report.failed.len())
     ));
     lines
 }
@@ -420,27 +441,48 @@ mod tests {
 
     #[test]
     fn a_compare_names_the_copies_that_differ() {
-        let compared = |copy: &str, same| ComparedCopy {
+        let compared = |copy: &str, found| ComparedCopy {
             demo: "D:/a.dem".into(),
             copy: copy.into(),
-            same,
+            found,
+            read_whole_at: None,
+            why: (found != Found::Same).then(|| format!("{copy} is bad")),
         };
-        let report = CompareReport {
-            compared: vec![compared("E:/1.dem", false), compared("E:/2.dem", true)],
+        let mut report = CompareReport {
+            compared: vec![
+                compared("E:/1.dem", Found::Different),
+                compared("E:/2.dem", Found::Unreadable),
+                compared("E:/3.dem", Found::Same),
+            ],
             failed: vec![FailedDemo {
                 path: "D:/b.dem".into(),
                 why: "why".into(),
             }],
-            cancelled: false,
+            from_memory: 1,
+            ..CompareReport::default()
         };
         assert_eq!(
             compare_ended(&report, 2.1),
             [
-                "[demo backup] different: E:/1.dem is not the same as D:/a.dem",
+                "[demo backup] no sure backup: of D:/a.dem: E:/1.dem is bad",
+                "[demo backup] no sure backup: of D:/a.dem: E:/2.dem is bad",
                 "[demo backup] not compared: why",
-                "[demo backup] compared whole after 2.1 s: 1 the same, 1 different, 1 not compared",
+                "[demo backup] 1 file could only be compared with what Windows holds in memory: the drive takes no other read",
+                "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 unreadable or in doubt, 1 demo not compared",
             ]
         );
+        report.cancelled = true;
+        let last = |report: &CompareReport| compare_ended(report, 2.1).pop().unwrap();
+        assert!(last(&report).contains("comparing in full cancelled after"));
+        report.stopped = Some("it is gone".into());
+        assert!(last(&report).contains("stopped (it is gone) after"));
+    }
+
+    #[test]
+    fn a_differing_copy_is_not_blamed_and_one_demo_has_its_copies() {
+        assert!(differs_in_the_middle("E:/a.dem").ends_with("Keep both until you know which."));
+        assert!(compare_started(1).contains("1 demo with its copies"));
+        assert!(compare_started(2).contains("2 demos with their copies"));
     }
 
     #[test]

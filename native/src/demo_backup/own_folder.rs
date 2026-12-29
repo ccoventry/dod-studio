@@ -24,6 +24,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use hl_demo_auditor::{KeyCache, canonical_unopened, stamp_unopened};
+
 use super::layout::Root;
 use crate::sys::one_folder::{Folders, KnownFolders, TRIES};
 use crate::sys::streaming_drive::{DriveKind, StreamingDrives};
@@ -303,6 +305,24 @@ impl<'a> OwnFolders<'a> {
         told == Folders::One
     }
 
+    /// [`Self::tell`], where a copy that `cache` says Studio made of `demo` is
+    /// in doubt only when the drives say that it is the demo by now.
+    pub(super) fn tell_also_own_copies(
+        &mut self,
+        demo: (&Path, &Path),
+        copy: (&Path, &Path),
+        cache: &KeyCache,
+        in_cloud: &mut dyn FnMut(&Path) -> bool,
+    ) -> Folders {
+        if !is_made_from(copy.0, demo.0, cache) {
+            return self.tell(demo, copy, in_cloud);
+        }
+        match self.is_the_demo_now(demo, copy, in_cloud) {
+            true => Folders::One,
+            false => Folders::Apart,
+        }
+    }
+
     /// Whether `copy` may be a demo, once every demo was asked about.
     pub(super) fn is_in_doubt(&self, copy: &Path) -> bool {
         let of_trees = self.trees.iter().any(|((_, backups), (told, _))| {
@@ -313,6 +333,14 @@ impl<'a> OwnFolders<'a> {
             .is_some_and(|f| self.folders_in_doubt.contains(f));
         of_trees || self.in_doubt.contains(copy) || (is_beside_one && !self.sure.contains(copy))
     }
+}
+
+/// Whether Studio made the file at `copy` from `demo`.
+fn is_made_from(copy: &Path, demo: &Path, cache: &KeyCache) -> bool {
+    let remembered =
+        stamp_unopened(copy).and_then(|stamp| cache.sure_entry(&canonical_unopened(copy), stamp));
+    let made_from = remembered.and_then(|entry| entry.copy_of);
+    made_from.is_some_and(|made_from| made_from == canonical_unopened(demo))
 }
 
 fn is_one_name(a: &Path, b: &Path) -> bool {

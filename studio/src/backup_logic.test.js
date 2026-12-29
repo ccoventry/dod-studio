@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
-  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyProgressView,
+  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
   copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 
@@ -46,10 +46,10 @@ describe('a demo\'s state (#1331)', () => {
   });
 
   it('says which copies were compared whole', () => {
-    expect(stateTitle(demo('a', [bySize, whole]))).toBe('Compared whole: every byte of the copy was the same.');
+    expect(stateTitle(demo('a', [bySize, whole]))).toBe('Compared in full: every byte of the copy was the same.');
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
     const day = new Date(at * 1000).toLocaleDateString();
-    expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared whole on ${day}: every byte of the copy was the same.`);
+    expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared in full on ${day}: every byte of the copy was the same.`);
     expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
   });
@@ -147,25 +147,50 @@ describe('Compare in Full', () => {
     expect(demosToCompare(demos)).toEqual([{ demo: 'a', copies: [ends.path, other.path] }]);
   });
 
-  it('turns a demo to backed up only for a copy that was the same', () => {
-    const report = {
-      compared: [
-        { demo: 'a', copy: ends.path, same: false }, { demo: 'a', copy: other.path, same: true },
-        { demo: 'b', copy: ends.path, same: false },
-      ],
-      failed: [{ path: 'c', why: 'c changed' }],
-      cancelled: false,
-    };
-    const [a, b, c, d] = afterCompare([demo('a', [ends, other]), demo('b', [ends]), demo('c', [ends]), demo('d', [ends])], report, 7999);
-    expect(a.copies).toEqual([{ ...other, likeness: 'whole', read_whole_at: 7 }]);
-    expect([demoState(a), a.different]).toEqual(['whole', [ends.path]]);
-    // A damaged copy is no backup, and is copied again.
-    expect([demoState(b), b.different]).toEqual(['missing', [ends.path]]);
-    expect(demosToCopy([b])).toEqual([b]);
-    expect([demoState(c), c.failed]).toEqual(['ends', 'Not compared: c changed']);
+  const result = (d, copy, found, more = {}) => ({ demo: d, copy: copy.path, found, read_whole_at: 5, why: found === 'same' ? null : `${copy.path} ${found}`, ...more });
+  const report = (compared, more = {}) => ({ compared, failed: [], cancelled: false, stopped: null, ...more });
+
+  it('turns a demo to backed up only for a copy that was the same, listed first', () => {
+    const done = report([result('a', ends, 'different'), result('a', other, 'same')]);
+    const [a, d] = afterCompare([demo('a', [bySize, ends, other]), demo('d', [ends])], done);
+    // The day is the one the copy was read, not today.
+    expect(a.copies).toEqual([{ ...other, likeness: 'whole', read_whole_at: 5 }, bySize]);
+    expect([demoState(a), a.noBackup]).toEqual(['whole', ['E:\\b\\x.dem different']]);
     expect(demoState(d)).toBe('ends');
-    expect(compareResultLine(report, '2.1 s')).toBe('Compared in full in 2.1 s: 1 demo is backed up, 2 copies are not the same (see the list), 1 demo not compared (see the list).');
-    expect(compareResultLine({ ...report, cancelled: true }, '2.1 s')).toBe('Cancelled. The demos compared by then stay compared.');
+  });
+
+  it('offers a demo for a backup when its copy is damaged, unreadable or the demo itself', () => {
+    for (const found of ['different', 'unreadable', 'the_demo']) {
+      const [a] = afterCompare([demo('a', [ends])], report([result('a', ends, found)]));
+      expect([demoState(a), a.noBackup]).toEqual(['missing', [`E:\\b\\x.dem ${found}`]]);
+      expect(demosToCopy([a])).toEqual([a]);
+    }
+    const [doubt] = afterCompare([demo('a', [ends])], report([result('a', ends, 'may_be_demo')]));
+    expect([demoState(doubt), doubt.noBackup]).toEqual(['doubt', []]);
+  });
+
+  it('keeps the reasons of two compares, and one that failed beside one that differed', () => {
+    const failed = { failed: [{ path: 'a', why: 'y is in use' }] };
+    const [once] = afterCompare([demo('a', [ends, other])], report([result('a', ends, 'different')], failed));
+    expect([demoState(once), once.failed, once.noBackup.length]).toEqual(['ends', 'Not compared: y is in use', 1]);
+    const [twice] = afterCompare([once], report([result('a', other, 'unreadable')]));
+    expect([demoState(twice), twice.noBackup.length]).toEqual(['missing', 2]);
+  });
+
+  it('says beside each copy how sure it is, where the row does not', () => {
+    const itself = { ...whole, may_be_demo: true };
+    const all = demo('a', [whole, ends, bySize, itself]);
+    expect(all.copies.map((c) => copyNote(all, c))).toEqual(['', 'Not compared in full', 'Matched by size only', 'May be this demo itself']);
+    expect(copyNote(demo('a', [ends]), ends)).toBe('');
+    // The doubtful one's day is no word on the demo.
+    expect(stateTitle(demo('a', [{ ...itself, read_whole_at: 9 }, whole]))).toBe('Compared in full: every byte of the copy was the same.');
+  });
+
+  it('says what came of the job, however it ended', () => {
+    const all = report([result('a', ends, 'same'), result('b', ends, 'different'), result('c', ends, 'unreadable'), result('d', ends, 'may_be_demo')], { failed: [{ path: 'e', why: 'x' }] });
+    expect(compareResultLine(all, '2.1 s')).toBe('Compared in full in 2.1 s: 1 demo is backed up, 2 copies are no backup (see the list), 1 not sure, 1 demo not compared (see the list).');
+    expect(compareResultLine({ ...all, cancelled: true }, '2.1 s')).toBe('Cancelled. The demos compared by then stay compared.');
+    expect(compareResultLine({ ...all, stopped: 'E:\\b is gone.' }, '2.1 s')).toBe('E:\\b is gone. The demos compared by then stay compared.');
   });
 
   it('says how far it is', () => {

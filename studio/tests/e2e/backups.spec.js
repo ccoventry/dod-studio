@@ -261,18 +261,30 @@ test('a copy that only looks right is backed up once it was compared in full', a
   await expect(status(page)).toContainText('Comparing 1 of 2 in full: 40.0 MB of 160.0 MB');
   const [flash, kalt] = [looks('flash.dem'), looks('kalt.dem')];
   await finish(page, 'Compare', {
-    compared: [{ demo: flash.path, copy: flash.copies[0].path, same: true }, { demo: kalt.path, copy: kalt.copies[0].path, same: false }],
+    compared: [
+      { demo: flash.path, copy: flash.copies[0].path, found: 'same', read_whole_at: 1, why: null },
+      { demo: kalt.path, copy: kalt.copies[0].path, found: 'different', read_whole_at: 1, why: 'Keep both until you know which.' },
+    ],
     failed: [],
     cancelled: false,
+    stopped: null,
   });
-  await expect(status(page)).toHaveText(/^Compared in full in \d+\.\d s: 1 demo is backed up, 1 copy is not the same \(see the list\)\.$/);
+  await expect(status(page)).toHaveText(/^Compared in full in \d+\.\d s: 1 demo is backed up, 1 copy is no backup \(see the list\)\.$/);
   await expect(rows(page).locator('.backup-state')).toHaveText(['Not backed up', 'Backed up']);
-  await expect(rows(page).nth(0)).toContainText(`Not the same as this demo, so no backup of it: ${USB}\\league\\kalt.dem`);
+  await expect(rows(page).nth(0).locator('.backup-failed')).toHaveText('Keep both until you know which.');
   await expect(page.locator('#backup-compare-btn')).toBeHidden();
   await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 1 Demo');
   expect(await calls(page, 'compare_demo_backups')).toEqual([{
     demos: [flash, kalt].map((d) => ({ demo: d.path, copies: [d.copies[0].path] })), folders: [DEMOS], backups: [USB, CLOUD],
   }]);
+});
+
+test('a place that was not compared in full says so beside one that was', async ({ page }) => {
+  await openTab(page);
+  const copies = [{ path: `${USB}\\a.dem`, likeness: 'whole', read_whole_at: 1 }, { path: `${CLOUD}\\a.dem`, likeness: 'ends' }];
+  await check(page, found([demo('a.dem', copies)]));
+  await expect(rows(page).locator('.backup-state')).toHaveText('Backed up');
+  await expect(rows(page).locator('td').last()).toHaveText(`${copies[0].path}${copies[1].path}Not compared in full`);
 });
 
 test('a match that may be the demo itself is no backup', async ({ page }) => {

@@ -1,6 +1,7 @@
 //! The Demo Auditor's Backups tab (#1331): the IPC around
 //! `native::demo_backup`, which says which demos have a copy in the backup
-//! folders, compares them whole and copies the missing ones. `studio/src/backup_pane.js` draws it.
+//! folders, compares the two in full and copies the missing ones.
+//! `studio/src/backup_pane.js` draws it.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
@@ -127,7 +128,7 @@ pub async fn scan_demo_backups(
 }
 
 /// Compares each of `demos`, found by a scan of `folders` with `backups`, with
-/// its copies whole, emitting `demo_backup_compare_progress`
+/// its copies in full, emitting `demo_backup_compare_progress`
 /// ([`CompareProgress`], [`throttled`]). [`cancel_demo_backup`] stops it; what
 /// was compared by then counts. A demo that can't be compared is in the report.
 #[tauri::command]

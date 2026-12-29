@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::demo_backup::compare::{CompareTools, compare_demos_with};
+use crate::demo_backup::whole_read::ReadWhole;
 
 /// `long_demo(1)` with one byte changed that neither its start nor its end has.
 fn damaged() -> Vec<u8> {
@@ -54,8 +55,14 @@ fn compare(f: &Folders, demos: &[DemoAndCopies]) -> CompareReport {
     )
 }
 
-fn compared(report: &CompareReport) -> Vec<bool> {
-    report.compared.iter().map(|c| c.same).collect()
+fn found(report: &CompareReport) -> Vec<Found> {
+    report.compared.iter().map(|c| c.found).collect()
+}
+
+/// Changes `demo`'s date, as a tool that touches files does.
+fn touch(demo: &Path, at: SystemTime) {
+    let file = fs::File::options().write(true).open(demo).unwrap();
+    file.set_modified(at).unwrap();
 }
 
 /// Whose word deletes demos: damage that the ends don't show.
@@ -84,7 +91,7 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
     };
     let cancel = AtomicBool::new(false);
     let report = compare_demos(&request, &f.cache_file(), &cancel, &mut |_| {}).unwrap();
-    assert_eq!(compared(&report), [false, true]);
+    assert_eq!(found(&report), [Found::Different, Found::Same]);
     assert_eq!((report.failed, report.cancelled), (vec![], false));
 
     let scan = f.scan();
@@ -103,25 +110,234 @@ fn the_copies_are_tried_until_one_is_the_same() {
     ];
     let copies: Vec<&Path> = copies.iter().map(PathBuf::as_path).collect();
     let report = compare(&f, &[with_copies(&demo, &copies)]);
-    assert_eq!(compared(&report), [false, true]);
+    assert_eq!(found(&report), [Found::Different, Found::Same]);
 }
 
+/// A drive with a bad sector, or a copy deleted since the check.
 #[test]
-fn a_copy_that_can_not_be_read_is_named_unless_another_is_the_same() {
+fn a_copy_that_can_not_be_read_is_told_from_one_not_looked_at() {
     let f = Folders::new("compare_unread");
     let demo = f.write("demos/a.dem", &long_demo(1));
     let gone = f.path("backup/gone.dem");
+    // Opens on no system as a file does, and is there.
+    let folder = f.path("backup/folder.dem");
+    fs::create_dir_all(&folder).unwrap();
     let there = f.write("backup/a.dem", &long_demo(1));
-    let report = compare(
+    let report = compare(&f, &[with_copies(&demo, &[&gone, &folder, &there])]);
+    let all = [Found::Unreadable, Found::Unreadable, Found::Same];
+    assert_eq!(found(&report), all);
+    let why = report.compared[0].why.as_deref().unwrap();
+    assert!(why.contains("gone.dem could not be read"), "{why}");
+    assert_eq!(report.compared[2].why, None);
+    assert_eq!(report.failed, []);
+    // The demo itself: its copy may be the only good one.
+    let bad = f.path("demos/bad.dem");
+    fs::create_dir_all(&bad).unwrap();
+    let report = compare(&f, &[with_copies(&bad, &[&there])]);
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("bad.dem could not be read"));
+}
+
+#[test]
+fn a_backup_folder_that_goes_away_stops_the_compare() {
+    let f = Folders::new("compare_pulled_out");
+    let demos: Vec<_> = (1..=3)
+        .map(|i| {
+            let demo = f.write(&format!("demos/{i}.dem"), &long_demo(i));
+            with_copies(
+                &demo,
+                &[&f.write(&format!("backup/{i}.dem"), &long_demo(i))],
+            )
+        })
+        .collect();
+    let mut last = 0;
+    let report = compare_with(
         &f,
-        &[
-            with_copies(&demo, &[&gone]),
-            with_copies(&demo, &[&gone, &there]),
-        ],
+        &demos,
+        Answer::Apart,
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| {
+            if p.demo == 2 && last != 2 {
+                fs::remove_dir_all(f.path("backup")).unwrap();
+            }
+            last = p.demo;
+        },
     );
-    assert_eq!(compared(&report), [true]);
-    assert_eq!(report.failed.len(), 1);
-    assert!(report.failed[0].why.contains("gone.dem could not be read"));
+    assert_eq!(found(&report), [Found::Same]);
+    assert!(report.stopped.is_some());
+    assert_eq!((last, report.failed), (2, vec![]));
+}
+
+#[test]
+fn a_copy_whose_folder_is_gone_says_so() {
+    let f = Folders::new("compare_folder_gone");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let report = compare(&f, &[with_copies(&demo, &[&f.path("usb/a.dem")])]);
+    assert_eq!((report.compared, report.stopped), (vec![], None));
+    assert!(report.failed[0].why.contains("can't be reached"));
+}
+
+#[test]
+fn a_cancel_is_heard_between_demos_that_need_no_reading() {
+    let f = Folders::new("compare_cancel_idle");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let mut asked = 0;
+    let report = compare_with(
+        &f,
+        &vec![with_copies(&demo, &[&copy]); 5],
+        Answer::Apart,
+        &mut |_| {
+            asked += 1;
+            true
+        },
+        &AtomicBool::new(true),
+        &mut |_| {},
+    );
+    assert!(report.cancelled);
+    assert_eq!(asked, 0);
+}
+
+#[test]
+fn a_copy_in_the_cloud_that_studio_remembers_whole_is_compared() {
+    let f = Folders::new("compare_cloud_known");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.copy(&[&demo]);
+    let copy = f.path("backup/demos/a.dem");
+    touch(&demo, SystemTime::now() + Duration::from_secs(60));
+    assert_eq!(f.scan().demos[0].copies[0].likeness, Likeness::Ends);
+    let report = compare_with(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        &mut |path| path == copy,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!(found(&report), [Found::Same]);
+}
+
+/// Two shares of one server, the demos' only to read.
+#[test]
+fn a_copy_studio_made_is_compared_where_the_drives_do_not_tell() {
+    let f = Folders::new("compare_own_sure");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.copy(&[&demo]);
+    let pair = with_copies(&demo, &[&f.path("backup/demos/a.dem")]);
+    touch(&demo, SystemTime::now() + Duration::from_secs(60));
+    let compare = |told| {
+        let (cancel, demos) = (AtomicBool::new(false), std::slice::from_ref(&pair));
+        let report = compare_with(&f, demos, told, &mut |_| false, &cancel, &mut |_| {});
+        found(&report)
+    };
+    assert_eq!(compare(Answer::CantTell), [Found::Same]);
+    assert_eq!(compare(Answer::One), [Found::TheDemo]);
+}
+
+/// People delete by the day a copy was last read.
+#[test]
+fn a_remembered_copy_keeps_the_day_it_was_read() {
+    let f = Folders::new("compare_day");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let report = compare(&f, &[with_copies(&demo, &[&copy])]);
+    let read_now = report.compared[0].read_whole_at.unwrap();
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.cache_file()).unwrap()).unwrap();
+    for (path, entry) in saved["entries"].as_object_mut().unwrap() {
+        if path.contains("backup") {
+            assert_eq!(entry["full_at"], read_now);
+            entry["full_at"] = 1000.into();
+        }
+    }
+    fs::write(f.cache_file(), saved.to_string()).unwrap();
+    touch(&demo, SystemTime::now() + Duration::from_secs(60));
+    let report = compare(&f, &[with_copies(&demo, &[&copy])]);
+    assert_eq!(report.compared[0].read_whole_at, Some(1000));
+}
+
+#[test]
+fn a_job_saves_what_it_compared_as_it_goes() {
+    let f = Folders::new("compare_saves");
+    let demos: Vec<_> = (1..=6)
+        .map(|i| {
+            let demo = f.write(&format!("demos/{i}.dem"), &long_demo(i));
+            with_copies(
+                &demo,
+                &[&f.write(&format!("backup/{i}.dem"), &long_demo(i))],
+            )
+        })
+        .collect();
+    let mut saved_at = None;
+    let cancel = AtomicBool::new(false);
+    compare_with(
+        &f,
+        &demos,
+        Answer::Apart,
+        &mut |_| false,
+        &cancel,
+        &mut |p| {
+            if saved_at.is_none() && f.cache_file().exists() {
+                saved_at = Some(p.demo);
+            }
+        },
+    );
+    assert_eq!(saved_at, Some(6), "a Studio closed here knows five demos");
+}
+
+#[test]
+fn the_bar_never_goes_back_for_a_second_copy() {
+    let f = Folders::new("compare_bar");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copies = [
+        f.write("backup/1.dem", &damaged()),
+        f.write("backup/2.dem", &long_demo(1)),
+    ];
+    let mut seen = Vec::new();
+    compare_with(
+        &f,
+        &[with_copies(&demo, &[&copies[0], &copies[1]])],
+        Answer::Apart,
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| seen.push(p.done_bytes),
+    );
+    assert!(seen.is_sorted(), "{seen:?}");
+}
+
+/// Half a copy, or one that a sync program is writing.
+#[test]
+fn a_copy_written_to_while_it_is_read_says_nothing() {
+    let f = Folders::new("compare_copy_changed");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let half = long_demo(1).len() as u64 / 2;
+    let mut touched = false;
+    let report = compare_with(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| {
+            // Windows keeps writers out, but not a change of the date.
+            if p.done_bytes > half && !touched {
+                touched = true;
+                let later = SystemTime::now() + Duration::from_secs(60);
+                let file = fs::File::options().write(true).open(&copy);
+                if let Ok(file) = file {
+                    file.set_modified(later).unwrap();
+                }
+            }
+        },
+    );
+    if cfg!(windows) {
+        assert_eq!(found(&report), [Found::Same]);
+    } else {
+        assert_eq!(report.compared, []);
+        assert!(report.failed[0].why.contains("changed while"), "{report:?}");
+    }
 }
 
 #[test]
@@ -151,12 +367,15 @@ fn a_copy_that_is_or_may_be_the_demo_is_not_compared() {
     let copy = f.write("backup/a.dem", &long_demo(1));
     let link = f.path("backup/link.dem");
     fs::hard_link(&demo, &link).unwrap();
-    let elsewhere = f.write("elsewhere/a.dem", &long_demo(1));
-    for (told, copy, why) in [
-        (Answer::One, &copy, "is the demo itself"),
-        (Answer::CantTell, &copy, "may be the demo itself"),
-        (Answer::Apart, &link, "is the demo itself"),
-        (Answer::Apart, &elsewhere, "not a demo in one of"),
+    for (told, copy, is_demo, why) in [
+        (Answer::One, &copy, Found::TheDemo, "is the demo itself"),
+        (
+            Answer::CantTell,
+            &copy,
+            Found::MayBeDemo,
+            "may be the demo itself",
+        ),
+        (Answer::Apart, &link, Found::TheDemo, "is the demo itself"),
     ] {
         let report = compare_with(
             &f,
@@ -166,9 +385,28 @@ fn a_copy_that_is_or_may_be_the_demo_is_not_compared() {
             &AtomicBool::new(false),
             &mut |_| {},
         );
-        assert_eq!(report.compared, []);
-        assert!(report.failed[0].why.contains(why), "{report:?}");
+        assert_eq!(found(&report), [is_demo]);
+        let text = report.compared[0].why.as_deref().unwrap();
+        assert!(text.contains(why), "{report:?}");
     }
+    let elsewhere = f.write("elsewhere/a.dem", &long_demo(1));
+    let report = compare(&f, &[with_copies(&demo, &[&elsewhere])]);
+    assert!(report.failed[0].why.contains("not a demo in one of"));
+}
+
+/// It may be of another stick that was at this letter.
+#[test]
+fn what_is_remembered_without_its_drive_is_read_again() {
+    let f = Folders::new("compare_no_drive");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let mut before = KeyCache::default();
+    let no_cancel = AtomicBool::new(false);
+    let read = ReadWhole::of(&demo, &no_cancel, &mut |_| {}).unwrap();
+    read.remember(&demo, &mut before);
+    assert!(ReadWhole::remembered(&demo, &before).is_some());
+    before.save(&f.cache_file()).unwrap();
+    let now = KeyCache::load(&f.cache_file()).by_drive(|_| Some(1));
+    assert!(ReadWhole::remembered(&demo, &now).is_none());
 }
 
 #[test]
@@ -189,9 +427,7 @@ fn a_demo_changed_while_its_copy_is_read_is_not_the_same() {
             if p.done_bytes > size / 2 && !changed {
                 changed = true;
                 fs::write(&demo, damaged()).unwrap();
-                let file = fs::File::options().write(true).open(&demo).unwrap();
-                let later = SystemTime::now() + Duration::from_secs(60);
-                file.set_modified(later).unwrap();
+                touch(&demo, SystemTime::now() + Duration::from_secs(60));
             }
         },
     );
@@ -220,7 +456,7 @@ fn a_cancel_keeps_what_was_compared_and_the_next_job_reads_only_the_rest() {
         &mut |p| cancel.store(p.demo == 2, Ordering::Relaxed),
     );
     assert!(report.cancelled);
-    assert_eq!(compared(&report), [true]);
+    assert_eq!(found(&report), [Found::Same]);
     assert_eq!(report.failed, []);
 
     let size = long_demo(1).len() as u64;
@@ -236,7 +472,7 @@ fn a_cancel_keeps_what_was_compared_and_the_next_job_reads_only_the_rest() {
             seen.push(p.done_bytes);
         },
     );
-    assert_eq!(compared(&report), [true, true]);
+    assert_eq!(found(&report), [Found::Same; 2]);
     assert_eq!(seen[..2], [0, size], "the first is remembered");
     assert!(seen.is_sorted(), "{seen:?}");
     assert_eq!(seen.last(), Some(&(2 * size)));

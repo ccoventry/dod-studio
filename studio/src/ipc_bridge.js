@@ -1478,9 +1478,9 @@ export async function scanDemoBackups(folders, backups) {
     });
 }
 
-/** Compares each of `demos` (`[{ demo, copies }]`, paths) with its copies
- *  whole, until one is the same. Resolves `{ compared: [{ demo, copy, same }],
- *  failed: [{ path, why }], cancelled }`. */
+/** Compares each of `demos` (`[{ demo, copies }]`, paths) with its copies in
+ *  full, until one is the same. Resolves `{ compared: [{ demo, copy, found,
+ *  read_whole_at, why }], failed: [{ path, why }], cancelled, stopped }`. */
 export async function compareDemoBackups({ demos, folders, backups }) {
   return invoke("compare_demo_backups", { demos, folders, backups })
     .catch((err) => {

@@ -18,7 +18,7 @@ import {
 import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
-  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyProgressView,
+  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
   copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
@@ -65,8 +65,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   if (!checkBtn || !body) return null;
 
   // The last check's answer (`native::demo_backup::Scan`), and its demos as
-  // they are after the copies and compares since; null until a check has run on the folders
-  // as they are.
+  // they are after the copies and compares since; null until a check has run on
+  // the folders as they are.
   let scan = null;
   let demos = null;
   // Each backup folder's last answer, `{ state, question }`, by its path.
@@ -241,14 +241,14 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     stateCell.append(stateText);
 
     const where = document.createElement('td');
-    where.append(...demo.copies.map(copyLine));
+    where.append(...demo.copies.map((copy) => copyLine(demo, copy)));
     const note = (text, className) => {
       const el = document.createElement('div');
       el.className = className;
       el.textContent = text;
       where.append(el);
     };
-    (demo.different ?? []).forEach((path) => note(S.different(shownPath(path)), 'backup-failed'));
+    (demo.noBackup ?? []).forEach((why) => note(shownPath(why), 'backup-failed'));
     if (demo.failed) note(demo.failed, 'backup-failed');
     else if (copied && demo.in_cloud) note(S.IN_CLOUD_NOTE, 'text-muted');
     const tr = document.createElement('tr');
@@ -257,15 +257,22 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     return tr;
   }
 
-  /** A copy's path, which opens its folder. */
-  function copyLine({ path }) {
-    const shown = shownPath(path);
+  /** A copy's path, which opens its folder, and how sure that copy is. */
+  function copyLine(demo, copy) {
+    const shown = shownPath(copy.path);
     const link = document.createElement('button');
     link.type = 'button';
     link.className = 'backup-copy-link';
     link.textContent = shown;
     link.addEventListener('click', () => revealInExplorer(shown).catch(() => {})); // revealInExplorer already toasts and logs the failure
-    return link;
+    const text = copyNote(demo, copy);
+    if (!text) return link;
+    const note = document.createElement('span');
+    note.className = 'text-muted';
+    note.textContent = text;
+    const line = document.createElement('div');
+    line.append(link, note);
+    return line;
   }
 
   function draw(next) {

@@ -4,8 +4,8 @@
 // lines, and the rows after a copy or a compare. backup_pane.js draws them.
 //
 // A demo here is the backend's `ScannedDemo` (native::demo_backup), with
-// `failed` added, what the last job couldn't do with it, and `different`, the
-// matches that a full compare found to be another demo or a damaged copy.
+// `failed` added, what the last job couldn't do with it, and `noBackup`, why
+// each match that Compare in Full ruled out is no backup.
 import { STRINGS } from './strings.js';
 import { gbOrMbText } from './byte_size.js';
 import { shownPath } from './path_display.js';
@@ -152,33 +152,54 @@ export function compareProgressView(p) {
   return { pct, text: S.comparingWhole(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
 }
 
-/** When a job that ended at `now` (ms) read a file, as `read_whole_at` has it. */
-const secondsOf = (now) => Math.floor(now / 1000);
+/** What was `found` of a copy that is no backup of its demo. */
+const NO_BACKUP = ['different', 'unreadable', 'the_demo'];
 
-/// The demos after a compare job, ended at `now` (ms): a copy with every byte
-/// the same counts as whole, one that differs is no copy any more.
-export function afterCompare(demos, report, now = Date.now()) {
+/// The demos after a compare job: a copy with every byte the same counts as
+/// whole and comes first, one that may be the demo is in doubt, and one that is
+/// no backup is taken off, with its reason.
+export function afterCompare(demos, report) {
   const failures = new Map(report.failed.map((f) => [f.path, f.why]));
+  const byDemo = new Map();
+  report.compared.forEach((c) => byDemo.set(c.demo, [...(byDemo.get(c.demo) ?? []), c]));
   return demos.map((demo) => {
-    const compared = new Map(report.compared.filter((c) => c.demo === demo.path).map((c) => [c.copy, c.same]));
     const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path)) : demo.failed;
-    if (!compared.size) return { ...demo, failed };
-    const copies = demo.copies
-      .filter((c) => compared.get(c.path) !== false)
-      .map((c) => (compared.get(c.path) ? { ...c, likeness: 'whole', read_whole_at: secondsOf(now) } : c));
-    const different = [...compared].filter(([, same]) => !same).map(([path]) => path);
-    return { ...demo, failed, copies, different: [...(demo.different ?? []), ...different] };
+    const compared = byDemo.get(demo.path);
+    if (!compared) return { ...demo, failed };
+    const found = new Map(compared.map((c) => [c.copy, c]));
+    const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
+    copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
+    const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
+    return { ...demo, failed, copies, noBackup: [...(demo.noBackup ?? []), ...noBackup] };
   });
+}
+
+/** `copy` after the compare that `result` is of, or null when it is no backup. */
+function compareResult(copy, result) {
+  if (!result) return copy;
+  if (NO_BACKUP.includes(result.found)) return null;
+  if (result.found === 'may_be_demo') return { ...copy, may_be_demo: true };
+  return { ...copy, likeness: 'whole', read_whole_at: result.read_whole_at };
 }
 
 /// The status line of a finished compare job.
 export function compareResultLine(report, elapsed) {
+  if (report.stopped) return S.compareStopped(report.stopped);
   if (report.cancelled) return S.COMPARE_CANCELLED;
-  const same = report.compared.filter((c) => c.same).length;
+  const count = (found) => report.compared.filter((c) => found.includes(c.found)).length;
   return S.comparedAll({
-    same, different: report.compared.length - same, failed: report.failed.length, elapsed,
+    same: count(['same']), noBackup: count(NO_BACKUP), inDoubt: count(['may_be_demo']), failed: report.failed.length, elapsed,
   });
 }
+
+/// What a row says beside one of its copies: how sure it is, where that isn't
+/// what the row's own state says of it.
+export function copyNote(demo, copy) {
+  const own = copyState(copy);
+  return own === demoState(demo) ? '' : S.COPY_NOTE[own];
+}
+
+const copyState = (copy) => (copy.may_be_demo ? 'doubt' : { size_only: 'size' }[copy.likeness] ?? copy.likeness);
 
 /// The demos after a copy job, ended at `now` (ms): each copied one has its
 /// copy, each failed one says why.
@@ -188,7 +209,7 @@ export function afterCopy(demos, report, now = Date.now()) {
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      const copy = { path: to, likeness: 'whole', read_whole_at: secondsOf(now), may_be_demo: false };
+      const copy = { path: to, likeness: 'whole', read_whole_at: Math.floor(now / 1000), may_be_demo: false };
       return { ...demo, in_cloud: false, failed: '', copies: [copy, ...demo.copies] };
     }
     return failures.has(demo.path) ? { ...demo, failed: S.notCopied(failures.get(demo.path)) } : demo;

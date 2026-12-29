@@ -77,11 +77,16 @@ export const BACKUPS_STRINGS = {
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
     // `on` is the day the copy was last read, or '' when that isn't known.
-    comparedWhole: (on) => `Compared whole${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
+    comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
     notCompared: (why) => `Not compared: ${why}`,
-    different: (path) => `Not the same as this demo, so no backup of it: ${path}`,
+    // Under a copy's path, where the row's state doesn't say it.
+    COPY_NOTE: {
+      ends: 'Not compared in full',
+      size: 'Matched by size only',
+      doubt: 'May be this demo itself',
+    },
 
     STARTING_CHECK: 'Looking for demos…',
     listing: (folders) => `Looking for demos: ${counted(folders, 'folder', 'folders')} read`,
@@ -116,13 +121,15 @@ export const BACKUPS_STRINGS = {
     goneSince: (folders) => `Not connected any more: ${folders.join(', ')}.`,
 
     // The status line after a full compare.
-    comparedAll: ({ same, different, failed, elapsed }) => {
+    comparedAll: ({ same, noBackup, inDoubt, failed, elapsed }) => {
       const parts = [`${counted(same, 'demo is', 'demos are')} backed up`];
-      if (different) parts.push(`${counted(different, 'copy is', 'copies are')} not the same (see the list)`);
+      if (noBackup) parts.push(`${counted(noBackup, 'copy is', 'copies are')} no backup (see the list)`);
+      if (inDoubt) parts.push(`${inDoubt} not sure`);
       if (failed) parts.push(`${demos(failed)} not compared (see the list)`);
       return `Compared in full in ${elapsed}: ${parts.join(', ')}.`;
     },
     COMPARE_CANCELLED: 'Cancelled. The demos compared by then stay compared.',
+    compareStopped: (why) => `${why} The demos compared by then stay compared.`,
 
     // The status line after a copy.
     copied: ({ made, already, failed, elapsed }) => {

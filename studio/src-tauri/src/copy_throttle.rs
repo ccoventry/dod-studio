@@ -1,5 +1,5 @@
-//! How often a job that copies or compares demos tells the page how far it is: the copies
-//! of Google Drive demos (`local_copies_manager.rs`) and the backups
+//! How often a job that copies or compares demos tells the page how far it is:
+//! the copies of Google Drive demos (`local_copies_manager.rs`) and the backups
 //! (`demo_backup_manager.rs`).
 
 use std::time::{Duration, Instant};

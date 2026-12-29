@@ -362,6 +362,10 @@ fn of_two_demos_with_the_same_contents_one_is_copied() {
         f.backup_files(),
         ["backup/demos/a.dem", "backup/demos/other.dem"]
     );
+    // The next check knows of each that every byte was compared.
+    let scan = f.scan();
+    let surest = scan.demos.iter().map(|d| d.copies[0].likeness);
+    assert_eq!(surest.collect::<Vec<_>>(), [Likeness::Whole; 3]);
 }
 
 #[test]

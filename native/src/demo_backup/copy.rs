@@ -390,6 +390,7 @@ impl CopyJob<'_, '_> {
         if self.made.iter().any(|(hashes, _)| hashes.size == size) {
             let demo = known.insert(self.compare_hashes(source)?);
             if let Some((_, to)) = self.made.iter().find(|(made, _)| *made == demo.hashes) {
+                demo.remember(source, self.tools.cache);
                 return Ok(copied(source, to, false));
             }
         }
@@ -551,7 +552,8 @@ impl CopyJob<'_, '_> {
         }
         self.read_from_drive += usize::from(is_from_drive);
         if let Some(stamp) = stamp {
-            ReadWhole { stamp, hashes }.remember(source, self.tools.cache);
+            let source = canonical_unopened(source);
+            self.tools.cache.remember_contents(&source, stamp, hashes);
         }
         Ok(CheckedCopy { partial, hashes })
     }
@@ -588,15 +590,13 @@ impl CopyJob<'_, '_> {
         let Some(root) = self.layout.folder_of(source) else {
             return Ok(());
         };
-        let is_own_copy = self.is_made_from(to, source);
-        let CopyTools { own, in_cloud, .. } = &mut *self.tools;
-        let (demo, copy) = ((source, root), (to, self.backup));
-        let told = match is_own_copy {
-            true if own.is_the_demo_now(demo, copy, *in_cloud) => Folders::One,
-            true => Folders::Apart,
-            false => own.tell(demo, copy, *in_cloud),
-        };
-        match told {
+        let CopyTools {
+            own,
+            in_cloud,
+            cache,
+            ..
+        } = &mut *self.tools;
+        match own.tell_also_own_copies((source, root), (to, self.backup), cache, *in_cloud) {
             Folders::Apart => Ok(()),
             Folders::One => Err(CopyError::LeadsBack(
                 to.parent().unwrap_or(self.backup).to_path_buf(),
@@ -657,14 +657,6 @@ impl CopyJob<'_, '_> {
             let (to, demo) = (canonical_unopened(to), canonical_unopened(source));
             self.tools.cache.remember_copy_of(&to, stamp, hashes, &demo);
         }
-    }
-
-    /// Whether Studio made the file at `to` as a copy of `source`.
-    fn is_made_from(&self, to: &Path, source: &Path) -> bool {
-        let remembered = stamp_unopened(to)
-            .and_then(|stamp| self.tools.cache.sure_entry(&canonical_unopened(to), stamp));
-        let demo = remembered.and_then(|entry| entry.copy_of);
-        demo.is_some_and(|demo| demo == canonical_unopened(source))
     }
 }
 

@@ -71,6 +71,9 @@ pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), ReadError> {
 pub(super) struct ReadWhole {
     pub(super) stamp: Stamp,
     pub(super) hashes: ContentHashes,
+    /// It was read just now, and only from what Windows held of it: its drive
+    /// takes no other read.
+    pub(super) from_memory: bool,
 }
 
 impl ReadWhole {
@@ -97,7 +100,12 @@ impl ReadWhole {
         let _unwritten = open_unwritten(path)?;
         let file = DriveFile::open(path, CHUNK_BYTES).map_err(read_error(path))?;
         let size = file.len().map_err(read_error(path))?;
-        Self::of_open(file, size, path, cancel, on_bytes)
+        let from_memory = !file.is_past_memory();
+        let read = Self::of_open(file, size, path, cancel, on_bytes)?;
+        Ok(Self {
+            from_memory,
+            ..read
+        })
     }
 
     fn of_open(
@@ -111,7 +119,11 @@ impl ReadWhole {
         let stamp = stamp_unopened(path).ok_or_else(changed)?;
         let hashes = hash_file(file, size, path, cancel, on_bytes)?;
         match stamp_unopened(path) == Some(stamp) {
-            true => Ok(Self { stamp, hashes }),
+            true => Ok(Self {
+                stamp,
+                hashes,
+                from_memory: false,
+            }),
             false => Err(changed()),
         }
     }
@@ -127,7 +139,11 @@ impl ReadWhole {
             tail: entry.tail?,
             full: entry.full?,
         };
-        Some(Self { stamp, hashes })
+        Some(Self {
+            stamp,
+            hashes,
+            from_memory: false,
+        })
     }
 
     /// Keeps it in `cache` for the next scan, under the name the scan looks
