@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { shellPages, pageAt, configTabFor, isSettingsTab, projectCard } from './page_shell_logic.js';
+import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
 
 const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'].map((nav) => ({ nav, label: nav }));
 const ids = (group) => group.pages.map((p) => p.id);
 
 describe('shellPages', () => {
-  it('lists every page in its group, with Settings at the foot', () => {
+  it('lists every page in its group, with Help and Settings at the foot', () => {
     const { groups, foot } = shellPages(TABS);
     expect(groups.map((g) => g.label)).toEqual(['Studio', 'Studio tools', 'Tools']);
     expect(groups.map(ids)).toEqual([
@@ -13,7 +13,7 @@ describe('shellPages', () => {
       ['players', 'map-lighting', 'hd-textures'],
       ['analyzer', 'auditor', 'overviews'],
     ]);
-    expect(foot.map((p) => p.id)).toEqual(['settings']);
+    expect(foot.map((p) => p.id)).toEqual(['help', 'settings']);
   });
 
   it('puts a top tab it does not know at the end of Tools under its own name, and only there', () => {
@@ -51,14 +51,33 @@ describe('pageAt', () => {
   it('is null where no page is', () => expect(at({ nav: 'nowhere' })).toBe(null));
 });
 
+describe('the frame’s own pages', () => {
+  it('are at no place of today’s, so none is the open page by itself', () => {
+    const { foot: [help] } = shellPages(TABS);
+    expect(help).toEqual(ownPage('help'));
+    expect(help.opens).toBe(undefined);
+  });
+
+  it('Setup marks Help’s line, which it is opened from', () => {
+    expect(ownPage('setup')).toMatchObject({ label: 'Set up DoD Studio', under: 'help' });
+  });
+});
+
 it('Settings leaves the Players tab for the last tab of its own, and keeps any other', () => {
-  const { groups, foot: [settings] } = shellPages(TABS);
+  const { groups, foot: [, settings] } = shellPages(TABS);
   const [demos, players] = [groups[0].pages[0], groups[1].pages[0]];
   expect(configTabFor(settings, 'tab-players', 'tab-timing')).toBe('tab-timing');
   expect(configTabFor(settings, 'tab-paths', 'tab-timing')).toBe(null);
   expect(configTabFor(players, 'tab-paths', 'tab-paths')).toBe('tab-players');
   expect(configTabFor(demos, 'tab-players', 'tab-timing')).toBe(null);
   expect([isSettingsTab('tab-players'), isSettingsTab('tab-paths')]).toEqual([false, true]);
+});
+
+it('covers today’s page with the frame’s own pages, and the queue with every other page of the Studio tab', () => {
+  const { groups, foot: [help, settings] } = shellPages(TABS);
+  const [[demos, clips, blender], [players]] = groups.map((g) => g.pages);
+  expect([help, ownPage('setup'), settings, players, clips].map(coversToday)).toEqual([true, true, true, true, true]);
+  expect([demos, blender, null].map(coversToday)).toEqual([false, false, false]);
 });
 
 describe('projectCard', () => {

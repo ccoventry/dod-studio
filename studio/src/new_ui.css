@@ -44,8 +44,8 @@ html.new-ui #pinned-action-bar {
   border-right: 1px solid var(--line);
 }
 
-/* The File menu is the project card, and Help a line at the foot: the menus
-   themselves, moved here, so their items, letters and shortcuts are today's. */
+/* The File menu is the project card: the menu itself, moved here, so its items,
+   letters and shortcuts are today's. */
 .shell-sidebar .menu-dropdown {
   flex: none;
 }
@@ -54,11 +54,6 @@ html.new-ui #pinned-action-bar {
   min-width: 100%;
   border-radius: 10px;
   z-index: 502;
-}
-
-.shell-sidebar [data-menu="help"] .menu-dropdown-panel {
-  top: auto;
-  bottom: calc(100% + 4px);
 }
 
 .shell-sidebar [data-menu="file"] .menu-dropdown-btn {
@@ -162,8 +157,7 @@ html.new-ui #pinned-action-bar {
   color: var(--muted);
 }
 
-.shell-item,
-.shell-sidebar [data-menu="help"] .menu-dropdown-btn {
+.shell-item {
   flex: none;
   display: flex;
   align-items: center;
@@ -180,8 +174,7 @@ html.new-ui #pinned-action-bar {
   text-align: left;
 }
 
-.shell-item:hover:not(:disabled),
-.shell-sidebar [data-menu="help"] .menu-dropdown-btn:hover {
+.shell-item:hover:not(:disabled) {
   background: var(--panel);
   border-color: transparent;
 }
@@ -221,13 +214,11 @@ html.new-ui #pinned-action-bar {
   gap: 2px;
 }
 
-.shell-foot .shell-item:not([aria-current="page"]),
-.shell-sidebar [data-menu="help"] .menu-dropdown-btn {
+.shell-foot .shell-item:not([aria-current="page"]) {
   color: var(--muted);
 }
 
-.shell-foot .shell-item:hover:not(:disabled),
-.shell-sidebar [data-menu="help"] .menu-dropdown-btn:hover {
+.shell-foot .shell-item:hover:not(:disabled) {
   color: var(--text-strong);
 }
 
@@ -265,6 +256,12 @@ html.new-ui .shell-sidebar button:focus-visible {
   color: var(--text-strong);
 }
 
+/* It takes the keyboard's place when a page opens, and is nothing to press. */
+.shell-title:focus,
+html.new-ui :is(.demos-title, .clips-title):focus {
+  outline: none;
+}
+
 .shell-note {
   font-size: 13px;
   color: var(--muted);
@@ -272,12 +269,29 @@ html.new-ui .shell-sidebar button:focus-visible {
 
 /* ── Today's pages in the frame ───────────────────────────────────────────── */
 
-/* Players has its own line in the sidebar, so it isn't a tab of Settings too,
-   and its page shows no tabs. */
-html.new-ui[data-page="players"] .config-tabs-nav,
-html.new-ui[data-page="players"] #export-config-panel > .panel-header,
-html.new-ui[data-page="settings"] #export-config-panel > .panel-header,
-html.new-ui .config-tab-btn[data-tab="tab-players"] {
+/* Configuration's tabs are the Settings page (settings_page.css), and Players has its
+   own line in the sidebar. */
+html.new-ui #export-config-panel > :is(.config-tabs-nav, .panel-header) {
+  display: none;
+}
+
+/* A page of the frame's own (Help, Setup) covers the page today's buttons opened. */
+.shell-own-page {
+  display: none;
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 24px 24px;
+}
+
+@media (max-width: 1150px) {
+  .shell-own-page {
+    padding-inline: 16px;
+  }
+}
+
+html.new-ui.shell-own :is(#main-content-split, #pinned-action-bar) {
   display: none;
 }
 
@@ -338,8 +352,7 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
   .shell-project-text,
   .shell-item-label,
   .shell-item-count,
-  .shell-chevron,
-  .shell-sidebar [data-menu="help"] .menu-dropdown-btn > .menu-label {
+  .shell-chevron {
     display: none;
   }
 
@@ -352,8 +365,7 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
     color: transparent;
   }
 
-  .shell-item,
-  .shell-sidebar [data-menu="help"] .menu-dropdown-btn {
+  .shell-item {
     justify-content: center;
     padding: 7px 0;
   }
@@ -405,8 +417,7 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
     padding-block: 10px;
   }
 
-  .shell-item,
-  .shell-sidebar [data-menu="help"] .menu-dropdown-btn {
+  .shell-item {
     min-height: 28px;
     padding-block: 3px;
   }
