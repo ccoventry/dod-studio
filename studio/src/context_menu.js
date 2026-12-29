@@ -47,6 +47,9 @@ export function itemState(item) {
   return { enabled: !disabled, tooltip: disabled ? reason : (item.title || '') };
 }
 
+/** The keys an open menu acts on. */
+const MENU_KEYS = new Set(['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Tab']);
+
 /**
  * The index the arrow keys land on from `from` (-1 for none yet), stepping
  * `dir` (1 or -1) over separators and dimmed items and wrapping around.
@@ -105,10 +108,12 @@ export function createContextMenu({ doc = document } = {}) {
   }
 
   function onKeydown(e) {
+    // Some pages listen on the whole document (the queue's and the Analyzer's
+    // arrows, the Analyzer's Enter): a key of the menu's is not theirs too.
+    if (MENU_KEYS.has(e.key)) e.stopPropagation();
     const items = rows.map((r) => r.item);
     if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation();
       close();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -195,6 +200,11 @@ export function createContextMenu({ doc = document } = {}) {
     const scrolled = (e) => { if (menuEl && !menuEl.contains(e.target)) away(); };
     menuEl.addEventListener('keydown', onKeydown);
     menuEl.addEventListener('contextmenu', (e) => e.preventDefault());
+    // A click on a dimmed item or a line between two picks nothing, so nothing
+    // else hears it: an app menu left open under this one would close.
+    menuEl.addEventListener('click', (e) => { if (e.target === menuEl || e.target.closest('.dimmed, .context-menu-separator')) e.stopPropagation(); });
+    // The focus went elsewhere by itself, to a dialog or another menu.
+    menuEl.addEventListener('focusout', (e) => { if (e.relatedTarget && !menuEl?.contains(e.relatedTarget)) close({ restoreFocus: false }); });
     doc.addEventListener('pointerdown', outside, true);
     doc.addEventListener('contextmenu', outside, true);
     doc.addEventListener('scroll', scrolled, true);

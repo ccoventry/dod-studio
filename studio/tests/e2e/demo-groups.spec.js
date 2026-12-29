@@ -288,7 +288,9 @@ test('the folded row has a menu: Ungroup, and Remove all parts (review B6)', asy
   await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
   await groupRows(page).click({ button: 'right' });
-  await expect(item(page, 'Ungroup this half')).toBeVisible();
+  await expect(page.locator('.context-menu-item')).toHaveText([
+    'Review this half', 'Open Folder in Explorer', 'Copy Demo Name', 'Ungroup this half', 'Remove all parts from Queue',
+  ]);
   await item(page, 'Ungroup this half').click();
   await expect(groupRows(page)).toHaveCount(0);
   expect((await state(page))[0].decision).toBe('never');

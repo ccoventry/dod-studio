@@ -15,6 +15,8 @@ vi.mock('./take_index.js', () => ({ isDemoTracked: () => false }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ setDetailGroupParts: () => {} }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+const openFolder = vi.fn();
+vi.mock('./demo_menu_actions.js', () => ({ copyOfDemo: vi.fn(), createDemoFileActions: () => ({ openFolder }) }));
 
 const { createDemoGroups } = await import('./demo_groups.js');
 const { DECISION } = await import('./demo_groups_logic.js');
@@ -22,6 +24,7 @@ const { logFrontendEvent } = await import('./ipc_bridge.js');
 
 const { showToast } = await import('./toast.js');
 const { removeQueuedDemo } = await import('./master_pane.js');
+const { copyOfDemo } = await import('./demo_menu_actions.js');
 const { DEMO_JOB, beginDemoJob } = await import('./queue_demo_jobs.js');
 
 const demo = (n) => ({ path: `C:/demos/p${n}.dem`, name: `p${n}.dem`, file_key: `100${n}-abc${n}` });
@@ -157,6 +160,46 @@ describe('a grouped part replaced by its repaired demo (#2081)', () => {
     logFrontendEvent.mockClear();
     groups.replacePart(demo(2), repaired);
     expect(logFrontendEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('a half\'s right-click menu', () => {
+  it('reviews every part, and opens and copies the first one', () => {
+    const startReview = vi.fn();
+    vi.stubGlobal('document', { querySelector: () => ({ value: 'all' }) });
+    const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => {}, renderQueue: () => {}, startReview });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    queueGroups.openMenu(queueGroups.viewOf(demos[0]), { at: {}, row: { classList: { add() {}, remove() {} } } });
+    expect(menuOpened.items.map((i) => i.label)).toEqual([
+      'Review this half', undefined, 'Open Folder in Explorer', 'Copy Demo Name', undefined, 'Ungroup this half', undefined, 'Remove all parts from Queue',
+    ]);
+    const choose = (label) => menuOpened.items.find((i) => i.label === label).onSelect();
+    choose('Review this half');
+    expect(startReview).toHaveBeenCalledWith([demos[0].path, demos[1].path], { covers: 'all' });
+    choose('Open Folder in Explorer');
+    expect(openFolder).toHaveBeenCalledWith(demos[0]);
+    choose('Copy Demo Name');
+    expect(copyOfDemo).toHaveBeenCalledWith('p1.dem', 'Demo name', demos[0]);
+    vi.unstubAllGlobals();
+  });
+
+  it('opens the folder of the first part that is there, and dims both with every part missing', () => {
+    const parts = [{ ...demos[0] }, { ...demos[1] }];
+    const groups = createDemoGroups({ getDemos: () => parts, markDirty: () => {}, renderQueue: () => {} });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    parts[0].missing = true;
+    const openIt = () => {
+      queueGroups.openMenu(queueGroups.viewOf(parts[1]), { at: {}, row: { classList: { add() {}, remove() {} } } });
+      return ['Review this half', 'Open Folder in Explorer'].map((label) => menuOpened.items.find((i) => i.label === label));
+    };
+    const [review, folder] = openIt();
+    expect([review.disabled, folder.disabled]).toEqual([false, false]);
+    folder.onSelect();
+    expect(openFolder).toHaveBeenLastCalledWith(parts[1]);
+    parts[1].missing = true;
+    expect(openIt().map((i) => i.disabled)).toEqual(Array(2).fill('The demo file is missing. Use Locate demo first.'));
   });
 });
 

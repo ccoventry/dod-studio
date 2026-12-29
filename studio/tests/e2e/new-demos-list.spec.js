@@ -381,6 +381,18 @@ test('a half in parts names its player when only its second part knows them', as
   await expect(cards(page).locator('.demo-card-who')).toHaveText('m00cat · dod_flash');
 });
 
+test('a half\'s menu has what a demo\'s has, for all its parts', async ({ page }) => {
+  await bootList(page, { demos: makeHalf(), half: true });
+  await page.locator('#queue-attention-review-btn').click();
+  await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(cards(page)).toHaveCount(1);
+  await (await cardMenu(page)).click();
+  await expect(page.locator('.context-menu-item')).toHaveText([
+    'Review this half', 'Open Folder in Explorer', 'Copy Demo Name', 'Ungroup this half', /^Remove all parts from /,
+  ]);
+});
+
 test('a half in parts is one card, its length and counts added up, that opens and ungroups', async ({ page }) => {
   await bootList(page, { demos: makeHalf(), half: true });
   await page.locator('#queue-attention-review-btn').click();

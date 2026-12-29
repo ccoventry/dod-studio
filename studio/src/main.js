@@ -161,7 +161,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // further down this scope, so it's reached through a closure.
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
-  const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
+  const demoGroups = createDemoGroups({ startReview: (...args) => reviewMode.startReview(...args), ensureDemoFiles: (demos) => ensureDemoFiles(demos), getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
   const queueAttention = createQueueAttention({ getDemos: queue.getDemos, groups: demoGroups }); // the needs-attention bar and window (#2065)
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
