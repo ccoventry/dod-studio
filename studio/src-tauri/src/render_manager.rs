@@ -28,6 +28,7 @@ use native::hlcr::renderer::{
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
+use native::hlcr::take_writing::leave_out_being_written;
 use native::log_markdown;
 use native::shared::paths::take_key;
 use serde::{Deserialize, Serialize};
@@ -369,7 +370,9 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         export_directories: per_job.export_directories,
         target_codec: job.codec,
         custom_codec_args: job.custom_codec_args.clone(),
-        fps: job.fps,
+        // A take rendered before its batch ends has no rate in its own file
+        // yet, which a render reads first (`take_meta::render_fps`).
+        fps: job.take_fps.unwrap_or(job.fps),
         max_concurrent_renders: per_job.thread_share,
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
@@ -1354,13 +1357,15 @@ async fn scan_and_merge(
     let scan_app = app.clone();
     let clip_names = payload.clip_names.clone();
     let batch_capture_fps = payload.capture_fps;
-    let (scanned, gone_folders): (Vec<ScannedTake>, HashSet<String>) =
+    let (scanned, gone_folders, being_recorded): (Vec<ScannedTake>, HashSet<String>, usize) =
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
                 let source_folders: Vec<PathBuf> = dirs.into_iter().map(PathBuf::from).collect();
                 let (clip_tx, clip_rx) = std::sync::mpsc::channel();
                 let (status_tx, status_rx) = std::sync::mpsc::channel::<String>();
+                let capture_before = crate::takes_recording::look(&scan_app);
+                let capture_app = scan_app.clone();
 
                 // scan_folder_background sends one status line per take it finds
                 // (blocking, on this thread); drain it concurrently on its own
@@ -1392,7 +1397,17 @@ async fn scan_and_merge(
                 while let Ok(clip) = clip_rx.try_recv() {
                     clips.push(clip);
                 }
-                read_scanned(clips, known_folders, &clip_names, batch_capture_fps)
+                let looks = [capture_before, crate::takes_recording::look(&capture_app)];
+                let being_recorded = leave_out_being_written(&mut clips, &looks);
+                let (mut scanned, gone) =
+                    read_scanned(clips, known_folders, &clip_names, batch_capture_fps);
+                for take in &mut scanned {
+                    let folder = Path::new(&take.clip.take_folder);
+                    take.take_fps = take
+                        .take_fps
+                        .or_else(|| looks.iter().find_map(|l| l.capture_fps(folder)));
+                }
+                (scanned, gone, being_recorded)
             }
         }))
         .await?;
@@ -1426,7 +1441,7 @@ async fn scan_and_merge(
         fps: config.fps,
     };
 
-    let (summary, empty) = state.merge_into_list(
+    let (mut summary, empty) = state.merge_into_list(
         &autosave_path(),
         scanned,
         &gone_folders,
@@ -1442,6 +1457,12 @@ async fn scan_and_merge(
         summary.gone,
         summary.gone_queued,
     ));
+    summary.recording = being_recorded;
+    if being_recorded > 0 {
+        log_markdown(&crate::messages::render::scan_left_out_recording(
+            being_recorded,
+        ));
+    }
 
     if empty {
         settle_batch_state(state);

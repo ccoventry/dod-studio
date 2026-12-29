@@ -393,6 +393,11 @@ export const RENDER_STRINGS = {
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
     scanGone: (n, queued) => (queued > 0 ? `${n} gone (${queued} ${queued === 1 ? 'was' : 'were'} queued)` : `${n} gone`),
+    // Clips a running capture hasn't finished, left out of the list.
+    scanStillRecording: (n) => (n === 1
+      ? "1 clip is still recording. Scan again when it's done."
+      : `${n} clips are still recording. Scan again when they're done.`),
+    scanStillRecordingShort: (n) => `${n} still recording`,
     scanMergedToast: (parts) => `Scan complete: ${parts}.`,
     scanMergedStatus: (parts) => `Status: Scan complete — ${parts}`,
     SCAN_NO_CHANGES: 'Scan complete: no changes, every take found is already in the queue.',

@@ -2095,6 +2095,27 @@ fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
     );
 }
 
+/// The row says it reads the frames as captured, so its render does: a take
+/// whose file has no rate yet is not read at Render Settings' Source FPS.
+#[test]
+fn a_take_with_only_its_batchs_rate_renders_at_it() {
+    let rate_of = |take_fps| {
+        let mut job = ended_job(3000, take_fps, false);
+        job.fps = 300;
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        job_config(&RenderConfig::default(), &job, per_job).fps
+    };
+    assert_eq!(rate_of(Some(120)), 120);
+    assert_eq!(rate_of(None), 300);
+}
+
 /// #2010: the batch's rate goes into the recovery file and comes back out
 /// of it, for a take whose own file has none yet.
 #[test]

@@ -732,6 +732,8 @@ impl CaptureRoom {
         let room = Arc::clone(self);
         std::thread::spawn(move || {
             let settled = settle(&block.folder, &room.cancel);
+            // Before its render is queued: that scan has to find it.
+            crate::takes_recording::clip_settled(&block.folder, settled.is_some());
             // A take that stopped writing early (#1105) is partial: never
             // rendered (and so never deleted) from here, nor learned from.
             // Take verification after the batch calls it out.

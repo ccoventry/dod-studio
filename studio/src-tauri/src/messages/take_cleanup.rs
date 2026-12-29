@@ -32,6 +32,18 @@ pub fn take_cleanup_failed(error: impl Display) -> String {
     format!("[take-cleanup] {error}")
 }
 
+/// A take left alone because the game may still be recording it.
+pub fn take_cleanup_stays_recording(take_folder: impl Display) -> String {
+    format!("[take-cleanup] {take_folder} stays: it is still being recorded.")
+}
+
+/// A take left alone because its sound file was never finished.
+pub fn take_cleanup_stays_sound_unfinished(take_folder: impl Display) -> String {
+    format!(
+        "[take-cleanup] {take_folder} stays: its sound file was never finished, so it is still being recorded or was cut short."
+    )
+}
+
 /// A take left alone because its render history doesn't show it finished.
 pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     format!(

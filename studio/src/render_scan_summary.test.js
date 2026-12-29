@@ -31,7 +31,7 @@ describe('scanFailureMessage', () => {
   });
 });
 
-const summary = (overrides) => ({ total: 0, added: 0, refreshed: 0, kept: 0, gone: 0, gone_queued: 0, ...overrides });
+const summary = (overrides) => ({ total: 0, added: 0, refreshed: 0, kept: 0, gone: 0, gone_queued: 0, recording: 0, ...overrides });
 
 describe('scanMergeMessage', () => {
   it('says what changed, in order', () => {
@@ -55,6 +55,15 @@ describe('scanMergeMessage', () => {
     const m = scanMergeMessage(summary({ total: 4, kept: 4 }));
     expect(m.toast).toMatch(/no changes/);
     expect(m.level).toBe('info');
+  });
+
+  it('says how many clips are still recording, whatever else it found', () => {
+    const one = '1 clip is still recording. Scan again when it\'s done.';
+    expect(scanMergeMessage(summary({ total: 2, added: 2, recording: 1 })).toast)
+      .toBe(`Scan complete: 2 new takes. ${one}`);
+    expect(scanMergeMessage(summary({ total: 2, kept: 2, recording: 2 })).toast)
+      .toMatch(/no changes.* 2 clips are still recording\. Scan again when they're done\.$/);
+    expect(scanMergeMessage(summary({ recording: 1 }))).toMatchObject({ toast: one, level: 'info' });
   });
 
   it('nothing found at all', () => {
