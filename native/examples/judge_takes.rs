@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use native::hlcr::take_evidence::{Answer, Gathered, Heard, TakeToRead, gather, probe_obs_video};
-use native::hlcr::take_meta::{self, SessionMeta, TAKE_FILE};
+use native::hlcr::take_meta::{self, SessionMeta, TAKE_FILE, TAKE_FILE_PARTIAL};
 use native::hlcr::take_verdict::{Measure, Outcome, TakeFiles};
 use native::patch::CaptureMode;
 use native::sys::folder_walk::Walker;
@@ -98,7 +98,10 @@ fn short_name(block: &Path) -> String {
 }
 
 fn recorded(block: &Path) -> Option<(SessionMeta, CaptureMode)> {
-    if !block.join(TAKE_FILE).is_file() {
+    if ![TAKE_FILE, TAKE_FILE_PARTIAL]
+        .iter()
+        .any(|name| block.join(name).is_file())
+    {
         return None;
     }
     let meta = take_meta::read_for_take(block)?;

@@ -335,7 +335,10 @@ fn rendered_from_here(block: &Path) -> Result<bool, TakeRecordUnread> {
     match take_meta::with_file_lock(|| take_meta::read_exact(&[block])) {
         Ok(Some(record)) => Ok(was_rendered(&record)),
         Ok(None) => match take_record::read_checked(block) {
-            Ok(record) => Ok(record.is_some_and(|record| was_rendered(&record))),
+            Ok(Some(record)) => Ok(was_rendered(&record)),
+            // `read_exact` passes over a cut-off partial with no file beside it.
+            Ok(None) if block.join(take_meta::TAKE_FILE_PARTIAL).exists() => Err(TakeRecordUnread),
+            Ok(None) => Ok(false),
             Err(_) => Err(TakeRecordUnread),
         },
         Err(_) => Err(TakeRecordUnread),

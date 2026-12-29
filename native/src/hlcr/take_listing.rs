@@ -12,16 +12,13 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::scanner;
+use super::scanner::{self, FIRST_FRAME};
 use super::take_frames::{PREVIEW_DIR, is_frame_file};
 use super::take_meta;
 
 /// How many folders deep a take's own files sit: the block, `take0000`, the
 /// stream, and one more for what someone put in it.
 const TAKE_DEPTH: usize = 4;
-
-/// The first frame of every sequence HLAE writes.
-const FIRST_FRAME: &str = "00000.bmp";
 
 /// What an entry of a folder is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

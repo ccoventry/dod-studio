@@ -663,6 +663,29 @@ fn a_kept_record_that_cannot_be_read_is_untold() {
     assert_eq!(gather_unprobed(&direct).answer(), untold);
 }
 
+/// A power cut can leave only the partial the take file was written as: a
+/// whole one answers for the file, a cut-off one can't say.
+#[test]
+fn an_empty_block_with_only_a_partial_record_is_judged_by_it_when_it_is_whole() {
+    let block = Scratch::new("evidence_partial_record");
+    let partial = block.join(take_meta::TAKE_FILE_PARTIAL);
+    let mut record = SessionMeta::new("s", 60);
+    record.renders.push(finished_render());
+    write(&partial, &serde_json::to_vec(&record).unwrap());
+    for mode in ALL_MODES {
+        let gathered = gather_unprobed(&take(block.path(), mode));
+        assert_eq!(gathered.answer(), Answer::RenderedAndDeleted);
+    }
+    write(&partial, b"{\"format\":2,");
+    for mode in ALL_MODES {
+        let gathered = gather_unprobed(&take(block.path(), mode));
+        assert_eq!(
+            gathered.answer(),
+            Answer::CantTell(vec![Unread::TakeRecord])
+        );
+    }
+}
+
 /// A crash mid-write leaves it cut off, and it is all a rendered and deleted
 /// take left.
 #[test]
