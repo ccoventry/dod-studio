@@ -467,6 +467,29 @@ fn room_exports_have_claimed_is_not_counted_on() {
     assert_eq!(batch.folder(1), PathBuf::from("d/s/b1"));
 }
 
+/// The same with no other drive left: exports hold no batch up for good. It
+/// holds, never `CannotFit`, and the clip goes to e once they are done.
+#[test]
+fn a_clip_waits_out_the_exports_on_the_only_drive_that_fits_it() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let read = |claimed| {
+        let mut read = Drives::free(&[
+            ("h/s", Some(10 * GB)),
+            ("d/s", Some(12 * GB)),
+            ("e/s", Some(400 * GB)),
+        ]);
+        read.exports.insert("e", claimed);
+        read
+    };
+    let check = batch.router(read(390 * GB), &fx).check(1).expect("a hold");
+    assert!(matches!(check.decision, RoomDecision::Hold { .. }));
+    assert_eq!(check.waiting_on, e_drive());
+    let after = batch.router(read(0), &fx).look(1).check.expect("e's check");
+    assert!(after.resume());
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+}
+
 /// A clip whose drive can't be read (unplugged) records to one that can.
 #[test]
 fn a_clip_whose_drive_cannot_be_read_records_to_one_that_can() {

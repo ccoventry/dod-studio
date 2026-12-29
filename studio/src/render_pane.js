@@ -1165,9 +1165,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     });
   }
 
-  // Codec/FPS/max-concurrent aren't read until Start Render Batch is
-  // clicked, but they're still persisted settings — nothing previously
-  // wired their edits to a save.
+  // Codec and FPS are read by the next Scan for Takes, and Start and a
+  // running batch take Max Concurrent Renders from the saved settings, so
+  // every edit saves them.
   const codecEl = document.querySelector('#render-codec-select');
   const maxConcurrentEl = document.querySelector('#render-max-concurrent-input');
   if (onSettingsChange) {

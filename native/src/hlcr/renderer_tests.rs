@@ -56,6 +56,26 @@ fn reservations_on_one_folder_reduce_its_drives_other_folders() {
     assert_eq!(ledger.get(&ledger_key(Path::new(r"D:\x"))), Some(&10));
 }
 
+/// Windows gives a drive's volume name with a trailing `\`, which reading the
+/// ledger's key as a path drops: what renders claimed there read as 0.
+#[test]
+fn what_renders_claimed_on_a_drive_is_found_by_its_volume_name() {
+    let volume = r"\\?\volume{0b5a1c2e-0000-0000-0000-100000000000}\";
+    let ledger = HashMap::from([(PathBuf::from(volume), 5), (PathBuf::from("d:"), 7)]);
+    assert_eq!(reserved_on(&ledger, volume), 5);
+    assert_eq!(reserved_on(&ledger, "e:"), 0);
+}
+
+/// The same with the name Windows gives the drive this test runs on.
+#[cfg(windows)]
+#[test]
+fn a_reservation_is_found_by_the_volume_of_any_folder_on_its_drive() {
+    let dir = scratch("reserved_on_drive");
+    let ledger = HashMap::from([(ledger_key(&dir), 5)]);
+    let volume = crate::hlcr::take_cleanup::volume_of(&dir.join("exports"));
+    assert_eq!(reserved_on(&ledger, &volume), 5);
+}
+
 /// A folder whose free space can't be read is reserved on, as it was when
 /// "unknown" was the largest number; a known one still has to have room.
 #[test]

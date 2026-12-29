@@ -252,6 +252,18 @@ fn ledger_key(dir: &Path) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
+/// What the renders in `ledger` (`run_render_job`'s reservations) have
+/// claimed on `volume`, a `sys::disk::volume_key`. The keys are compared as
+/// they are ([`ledger_key`]): the volume of a key read as a path is another
+/// name than the key's, without its trailing `\`.
+pub fn reserved_on(ledger: &HashMap<PathBuf, u64>, volume: &str) -> u64 {
+    ledger
+        .iter()
+        .filter(|(key, _)| key.as_os_str() == volume)
+        .map(|(_, &bytes)| bytes)
+        .sum()
+}
+
 /// What [`try_reserve`] found: the directory it reserved on, if any, and the
 /// ones it passed over before it.
 #[derive(Debug, PartialEq)]

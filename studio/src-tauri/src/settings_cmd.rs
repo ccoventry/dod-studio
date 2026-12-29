@@ -80,6 +80,8 @@ pub async fn save_settings(
     let resumable = render.resumable();
     // The FFmpeg path reaches the batch's retries and next renders (#1658).
     let ffmpeg = render.ffmpeg();
+    // So does "Max Concurrent Renders", which a running batch follows.
+    let renders_at_once = render.renders_at_once();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
         let mut guard = lock_or_recover(&inner_arc);
@@ -92,6 +94,9 @@ pub async fn save_settings(
             native::log_markdown(&messages::render::ffmpeg_setting_changed(
                 settings.ffmpeg_path.as_deref(),
             ));
+        }
+        if let Some(now) = renders_at_once.saved(settings.render_max_concurrent) {
+            native::log_markdown(&messages::render::renders_at_once_changed(now));
         }
         // Refused before anything is written: a game folder that is a path
         // would put the launch and every file Studio writes somewhere other
