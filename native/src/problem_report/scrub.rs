@@ -9,7 +9,9 @@
 //! (JSON, `{:?}`) or URL-encoded (`%5C`, `%2F`) separators, or by its 8.3
 //! short name. A profile kept outside `Users` (`E:\Profiles\<name>`) goes
 //! in the same forms after its own folder. Another account's profile
-//! folder name becomes `<user>`.
+//! folder name becomes `<user>`: under `Users` on any drive, and beside a
+//! profile kept outside it where the path holds the whole way there
+//! (`E:\Profiles\<other>`, #1693).
 //! Crash dumps are binary and masked instead ([`super::mask`]).
 //!
 //! Only path forms are replaced here; [`super::user_name`] takes out the rest
@@ -24,7 +26,7 @@ pub const PROFILE_PLACEHOLDER: &str = "%USERPROFILE%";
 /// What another account's profile folder name is replaced with.
 pub const OTHER_USER_PLACEHOLDER: &str = "<user>";
 
-/// Folders under `Users` that are not an account: kept as they are.
+/// Folders beside the profiles that are not an account: kept as they are.
 const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "All Users", "Default User"];
 
 /// The byte length of one separator at the start of `text`: `\`, `/`, or
@@ -103,6 +105,13 @@ fn profile_parts(profile: &str) -> Option<Vec<&str>> {
 /// `text`, any case, with any run of separators between parts, or `None`.
 /// Covers a profile kept outside `Users` too.
 fn match_profile(text: &str, parts: &[&str]) -> Option<usize> {
+    let end = match_folders(text, parts)?;
+    ends_a_name(&text[end..]).then_some(end)
+}
+
+/// The byte length of `parts` one after another at the start of `text`, any
+/// case, with any run of separators between them, or `None`.
+fn match_folders(text: &str, parts: &[&str]) -> Option<usize> {
     let mut pos = 0;
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
@@ -114,7 +123,7 @@ fn match_profile(text: &str, parts: &[&str]) -> Option<usize> {
         }
         pos += match_word(&text[pos..], part)?;
     }
-    ends_a_name(&text[pos..]).then_some(pos)
+    Some(pos)
 }
 
 /// How the folder a profile sits in (`Users`, or the one a profile kept
@@ -166,9 +175,9 @@ fn trim_trailing_separators(before: &str) -> &str {
     }
 }
 
-/// Whether `head` ends with a drive (`C:`, or URL-encoded `C%3A`) that
-/// starts its word.
-fn ends_with_drive(head: &str) -> bool {
+/// The letter of the drive (`C:`, or URL-encoded `C%3A`) that `head` ends
+/// with, when it starts its word.
+fn drive_at_the_end(head: &str) -> Option<char> {
     let colon_len = if head.ends_with(':') {
         1
     } else if head.len() >= 3
@@ -178,36 +187,38 @@ fn ends_with_drive(head: &str) -> bool {
     {
         3
     } else {
-        return false;
+        return None;
     };
     let mut chars = head[..head.len() - colon_len].chars().rev();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.next().is_none_or(|c| !c.is_alphanumeric())
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+    chars
+        .next()
+        .is_none_or(|c| !c.is_alphanumeric())
+        .then_some(letter)
 }
 
-/// Whether `before` ends at the root of a drive, so a `Users` folder after
-/// it is the profiles folder: `C:\`, `\\?\C:\`, `C%3A%5C`, MSYS's and
+/// The letter of the drive whose root `before` ends at, so a `Users` folder
+/// after it is the profiles folder: `C:\`, `\\?\C:\`, `C%3A%5C`, MSYS's and
 /// WSL's `/c/` and `/mnt/c/`, or a share's `\\PC\c$\`. Only there is the
 /// next folder taken as another account's: `github.com/users/<name>` or a
 /// game's `dod\users\maps` is not a profile.
-fn follows_a_drive_root(before: &str) -> bool {
+fn drive_before(before: &str) -> Option<char> {
     let head = trim_trailing_separators(before);
     if head.len() == before.len() {
-        return false;
+        return None;
     }
-    if ends_with_drive(head) {
-        return true;
+    if let Some(letter) = drive_at_the_end(head) {
+        return Some(letter);
     }
     let segment = head.rsplit(['\\', '/']).next().unwrap_or(head);
     let mut chars = segment.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
-        return false;
-    }
-    match chars.as_str() {
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+    let is_drive = match chars.as_str() {
         "$" => true,
         "" => is_msys_drive(&head[..head.len() - segment.len()]),
         _ => false,
-    }
+    };
+    is_drive.then_some(letter)
 }
 
 /// Whether `before` ends where a path starts: nothing, or a character that
@@ -392,6 +403,73 @@ struct Replacement {
     with: String,
 }
 
+/// Where the folder that holds the profile starts.
+#[derive(Clone, Copy)]
+enum ProfilesRoot {
+    /// On the drive with this letter.
+    Drive(char),
+    /// On a network share: its first folder is the PC that shares it.
+    Network,
+}
+
+/// The folder that holds the profile, by the whole way to it: another folder
+/// in it is taken for another account's (#1693).
+struct ProfilesFolder<'a> {
+    root: ProfilesRoot,
+    folders: Vec<&'a str>,
+    /// The same, with the last folder's 8.3 short name.
+    short_folders: Option<Vec<&'a str>>,
+}
+
+impl<'a> ProfilesFolder<'a> {
+    /// `None` for a profile right on a drive or a PC, where the folders beside
+    /// it are any program's.
+    fn new(parts: &[&'a str], home_short: Option<&'a str>) -> Option<Self> {
+        let (_, above) = parts.split_last()?;
+        let (first, on_drive) = above.split_first()?;
+        let last_of = |folders: &[&'a str]| (!folders.is_empty()).then(|| folders.to_vec());
+        let (root, folders) = match first.strip_suffix(':') {
+            Some(letter) => (
+                ProfilesRoot::Drive(letter.chars().next()?),
+                last_of(on_drive)?,
+            ),
+            None if on_drive.is_empty() => return None,
+            None => (ProfilesRoot::Network, above.to_vec()),
+        };
+        let short_folders = home_short.map(|short| {
+            let mut folders = folders.clone();
+            folders.pop();
+            folders.push(short);
+            folders
+        });
+        Some(Self {
+            root,
+            folders,
+            short_folders,
+        })
+    }
+
+    /// The byte length of the way to this folder at `at` in `text` and the
+    /// separators after it, or `None`.
+    fn len_at(&self, text: &str, at: usize) -> Option<usize> {
+        let (before, rest) = text.split_at(at);
+        let starts_here = match self.root {
+            ProfilesRoot::Drive(letter) => {
+                drive_before(before).is_some_and(|d| d.eq_ignore_ascii_case(&letter))
+            }
+            ProfilesRoot::Network => before.len() - trim_trailing_separators(before).len() >= 2,
+        };
+        if !starts_here {
+            return None;
+        }
+        let end = std::iter::once(&self.folders)
+            .chain(&self.short_folders)
+            .find_map(|folders| match_folders(rest, folders))?;
+        let separators = separators_len(&rest[end..]);
+        (separators > 0).then_some(end + separators)
+    }
+}
+
 /// What the scrub looks for: the profile's parts and every name its folder
 /// goes by.
 struct Targets<'a> {
@@ -411,6 +489,7 @@ struct Targets<'a> {
     home_folders: Vec<String>,
     /// A profile right on a drive as a flattened path starts it (`e--`).
     flat_drive: Option<String>,
+    profiles_folder: Option<ProfilesFolder<'a>>,
 }
 
 impl<'a> Targets<'a> {
@@ -446,6 +525,7 @@ impl<'a> Targets<'a> {
             .chain(identity.profile_drive_leads())
             .collect();
         Self {
+            profiles_folder: ProfilesFolder::new(&parts, identity.home_short.as_deref()),
             parts,
             names,
             flat_names,
@@ -468,7 +548,7 @@ impl<'a> Targets<'a> {
 
 /// The replacement for the user's own folder name after the profile's own
 /// folder kept outside `Users` (all of it, and its drive, become the
-/// placeholder); another account is only ever taken from `Users`.
+/// placeholder).
 fn replace_home_folder_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
     let before = &text[..at];
     let rest = &text[at..];
@@ -509,7 +589,7 @@ fn replace_users_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Re
     // Another account's name is only taken from a profiles folder: a
     // flattened name has no end we can trust, `Users` after a space can be
     // the end of `All Users`, and a `users` folder elsewhere is not one.
-    if lead == FolderLead::Flattened || !follows_a_drive_root(before) {
+    if lead == FolderLead::Flattened || drive_before(before).is_none() {
         return None;
     }
     let len = other_user_len(after)?;
@@ -520,8 +600,29 @@ fn replace_users_path(text: &str, at: usize, targets: &Targets<'_>) -> Option<Re
     })
 }
 
+/// The replacement for another account's folder beside the profile, where the
+/// whole way there starts at `at` (only its name becomes `<user>`).
+fn replace_folder_beside_profile(
+    text: &str,
+    at: usize,
+    targets: &Targets<'_>,
+) -> Option<Replacement> {
+    let lead_len = targets.profiles_folder.as_ref()?.len_at(text, at)?;
+    let (lead, after) = text[at..].split_at(lead_len);
+    // The user's own goes with the folder right before it.
+    if own_name_len(after, targets, FolderLead::Path).is_some() {
+        return None;
+    }
+    let len = other_user_len(after)?;
+    Some(Replacement {
+        back: 0,
+        len: lead_len + len,
+        with: format!("{lead}{OTHER_USER_PLACEHOLDER}"),
+    })
+}
+
 /// The replacement that starts at `at`, if any: the whole profile folder,
-/// or a `Users` segment and a name after it.
+/// or the folder that holds the profiles and a name after it.
 fn replacement_at(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replacement> {
     if let Some(len) = match_profile(&text[at..], &targets.parts) {
         return Some(Replacement {
@@ -533,7 +634,9 @@ fn replacement_at(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replac
     if !starts_a_segment(text, at) {
         return None;
     }
-    replace_users_path(text, at, targets).or_else(|| replace_home_folder_path(text, at, targets))
+    replace_users_path(text, at, targets)
+        .or_else(|| replace_home_folder_path(text, at, targets))
+        .or_else(|| replace_folder_beside_profile(text, at, targets))
 }
 
 /// `text` with every path to the user's profile folder replaced by
@@ -835,15 +938,101 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_outside_users_keeps_other_folders_and_longer_names() {
-        let identity = Identity::from_profile(r"E:\Profiles\Jane");
-        for text in [
-            r"E:\Profiles\Janet\x",
-            r"E:\Profiles\Other\x",
-            "jane said hi",
+    fn another_account_beside_a_profile_outside_users_becomes_user() {
+        let identity = Identity {
+            home_short: Some("PROFIL~1".to_string()),
+            ..Identity::from_profile(r"E:\Corp\Profiles\Jane")
+        };
+        for (text, want) in [
+            (
+                r"E:\Corp\Profiles\Other\x and E:\Corp\Profiles\Janet\x",
+                r"E:\Corp\Profiles\<user>\x and E:\Corp\Profiles\<user>\x",
+            ),
+            (
+                "e:/corp//PROFILES/Other One/x",
+                "e:/corp//PROFILES/<user>/x",
+            ),
+            (
+                r#"{"p":"E:\\Corp\\Profiles\\Other"}"#,
+                r#"{"p":"E:\\Corp\\Profiles\\<user>"}"#,
+            ),
+            (
+                "E%3A%5CCorp%5CProfiles%5COther%5Cx",
+                "E%3A%5CCorp%5CProfiles%5C<user>%5Cx",
+            ),
+            (
+                "/mnt/e/Corp/Profiles/Other/x",
+                "/mnt/e/Corp/Profiles/<user>/x",
+            ),
+            (
+                r"\\BOX7\e$\Corp\Profiles\Other\x",
+                r"\\BOX7\e$\Corp\Profiles\<user>\x",
+            ),
+            (r"E:\Corp\PROFIL~1\OTHER~1\x", r"E:\Corp\PROFIL~1\<user>\x"),
+            (
+                "/e/Corp/Profiles/Jane/x, /e/Corp/Profiles/Other",
+                "/e/Corp/%USERPROFILE%/x, /e/Corp/Profiles/<user>",
+            ),
         ] {
-            assert_eq!(scrub_text(text, &identity), text);
+            assert_eq!(scrub_text(text, &identity), want, "{text}");
         }
+        for (profile, text, want) in [
+            (
+                r"\\server\home\jane",
+                r"\\server\home\other\x",
+                r"\\server\home\<user>\x",
+            ),
+            (
+                r"D:\Corp\Users\Jane",
+                r"D:\Corp\Users\Other\x",
+                r"D:\Corp\Users\<user>\x",
+            ),
+        ] {
+            let identity = Identity::from_profile(profile);
+            assert_eq!(scrub_text(text, &identity), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_no_account_beside_a_profile_outside_users_stays() {
+        for (profile, texts) in [
+            (
+                r"E:\Profiles\Jane",
+                [
+                    r"E:\Profiles\Public\x E:\Profiles\Default\y",
+                    // Nothing says that this is the profiles folder.
+                    r"/profiles/other/x dod\profiles\other\x",
+                    r"F:\Profiles\Other\x E:\Games\Profiles\Other\x",
+                    r"E:\Profiles E:\Profiles\ E:\Profiles2\Other\x",
+                ],
+            ),
+            // Right on a drive or a share, any program's folder is beside it.
+            (
+                r"E:\Jane",
+                [
+                    r"E:\Games\x",
+                    r"E:\Users.old\x",
+                    "/e/Games/x",
+                    r"\\BOX7\e$\Games",
+                ],
+            ),
+            (
+                r"\\server\jane",
+                [
+                    r"\\server\games\x",
+                    r"\\server\x",
+                    "//server/games",
+                    r"C:\server\x",
+                ],
+            ),
+        ] {
+            let identity = Identity::from_profile(profile);
+            for text in texts {
+                assert_eq!(scrub_text(text, &identity), text);
+            }
+        }
+        let identity = Identity::from_profile(r"E:\Profiles\Jane");
+        assert_eq!(scrub_text("jane said hi", &identity), "jane said hi");
     }
 
     #[test]
