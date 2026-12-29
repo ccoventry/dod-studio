@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ getRenderJobs: vi.fn(), logFrontendEvent: vi.fn() }));
-vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), dismissThemedConfirm: vi.fn() }));
+vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), dismissThemedConfirm: vi.fn(), isThemedConfirmOpen: () => false }));
 
 import { confirmRunningWork, countRendering, QUIT_WAY, workItems } from './quit_question.js';
 import { holdWork, isEnding, resetRunningWork, runningWork, watchWork } from './running_work.js';
@@ -15,7 +15,7 @@ beforeEach(resetRunningWork);
 
 /** A question whose dialogs are answered in turn by `answers`; one with no
  *  answer left stays open. Time passes only as fast as the test's own ticks. */
-function ask(way, { answers = [true], jobs = [], goAnywayAfterMs = 10 * SECOND } = {}) {
+function ask(way, { answers = [true], jobs = [], goAnywayAfterMs = 10 * SECOND, ...more } = {}) {
   const shown = [];
   const queue = [...answers];
   const log = vi.fn();
@@ -37,6 +37,7 @@ function ask(way, { answers = [true], jobs = [], goAnywayAfterMs = 10 * SECOND }
     now: () => clock,
     goAnywayAfterMs,
     log,
+    ...more,
   });
   return { done, shown, log, dismiss };
 }
@@ -147,6 +148,16 @@ describe('the question before Studio ends', () => {
     const { done } = ask(QUIT_WAY.CLOSE);
     expect(await done).toBe(true);
     expect(stopScan).not.toHaveBeenCalled();
+  });
+
+  it('answers a question already open with no, and reads the list again before it asks', async () => {
+    const end = holdWork('captureStart');
+    let open = true;
+    const dismiss = vi.fn(() => { open = false; end(); });
+    const { done, shown } = ask(QUIT_WAY.CLOSE, { isQuestionOpen: () => open, dismiss });
+    expect(await done).toBe(true);
+    expect(dismiss).toHaveBeenCalledWith(false);
+    expect(shown).toEqual([]);
   });
 
   it('answers no to a second press while it asks, and shows nothing over the first', async () => {

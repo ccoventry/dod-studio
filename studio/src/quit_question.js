@@ -12,7 +12,7 @@
 import { getRenderJobs, logFrontendEvent } from './ipc_bridge.js';
 import { runningWork, setEnding } from './running_work.js';
 import { STRINGS } from './strings.js';
-import { dismissThemedConfirm, themedConfirm } from './themed_confirm.js';
+import { dismissThemedConfirm, isThemedConfirmOpen, themedConfirm } from './themed_confirm.js';
 import { ENDS, WORK_KINDS } from './work_commands.js';
 
 /** The ways Studio ends, as STRINGS.QUIT.WAYS names them. */
@@ -82,6 +82,7 @@ export async function confirmRunningWork(way, {
   fetchJobs = getRenderJobs,
   confirm = themedConfirm,
   dismiss = dismissThemedConfirm,
+  isQuestionOpen = isThemedConfirmOpen,
   wait = delay,
   now = Date.now,
   goAnywayAfterMs = GO_ANYWAY_AFTER_MS,
@@ -146,6 +147,14 @@ export async function confirmRunningWork(way, {
     for (;;) {
       const items = await listNow();
       if (items.length === 0) break;
+      // A question already open is answered no, as its Cancel would: put aside
+      // unanswered, what asked it would wait for good. Then the list is read
+      // again, since that no can end the work that asked.
+      if (isQuestionOpen()) {
+        dismiss(false);
+        await wait(0);
+        continue;
+      }
       const tone = toneOf(items);
       const yes = await confirm(words.message[tone], {
         title: Q.TITLE[tone],
