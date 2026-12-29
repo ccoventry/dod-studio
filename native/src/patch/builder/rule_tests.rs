@@ -811,12 +811,6 @@ fn every_obs_trigger_picks_its_own_clips_folder_after_a_demo_that_stopped() {
             .filter_map(|(_, command)| parse_marker(command.trim_end_matches('"')))
             .collect()
     };
-    // With a kill in its first seconds, a demo's first trigger comes ahead of
-    // its DEMO_START, and only the hook's word moves the place up in time.
-    let trigger_first = |job: &PatchJob| {
-        let first = |kind| markers_of(job).iter().position(|m| m.kind == kind);
-        first(MarkerKind::AudioSync) < first(MarkerKind::DemoStart)
-    };
     let mut stops = 0;
     for case in cases()
         .iter()
@@ -828,9 +822,6 @@ fn every_obs_trigger_picks_its_own_clips_folder_after_a_demo_that_stopped() {
             .flat_map(|demo| (0..demos[demo].blocks.len()).map(move |clips| (demo, clips)))
             .flat_map(|(demo, clips)| [(demo, clips, true), (demo, clips, false)])
         {
-            if !hook_says && demos.get(stopped + 1).is_some_and(|job| trigger_first(job)) {
-                continue;
-            }
             let mut folders = TakeFolders::of_jobs(&case.jobs);
             for (demo, job) in demos.iter().enumerate() {
                 let own: Vec<_> = job
