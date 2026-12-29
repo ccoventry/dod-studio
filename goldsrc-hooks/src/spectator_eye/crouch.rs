@@ -43,7 +43,9 @@
 //! ([`super::hull_shown`]). `docs/goldsrc_spectator_camera.md` has how often
 //! that is wrong over real demos.
 
-use super::hull_shown::{Entry, HullShown};
+use super::history::Entry;
+use super::hull_shown::HullShown;
+use crate::engine::ClEntityS;
 
 /// The standing eye, above the origin.
 const STAND_EYE: f32 = 22.0;
@@ -137,11 +139,62 @@ pub(crate) struct Frame {
     /// The newest snapshot's predecessor, so a frame that two snapshots
     /// arrived in still sees the flip between them.
     pub previous: Seen,
+    /// The engine's position history, for the snapshots a frame that more
+    /// than two arrived in never sees.
+    pub history: History,
     /// When his next ground crouch's flip will arrive, on this clock
     /// (`time`), when the demo file says one comes within
     /// [`LOOK_AHEAD_SECONDS`] of the newest snapshot (`crate::lookahead`);
     /// `None` without a timeline.
     pub upcoming_down: Option<f64>,
+}
+
+/// The engine's position history of the watched player, oldest first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct History {
+    entries: [Entry; ClEntityS::POSITIONS],
+    /// How many are in use, from the first.
+    count: usize,
+}
+
+impl History {
+    /// From the engine's entries, newest first; those past
+    /// [`ClEntityS::POSITIONS`] are left out.
+    pub(crate) fn new(newest_first: impl Iterator<Item = Entry>) -> Self {
+        let unused = Entry {
+            time: 0.0,
+            origin: [0.0; 3],
+        };
+        let mut history = Self {
+            entries: [unused; ClEntityS::POSITIONS],
+            count: 0,
+        };
+        for (slot, entry) in history.entries.iter_mut().zip(newest_first) {
+            *slot = entry;
+            history.count += 1;
+        }
+        history.entries[..history.count].reverse();
+        history
+    }
+
+    /// The entries pushed after `noted`'s and before `previous`'s. A snapshot
+    /// whose animtime did not change has no entry of its own: the one with its
+    /// time stands for it. A time alone doesn't name an entry, since the
+    /// history's clock steps back at 100 updates a second.
+    fn hidden(&self, noted: Entry, previous: Entry) -> &[Entry] {
+        let find = |entries: &[Entry], wanted: Entry| {
+            let same = entries.iter().rposition(|entry| *entry == wanted);
+            same.or_else(|| entries.iter().rposition(|entry| entry.time == wanted.time))
+        };
+        let entries = &self.entries[..self.count];
+        let Some(end) = find(entries, previous) else {
+            return &[];
+        };
+        match find(&entries[..end], noted) {
+            Some(start) => &entries[start + 1..end],
+            None => &[],
+        }
+    }
 }
 
 /// A snapshot as the game holds it, and its entry in the engine's position
@@ -182,7 +235,7 @@ pub(crate) struct CrouchEase {
     last_time: f64,
     last_drawn_z: f32,
     /// The two newest snapshots seen, newest last.
-    snapshots: [Option<Snapshot>; 2],
+    snapshots: [Option<Seen>; 2],
     /// How much of the hull's step the drawn origin shows.
     hull: HullShown,
     depth: f32,
@@ -294,7 +347,7 @@ impl CrouchEase {
             let small_hull = frame.newest.snapshot.small_hull;
             self.hull.clear();
             self.target = frame.target;
-            self.snapshots = [Some(frame.previous.snapshot), Some(frame.newest.snapshot)];
+            self.snapshots = [Some(frame.previous), Some(frame.newest)];
             self.hull.push(frame.previous.entry, small_hull);
             self.hull.push(frame.newest.entry, small_hull);
             self.settle(small_hull);
@@ -305,6 +358,7 @@ impl CrouchEase {
             // times a second above its packet rate (#927); the ease holds
             // still through those rather than run backwards.
             let now = frame.time.max(self.last_time);
+            self.note_hidden(frame, now);
             self.note_snapshot(frame.previous, now);
             self.note_snapshot(frame.newest, now);
             now
@@ -312,8 +366,9 @@ impl CrouchEase {
         self.last_time = now;
         self.last_drawn_z = frame.drawn[2];
         let drawn_at = frame.time - frame.interp;
-        self.look_ahead(frame, now, drawn_at);
+        self.look_ahead(frame, now);
         self.depth = self.depth_at(now);
+        self.hull.forget_before(drawn_at);
         STAND_EYE + self.hull.at(drawn_at, frame.drawn) - self.depth
     }
 
@@ -324,18 +379,65 @@ impl CrouchEase {
         let newest = self.snapshots[1];
         frame.target != self.target
             || !(-SEEK_SECONDS..=SEEK_SECONDS).contains(&gap)
-            || newest.is_some_and(|s| frame.newest.snapshot.msg_time < s.msg_time)
+            || newest.is_some_and(|s| frame.newest.snapshot.msg_time < s.snapshot.msg_time)
             || (frame.drawn[2] - self.last_drawn_z).abs() > TELEPORT_UNITS
+    }
+
+    /// Notes the snapshots that arrived this frame before the two it sees,
+    /// from the engine's position history: a frame longer than two snapshots
+    /// (a hitch, or 20 to 30 fps at 100 updates a second). Without them a
+    /// flip among them was judged across the gap, and the step was taken out
+    /// of the camera before it was drawn (#1792).
+    ///
+    /// The history has no hull. Where it changed over them it is taken to
+    /// have changed at the entry whose height moved most like the hull's step;
+    /// a crouch that both starts and ends among them is not seen.
+    fn note_hidden(&mut self, frame: &Frame, now: f64) {
+        let Some(noted) = self.snapshots[1] else {
+            return;
+        };
+        let (from, to) = (noted.snapshot, frame.previous.snapshot);
+        if to.msg_time <= from.msg_time {
+            return;
+        }
+        let hidden = frame.history.hidden(noted.entry, frame.previous.entry);
+        if hidden.is_empty() {
+            return;
+        }
+        let height = |i: usize| match i.checked_sub(1) {
+            None => from.z,
+            Some(i) => hidden.get(i).map_or(to.z, |entry| entry.origin[2]),
+        };
+        let step = if to.small_hull { -HULL_STEP } else { HULL_STEP };
+        let unlike_the_step = |i: usize| (height(i) - height(i - 1) - step).abs();
+        let first_in_the_new_hull = (1..=hidden.len() + 1)
+            .min_by(|&a, &b| unlike_the_step(a).total_cmp(&unlike_the_step(b)))
+            .unwrap_or(1);
+        let apart = (to.msg_time - from.msg_time) / (hidden.len() + 1) as f32;
+        for (i, &entry) in (1..).zip(hidden) {
+            let snapshot = Snapshot {
+                msg_time: from.msg_time + apart * i as f32,
+                z: entry.origin[2],
+                small_hull: if i < first_in_the_new_hull {
+                    from.small_hull
+                } else {
+                    to.small_hull
+                },
+            };
+            self.note_snapshot(Seen { snapshot, entry }, now);
+        }
     }
 
     fn note_snapshot(&mut self, seen: Seen, now: f64) {
         let snapshot = seen.snapshot;
         let [older, newest] = self.snapshots;
-        if newest.is_some_and(|n| snapshot.msg_time <= n.msg_time) {
+        let newest_snapshot = newest.map(|n| n.snapshot);
+        if newest_snapshot.is_some_and(|n| snapshot.msg_time <= n.msg_time) {
             return;
         }
-        self.snapshots = [newest, Some(snapshot)];
-        let flipped = newest.filter(|n| n.small_hull != snapshot.small_hull);
+        self.snapshots = [newest, Some(seen)];
+        let older = older.map(|o| o.snapshot);
+        let flipped = newest_snapshot.filter(|n| n.small_hull != snapshot.small_hull);
         let on_the_ground = flipped.is_some_and(|before| is_ground_flip(older, before, snapshot));
         if flipped.is_some() && !on_the_ground {
             // In the air (or after a gap): the game's own heights are right.
@@ -363,10 +465,10 @@ impl CrouchEase {
     /// Starts the ease into a ground crouch the demo file says is coming, so
     /// it ends as the flip arrives (POV's ease ends at the flip), and backs
     /// out of one whose flip didn't come or that the file stops promising.
-    /// Only from standing still, with nothing in flight, and only for an
-    /// ease this view was there to see start: after a seek into the middle
-    /// of one, or a timeline that lands mid-crouch, the flip is waited for.
-    fn look_ahead(&mut self, frame: &Frame, now: f64, drawn_at: f64) {
+    /// Only from standing still, and only for an ease this view was there to
+    /// see start: after a seek into the middle of one, or a timeline that
+    /// lands mid-crouch, the flip is waited for.
+    fn look_ahead(&mut self, frame: &Frame, now: f64) {
         if let Some(flip) = self.pre_eased {
             let withdrawn = now < flip - WITHDRAWN_SECONDS
                 && frame
@@ -385,9 +487,7 @@ impl CrouchEase {
         let Some(flip) = frame.upcoming_down else {
             return;
         };
-        let standing = !frame.newest.snapshot.small_hull
-            && !self.hull.in_flight(drawn_at)
-            && self.depth_at(now) <= 0.0;
+        let standing = !frame.newest.snapshot.small_hull && self.depth_at(now) <= 0.0;
         let start = flip - LEAD_SECONDS;
         let on_time = (start..=start + MISSED_START_SECONDS).contains(&now);
         if standing && on_time && start >= self.started_at {

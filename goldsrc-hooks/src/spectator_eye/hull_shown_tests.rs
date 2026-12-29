@@ -17,7 +17,7 @@ fn history(entries: &[(f32, f32, bool)]) -> HullShown {
 
 #[test]
 fn part_way_through_a_crouch_shows_that_part_of_the_step() {
-    let mut hull = history(&[
+    let hull = history(&[
         (0.0, FLAT, false),
         (0.0, FLAT - 18.0, true),
         (0.0, FLAT - 18.0, true),
@@ -31,7 +31,7 @@ fn part_way_through_a_crouch_shows_that_part_of_the_step() {
 /// which, though the clock is a whole snapshot late.
 #[test]
 fn moving_across_the_ground_tells_a_stair_from_the_step() {
-    let mut hull = history(&[
+    let hull = history(&[
         (0.0, FLAT, false),
         (6.0, FLAT + 18.0, false),
         (12.0, FLAT, true),
@@ -45,11 +45,9 @@ fn moving_across_the_ground_tells_a_stair_from_the_step() {
 
 #[test]
 fn past_the_newest_entry_the_step_is_shown_whole() {
-    let mut hull = history(&[(0.0, FLAT, false), (0.0, FLAT - 18.0, true)]);
+    let hull = history(&[(0.0, FLAT, false), (0.0, FLAT - 18.0, true)]);
     let shown = hull.at(1.04, [0.0, 0.0, FLAT - 21.6]);
     assert!((shown - 18.0).abs() < 1e-3, "{shown}");
-    assert!(!hull.in_flight(1.04));
-    assert!(hull.in_flight(1.02));
 }
 
 /// The engine pushes no entry for a snapshot whose animtime did not change,
@@ -62,6 +60,7 @@ fn a_flip_with_no_entry_of_its_own_is_shown_from_the_next() {
         origin: [0.0, 0.0, FLAT - 18.0],
     };
     hull.push(crouched(1.03), true);
+    assert_eq!(hull.count, 2);
     assert_eq!(hull.at(1.03, [0.0, 0.0, FLAT]), 0.0);
     hull.push(crouched(1.06), true);
     let shown = hull.at(1.045, [0.0, 0.0, FLAT - 9.0]);
@@ -86,7 +85,6 @@ fn settling_shows_the_whole_step_wherever_the_origin_is() {
     let mut hull = history(&[(0.0, FLAT, false), (0.0, FLAT - 18.0, true)]);
     hull.settle(false);
     assert_eq!(hull.at(1.015, [0.0, 0.0, FLAT - 9.0]), 0.0);
-    assert!(!hull.in_flight(1.0));
 }
 
 #[test]
@@ -98,6 +96,7 @@ fn a_long_interp_at_a_hundred_updates_a_second_never_overflows() {
             origin: [i as f32, 0.0, FLAT],
         };
         hull.push(entry, false);
+        hull.forget_before(f64::from(entry.time) - 1.5);
         assert_eq!(hull.at(f64::from(entry.time) - 1.5, entry.origin), 0.0);
     }
     assert_eq!(hull.count, KEPT);

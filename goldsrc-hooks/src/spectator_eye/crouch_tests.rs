@@ -135,6 +135,7 @@ impl Sim {
             drawn,
             newest,
             previous: self.seen(n.saturating_sub(1)),
+            history: History::new((0..=n).rev().map(|k| self.seen(k).entry)),
             upcoming_down,
         };
         drawn[2] + self.ease.eye_height(&frame) - 64.0
@@ -600,6 +601,7 @@ fn a_new_player_starts_where_the_game_has_him() {
         drawn: [0.0, 0.0, 82.0],
         newest: seen(1.15, 82.0, true),
         previous: seen(1.12, 82.0, true),
+        history: History::new(std::iter::empty()),
         upcoming_down: None,
     };
     assert_eq!(sim.ease.eye_height(&frame), 18.0);
@@ -1109,6 +1111,7 @@ fn two_flips_in_one_frame_show_the_second_as_it_is_drawn() {
         drawn: [0.0, 0.0, -400.0],
         newest: seen(0.98, -400.0, false),
         previous: seen(0.95, -400.0, false),
+        history: History::new(std::iter::empty()),
         upcoming_down: None,
     };
     assert_eq!(ease.eye_height(&frame), 22.0);
@@ -1383,4 +1386,92 @@ fn a_draw_time_a_snapshot_off_the_clock_keeps_the_step_as_it_is_drawn() {
             }
         }
     }
+}
+
+/// On flat ground at 100 updates a second, crouched from 1.0 s to 2.0 s.
+fn crouch_at_a_hundred_updates() -> Sim {
+    let mut sim = Sim::new();
+    for i in 0..300 {
+        let t = i as f32 * 0.01;
+        let small = (1.0..2.0).contains(&t);
+        sim.snap(t, if small { 82.0 } else { 100.0 }, small);
+    }
+    sim
+}
+
+/// A 20 fps frame at 100 updates a second never sees three of the five
+/// snapshots it brings (#1792): the crouch and the stand-up are read from the
+/// engine's position history.
+#[test]
+fn a_flip_among_snapshots_no_frame_sees_is_still_followed() {
+    for (fps, phase) in [(20.0, 0.0), (20.0, 0.013), (20.0, 0.031), (30.0, 0.007)] {
+        let mut sim = crouch_at_a_hundred_updates();
+        let case = format!("{fps} fps from {phase}");
+        assert_step_shown_as_drawn(&mut sim, (0.5 + phase, 2.6), fps, 0.01, &case);
+    }
+}
+
+/// One 0.12 s frame over the flip: the snapshots either side of it are too
+/// far apart to say anything about the step between them (#1792).
+#[test]
+fn a_hitch_over_a_crouch_on_flat_ground_still_eases_it() {
+    for flip in [1.0, 2.0] {
+        let mut sim = crouch_at_a_hundred_updates();
+        for (from, to) in [(flip - 0.4, flip - 0.06), (flip + 0.06, flip + 0.4)] {
+            let case = format!("the flip at {flip}, from {from}");
+            assert_step_shown_as_drawn(&mut sim, (from, to), 300.0, 0.01, &case);
+        }
+    }
+}
+
+/// The history names no hull, and at 100 updates a second its clock steps
+/// back, so two snapshots can have entries at one time: the crouch is in the
+/// first of them here (`dodstudio_benchmark_anzio.dem`, at 128.49 s).
+#[test]
+fn the_snapshots_hidden_are_told_by_more_than_their_time() {
+    let at = |time: f32, z: f32| Entry {
+        time,
+        origin: [0.0, 0.0, z],
+    };
+    let entries = [
+        at(1.47, 100.0),
+        at(1.46, 100.0),
+        at(1.47, 82.0),
+        at(1.50, 94.0),
+        at(1.51, 94.0),
+    ];
+    let history = History::new(entries.into_iter().rev());
+    assert_eq!(history.hidden(entries[0], entries[4]), &entries[1..4]);
+    assert_eq!(history.hidden(entries[1], entries[4]), &entries[2..4]);
+    // One whose animtime did not change has no entry: its time stands for it.
+    assert_eq!(history.hidden(entries[1], at(1.51, 95.0)), &entries[2..4]);
+    // Nothing between, or nothing known.
+    assert!(history.hidden(entries[3], entries[4]).is_empty());
+    assert!(history.hidden(at(0.5, 100.0), entries[4]).is_empty());
+}
+
+/// Another player's entries say nothing of this one's, even where the two
+/// stood in the same place at the same time.
+#[test]
+fn a_switch_of_player_forgets_the_last_one_s_step() {
+    let mut sim = crouch(1.0, 10.0, 3.0);
+    run(&mut sim, 0.5, 1.02, 120.0);
+    let frame = |time: f64, z: f32, newest: Seen, previous: Seen| Frame {
+        time,
+        interp: f64::from(INTERP),
+        target: 7,
+        drawn: [0.0, 0.0, z],
+        newest,
+        previous,
+        history: History::new(std::iter::empty()),
+        upcoming_down: None,
+    };
+    let (standing, crouched) = (seen(1.03, 100.0, false), seen(1.06, 82.0, true));
+    let first = frame(1.04, 100.0, standing, seen(1.0, 100.0, false));
+    assert_eq!(sim.ease.eye_height(&first), 22.0);
+    // Half way through the crouch, with the engine drawing 0.02 s ahead of
+    // its clock: the last player's crouch was drawn there then.
+    let half_way = frame(1.125, 91.0, crouched, standing);
+    let shown = sim.ease.eye_height(&half_way) - STAND_EYE + sim.ease.depth;
+    assert!((shown - 9.0).abs() < 0.01, "{shown}");
 }

@@ -70,6 +70,7 @@
 //! his body is drawn.
 
 pub(crate) mod crouch;
+mod history;
 mod hull_shown;
 pub(crate) mod prone_pitch;
 
@@ -442,7 +443,7 @@ fn crawl_frame(
         pitch: history_angles.x,
         prone: labels.as_ref().is_some_and(|l| l.prone),
         crawl_body: labels.as_ref().is_some_and(|l| l.crawl_body),
-        origin: [history_origin.x, history_origin.y],
+        origin: [history_origin.x, history_origin.y, history_origin.z],
     };
     // Only a snapshot sent as 0 needs the end of its run.
     let resume = view
@@ -654,11 +655,18 @@ fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
             z: state.origin.z,
             small_hull: state.usehull == 1,
         },
-        entry: hull_shown::Entry {
+        entry: history::Entry {
             time: state.animtime,
             origin: [state.origin.x, state.origin.y, state.origin.z],
         },
     };
+    let positions = (0..ClEntityS::POSITIONS)
+        .map(|back| player.position(back))
+        .map(|(time, origin, _)| history::Entry {
+            time,
+            origin: [origin.x, origin.y, origin.z],
+        })
+        .take_while(|entry| entry.time > 0.0);
     let newest = player.curstate.msg_time;
     let upcoming_down = crate::lookahead::timeline(f64::from(newest))
         .and_then(|t| t.next_crouch_down(target, newest, crouch::LOOK_AHEAD_SECONDS));
@@ -669,6 +677,7 @@ fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
         drawn: [player.origin.x, player.origin.y, player.origin.z],
         newest: seen(&player.curstate),
         previous: seen(&player.prevstate),
+        history: crouch::History::new(positions),
         upcoming_down,
     })
 }

@@ -451,7 +451,7 @@ pub struct ClEntityS {
     pub prevstate: EntityStateS,
     pub curstate: EntityStateS,
     current_position: i32,
-    ph: [PositionHistoryT; 64],
+    ph: [PositionHistoryT; ClEntityS::POSITIONS],
     mouth: MouthT,
     latched: LatchedVarsT,
     lastmove: f32,
@@ -465,6 +465,9 @@ pub struct ClEntityS {
 }
 
 impl ClEntityS {
+    /// How deep the engine's position history is.
+    pub const POSITIONS: usize = 64;
+
     /// The newest entry of the engine's position history (`ph`, 64 deep):
     /// its time, origin and angles, which the engine interpolates `origin`
     /// and `angles` from. `CL_UpdatePositions` (PRE `hw.dll+0x14f60`, POST
@@ -478,7 +481,15 @@ impl ClEntityS {
     /// 359.10 reads back from `curstate` as 0.30 and from here as 359.10
     /// (#1892).
     pub fn newest_position(&self) -> (f32, Vec3, Vec3) {
-        let entry = &self.ph[(self.current_position & 63) as usize];
+        self.position(0)
+    }
+
+    /// The history's entry `back` pushes before the newest; its time is 0
+    /// where fewer were ever pushed. Up to [`Self::POSITIONS`]` - 1`, past
+    /// which it comes round to the newest again.
+    pub fn position(&self, back: usize) -> (f32, Vec3, Vec3) {
+        let index = (self.current_position as usize).wrapping_sub(back) % Self::POSITIONS;
+        let entry = &self.ph[index];
         (entry.animtime, entry.origin, entry.angles)
     }
 }

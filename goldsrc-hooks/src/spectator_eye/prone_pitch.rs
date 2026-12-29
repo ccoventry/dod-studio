@@ -52,13 +52,13 @@
 //! pitch: on the frames between a real snapshot and a zeroed one the drawn
 //! pitch is part way between. This keeps the history entries the camera
 //! saw, each with the pitch sent and the pitch to show, on the history's
-//! own clock, finds the two either side of the time the engine draws (the
-//! frame's clock less `ex_interp`) and shows the pitch part way between
-//! theirs. Where the two were sent with different pitches (a crawl's first
+//! own clock, finds the two either side of the time the engine draws and
+//! shows the pitch part way between theirs. That time is the frame's clock
+//! less `ex_interp`, give or take a snapshot, and the drawn origin says
+//! exactly when ([`PronePitch::draw_time`]). Where the two were sent with different pitches (a crawl's first
 //! or last snapshot) how far along comes from the engine's own drawn pitch,
 //! and a drawn pitch outside that pair but between the pair before or after
-//! is taken as drawn from that pair: the engine's draw time runs up to a
-//! snapshot from that estimate. By the clock alone the camera dipped 0.8
+//! is taken as drawn from that pair. By the clock alone the camera dipped 0.8
 //! degrees for two frames at a crawl's start (PRE, `wsod25_ply2_m1_h1_hltv`,
 //! player 10 at 6:28) and 1.5 degrees for a frame each time a crawl's 0
 //! flickered in at 100 updates a second (POST, `wsod25_ply2_m1_h1_m00cat`
@@ -113,6 +113,8 @@
 //! the engine made it, so a misjudged draw time can only shift when a fill-in
 //! starts and ends, never move the camera otherwise.
 
+use super::history::{PAST_NEWEST, between};
+
 /// Snapshots kept at most: a POV demo forced to HLTV (`dem_forcehltv 1`)
 /// updates its players about 100 times a second, and `ex_interp` can be
 /// raised to 1 s (`ds_demo_ex_interp_max`).
@@ -148,26 +150,15 @@ const TELEPORT_UNITS: f32 = 64.0;
 /// is a seek: under `viewdemo` a seek moves the one and not the other. It
 /// jitters by about a snapshot interval as read.
 const CLOCK_JUMP_SECONDS: f64 = 0.25;
+/// A drawn origin says when the engine draws at only where it lies within this
+/// of the line between two entries...
+const ON_THE_LINE_UNITS: f64 = 0.1;
+/// ...and short of where the engine stops past the newest entry, by enough
+/// for the rounding of an origin.
+const STOPPED: f64 = PAST_NEWEST - 0.01;
 /// An origin that moves less than this across the ground between two
 /// snapshots stands still: the wire carries origins in 1/8 units.
 const STILL_UNITS: f32 = 0.01;
-
-/// Past its newest history entry the engine does not hold it: it carries on
-/// along the newest two, to this many times their step, then stops.
-///
-/// This is from one in-game measurement, not from the engine's code: one test
-/// run on #2313 (PC step 5, PRE and POST, five crawl starts in
-/// `wsod25_ply2_m1_h1_hltv`, `wsod25_grp2_h1_hltv` and `wsod25_grp4_h2_hltv`,
-/// `ex_interp` 0.02 and 0.01, 11,351 frames drawn past the newest entry). The
-/// drawn pitch was on the line up to 1.2 times the last step and stayed at
-/// exactly 1.2 after that, for up to 7 frames in a row; at
-/// `wsod25_grp2_h1_hltv` player 3 at 8:19:35 the last two pitches sent were 0
-/// and -1.19 view degrees and the engine drew -1.42. `cvarlist ex_` listed
-/// only `ex_interp` on both installs, so it is not a client setting under
-/// the name `ex_extrapmax` there. The tests draw the engine with their own
-/// copy of the measured value, so a change here alone fails them: change both
-/// only with a new measurement.
-pub(super) const PAST_NEWEST: f64 = 1.2;
 
 /// Two snapshots whose sent pitches differ by more than this (body degrees)
 /// are a step the engine's drawn pitch can be measured along; a drawn pitch
@@ -225,8 +216,8 @@ pub(crate) struct Snapshot {
     /// Whether his gait is `prone_forward` or his body `get_down`: moving
     /// whatever his origin does.
     pub crawl_body: bool,
-    /// His origin across the ground (x, y).
-    pub origin: [f32; 2],
+    /// The history entry's origin.
+    pub origin: [f32; 3],
 }
 
 /// What the hold needs from one frame.
@@ -256,6 +247,7 @@ pub(crate) struct Frame {
 struct Kept {
     /// The history entry's time.
     time: f64,
+    origin: [f32; 3],
     /// The pitch the server sent, -180..180.
     sent: f32,
     /// The pitch the camera should take from it: `sent`, or for a snapshot
@@ -282,6 +274,7 @@ impl Kept {
 /// A slot of [`PronePitch::kept`] not in use yet.
 const UNUSED: Kept = Kept {
     time: 0.0,
+    origin: [0.0; 3],
     sent: 0.0,
     shown: 0.0,
     line: None,
@@ -374,8 +367,11 @@ pub(crate) struct PronePitch {
     held: Option<(f64, f32)>,
     /// The run of zeroed snapshots the newest one belongs to.
     run: Option<Run>,
-    /// The newest snapshot's origin across the ground.
-    origin: Option<[f32; 2]>,
+    /// The newest snapshot's origin.
+    origin: Option<[f32; 3]>,
+    /// How far the engine last drew off the frame's clock less `ex_interp`,
+    /// by the drawn origin ([`Self::draw_time`]).
+    off_the_clock: f64,
     /// The last frame's clock and drawn origin.
     last_frame: Option<(f64, [f32; 3])>,
     /// The last clock difference the look-ahead gave.
@@ -404,6 +400,7 @@ impl PronePitch {
             held: None,
             run: None,
             origin: None,
+            off_the_clock: 0.0,
             last_frame: None,
             clock_offset: None,
             restarts: 0,
@@ -446,7 +443,8 @@ impl PronePitch {
             frame.drawn_origin,
             frame.clock_offset,
         );
-        let at = frame.time - frame.interp;
+        self.make_room_for(f64::from(frame.newest.time));
+        let at = self.draw_time(frame);
         self.note(frame.newest, frame.resume, at);
         self.forget_before(at);
         self.shown_at(at, frame.drawn)
@@ -461,9 +459,10 @@ impl PronePitch {
     /// Whether `snapshot`, the one after those noted, was sent as 0, so the
     /// look-ahead is asked for its end only then.
     pub(crate) fn wants_resume(&self, snapshot: &Snapshot) -> bool {
+        let [x, y, _] = snapshot.origin;
         let moved = self
             .origin
-            .is_some_and(|was| moved_across(was, snapshot.origin));
+            .is_some_and(|was| moved_across([was[0], was[1]], [x, y]));
         sent_as_zero(snapshot.prone, moved || snapshot.crawl_body, snapshot.pitch)
     }
 
@@ -550,19 +549,61 @@ impl PronePitch {
         jumped || clock_moved
     }
 
-    /// Keeps a snapshot not seen before. A clock that goes back (only a new
-    /// load does that) starts the history again.
+    /// Makes room for an entry at `time` where the history's clock went back.
+    /// Animtimes are on a 0.01 s grid a few hundredths before the messages, so
+    /// at 100 snapshots a second one often comes out before the last: it takes
+    /// the place of those it is before, and the crawl goes on. Further back
+    /// than [`SEEK_SECONDS`] is a new load, and everything starts again.
+    fn make_room_for(&mut self, time: f64) {
+        let Some(newest) = self.newest().filter(|newest| time < newest.time) else {
+            return;
+        };
+        if newest.time - time > SEEK_SECONDS {
+            let (target, restarts) = (self.target, self.restarts);
+            *self = Self::new();
+            self.target = target;
+            self.restarts = restarts;
+        }
+        while self.newest().is_some_and(|kept| kept.time >= time) {
+            self.count -= 1;
+        }
+    }
+
+    /// When the engine draws this frame, on the history's clock: where the
+    /// drawn origin lies between the entries' origins, which it moves by the
+    /// same part of the way as the pitch. Where the player lies still, or the engine
+    /// has stopped past the newest entry, that only says between which two:
+    /// the frame's clock less `ex_interp`, as far off it as the engine last
+    /// was, says the rest.
+    fn draw_time(&mut self, frame: &Frame) -> f64 {
+        let clock = frame.time - frame.interp;
+        let expected = clock + self.off_the_clock;
+        let new = (f64::from(frame.newest.time), frame.newest.origin);
+        let kept = &self.kept[..self.count];
+        let count = self.count + usize::from(kept.last().is_none_or(|k| k.time != new.0));
+        let entry = |i: usize| kept.get(i).map_or(new, |k| (k.time, k.origin));
+        let measured = between(count, entry, expected, frame.drawn_origin)
+            .filter(|b| b.misses <= ON_THE_LINE_UNITS)
+            .map(|b| {
+                let (older, newer) = (entry(b.older).0, entry(b.older + 1).0);
+                let at = older + (newer - older) * b.along;
+                if b.along >= STOPPED {
+                    at.max(expected)
+                } else {
+                    at
+                }
+            });
+        if let Some(at) = measured {
+            self.off_the_clock = at - clock;
+        }
+        measured.unwrap_or(expected)
+    }
+
+    /// Keeps a snapshot not seen before.
     fn note(&mut self, snapshot: Snapshot, resume: Option<Resume>, at: f64) {
         let time = f64::from(snapshot.time);
-        match self.newest() {
-            Some(newest) if newest.time == time => return,
-            Some(newest) if time < newest.time => {
-                let (target, restarts) = (self.target, self.restarts);
-                *self = Self::new();
-                self.target = target;
-                self.restarts = restarts;
-            }
-            _ => {}
+        if self.newest().is_some_and(|newest| newest.time == time) {
+            return;
         }
         let msg_time = f64::from(snapshot.msg_time);
         let sent = wrap(snapshot.pitch);
@@ -633,6 +674,7 @@ impl PronePitch {
         }
         self.kept[self.count] = Kept {
             time,
+            origin: snapshot.origin,
             sent,
             shown,
             line,
@@ -651,9 +693,6 @@ impl PronePitch {
         let run = self.run.take()?;
         let start = run.from.map_or(at, |(from, _)| from.max(at));
         let shown = run.at(start)?;
-        if start >= time {
-            return None;
-        }
         let rest = Run {
             from: Some((start, shown)),
             to: Some(End {
@@ -723,8 +762,8 @@ impl PronePitch {
                 (drawn - older.sent).abs() <= SENT_STEP
             }
         };
-        // The engine draws up to a snapshot either side of this clock (100
-        // updates a second): a drawn pitch outside the clock's pair but
+        // Where the player lies still the origin can't say when to closer than an
+        // entry or two (`draw_time`): a drawn pitch outside the clock's pair but
         // held by the next or the last pair is drawn from that pair.
         let engine = [Some(clock), Some(clock + 1), clock.checked_sub(1)]
             .into_iter()
@@ -787,3 +826,7 @@ impl PronePitch {
 #[cfg(test)]
 #[path = "prone_pitch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "prone_pitch_sweep_tests.rs"]
+mod sweep_tests;

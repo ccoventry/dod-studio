@@ -15,15 +15,12 @@
 //! the engine is drawing between, and goes the same part of the way between
 //! their two values.
 //!
-//! The engine draws at the frame's clock less `ex_interp`, but the time
-//! worked out that way has been up to a snapshot off in game
-//! (`super::prone_pitch`), so it only says where to look: of the pairs, the
-//! one whose line passes nearest the drawn origin is taken, a pair further
-//! from that time counting as further away ([`CLOCK_UNITS_PER_SECOND`]).
-//! Where two pairs fit equally well, both show the same part of the step
-//! unless the player was moving straight up or down as well.
+//! Which two is worked out from the drawn origin ([`super::history`]). Where
+//! two pairs fit equally well, both show the same part of the step unless the
+//! player was moving straight up or down as well.
 
 use super::crouch::HULL_STEP;
+use super::history::{Entry, between};
 
 /// Snapshots kept at most: about 100 a second at an `ex_interp` of up to 1 s
 /// (`ds_demo_ex_interp_max`), as `super::prone_pitch`.
@@ -34,25 +31,6 @@ const KEEP_BEHIND_SECONDS: f64 = 0.1;
 /// `CL_UpdatePositions` pushes no entry for an animtime within this of the
 /// last one's.
 const SAME_TIME_SECONDS: f64 = 0.001;
-/// How many units off a pair's line a second off the draw time counts as.
-/// Low against how fast a hull step (over 300 units a second) or a slope
-/// moves the origin, so the drawn origin decides wherever it can.
-const CLOCK_UNITS_PER_SECOND: f64 = 20.0;
-/// Two origins closer together than this say nothing about how far between
-/// them a drawn one is.
-const STILL_UNITS: f32 = 0.01;
-/// Past its newest entry the engine carries on along the newest two to this
-/// many times their step ([`super::prone_pitch::PAST_NEWEST`]).
-const PAST_NEWEST: f64 = super::prone_pitch::PAST_NEWEST;
-
-/// One entry of the engine's position history.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Entry {
-    /// `curstate.animtime`.
-    pub time: f32,
-    pub origin: [f32; 3],
-}
-
 #[derive(Clone, Copy, Debug)]
 struct Kept {
     time: f64,
@@ -129,31 +107,21 @@ impl HullShown {
         self.count += 1;
     }
 
-    /// Whether a step is still to be crossed at the draw time `at`.
-    pub(crate) fn in_flight(&self, at: f64) -> bool {
-        let kept = &self.kept[..self.count];
-        let from = kept.iter().rposition(|k| k.time <= at).unwrap_or(0);
-        kept[from..].iter().any(|k| k.shown != self.newest)
-    }
-
     /// How much of the step the engine's `drawn` origin has in it, with the
     /// draw time worked out as `at`.
-    pub(crate) fn at(&mut self, at: f64, drawn: [f32; 3]) -> f32 {
-        self.forget_before(at);
+    pub(crate) fn at(&self, at: f64, drawn: [f32; 3]) -> f32 {
         let kept = &self.kept[..self.count];
-        let last_pair = kept.len().saturating_sub(2);
-        kept.windows(2)
-            .enumerate()
-            .filter_map(|(i, pair)| {
-                let [older, newer] = pair else { return None };
-                let most = if i == last_pair { PAST_NEWEST } else { 1.0 };
-                Some(fit(older, newer, most, at, drawn))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(self.newest, |(_, shown)| shown)
+        let entry = |i: usize| (kept[i].time, kept[i].origin);
+        between(kept.len(), entry, at, drawn).map_or(self.newest, |between| {
+            let (older, newer) = (kept[between.older].shown, kept[between.older + 1].shown);
+            // Past the newest entry the step has been shown whole: the camera
+            // follows the engine's carry-on, as the game's own does.
+            older + (newer - older) * between.along.min(1.0) as f32
+        })
     }
 
-    fn forget_before(&mut self, at: f64) {
+    /// Drops the entries too old to matter at the draw time `at`.
+    pub(crate) fn forget_before(&mut self, at: f64) {
         let keep_from = at - KEEP_BEHIND_SECONDS;
         let old = self.kept[..self.count]
             .iter()
@@ -169,33 +137,6 @@ impl HullShown {
 
 fn step_of(small_hull: bool) -> f32 {
     if small_hull { HULL_STEP } else { 0.0 }
-}
-
-/// How badly the engine drawing between `older` and `newer` fits (units),
-/// and how much of the hull's step it would show there. It draws up to
-/// `most` times the way.
-fn fit(older: &Kept, newer: &Kept, most: f64, at: f64, drawn: [f32; 3]) -> (f64, f32) {
-    let span = newer.time - older.time;
-    let step: [f32; 3] = std::array::from_fn(|k| newer.origin[k] - older.origin[k]);
-    let gone: [f32; 3] = std::array::from_fn(|k| drawn[k] - older.origin[k]);
-    let dot = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
-    let length_squared = dot(step, step);
-    let along = if length_squared > STILL_UNITS * STILL_UNITS {
-        f64::from(dot(gone, step) / length_squared)
-    } else {
-        (at - older.time) / span
-    }
-    .clamp(0.0, most);
-    let off: [f32; 3] = std::array::from_fn(|k| gone[k] - step[k] * along as f32);
-    let misses = f64::from(dot(off, off).sqrt());
-    let late = (older.time + along * span - at).abs();
-    // Past the newest entry the step has been shown whole: the camera
-    // follows the engine's carry-on, as the game's own does.
-    let part = along.min(1.0) as f32;
-    (
-        misses + late * CLOCK_UNITS_PER_SECOND,
-        older.shown + (newer.shown - older.shown) * part,
-    )
 }
 
 #[cfg(test)]
