@@ -5,10 +5,8 @@ import { isRefusedPreview } from './preview_error.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
-import { setStatusByHand, restoreStatus, isSkipped, setCuration } from './take_index.js';
+import { isSkipped, setCuration } from './take_index.js';
 import { STRINGS } from './strings.js';
-import { automaticClipName } from './clip_name.js';
-import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { previewIsStarting, toastPreviewCopies, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
@@ -16,9 +14,9 @@ import { confirmCutOffDemos, cutOffStopLine, demoToPreview } from './cut_off_dem
 import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
-import { refreshAfterTyping } from './input_refresh.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { highlightCardHtml } from './highlight_card.js';
+import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
 import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim, dimCard } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
@@ -493,10 +491,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     if (streak.selected === undefined) {
       streak.selected = false;
     }
-    if (streak.start_index === undefined) streak.start_index = 0;
-    if (streak.end_index === undefined) {
-      streak.end_index = Math.max((streak.kills || []).length - 1, 0);
-    }
+    fillKillRange(streak);
 
     renderedRowNum++;
 
@@ -506,7 +501,6 @@ export function renderDetailView(demo, selectedDemoIdx) {
     // #44: a Skip card is dimmed, unticked and locked.
     const skipped = isSkipped(streak);
     if (skipped) streak.selected = false;
-    const maxKillIdx = Math.max((streak.kills || []).length - 1, 0);
 
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
@@ -535,105 +529,34 @@ export function renderDetailView(demo, selectedDemoIdx) {
       if (currentOnDirty) currentOnDirty();
     });
 
-    const startInput = card.querySelector('.kr-start-input');
-    const endInput = card.querySelector('.kr-end-input');
-    startInput.addEventListener('change', () => {
-      const v = Math.min(Math.max(parseInt(startInput.value, 10) - 1, 0), streak.end_index);
-      streak.start_index = Number.isNaN(v) ? 0 : v;
-      updateStreakVisuals(streak);
-      renderDetailView(currentDemo, currentDemoIdx);
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    });
-    endInput.addEventListener('change', () => {
-      const v = Math.max(Math.min(parseInt(endInput.value, 10) - 1, maxKillIdx), streak.start_index);
-      streak.end_index = Number.isNaN(v) ? maxKillIdx : v;
-      updateStreakVisuals(streak);
-      renderDetailView(currentDemo, currentDemoIdx);
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    });
-
-    const resetBtn = card.querySelector('.kr-reset-btn');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        streak.start_index = 0;
-        streak.end_index = maxKillIdx;
-        updateStreakVisuals(streak);
-        renderDetailView(currentDemo, currentDemoIdx);
-        if (currentOnSelectionChange) currentOnSelectionChange();
-        if (currentOnDirty) currentOnDirty();
-      });
-    }
-
-    // "Use on both" (#1584), with the other copy as drawn: asking in the
-    // click's own turn would get the lookups from before the change.
-    rememberSameNote(card, sameNote);
-    const wireSame = () => wireUseOnBoth(card, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: () => {
-      renderDetailView(currentDemo, currentDemoIdx);
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    } });
-    wireSame();
-
-    card.querySelector('.streak-curation-select').addEventListener('change', (e) => {
-      setCuration(streak, e.target.value);
-      renderDetailView(currentDemo, currentDemoIdx);
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    });
-
-    const statusSelect = card.querySelector('.streak-status-select');
-    // Free in both directions (#105, D9); the mark and the Undo toast are
-    // what keep a hand-set status honest.
-    const afterStatusChange = () => {
+    // An edit that changes what the card shows: drawn again, then heard of.
+    const redrawAndTell = () => {
       renderDetailView(currentDemo, currentDemoIdx);
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
     };
-    statusSelect.addEventListener('change', (e) => {
-      const previous = setStatusByHand(streak, e.target.value);
-      afterStatusChange();
-      showToast(STRINGS.HIGHLIGHTS.statusSetToast(e.target.value), 'info', 6000, {
-        action: {
-          label: STRINGS.HIGHLIGHTS.UNDO,
-          onClick: () => {
-            restoreStatus(streak, previous);
-            afterStatusChange();
-          },
-        },
-      });
+    wireKillRange(card, streak, redrawAndTell);
+
+    // "Use on both" (#1584), with the other copy as drawn: asking in the
+    // click's own turn would get the lookups from before the change.
+    rememberSameNote(card, sameNote);
+    const wireSame = () => wireUseOnBoth(card, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: redrawAndTell });
+    wireSame();
+
+    card.querySelector('.streak-curation-select').addEventListener('change', (e) => {
+      setCuration(streak, e.target.value);
+      redrawAndTell();
     });
 
-    // #441: the automatic name shows greyed until a typed one replaces it.
-    const clipNameInput = card.querySelector('.streak-clip-name-input');
-    clipNameInput.value = streak.clipName || '';
-    clipNameInput.placeholder = automaticClipName(part, streak, getClipNameTemplate(), {
-      projectTeams: currentGetProjectTeams(),
-    }).name;
-    clipNameInput.addEventListener('input', (e) => {
-      streak.clipName = e.target.value;
-    });
-    clipNameInput.addEventListener('change', (e) => {
-      const typed = e.target.value.trim();
-      if (typed) streak.clipName = typed;
-      else delete streak.clipName;
-      e.target.value = typed;
-      refreshClipNamePreview();
+    wireStatus(card, streak, redrawAndTell);
+    wireClipName(card, { demo: part, streak, projectTeams: currentGetProjectTeams(), onChange: () => {
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
-    });
+    } });
 
-    const notesInput = card.querySelector('.streak-notes-input');
-    notesInput.addEventListener('input', (e) => {
-      streak.notes = e.target.value;
-    });
     // Master Queue's tracked badge (master_pane.js) depends on whether this
-    // streak has a note. Refreshed shortly after typing stops, not per
-    // keystroke, so typing doesn't rebuild the whole Master Queue table on
-    // every character -- and not only on 'change', which an undo (Ctrl+Z)
-    // never fires until blur, leaving the badge stale (#535).
-    refreshAfterTyping(notesInput, () => {
+    // streak has a note, so it follows the typing.
+    wireNote(card, streak, () => {
       // A typed note is work, so it can make this copy the kept one, or flag
       // it against its other copy: redraw what the lookups drew (the note, the
       // dim, the checkbox tooltip, the Select All box), not the card, which would

@@ -10,8 +10,25 @@ import { BYTES_PER_MB, BYTES_PER_GB, BYTES_PER_TB } from './byte_size.js';
 /** The steps in the order the Setup window walks them. */
 export const SETUP_STEPS = ['hl', 'hlae', 'ffmpeg', 'captures', 'renders', 'demos'];
 
-/** The steps Start Capture Batch needs; the others are optional. */
-const REQUIRED_STEPS = ['hl', 'hlae', 'captures'];
+/** The steps Start Capture Batch needs; the others are optional. The new look's
+ *  question comes before them all. */
+const REQUIRED_STEPS = ['use', 'hl', 'hlae', 'captures'];
+
+/** The steps of the answers that leave some out. The game never starts without HLAE,
+ *  so every answer needs both. */
+const STEPS_WITHOUT_CAPTURES = {
+  commands: ['hl', 'hlae'],
+  demos: ['hl', 'hlae', 'demos'],
+};
+
+/**
+ * The steps for what Studio is used for (setup_use.js). 'capture' is someone who was
+ * never asked: today's steps, with no question before them.
+ */
+function stepsFor(use) {
+  if (use === 'capture') return SETUP_STEPS;
+  return ['use', ...(STEPS_WITHOUT_CAPTURES[use] || SETUP_STEPS)];
+}
 
 /**
  * Whether `hlPath` is the hl.exe in Steam's own `steamapps/common/Half-Life`
@@ -76,12 +93,15 @@ function foldersAreSet(folders) {
  *     where its files really land (capture_folder_drives).
  *   demoCount: demos in the Master Queue.
  *   pinnedFolders: the remembered demo folders.
+ *   use: what Studio is used for, '' while the new look's question is open.
  * @returns {{ steps: Array<{key, required, done}>, doneCount, total,
  *   requiredDone, requiredTotal, allRequiredDone, nextIndex }}
  *   `nextIndex` is the first step not done (the required ones first), or 0.
  */
 export function setupChecklist(state = {}) {
+  const { use = 'capture' } = state;
   const done = {
+    use: use !== '',
     hl: pathIsSet(state.hlPath, state.hlState, EXE_NAMES.hl),
     hlae: pathIsSet(state.hlaePath, state.hlaeState, EXE_NAMES.hlae),
     // Both halves: HLAE for Video capture, DoD Studio for Render and Finish
@@ -91,7 +111,7 @@ export function setupChecklist(state = {}) {
     renders: foldersAreSet(state.renderExportDirs),
     demos: (state.demoCount || 0) > 0 || (state.pinnedFolders || []).length > 0,
   };
-  const steps = SETUP_STEPS.map((key) => ({
+  const steps = stepsFor(use).map((key) => ({
     key,
     required: REQUIRED_STEPS.includes(key),
     done: done[key],
@@ -122,10 +142,9 @@ export function shouldOpenSetupAtLaunch(checklist, setupDismissed) {
   return !checklist.allRequiredDone && !setupDismissed;
 }
 
-/** The index of `key` in the window's step order, 0 for an unknown key. */
-export function stepIndex(key) {
-  const i = SETUP_STEPS.indexOf(key);
-  return i === -1 ? 0 : i;
+/** The index of `key` in `steps` (a checklist's), 0 for one that isn't there. */
+export function stepIndex(steps, key) {
+  return Math.max(0, steps.findIndex((step) => step.key === key));
 }
 
 /** Bytes as "412 GB" or "1.6 TB"; under a gigabyte in MB. */
