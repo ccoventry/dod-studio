@@ -44,7 +44,9 @@ describe('a better copy of a demo in the project (#1584)', () => {
     const piece = demoOf('stick_repaired_split1_anzio', [1, 2], { file_key: '80000000-e' });
     expect(found(stick(), repaired, piece)).toEqual(['stick_repaired.dem', WORSE.DAMAGED]);
     expect(found(stick(), piece)).toBeNull();
-    expect(found(stick(), demoOf('stick_split1_anzio_repaired', [1, 2], { file_key: '80000000-f' }))).toBeNull();
+    ['stick_split1_anzio_repaired', 'stick_repaired_split1_anzio_repaired'].forEach((name) => {
+      expect(found(stick(), demoOf(name, [1, 2], { file_key: '80000000-f' }))).toBeNull();
+    });
   });
 
   it('is none where nothing but the files\' age tells them apart', () => {

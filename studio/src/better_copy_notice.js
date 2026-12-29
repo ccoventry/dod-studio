@@ -68,7 +68,8 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
       } finally {
         setBusy(false);
         // Refused, the other copy may be gone, and the notice with it.
-        fill(open);
+        // The new look can have been turned off meanwhile, which took the notice out.
+        if (node.isConnected) fill(open);
       }
     }));
     keep.addEventListener('click', whenFree(() => copies.keepCopy(demo)));

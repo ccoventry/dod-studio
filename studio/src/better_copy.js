@@ -34,7 +34,7 @@ const sizeOf = (demo) => Number(/^(\d+)-/.exec(demo.file_key || '')?.[1] ?? NaN)
 /** Whether the demo at `path` is a repaired copy of the one at `original`, not a Split
  *  Maps piece of one, nor a repaired copy of a piece. */
 function isWholeRepairOf(path, original) {
-  return isRepairOf(path, original) && repairedFrom(path) === fileStem(original) && /_repaired(-\d+)?$/.test(fileStem(path));
+  return isRepairOf(path, original) && /^(_repaired(-\d+)?)+$/.test(fileStem(path).slice(fileStem(original).length));
 }
 
 /** Whether `better` has what `demo`'s scan couldn't read of it, as far as can be told. */
