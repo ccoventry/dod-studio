@@ -6,6 +6,14 @@ import { counted, plural } from '../plural.js';
 const demos = (n) => counted(n, 'demo', 'demos');
 const shownAndMore = (shown, more) => `${shown.join(', ')}${more ? ` and ${more} more` : ''}`;
 
+// What Read Backups Again found that is no good, for the status line.
+function badParts(wentBad, noBackup) {
+  const parts = [];
+  if (wentBad) parts.push(`${demos(wentBad)} went bad, so keep ${plural(wentBad, 'its backup', 'their backups')} (see the list)`);
+  if (noBackup) parts.push(`${counted(noBackup, 'copy', 'copies')} can't be counted on (see the list)`);
+  return parts;
+}
+
 export const BACKUPS_STRINGS = {
   BACKUPS: {
     TAB: 'Backups',
@@ -86,6 +94,7 @@ export const BACKUPS_STRINGS = {
     readOn: (on) => `read in full ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
+    DEMO_WENT_BAD: 'This demo is not what it was when Studio last read it: it was damaged on its drive, or changed. Its backups were not read after it, so keep them.',
     notCompared: (why) => `Not compared: ${why}`,
     // Under a copy's path, where the row's state doesn't say it.
     COPY_NOTE: {
@@ -137,8 +146,7 @@ export const BACKUPS_STRINGS = {
     },
     readAgainAll: ({ same, wentBad, noBackup, inDoubt, failed, elapsed }) => {
       const parts = [`${counted(same, 'backup is', 'backups are')} still good`];
-      if (wentBad) parts.push(`${demos(wentBad)} went bad, so keep ${plural(wentBad, 'its backup', 'their backups')} (see the list)`);
-      if (noBackup) parts.push(`${counted(noBackup, 'copy', 'copies')} can't be counted on (see the list)`);
+      parts.push(...badParts(wentBad, noBackup));
       if (inDoubt) parts.push(`${inDoubt} not sure`);
       if (failed) parts.push(`${counted(failed, 'file', 'files')} not read (see the list)`);
       return `Read again in ${elapsed}: ${parts.join(', ')}.`;
@@ -146,6 +154,7 @@ export const BACKUPS_STRINGS = {
     AGAIN_CANCELLED: 'Cancelled. What was read by then counts.',
     COMPARE_CANCELLED: 'Cancelled. The demos compared by then stay compared.',
     compareStopped: (why) => `${why} The demos compared by then stay compared.`,
+    againBad: ({ wentBad, noBackup }) => badParts(wentBad, noBackup).map((part) => `${part}.`).join(' '),
     againStopped: (why) => `${why} What was read by then counts.`,
     // Follow any of the lines above.
     fromMemory: (n) => `${counted(n, 'file was', 'files were')} read from Windows' memory: the drive takes no other read.`,

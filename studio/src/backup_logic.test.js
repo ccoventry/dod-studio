@@ -241,8 +241,11 @@ describe('Read Backups Again', () => {
       .toBe('Read again in 1.0 s: 1 backup is still good, 2 files not read (see the list).');
     expect(compareResultLine({ ...report, compared: [of('same')], from_memory: 2, not_saved: true }, '1.0 s', true))
       .toBe("Read again in 1.0 s: 1 backup is still good. 2 files were read from Windows' memory: the drive takes no other read. Studio couldn't save what it found. Check the backups again before you close it.");
-    expect(compareResultLine({ ...report, stopped: 'E:\\b is gone.' }, '1.0 s', true)).toBe('E:\\b is gone. What was read by then counts.');
-    expect(compareResultLine({ ...report, cancelled: true }, '1.0 s', true)).toBe('Cancelled. What was read by then counts.');
+    expect(compareResultLine({ ...report, stopped: 'E:\\b is gone.' }, '1.0 s', true)).toBe("E:\\b is gone. What was read by then counts. 1 copy can't be counted on (see the list).");
+    // A full compare says nothing of Windows' memory, and counts demos.
+    const two = { ...report, compared: [], failed: [{ path: 'b', why: 'x' }, { path: 'b', why: 'y' }], from_memory: 2 };
+    expect(compareResultLine(two, '1.0 s')).toBe('Compared in full in 1.0 s: 0 demos are backed up, 1 demo not compared (see the list).');
+    expect(compareResultLine({ ...report, cancelled: true }, '1.0 s', true)).toBe("Cancelled. What was read by then counts. 1 copy can't be counted on (see the list).");
     expect(compareProgressView({ file: 'a.dem', demo: 2, demos: 3, done_bytes: 50 * MB, total_bytes: 200 * MB }, true).text)
       .toBe('Reading demo 2 of 3 and its backups again: 50.0 MB of 200.0 MB');
   });
@@ -250,12 +253,22 @@ describe('Read Backups Again', () => {
   it('blames no backup of a demo that went bad, and never backs that demo up', () => {
     const [a] = afterCompare([demo('a', [early, late])], {
       compared: [early, late].map((c) => ({ demo: 'a', copy: c.path, found: 'demo_went_bad', read_whole_at: 5, why: 'Keep that copy.' })),
-      failed: [], in_cloud: [], cancelled: false, stopped: null,
+      failed: [], in_cloud: [], went_bad: ['a'], cancelled: false, stopped: null,
     });
     expect([demoState(a), a.no_backup, demosToCopy([a])]).toEqual(['missing', ['Keep that copy.', 'Keep that copy.'], []]);
     expect(backupTotals([a]).wentBad).toBe(1);
-    const line = compareResultLine({ compared: [{ demo: 'a', copy: 'x', found: 'demo_went_bad' }], failed: [] }, '1.0 s', true);
-    expect(line).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep its backup (see the list).');
+    expect(a.failed).toBeUndefined();
+    const report = { compared: ['x', 'y'].map((copy) => ({ demo: 'a', copy, found: 'demo_went_bad' })), went_bad: ['a'], failed: [] };
+    expect(compareResultLine(report, '1.0 s', true)).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep its backup (see the list).');
+  });
+
+  it('names a demo that went bad also when no backup was read after it', () => {
+    const report = { compared: [], failed: [], in_cloud: [], went_bad: ['a'], cancelled: true, stopped: null };
+    const [cut] = afterCompare([demo('a', [early])], report);
+    expect([demoState(cut), cut.went_bad, cut.failed]).toEqual(['whole', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep its backup (see the list).');
+    const [unread] = afterCompare([demo('a', [early])], { ...report, compared: [{ demo: 'a', copy: early.path, found: 'unreadable', why: 'x' }] });
+    expect([demoState(unread), demosToCopy([unread])]).toEqual(['missing', []]);
   });
 
   it('names each file that was not read', () => {

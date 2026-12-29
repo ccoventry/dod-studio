@@ -95,6 +95,9 @@ pub struct CompareReport {
     /// The demos with no copy known to be the same that are only in the cloud:
     /// backing one up downloads it first.
     pub in_cloud: Vec<String>,
+    /// The demos that aren't what they were when they were last read, with no
+    /// copy that is the same.
+    pub went_bad: Vec<String>,
     pub cancelled: bool,
     /// Why the job stopped before its last demo: no backup folder is there now.
     pub stopped: Option<String>,
@@ -158,11 +161,11 @@ impl From<ReadError> for CompareError {
 }
 
 /// Compares each of `request`'s demos with its copies until one is the same, or
-/// with `again` with all of them (see the module docs). A file that can't be read is reported and the rest go
-/// on, unless no backup folder is there any more; `cancel` ends the job at the
-/// next chunk. What was read goes in `cache_file`. Every chunk goes to
-/// `progress`; throttle it at the caller. Logs the start, the end, the copies
-/// that aren't the same and the failures.
+/// with `again` with all of them (see the module docs). A file that can't be
+/// read is reported and the rest go on, unless no backup folder is there any
+/// more; `cancel` ends the job at the next chunk. What was read goes in
+/// `cache_file`. Every chunk goes to `progress`; throttle it at the caller. Logs
+/// the start, the end, the copies that aren't the same and the failures.
 pub fn compare_demos(
     request: &CompareRequest,
     cache_file: &Path,
@@ -243,7 +246,6 @@ pub(super) fn compare_demos_with(
         finished_bytes: 0,
         read_now: HashMap::new(),
     };
-    let mut since_save = 0;
     for (i, (demo, size)) in demos.iter().zip(sizes).enumerate() {
         job.at.demo = i + 1;
         job.at.file = file_name_of(Path::new(&demo.demo));
@@ -263,12 +265,10 @@ pub(super) fn compare_demos_with(
             }
         }
         job.finished_bytes += size;
-        since_save += 1;
         // Unknown to a Studio that starts again, a bad copy counts as good.
         let mut new = job.report.compared[compared..].iter();
-        if since_save == DEMOS_PER_SAVE || new.any(|c| c.found != Found::Same) {
+        if (i + 1) % DEMOS_PER_SAVE == 0 || new.any(|c| c.found != Found::Same) {
             job.save_cache();
-            since_save = 0;
         }
     }
     if !job.report.cancelled && job.report.stopped.is_none() {
@@ -348,24 +348,20 @@ impl CompareJob<'_, '_> {
         self.report.not_saved = !audit_keys::save(self.tools.cache, self.tools.cache_file);
     }
 
-    /// Compares `demo` with its copies. A demo that isn't what it was is told
-    /// also when the job ended before a copy was read: its new contents are what
-    /// is remembered now, and the next compare can't tell.
+    /// Compares `demo` with its copies, and says so of a demo that went bad, also
+    /// when the job ended before a copy was read.
     fn compare_one(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
-        let (compared, failed) = (self.report.compared.len(), self.report.failed.len());
+        let compared = self.report.compared.len();
         let ended = self.compare_copies(demo, size);
-        let by_reading = |c: &ComparedCopy| {
-            matches!(c.found, Found::Same | Found::Different | Found::DemoWentBad)
-        };
-        let has_answer = self.report.compared[compared..].iter().any(by_reading);
-        if !has_answer && self.has_changed(Path::new(&demo.demo)) {
-            self.report.failed.insert(
-                failed,
-                FailedDemo {
-                    path: demo.demo.clone(),
-                    why: messages::DEMO_CHANGED.to_string(),
-                },
-            );
+        let results = &self.report.compared[compared..];
+        let has = |found: Found| results.iter().any(|c| c.found == found);
+        let path = Path::new(&demo.demo);
+        let is_unexplained = !has(Found::Same) && !has(Found::Different) && self.has_changed(path);
+        if has(Found::DemoWentBad) || is_unexplained {
+            self.report.went_bad.push(demo.demo.clone());
+            // Repaired from its copy it has the same size and date, and would
+            // go by what was read now.
+            self.tools.cache.forget(&canonical_unopened(path));
         }
         ended
     }
@@ -489,7 +485,7 @@ impl CompareJob<'_, '_> {
         let there = match self.read(copy, of_copy) {
             Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
                 // An earlier read of it is no proof any more.
-                self.tools.cache.forget(&canonical_unopened(copy));
+                self.tools.cache.forget_contents(&canonical_unopened(copy));
                 return Ok(Err(unreadable(copy, source)));
             }
             read => read.map_err(|e| gone_or(e, backup))?,

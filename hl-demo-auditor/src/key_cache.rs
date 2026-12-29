@@ -136,11 +136,26 @@ struct CacheFile {
 #[derive(Clone, Debug)]
 enum Change {
     Set(KeyEntry),
-    /// The file was deleted.
+    /// [`Self::Set`] once what was known before is no proof any more: nothing of
+    /// that is added.
+    Replaced(KeyEntry),
+    /// The file was deleted, or is no longer what was remembered of it.
     Forgot,
     /// The walk didn't find it. What another run learned of it since is newer
     /// than this entry, and stays.
     Pruned(KeyEntry),
+}
+
+impl Change {
+    /// Makes this [`Change::Set`] one that also replaces what a run before
+    /// `old`, a [`Change::Replaced`] or [`Change::Forgot`], had saved.
+    fn replace_what_was(&mut self, old: Self) {
+        let Self::Set(entry) = self else { return };
+        if let Self::Replaced(old) = old {
+            entry.learn_from(&old);
+        }
+        *self = Self::Replaced(entry.clone());
+    }
 }
 
 /// What a run changed and hasn't saved.
@@ -184,6 +199,9 @@ impl Changes {
                     }
                     entries.insert(key, entry);
                 }
+                Change::Replaced(entry) => {
+                    entries.insert(key, entry);
+                }
                 Change::Pruned(entry) if entries.get(&key) != Some(&entry) => {}
                 Change::Pruned(_) | Change::Forgot => {
                     entries.remove(&key);
@@ -201,9 +219,15 @@ impl Changes {
                     self.entries.insert(key, old);
                 }
                 (Some(Change::Set(entry)), Change::Set(old)) => entry.learn_from(&old),
+                (Some(new @ Change::Set(_)), old @ (Change::Replaced(_) | Change::Forgot)) => {
+                    new.replace_what_was(old);
+                }
                 // A walk that didn't find a file drops only what it knew of it.
-                (Some(Change::Pruned(entry)), Change::Set(old)) if *entry == old => {}
-                (Some(new @ Change::Pruned(_)), old @ Change::Set(_)) => *new = old,
+                (Some(Change::Pruned(entry)), Change::Set(old) | Change::Replaced(old))
+                    if *entry == old => {}
+                (Some(new @ Change::Pruned(_)), old @ (Change::Set(_) | Change::Replaced(_))) => {
+                    *new = old;
+                }
                 _ => {}
             }
         }
@@ -394,7 +418,11 @@ impl KeyCache {
     fn set(&mut self, key: String, entry: KeyEntry) {
         if self.entries.get(&key) != Some(&entry) {
             self.entries.insert(key.clone(), entry.clone());
-            self.changes.entries.insert(key, Change::Set(entry));
+            let change = match self.changes.entries.get(&key) {
+                Some(Change::Forgot | Change::Replaced(_)) => Change::Replaced(entry),
+                _ => Change::Set(entry),
+            };
+            self.changes.entries.insert(key, change);
         }
     }
 
@@ -488,6 +516,18 @@ impl KeyCache {
         let key = text(path);
         self.entries.remove(&key);
         self.changes.entries.insert(key, Change::Forgot);
+    }
+
+    /// Drops what an earlier read of all of `path` found, also as proof of the
+    /// next save, and keeps what tells which file it is.
+    pub fn forget_contents(&mut self, path: &Path) {
+        let key = text(path);
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
+        };
+        (entry.tail, entry.full, entry.full_at) = (None, None, None);
+        let change = Change::Replaced(entry.clone());
+        self.changes.entries.insert(key, change);
     }
 
     /// Notes that this run's walk found `path`.
@@ -1149,6 +1189,63 @@ mod tests {
             job.save(&file).unwrap();
             assert_eq!(KeyCache::load(&file).entry(demo, STAMP), None);
         }
+    }
+
+    /// The next save must not learn it back from the file on the disk, also not
+    /// when a scan has the file again first, or after a save that failed.
+    #[test]
+    fn what_was_forgotten_is_not_learned_back() {
+        let demo = Path::new("a.dem");
+        let forget: [fn(&mut KeyCache, &Path); 2] = [KeyCache::forget, KeyCache::forget_contents];
+        for (i, forget) in forget.into_iter().enumerate() {
+            let saved = |name: &str| {
+                let file = scratch(&format!("{name}_{i}")).join("audit_keys.json");
+                let mut job = KeyCache::default();
+                job.remember_copy_of(demo, STAMP, WHOLE, Path::new("of.dem"));
+                job.save(&file).unwrap();
+                (KeyCache::load(&file), file)
+            };
+            let check = |mut job: KeyCache, file: &Path| {
+                job.put(demo, STAMP, 1);
+                job.set_tail(demo, STAMP, 2);
+                job.save(file).unwrap();
+                let entry = KeyCache::load(file).entry(demo, STAMP).unwrap();
+                assert_eq!(
+                    (entry.tail, entry.full, entry.full_at),
+                    (Some(2), None, None)
+                );
+            };
+            let (mut same_job, file) = saved("same_job");
+            forget(&mut same_job, demo);
+            check(same_job, &file);
+
+            let (mut failed, file) = saved("next_job");
+            forget(&mut failed, demo);
+            let mut next = KeyCache::load(&file);
+            next.take_in(failed.unsaved());
+            assert_eq!(next.entry(demo, STAMP).and_then(|e| e.full), None);
+            check(next, &file);
+
+            // The next job had begun before the save failed.
+            let (mut next, file) = saved("overlapping");
+            next.put(demo, STAMP, 1);
+            next.take_in(failed.unsaved());
+            check(next, &file);
+        }
+    }
+
+    #[test]
+    fn a_copy_whose_contents_are_forgotten_is_still_the_one_studio_made() {
+        let copy = Path::new("a.dem");
+        let mut job = KeyCache::default();
+        job.remember_copy_of(copy, STAMP, WHOLE, Path::new("of.dem"));
+        job.forget_contents(copy);
+        let entry = job.entry(copy, STAMP).unwrap();
+        assert_eq!((entry.head, entry.full), (WHOLE.head, None));
+        assert_eq!(entry.copy_of, Some(PathBuf::from("of.dem")));
+        // Read again, it is remembered again.
+        job.remember_contents(copy, STAMP, WHOLE);
+        assert_eq!(job.entry(copy, STAMP).unwrap().full, Some(WHOLE.full));
     }
 
     #[test]

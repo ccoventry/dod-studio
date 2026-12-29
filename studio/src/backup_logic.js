@@ -188,16 +188,21 @@ export function afterCompare(demos, report) {
   const byDemo = new Map();
   report.compared.forEach((c) => byDemo.set(c.demo, [...(byDemo.get(c.demo) ?? []), c]));
   const inCloud = new Set(report.in_cloud);
+  const wentBad = new Set(report.went_bad);
   return demos.map((demo) => {
-    const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path).join(' ')) : demo.failed;
-    const compared = byDemo.get(demo.path);
-    if (!compared) return { ...demo, failed };
+    const compared = byDemo.get(demo.path) ?? [];
+    const went_bad = demo.went_bad || wentBad.has(demo.path);
+    const notes = [
+      wentBad.has(demo.path) && !compared.some((c) => c.found === WENT_BAD) && S.DEMO_WENT_BAD,
+      failures.has(demo.path) && S.notCompared(failures.get(demo.path).join(' ')),
+    ].filter(Boolean);
+    const failed = notes.length ? notes.join(' ') : demo.failed;
+    if (!compared.length) return { ...demo, went_bad, failed };
     const found = new Map(compared.map((c) => [c.copy, c]));
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    const wentBad = compared.some((c) => c.found === WENT_BAD);
-    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad: demo.went_bad || wentBad, failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
+    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
   });
 }
 
@@ -212,25 +217,30 @@ function compareResult(copy, result) {
 /// The status line of a finished compare job, or with `again` of one that read
 /// the backups again; alike demos share theirs, so that counts each path once.
 export function compareResultLine(report, elapsed, again = false) {
-  const lines = [compareEnd(report, elapsed, again)];
-  if (again && report.from_memory) lines.push(S.fromMemory(report.from_memory));
+  const lines = again ? againEnd(report, elapsed) : [compareEnd(report, elapsed)];
   if (report.not_saved) lines.push(S.COMPARE_NOT_SAVED);
   return lines.join(' ');
 }
 
-function compareEnd(report, elapsed, again) {
-  if (report.stopped) return (again ? S.againStopped : S.compareStopped)(report.stopped);
-  if (report.cancelled) return again ? S.AGAIN_CANCELLED : S.COMPARE_CANCELLED;
-  const all = (found) => report.compared.filter((c) => found.includes(c.found));
-  if (!again) {
-    const failed = new Set(report.failed.map((f) => f.path)).size;
-    return S.comparedAll({ same: all(['same']).length, noBackup: all(NO_BACKUP).length, inDoubt: all(['may_be_demo']).length, failed, elapsed });
-  }
-  const count = (found, what) => new Set(all(found).map((c) => c[what])).size;
-  const bad = NO_BACKUP.filter((found) => found !== WENT_BAD);
-  return S.readAgainAll({
-    same: count(['same'], 'copy'), wentBad: count([WENT_BAD], 'demo'), noBackup: count(bad, 'copy'), inDoubt: count(['may_be_demo'], 'copy'), failed: report.failed.length, elapsed,
-  });
+function compareEnd(report, elapsed) {
+  if (report.stopped) return S.compareStopped(report.stopped);
+  if (report.cancelled) return S.COMPARE_CANCELLED;
+  const count = (found) => report.compared.filter((c) => found.includes(c.found)).length;
+  const failed = new Set(report.failed.map((f) => f.path)).size;
+  return S.comparedAll({ same: count(['same']), noBackup: count(NO_BACKUP), inDoubt: count(['may_be_demo']), failed, elapsed });
+}
+
+/** The lines of a job that read the backups again. What it found bad is in them
+ *  also when it ended early. */
+function againEnd(report, elapsed) {
+  const copies = (found) => new Set(report.compared.filter((c) => found.includes(c.found)).map((c) => c.copy)).size;
+  const bad = { wentBad: (report.went_bad ?? []).length, noBackup: copies(NO_BACKUP.filter((found) => found !== WENT_BAD)) };
+  const endedEarly = report.stopped ? S.againStopped(report.stopped) : report.cancelled && S.AGAIN_CANCELLED;
+  const lines = endedEarly
+    ? [endedEarly, S.againBad(bad)]
+    : [S.readAgainAll({ ...bad, same: copies(['same']), inDoubt: copies(['may_be_demo']), failed: report.failed.length, elapsed })];
+  if (report.from_memory) lines.push(S.fromMemory(report.from_memory));
+  return lines.filter(Boolean);
 }
 
 /// What a row says beside one of its copies: how sure it is, where that isn't

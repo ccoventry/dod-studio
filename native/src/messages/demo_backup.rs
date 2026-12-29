@@ -305,9 +305,6 @@ pub fn demo_went_bad(copy: impl Display) -> String {
     )
 }
 
-/// Read again, a demo isn't what it was, and no backup was read after it.
-pub const DEMO_CHANGED: &str = "This demo is not what it was when Studio last read it: it was damaged on its drive, or changed. Its backups were not read again, so keep them.";
-
 /// `why` a demo or its copy couldn't be read, on the demo's row.
 pub fn keep_backups(why: impl Display) -> String {
     format!("{why}. Keep this demo's backups.")
@@ -344,6 +341,11 @@ pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
     let mut lines = named(&others, "no sure backup", |c| {
         format!("of {}: {}", c.demo, c.why.as_deref().unwrap_or_default())
     });
+    lines.extend(named(
+        &report.went_bad,
+        "damaged, or changed with its old date",
+        String::clone,
+    ));
     lines.extend(failed(&report.failed, "compared"));
     if report.from_memory > 0 {
         lines.push(format!(
