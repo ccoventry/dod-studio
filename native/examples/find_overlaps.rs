@@ -8,22 +8,27 @@
 // Scans a folder of .dem files and reports which ones contain highlights that
 // would merge into a single recording block during a capture batch.
 //
-// Why this exists: build_batch_queue collapses highlights that overlap (once
-// pre/post-roll is applied) into one continuous take, so one take folder can be
-// the source of several highlight rows. That fan-out is hard to exercise by
-// hand, and finding a demo that actually triggers it by clicking through the UI
-// is tedious. This reproduces the merge decision exactly, without capturing.
+// Why this exists: build_batch_queue collapses highlights whose recordings
+// overlap, or sit too close to stop one and start the next, into one continuous
+// take, so one take folder can be the source of several highlight rows. That
+// fan-out is hard to exercise by hand, and finding a demo that actually triggers
+// it by clicking through the UI is tedious. This reproduces an HLAE batch's
+// merge decision, without capturing.
 //
-//   cargo run -p native --bin find_overlaps -- <folder> [options]
+//   cargo run -p native --example find_overlaps -- <folder> [options]
 //
 //   --pre-roll <secs>    default 2.0   (PatcherConfig::default)
 //   --post-roll <secs>   default 0.6
+//   --start-lead <secs>  default 0.0
+//   --stop-trail <secs>  default 0.0
 //   --all-players        don't filter to the recording player
 //   --show-all           list every demo, not just ones with merges
 //
-// Note: record_start_lead / record_stop_trail deliberately play no part here.
-// They shift the scheduled record commands and the disk estimate, but the merge
-// decision in builder.rs reads pre_roll_seconds/post_roll_seconds only.
+// Note: the start lead, the stop trail and the shortest gap HLAE needs between
+// two takes decide a merge (OBS needs a longer gap, so an OBS batch can merge
+// more). Pre-roll and post-roll only decide whether two separate takes are
+// chained: played through with no fast-forward between them. The rule is
+// cut_blocks in builder/blocks.rs.
 
 use native::patch::scanner::scan_demo_for_highlights;
 use native::patch::types::CaptureStreak;
@@ -101,7 +106,7 @@ fn simulate_merge(sorted: &[&CaptureStreak], opts: &Options) -> Vec<Block> {
         return Vec::new();
     }
 
-    // Same fps resolution builder.rs uses: the first streak in the group, with a
+    // Same fps resolution builder/passes.rs uses: the first streak in the group, with a
     // 30.0 fallback when it's missing or zero.
     let demo_fps = sorted
         .first()
@@ -158,7 +163,7 @@ fn simulate_merge(sorted: &[&CaptureStreak], opts: &Options) -> Vec<Block> {
     blocks
 }
 
-/// Frame of the first recorded kill, mirroring builder.rs's private helper.
+/// Frame of the first recorded kill, mirroring builder/timing.rs's private helper.
 fn first_kill_frame(s: &CaptureStreak) -> i32 {
     s.kills
         .get(s.start_index)
@@ -166,7 +171,7 @@ fn first_kill_frame(s: &CaptureStreak) -> i32 {
         .unwrap_or(s.start_tick)
 }
 
-/// Frame of the last recorded kill, mirroring builder.rs's private helper.
+/// Frame of the last recorded kill, mirroring builder/timing.rs's private helper.
 fn last_kill_frame(s: &CaptureStreak) -> i32 {
     let idx = s.end_index.min(s.kills.len().saturating_sub(1));
     s.kills.get(idx).map(|k| k.0).unwrap_or(s.end_tick)

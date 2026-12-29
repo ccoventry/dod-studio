@@ -86,6 +86,10 @@ describe('fresh-install defaults', () => {
     expect(rustDefault('default_review_fast_forward_gap')).toBe(String(REVIEW_DEFAULTS.review_fast_forward_gap));
     expect(rustDefault('default_review_covers')).toBe(`"${REVIEW_DEFAULTS.review_covers}".to_string()`);
     expect(rustDefault('default_review_order')).toBe(`"${REVIEW_DEFAULTS.review_order}".to_string()`);
+    // Likely Keeps' ticks have no boxes in index.html.
+    expect(rustDefault('default_review_likely_kinds')).toBe(`${JSON.stringify(REVIEW_DEFAULTS.review_likely_kinds).replaceAll(',', ', ')}.map(String::from).to_vec()`);
+    expect(rustDefault('default_review_likely_min_kills')).toBe(String(REVIEW_DEFAULTS.review_likely_min_kills));
+    expect(rustDefault('default_review_likely_weapon')).toBe(`"${REVIEW_DEFAULTS.review_likely_weapon}".to_string()`);
     // The first option of each select is the default.
     expect(html).toMatch(/id="review-covers-select"[^>]*>\s*<option value="all"/);
     expect(html).toMatch(/id="review-order-select"[^>]*>\s*<option value="time"/);
@@ -99,5 +103,7 @@ describe('reviewSettingsFrom', () => {
     expect(reviewSettingsFrom({ review_tick_yes: false, review_fast_forward_gap: 20, review_order: 'player' }))
       .toEqual({ ...REVIEW_DEFAULTS, review_tick_yes: false, review_fast_forward_gap: 20, review_order: 'player' });
     expect(reviewSettingsFrom({ review_tick_yes: 'no' }).review_tick_yes).toBe(true);
+    expect(reviewSettingsFrom({ review_likely_kinds: [] }).review_likely_kinds).toEqual([]);
+    expect(reviewSettingsFrom({ review_likely_kinds: { kills: true } }).review_likely_kinds).toEqual(['kills', 'melee', 'noscope']);
   });
 });

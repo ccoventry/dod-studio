@@ -49,7 +49,7 @@ function takeCell(line, reveal) {
   return cell;
 }
 
-function lineElement(line, reveal) {
+function lineElement(line, reveal, videoLabel) {
   const row = el('div', null, { className: 'capture-history-line' });
   row.dataset.takeKey = line.takeKey;
   row.dataset.takeStatus = line.status;
@@ -73,7 +73,7 @@ function lineElement(line, reveal) {
       item.dataset.videoMissing = 'true';
       item.style.opacity = GONE_OPACITY;
     }
-    if (render.videoPath) item.append(revealButton(STRINGS.CAPTURE_HISTORY.OPEN_VIDEO, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
+    if (render.videoPath) item.append(revealButton(videoLabel, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
     renders.append(item);
   });
   row.append(renders);
@@ -84,9 +84,9 @@ function lineElement(line, reveal) {
  * `getTakeIndex()` is the project's take index and `getDemos()` the queue (to
  * name the highlights a take is shared with). `fetchStates(folders)` is
  * `takeCaptureStates`, `locateVideos(paths)` is `locateRenderedVideos` and
- * `reveal(path)` is `revealInExplorer`.
+ * `reveal(path)` is `revealInExplorer`. `videoLabel` is what a video's button says.
  */
-export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal }) {
+export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal, videoLabel = STRINGS.CAPTURE_HISTORY.OPEN_VIDEO }) {
   // Highlights whose list is open, kept across the pane's re-renders, and the
   // last answers from the disk so a re-render shows them while it asks again.
   const open = new Set();
@@ -106,7 +106,7 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     const label = labelOfUid();
     const context = { labelOfUid: label, formatSize, located: located || new Map() };
     list.replaceChildren(...captures.map((capture, i) =>
-      lineElement(describeCapture(capture, uid, states?.[i], context), reveal)));
+      lineElement(describeCapture(capture, uid, states?.[i], context), reveal, videoLabel)));
   }
 
   /** Where each finished video of the list is now: path -> current path or
@@ -166,5 +166,13 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     if (open.has(uid)) list = showList(card, uid, captures);
   }
 
-  return { attach };
+  /** Adds the list itself, open, for a card that is only there while it is open
+   *  (the new look's clip_details.js). */
+  function show(card, demo, streak) {
+    const uid = streakUid(demo.path, streak);
+    const captures = capturesOf(getTakeIndex?.(), uid);
+    if (captures.length) showList(card, uid, captures);
+  }
+
+  return { attach, show };
 }
