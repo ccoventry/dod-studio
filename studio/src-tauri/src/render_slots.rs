@@ -19,7 +19,10 @@ use std::sync::{Arc, RwLock};
 
 /// "Max Concurrent Renders" as Settings saved it last; `None` until Settings
 /// load. A batch's config carries the number of the last scan, so without
-/// this a player who lowers it and retries gets the old number again.
+/// this a player who lowers it and retries gets the old number again. When
+/// the page couldn't load Settings it saves nothing (`settings_sync.js`), so
+/// the box changes nothing until Studio restarts, like the FFmpeg path and
+/// the export folders.
 #[derive(Clone, Default)]
 pub(crate) struct LiveRendersAtOnce(Arc<RwLock<Option<usize>>>);
 

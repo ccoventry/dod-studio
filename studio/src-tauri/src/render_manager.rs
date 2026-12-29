@@ -979,8 +979,9 @@ fn apply_render_update(
 /// segments (`RunnerBook`, #1512), sharing the CPU threads between the
 /// FFmpegs running (`share_for`, so a lone one gets them all) and keeping
 /// that share current for the segments (#1512), and tears down (wake lock,
-/// autosave lockfile) once nothing is Rendering or Queued. Only a committed
-/// Start runs one (`_committed`).
+/// autosave lockfile) once nothing is Rendering or Queued and every render's
+/// end is recorded (`end_batch_if_idle`). Only a committed Start runs one
+/// (`_committed`).
 fn spawn_scheduler(
     app: AppHandle,
     handles: SchedulerHandles,
@@ -1022,9 +1023,7 @@ fn spawn_scheduler(
             // only once the render it waits on has stopped.
             let cancelled_now = handles.cancel_rows_if_clearing();
 
-            // Read every pass: the player may change it while the batch runs.
-            // A lower one stops no render, only extra segments (`regrant`).
-            let batch_renders = handles.renders_at_once.now(config.max_concurrent_renders);
+            let batch_renders = handles.batch_renders(&config);
             // Read every pass: a capture starting or ending changes it (#861).
             let while_capturing = handles.while_capturing.load(Ordering::SeqCst);
             // Held between clips, nothing records: renders starting now run
@@ -1247,6 +1246,13 @@ fn spawn_scheduler(
 }
 
 impl SchedulerHandles {
+    /// "Max Concurrent Renders" for one pass of the batch `config` started.
+    /// Read every pass: the player may change it while the batch runs. A
+    /// lower one stops no render, only extra segments (`regrant`).
+    fn batch_renders(&self, config: &RenderConfig) -> usize {
+        self.renders_at_once.now(config.max_concurrent_renders)
+    }
+
     /// Ends the batch when no row is Rendering or Queued and each attempt's
     /// `Finished` has been handled. A render sends its status first, so a pass
     /// can see a row Finished before the update that records its video, which

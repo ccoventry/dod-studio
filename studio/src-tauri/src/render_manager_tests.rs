@@ -500,6 +500,18 @@ fn a_start_runs_as_many_renders_at_once_as_settings_has_now() {
     assert_eq!(at_once(), 2);
 }
 
+/// The scheduler's passes read the number through its handles: one saved
+/// after Start took them reaches the batch that is running.
+#[test]
+fn a_running_batch_follows_a_number_saved_after_it_started() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once_running");
+    let (config, _) = start_config_of(&manager).expect("starts");
+    let handles = manager.handles();
+    assert_eq!(handles.batch_renders(&config), 3);
+    manager.renders_at_once().saved(1);
+    assert_eq!(handles.batch_renders(&config), 1);
+}
+
 #[test]
 fn start_after_a_reset_of_a_cancelled_batch_writes_the_recovery_file() {
     let (manager, _dir, path) = recovered_manager("rm_1690_reset");
