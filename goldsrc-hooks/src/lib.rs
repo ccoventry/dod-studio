@@ -83,6 +83,8 @@
 //!   another window has the foreground (capture without the screen).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
+//! - `other_desktop`: a game started on a Windows desktop of its own never
+//!   takes the pointer from the desktop in use; no setting.
 //! - `scoreboard`: the `ds_hud_hide_scoreboard` cvar -- stop a POV demo's
 //!   recorded TAB presses from putting the scoreboard over the shot, without
 //!   editing `ScoreBoard.res`. Full design write-up in
@@ -449,6 +451,7 @@ mod old_name_notice;
 mod old_names;
 mod old_protocol;
 mod opengl;
+mod other_desktop;
 mod overview_hd;
 mod overview_map;
 mod overview_marker;
@@ -584,7 +587,8 @@ fn spec_match_pov_start() -> i32 {
 static TEXTURE_HIRES_ENABLED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32 {
-    // Before the game opens its window.
+    // Both before the game opens its window.
+    other_desktop::guard_pointer_if_other();
     hlae_window::start_behind_if_asked();
     // First, so the file is there before GameUI reads the main menu.
     if env_flag("GOLDSRC_HOOKS_GAME_MENU", true) {
@@ -873,6 +877,18 @@ mod tests {
             "unset GOLDSRC_HOOKS_SPEC_MATCH_POV to run this test"
         );
         assert_eq!(spec_match_pov_start(), anim_fix::LEVEL_OFF);
+    }
+
+    /// Read from the source, as the test below does and for the same reason:
+    /// the game's desktop is looked up before the start-up watch, which hooks
+    /// the modules that take part.
+    #[test]
+    fn the_worker_thread_looks_up_the_desktop_first() {
+        let source = include_str!("lib.rs");
+        let worker = source.split("fn worker_thread(").nth(1).unwrap();
+        let desktop = worker.find("other_desktop::guard_pointer_if_other();");
+        let behind = worker.find("hlae_window::start_behind_if_asked();");
+        assert!(desktop.is_some() && desktop < behind);
     }
 
     /// `worker_thread` is not callable from a test, so its source is read:
