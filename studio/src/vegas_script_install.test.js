@@ -40,6 +40,7 @@ function fakeElement(tag = 'div') {
     addEventListener(type, fn) { el.handlers[type] = fn; },
     click() { return el.handlers.click?.(); },
     focus() { focused = el; },
+    getClientRects: () => (el.style.display === 'none' ? [] : [{}]),
   };
   return el;
 }
@@ -68,6 +69,7 @@ beforeEach(() => {
   page['vegas-scripts-modal'].style.display = 'none';
   doc = {
     querySelector: (sel) => page[sel.slice(1)] ?? null,
+    get activeElement() { return focused; },
     createElement: fakeElement,
     addEventListener: (type, fn) => { docHandlers[type] = fn; },
   };
@@ -286,6 +288,20 @@ describe('keyboard and focus (#2067)', () => {
     pressKey('Escape');
     expect(page['vegas-scripts-modal'].style.display).toBe('none');
     expect(focused).toBe(page['vegas-script-install-btn']);
+  });
+
+  it("Close and Escape give the focus back to what opened the window where the button is out of sight, as in the new look", async () => {
+    page['vegas-script-install-btn'].style.display = 'none';
+    const exportMenu = fakeElement('button');
+    const ui = start({ status: async () => report(row('nameplates', 'different')) });
+    exportMenu.focus();
+    await ui.open();
+    expect(focused).toBe(page['vegas-scripts-install-btn']);
+    page['vegas-scripts-close-btn'].click();
+    expect(focused).toBe(exportMenu);
+    await ui.open();
+    pressKey('Escape');
+    expect(focused).toBe(exportMenu);
   });
 
   it('Escape does nothing while the window is shut', async () => {
