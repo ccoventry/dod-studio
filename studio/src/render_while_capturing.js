@@ -238,9 +238,12 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     renders.clipReady(event.payload || {});
   }).catch((err) => console.error('Failed to register capture_clip_ready listener:', err));
 
-  // A take still changing two minutes after its clip stopped: nothing renders it.
+  // A take still changing two minutes after its clip stopped: nothing renders
+  // it. Its batch can have ended by then, and the next one have its own clip
+  // of that number.
   listen('capture_clip_unsettled', (event) => {
-    showToast(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(event.payload?.clip), 'warning', 12000);
+    const { clip, batch_ended: batchEnded } = event.payload ?? {};
+    showToast(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(clip, batchEnded), 'warning', 12000);
   }).catch((err) => console.error('Failed to register capture_clip_unsettled listener:', err));
 
   listen('capture_room_status', (event) => {

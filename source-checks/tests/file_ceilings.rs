@@ -115,8 +115,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    // Raised to 1257: a take that never settles is told to the page.
-    ("studio/src-tauri/src/capture_room_manager.rs", 1257),
+    // Raised to 1260: a take that never settles is told to the page.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1260),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -181,8 +181,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1229 by #1680: the job carries its picture's filter (which one
     // is decided in renderer/chroma_siting.rs), and stops there when it was
     // cancelled, or Studio closed, while FFmpeg was asked about it.
-    // Raised to 1241: what renders have
-    // claimed on a drive is read beside the ledger's own key.
+    // Raised to 1241: what renders have claimed on a drive is read beside the
+    // ledger's own key.
     ("native/src/hlcr/renderer.rs", 1241),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),

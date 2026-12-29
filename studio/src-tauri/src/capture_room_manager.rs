@@ -761,7 +761,10 @@ impl CaptureRoom {
                 if take_renderable(&block.folder) {
                     let _ = room.app.emit(
                         "capture_clip_unsettled",
-                        serde_json::json!({ "clip": index + 1 }),
+                        serde_json::json!({
+                            "clip": index + 1,
+                            "batch_ended": room.lock().finished,
+                        }),
                     );
                 }
                 log_markdown(&crate::messages::capture::room_clip_did_not_settle(

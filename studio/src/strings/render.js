@@ -538,7 +538,7 @@ export const RENDER_STRINGS = {
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
         "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
-    clipLeft: (clip) => `Clip ${clip} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
+    clipLeft: (clip, batchEnded) => `Clip ${clip}${batchEnded ? ' of the batch that just ended' : ''} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {
