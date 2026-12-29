@@ -57,8 +57,8 @@
 //! recording tells one moment of that climb from another. The lookup goes by
 //! the time then, and only an answer inside that climb is counted apart. A
 //! shaken eye that has stopped climbing can also pass one point twice, and
-//! under `--playdemo` the lookup may take the wrong pass; that one stays in
-//! `at most`. The events count every render. `goes back` is the most the drawn
+//! under `--playdemo` the lookup may take the wrong pass; that one mostly
+//! stays in `at most`. The events count every render. `goes back` is the most the drawn
 //! eye drops from one render to the next beyond what the smoothing and the
 //! body do. `SHOW=1` prints every render more than 0.05 units off, with its
 //! time on the viewdemo bar.
