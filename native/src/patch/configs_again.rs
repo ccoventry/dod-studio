@@ -20,9 +20,10 @@
 //! A patched batch doesn't have this: its next demo loads from a command in
 //! the demo before it, not from the hook.
 
+use std::collections::HashSet;
 use std::path::Path;
 
-use crate::game_config::cfg_scan::{commands_in, follow_initial_exec};
+use crate::game_config::cfg_scan::{BANNED_COMMANDS, commands_in, follow_initial_exec};
 use crate::game_config::console_line::assignment;
 use crate::game_config::repeat_risks::{acts_each_time, first_repeat_risk};
 use crate::messages::configs_again as text;
@@ -67,28 +68,45 @@ pub fn lines_after(
     lines
 }
 
-/// The Initial Commands that set a value, and the values in the configs they
-/// `exec`, in order. Not `r_decals`, which loading a demo replaces (#2057),
-/// nor a command that acts each time it runs.
+/// The values Initial Commands set, those in the configs they `exec`
+/// included: each setting once, with the value it ends on. `dem_forcehltv` is
+/// one, so it counts from a batch's first demo. A value inside an alias is not
+/// found, and comes only once the demo has loaded.
 fn initial_values(commands: &[String], game_dir: &Path) -> Vec<String> {
-    let mut lines = Vec::new();
+    let mut values: Vec<(String, String)> = Vec::new();
     for command in commands.iter().flat_map(|line| commands_in(line)) {
-        if let Some(exec) = follow_initial_exec(game_dir, &command) {
-            for set in exec.settings {
-                if sent_early(&set.cvar) {
-                    lines.push(format!("{} \"{}\"", set.cvar, set.value));
-                }
-            }
-        } else if assignment(&command).is_some_and(|(name, _)| sent_early(&name)) {
-            lines.push(command);
-        }
+        let found: Vec<(String, String)> = match follow_initial_exec(game_dir, &command) {
+            Some(exec) => exec
+                .settings
+                .into_iter()
+                .map(|set| (set.cvar, set.value))
+                .collect(),
+            None => assignment(&command).into_iter().collect(),
+        };
+        values.extend(found.into_iter().filter(|(name, _)| sent_early(name)));
     }
+    let mut seen = HashSet::new();
+    let mut lines: Vec<String> = values
+        .into_iter()
+        .rev()
+        .filter(|(name, _)| seen.insert(name.to_lowercase()))
+        .map(|(name, value)| format!("{name} \"{value}\""))
+        .collect();
+    lines.reverse();
     lines
 }
 
-/// Whether setting `name` ahead of a demo's load is wanted ([`initial_values`]).
+/// Whether setting `name` ahead of a demo's load is wanted
+/// ([`initial_values`]). Not `r_decals`, which loading a demo replaces
+/// (#2057), a command that acts each time it runs, nor one Studio refuses in
+/// Initial Commands: only an `exec`'d config can hold that, and it would be in
+/// force during the load (`host_framerate`).
 fn sent_early(name: &str) -> bool {
-    !name.eq_ignore_ascii_case("r_decals") && !acts_each_time(name)
+    !name.eq_ignore_ascii_case("r_decals")
+        && !acts_each_time(name)
+        && !BANNED_COMMANDS
+            .iter()
+            .any(|banned| banned.eq_ignore_ascii_case(name))
 }
 
 /// The batch file `batch` asking the hook DLL at `dll` to run the configs in
@@ -96,16 +114,24 @@ fn sent_early(name: &str) -> bool {
 /// when the DLL can't, or when a config has a line that shouldn't run twice.
 /// The activity log says which.
 pub fn batch_with_configs(batch: String, dll: &Path, game_dir: &Path, after: &[String]) -> String {
+    match why_not(dll, game_dir) {
+        Some(why) => {
+            crate::log_markdown(&why);
+            batch
+        }
+        None => {
+            crate::log_markdown(&text::configs_run_again());
+            asking(&batch, after)
+        }
+    }
+}
+
+/// Why the batch doesn't ask, as the activity log says it; `None` when it does.
+fn why_not(dll: &Path, game_dir: &Path) -> Option<String> {
     if !dll_has_text(dll, SETTING) {
-        crate::log_markdown(text::HOOK_DLL_TOO_OLD);
-        return batch;
+        return Some(text::HOOK_DLL_TOO_OLD.to_string());
     }
-    if let Some(risk) = first_repeat_risk(game_dir) {
-        crate::log_markdown(&text::configs_run_once(&risk));
-        return batch;
-    }
-    crate::log_markdown(&text::configs_run_again());
-    asking(&batch, after)
+    first_repeat_risk(game_dir).map(|risk| text::configs_run_once(&risk))
 }
 
 /// `batch` with the two kinds of line below its first line, the header.
@@ -157,6 +183,26 @@ mod tests {
     }
 
     #[test]
+    fn the_log_says_why_a_batch_does_not_ask() {
+        let scratch = Scratch::new("configs_why_not");
+        let dod = scratch.path().join("dod");
+        std::fs::create_dir_all(&dod).unwrap();
+        std::fs::write(dod.join("config.cfg"), "gamma 3\nquit\n").unwrap();
+        let hook = scratch.path().join("hook.dll");
+        std::fs::write(&hook, "ds_capture_batch").unwrap();
+        let why = why_not(&hook, &dod).unwrap();
+        assert!(why.contains("hook DLL is an older one"), "{why}");
+        std::fs::write(&hook, SETTING).unwrap();
+        let why = why_not(&hook, &dod).unwrap();
+        assert!(
+            why.contains("line 2 of") && why.contains("runs quit"),
+            "{why}"
+        );
+        std::fs::write(dod.join("config.cfg"), "gamma 3\n").unwrap();
+        assert_eq!(why_not(&hook, &dod), None);
+    }
+
+    #[test]
     fn an_older_hook_dll_is_not_asked() {
         assert_eq!(
             asked("configs_old_dll", "gamma 3\n", "ds_capture_batch"),
@@ -169,7 +215,11 @@ mod tests {
         let scratch = Scratch::new(tag);
         let dod = scratch.path().join("dod");
         std::fs::create_dir_all(&dod).unwrap();
-        std::fs::write(dod.join("look.cfg"), "brightness 2\nr_decals 100\n").unwrap();
+        std::fs::write(
+            dod.join("look.cfg"),
+            "brightness 1\nbrightness 2\nr_decals 100\nhost_framerate 0.1\n",
+        )
+        .unwrap();
         let window = vec!["ds_capture_stay_behind 1".to_string()];
         lines_after(config, &dod, window, other_drives)
     }
@@ -225,10 +275,12 @@ mod tests {
         let config = PatcherConfig {
             capture_mode: CaptureMode::FrameSequence,
             init_commands: [
-                "gamma 3; echo x",
+                "Gamma 1; echo x",
                 "exec look.cfg",
                 "r_decals 256",
                 "jump_look",
+                "gamma 3",
+                "dem_forcehltv 1",
             ]
             .map(str::to_string)
             .to_vec(),
@@ -238,8 +290,9 @@ mod tests {
             lines_for("after_initial", &config, false),
             [
                 "mirv_movie_ffmpeg all enabled 0",
-                "gamma 3",
                 "brightness \"2\"",
+                "gamma \"3\"",
+                "dem_forcehltv \"1\"",
                 "ds_capture_stay_behind 1",
             ]
         );

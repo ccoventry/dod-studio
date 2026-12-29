@@ -202,8 +202,9 @@ pub struct ValueConflict {
 /// whose value differs from the baseline. Scheduled Commands fire around every
 /// highlight, so nothing puts the value back after a clip: the first clip
 /// records at the baseline and later clips of the same demo at the `After`'s
-/// value. So do later demos' clips, unless a config states the baseline and
-/// the batch runs the configs again (`patch::configs_again`).
+/// value. So do later demos' clips, unless an Initial Command states the
+/// baseline, or a config does and the batch runs the configs again
+/// (`patch::configs_again`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AsymmetricAfter {
     pub cvar: String,

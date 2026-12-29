@@ -6,7 +6,7 @@ Enforcement runs twice, independently: in `native::game_config::cfg_report`'s re
 
 ## The five lists
 
-- **`BANNED_COMMANDS`** — refused **everywhere**, Initial and Scheduled alike. Four different reasons land a command here:
+- **`BANNED_COMMANDS`** — refused **everywhere**, Initial and Scheduled alike. The reasons a command lands here:
   - *The pipeline owns it outright* (`mirv_recordmovie_start`/`_stop`, `mirv_movie_ffmpeg`, `host_framerate`, `r_norefresh`). No setting corresponds to any of them, and a user's own value misroutes footage or desyncs playback with no visible failure. `r_norefresh` is the fast-forward's "draw nothing" switch (#724): `sys_fast_forward` sets it and every pre-roll clears it, so a user's `1` is either undone before any clip records or, scheduled inside a clip, records frames with no world in them.
   - *The hook DLL's batch runners* (`ds_capture_batch`, `ds_capture_schedule`, #434). One started from a batch's own commands would replace the batch that is running.
   - *It decides what every demo starts from* (`ds_capture_rerun_configs`). Whether a batch runs the game's configs again before each demo: Initial Commands run after that, so a value there would count from the second demo on and stay for the next batch in an open game. It belongs in a config or the game's console.

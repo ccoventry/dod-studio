@@ -119,6 +119,14 @@ describe('a line of several commands', () => {
     expect(initBanner()).toContain(STRINGS.CFG.bannedRowDetailed(line, STRINGS.CFG.BANNED_REASONS.host_framerate));
   });
 
+  it('says where the config rerun setting belongs', async () => {
+    const line = 'ds_capture_rerun_configs 0';
+    scanGameConfigs.mockResolvedValue({ bannedInit: [{ cvar: 'ds_capture_rerun_configs', command: line }] });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', [line]);
+
+    expect(initBanner()).toContain('put it in autoexec.cfg');
+  });
+
   it('gives each refused command of one line its own reason', async () => {
     const line = 'host_framerate 1; dem_speed 2';
     scanGameConfigs.mockResolvedValue({

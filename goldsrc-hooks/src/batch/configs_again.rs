@@ -24,6 +24,8 @@
 //!    its configs;
 //! 4. Studio's own lines for the batch ([`AFTER_LINE`]), the values Initial
 //!    Commands set among them;
+//!    They go out [`FRAME_BYTES`] at a time, one frame each: the engine drops
+//!    what doesn't fit its buffer, and the load would be last in it;
 //! 5. the demo's `viewdemo`, whose map cfgs (`map_cfgs.rs`) still run after
 //!    all of these, and once it has loaded its init commands.
 //!
@@ -59,6 +61,11 @@ const CONFIGS: [&str; 2] = ["autoexec.cfg", "config.cfg"];
 /// Frames between the configs and the demo's load. The engine runs its
 /// command buffer once a frame, before the hook's own turn.
 const SETTLE_FRAMES: u32 = 2;
+
+/// The most Studio's lines take of the engine's 16,384 byte command buffer in
+/// one frame, with room left for the saved settings, the load and whatever
+/// else is in it.
+const FRAME_BYTES: usize = 8 * 1024;
 
 /// Reads one of this module's lines into the plan's `lines`: `None` until the
 /// batch asks for the rerun, then the lines to run after it. True when
@@ -99,19 +106,12 @@ pub(super) fn send(batch: &mut Batch) -> bool {
     if batch.plan.after_configs.is_none() {
         return false;
     }
-    let configs = if SETTING.on() { present() } else { Vec::new() };
+    let on = SETTING.on();
+    let configs = if on { present() } else { Vec::new() };
     if configs.is_empty() {
         // Once a batch, at its first demo.
         if batch.at == 0 {
-            let why = if SETTING.on() {
-                "the game folder has neither"
-            } else {
-                "ds_capture_rerun_configs is 0"
-            };
-            trace(&format!(
-                "{} don't run again before each demo: {why}",
-                CONFIGS.join(" and ")
-            ));
+            trace(&not_run_again(on));
         }
         return false;
     }
@@ -123,6 +123,20 @@ pub(super) fn send(batch: &mut Batch) -> bool {
     ));
     send_next(batch, configs);
     true
+}
+
+/// The log's line for a batch that asked and doesn't get the configs: the
+/// setting is off, or `on` with no config to run.
+pub(super) fn not_run_again(on: bool) -> String {
+    let why = if on {
+        "the game folder has neither".to_string()
+    } else {
+        format!("{NAME} is 0")
+    };
+    format!(
+        "{} don't run again before each demo: {why}",
+        CONFIGS.join(" and ")
+    )
 }
 
 /// Sends the first of `configs`; the rest wait for their own frame.
@@ -137,8 +151,7 @@ fn send_next(batch: &mut Batch, mut configs: Vec<&'static str>) {
 }
 
 /// One frame of the wait: sends the next config of `left`, or `frames` frames
-/// after the last one the settings that go on top of them and the demo's
-/// load.
+/// after the last one starts on the settings that go on top of them.
 pub(super) fn poll(guard: &mut Option<Batch>, left: Vec<&'static str>, frames: u32) {
     let Some(batch) = guard.as_mut() else { return };
     if !left.is_empty() {
@@ -150,29 +163,60 @@ pub(super) fn poll(guard: &mut Option<Batch>, left: Vec<&'static str>, frames: u
         return;
     }
     let saved = crate::studio_panel::send_saved_settings_again();
-    let lines = batch.plan.after_configs.iter().flatten();
-    let mut sent = 0;
-    for line in lines {
-        run(line);
-        sent += 1;
-    }
     trace(&format!(
-        "then sent the DoD Studio window's saved settings ({saved}) and Studio's lines ({sent})"
+        "then the DoD Studio window's saved settings ({saved}) and Studio's lines ({})",
+        batch.plan.after_configs.iter().flatten().count()
     ));
-    load(guard);
+    send_after(guard, 0);
+}
+
+/// Sends a frame's worth of the batch's lines, past the first `sent` that are
+/// out already, and the demo's load with the last of them.
+pub(super) fn send_after(guard: &mut Option<Batch>, sent: usize) {
+    let Some(batch) = guard.as_mut() else { return };
+    let lines = batch.plan.after_configs.as_deref().unwrap_or_default();
+    let left = lines.get(sent..).unwrap_or_default();
+    let now = fits_a_frame(left);
+    for line in &left[..now] {
+        run(line);
+    }
+    if now < left.len() {
+        batch.phase = Phase::AfterConfigs { sent: sent + now };
+    } else {
+        load(guard);
+    }
+}
+
+/// How many of `lines` go in one frame: up to [`FRAME_BYTES`], and always at
+/// least one, so a long line can't stop the batch.
+fn fits_a_frame(lines: &[String]) -> usize {
+    let mut bytes = 0;
+    lines
+        .iter()
+        .take_while(|line| {
+            let first = bytes == 0;
+            bytes += line.len() + 1;
+            first || bytes <= FRAME_BYTES
+        })
+        .count()
 }
 
 /// Whether the configs are on their way, or the lines after them are, so a
-/// setting Studio keeps on for the batch can read as a config left it. Those
-/// lines run on the frame after the load is sent.
+/// setting Studio keeps on for the batch can read as a config left it.
 pub(crate) fn settling() -> bool {
     BATCH.try_lock().is_ok_and(|guard| {
-        guard.as_ref().is_some_and(|batch| match batch.phase {
-            Phase::Configs { .. } => true,
-            Phase::Loading { frames, .. } => {
-                batch.plan.after_configs.is_some() && frames < SETTLE_FRAMES
-            }
-            _ => false,
-        })
+        guard
+            .as_ref()
+            .is_some_and(|batch| settles(&batch.phase, batch.plan.after_configs.is_some()))
     })
+}
+
+/// [`settling`] for a batch in `phase` that `asked` for the configs. The last
+/// lines run on the frame after the load is sent, so its first frame counts.
+pub(super) fn settles(phase: &Phase, asked: bool) -> bool {
+    match phase {
+        Phase::Configs { .. } | Phase::AfterConfigs { .. } => true,
+        Phase::Loading { frames, .. } => asked && *frames < SETTLE_FRAMES,
+        _ => false,
+    }
 }

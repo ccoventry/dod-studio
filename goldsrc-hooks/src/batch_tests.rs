@@ -243,6 +243,58 @@ fn every_demo_loads_after_the_configs_and_studios_lines() {
     }
 }
 
+/// More lines than the engine's buffer holds go out over several frames, and
+/// the demo's load, last of all, still gets there.
+#[test]
+fn many_lines_are_spread_over_frames_ahead_of_the_load() {
+    let lines: Vec<String> = (0..1000).map(|n| format!("setting_{n} \"0.5\"")).collect();
+    let mut guard = two_demos(Some(lines.clone()));
+    let mut all = Vec::new();
+    let mut sent = 0;
+    loop {
+        configs_again::send_after(&mut guard, sent);
+        let ran = taken();
+        let bytes: usize = ran.iter().map(|line| line.len() + 1).sum();
+        assert!(bytes < 9 * 1024, "{bytes} bytes in one frame");
+        all.extend(ran);
+        match guard.as_ref().map(|b| b.phase.clone()) {
+            Some(Phase::AfterConfigs { sent: next }) => sent = next,
+            _ => break,
+        }
+    }
+    assert_eq!(all.pop().as_deref(), Some("load a.dem"));
+    assert_eq!(all, lines);
+}
+
+#[test]
+fn the_configs_count_as_settling_until_the_lines_after_them_have_run() {
+    let loading = |frames| Phase::Loading {
+        since: Instant::now(),
+        frames,
+        seen_loading: false,
+    };
+    let configs = Phase::Configs {
+        left: Vec::new(),
+        frames: 1,
+    };
+    assert!(configs_again::settles(&configs, true));
+    assert!(configs_again::settles(
+        &Phase::AfterConfigs { sent: 3 },
+        true
+    ));
+    assert!(configs_again::settles(&loading(1), true));
+    assert!(!configs_again::settles(&loading(2), true));
+    assert!(!configs_again::settles(&loading(0), false));
+}
+
+#[test]
+fn the_log_says_why_the_configs_do_not_run_again() {
+    let off = configs_again::not_run_again(false);
+    assert!(off.ends_with("ds_capture_rerun_configs is 0"), "{off}");
+    let none = configs_again::not_run_again(true);
+    assert!(none.ends_with("the game folder has neither"), "{none}");
+}
+
 #[test]
 fn a_batch_that_does_not_ask_loads_its_demos_at_once() {
     let mut guard = two_demos(None);

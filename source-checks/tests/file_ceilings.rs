@@ -124,10 +124,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
     // helper, so what a batch says on its own is tagged [DoD Studio] and a
     // reply to its command is not (9 lines, on top of #1955's 1105).
-    // Raised from 1114 to 1144 by the configs' rerun: its phase, its lines in
+    // Raised from 1114 to 1150 by the configs' rerun: its phase, its lines in
     // the batch file and the load split from `go_to`, so the configs can run
     // in between. The rest is in batch/configs_again.rs.
-    ("goldsrc-hooks/src/batch.rs", 1144),
+    ("goldsrc-hooks/src/batch.rs", 1150),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
@@ -152,9 +152,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // hid them from the count. One job, the demo's message formats.
     ("dod/src/lib.rs", 2061),
     // `native`.
-    // Raised to 1305 by the configs' rerun: its setting's entry in
+    // Raised to 1306 by the configs' rerun: its setting's entry in
     // BANNED_COMMANDS, with the reason.
-    ("native/src/game_config/cfg_scan.rs", 1305),
+    ("native/src/game_config/cfg_scan.rs", 1306),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.

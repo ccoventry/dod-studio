@@ -569,7 +569,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // Rule 2 of #216: an After with no Before for the same cvar.
     ASYMMETRIC_TITLE: 'These Scheduled Commands change a value for later clips:',
     ASYMMETRIC_ADVICE:
-      'Scheduled Commands run around every clip, and nothing puts this value back after a clip. So the first clip records at one value and later clips of the same demo at another. Clips of later demos do too, unless one of your configs sets the value and the game runs it again before each demo. Add a Before command for the same setting with the value each clip should start from.',
+      'Scheduled Commands run around every clip, and nothing puts this value back after a clip. So the first clip records at one value and later clips of the same demo at another. Clips of later demos do too, unless your Initial Commands set the value, or one of your configs does and the game runs it again before each demo. Add a Before command for the same setting with the value each clip should start from.',
     asymmetricRow: (cvar, baseline, baselineSource, after, afterSource) =>
       `${cvar}: the first clip records at ${baseline} (${baselineSource}), later clips at ${after} (${afterSource})`,
     // Which setting owns a value the pipeline appends for itself, so the advice
@@ -597,6 +597,8 @@ export const CAPTURE_CONFIG_STRINGS = {
       dem_speed: "the app sets the demo's speed itself for Fast-forward gaps between kills -- set that in the Timing tab instead",
       r_drawentities:
         "the engine resets this to 1 by itself, so it does nothing -- and if cheats are on instead, DoD's client closes the game",
+      ds_capture_rerun_configs:
+        "put it in autoexec.cfg or type it in the game's console instead -- here it would count only from the second demo on",
       cl_lw: "DoD's client quits the game outright if this is not 1 -- there is no other value",
       // Fine as Initial Commands — that's how the decal flush is meant to be
       // configured — but banned_scheduled only ever reports these three when
@@ -739,6 +741,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OWNED_BY_STUDIO: "DoD Studio sets this itself, so it's refused here.",
     GAME_QUITS_OVER: "DoD quits the game if this isn't 1, so it's refused here.",
     FREEZES_THE_GAME: "This stops the game on purpose to test the hang report, so it's refused here.",
+    NEEDED_BEFORE_DEMO: "Put this in autoexec.cfg or type it in the game's console: here it would count only from the second demo on, so it's refused.",
     SCHEDULED_BANNED: "Initial Commands only: it's refused as a Scheduled Command.",
     droppedFromDemo: (pattern) => `Does nothing while Seek Between Clips is off: the game drops any command from a demo with '${pattern}' in it.`,
     NOOP_IN_INIT: 'Does nothing here: DoD Studio sets it before anything reads it.',

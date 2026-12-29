@@ -387,6 +387,9 @@ enum Phase {
         left: Vec<&'static str>,
         frames: u32,
     },
+    /// The configs have run; Studio's lines go on top of them, the first
+    /// `sent` already out.
+    AfterConfigs { sent: usize },
     /// `viewdemo` sent; waiting for the demo to be read.
     Loading {
         since: Instant,
@@ -686,6 +689,7 @@ pub fn poll() {
     let Some(batch) = guard.as_mut() else { return };
     match batch.phase.clone() {
         Phase::Configs { left, frames } => configs_again::poll(&mut guard, left, frames + 1),
+        Phase::AfterConfigs { sent } => configs_again::send_after(&mut guard, sent),
         Phase::Loading {
             since,
             frames,
@@ -1073,7 +1077,9 @@ pub unsafe extern "C" fn command() {
         None => match lock().as_ref() {
             Some(b) => {
                 let what = match &b.phase {
-                    Phase::Configs { .. } => "running the configs again".to_string(),
+                    Phase::Configs { .. } | Phase::AfterConfigs { .. } => {
+                        "running the configs again".to_string()
+                    }
                     Phase::Loading { .. } => "loading".to_string(),
                     Phase::Held { .. } => "held between clips".to_string(),
                     Phase::WaitingForRecording { since, .. } => format!(

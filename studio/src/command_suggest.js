@@ -15,11 +15,13 @@ import { stockMovieHint } from './stock_movie_cvars.js';
 const MAX_SUGGESTIONS = 12;
 
 // Copies of native::game_config::cfg_scan's tiers (command_suggest.test.js checks
-// them against cfg_scan.rs). Banned for three reasons, so three lists.
+// them against cfg_scan.rs). Banned for four reasons, so four lists.
 export const OWNED_BY_STUDIO = ['mirv_recordmovie_start', 'mirv_recordmovie_stop', 'mirv_movie_ffmpeg', 'host_framerate',
-  'r_norefresh', 'ds_capture_batch', 'ds_capture_schedule', 'ds_capture_rerun_configs', 'ds_player_spray'];
+  'r_norefresh', 'ds_capture_batch', 'ds_capture_schedule', 'ds_player_spray'];
 export const GAME_QUITS_OVER = ['r_drawentities', 'cl_lw'];
 export const FREEZES_THE_GAME = ['ds_debug_hang_test'];
+// Read before a demo loads, so both lists run too late for it.
+export const NEEDED_BEFORE_DEMO = ['ds_capture_rerun_configs'];
 export const SCHEDULED_BANNED = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mirv_movie_filename', 'mirv_agr',
   'dem_speed'];
 export const MID_DEMO_HAZARDS = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mirv_movie_filename',
@@ -72,6 +74,7 @@ export function tierNote(name, { scheduled, seeks = true }) {
   if (OWNED_BY_STUDIO.includes(name)) return { level: 'refused', text: S.OWNED_BY_STUDIO };
   if (GAME_QUITS_OVER.includes(name)) return { level: 'refused', text: S.GAME_QUITS_OVER };
   if (FREEZES_THE_GAME.includes(name)) return { level: 'refused', text: S.FREEZES_THE_GAME };
+  if (NEEDED_BEFORE_DEMO.includes(name)) return { level: 'refused', text: S.NEEDED_BEFORE_DEMO };
   if (scheduled && SCHEDULED_BANNED.includes(name)) return { level: 'refused', text: S.SCHEDULED_BANNED };
   const dropped = seeks ? null : droppedFromDemo(name);
   if (dropped) return { level: 'noop', text: S.droppedFromDemo(dropped) };
