@@ -39,7 +39,8 @@ pub(super) struct Check {
     /// `capture_room::resume_bytes`, except that takes kept until needed
     /// never raise it past `needed_bytes` (`room_check::measure_room`), and
     /// that on another drive (`waiting_on`) it is what sends the clip there:
-    /// its own need and what exports have claimed.
+    /// its own need and what exports have claimed, which clean-up is not
+    /// asked for ([`Check::cleanup_pieces`]).
     pub resume_bytes: u64,
     /// What the drive must have free for the clip to start: the clip, what
     /// the one recording still writes there, and the headroom.
@@ -102,11 +103,12 @@ impl Check {
     /// the clip recording, the next clip and the extra the release waits
     /// for, so cleanup deletes up to the figure the hold resumes at (#1684).
     /// When no deletion reaches that, the clips alone, so the next clip
-    /// still gets its room.
+    /// still gets its room. On another drive the extra is what exports have
+    /// claimed, which they give back as they end: no take is deleted for it.
     pub(super) fn cleanup_pieces(&self) -> (Vec<u64>, Option<Vec<u64>>) {
         let clips = self.writing_bytes.saturating_add(self.next_clip_bytes);
         let extra = self.resume_extra_bytes();
-        if extra == 0 {
+        if extra == 0 || self.waiting_on.is_some() {
             return (vec![clips], None);
         }
         (vec![clips.saturating_add(extra)], Some(vec![clips]))

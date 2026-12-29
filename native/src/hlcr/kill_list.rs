@@ -217,6 +217,7 @@ mod tests {
             outcome: RenderOutcome::Finished,
             output_path: output.display().to_string(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
             take: None,
             take_recorded_unix_ms: None,

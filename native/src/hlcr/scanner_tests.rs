@@ -303,6 +303,35 @@ fn test_stream_header_length_wins_over_avih_total_frames() {
     assert_eq!(avi_frame_count(&path), Some(1218));
 }
 
+/// FFmpeg fills in an AVI's frame counts at every 1 GiB and goes on in
+/// another `RIFF`, so a count doesn't say the file is finished; its `RIFF`s
+/// reaching the end does.
+#[test]
+fn an_avi_is_whole_once_its_last_riff_is_closed() {
+    let dir = scratch_dir("avi_whole");
+    let whole = |bytes: &[u8]| {
+        let path = dir.join("video.avi");
+        std::fs::write(&path, bytes).unwrap();
+        avi_is_whole(&path)
+    };
+    let first = build_avi(1067, Some(1067));
+    let second = |size: u32| {
+        let mut riff = b"RIFF".to_vec();
+        riff.extend_from_slice(&size.to_le_bytes());
+        riff.extend_from_slice(b"AVIX");
+        riff.resize(8 + 40, 0);
+        riff
+    };
+    assert!(whole(&first));
+    assert!(whole(&[first.clone(), second(40)].concat()));
+    for still_open in [0, u32::MAX] {
+        assert!(!whole(&[first.clone(), second(still_open)].concat()));
+    }
+    assert!(!whole(&first[..first.len() - 4]), "cut off");
+    assert!(!whole(b""), "just made");
+    assert!(!avi_is_whole(&dir.join("missing.avi")));
+}
+
 /// `build_avi`'s file with the video `strh`'s scale, rate and start set.
 fn avi_with_rate(scale: u32, rate: u32, start: u32) -> Vec<u8> {
     let mut avi = build_avi(10, Some(10));

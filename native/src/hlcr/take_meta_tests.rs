@@ -116,6 +116,7 @@ fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
         outcome: RenderOutcome::Started,
         output_path: String::new(),
         output_size_bytes: None,
+        stops_short: None,
         error: None,
         take: None,
         take_recorded_unix_ms: None,
@@ -133,35 +134,50 @@ fn render_history_records_each_attempt_and_its_outcome() {
     record_render_start(&take, &attempt_at(10, "hudcolor")).expect("start hud");
     assert_eq!(read_history(&take)[0].outcome, RenderOutcome::Started);
 
-    record_render_end(
-        &take,
-        10,
-        "all",
-        RenderOutcome::Finished,
-        "D:/out/a.mov",
-        Some(42),
-        None,
-    )
-    .expect("end all");
-    record_render_end(
-        &take,
-        10,
-        "hudcolor",
-        RenderOutcome::Failed,
-        "",
-        None,
-        Some("ffmpeg exited 1".to_string()),
-    )
-    .expect("end hud");
+    let ended = RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        output_path: "D:/out/a.mov".to_string(),
+        output_size_bytes: Some(42),
+        stops_short: Some(StopsShort {
+            frames: 70,
+            of: 120,
+        }),
+        ..attempt_at(10, "all")
+    };
+    record_render_end(&take, &ended).expect("end all");
+    let failed = RenderAttempt {
+        outcome: RenderOutcome::Failed,
+        error: Some("ffmpeg exited 1".to_string()),
+        ..attempt_at(10, "hudcolor")
+    };
+    record_render_end(&take, &failed).expect("end hud");
 
-    let history = read_history(&take);
-    assert_eq!(history.len(), 2);
-    assert_eq!(history[0].outcome, RenderOutcome::Finished);
-    assert_eq!(history[0].output_size_bytes, Some(42));
-    assert_eq!(history[1].outcome, RenderOutcome::Failed);
-    assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
+    // Saved under the take's name (#2316).
+    let saved = [ended, failed].map(|a| RenderAttempt {
+        take: Some("take0000".to_string()),
+        ..a
+    });
+    assert_eq!(read_history(&take), saved);
     let meta = read_for_take(&take).expect("meta");
     assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
+}
+
+/// The page's copy of an attempt knows neither its take's name (#2316) nor
+/// when the take was recorded (#2365): both are filled in as the start is
+/// saved, and the end keeps them.
+#[test]
+fn a_renders_end_keeps_the_take_and_the_time_saved_with_its_start() {
+    let (_root, _folder, takes) = takes_side_by_side("end_keeps");
+    std::fs::write(takes[1].join("sound.wav"), b"RIFF").expect("wav");
+    record_render_start(&takes[1], &attempt_at(10, "all")).expect("start");
+    finish(&takes[1], 10, "D:/out/a.mov");
+
+    let [saved] = &read_history(&takes[1])[..] else {
+        panic!("one attempt")
+    };
+    assert_eq!(saved.outcome, RenderOutcome::Finished);
+    assert_eq!(saved.take.as_deref(), Some("take0001"));
+    assert!(saved.take_recorded_unix_ms.is_some());
 }
 
 /// Takes HLAE recorded side by side in one folder (#2316): `take0000`
@@ -180,12 +196,13 @@ fn takes_side_by_side(name: &str) -> (Scratch, PathBuf, Vec<PathBuf>) {
 fn finish(take: &Path, started: u64, output: &str) {
     record_render_end(
         take,
-        started,
-        "all",
-        RenderOutcome::Finished,
-        output,
-        Some(7),
-        None,
+        &RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: output.to_string(),
+            output_size_bytes: Some(7),
+            error: None,
+            ..attempt_at(started, "all")
+        },
     )
     .expect("end");
 }
@@ -222,12 +239,13 @@ fn takes_side_by_side_started_together_end_their_own_attempts() {
     record_render_start(&takes[1], &attempt_at(10, "all")).expect("start 1");
     record_render_end(
         &takes[1],
-        10,
-        "all",
-        RenderOutcome::Cancelled,
-        "",
-        None,
-        None,
+        &RenderAttempt {
+            outcome: RenderOutcome::Cancelled,
+            output_path: String::new(),
+            output_size_bytes: None,
+            error: None,
+            ..attempt_at(10, "all")
+        },
     )
     .expect("end 1");
     finish(&takes[0], 10, "D:/out/movies_take0000_all_ab12.mp4");

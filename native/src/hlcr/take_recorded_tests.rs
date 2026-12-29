@@ -18,6 +18,7 @@ fn attempt_at(started_unix_ms: u64) -> RenderAttempt {
         outcome: RenderOutcome::Finished,
         output_path: "E:/out/a.mov".to_string(),
         output_size_bytes: None,
+        stops_short: None,
         error: None,
         take: None,
         take_recorded_unix_ms: None,
