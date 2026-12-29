@@ -103,6 +103,15 @@ pub fn changed_while_copied(path: impl Display) -> String {
     format!("{path} changed while it was being copied. Try again in a moment.")
 }
 
+/// The copy can't be read back; it was removed again.
+pub fn could_not_read_back(path: impl Display, err: &std::io::Error) -> String {
+    let failing = match crate::sys::file_in_use::is_in_use(err) {
+        true => "",
+        false => ". The drive may be failing.",
+    };
+    format!("{path} could not be read back, so that copy was not kept: {err}{failing}")
+}
+
 /// The copy read back isn't what was written; it was removed again.
 pub fn copy_differs(path: impl Display) -> String {
     format!(
@@ -206,6 +215,13 @@ pub fn copy_ended(report: &CopyReport, secs: f64) -> Vec<String> {
         ));
     }
     let made = report.copied.iter().filter(|c| c.made).count();
+    if report.read_from_drive < made {
+        lines.push(
+            "[demo backup] this drive can't be read past Windows' memory, so the copies were \
+             compared with what Windows holds of them"
+                .to_string(),
+        );
+    }
     let ended = match (&report.stopped, report.cancelled) {
         (Some(why), _) => format!("stopped ({why})"),
         (None, true) => "cancelled".to_string(),
@@ -274,6 +290,7 @@ mod tests {
         let mut report = CopyReport {
             copied: vec![copy(true), copy(false), copy(true)],
             failed: (0..22).map(failed).collect(),
+            read_from_drive: 2,
             ..CopyReport::default()
         };
         let lines = copy_ended(&report, 2.1);
@@ -285,8 +302,24 @@ mod tests {
             "[demo backup] done after 2.1 s: 2 copied and checked, 1 already there, 22 failed"
         );
         report.failed.clear();
+        report.read_from_drive = 1;
+        assert!(copy_ended(&report, 2.1)[0].contains("what Windows holds of them"));
+        report.read_from_drive = 2;
         report.stopped = Some("it is gone".into());
         assert!(copy_ended(&report, 2.1)[0].contains("stopped (it is gone) after 2.1 s"));
+    }
+
+    #[test]
+    fn a_copy_that_can_not_be_read_back_points_at_the_drive() {
+        let crc = std::io::Error::from_raw_os_error(23);
+        let text = could_not_read_back("E:/a.dem", &crc);
+        assert!(text.starts_with("E:/a.dem could not be read back, so that copy was not kept: "));
+        assert!(text.ends_with("The drive may be failing."));
+        #[cfg(windows)]
+        {
+            let in_use = std::io::Error::from_raw_os_error(32);
+            assert!(!could_not_read_back("E:/a.dem", &in_use).contains("failing"));
+        }
     }
 
     #[test]

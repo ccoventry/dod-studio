@@ -243,6 +243,8 @@ fn the_missing_demos_are_copied_with_their_folders_bytes_and_dates() {
                 to: text(&to),
                 made: true
             }],
+            // Only Windows reads past its memory.
+            read_from_drive: usize::from(cfg!(windows)),
             ..CopyReport::default()
         }
     );
@@ -439,6 +441,17 @@ fn a_copy_that_reads_back_differently_is_not_kept() {
     });
     assert!(report.failed[0].why.contains("read back"), "{report:?}");
     assert_eq!(f.backup_files(), Vec::<String>::new());
+}
+
+/// Windows' own memory of the copy would never show a drive that fails.
+#[cfg(windows)]
+#[test]
+fn a_copy_on_this_pcs_disk_is_checked_from_the_disk() {
+    let f = Folders::new("read_back");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let report = f.copy(&[&demo]);
+    assert_eq!(report.copied.len(), 1, "{report:?}");
+    assert_eq!(report.read_from_drive, 1);
 }
 
 #[test]

@@ -1,9 +1,10 @@
 //! Copying demos to a backup folder (#1331).
 //!
 //! A copy is written beside its final name (`shared/partial_copy.rs`), read
-//! back and compared with what was read from the original, and only then given
-//! its name. So a cancel, a crash, a full drive or a drive pulled out leaves
-//! no half demo that could pass for a backup.
+//! back from the drive (`shared/drive_read.rs`) and compared with what was read
+//! from the original, and only then given its name. So a cancel, a crash, a
+//! full drive or a drive pulled out leaves no half demo that could pass for a
+//! backup.
 //!
 //! Nothing is replaced: another demo of the same name keeps it, and the copy
 //! gets the next free `name (2).dem`. A file already there with the demo's
@@ -23,13 +24,14 @@ use super::layout::{Layout, Root, outermost_listed};
 use super::{BackupError, check_folders, text};
 use crate::log_markdown;
 use crate::messages::demo_backup as messages;
+use crate::shared::drive_read::{AlignedBuffer, DriveFile};
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::{
     CHUNK_BYTES, PARTIAL_SUFFIX, PartialCopy, file_name_of, names_for, remove_left_behind, stamp_of,
 };
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_identity::is_same_file;
-use crate::sys::file_in_use::is_in_use;
+use crate::sys::file_in_use::{is_in_use, retry_while_in_use};
 use crate::sys::file_move::move_no_replace;
 
 /// The names tried for one copy before giving up on its folder.
@@ -71,6 +73,10 @@ pub struct CopyReport {
     pub cancelled: bool,
     /// Why the job stopped before its last demo: the backup folder is gone.
     pub stopped: Option<String>,
+    /// The copies checked from the drive itself; the others from Windows'
+    /// memory, as their drive takes no other read. For the log.
+    #[serde(skip)]
+    pub read_from_drive: usize,
 }
 
 /// What a job does with a demo right now.
@@ -127,6 +133,11 @@ enum CopyError {
     Changed(PathBuf),
     /// The copy doesn't read back as what was written.
     CopyDiffers(PathBuf),
+    /// The copy can't be read back.
+    ReadBack {
+        path: PathBuf,
+        source: io::Error,
+    },
 }
 
 impl std::fmt::Display for CopyError {
@@ -147,6 +158,9 @@ impl std::fmt::Display for CopyError {
             } => messages::no_room(folder.display(), *needed, FREE_SPACE_HEADROOM_BYTES, *free),
             Self::Changed(path) => messages::changed_while_copied(path.display()),
             Self::CopyDiffers(path) => messages::copy_differs(path.display()),
+            Self::ReadBack { path, source } => {
+                messages::could_not_read_back(path.display(), source)
+            }
         };
         f.write_str(&text)
     }
@@ -155,7 +169,9 @@ impl std::fmt::Display for CopyError {
 impl std::error::Error for CopyError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Read { source, .. } | Self::Write { source, .. } => Some(source),
+            Self::Read { source, .. }
+            | Self::Write { source, .. }
+            | Self::ReadBack { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -252,9 +268,11 @@ pub(super) fn copy_demos_with(
         tidied: Vec::new(),
         made_folders: Vec::new(),
         finished_bytes: 0,
+        read_from_drive: 0,
         at,
     };
-    let report = job.copy_all(&request.demos, &sizes);
+    let mut report = job.copy_all(&request.demos, &sizes);
+    report.read_from_drive = job.read_from_drive;
     job.remove_empty_folders();
     job.save_cache();
     report
@@ -277,6 +295,8 @@ struct CopyJob<'a, 't> {
     made_folders: Vec<PathBuf>,
     /// The sizes of the demos before this one.
     finished_bytes: u64,
+    /// The copies checked from the drive itself, not from Windows' memory.
+    read_from_drive: usize,
     at: CopyProgress,
 }
 
@@ -494,16 +514,26 @@ impl CopyJob<'_, '_> {
         }
         self.step(CopyStep::Checking);
         let half_done = self.finished_bytes + size / 2;
-        let read_back = File::open(&partial.path)
-            .map_err(read_error(&partial.path))
-            .and_then(|file| self.hash_file(file, &partial.path, |bytes| half_done + bytes / 2))
+        let not_read_back = |source| CopyError::ReadBack {
+            path: named.clone(),
+            source,
+        };
+        let copy = retry_while_in_use(|| DriveFile::open(&partial.path, CHUNK_BYTES))
+            .map_err(not_read_back)?;
+        let is_from_drive = copy.is_past_memory();
+        let copy_size = copy.len().map_err(not_read_back)?;
+        let read_back = self
+            .hash_file(copy, copy_size, &partial.path, |bytes| {
+                half_done + bytes / 2
+            })
             .map_err(|e| match e {
-                CopyError::Read { source, .. } => write_error(&named)(source),
+                CopyError::Read { source, .. } => not_read_back(source),
                 other => other,
             })?;
         if read_back != hashes {
             return Err(CopyError::CopyDiffers(named));
         }
+        self.read_from_drive += usize::from(is_from_drive);
         self.remember(source, hashes);
         Ok(CheckedCopy { partial, hashes })
     }
@@ -562,28 +592,30 @@ impl CopyJob<'_, '_> {
         self.step(CopyStep::Comparing);
         let done = self.at.done_bytes;
         let file = open_unwritten(path)?;
-        self.hash_file(file, path, |_| done)
+        let size = file.metadata().map_err(read_error(path))?.len();
+        self.hash_file(file, size, path, |_| done)
     }
 
-    /// The hashes of `file`, open at `path`, all of it read; `done_bytes` turns the bytes read so
-    /// far into the job's progress.
+    /// The hashes of `file`, open at `path` and `size` bytes long, all of it
+    /// read; `done_bytes` turns the bytes read so far into the job's progress.
     fn hash_file(
         &mut self,
-        mut file: File,
+        mut file: impl Read,
+        size: u64,
         path: &Path,
         done_bytes: impl Fn(u64) -> u64,
     ) -> Result<ContentHashes, CopyError> {
-        let size = file.metadata().map_err(read_error(path))?.len();
         let mut hasher = ContentHasher::new(size);
-        let mut chunk = vec![0; CHUNK_BYTES];
+        // The copy's read back takes no other buffer (`DriveFile`).
+        let mut chunk = AlignedBuffer::new(CHUNK_BYTES);
         let mut read_bytes = 0;
         loop {
             self.check_cancel()?;
-            let n = file.read(&mut chunk).map_err(read_error(path))?;
+            let n = file.read(chunk.as_mut()).map_err(read_error(path))?;
             if n == 0 {
                 break;
             }
-            hasher.update(&chunk[..n]);
+            hasher.update(chunk.filled(n));
             read_bytes += n as u64;
             self.at.done_bytes = done_bytes(read_bytes);
             (self.tools.progress)(&self.at);

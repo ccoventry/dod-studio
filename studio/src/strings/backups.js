@@ -9,7 +9,7 @@ export const BACKUPS_STRINGS = {
   BACKUPS: {
     TAB: 'Backups',
     TITLE: 'Back Up Demos',
-    HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder. '
+    HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder, where Studio checks the copy on this PC and the sync program does the upload. '
       + 'Demos are only copied, never moved, replaced or deleted, and only when you press Back Up.',
     HINT_MATCHING: 'A copy Studio made was compared whole. Any other copy counts when its size, start and end are the demo\'s, under any name, so damage in the middle of it would not show. '
       + 'The Duplicates tab lists backups as duplicates: leave the backup folders out of its check.',
@@ -64,7 +64,7 @@ export const BACKUPS_STRINGS = {
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       contents: 'Matched by size and by how the file starts and ends, so a renamed copy counts. The middle was not compared.',
-      whole: 'Compared whole: every byte of the copy is the same.',
+      whole: 'Compared whole: every byte of the copy was the same.',
     },
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
