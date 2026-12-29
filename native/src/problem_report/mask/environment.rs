@@ -16,14 +16,14 @@
 //!
 //! What can stay of a value:
 //! - up to seven letters with neither the name nor the `=` next to them, or
-//!   with one of them when other data overwrote the end;
+//!   with one of them when other data overwrote the name or the end;
 //! - one or a few letters after a name of one or two (`AB=1`);
 //! - what follows two control characters in a row, one that the piece starts
-//!   with, or, in 8-bit text, one next to a letter outside ASCII;
-//! - text in which letters outside ASCII (in UTF-16, those of no European
-//!   alphabet and typographic marks) leave no eight others in a row, when its
-//!   name is lost, blank or not ASCII, or its end was overwritten: that can't
-//!   be told from code and numbers.
+//!   with, or one next to a letter that isn't European text (in 8-bit text,
+//!   one outside ASCII; in UTF-16 also a typographic mark);
+//! - text in which such letters leave no eight others in a row, when its name
+//!   is lost, blank or made of them, or its end was overwritten: that can't be
+//!   told from code and numbers.
 
 use std::collections::BTreeSet;
 use std::ops::Range;

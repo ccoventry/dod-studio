@@ -279,6 +279,25 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_that_follows_the_inner_one_only_by_its_address_is_not_joined() {
+        let mut bytes = dump_of(
+            &[(0x1000, b"outer one"), (0x5000, b"in"), (0x5002, b"third")],
+            MemoryList::Listed,
+        );
+        let outer = pieces(&bytes)[1].range.clone();
+        // The offsets, the last field of an entry: the second piece lies
+        // inside the first one, and the third right after it.
+        for (at, offset) in [
+            (outer.start - 20, outer.start + 2),
+            (outer.start - 4, outer.end),
+        ] {
+            let offset = u32::try_from(offset).unwrap();
+            bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
+        }
+        assert!(pieces(&bytes).iter().any(|p| p.range.start == outer.end));
+    }
+
+    #[test]
     fn a_file_that_is_no_dump_is_one_piece() {
         for bytes in [b"no dump at all".as_slice(), b"MDMP"] {
             assert_eq!(pieces(bytes), [whole(bytes)]);
