@@ -164,7 +164,9 @@ pub fn batch_file_playing(
                 // Nothing after it to seek to: the demo ends here.
                 if let Some(to) = pre_roll_after(i) {
                     let to = clock.seconds(to);
-                    let settle_from = to - SETTLE_SECONDS;
+                    // Not below 0, which the hook refuses the whole file for:
+                    // the server's clock starts at 0 with each map.
+                    let settle_from = (to - SETTLE_SECONDS).max(0.0);
                     // Before clip 1 the clock starts wherever the demo does,
                     // so the first jump is always worth making.
                     if first_fast == Some(*tick) || settle_from > at + 1.0 {
@@ -444,6 +446,22 @@ mod tests {
             text.contains("at\t325.000\tds_map_clear_decals\n"),
             "{text}"
         );
+    }
+
+    /// The hook refuses a whole file for one time below 0 (goldsrc-hooks
+    /// `batch::time`), every other demo's clips with it.
+    #[test]
+    fn a_first_kill_soon_after_the_map_start_seeks_to_no_time_below_zero() {
+        // The recording starts with the map: its first frame is at 0 s of
+        // server time and the pre-roll at 25 s, less than the settle.
+        let streaks = [streak("a.dem", &[(3000, 30.0)], 100.0)];
+        let jobs = [job(
+            "a.dem",
+            &[(200, "sys_fast_forward"), (2500, "sys_normal_speed")],
+        )];
+        let text = batch_file(&jobs, &streaks, false).unwrap();
+        assert!(text.contains("seek\t0.000\t0.000\n"), "{text}");
+        assert!(!text.contains("\t-"), "{text}");
     }
 
     #[test]
