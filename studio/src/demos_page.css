@@ -435,14 +435,15 @@ html.new-ui .demos-review-row #review-highlights-btn {
   font-weight: 700;
 }
 
-html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled) {
+html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled, .is-empty) {
   background: var(--button-hover);
   box-shadow: inset 0 0 0 1px var(--button-line);
 }
 
-html.new-ui .demos-review-row #review-highlights-btn:disabled {
-  background: var(--panel-raised);
-  color: var(--muted);
+html.new-ui .demos-review-row #review-highlights-btn:is(:disabled, .is-empty) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-faint);
   opacity: 1;
 }
 

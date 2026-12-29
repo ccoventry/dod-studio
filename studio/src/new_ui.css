@@ -313,12 +313,19 @@ html.new-ui button.primary-btn:hover:not(:disabled) {
   color: var(--button-ink);
 }
 
-/* Half as strong, as base.css has it, its words would be hard to read. */
+/* No fill, and words fainter than any button's that can be pressed. Half as strong, as
+   base.css has it, they would be hard to read. */
 html.new-ui button.primary-btn:disabled {
   border-color: var(--line);
-  background: var(--panel-raised);
-  color: var(--muted);
+  background: transparent;
+  color: var(--text-faint);
   opacity: 1;
+}
+
+/* A count, not good news. */
+html.new-ui #footer-audit-summary {
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
 html.new-ui button.primary-btn:focus-visible {

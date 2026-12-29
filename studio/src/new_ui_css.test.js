@@ -80,19 +80,21 @@ describe('a main button of the new look', () => {
   });
 
   it('can be read while it can\'t be pressed', () => {
-    expect(contrast(token('panel-raised'), token('muted'))).toBeGreaterThanOrEqual(4.5);
+    ['bg', 'panel'].forEach((beside) => expect(contrast(token('text-faint'), token(beside)), beside).toBeGreaterThanOrEqual(4.5));
   });
 
   it.each([
     ['new_ui.css', 'html.new-ui button.primary-btn'],
-    ['demos_page.css', 'html.new-ui .demos-review-row #review-highlights-btn'],
+    // Grey with nothing to review too.
+    ['demos_page.css', 'html.new-ui .demos-review-row #review-highlights-btn', ':hover:not(:disabled, .is-empty)', ':is(:disabled, .is-empty)'],
     ['pop_ups.css', 'html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn)'],
-  ])('%s paints it so, under the pointer and when it can\'t be pressed too', (file, button) => {
+  ])('%s paints it so, under the pointer and when it can\'t be pressed too', (file, button, hover = ':hover:not(:disabled)', off = ':disabled') => {
     const rule = (state) => read(file).split(`${button}${state} {`)[1].split('}')[0];
     expect(rule('')).toContain('background: var(--button);');
     expect(rule('')).toMatch(/[^-]color: var\(--button-ink\);/);
-    expect(rule(':hover:not(:disabled)')).toContain('background: var(--button-hover);');
-    expect(rule(':hover:not(:disabled)')).toContain('var(--button-line)');
-    expect(rule(':disabled')).toMatch(/background: var\(--panel-raised\);\s+color: var\(--muted\);\s+opacity: 1;/);
+    expect(rule(hover)).toContain('background: var(--button-hover);');
+    expect(rule(hover)).toContain('var(--button-line)');
+    expect(rule(off)).toContain('background: transparent;');
+    expect(rule(off)).toMatch(/[^-]color: var\(--text-faint\);\s+opacity: 1;/);
   });
 });

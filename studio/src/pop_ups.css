@@ -133,7 +133,7 @@ html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn {
 }
 
 html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn:disabled {
-  color: var(--muted);
+  color: var(--text-faint);
 }
 
 /* The update window's answer, which today's look has as a plain button: Download & Install,
@@ -151,8 +151,8 @@ html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-t
 
 html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):disabled {
   border-color: var(--line);
-  background: var(--panel-raised);
-  color: var(--muted);
+  background: transparent;
+  color: var(--text-faint);
   opacity: 1;
 }
 
