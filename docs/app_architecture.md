@@ -6,7 +6,7 @@
 
 ## Workspace Module Boundaries
 - `native/`: Core engine — binary stream patching (`patch/`), FFmpeg transcoding (`hlcr/`), and `native/src/shared/` (shared types/path-resolution helpers — nested inside `native/`, not a top-level workspace crate). Also in it:
-  - `capture_engine.rs`: runs a capture batch, launching HLAE and `hl.exe` and watching their markers.
+  - `capture_engine/`: runs a capture batch, launching HLAE and `hl.exe` and watching their markers.
   - `obs/`: OBS capture mode (obs-websocket client, profile/scene provisioning, marker tailing from the log and the game's events pipe).
   - `hd/`: the app's side of HD textures — what is built, fetching the upscaler, a private Python, running the build scripts.
   - `sys/`: OS helpers, including the game pipes: `game_remote.rs` sends console commands to a game Studio launched, and `analysis_server.rs` analyses demos for the in-game window. Both talk to the hook DLL.

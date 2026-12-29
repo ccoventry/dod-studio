@@ -10,7 +10,7 @@
 
 import { takeCaptureStates } from './ipc_bridge.js';
 import { knownTakeFolders } from './project_renders.js';
-import { isClipInProject } from './take_index.js';
+import { countClips } from './take_index.js';
 import { STRINGS } from './strings.js';
 
 /** Schema 2 is the file saying what it is: `schema` and `saveNeeds`, stamped
@@ -41,13 +41,6 @@ export function migrateProject(data, schema) {
     step.upgrade(data);
     at = step.to;
   }
-}
-
-/** How many highlights of `demos` are clips of the project. */
-function countClips(demos, takeIndex) {
-  const taken = new Set(Object.values(takeIndex || {}).flat());
-  return (demos || []).reduce((sum, demo) =>
-    sum + (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken)).length, 0);
 }
 
 /**

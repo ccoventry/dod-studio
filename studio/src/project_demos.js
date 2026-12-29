@@ -19,6 +19,7 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
 import { renameDemoJobs } from './queue_demo_jobs.js';
 import { knownDemo } from './demo_identity.js';
 import { allHighlights, highlightsSetAside } from './set_aside.js';
+import { isPicked } from './capture_pick.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -244,7 +245,7 @@ export function createProjectDemos({
   // `onProgress({ done, total })` counts the changed-demo check, for Start
   // Capture's line (#953).
   async function pickedDemosPresent({ onProgress = null } = {}) {
-    const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
+    const picked = getDemos().filter((d) => (d.streaks || []).some(isPicked));
     if (picked.length === 0) return true;
     const missing = await checkMissingDemos(null, [], picked);
     if (missing === null) toastToRead(M.PICKED_CHECK_FAILED, 'error');
@@ -325,7 +326,7 @@ export function createProjectDemos({
   // and one answer settles every scan waiting on it (#2130).
   const askPickedCopies = createMergedQuestion({
     name: STRINGS.MAIN.PICKED_COPIES_TITLE,
-    ask: (groups, replacedAnswer) => themedConfirm(STRINGS.MAIN.PICKED_COPIES_MESSAGE, {
+    ask: (groups, replacedAnswer, redraw) => themedConfirm(STRINGS.MAIN.PICKED_COPIES_MESSAGE, {
       title: STRINGS.MAIN.PICKED_COPIES_TITLE,
       confirmLabel: STRINGS.MAIN.PICKED_COPIES_OK,
       hideCancel: true,
@@ -335,18 +336,20 @@ export function createProjectDemos({
         title: kept.path,
       })),
       replacedAnswer,
+      redraw,
     }),
     merge: mergeKeptGroups,
   });
   const askSwitchToCopies = createMergedQuestion({
     name: STRINGS.MAIN.IDENTICAL_COPIES_TITLE,
-    ask: (offered, replacedAnswer) => themedConfirm(STRINGS.MAIN.IDENTICAL_COPIES_MESSAGE, {
+    ask: (offered, replacedAnswer, redraw) => themedConfirm(STRINGS.MAIN.IDENTICAL_COPIES_MESSAGE, {
       title: STRINGS.MAIN.IDENTICAL_COPIES_TITLE,
       confirmLabel: STRINGS.MAIN.IDENTICAL_COPIES_SWITCH,
       cancelLabel: STRINGS.MAIN.IDENTICAL_COPIES_KEEP,
       details: offered.map(switchEntry),
       footer: STRINGS.MAIN.IDENTICAL_COPIES_QUESTION,
       replacedAnswer,
+      redraw,
     }),
     merge: mergeOffered,
     // A row that left the queue while the question waited (a project opened

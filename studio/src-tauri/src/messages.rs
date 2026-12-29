@@ -27,6 +27,8 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod analyzer;
+pub mod audit;
 pub mod audit_delete;
 pub mod batch;
 pub mod blender;
@@ -34,6 +36,7 @@ pub mod capture;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
+pub mod demo_rename;
 pub mod form_history;
 pub mod game_process;
 pub mod game_setup;
@@ -43,6 +46,7 @@ pub mod movie_copy;
 pub mod obs_test;
 pub mod open_with;
 pub mod overview;
+pub mod players;
 pub mod preview;
 pub mod preview_start;
 pub mod project_convert;
@@ -785,19 +789,17 @@ pub fn failed_to_open_explorer(err: impl Display) -> String {
 
 // These three are the macOS and Linux arms of `audit_manager::reveal_in_explorer`
 // (its `#[cfg(target_os = "macos")]` and `#[cfg(not(any(windows, macos)))]`
-// blocks). They are genuinely reachable there, but every build this repo
-// actually produces is Windows, so rustc compiles their only call sites out and
-// reports them as dead. Allowed rather than gated, so the tests below keep
-// covering the wording on every platform.
-#[allow(dead_code)]
+// blocks), so a Windows build has no call to them. Allowed rather than gated,
+// so the tests below keep covering the wording on every platform.
+#[allow(dead_code, reason = "called only on macOS")]
 pub fn failed_to_open_finder(err: impl Display) -> String {
     format!("Failed to open Finder: {}", err)
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "called only on Linux")]
 pub const NO_PARENT_DIRECTORY_FOR_PATH: &str = "No parent directory for path";
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "called only on Linux")]
 pub fn failed_to_open_folder(err: impl Display) -> String {
     format!("Failed to open folder: {}", err)
 }

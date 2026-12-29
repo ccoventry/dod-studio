@@ -42,8 +42,9 @@ export function takeShortfall(payload, captured, total) {
   return counts;
 }
 
-/** Whether `by` (a `cut_by` or `ended_by`) is the user's own Cancel. */
-const isCancel = (by) => (by ?? 'cancel') === 'cancel';
+/** Whether `by` (a `cut_by` or `ended_by`) is the user's own doing: a Cancel, or a stop
+ *  after a clip. */
+export const isOwnStop = (by) => ['cancel', 'after_clip'].includes(by ?? 'cancel');
 
 /**
  * The toast for a batch with `captured` of `total` takes on disk: its text
@@ -53,8 +54,8 @@ export function takesShortfallToast(payload, captured, total) {
   const s = takeShortfall(payload, captured, total);
   const problem = s.missing > 0 || s.stoppedEarly > 0 || s.startedLate > 0 || s.obsSalvaged > 0 || s.failed > 0
     || s.noVideo > 0
-    || (s.cutShort > 0 && !isCancel(s.cutBy) && s.cutBy !== 'room')
-    || (s.notReached > 0 && !isCancel(s.endedBy) && s.endedBy !== 'room');
+    || (s.cutShort > 0 && !isOwnStop(s.cutBy) && s.cutBy !== 'room')
+    || (s.notReached > 0 && !isOwnStop(s.endedBy) && s.endedBy !== 'room');
   const roomStop = s.endedBy === 'room' && (s.cutShort > 0 || s.notReached > 0);
   const type = problem ? 'error' : roomStop ? 'warning' : 'info';
   return { text: STRINGS.CAPTURE.takesFoundMissing(captured, total, s), type };

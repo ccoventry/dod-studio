@@ -517,4 +517,29 @@ mod tests {
         assert_eq!(player.lifespans(), vec![Duration::from_secs(5)]);
         assert_eq!(player.invalid_lifespans(), 0);
     }
+
+    #[test]
+    fn a_second_death_in_a_row_ends_no_second_life() {
+        let mut player = Player::new_mock(0, "a");
+        change_at(&mut player, 10, Mortality::Alive);
+        change_at(&mut player, 15, Mortality::Dead);
+        change_at(&mut player, 18, Mortality::Dead);
+        change_at(&mut player, 20, Mortality::Alive);
+        change_at(&mut player, 30, Mortality::Dead);
+        assert_eq!(
+            player.lifespans(),
+            vec![Duration::from_secs(5), Duration::from_secs(10)]
+        );
+        assert_eq!(player.invalid_lifespans(), 0);
+    }
+
+    #[test]
+    fn a_life_with_no_death_yet_has_no_lifespan() {
+        let mut player = Player::new_mock(0, "a");
+        change_at(&mut player, 10, Mortality::Alive);
+        change_at(&mut player, 15, Mortality::Dead);
+        change_at(&mut player, 20, Mortality::Alive);
+        assert_eq!(player.lifespans(), vec![Duration::from_secs(5)]);
+        assert_eq!(player.invalid_lifespans(), 0);
+    }
 }

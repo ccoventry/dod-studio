@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { carryReport, firstMapPieceIn, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
@@ -26,7 +26,7 @@ import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -89,12 +89,15 @@ export function createQueueRepair({
     return isAlreadyRepairing(err) ? ALREADY_REPAIRING : false;
   }
 
-  // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
-  // can't be removed meanwhile (#2137); resolves what `job` resolves.
-  async function asRepairJob(demo, job) {
+  // Runs `job(startedOn)`, the file it starts on, as a `kind` job (a Repair
+  // or a Repair & Split) of `demo`, which can't be removed meanwhile (#2137);
+  // resolves what `job` resolves, or false when Rescan Recent Sessions would
+  // open another session before it ended (#2262).
+  async function asRepairJob(demo, kind, job) {
+    if (refuseDemoJobDuringRescan(demo.path)) return false;
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
-    const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
+    const endJob = beginDemoJob(startedOn, kind);
     try {
       return await job(startedOn);
     } finally {
@@ -107,7 +110,7 @@ export function createQueueRepair({
   // when its scan did not add it), false when it was not repaired, or
   // ALREADY_REPAIRING when another repair of it was running.
   function repairQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
+    return asRepairJob(demo, DEMO_JOB.REPAIR, (startedOn) => repairOne(demo, update, startedOn));
   }
 
   async function repairOne(demo, update, startedOn) {
@@ -167,7 +170,7 @@ export function createQueueRepair({
   // split of it, on one bar; the original's row goes and its work moves to
   // the first map's piece, as a split's does. The _repaired.dem is kept.
   function repairAndSplitQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, () => repairAndSplitOne(demo, update));
+    return asRepairJob(demo, DEMO_JOB.REPAIR_SPLIT, () => repairAndSplitOne(demo, update));
   }
 
   async function repairAndSplitOne(demo, update) {
@@ -196,6 +199,12 @@ export function createQueueRepair({
     // A piece may be in the queue already, with work of its own
     // (queue_split.js).
     const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    const keepInGroup = (demos) => {
+      const piece = firstMapPieceIn(written, demos);
+      if (piece) replaceInGroup(demo, piece);
+    };
+    // The scan doesn't add a piece that is in the queue already.
+    keepInGroup(getDemos());
     showToast(repairSplitDoneText(result, written, leftOut, already, cutShort), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
@@ -205,11 +214,7 @@ export function createQueueRepair({
         // piece written for map 0 is the same part: it takes the original's
         // place in its group, as a repair's demo does (#2081); later maps'
         // pieces are rows of their own.
-        beforeGrouping: (added) => {
-          const first = written.find((w) => w.index === 0);
-          const piece = first && added.find((d) => samePath(d.path, first.path));
-          if (piece) replaceInGroup(demo, piece);
-        },
+        beforeGrouping: keepInGroup,
       });
       carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
     } finally {

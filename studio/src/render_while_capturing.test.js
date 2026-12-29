@@ -7,7 +7,7 @@ vi.mock('./capture_pane.js', () => ({ markClipCaptured: vi.fn(), showCaptureRoom
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
-  settingHint, scanBusy, createClipRenderQueue, roomStatusLine, holdsForRoom,
+  settingHint, createClipRenderQueue, roomStatusLine, holdsForRoom,
   rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel, showClipRenderFailure,
 } = await import('./render_while_capturing.js');
 const { STRINGS } = await import('./strings.js');
@@ -52,13 +52,6 @@ describe('the CPU share each choice takes', () => {
   });
   it('labels each option with it', () => {
     expect(rendersAtOnceLabel(2, 4)).toBe('2 (about 50% of the CPU)');
-  });
-});
-
-describe('the backend errors it tells apart', () => {
-  it('reads "a scan holds the queue"', () => {
-    expect(scanBusy('A scan for takes is already running — wait for it to finish.')).toBe(true);
-    expect(scanBusy('disk full')).toBe(false);
   });
 });
 

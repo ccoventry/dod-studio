@@ -51,8 +51,10 @@ impl Default for ScanManager {
 }
 
 #[tauri::command]
-// Each argument is one the page sends by name.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is Tauri's own or one the page sends by name"
+)]
 pub async fn scan_directory(
     app_handle: tauri::AppHandle,
     scan_state: tauri::State<'_, ScanManager>,

@@ -379,13 +379,15 @@ fn a_copy_that_found_the_pipe_taken_serves_it_once_free() {
     assert_eq!(got, file);
 }
 
-/// Opens `pipe` for writing, waiting while every instance is taken.
+/// Opens `pipe` for writing, waiting while every instance is taken. A pipe
+/// that isn't there fails at once: the server keeps an instance ahead (#1989),
+/// so it is never gone between two clients.
 #[cfg(windows)]
 fn open_client(pipe: &str) -> std::fs::File {
     for _ in 0..100 {
         match std::fs::OpenOptions::new().write(true).open(pipe) {
             Ok(client) => return client,
-            Err(e) if matches!(e.raw_os_error(), Some(ERROR_PIPE_BUSY | 2)) => {
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Err(e) => panic!("could not open the pipe: {e}"),

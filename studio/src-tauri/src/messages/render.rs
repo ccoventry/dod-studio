@@ -15,6 +15,18 @@ pub fn videos_located(total: usize, moved: usize, missing: usize, ms: u128) -> S
     )
 }
 
+pub fn video_played(path: &str) -> String {
+    format!("[play-video] opened {path} in the PC's player")
+}
+
+pub fn video_not_played(path: &str, err: impl Display) -> String {
+    format!("[play-video] couldn't open {path}: {err}")
+}
+
+pub fn not_a_video(path: impl Display) -> String {
+    format!("{path} isn't a video Studio renders")
+}
+
 pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
@@ -193,6 +205,10 @@ pub fn take_failed(
     )
 }
 
+/// A cancelled render's reason, when Cancel came before its job began. The
+/// renderer's own says the same.
+pub const CANCELLED_BY_USER: &str = "Cancelled by user";
+
 pub const CLEAR_QUEUE_EMPTIED: &str =
     "[render] clear_render_queue: list emptied once the batch stopped";
 
@@ -296,6 +312,20 @@ pub fn ffmpeg_path_refreshed(was: &str, now: &str) -> String {
     format!("[render] FFmpeg changed since the takes were queued: was {was}, now {now}")
 }
 
+/// The drive or network address of a missing pick took `took` to say so, so a
+/// batch's next renders don't ask it again for `keep` (#2455).
+pub fn ffmpeg_pick_slow(
+    picked: &str,
+    took: std::time::Duration,
+    keep: std::time::Duration,
+) -> String {
+    format!(
+        "[render] looking for {picked} took {:.0} s, so this batch's renders don't look for it again for {} minutes",
+        took.as_secs_f32(),
+        keep.as_secs() / 60
+    )
+}
+
 /// The FFmpeg picked in Configuration > Paths is not there (#1658): said once
 /// per batch and per change. `using` is the FFmpeg renders run instead, none
 /// when there is no other.
@@ -313,10 +343,12 @@ pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 
-/// Render While Capturing's Start found a batch running: that batch's
-/// scheduler takes every Queued row, the clip's included (#1868). The
-/// `queue_render_batch` line before it says what was queued.
-pub const HANDED_TO_RUNNING_BATCH: &str = "[render] start_queued_render: a batch is already running and takes the rows Render While Capturing queued";
+/// A hand-off (Render While Capturing's or the Clips page's Start) found a
+/// batch running: that batch's scheduler takes every Queued row, the ones just
+/// queued included (#1868). The `queue_render_batch` line before it says what
+/// was queued.
+pub const HANDED_TO_RUNNING_BATCH: &str =
+    "[render] start_queued_render: a batch is already running and takes the rows just queued";
 
 pub fn scheduler_starting(jobs: usize) -> String {
     format!(
@@ -420,13 +452,12 @@ pub fn cleared_at_start_commit(rows: usize) -> String {
 pub const REQUEUE_REFUSED_WHILE_CLEARING: &str =
     "[render] reset refused: Clear Queue is stopping the batch, so the rows stay as they are";
 
-/// How long Render While Capturing's Start waited for another Start's FFmpeg
-/// check before it got its answer (#1881).
+/// How long a hand-off waited for another Start's FFmpeg check before it got its answer (#1881).
 pub fn handoff_waited(ms: u128) -> String {
     format!("[render] start_queued_render: waited {ms} ms for the other Start")
 }
 
-/// Render While Capturing's Start gave up waiting for another Start (#1881).
+/// A hand-off gave up waiting for another Start (#1881).
 pub fn handoff_wait_gave_up(ms: u128) -> String {
     format!(
         "[render] start_queued_render refused: the other Start was still checking FFmpeg after {ms} ms"
@@ -442,27 +473,22 @@ pub fn scan_refused_while_clearing(found: usize) -> String {
     )
 }
 
-/// Render While Capturing's Start found the list empty because a Clear Queue
-/// took its clip's row after it was queued (#2011).
-pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Render While Capturing queued its clip; the take is kept";
+/// A hand-off found the list empty because a Clear Queue took its rows after
+/// they were queued (#2011).
+pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after the takes to hand over were queued; the takes are kept";
 
-/// Render While Capturing's Start found nothing queued because a batch that
-/// has ended since its queue took the clip's row (#2024). Whether that render
+/// A hand-off found nothing queued because a batch that has ended since its
+/// queue took its rows (#2024). Whether that render
 /// worked is the row's own to say.
-pub const HANDOFF_TAKEN_BY_ENDED_BATCH: &str = "[render] start_queued_render: nothing left to start; a batch that has ended since Render While Capturing queued its clip took the clip's row";
+pub const HANDOFF_TAKEN_BY_ENDED_BATCH: &str = "[render] start_queued_render: nothing left to start; a batch that has ended since the takes to hand over were queued took their rows";
 
-/// "Finish clips automatically" found the list empty at its Start because a
-/// Clear Queue took the rows it had just queued (#2023).
-pub const FINISH_START_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Finish clips automatically queued its takes; the takes are kept";
+/// A hand-off while Clear Queue stopped the batch: its rows go with the rest,
+/// and the user is told (#1881).
+pub const HANDOFF_REFUSED_WHILE_CLEARING: &str = "[render] start_queued_render refused: Clear Queue is stopping the batch, so the rows just queued are cleared with it";
 
-/// Render While Capturing's Start while Clear Queue stopped the batch: the
-/// clip's row goes with the rest, and the user is told (#1881).
-pub const HANDOFF_REFUSED_WHILE_CLEARING: &str = "[render] start_queued_render refused: Clear Queue is stopping the batch, so the rows Render While Capturing queued are cleared with it";
-
-/// Render While Capturing's Start found another Start still checking FFmpeg:
-/// it waits to see whether that batch starts (#1881). The hand-off line, or
+/// A hand-off found another Start still checking FFmpeg: it waits to see whether that batch starts (#1881). The hand-off line, or
 /// its own start or refusal, follows.
-pub const HANDOFF_WAITS_FOR_START: &str = "[render] start_queued_render: another Start is still checking FFmpeg; Render While Capturing's Start waits for it";
+pub const HANDOFF_WAITS_FOR_START: &str = "[render] start_queued_render: another Start is still checking FFmpeg; the hand-off waits for it";
 
 #[cfg(test)]
 mod tests {
