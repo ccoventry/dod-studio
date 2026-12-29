@@ -11,8 +11,8 @@
 // again as `"planned"` each time Render While Capturing sends a clip to
 // another capture drive (#1489) or the batch turns out to run on patched
 // demos (`patched_route`), and once more when it ends (`"complete"`,
-// `"cancelled"`, `"stopped"` (the app stopped it for lack of room, or the user after a
-// clip), or `"error"`,
+// `"cancelled"`, `"stopped"` (the app stopped it for lack of room or an
+// unplugged capture drive (#2014), or the user after a clip), or `"error"`,
 // with each block's verification verdict once the game ran). A batch that
 // ends before its game starts rewrites it as `"cancelled"` or `"error"` with
 // no verdicts (#1888). One that dies in between leaves the planned file,
