@@ -59,7 +59,21 @@
 //! between the two views around its clock less 0.02 s, out of the last 31. So
 //! the body is a few recorded frames behind the time beside it, and a lookup
 //! next to that time alone missed many of the renders of a moving recorder
-//! (#1765).
+//! (#1765). It goes by the clock of the render that read each view, not by
+//! the view's own time, so how far behind follows the frame rate: up to
+//! 0.02 s rounded up to a whole rendered frame. Measured on both builds in
+//! `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders of a moving
+//! body were within 32.8 ms at 60 frames a second and 23.1-24.5 ms at 120;
+//! the same demo's frame times played through that rule give 33.6 and 24.7,
+//! and by the views' own times 19.5 at both.
+//!
+//! What is left under `playdemo`: a body that stands still doesn't tell where
+//! on its path it is, and [`RecordedFrames`] takes 0.02 s behind for it. With
+//! the eye still climbing, that is off for a render or two. Over
+//! `test-fixtures/`' two whole demos, each counted as one shake
+//! (`shake_step_probe --hook --playdemo`, `ALWAYS=1`), 5 of 11,998 renders at
+//! 30 frames a second were more than 2 units off (at most 3.7), 4 of 23,995
+//! at 60 (at most 2.9), 1 of 47,994 at 120 and none at 300.
 //!
 //! Checked over 38 POV demos from 25 players (the 36 `solifotw-*` demos,
 //! `ktps9w9-m00cat-clinic-m2-harr-allies` and `wsod25_grp2_h1_stealth`,
@@ -97,7 +111,8 @@ const OFF_THE_LINE: f32 = 1.0;
 /// Two recorded bodies closer than this tell no blend.
 const STILL: f32 = 1e-3;
 /// How far `playdemo` draws behind its clock, in seconds (pre-Anniversary
-/// `hw.dll+0xd43a`, 25th Anniversary `+0x199025`).
+/// `hw.dll+0xd43a`, 25th Anniversary `+0x199025`). The body is up to one
+/// rendered frame further behind the time it names.
 const PLAYDEMO_TRAILS_BY: f32 = 0.02;
 /// How far the client time between two recorded frames may be from the demo's
 /// own, in seconds. `playdemo` blends on the demo's clock and names the
@@ -208,7 +223,9 @@ impl Life {
     /// living one's time, so every render with that time is on the way;
     /// `playdemo` draws behind the time it names, so its renders are on the
     /// way for that long after it. The first render past that has the spawn's
-    /// height, and the state is still at the last blend's.
+    /// height, and the state is still at the last blend's; under `playdemo`
+    /// it may also be the last one on the way, as the body can be a rendered
+    /// frame further behind.
     fn next(self, time: f32, player: Player) -> (bool, Self) {
         match self {
             Self::Settled => (false, Self::Settled),
@@ -436,6 +453,8 @@ impl RecordedFrames {
     /// the two frames' offsets by how far along the body is, as the demo
     /// player blends the eye. `None` when no recorded frame has that time or
     /// the body is on no line near it, so the caller works it out itself.
+    /// Of several frames with that time, the first the body is as near to:
+    /// only rounding tells them apart then.
     pub(crate) fn at(&self, time: f32, body: [f32; 3], player: Player) -> Option<f32> {
         let first = self.by_time.partition_point(|i| self.time_of(*i) < time);
         let mut best: Option<Place> = None;
@@ -450,7 +469,7 @@ impl RecordedFrames {
                 Player::Playdemo => self.behind(i, body),
             };
             if let Some(place) = found
-                && best.is_none_or(|b| place.off < b.off)
+                && best.is_none_or(|b| place.off + AS_NEAR < b.off)
             {
                 best = Some(place);
             }

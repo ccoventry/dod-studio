@@ -44,8 +44,8 @@
 //! each one misses. `ALWAYS=1` counts the whole demo as one shake, for its
 //! respawns and steps where few fall inside a real one. `--playdemo` hands
 //! the frames over as `playdemo` does: the newest frame's time and `onground`
-//! with the body and eye blended 0.02 s behind the clock; it also counts how
-//! often the source of the smoothing changes inside a shake (#1765).
+//! with the body and eye blended 0.02 s behind the clock, each view stamped
+//! with the clock of the render that read it; it also counts how often the source of the smoothing changes inside a shake (#1765).
 //!
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
@@ -56,8 +56,8 @@
 //! same one). Where the body moves its place is known without the lookup: for
 //! those renders it also counts the ones off the client's smoothing there, and
 //! says how long the body is behind its frame. Add `--playdemo` for a demo
-//! played that way (#1765): that is then 20 ms, less up to the gap to the next
-//! frame. Renders drawn from the recorded frames (`recorded`) and from the
+//! played that way (#1765): that is then up to 20 ms rounded up to a whole
+//! rendered frame (33 ms at 60 a second, 25 at 120). Renders drawn from the recorded frames (`recorded`) and from the
 //! fallback (`rendered`) are summed up apart. `SHOW=1` prints every render.
 #![allow(
     clippy::unwrap_used,
@@ -422,23 +422,35 @@ struct HookRun {
 const PLAYDEMO_TRAILS_BY: f32 = 0.02;
 
 /// The two frames a render at `clock` is blended between and how far along,
-/// with `newest` the last frame read by then.
-fn blended(rows: &[Row], newest: usize, clock: f32, player: Player) -> (usize, usize, f32) {
-    let (b, at) = match player {
-        Player::Viewdemo => (newest, clock),
+/// with `newest` the last frame read by then and `read_at` the clock of the
+/// render that read each frame: `playdemo` stamps a view with that, not with
+/// the frame's own time. With no view read long enough ago it draws the
+/// newest one.
+fn blended(
+    rows: &[Row],
+    newest: usize,
+    clock: f32,
+    player: Player,
+    read_at: &[f32],
+) -> (usize, usize, f32) {
+    let (times, b, at): (&dyn Fn(usize) -> f32, usize, f32) = match player {
+        Player::Viewdemo => (&|i| rows[i].time, newest, clock),
         Player::Playdemo => {
             let at = clock - PLAYDEMO_TRAILS_BY;
             let mut b = newest;
-            while b > 1 && rows[b - 1].time >= at && rows[b - 1].time <= rows[b].time {
+            while b > 1 && read_at[b - 1] > at && read_at[b - 1] <= read_at[b] {
                 b -= 1;
             }
-            (b, at)
+            if read_at[b - 1] > at {
+                return (newest - 1, newest, 1.0);
+            }
+            (&|i| read_at[i], b, at)
         }
     };
     let a = b - 1;
-    let span = rows[b].time - rows[a].time;
+    let span = times(b) - times(a);
     let f = if span > 0.0 {
-        ((at - rows[a].time) / span).clamp(0.0, 1.0)
+        ((at - times(a)) / span).clamp(0.0, 1.0)
     } else {
         1.0
     };
@@ -460,6 +472,8 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
     let mut respawn_at = f32::MIN;
     let mut last_respawn = usize::MAX;
     let mut last_found: Option<bool> = None;
+    let mut read_at = vec![f32::MIN; rows.len()];
+    let mut read_up_to = 0;
     let Some(first) = rows.first() else {
         return run;
     };
@@ -484,11 +498,15 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
             Player::Playdemo => b - 1,
         };
         let clock = t;
+        for i in read_up_to..=named {
+            read_at[i] = clock;
+        }
+        read_up_to = read_up_to.max(named + 1);
         t += 1.0 / fps;
         if named == 0 {
             continue;
         }
-        let (from, to, f) = blended(rows, named, clock, player);
+        let (from, to, f) = blended(rows, named, clock, player, &read_at);
         let (ra, rb, rn) = (&rows[from], &rows[to], &rows[named]);
         // A seek or another map: the demo player doesn't blend across it.
         if !(0.0..0.5).contains(&(rb.time - ra.time)) {

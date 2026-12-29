@@ -230,7 +230,7 @@ fn playdemo_respawn(recorded: f32, late: f32, fps: f32, start: f32) -> Vec<f32> 
     let mut state = Carried::new(read(&at(-44.0, 0.0, 9.9)));
     (0..(1.1 * fps) as usize)
         .map(|render| {
-            let (time, body, _) = playdemo_view(&frames, start + render as f32 / fps);
+            let (time, body, _) = playdemo_view(&frames, start + render as f32 / fps, 1.0 / fps);
             let client = if time == after { time + late } else { time };
             let sample = Sample {
                 body,
@@ -254,10 +254,11 @@ fn playdemo_respawn(recorded: f32, late: f32, fps: f32, start: f32) -> Vec<f32> 
 
 #[test]
 fn the_playdemo_blend_into_a_respawn_is_not_smoothed() {
-    // The renders name the newest frame and draw 0.02 s behind it; the last
-    // set's client clock runs 4 ms ahead after the spawn.
+    // The renders name the newest frame and draw up to a render more than
+    // 0.02 s behind it; the last set's client clock runs 4 ms ahead after
+    // the spawn.
     for (recorded, late) in [(88.0, 0.0), (60.0, 0.0), (60.0, 0.004)] {
-        for fps in [60.0, 120.0, 300.0] {
+        for fps in [30.0, 60.0, 120.0, 300.0] {
             for phase in 0..5 {
                 let start = 10.1 + phase as f32 / (5.0 * fps);
                 let drawn = playdemo_respawn(recorded, late, fps, start);
@@ -353,15 +354,22 @@ fn a_rendered_frame_between_the_drop_and_the_step_blends_them() {
     );
 }
 
-/// What `playdemo` hands over at clock `clock` (client time): the newest
-/// frame's time, and the body and the client's offset blended between the
-/// two frames around `clock` less [`PLAYDEMO_TRAILS_BY`].
-fn playdemo_view(frames: &RecordedFrames, clock: f32) -> (f32, [f32; 3], f32) {
-    let newest = frames.frames.iter().rfind(|f| f.time <= clock).unwrap();
-    let target = clock - PLAYDEMO_TRAILS_BY;
-    let after = frames.frames.iter().position(|f| f.time >= target).unwrap();
-    let (a, b) = (&frames.frames[after - 1], &frames.frames[after]);
-    let f = (target - a.time) / (b.time - a.time);
+/// What `playdemo` hands over at clock `clock` (client time), rendering every
+/// `every` seconds: the newest frame's time, and the body and the client's
+/// offset blended between the two frames around `clock` less
+/// [`PLAYDEMO_TRAILS_BY`], each stamped with the clock of the render that read
+/// it.
+fn playdemo_view(frames: &RecordedFrames, clock: f32, every: f32) -> (f32, [f32; 3], f32) {
+    let read = frames.frames.partition_point(|f| f.time <= clock);
+    let newest = &frames.frames[read - 1];
+    // How long ago the render that read a frame was.
+    let ago = |f: &Drawn| ((clock - f.time) / every).floor() * every;
+    let older = frames.frames[..read]
+        .iter()
+        .rposition(|f| ago(f) >= PLAYDEMO_TRAILS_BY)
+        .unwrap();
+    let (a, b) = (&frames.frames[older], &frames.frames[older + 1]);
+    let f = (ago(a) - PLAYDEMO_TRAILS_BY) / (ago(a) - ago(b));
     let lerp = |x: f32, y: f32| x + (y - x) * f;
     let body = [0, 1, 2].map(|i| lerp(a.body[i], b.body[i]));
     (newest.time, body, lerp(a.stair, b.stair))
@@ -388,7 +396,7 @@ fn a_playdemo_body_behind_its_time_is_found() {
     let mut missed_beside = 0;
     for render in 0..30 {
         let clock = 5.1 + render as f32 / 60.0;
-        let (time, body, want) = playdemo_view(&frames, clock);
+        let (time, body, want) = playdemo_view(&frames, clock, 1.0 / 60.0);
         close(frames.at(time, body, Player::Playdemo).unwrap(), want, 0.05);
         missed_beside += usize::from(frames.at(time, body, Player::Viewdemo).is_none());
     }
@@ -403,9 +411,32 @@ fn a_playdemo_body_that_stands_is_placed_by_its_time() {
     // 3 units too high.
     let frames = crouch_then_step();
     for clock in [316.056, 316.066, 316.072, 316.083] {
-        let (time, body, want) = playdemo_view(&frames, clock);
+        let (time, body, want) = playdemo_view(&frames, clock, 1.0 / 300.0);
         close(frames.at(time, body, Player::Playdemo).unwrap(), want, 1.0);
     }
+}
+
+#[test]
+fn a_repeated_time_gives_one_answer_whatever_the_rounding() {
+    // Two frames with one client time, the body standing but for a rounding
+    // step while the eye climbs: which of the two was nearer moved the drawn
+    // height by 0.8 (seen in ktps9w9-m00cat-clinic-m2-harr-allies at 5:16.95).
+    let mut frames = RecordedFrames::default();
+    frames.push(&at(0.0, 0.0, 1.0));
+    for (time, z) in [
+        (1.01, 16.000_03),
+        (1.02, 16.000_03),
+        (1.03, 16.0),
+        (1.04, 16.0),
+        (1.04, 16.0),
+        (1.05, 16.0),
+    ] {
+        frames.push(&at(z, 0.0, time));
+    }
+    frames.finish();
+    let there = |z| frames.at(1.04, [0.0, 0.0, z], Player::Playdemo).unwrap();
+    close(there(16.000_03), there(16.0), 0.05);
+    close(there(15.999_5), there(16.000_5), 0.05);
 }
 
 #[test]
