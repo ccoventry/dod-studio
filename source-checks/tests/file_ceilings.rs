@@ -69,10 +69,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
     // and `through` fields a highlight carries to the page.
     ("studio/src-tauri/src/capture_manager.rs", 2341),
-    // The batch's poll loop and nothing else. Over the prompt with "Stop after
-    // this clip": which marker starts and ends a clip, and the end of a hold
-    // the hook could not report (the ask itself is in stop.rs).
-    ("native/src/capture_engine/watch.rs", 1048),
+    // The batch's poll loop and nothing else. Lowered from 1048 to its size
+    // plus 3% once the stall check moved to stall.rs.
+    ("native/src/capture_engine/watch.rs", 998),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -85,7 +84,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // reading is `native::obs::take_state::partial_take`'s). Lowered to 2064
     // by #2116, its size (2004) plus 3%, once the Render tab's row view
     // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
-    ("studio/src-tauri/src/render_manager.rs", 2064),
+    // Raised to 2089 for #2362, #2535 and #2536 together, each within the old
+    // number by itself: when the crash-recovery file is written, where a video
+    // stops short of its take, and a lowered limit on renders at once. Raised
+    // to 2140: a scan leaves out the takes still being captured (native's
+    // take_writing.rs decides), and a row takes the frame count its render
+    // makes as it starts.
+    ("studio/src-tauri/src/render_manager.rs", 2140),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -121,7 +126,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
+    // Raised to 1260: a take that never settles is told to the page. And to
+    // 1262: it says when a clip has settled, before its render is queued, as a
+    // scan leaves out the takes still being captured (takes_recording.rs).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -144,7 +152,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
     // helper, so what a batch says on its own is tagged [DoD Studio] and a
     // reply to its command is not (9 lines, on top of #1955's 1105).
-    ("goldsrc-hooks/src/batch.rs", 1114),
+    // Raised from 1114 to 1137 by #1765: a phase between a demo's load and
+    // its schedule, for its recorded frames; the wait itself is in
+    // batch/recorded_frames.rs.
+    ("goldsrc-hooks/src/batch.rs", 1137),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
@@ -179,13 +190,18 @@ const CEILINGS: &[(&str, usize)] = &[
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
     // Raised again by #2302: the arguments that pick a word by its count, and
-    // to its size with two more catalogs in files of their own named here (#1584).
-    ("native/src/messages.rs", 2355), // +2: one text each from #2387 (the rule for Captured) and #2474 (several maps)
+    // to its size with two more catalogs in files of their own named here
+    // (#1584), and one text each from #2387 (the rule for Captured) and #2474
+    // (several maps). Raised from 2355 to 2400 by Combine Clips' line on a video
+    // that came out short.
+    ("native/src/messages.rs", 2400),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.
     ("native/src/decals/decal_probe.rs", 1957),
-    ("native/src/obs/client.rs", 1271),
+    // Raised to 1318, its size (1280) plus 3%, for two more requests: the
+    // scene collections and an input's mute, which `obs/borrowed.rs` puts back.
+    ("native/src/obs/client.rs", 1318),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
@@ -193,7 +209,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1229 by #1680: the job carries its picture's filter (which one
     // is decided in renderer/chroma_siting.rs), and stops there when it was
     // cancelled, or Studio closed, while FFmpeg was asked about it.
-    ("native/src/hlcr/renderer.rs", 1229),
+    // Raised to 1233 for the update that
+    // says a video stops short of its take (the count is in stops_short.rs).
+    // Raised again: what renders have claimed on a drive is read beside the
+    // ledger's own key.
+    // And again: a job counts its take's frames once more as it starts
+    // (renderer/recount.rs) and says so.
+    ("native/src/hlcr/renderer.rs", 1246),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

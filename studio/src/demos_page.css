@@ -429,14 +429,22 @@ html.new-ui .demos-review-row #review-highlights-btn {
   padding: 0 12px;
   border: 0;
   border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--button);
+  color: var(--button-ink);
   font-size: 13px;
   font-weight: 700;
 }
 
-html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled) {
-  filter: brightness(0.94);
+html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled, .is-empty) {
+  background: var(--button-hover);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+html.new-ui .demos-review-row #review-highlights-btn:is(:disabled, .is-empty) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-faint);
+  opacity: 1;
 }
 
 .demos-review-row .demos-icon-btn {
