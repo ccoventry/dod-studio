@@ -6,9 +6,10 @@
 // Same pattern as take_record.js (#439): the project file's `takeIndex` stays
 // `take_key -> uid[]`, and the renders live in a sibling `takeRenders` key,
 // `take_key -> [{ started_unix_ms, stream, codec, custom_codec_args?, fps,
-// output_path, output_size_bytes?, content_hash?, moved_from?, forgotten? }]`, oldest first: one entry per finished
-// render, in the shape of the take folder's own history (#438), so the render
-// history's line builder reads both. Older builds ignore the key (and drop it
+// output_path, output_size_bytes?, stops_short?, content_hash?, moved_from?,
+// forgotten? }]`, oldest first: one entry per finished render, in the shape of
+// the take folder's own history (#438), so the render history's line builder
+// reads both. Older builds ignore the key (and drop it
 // when they save). In memory the map rides on the take index as a
 // non-enumerable property, so JSON.stringify of the index never includes it.
 
@@ -18,7 +19,7 @@ import { pathKey, samePath } from './path_display.js';
 const RENDERS = 'takeRenders';
 
 /** The fields a recorded render keeps. */
-const RENDER_FIELDS = ['started_unix_ms', 'stream', 'codec', 'custom_codec_args', 'fps', 'output_path', 'output_size_bytes', 'content_hash'];
+const RENDER_FIELDS = ['started_unix_ms', 'stream', 'codec', 'custom_codec_args', 'fps', 'output_path', 'output_size_bytes', 'stops_short', 'content_hash'];
 
 /** The index's render map, made on first use. */
 function renderMapOf(takeIndex) {

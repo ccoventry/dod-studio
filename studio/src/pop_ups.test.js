@@ -7,14 +7,22 @@ import { STRINGS } from './strings.js';
 const part = (key, textContent = wordsFor(key, STRINGS)) => ({ dataset: { str: key }, textContent });
 let title;
 let status;
+let recover;
 let observers;
 
 beforeEach(() => {
   title = part('PROCESS_DETECTOR_MODAL.TITLE');
   status = part('UPDATE_MODAL.STATUS_UP_TO_DATE', 'Downloading 41 MB of 96 MB');
+  recover = {
+    dataset: { strAriaLabel: 'RENDER_RECOVERY_MODAL.RECOVER_BUTTON_LABEL' },
+    setAttribute(name, words) { this[name] = words; },
+  };
   observers = [];
   vi.stubGlobal('document', {
-    querySelectorAll: (selector) => (selector.startsWith('.modal') ? [title, status] : [title]),
+    querySelectorAll: (selector) => {
+      if (selector.endsWith('[data-str-aria-label]')) return [recover];
+      return selector.startsWith('.modal') ? [title, status] : [title];
+    },
   });
   vi.stubGlobal('MutationObserver', class {
     constructor(changed) { this.changed = changed; this.seen = []; observers.push(this); }
@@ -38,6 +46,15 @@ describe('createPopUps', () => {
     popUps.hide();
     expect(title.textContent).toBe(STRINGS.PROCESS_DETECTOR_MODAL.TITLE);
     expect(status.textContent).toBe('Downloading 41 MB of 96 MB');
+  });
+
+  it('names a button for a screen reader by the words it shows, in either look', () => {
+    const popUps = createPopUps();
+    popUps.show();
+    expect(recover['aria-label']).toBe(STRINGS.POP_UPS.RENDER_RECOVERY_MODAL.RECOVER_BUTTON);
+    popUps.hide();
+    expect(recover['aria-label']).toBe('Recover Render Batch');
+    expect(STRINGS.RENDER_RECOVERY_MODAL.RECOVER_BUTTON).toContain(recover['aria-label']);
   });
 
   it('keeps its words when the window is worded again for a batch', () => {

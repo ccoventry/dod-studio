@@ -13,11 +13,13 @@
 //! file must still be on disk (`render_locate::own_video_in_place`: another
 //! video that took its name since is not it). A failed, cancelled, interrupted
 //! or never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left. Nor is an OBS take that is
-//! not the whole clip (`obs::take_state::PartialTake`: a late start, the
-//! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
-//! saw stop, or a state file that can't be read, #2110), however its render
-//! went: only the user deletes that one.
+//! touched: the take would be the only copy left. Nor is a take that is
+//! not the whole clip (`obs::take_state::PartialTake`: an OBS take's late
+//! start, the batch's end cutting it (#2115), a failed stop, a recording Studio
+//! never saw stop, or a state file that can't be read, #2110; or a sound file
+//! never finished), however its render went: only the user deletes that one. Nor
+//! is a take whose video stops before it does (`take_meta::StopsShort`): it
+//! couldn't be read whole.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -26,8 +28,9 @@ use std::time::{Duration, Instant};
 use crate::hlcr::render_locate::own_video_in_place;
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
+use crate::hlcr::take_length::why_partial;
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
-use crate::obs::take_state::{PartialTake, partial_take};
+use crate::obs::take_state::PartialTake;
 use crate::sys::cloud_file::CloudCheck;
 
 /// The "After a clip is finished" setting.
@@ -89,12 +92,20 @@ pub fn attempt_stream(clip: &ClipData) -> String {
     }
 }
 
+/// The newest attempt on `stream`, by start time.
+fn last_attempt<'a>(history: &'a [RenderAttempt], stream: &str) -> Option<&'a RenderAttempt> {
+    history
+        .iter()
+        .filter(|a| a.stream == stream)
+        .max_by_key(|a| a.started_unix_ms)
+}
+
 /// When a take's clip was finished, or `None` when it isn't.
 ///
 /// Finished means every one of `streams` has a last attempt (by start time)
-/// that finished, with its output file still there (`output_exists`). The
-/// time is the latest of those attempts' start times, which orders takes
-/// oldest first.
+/// that finished with a video of the whole take, which is still there
+/// (`output_exists`). The time is the latest of those attempts' start times,
+/// which orders takes oldest first.
 pub fn finished_at(
     history: &[RenderAttempt],
     streams: &[String],
@@ -105,11 +116,9 @@ pub fn finished_at(
     }
     let mut latest = 0;
     for stream in streams {
-        let last = history
-            .iter()
-            .filter(|a| &a.stream == stream)
-            .max_by_key(|a| a.started_unix_ms)?;
+        let last = last_attempt(history, stream)?;
         let verified = last.outcome == RenderOutcome::Finished
+            && last.stops_short.is_none()
             && !last.output_path.is_empty()
             && output_exists(last);
         if !verified {
@@ -132,14 +141,13 @@ pub fn clip_moved(
 ) -> bool {
     let mut missing = false;
     for stream in streams {
-        let Some(last) = history
-            .iter()
-            .filter(|a| &a.stream == stream)
-            .max_by_key(|a| a.started_unix_ms)
-        else {
+        let Some(last) = last_attempt(history, stream) else {
             return false;
         };
-        if last.outcome != RenderOutcome::Finished || last.output_path.is_empty() {
+        if last.outcome != RenderOutcome::Finished
+            || last.stops_short.is_some()
+            || last.output_path.is_empty()
+        {
             return false;
         }
         missing |= !output_exists(last);
@@ -166,29 +174,37 @@ pub fn streams_on_disk(take_folder: &Path) -> Vec<String> {
 /// Why "After a clip is finished" keeps a take all of whose jobs finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeptAfterFinish {
-    /// An OBS take that is not the whole clip (#2110): rendered by hand it is
-    /// still the only copy of what was recorded, so only the user deletes it.
+    /// A take that is not the whole clip (`take_length::why_partial`, #2110):
+    /// rendered by hand it is still the only copy of what was recorded, so
+    /// only the user deletes it.
     Partial(PartialTake),
     /// Its render history doesn't show every stream finished with its clip
     /// file still there.
     Unfinished,
+    /// A stream's finished video stops before the take does: the take
+    /// couldn't be read whole, so its files are still the only whole copy.
+    StopsShort(take_meta::StopsShort),
 }
 
 /// Whether the take at `take_folder`, whose jobs all finished, stays rather
-/// than going after its clip finished, and why. Reads the take's OBS state,
-/// its render history and its streams from the disk.
+/// than going after its clip finished, and why. Reads the take's OBS state, its
+/// sound file's header, its render history and its streams from the disk.
 pub fn kept_after_finish(
     take_folder: &Path,
     output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<KeptAfterFinish> {
-    if let Some(partial) = partial_take(take_folder) {
+    if let Some(partial) = why_partial(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
     }
     let history = take_meta::read_history(take_folder);
     let streams = streams_on_disk(take_folder);
-    finished_at(&history, &streams, output_exists)
-        .is_none()
-        .then_some(KeptAfterFinish::Unfinished)
+    if finished_at(&history, &streams, output_exists).is_some() {
+        return None;
+    }
+    let short = streams
+        .iter()
+        .find_map(|stream| last_attempt(&history, stream)?.stops_short);
+    Some(short.map_or(KeptAfterFinish::Unfinished, KeptAfterFinish::StopsShort))
 }
 
 /// A take folder's path as a comparable key: the scanner and the Render tab
@@ -429,8 +445,8 @@ fn scan_takes(
     scan_folder_background(capture_dirs.to_vec(), clip_tx, status_tx);
 
     let mut streams_by_take: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // A partial OBS take (#2110) is never deleted to make room: only the
-    // user deletes it.
+    // A partial take (#2110) is never deleted to make room: only the user
+    // deletes it.
     let mut partial: HashSet<String> = HashSet::new();
     for clip in clip_rx.try_iter() {
         if clip.partial.is_some() {

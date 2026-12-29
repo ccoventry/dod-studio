@@ -294,6 +294,12 @@ describe('relocateRender (#1442)', () => {
     expect(before1085Renders.rendersToSave(old)[KEY][0].moved_from).toEqual(['D:/exports/clip_1.mov']);
   });
 
+  it('keeps where a video that ends before its take stops, once the take is gone', () => {
+    const index = { [KEY]: [FIRST] };
+    recordRender(index, KEY, finished(1, { stops_short: { frames: 70, of: 120 } }));
+    expect(rendersOf(loadProject(saveProject(index, new Set([FIRST]))), KEY)[0].stops_short).toEqual({ frames: 70, of: 120 });
+  });
+
   it('keeps a fingerprint the render recorded through a save and load', () => {
     const index = { [KEY]: [FIRST] };
     recordRender(index, KEY, finished(1, { content_hash: 'f00d' }));

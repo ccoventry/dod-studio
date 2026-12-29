@@ -1,7 +1,9 @@
+import { listen } from '@tauri-apps/api/event';
 import { launchObs, obsTestConnection } from './ipc_bridge.js';
 import { isObsConnected, setObsConnected } from './obs_status.js';
 import { numberField } from './number_field.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 
 // Start Capture Batch's gate (capture_pane.js refreshLaunchGuard) is handed in
 // by initCaptureUI: importing it here would make this module and capture_pane.js
@@ -25,12 +27,16 @@ export function setObsCheckListener(fn) {
  * way `obs_check_orphan` is quiet at startup: "OBS is not running yet" is
  * the ordinary case here, not something to interrupt the user over.
  *
+ * `setUp: false` only asks whether OBS can be reached and driven, for the
+ * checks right before a batch: the batch sets OBS up itself, and every set-up
+ * switches the user's OBS to another profile and back.
+ *
  * Lives in its own module so Start Capture Batch's click handler in
  * capture_pane.js and the config wiring can both call it directly. The
  * reverse call, to capture_pane.js's launch gate after a check, goes through
  * the listener above, because importing capture_pane.js here would be circular.
  */
-export async function runObsConnectionTest({ auto = false } = {}) {
+export async function runObsConnectionTest({ auto = false, setUp = true } = {}) {
   const btn = document.querySelector('#obs-test-btn');
   const status = document.querySelector('#obs-status');
   if (!status) return;
@@ -47,8 +53,9 @@ export async function runObsConnectionTest({ auto = false } = {}) {
       gameHeight: numberField('#config-res-height', 720, { integer: true, positive: true }),
       obsCaptureFps: numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
       obsRecordingQuality: document.querySelector('#config-obs-recording-quality')?.value || '',
+      setUp,
     });
-    renderObsReport(report);
+    renderObsReport(report, setUp);
   } catch (e) {
     // Every invoke needs this: without it a Rust-side failure is swallowed
     // and the button simply appears to do nothing.
@@ -72,34 +79,48 @@ export async function runObsConnectionTest({ auto = false } = {}) {
  * Should be rare now that `obs_test_connection` provisions dod-studio' own
  * profile/scene itself rather than validating whatever the user picked, but
  * still worth surfacing if OBS itself refuses one of those settings.
+ *
+ * Without `setUp`, the profile, canvas and warnings are the user's own, which
+ * no clip records with, so they are left out.
  */
-function renderObsReport(report) {
+function renderObsReport(report, setUp) {
   const status = document.querySelector('#obs-status');
   if (!status) return;
   status.style.display = '';
 
   setObsConnected(!!report?.connected);
 
-  if (!report?.connected) {
+  // Also with OBS reachable: another use has it, so nothing was checked.
+  if (!report?.connected || report.error) {
     status.textContent = report?.error || STRINGS.CAPTURE_CONFIG.OBS_UNREACHABLE;
     return;
   }
 
-  const lines = [
-    STRINGS.CAPTURE_CONFIG.obsConnectedSummary(report.obs_version, report.websocket_version),
-    // Read-only — dod-studio always targets its own fixed profile/scene now,
-    // there is nothing here for the user to pick.
-    STRINGS.CAPTURE_CONFIG.obsUsingSummary(report.current_profile, report.current_scene),
-    STRINGS.CAPTURE_CONFIG.obsCanvasSummary(report.canvas, report.output, report.fps),
-    STRINGS.CAPTURE_CONFIG.obsRecordingToSummary(report.record_directory),
-  ];
+  const lines = [STRINGS.CAPTURE_CONFIG.obsConnectedSummary(report.obs_version, report.websocket_version)];
+  if (setUp) {
+    lines.push(
+      // Read-only — dod-studio always targets its own fixed profile/scene now,
+      // there is nothing here for the user to pick.
+      STRINGS.CAPTURE_CONFIG.obsUsingSummary(report.current_profile, report.current_scene),
+      STRINGS.CAPTURE_CONFIG.obsCanvasSummary(report.canvas, report.output, report.fps),
+      STRINGS.CAPTURE_CONFIG.obsRecordingToSummary(report.record_directory),
+    );
+  }
   if (report.missing_requests?.length) {
     lines.push(STRINGS.CAPTURE_CONFIG.obsMissingRequests(report.missing_requests));
   }
   if (report.recording) lines.push(STRINGS.CAPTURE_CONFIG.OBS_ALREADY_RECORDING);
   if (report.streaming) lines.push(STRINGS.CAPTURE_CONFIG.OBS_ALREADY_STREAMING);
-  for (const w of report.warnings || []) lines.push(w);
+  if (setUp) lines.push(...(report.warnings || []));
   status.textContent = lines.join('\n');
+}
+
+/** Shows a batch's warning that OBS is not back on the user's own setup yet,
+ *  until they close it: their next stream could go out muted. */
+export function startObsSetupWarnings({ listenTo = listen, toast = showToast } = {}) {
+  Promise.resolve(
+    listenTo('obs_setup_waits', (event) => toast(event.payload, 'warning', 0, { sticky: true }))
+  ).catch((err) => console.error('Failed to listen for obs_setup_waits:', err));
 }
 
 // obs-websocket does not start accepting connections the instant OBS's
@@ -113,9 +134,8 @@ const OBS_LAUNCH_RETRY_ATTEMPTS = 10;
 const OBS_LAUNCH_RETRY_DELAY_MS = 2000;
 
 /**
- * Launches OBS (via the configured "OBS Path") and retries the connection —
- * which also provisions dod-studio' own profile/scene, same as any other
- * check — while it starts up. Used by Start Capture Batch's pre-flight below
+ * Launches OBS (via the configured "OBS Path") and retries the connection
+ * while it starts up. Used by Start Capture Batch's pre-flight below
  * so OBS doesn't have to already be open (much like HLAE doesn't) — the
  * batch can bring it up itself. Returns whether OBS ended up reachable.
  *
@@ -143,7 +163,7 @@ export async function launchObsAndRetry() {
 
   for (let attempt = 0; attempt < OBS_LAUNCH_RETRY_ATTEMPTS; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, OBS_LAUNCH_RETRY_DELAY_MS));
-    await runObsConnectionTest({ auto: true });
+    await runObsConnectionTest({ auto: true, setUp: false });
     if (isObsConnected()) return true;
   }
   return false;
