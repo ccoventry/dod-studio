@@ -18,8 +18,9 @@ use hl_demo_auditor::repair::repairs_beside;
 
 use crate::demo_maps_scan::{split_files, whole_split_files};
 use crate::demo_split::{MapSegment, keep_at_least, segments_in};
+use crate::demo_split_check::PIECE_OVERHEAD_BYTES;
 use crate::demo_split_pieces::whole_piece_of;
-use crate::demo_split_quick::quick_lengths;
+use crate::demo_split_quick::{Stretch, quick_lengths};
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -59,10 +60,6 @@ pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<Sp
     Ok(own)
 }
 
-/// How far the pieces' sizes together may be from their demo's, for each
-/// piece: its own header, directory and closing frames, a few hundred bytes.
-const PIECE_OVERHEAD_BYTES: u64 = 16 * 1024;
-
 /// Whether `files`, a piece for each map of `demo`, are together as big as it,
 /// as a split's are: it copies every frame into one of them.
 fn sizes_add_up(demo: &Path, files: &[String]) -> bool {
@@ -92,20 +89,24 @@ pub struct MapLengths {
 pub fn map_lengths(path: &Path) -> Result<MapLengths, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
-    let (segments, played) = match quick_lengths(&bytes) {
-        Some((segments, played)) => (segments, Some(played)),
+    let (segments, stretches) = match quick_lengths(&bytes) {
+        Some((segments, stretches)) => (segments, Some(stretches)),
         None => (segments_in(&bytes)?, None),
     };
     Ok(MapLengths {
-        split_files: pieces_of(path, &segments, played.as_deref()),
+        split_files: pieces_of(path, &segments, stretches.as_deref()),
         segments,
     })
 }
 
 /// The whole piece of each map of `segs` next to `demo`, if it is there: one
-/// as long as the map plays (`played`, or its own length without one), not
-/// another recording with the piece's name.
-fn pieces_of(demo: &Path, segs: &[MapSegment], played: Option<&[f32]>) -> Vec<Option<String>> {
+/// as long as the map's stretch (`stretches`, or its own length without one),
+/// not another recording with the piece's name.
+fn pieces_of(
+    demo: &Path,
+    segs: &[MapSegment],
+    stretches: Option<&[Stretch]>,
+) -> Vec<Option<String>> {
     let dir = demo.parent().unwrap_or_else(|| Path::new(""));
     // The pieces are named after the maps the demo's own signons give.
     let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
@@ -113,8 +114,12 @@ fn pieces_of(demo: &Path, segs: &[MapSegment], played: Option<&[f32]>) -> Vec<Op
         .into_iter()
         .zip(segs)
         .map(|(found, seg)| {
-            let seconds = played.and_then(|p| p.get(seg.index).copied());
-            whole_piece_of(dir, found?, seg, seconds.unwrap_or(seg.seconds()))
+            let stretch = stretches.and_then(|s| s.get(seg.index).copied());
+            let stretch = stretch.unwrap_or(Stretch {
+                seconds: seg.seconds(),
+                bytes: None,
+            });
+            whole_piece_of(dir, found?, seg, stretch)
         })
         .collect()
 }

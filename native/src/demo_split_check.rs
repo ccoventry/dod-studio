@@ -11,10 +11,15 @@ use dem::types::{Demo, Frame, FrameData};
 use crate::demo_split::{
     MapSegment, PLAYBACK_ENTRY, extract, header_map, map_stem, segments, starts,
 };
+use crate::demo_split_quick::Stretch;
 
 /// How far a piece's length may be from its map's and still be that map's: an
 /// older build's piece can close a frame or two off.
 const SAME_LENGTH_SECS: f32 = 1.0;
+
+/// How far a piece's size may be from what its map takes in the demo: its own
+/// header, directory and closing frames, a few hundred bytes.
+pub(crate) const PIECE_OVERHEAD_BYTES: u64 = 16 * 1024;
 
 /// Where a directory entry keeps its length in seconds.
 const TRACK_TIME_POS: usize = 76;
@@ -105,21 +110,27 @@ pub(crate) fn refuse_damage_taken_for_the_end(demo: &Demo, bytes: &[u8]) -> Resu
         return Ok(());
     }
     // Where the frames stop by their headers; the parse can stop earlier.
-    let hole = analysis::repair::find_first_hole(bytes);
-    let read_to = dem::open_demo_from_bytes_tolerant_with_progress(bytes, &mut |_, _| {})
+    let Some(hole) = analysis::repair::find_first_hole(bytes) else {
+        return Ok(());
+    };
+    let damage = dem::open_demo_from_bytes_tolerant_with_progress(bytes, &mut |_, _| {})
         .ok()
-        .and_then(|(_, damage)| damage.map(|d| d.byte_offset as u64));
-    let cut_at_its_end =
-        hole.is_some_and(|h| h.cut_at_hole && read_to.is_none_or(|at| at >= h.byte_offset));
-    if cut_at_its_end {
+        .and_then(|(_, damage)| damage)
+        .filter(|d| (d.byte_offset as u64) < hole.byte_offset);
+    // The recording's end is the file's, less what a copy left as zeros.
+    let rest = bytes.get(hole.byte_offset as usize..).unwrap_or_default();
+    if damage.is_none() && (hole.cut_at_hole || rest.iter().all(|&b| b == 0)) {
         return Ok(());
     }
     let last = demo.directory.entries.iter().rev().find_map(|e| {
         let frame = |f: &&Frame| !matches!(f.frame_data, FrameData::NextSection);
         e.frames.iter().rfind(frame)
     });
+    // Without damage inside a frame it is the gap, wherever the frames made
+    // of its bytes say they are.
+    let at = damage.map_or(hole.after_secs, |_| last.map_or(0.0, |f| f.time));
     Err(crate::messages::repair::split_needs_repair(
-        &analysis::integrity::clock(last.map_or(0.0, |f| f.time)),
+        &analysis::integrity::clock(at),
     ))
 }
 
@@ -150,6 +161,8 @@ pub(crate) struct PieceLabel {
     /// How long its loading entry runs: the signon, which a later map's piece
     /// holds apart from its play.
     signon: Option<f32>,
+    /// The file's size.
+    bytes: u64,
 }
 
 /// Reads the [`PieceLabel`] of the file at `path`, `None` when it can't be
@@ -186,6 +199,7 @@ pub(crate) fn piece_label(path: &Path) -> Option<PieceLabel> {
         map: header_map(&header[16..276]),
         plays,
         signon: signon.filter(|s| *s >= 0.0),
+        bytes: file.metadata().ok()?.len(),
     })
 }
 
@@ -195,17 +209,21 @@ impl PieceLabel {
         self.map.is_empty() || map_stem(&self.map) == map_stem(map)
     }
 
-    /// Whether the file can be the piece of the map `index`, which plays
-    /// `seconds` in its demo
-    /// ([`quick_lengths`](crate::demo_split_quick::quick_lengths)). For
-    /// showing which maps are split, where the demo isn't parsed: the split
-    /// itself asks [`is_piece_length`]. One that doesn't say how long it
-    /// plays counts.
-    pub fn is_as_long(&self, seconds: f32, index: usize) -> bool {
+    /// Whether the file can be the piece of the map `index`, which takes
+    /// `stretch` of its demo. For showing which maps are split, where the demo
+    /// isn't parsed: the split itself asks [`is_piece_length`]. One that
+    /// doesn't say how long it plays counts, and so does one of the right
+    /// size, whatever it says: a wait between loading and play is in neither
+    /// of a piece's times, and a split copies every frame.
+    pub fn is_as_long(&self, stretch: Stretch, index: usize) -> bool {
+        let as_big = |bytes: u64| self.bytes.abs_diff(bytes) <= PIECE_OVERHEAD_BYTES;
+        if stretch.bytes.is_some_and(as_big) {
+            return true;
+        }
         let signon = if index == 0 { Some(0.0) } else { self.signon };
         self.plays
             .zip(signon)
-            .is_none_or(|(plays, signon)| is_piece_length(plays + signon, seconds))
+            .is_none_or(|(plays, signon)| is_piece_length(plays + signon, stretch.seconds))
     }
 }
 

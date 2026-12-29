@@ -8,6 +8,7 @@ use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
 
 use crate::demo_split::{MapSegment, Written, segments_in, split_name};
 use crate::demo_split_check::{is_piece_length, piece_label};
+use crate::demo_split_quick::Stretch;
 use crate::messages::demo_split as messages;
 
 /// A file under a piece's name that an earlier split didn't finish: it does
@@ -169,22 +170,21 @@ pub(crate) fn whole_piece(dir: &Path, name: String, map: &str) -> Option<String>
         .find(is_piece)
 }
 
-/// [`whole_piece`], of the map `seg` that plays `map_seconds`: not another
-/// recording of the map that has the piece's name, or a piece split off
-/// before the demo was whole, both told by their length
+/// [`whole_piece`], of the map `seg` that takes `stretch` of its demo: not
+/// another recording of the map that has the piece's name, or a piece split
+/// off before the demo was whole, both told by their length and size
 /// ([`PieceLabel`](crate::demo_split_check::PieceLabel)).
 pub(crate) fn whole_piece_of(
     dir: &Path,
     name: String,
     seg: &MapSegment,
-    map_seconds: f32,
+    stretch: Stretch,
 ) -> Option<String> {
     let is_piece = |name: &String| {
         let path = dir.join(name);
         !is_cut_short(&path)
-            && piece_label(&path).is_none_or(|label| {
-                label.is_of(&seg.map) && label.is_as_long(map_seconds, seg.index)
-            })
+            && piece_label(&path)
+                .is_none_or(|label| label.is_of(&seg.map) && label.is_as_long(stretch, seg.index))
     };
     std::iter::once(name.clone())
         .chain(numbered_beside(dir, &name))

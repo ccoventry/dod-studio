@@ -336,15 +336,23 @@ fn a_file_with_a_pieces_name_is_told_by_its_map_and_its_whole_length() {
         map: String::new(),
         plays: Some(170.0),
         signon: Some(30.0),
+        bytes: 5_000_000,
+    };
+    let long = |label: &PieceLabel, seconds, index| {
+        let stretch = Stretch {
+            seconds,
+            bytes: Some(4_000_000),
+        };
+        label.is_as_long(stretch, index)
     };
     assert!(slow.is_of("dod_anzio"));
-    assert!(slow.is_as_long(200.0, 1) && !slow.is_as_long(200.0, 0));
-    assert!(!slow.is_as_long(205.0, 1) && !slow.is_as_long(195.0, 1));
+    assert!(long(&slow, 200.0, 1) && !long(&slow, 200.0, 0));
+    assert!(!long(&slow, 205.0, 1) && !long(&slow, 195.0, 1));
     let unsaid = PieceLabel {
         plays: None,
         ..slow
     };
-    assert!(unsaid.is_as_long(5.0, 0));
+    assert!(long(&unsaid, 5.0, 0));
 
     let second = Path::new(&done.written[1].path);
     let short = two_map_demo(164.0, false);
@@ -368,6 +376,27 @@ fn a_file_with_a_pieces_name_is_told_by_its_map_and_its_whole_length() {
         crate::demo_maps_scan::whole_split_files(&path, &maps)[1],
         None
     );
+}
+
+/// The server took a few seconds between loading the second map and its first
+/// frame of play, which is in neither of the piece's times: the list offered
+/// the map again, and a split wrote it twice.
+#[test]
+fn a_piece_of_a_map_that_paused_after_loading_is_still_the_piece() {
+    let bytes = two_map_demo(f32::MAX, false);
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    let (entry, first) = starts(&demo)[1];
+    let start = demo.directory.entries[entry].frames[first].time;
+    for frame in &mut demo.directory.entries[entry].frames[first..] {
+        if frame.time > start + 0.5 {
+            frame.time += 4.0;
+        }
+    }
+    let paused = demo
+        .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_split_once("split_check_paused", &paused, &[0, 1]);
 }
 
 /// The game crashed while recording, so the demo has no directory, and bytes
@@ -413,6 +442,17 @@ fn a_damaged_demo_without_a_directory_is_repaired_first() {
     bytes[gap..gap + 8192].fill(0xEE);
     std::fs::write(&path, &bytes).unwrap();
     assert!(split(&path, Keep::AtLeast(60.0)).is_err());
+    // The directory is there and its address isn't: the frames read on into
+    // it, so the address goes first, and nothing is damaged at 0:00.
+    let mut no_address = two_map_demo(200.0, false);
+    no_address[crate::patch::DIRECTORY_OFFSET_POS..][..4].fill(0);
+    let demo = dem::open_demo_from_bytes(&no_address).unwrap();
+    let why = refuse_damage_taken_for_the_end(&demo, &no_address).unwrap_err();
+    assert!(!why.contains(" 0:00"), "{why}");
+    // Cut off right behind the recording, it is all there.
+    no_address.truncate(directory as usize);
+    let demo = dem::open_demo_from_bytes(&no_address).unwrap();
+    assert_eq!(refuse_damage_taken_for_the_end(&demo, &no_address), Ok(()));
     // Undamaged, it splits as far as it was recorded.
     std::fs::write(&path, &whole).unwrap();
     assert_eq!(split(&path, Keep::AtLeast(60.0)).unwrap().written.len(), 2);

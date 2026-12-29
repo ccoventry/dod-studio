@@ -11,6 +11,8 @@ use crate::demo_split::{
 /// One frame as [`quick_segments`] sees it: its time, and the map it signs
 /// on to when it carries a `SvcServerInfo`.
 struct QuickFrame {
+    /// Where it starts in the file.
+    at: usize,
     time: f32,
     signon: Option<(String, u32)>,
     /// A `NextSection`: the frame that closes its entry.
@@ -26,16 +28,28 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
     quick_lengths(bytes).map(|(segments, _)| segments)
 }
 
-/// [`quick_segments`], and how many seconds of play each of them has: from
-/// the start of the map to where its piece ends. A map's own length ends
+/// How much of its demo a map takes, for telling its piece from another
+/// recording with the piece's name.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stretch {
+    /// Seconds of play, from the start of the map to where its piece ends.
+    pub seconds: f32,
+    /// Bytes its frames take, when they were walked.
+    pub bytes: Option<u64>,
+}
+
+/// [`quick_segments`], and the [`Stretch`] of each of them. A map's own length ends
 /// elsewhere when the recording closed long after its last frame, and in a
 /// demo joined from two, where the next map starts in an entry on another
 /// clock.
-pub(crate) fn quick_lengths(bytes: &[u8]) -> Option<(Vec<MapSegment>, Vec<f32>)> {
+pub(crate) fn quick_lengths(bytes: &[u8]) -> Option<(Vec<MapSegment>, Vec<Stretch>)> {
     let demo = quick_walk(bytes)?;
     let starts = starts_of(&demo.entries);
     let played = (0..starts.len())
-        .map(|i| played_seconds(&demo, &starts, i))
+        .map(|i| Stretch {
+            seconds: played_seconds(&demo, &starts, i),
+            bytes: stretch_bytes(&demo, &starts, i),
+        })
         .collect();
     let last = last_playback_entry(demo.types.iter().copied());
     let segments = segments_from_frames(
@@ -60,6 +74,24 @@ fn starts_of(entries: &[Vec<QuickFrame>]) -> Vec<(usize, usize)> {
         }
     }
     starts
+}
+
+/// How many bytes the frames of map `i` of `starts` take: up to the next map's
+/// first, or the last frame of the demo. `None` in a demo whose entries are not
+/// in the file's order.
+fn stretch_bytes(demo: &QuickDemo, starts: &[(usize, usize)], i: usize) -> Option<u64> {
+    let start_of = |&(ei, fi): &(usize, usize)| demo.entries.get(ei)?.get(fi).map(|f| f.at);
+    let end = match starts.get(i + 1) {
+        Some(next) => start_of(next)?,
+        None => demo
+            .entries
+            .iter()
+            .filter_map(|e| e.last())
+            .map(|f| f.at)
+            .max()?,
+    };
+    end.checked_sub(start_of(&starts[i])?)
+        .map(|bytes| bytes as u64)
 }
 
 /// How many seconds of play map `i` of `starts` has, or 0 without a playback
@@ -148,6 +180,7 @@ fn quick_walk(bytes: &[u8]) -> Option<QuickDemo> {
                 _ => return None,
             };
             frames.push(QuickFrame {
+                at,
                 time,
                 signon,
                 closing: kind == 5,
