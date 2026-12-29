@@ -540,6 +540,17 @@ pub fn combine_failed(log: &str) -> String {
     }
 }
 
+/// FFmpeg reported no error, but only `written_secs` of the clips' `total_secs` are there.
+pub fn combine_came_out_short(written_secs: f64, total_secs: f64, log: &str) -> String {
+    let length = crate::utils::duration_text::duration_text;
+    let said = if log.is_empty() { "nothing" } else { log };
+    format!(
+        "only {} of {} came out, so it was not saved: a clip could not be opened, or read to its end. FFmpeg said: {said}",
+        length(written_secs),
+        length(total_secs),
+    )
+}
+
 // ── hlcr/take_frames.rs (#1069) ───────────────────────────────────────────
 
 pub const TAKE_FRAMES_CANCELLED: &str = "cancelled";

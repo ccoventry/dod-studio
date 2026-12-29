@@ -7,6 +7,8 @@
 //! and the whole video is re-encoded to H.264 and AAC; a clip with no sound
 //! gets silence for its length.
 
+mod joined_length;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -23,6 +25,8 @@ use super::{clip_id, kill_times};
 pub struct ClipInfo {
     pub path: String,
     pub duration_secs: f64,
+    /// The first timestamp in the file: 0 for nearly every clip.
+    pub start_secs: f64,
     pub video_codec: String,
     /// The codec tag FFmpeg prints beside the codec ("apch" for ProRes HQ,
     /// "apcn" for 422, "apcs" for LT), when it prints one.
@@ -35,6 +39,9 @@ pub struct ClipInfo {
     pub audio_codec: Option<String>,
     pub sample_rate: Option<u32>,
     pub channels: Option<String>,
+    /// What the video's timestamps count in, as FFmpeg prints it ("15360",
+    /// "30k"): 1/15360 s in FFmpeg's own 60 fps MP4, 1/60 s in OBS's.
+    pub time_base: String,
 }
 
 /// How a set of clips would be joined.
@@ -79,7 +86,11 @@ pub fn parse_report(path: &str, report: &str) -> Option<ClipInfo> {
     let mut have_video = false;
     for line in report.lines().map(str::trim) {
         if let Some(rest) = line.strip_prefix("Duration: ") {
-            info.duration_secs = parse_clock(rest.split(',').next().unwrap_or(""))?;
+            let mut fields = rest.split(',');
+            info.duration_secs = parse_clock(fields.next().unwrap_or(""))?;
+            info.start_secs = fields
+                .find_map(|f| f.trim().strip_prefix("start: ")?.parse().ok())
+                .unwrap_or(0.0);
         } else if let Some(at) = line.find(": Video: ").filter(|_| !have_video) {
             let fields: Vec<&str> = split_fields(&line[at + 9..]);
             info.video_codec = first_word(fields.first()?);
@@ -96,6 +107,10 @@ pub fn parse_report(path: &str, report: &str) -> Option<ClipInfo> {
                 .unwrap_or("")
                 .trim()
                 .to_string();
+            info.time_base = fields
+                .iter()
+                .find_map(|f| f.trim().split_once(" tbn"))
+                .map_or(String::new(), |(base, _)| base.to_string());
             have_video = true;
         } else if let Some(at) = line
             .find(": Audio: ")
@@ -169,7 +184,7 @@ fn parse_clock(text: &str) -> Option<f64> {
 }
 
 /// Whether `clips` can be joined without re-encoding: same container,
-/// video codec and tag, size, frame rate and pixel format, and the same
+/// video codec and tag, size, frame rate, time base and pixel format, the same
 /// audio (or none on all of them). The tag keeps ProRes HQ and 422 clips,
 /// which share a codec and pixel format, out of one copied stream that the
 /// file would label with only the first clip's profile.
@@ -192,6 +207,9 @@ pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
             && c.audio_codec == first.audio_codec
             && c.sample_rate == first.sample_rate
             && c.channels == first.channels
+            // A copy reads every clip's timestamps in the first one's time base:
+            // clips of two of them came out minutes long, or racing.
+            && c.time_base == first.time_base
     })
 }
 
@@ -326,7 +344,7 @@ impl Drop for ListFile {
 /// Joins `plan`'s clips into `output`. `progress` gets the fraction done
 /// (0..1), at most every 33 ms; `cancel` stops FFmpeg and removes the
 /// half-written file. A file already at `output` is replaced only once the
-/// join has finished.
+/// join has finished and holds every clip.
 pub async fn combine(
     ffmpeg: &Path,
     plan: &CombinePlan,
@@ -377,7 +395,7 @@ pub async fn combine(
     let done_us = Arc::new(AtomicU64::new(0));
     let stdout = child.stdout.take();
     let reader_done = Arc::clone(&done_us);
-    tokio::spawn(async move {
+    let times = tokio::spawn(async move {
         let Some(stdout) = stdout else { return };
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
@@ -421,6 +439,20 @@ pub async fn combine(
         tokio::time::sleep(std::time::Duration::from_millis(16)).await;
     };
     if status.success() {
+        // For FFmpeg's last word on how far it got. Only a panic in the reader
+        // fails this, and the file's own length is there too.
+        let _ = times.await;
+        let reported_secs = done_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+        let written_secs = joined_length::written_secs(ffmpeg, &held.partial, reported_secs).await;
+        if !joined_length::holds_every_clip(&plan.clips, written_secs) {
+            let _ = std::fs::remove_file(&held.partial);
+            let log = errors.await.unwrap_or_default();
+            return Err(crate::messages::combine_came_out_short(
+                written_secs,
+                plan.total_secs,
+                log.trim(),
+            ));
+        }
         in_flight
             .finish_replacing(&held)
             .map_err(|e| crate::messages::combine_rename_failed(held.partial.display(), e))?;
@@ -515,6 +547,7 @@ mod tests {
             ClipInfo {
                 path: "a.mp4".into(),
                 duration_secs: 5.03,
+                start_secs: 0.0,
                 video_codec: "h264".into(),
                 video_tag: Some("avc1".into()),
                 pix_fmt: "yuv420p".into(),
@@ -524,6 +557,7 @@ mod tests {
                 audio_codec: Some("aac".into()),
                 sample_rate: Some(48000),
                 channels: Some("stereo".into()),
+                time_base: "15360".into(),
             }
         );
         let b = parse_report("b.mov", PRORES_SILENT).unwrap();
@@ -584,6 +618,16 @@ mod tests {
             ..ClipInfo::default()
         };
         assert_eq!(concat_list(&[clip]), "file 'C:/clips/it'\\''s here.mp4'\n");
+    }
+
+    /// The two clips read the same but for the time base: OBS's MP4 counts in
+    /// frames, FFmpeg's in 1/15360 s, and a copy reads one with the other's.
+    #[test]
+    fn clips_with_different_time_bases_are_re_encoded() {
+        let ours = parse_report("C:/r/a.mp4", H264).unwrap();
+        let obs = parse_report("C:/r/b.mp4", &H264.replace("15360 tbn", "60 tbn")).unwrap();
+        assert!(!can_stream_copy(&[ours, obs.clone()]));
+        assert!(can_stream_copy(&[obs.clone(), obs]));
     }
 
     #[test]
