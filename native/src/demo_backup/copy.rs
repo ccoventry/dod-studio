@@ -119,6 +119,8 @@ enum CopyError {
     NotFromScan(PathBuf),
     /// The scanned folder it is in isn't there any more.
     FolderGone(PathBuf),
+    /// The folder it goes to is, or is behind, a link whose target is gone.
+    DeadLink(PathBuf),
     /// The folder it goes to is one of the scanned folders by another path.
     LeadsBack(PathBuf),
     /// A file there may be the demo itself, in a folder with two names.
@@ -147,6 +149,7 @@ impl std::fmt::Display for CopyError {
             Self::Read(e) => return e.fmt(f),
             Self::NotFromScan(path) => messages::not_from_scan(path.display()),
             Self::FolderGone(path) => messages::folder_gone(path.display()),
+            Self::DeadLink(link) => messages::dead_link(link.display()),
             Self::LeadsBack(path) => messages::leads_back(path.display()),
             Self::MayBeDemo(path) => messages::may_be_the_demo(path.display()),
             Self::Write { path, source } => messages::could_not_write(path.display(), source),
@@ -648,7 +651,10 @@ impl CopyJob<'_, '_> {
             .take_while(is_new)
             .map(Path::to_path_buf)
             .collect();
-        fs::create_dir_all(folder).map_err(write_error(folder))?;
+        fs::create_dir_all(folder).map_err(|e| match dead_link_at(folder) {
+            Some(link) => CopyError::DeadLink(link),
+            None => write_error(folder)(e),
+        })?;
         self.made_folders.extend(new);
         if !self.tidied.iter().any(|done| done == folder) {
             remove_left_behind(folder);
@@ -688,6 +694,15 @@ impl CopyJob<'_, '_> {
             self.tools.cache.remember_copy_of(&to, stamp, hashes, &demo);
         }
     }
+}
+
+/// The link that `folder` is or is behind, when what it leads to is gone.
+fn dead_link_at(folder: &Path) -> Option<PathBuf> {
+    let there = folder
+        .ancestors()
+        .find(|f| fs::symlink_metadata(f).is_ok())?;
+    let is_link = fs::symlink_metadata(there).is_ok_and(|m| m.file_type().is_symlink());
+    (is_link && !there.is_dir()).then(|| there.to_path_buf())
 }
 
 fn copied(from: &Path, to: &Path, made: bool) -> CopiedDemo {

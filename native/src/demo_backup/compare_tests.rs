@@ -96,6 +96,10 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
 
     let scan = f.scan();
     assert_eq!(likeness(&scan), [None, Some(Likeness::Whole)]);
+    // And the next check still says which file to keep.
+    let warned = &scan.demos[0].no_backup;
+    assert!(warned[0].contains("Keep both"), "{warned:?}");
+    assert_eq!((warned.len(), scan.demos[1].no_backup.len()), (1, 0));
     assert!(scan.demos[1].copies[0].read_whole_at.is_some());
 }
 
@@ -192,6 +196,30 @@ fn a_backup_folder_that_goes_away_during_a_read_says_nothing_of_the_copy() {
         },
     );
     assert!(gone);
+    assert_eq!((report.compared, report.failed), (vec![], vec![]));
+    assert!(report.stopped.is_some());
+}
+
+/// The last bytes came, and then the drive went: the file has no date to go by,
+/// as one that was written to. Windows deletes no folder with an open file.
+#[cfg(unix)]
+#[test]
+fn a_drive_gone_as_the_copy_was_read_is_not_a_changed_file() {
+    let f = Folders::new("compare_pulled_last");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let report = compare_with(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| {
+            if p.done_bytes > p.total_bytes / 2 {
+                let _ = fs::remove_dir_all(f.path("backup"));
+            }
+        },
+    );
     assert_eq!((report.compared, report.failed), (vec![], vec![]));
     assert!(report.stopped.is_some());
 }

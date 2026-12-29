@@ -248,7 +248,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
       el.textContent = text;
       where.append(el);
     };
-    (demo.noBackup ?? []).forEach((why) => note(shownPath(why), 'backup-failed'));
+    (demo.no_backup ?? []).forEach((why) => note(shownPath(why), 'backup-failed'));
     if (demo.failed) note(demo.failed, 'backup-failed');
     else if (copied && demo.in_cloud) note(S.IN_CLOUD_NOTE, 'text-muted');
     const tr = document.createElement('tr');
@@ -323,8 +323,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   /** The status line about a job that ended; what the check couldn't look at
-   *  stands, since a copy of it was never looked for. */
-  const sayEnded = (line) => say([line, notCheckedLine(scan)].filter(Boolean).join(' '));
+   *  stands, since a copy of it was never looked for, and so does a backup
+   *  folder on the demos' own drive. */
+  const sayEnded = (line) => say([line, notCheckedLine(scan), sameDriveLine()].filter(Boolean).join(' '));
+
+  const sameDriveLine = () => (scan.same_drive.length ? S.sameDrive(scan.same_drive) : '');
 
   function checkedLine() {
     const gone = goneSince(scan, folderStates());
@@ -334,7 +337,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
       roomLine(toCopy(), target()),
       notCheckedLine(scan),
       gone.length ? S.goneSince(gone) : '',
-      scan.same_drive.length ? S.sameDrive(scan.same_drive) : '',
+      sameDriveLine(),
     ].filter(Boolean).join(' ');
   }
 

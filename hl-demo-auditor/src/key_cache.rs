@@ -60,6 +60,21 @@ impl KeyEntry {
     fn holds_for(&self, stamp: Stamp) -> bool {
         stamp.modified_ns != 0 && self.size == stamp.size && self.modified_ns == stamp.modified_ns
     }
+
+    /// Adds what `old` knows of the same unchanged file and this one doesn't.
+    fn learn_from(&mut self, old: &Self) {
+        let is_same_file = old.size == self.size
+            && old.modified_ns == self.modified_ns
+            && old.volume == self.volume;
+        if !is_same_file {
+            return;
+        }
+        self.tail = self.tail.or(old.tail);
+        self.copy_of = self.copy_of.take().or_else(|| old.copy_of.clone());
+        if self.full.is_none() {
+            (self.full, self.full_at) = (old.full, old.full_at);
+        }
+    }
 }
 
 /// One zip as the audit last saw it: its `.dem` entries, or why it could
@@ -77,6 +92,23 @@ pub struct ArchiveEntry {
 impl ArchiveEntry {
     fn holds_for(&self, stamp: Stamp) -> bool {
         stamp.modified_ns != 0 && self.size == stamp.size && self.modified_ns == stamp.modified_ns
+    }
+
+    /// Adds what `old` read in full of the same unchanged zip and this one
+    /// didn't.
+    fn learn_from(&mut self, old: &Self) {
+        if old.size != self.size || old.modified_ns != self.modified_ns {
+            return;
+        }
+        for demo in &mut self.demos {
+            if demo.hashes.is_some() || demo.error.is_some() {
+                continue;
+            }
+            if let Some(was) = old.demos.iter().find(|d| d.name == demo.name) {
+                demo.hashes = was.hashes;
+                demo.error = was.error.clone();
+            }
+        }
     }
 }
 
@@ -111,15 +143,87 @@ enum Change {
     Pruned(KeyEntry),
 }
 
+/// What a run changed and hasn't saved.
+#[derive(Clone, Debug, Default)]
+pub struct Changes {
+    entries: HashMap<String, Change>,
+    /// `None` for a zip that is gone.
+    archives: HashMap<String, Option<ArchiveEntry>>,
+}
+
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.archives.is_empty()
+    }
+
+    /// Writes the changes over `entries` and `archives`. A hash that is there
+    /// for the same unchanged file stays when the change doesn't have it.
+    fn put_in(
+        self,
+        entries: &mut HashMap<String, KeyEntry>,
+        archives: &mut HashMap<String, ArchiveEntry>,
+    ) {
+        for (key, change) in self.archives {
+            match change {
+                Some(mut entry) => {
+                    if let Some(old) = archives.get(&key) {
+                        entry.learn_from(old);
+                    }
+                    archives.insert(key, entry);
+                }
+                None => {
+                    archives.remove(&key);
+                }
+            }
+        }
+        for (key, change) in self.entries {
+            match change {
+                Change::Set(mut entry) => {
+                    if let Some(old) = entries.get(&key) {
+                        entry.learn_from(old);
+                    }
+                    entries.insert(key, entry);
+                }
+                Change::Pruned(entry) if entries.get(&key) != Some(&entry) => {}
+                Change::Pruned(_) | Change::Forgot => {
+                    entries.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// Adds the changes that a run before this one couldn't save. Where both
+    /// have something of a file, this one's is the newer.
+    fn add_older(&mut self, older: Self) {
+        for (key, old) in older.entries {
+            match (self.entries.get_mut(&key), old) {
+                (None, old) => {
+                    self.entries.insert(key, old);
+                }
+                (Some(Change::Set(entry)), Change::Set(old)) => entry.learn_from(&old),
+                _ => {}
+            }
+        }
+        for (key, old) in older.archives {
+            match (self.archives.get_mut(&key), old) {
+                (None, old) => {
+                    self.archives.insert(key, old);
+                }
+                (Some(Some(entry)), Some(old)) => entry.learn_from(&old),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The remembered entries, plus what this run changed: [`KeyCache::save`]
 /// writes only those changes over the file as it is then, so a delete that
 /// saved while a scan ran keeps what it remembered.
 #[derive(Debug, Default)]
 pub struct KeyCache {
     entries: HashMap<String, KeyEntry>,
-    changes: HashMap<String, Change>,
     archives: HashMap<String, ArchiveEntry>,
-    archive_changes: HashMap<String, Option<ArchiveEntry>>,
+    changes: Changes,
     seen: HashSet<String>,
     volumes: Volumes,
     /// Where a file that couldn't be made out went, until a save has said so.
@@ -253,7 +357,7 @@ impl KeyCache {
     fn set_archive(&mut self, key: String, entry: ArchiveEntry) {
         if self.archives.get(&key) != Some(&entry) {
             self.archives.insert(key.clone(), entry.clone());
-            self.archive_changes.insert(key, Some(entry));
+            self.changes.archives.insert(key, Some(entry));
         }
     }
 
@@ -287,7 +391,7 @@ impl KeyCache {
     fn set(&mut self, key: String, entry: KeyEntry) {
         if self.entries.get(&key) != Some(&entry) {
             self.entries.insert(key.clone(), entry.clone());
-            self.changes.insert(key, Change::Set(entry));
+            self.changes.entries.insert(key, Change::Set(entry));
         }
     }
 
@@ -380,7 +484,7 @@ impl KeyCache {
     pub fn forget(&mut self, path: &Path) {
         let key = text(path);
         self.entries.remove(&key);
-        self.changes.insert(key, Change::Forgot);
+        self.changes.entries.insert(key, Change::Forgot);
     }
 
     /// Notes that this run's walk found `path`.
@@ -431,17 +535,31 @@ impl KeyCache {
         };
         for key in gone_demos {
             if let Some(entry) = self.entries.remove(&key) {
-                self.changes.insert(key, Change::Pruned(entry));
+                self.changes.entries.insert(key, Change::Pruned(entry));
             }
         }
         for key in gone_zips {
             self.archives.remove(&key);
-            self.archive_changes.insert(key, None);
+            self.changes.archives.insert(key, None);
         }
     }
 
+    /// What a save that failed left, for the runs after this one.
+    pub fn unsaved(&self) -> Changes {
+        self.changes.clone()
+    }
+
+    /// Takes in what a run before this one couldn't save, to know it and to
+    /// save it.
+    pub fn take_in(&mut self, unsaved: Changes) {
+        unsaved
+            .clone()
+            .put_in(&mut self.entries, &mut self.archives);
+        self.changes.add_older(unsaved);
+    }
+
     pub fn has_changes(&self) -> bool {
-        !self.changes.is_empty() || !self.archive_changes.is_empty()
+        !self.changes.is_empty()
     }
 
     /// Writes this run's changes over `file` as it is now. A hash someone
@@ -465,53 +583,7 @@ impl KeyCache {
         let (saved, is_broken) = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
-        for (key, change) in self.archive_changes.clone() {
-            match change {
-                Some(mut entry) => {
-                    if let Some(old) = archives.get(&key)
-                        && old.size == entry.size
-                        && old.modified_ns == entry.modified_ns
-                    {
-                        // What another run read in full and this one didn't.
-                        for demo in &mut entry.demos {
-                            if demo.hashes.is_some() || demo.error.is_some() {
-                                continue;
-                            }
-                            if let Some(was) = old.demos.iter().find(|d| d.name == demo.name) {
-                                demo.hashes = was.hashes;
-                                demo.error = was.error.clone();
-                            }
-                        }
-                    }
-                    archives.insert(key, entry);
-                }
-                None => {
-                    archives.remove(&key);
-                }
-            }
-        }
-        for (key, change) in self.changes.clone() {
-            match change {
-                Change::Set(mut entry) => {
-                    if let Some(old) = entries.get(&key)
-                        && old.size == entry.size
-                        && old.modified_ns == entry.modified_ns
-                        && old.volume == entry.volume
-                    {
-                        entry.tail = entry.tail.or(old.tail);
-                        entry.copy_of = entry.copy_of.or(old.copy_of.clone());
-                        if entry.full.is_none() {
-                            (entry.full, entry.full_at) = (old.full, old.full_at);
-                        }
-                    }
-                    entries.insert(key, entry);
-                }
-                Change::Pruned(entry) if entries.get(&key) != Some(&entry) => {}
-                Change::Pruned(_) | Change::Forgot => {
-                    entries.remove(&key);
-                }
-            }
-        }
+        self.changes.clone().put_in(&mut entries, &mut archives);
         let json = serde_json::to_vec(&CacheFile {
             version: VERSION,
             entries,
@@ -535,8 +607,7 @@ impl KeyCache {
             self.set_aside = Some(aside);
         }
         rename(&tmp, file)?;
-        self.changes.clear();
-        self.archive_changes.clear();
+        self.changes = Changes::default();
         Ok(self.set_aside.take())
     }
 }

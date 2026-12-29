@@ -238,12 +238,13 @@ test('what the check could not look at stays named after a backup', async ({ pag
   await openTab(page);
   await check(page, found(FOUND, { left_out: [`${DEMOS}\\shut`], unread_backups: [`${USB}\\bad.dem`], same_drive: [USB], test_demos: 2 }));
   const warnings = `Not looked in (links, or folders Studio can't open): ${DEMOS}\\shut. Couldn't be read, so not counted as backups: ${USB}\\bad.dem.`;
-  await expect(status(page)).toContainText(`${warnings} ${USB} is on the same drive as the demos, so a drive that fails takes both.`);
+  const sameDrive = `${USB} is on the same drive as the demos, so a drive that fails takes both.`;
+  await expect(status(page)).toContainText(`${warnings} ${sameDrive}`);
   await expect(status(page)).toContainText('1 size match. 2 test demos left out. 160.0 MB to copy');
   await page.click('#backup-copy-btn');
   await finish(page, 'Copy', { copied: [{ from: FOUND[1].path, to: `${USB}\\Demos\\flash.dem`, made: true }], failed: [], cancelled: false, stopped: null });
   await expect(status(page)).toContainText('1 demo copied and checked');
-  await expect(status(page)).toContainText(warnings);
+  await expect(status(page)).toContainText(`${warnings} ${sameDrive}`);
 });
 
 test('a copy that only looks right is backed up once it was compared in full', async ({ page }) => {
@@ -278,6 +279,13 @@ test('a copy that only looks right is backed up once it was compared in full', a
   expect(await calls(page, 'compare_demo_backups')).toEqual([{
     demos: [flash, kalt].map((d) => ({ demo: d.path, copies: [d.copies[0].path] })), folders: [DEMOS], backups: [USB, CLOUD],
   }]);
+});
+
+test('a copy that an earlier compare found different is still named after a new check', async ({ page }) => {
+  await openTab(page);
+  await check(page, found([demo('flash.dem', [], { no_backup: [`\\\\?\\${USB}\\flash.dem: keep both until you know which.`] })]));
+  await expect(rows(page).locator('.backup-state')).toHaveText('Not backed up');
+  await expect(rows(page).locator('.backup-failed')).toHaveText(`${USB}\\flash.dem: keep both until you know which.`);
 });
 
 test('a place that was not compared in full says so beside one that was', async ({ page }) => {

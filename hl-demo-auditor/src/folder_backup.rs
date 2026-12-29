@@ -55,6 +55,9 @@ pub struct DemoStatus {
     pub size: u64,
     /// The surest match first, then by path.
     pub copies: Vec<FolderCopy>,
+    /// Files that start and end as the demo does and differ in between, as an
+    /// earlier read of all of both found: one of the two is damaged.
+    pub differ_inside: Vec<PathBuf>,
     /// The demo can't be read, so whether it is backed up can't be told.
     pub unreadable: bool,
 }
@@ -180,6 +183,11 @@ pub fn find_folder_backups(
                 path: demo.path.clone(),
                 size,
                 copies: copies_among(demo, same_size, crowded.contains(&size)),
+                differ_inside: same_size
+                    .iter()
+                    .filter(|file| differ_inside(&demo.contents, &file.contents))
+                    .map(|file| file.path.clone())
+                    .collect(),
                 unreadable: demo.stamp.is_none() || demo.contents == Contents::Unreadable,
             }
         })
@@ -321,21 +329,26 @@ fn sizes_of_different_demos(demos: &[Side]) -> HashSet<u64> {
     crowded
 }
 
+/// Whether two files of one size start and end the same, as far as both are
+/// read.
+fn have_the_same_ends(a: &Contents, b: &Contents) -> bool {
+    let ends = |contents: &Contents| match contents {
+        Contents::Known { head, tail, .. } => Some((*head, *tail)),
+        _ => None,
+    };
+    ends(a).is_some() && ends(a) == ends(b)
+}
+
+/// Whether two files of one size with the same ends differ in between, as far
+/// as all of both was read.
+fn differ_inside(a: &Contents, b: &Contents) -> bool {
+    let whole_files = a.whole_file().zip(b.whole_file());
+    have_the_same_ends(a, b) && whole_files.is_some_and(|(a, b)| a.hash != b.hash)
+}
+
 /// Whether two files of one size hold the same demo, as far as both are read.
 fn surely_same(a: &Contents, b: &Contents) -> bool {
-    let (
-        Contents::Known { head, tail, full },
-        Contents::Known {
-            head: other_head,
-            tail: other_tail,
-            full: other_full,
-        },
-    ) = (a, b)
-    else {
-        return false;
-    };
-    let whole_files_differ = matches!((full, other_full), (Some(a), Some(b)) if a.hash != b.hash);
-    head == other_head && tail == other_tail && !whole_files_differ
+    have_the_same_ends(a, b) && !differ_inside(a, b)
 }
 
 /// The copies of `demo` among `same_size`, the backup files of its size.

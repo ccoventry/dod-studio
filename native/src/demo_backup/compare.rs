@@ -336,17 +336,19 @@ impl CompareJob<'_, '_> {
         if let Some(is_demo) = self.ask_if_the_demo((demo, demo_root), (copy, backup)) {
             return Ok(Err(is_demo));
         }
-        let original = self.read(demo, 0, size)?;
+        let original = self
+            .read(demo, 0, size)
+            .map_err(|e| gone_or(e, demo_root))?;
         let there = match self.read(copy, size / 2, size) {
             Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
                 return Ok(Err(unreadable(copy, source)));
             }
-            Err(ReadError::Failed { .. }) => return Err(CompareError::FolderGone(text(backup))),
-            read => read?,
+            read => read.map_err(|e| gone_or(e, backup))?,
         };
         // Reading the other one can take minutes.
         if stamp_unopened(demo) != Some(original.stamp) {
-            return Err(ReadError::Changed(demo.to_path_buf()).into());
+            let changed = ReadError::Changed(demo.to_path_buf());
+            return Err(gone_or(changed, demo_root));
         }
         let (demo, copy_of_it) = (original.hashes, there.hashes);
         if demo == copy_of_it {
@@ -420,6 +422,17 @@ impl CompareJob<'_, '_> {
         self.report.from_memory += usize::from(read.from_memory);
         read.remember(path, cache);
         Ok(read)
+    }
+}
+
+/// Why a read of a file in the listed `folder` failed: a drive pulled out also
+/// leaves a file with no date to go by, as one that was written to.
+fn gone_or(e: ReadError, folder: &Path) -> CompareError {
+    match e {
+        ReadError::Failed { .. } | ReadError::Changed(_) if !folder.is_dir() => {
+            CompareError::FolderGone(text(folder))
+        }
+        e => e.into(),
     }
 }
 

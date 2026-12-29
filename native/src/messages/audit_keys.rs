@@ -16,7 +16,7 @@ pub fn set_aside(file: impl Display, aside: impl Display) -> String {
 
 pub fn not_saved(file: impl Display, err: impl Display) -> String {
     format!(
-        "[audit] {file} could not be saved, so the next scan reads more demos again and {COSTS}: {err}"
+        "[audit] {file} could not be saved. Studio still knows what it read and saves it with the next check; if it is closed before that, demos are read again and {COSTS}: {err}"
     )
 }
 

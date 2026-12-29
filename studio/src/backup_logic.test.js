@@ -155,18 +155,18 @@ describe('Compare in Full', () => {
     const [a, d] = afterCompare([demo('a', [bySize, ends, other]), demo('d', [ends])], done);
     // The day is the one the copy was read, not today.
     expect(a.copies).toEqual([{ ...other, likeness: 'whole', read_whole_at: 5 }, bySize]);
-    expect([demoState(a), a.noBackup]).toEqual(['whole', ['E:\\b\\x.dem different']]);
+    expect([demoState(a), a.no_backup]).toEqual(['whole', ['E:\\b\\x.dem different']]);
     expect(demoState(d)).toBe('ends');
   });
 
   it('offers a demo for a backup when its copy is damaged, unreadable or the demo itself', () => {
     for (const found of ['different', 'unreadable', 'the_demo']) {
       const [a] = afterCompare([demo('a', [ends])], report([result('a', ends, found)]));
-      expect([demoState(a), a.noBackup]).toEqual(['missing', [`E:\\b\\x.dem ${found}`]]);
+      expect([demoState(a), a.no_backup]).toEqual(['missing', [`E:\\b\\x.dem ${found}`]]);
       expect(demosToCopy([a])).toEqual([a]);
     }
     const [doubt] = afterCompare([demo('a', [ends])], report([result('a', ends, 'may_be_demo')]));
-    expect([demoState(doubt), doubt.noBackup]).toEqual(['doubt', []]);
+    expect([demoState(doubt), doubt.no_backup]).toEqual(['doubt', []]);
   });
 
   it('asks before it downloads a demo whose copy turned out to be none', () => {
@@ -183,9 +183,9 @@ describe('Compare in Full', () => {
   it('keeps the reasons of two compares, and one that failed beside one that differed', () => {
     const failed = { failed: [{ path: 'a', why: 'y is in use' }] };
     const [once] = afterCompare([demo('a', [ends, other])], report([result('a', ends, 'different')], failed));
-    expect([demoState(once), once.failed, once.noBackup.length]).toEqual(['ends', 'Not compared: y is in use', 1]);
+    expect([demoState(once), once.failed, once.no_backup.length]).toEqual(['ends', 'Not compared: y is in use', 1]);
     const [twice] = afterCompare([once], report([result('a', other, 'unreadable')]));
-    expect([demoState(twice), twice.noBackup.length]).toEqual(['missing', 2]);
+    expect([demoState(twice), twice.no_backup.length]).toEqual(['missing', 2]);
   });
 
   it('says beside each copy how sure it is, where the row does not', () => {

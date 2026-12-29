@@ -4,8 +4,7 @@
 // lines, and the rows after a copy or a compare. backup_pane.js draws them.
 //
 // A demo here is the backend's `ScannedDemo` (native::demo_backup), with
-// `failed` added, what the last job couldn't do with it, and `noBackup`, why
-// each match that Compare in Full ruled out is no backup.
+// `failed` added, what the last job couldn't do with it.
 import { STRINGS } from './strings.js';
 import { gbOrMbText } from './byte_size.js';
 import { shownPath } from './path_display.js';
@@ -171,7 +170,7 @@ export function afterCompare(demos, report) {
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), failed, copies, noBackup: [...(demo.noBackup ?? []), ...noBackup] };
+    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
   });
 }
 

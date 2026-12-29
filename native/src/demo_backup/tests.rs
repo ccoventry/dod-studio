@@ -671,6 +671,8 @@ fn a_link_whose_drive_is_off_stays() {
     fs::remove_dir(f.path("off")).unwrap();
     let report = f.copy(&[&demo]);
     assert_eq!(report.failed.len(), 1, "{report:?}");
+    let why = &report.failed[0].why;
+    assert!(why.contains("is a link to a folder that can't"), "{why}");
     assert!(fs::symlink_metadata(f.path("backup/demos")).is_ok());
 }
 

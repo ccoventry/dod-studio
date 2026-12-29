@@ -84,6 +84,13 @@ pub fn folder_gone(folder: impl Display) -> String {
     )
 }
 
+/// A folder in the backup folder is a link whose target is gone.
+pub fn dead_link(link: impl Display) -> String {
+    format!(
+        "{link} is a link to a folder that can't be reached. If that is on a USB drive or a network drive, connect it, or take the link away."
+    )
+}
+
 /// The place for a copy is among the demos.
 pub fn leads_back(folder: impl Display) -> String {
     format!(
@@ -375,6 +382,7 @@ mod tests {
                     may_be_demo: false,
                 })
                 .collect(),
+            no_backup: Vec::new(),
             in_cloud: false,
             unreadable: false,
         };

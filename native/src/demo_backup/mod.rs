@@ -150,6 +150,9 @@ pub struct ScannedDemo {
     pub path: String,
     pub size_bytes: u64,
     pub copies: Vec<BackupCopy>,
+    /// Why files that start and end as the demo does are no backup of it: a
+    /// compare found them different.
+    pub no_backup: Vec<String>,
     /// Not surely backed up, and copying it downloads it from the cloud first.
     pub in_cloud: bool,
     /// It couldn't be read, so it can't be compared.
@@ -347,10 +350,14 @@ fn judge_copies(
                 may_be_demo: false,
             });
         }
+        let differ = demo.differ_inside.iter();
         judged.push(ScannedDemo {
             path: text(&demo.path),
             size_bytes: demo.size,
             copies,
+            no_backup: differ
+                .map(|copy| messages::differs_in_the_middle(copy.display()))
+                .collect(),
             in_cloud: false,
             unreadable: demo.unreadable,
         });

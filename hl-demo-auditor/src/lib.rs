@@ -26,7 +26,7 @@ pub use backup::{ArchiveListing, ArchivedCopy, Backup, BackupIndex};
 pub use folder_backup::{
     BackupSearch, DemoStatus, FolderBackups, FolderCopy, Likeness, find_folder_backups,
 };
-pub use key_cache::{ArchiveEntry, KeyCache, KeyEntry};
+pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry};
 pub use keys::{
     ContentHashes, Stamp, canonical_unopened, content_hashes, get_file_key, stamp, stamp_unopened,
     tail_hash,

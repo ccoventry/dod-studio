@@ -4,40 +4,56 @@
 //! that it is one (#1331), so what goes wrong with the file is in the activity
 //! log.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
-use hl_demo_auditor::KeyCache;
+use hl_demo_auditor::{Changes, KeyCache};
+use lock_recover::lock_or_recover;
 
 use crate::log_markdown;
 use crate::messages::audit_keys as messages;
 use crate::sys::file_in_use::{retry_replace_in_use, retry_while_in_use};
 
+/// What the saves to each file that failed left, for the jobs after them.
+static UNSAVED: LazyLock<Mutex<HashMap<PathBuf, Changes>>> = LazyLock::new(Mutex::default);
+
 /// The cache saved at `file`, which knows another stick at the same letter from
-/// the one it read; empty when there is none, or none that can be read.
+/// the one it read; empty when there is none, or none that can be read. With
+/// what an earlier job of this Studio couldn't save there.
 pub fn load(file: &Path) -> KeyCache {
-    retry_while_in_use(|| KeyCache::read(file))
+    let mut cache = retry_while_in_use(|| KeyCache::read(file))
         .unwrap_or_else(|e| {
             log_markdown(&messages::not_read(file.display(), e));
             KeyCache::default()
         })
-        .by_drive(crate::sys::volume::serial_of)
+        .by_drive(crate::sys::volume::serial_of);
+    if let Some(unsaved) = lock_or_recover(&UNSAVED).get(file) {
+        cache.take_in(unsaved.clone());
+    }
+    cache
 }
 
 /// Saves what `cache` learned to `file`. What a failed save leaves out is saved
-/// by the next one.
+/// by the next one, whichever job's that is.
 pub fn save(cache: &mut KeyCache, file: &Path) {
+    let mut unsaved = lock_or_recover(&UNSAVED);
+    if let Some(older) = unsaved.remove(file) {
+        cache.take_in(older);
+    }
     match retry_replace_in_use(|| cache.save(file)) {
         Ok(None) => {}
         Ok(Some(aside)) => log_markdown(&messages::set_aside(file.display(), aside.display())),
-        Err(e) => log_markdown(&messages::not_saved(file.display(), e)),
+        Err(e) => {
+            unsaved.insert(file.to_path_buf(), cache.unsaved());
+            log_markdown(&messages::not_saved(file.display(), e));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use hl_demo_auditor::Stamp;
+    use hl_demo_auditor::{ContentHashes, Stamp};
 
     use super::*;
 
@@ -65,5 +81,39 @@ mod tests {
             .filter(|p| p.to_string_lossy().contains("broken"))
             .collect();
         assert_eq!(kept.len(), 1);
+    }
+
+    /// Another program held the file for as long as the first job took.
+    #[test]
+    fn what_one_job_could_not_save_the_next_one_knows_and_saves() {
+        let dir = crate::test_support::Scratch::new("audit_keys_held");
+        let (file, demo) = (dir.join("audit_keys.json"), dir.join("a.dem"));
+        let stamp = Stamp {
+            size: 10,
+            modified_ns: 1_000,
+        };
+        let whole = ContentHashes {
+            size: 10,
+            head: 7,
+            tail: 8,
+            full: 9,
+        };
+        // A folder with something in it can't be replaced by a file.
+        std::fs::create_dir_all(file.join("held")).unwrap();
+        let mut first = load(&file);
+        first.remember_contents(&demo, stamp, whole);
+        save(&mut first, &file);
+        drop(first);
+        std::fs::remove_dir_all(&file).unwrap();
+
+        // A job that learns less of the same file, and one that is dropped.
+        drop(load(&file));
+        let mut second = load(&file);
+        assert_eq!(second.entry(&demo, stamp).and_then(|e| e.full), Some(9));
+        second.put(&demo, stamp, 7);
+        save(&mut second, &file);
+        let saved = KeyCache::load(&file).entry(&demo, stamp);
+        assert_eq!(saved.and_then(|e| e.full), Some(9));
+        assert!(!lock_or_recover(&UNSAVED).contains_key(&file));
     }
 }
