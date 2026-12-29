@@ -447,10 +447,10 @@ function longDemo(times, more = {}) {
   return { ...demo, streaks: Array.from({ length: times }, (_, i) => demo.streaks.map((s) => later(s, i * 1000))).flat() };
 }
 
-/** From here on `window.__stops` gets where each Tab key press left the focus: its line, its place in
- *  that line, and whether what stays on top or below covers it. The page keeps them itself: a question
- *  to it after every key had the trace copy the whole page twice more, which took these tests to 29 of
- *  their 30 seconds on a busy CI machine. */
+/** From here on the page lists in `window.__stops` where each Tab press leaves the focus: its line, its
+ *  place in that line, and whether what stays on top or below covers it. In the bottom line Tab is held,
+ *  and not listed. Asking the page after each key instead has the trace copy all of it twice more, too
+ *  slow for a busy CI machine. */
 const recordStops = (page) => page.evaluate(() => {
   const at = () => {
     const el = document.activeElement;
@@ -498,7 +498,7 @@ for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 
     await recordStops(page);
     let stops = [];
     for (let round = 0; round < 10 && !stops.at(-1)?.foot; round += 1) stops = await pressed(page, 'Tab', 10);
-    expect(stops.pop().foot).toBe(true);
+    expect(stops.pop()?.foot, 'Tab gets to the bottom line').toBe(true);
     const down = stops.length + 1;
     expect(stops.filter(({ line }) => line === 11).length).toBeGreaterThan(4);
     expect(stops.filter(({ clear }) => !clear).map(({ what }) => what)).toEqual([]);
