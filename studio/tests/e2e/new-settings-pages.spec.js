@@ -46,8 +46,8 @@ test('Settings holds every control of today\'s Configuration but Players', async
     .filter((node) => !node.closest('.settings-page')).map((node) => node.id));
   expect(left).toEqual(['obs-settings-group']);
   expect(await page.locator('#update-modal :is(input, select)').count()).toBe(0);
-  // The three update settings came from the update window, two items from the Help menu.
-  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#update-check-btn', '#view-logs-btn']) {
+  // The four update settings came from the update window, two items from the Help menu.
+  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#config-auto-check-hlae', '#update-check-btn', '#view-logs-btn']) {
     await expect(section(page, 'app').locator(id)).toHaveCount(1);
   }
 });

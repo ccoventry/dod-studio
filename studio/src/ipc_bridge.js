@@ -1809,6 +1809,28 @@ export async function checkForUpdate(channel) {
     });
 }
 
+/** Has the backend ask GitHub for the newest HLAE, once a day at most (#1492).
+ *  Resolves to true when it asked and found a version; a failed look is
+ *  false, and the activity log's line is all that says so. */
+export async function lookForNewerHlae() {
+  return invoke("look_for_newer_hlae")
+    .catch((err) => {
+      console.error("IPC Execution Error (look_for_newer_hlae):", err);
+      return false;
+    });
+}
+
+/** The newer HLAE the last look found for the one at `hlaePath`:
+ *  `{ latest, installed, tested, untested, url }`, or null. No network. */
+export async function newerHlae(hlaePath) {
+  return invoke("newer_hlae", { hlaePath })
+    .then((newer) => newer ?? null)
+    .catch((err) => {
+      console.error("IPC Execution Error (newer_hlae):", err);
+      return null;
+    });
+}
+
 /** Downloads and installs whatever update the last checkForUpdate() call
  *  found — throws if none is pending. Progress arrives via the
  *  `update_download_progress`, `update_installing` and `update_ready`

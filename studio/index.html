@@ -2488,6 +2488,14 @@
               <span class="setting-switch-slider"></span>
             </label>
           </div>
+          <div class="setting-toggle">
+            <span class="setting-label"><span data-str="UPDATE_MODAL.HLAE_CHECK_LABEL">Look for a Newer HLAE</span><span class="info-icon" data-str-title="UPDATE_MODAL.HLAE_CHECK_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
+            <label class="setting-switch">
+              <!-- Not ticked here, unlike the two above: settings that can't be read must not turn the look on (hlae_update.js). -->
+              <input type="checkbox" id="config-auto-check-hlae" />
+              <span class="setting-switch-slider"></span>
+            </label>
+          </div>
         </div>
         <div class="input-row" style="margin-top: 12px; align-items: center; gap: 10px;">
           <button id="check-updates-now-btn" data-str="UPDATE_MODAL.CHECK_NOW_BUTTON">Check for Updates Now</button>
