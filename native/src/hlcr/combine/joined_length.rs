@@ -2,14 +2,24 @@
 //!
 //! At a clip it can't open, or can't read to its end (a drive that dropped
 //! out, a file moved or cut short since it was checked), FFmpeg ends the video
-//! there and still exits 0. `-xerror`, which the renderer's segment join ends
-//! on, can't be used here: it also ends the join of ordinary AAC clips, whose
-//! last sound packet reaches a few milliseconds into the next clip. So the
-//! length is checked instead.
+//! there, or leaves a hole of the clip's length in a copied MKV, and still
+//! exits 0. `-xerror`, which the renderer's segment join ends on, can't be used
+//! here: it also ends the join of ordinary AAC clips, whose last sound packet
+//! reaches a few milliseconds into the next clip.
+//!
+//! So the length is checked instead. When it is short, or FFmpeg printed an
+//! error, every clip is read again to find the one that can't be: a length
+//! alone also comes out short when a clip holds a longer track that the join
+//! doesn't use (a second sound track, subtitles), and that video is whole.
 
 use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use super::{ClipInfo, probe};
+use tokio::process::Command;
+
+use super::{ClipInfo, cancelled_error, out_time_us, probe};
 
 /// How far short of its clips a whole join may be: `SLACK_SECS`, and
 /// `SLACK_PER_CLIP_SECS` more for each clip, whose length FFmpeg prints to
@@ -18,17 +28,114 @@ use super::{ClipInfo, probe};
 const SLACK_SECS: f64 = 0.25;
 const SLACK_PER_CLIP_SECS: f64 = 0.02;
 
-/// Whether `written_secs` of video hold all of `clips`.
-pub(super) fn holds_every_clip(clips: &[ClipInfo], written_secs: f64) -> bool {
-    let whole: f64 = clips.iter().map(least_secs).sum();
-    let slack = SLACK_SECS + SLACK_PER_CLIP_SECS * clips.len() as f64;
-    written_secs + slack >= whole
+/// Whether `written_secs` of video hold `clips` clips of `whole_secs` in all.
+fn holds(whole_secs: f64, clips: usize, written_secs: f64) -> bool {
+    written_secs + SLACK_SECS + SLACK_PER_CLIP_SECS * clips as f64 >= whole_secs
 }
 
-/// The least `clip` adds to a join. An MKV's length counts from 0, not from
-/// its first picture, and a join leaves that wait out.
-fn least_secs(clip: &ClipInfo) -> f64 {
-    (clip.duration_secs - clip.start_secs.max(0.0)).max(0.0)
+/// How long the clip's picture and sound are, by what its file says. An MKV's
+/// length counts from 0, not from its first picture as the other containers'
+/// do, and a join leaves that wait out.
+fn said_secs(clip: &ClipInfo) -> f64 {
+    let from_zero = Path::new(&clip.path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mkv"));
+    let wait = if from_zero {
+        clip.start_secs.max(0.0)
+    } else {
+        0.0
+    };
+    (clip.duration_secs - wait).max(0.0)
+}
+
+/// An error, naming the clip where it can, unless the `written_secs` of joined
+/// video hold all of `clips`. `log` is what FFmpeg printed as it joined them.
+/// `checked(done)` is called around each clip that has to be read again.
+pub(super) async fn check(
+    ffmpeg: &Path,
+    clips: &[ClipInfo],
+    written_secs: f64,
+    log: &str,
+    cancel: &AtomicBool,
+    mut checked: impl FnMut(usize),
+) -> Result<(), String> {
+    let said: f64 = clips.iter().map(said_secs).sum();
+    if log.is_empty() && holds(said, clips.len(), written_secs) {
+        return Ok(());
+    }
+    let mut whole = 0.0;
+    for (i, clip) in clips.iter().enumerate() {
+        checked(i);
+        let read = tokio::select! {
+            read = read_through(ffmpeg, clip) => read,
+            () = cancelled(cancel) => return Err(cancelled_error()),
+        };
+        if read.damaged && (read.secs == 0.0 || !holds(said_secs(clip), 1, read.secs)) {
+            return Err(crate::messages::combine_clip_cut_short(
+                &clip.path,
+                read.secs,
+                said_secs(clip),
+                log,
+            ));
+        }
+        whole += read.secs;
+    }
+    checked(clips.len());
+    if holds(whole, clips.len(), written_secs) {
+        return Ok(());
+    }
+    Err(crate::messages::combine_came_out_short(
+        written_secs,
+        whole,
+        log,
+    ))
+}
+
+async fn cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(16)).await;
+    }
+}
+
+/// What reading a clip from end to end gave.
+struct Read {
+    /// The length of the picture and sound a join takes from it.
+    secs: f64,
+    /// It can't be opened, FFmpeg printed an error as it read it, or its file
+    /// is shorter than when the join was planned (a cut AVI gives no error).
+    damaged: bool,
+}
+
+async fn read_through(ffmpeg: &Path, clip: &ClipInfo) -> Read {
+    let gone = Read {
+        secs: 0.0,
+        damaged: true,
+    };
+    let path = Path::new(&clip.path);
+    let Ok(now) = probe(ffmpeg, path).await else {
+        return gone;
+    };
+    let mut cmd = Command::new(ffmpeg);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
+    cmd.kill_on_drop(true)
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"])
+        .args(["-progress", "pipe:1", "-f", "null", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let what = crate::messages::FFMPEG_CLIP_PROBE;
+    let Ok(out) = crate::sys::child_job::output_ending_with_studio(&mut cmd, what).await else {
+        return gone;
+    };
+    let progress = String::from_utf8_lossy(&out.stdout);
+    let us = progress.lines().rev().find_map(out_time_us).unwrap_or(0);
+    Read {
+        secs: us as f64 / 1_000_000.0,
+        damaged: !out.stderr.is_empty() || !holds(said_secs(clip), 1, said_secs(&now)),
+    }
 }
 
 /// How long the video in `file` is: the longer of what the file says and what
@@ -41,28 +148,33 @@ pub(super) async fn written_secs(ffmpeg: &Path, file: &Path, reported_secs: f64)
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ClipInfo, combine, plan, probe};
-    use super::holds_every_clip;
+    use super::super::{ClipInfo, CombineProgress, combine, is_cancelled, plan, probe};
+    use super::{holds, said_secs};
     use crate::test_support::Scratch;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const H264: &[&str] = &["-c:v", "libx264", "-pix_fmt", "yuv420p"];
     const PRORES: &[&str] = &["-c:v", "prores_aw", "-pix_fmt", "yuv422p10le"];
     const HUFFYUV: &[&str] = &["-c:v", "huffyuv", "-pix_fmt", "yuv422p"];
 
-    fn clip(duration_secs: f64, start_secs: f64) -> ClipInfo {
+    fn clip(path: &str, duration_secs: f64, start_secs: f64) -> ClipInfo {
         ClipInfo {
+            path: path.into(),
             duration_secs,
             start_secs,
             ..ClipInfo::default()
         }
     }
 
+    fn holds_every_clip(clips: &[ClipInfo], written_secs: f64) -> bool {
+        holds(clips.iter().map(said_secs).sum(), clips.len(), written_secs)
+    }
+
     #[test]
     fn a_join_missing_a_clip_is_short_and_a_rounded_length_is_not() {
-        let clips = [clip(2.0, 0.0), clip(2.0, 0.0), clip(1.0, 0.0)];
+        let clips = [2.0, 2.0, 1.0].map(|secs| clip("a.mp4", secs, 0.0));
         assert!(holds_every_clip(&clips, 5.0));
         assert!(holds_every_clip(&clips, 4.95));
         assert!(holds_every_clip(&clips, 5.4));
@@ -71,16 +183,19 @@ mod tests {
             assert!(!holds_every_clip(&clips, written), "{written}");
         }
         // Rounding adds up over many clips.
-        let many: Vec<ClipInfo> = (0..100).map(|_| clip(3.0, 0.0)).collect();
+        let many: Vec<ClipInfo> = (0..100).map(|_| clip("a.mp4", 3.0, 0.0)).collect();
         assert!(holds_every_clip(&many, 299.0));
         assert!(!holds_every_clip(&many, 297.0));
     }
 
     #[test]
     fn the_wait_before_a_clips_first_picture_is_not_missed() {
-        let clips = [clip(7.0, 5.0), clip(2.0, -0.021)];
-        assert!(holds_every_clip(&clips, 4.0));
-        assert!(!holds_every_clip(&clips, 2.0));
+        // An MKV's length holds the wait, an MP4's doesn't.
+        for late in [clip("a.MKV", 7.0, 5.0), clip("a.mp4", 2.0, 5.0)] {
+            let clips = [late, clip("b.mp4", 2.0, -0.021)];
+            assert!(holds_every_clip(&clips, 4.0));
+            assert!(!holds_every_clip(&clips, 2.0));
+        }
     }
 
     /// Makes `<dir>/<name>`: `secs` of a test picture at 60 fps, with `sound`
@@ -141,6 +256,12 @@ mod tests {
         assert!(!dir.join("joined.partial.mp4").exists());
     }
 
+    /// Cuts `file` to half its bytes.
+    fn halve(file: &Path) {
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_len(file.metadata().unwrap().len() / 2).unwrap();
+    }
+
     /// An AVI cut to half after it was checked: FFmpeg reads what is left and
     /// exits 0 without a word, joining or re-encoding.
     #[tokio::test]
@@ -157,14 +278,87 @@ mod tests {
                 "encode.mp4"
             });
             let (copied, result) = join(&ffmpeg, &[whole, half.clone()], &output, || {
-                let file = std::fs::File::options().write(true).open(&half).unwrap();
-                file.set_len(file.metadata().unwrap().len() / 2).unwrap();
+                halve(&half);
             })
             .await;
             assert_eq!(copied, expect_copy);
-            assert!(result.is_err(), "{first}");
+            let err = result.unwrap_err();
+            assert!(err.contains("half.avi"), "{first}: {err}");
+            assert!(!err.contains("FFmpeg said"), "{first}: {err}");
             assert!(!output.exists());
         }
+    }
+
+    /// An MKV holds the length it should have, so a copied join has a hole
+    /// where the cut clip ends and is as long as ever.
+    #[tokio::test]
+    #[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+    async fn a_clip_cut_short_in_the_middle_of_an_mkv_join_is_an_error() {
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
+        let dir = Scratch::new("combine_mkv_hole");
+        let clips = ["a.mkv", "cut.mkv", "c.mkv"]
+            .map(|name| make(&ffmpeg, &dir, name, (4.0, Some(4.0)), H264));
+        halve(&clips[1]);
+        let output = dir.join("joined.mkv");
+        let (copied, result) = join(&ffmpeg, &clips, &output, || {}).await;
+        assert!(copied);
+        let err = result.unwrap_err();
+        assert!(err.contains("cut.mkv"), "{err}");
+        assert!(!output.exists());
+        assert!(!dir.join("joined.partial.mkv").exists());
+    }
+
+    /// A second sound track or subtitles past the end of the picture: the file
+    /// says their length, and the join takes neither.
+    #[tokio::test]
+    #[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+    async fn a_clip_with_a_longer_track_nobody_joins_is_saved() {
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
+        let dir = Scratch::new("combine_longer_track");
+        let with = |more: &[&'static str]| [more, H264].concat();
+        let tracks = ["-map", "0", "-map", "1", "-map", "2"];
+        let voice = with(&[&["-f", "lavfi", "-i", "sine=duration=3"], &tracks[..]].concat());
+        let text = "data:text/plain,1\n00:00:00,100 --> 00:00:05,000\nhi\n";
+        let text = with(&[&["-f", "srt", "-i", text], &tracks[..]].concat());
+        let sound = Some(2.0);
+        let a = make(&ffmpeg, &dir, "a.mp4", (2.0, sound), &voice);
+        let b = make(&ffmpeg, &dir, "b.mp4", (2.0, sound), &voice);
+        let subbed = make(&ffmpeg, &dir, "subbed.mkv", (2.0, sound), &text);
+        let plain = make(&ffmpeg, &dir, "plain.mov", (2.0, sound), H264);
+        for (clips, expect_copy) in [
+            (vec![a.clone(), b.clone()], true),
+            (vec![plain.clone(), a.clone()], false),
+            (vec![plain.clone(), a, plain.clone()], false),
+            (vec![plain, subbed], false),
+        ] {
+            let output = dir.join("joined.mp4");
+            let (copied, result) = join(&ffmpeg, &clips, &output, || {}).await;
+            assert_eq!(copied, expect_copy, "{clips:?}");
+            assert_eq!(result, Ok(()), "{clips:?}");
+        }
+    }
+
+    /// Reading long clips again takes a while, and Cancel still works then.
+    #[tokio::test]
+    #[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+    async fn cancel_works_while_the_clips_are_read_again() {
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
+        let dir = Scratch::new("combine_cancel_check");
+        let clips =
+            ["a.mkv", "b.mkv"].map(|name| make(&ffmpeg, &dir, name, (2.0, Some(2.0)), H264));
+        let output = dir.join("joined.mkv");
+        let plan = plan(&ffmpeg, &clips).await.unwrap();
+        halve(&clips[0]);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = combine(&ffmpeg, &plan, &output, Arc::clone(&cancel), |p| {
+            if matches!(p, CombineProgress::Checking { .. }) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .await;
+        assert!(is_cancelled(&result.unwrap_err()));
+        assert!(!output.exists());
+        assert!(!dir.join("joined.partial.mkv").exists());
     }
 
     /// Joins that hold every clip are never refused, whatever the container,

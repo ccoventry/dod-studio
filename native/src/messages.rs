@@ -546,15 +546,32 @@ pub fn combine_failed(log: &str) -> String {
     }
 }
 
+/// FFmpeg reported no error, but only `read_secs` of a clip's `its_secs` can be read.
+pub fn combine_clip_cut_short(clip: &str, read_secs: f64, its_secs: f64, log: &str) -> String {
+    let length = crate::utils::duration_text::duration_text;
+    let (read, its) = (length(read_secs), length(its_secs));
+    format!(
+        "the video was not saved: only {read} of {its} could be read from {clip}.{}",
+        ffmpeg_said(log)
+    )
+}
+
 /// FFmpeg reported no error, but only `written_secs` of the clips' `total_secs` are there.
 pub fn combine_came_out_short(written_secs: f64, total_secs: f64, log: &str) -> String {
     let length = crate::utils::duration_text::duration_text;
-    let said = if log.is_empty() { "nothing" } else { log };
+    let (written, total) = (length(written_secs), length(total_secs));
     format!(
-        "only {} of {} came out, so it was not saved: a clip could not be opened, or read to its end. FFmpeg said: {said}",
-        length(written_secs),
-        length(total_secs),
+        "the video was not saved: only {written} of {total} came out. A clip could not be read while they were joined.{}",
+        ffmpeg_said(log)
     )
+}
+
+fn ffmpeg_said(log: &str) -> String {
+    if log.is_empty() {
+        String::new()
+    } else {
+        format!(" FFmpeg said: {log}")
+    }
 }
 
 // ── hlcr/take_frames.rs (#1069) ───────────────────────────────────────────

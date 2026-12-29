@@ -3,9 +3,9 @@
 //! When every clip has the same video codec, size, frame rate and pixel
 //! format, and the same audio, they are joined without re-encoding (FFmpeg's
 //! concat demuxer with `-c copy`): seconds, and no quality lost. Otherwise
-//! every clip is scaled and padded to the first one's size and frame rate
-//! and the whole video is re-encoded to H.264 and AAC; a clip with no sound
-//! gets silence for its length.
+//! every clip is scaled and padded to the first one's size (made even, for
+//! H.264) and frame rate and the whole video is re-encoded to H.264 and AAC;
+//! a clip with no sound gets silence for its length.
 
 mod joined_length;
 
@@ -240,7 +240,8 @@ pub async fn plan_with_progress(
 }
 
 /// One `combine_progress` event: the clips being re-read, then FFmpeg
-/// joining them (`fraction` of the total length written, 0..1).
+/// joining them (`fraction` of the total length written, 0..1), then the clips
+/// again when the video may lack one.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum CombineProgress {
@@ -287,14 +288,14 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
         } else {
             first.fps.as_str()
         };
+        // H.264 takes no odd size, and a take may have been captured at one.
+        let (w, h) = (first.width & !1, first.height & !1);
         let mut filter = String::new();
         for (i, clip) in plan.clips.iter().enumerate() {
             args.push("-i".into());
             args.push(clip.path.clone());
             filter.push_str(&format!(
                 "[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p[v{i}];",
-                w = first.width,
-                h = first.height,
             ));
             if clip.audio_codec.is_some() {
                 filter.push_str(&format!(
@@ -341,16 +342,22 @@ impl Drop for ListFile {
     }
 }
 
-/// Joins `plan`'s clips into `output`. `progress` gets the fraction done
-/// (0..1), at most every 33 ms; `cancel` stops FFmpeg and removes the
-/// half-written file. A file already at `output` is replaced only once the
+/// The microseconds in one of FFmpeg's `-progress` lines, `out_time_us=<n>`.
+fn out_time_us(line: &str) -> Option<u64> {
+    line.strip_prefix("out_time_us=")?.trim().parse().ok()
+}
+
+/// Joins `plan`'s clips into `output`. `progress` gets the fraction joined, at
+/// most every 33 ms, and each clip that is read again when the video may lack
+/// one (`joined_length`); `cancel` stops FFmpeg and removes the half-written
+/// file. A file already at `output` is replaced only once the
 /// join has finished and holds every clip.
 pub async fn combine(
     ffmpeg: &Path,
     plan: &CombinePlan,
     output: &Path,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(f64),
+    mut progress: impl FnMut(CombineProgress),
 ) -> Result<(), String> {
     if plan.clips.len() < 2 {
         return Err(crate::messages::COMBINE_NEEDS_TWO.to_string());
@@ -391,7 +398,6 @@ pub async fn combine(
         crate::sys::child_job::spawn_ending_with_studio(&mut cmd, crate::messages::FFMPEG_COMBINE)
             .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
 
-    // FFmpeg's -progress lines: out_time_us=<microseconds>.
     let done_us = Arc::new(AtomicU64::new(0));
     let stdout = child.stdout.take();
     let reader_done = Arc::clone(&done_us);
@@ -399,10 +405,7 @@ pub async fn combine(
         let Some(stdout) = stdout else { return };
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(us) = line
-                .strip_prefix("out_time_us=")
-                .and_then(|v| v.trim().parse().ok())
-            {
+            if let Some(us) = out_time_us(&line) {
                 reader_done.store(us, Ordering::Relaxed);
             }
         }
@@ -434,35 +437,38 @@ pub async fn combine(
         }
         if last.elapsed() >= std::time::Duration::from_millis(33) {
             last = std::time::Instant::now();
-            progress((done_us.load(Ordering::Relaxed) as f64 / total_us).min(1.0));
+            let fraction = (done_us.load(Ordering::Relaxed) as f64 / total_us).min(1.0);
+            progress(CombineProgress::Joining { fraction });
         }
         tokio::time::sleep(std::time::Duration::from_millis(16)).await;
     };
-    if status.success() {
-        // For FFmpeg's last word on how far it got. Only a panic in the reader
-        // fails this, and the file's own length is there too.
-        let _ = times.await;
-        let reported_secs = done_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
-        let written_secs = joined_length::written_secs(ffmpeg, &held.partial, reported_secs).await;
-        if !joined_length::holds_every_clip(&plan.clips, written_secs) {
-            let _ = std::fs::remove_file(&held.partial);
-            let log = errors.await.unwrap_or_default();
-            return Err(crate::messages::combine_came_out_short(
-                written_secs,
-                plan.total_secs,
-                log.trim(),
-            ));
-        }
-        in_flight
-            .finish_replacing(&held)
-            .map_err(|e| crate::messages::combine_rename_failed(held.partial.display(), e))?;
-        progress(1.0);
-        Ok(())
-    } else {
+    let log = errors.await.unwrap_or_default();
+    let log = log.trim();
+    if !status.success() {
         let _ = std::fs::remove_file(&held.partial);
-        let log = errors.await.unwrap_or_default();
-        Err(crate::messages::combine_failed(log.trim()))
+        return Err(crate::messages::combine_failed(log));
     }
+    // For FFmpeg's last word on how far it got. Only a panic in the reader
+    // fails this, and the file's own length is there too.
+    let _ = times.await;
+    let reported_secs = done_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
+    let written_secs = joined_length::written_secs(ffmpeg, &held.partial, reported_secs).await;
+    let whole = joined_length::check(ffmpeg, &plan.clips, written_secs, log, &cancel, |done| {
+        progress(CombineProgress::Checking {
+            done,
+            total: plan.clips.len(),
+        })
+    })
+    .await;
+    if let Err(e) = whole {
+        let _ = std::fs::remove_file(&held.partial);
+        return Err(e);
+    }
+    in_flight
+        .finish_replacing(&held)
+        .map_err(|e| crate::messages::combine_rename_failed(held.partial.display(), e))?;
+    progress(CombineProgress::Joining { fraction: 1.0 });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -655,6 +661,21 @@ mod tests {
         assert!(line.contains("-metadata dodstudio_clip= -metadata dodstudio_kills= "));
     }
 
+    /// libx264 refuses an odd size, and a take may have been captured at one.
+    #[test]
+    fn a_re_encode_of_an_odd_sized_first_clip_comes_out_even() {
+        let odd = parse_report("a.mp4", &H264.replace("1920x1080", "853x481")).unwrap();
+        let plan = CombinePlan {
+            stream_copy: false,
+            total_secs: 10.06,
+            clips: vec![odd.clone(), odd],
+        };
+        let args = combine_args(&plan, Path::new("list.txt"), Path::new("out.mp4"));
+        let filter = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(filter.contains("scale=852:480:"), "{filter}");
+        assert!(filter.contains("pad=852:480:"), "{filter}");
+    }
+
     /// Joins two short generated clips for real, both ways. Needs an FFmpeg:
     /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`, else ffmpeg on PATH.
     #[tokio::test]
@@ -708,17 +729,17 @@ mod tests {
         let mixed = plan(&ffmpeg, &[a, c]).await.unwrap();
         assert!(!mixed.stream_copy);
         let out = dir.join("encode.mp4");
-        let mut last = 0.0;
+        let mut last = None;
         combine(
             &ffmpeg,
             &mixed,
             &out,
             Arc::new(AtomicBool::new(false)),
-            |f| last = f,
+            |p| last = Some(p),
         )
         .await
         .unwrap();
-        assert_eq!(last, 1.0);
+        assert_eq!(last, Some(CombineProgress::Joining { fraction: 1.0 }));
         let joined = probe(&ffmpeg, &out).await.unwrap();
         assert_eq!((joined.width, joined.height), (320, 240));
         assert!(

@@ -27,6 +27,8 @@ describe('captureFieldProblems', () => {
       const tall = captureFieldProblems({ ...ok, captureMode, width: 1366, height: 767 });
       expect(tall.width).toBe('');
       expect(tall.height).toMatch(/even.*766 or 768/);
+      // 1 is what typing 1920 starts with, and 0 is no size.
+      expect(captureFieldProblems({ ...ok, captureMode, width: 1, height: 480 }).width).toBe('Must be even: use 2.');
     }
   });
   it('lets AGR mode, which records no picture, have an odd size', () => {

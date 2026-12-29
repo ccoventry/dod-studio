@@ -8,12 +8,12 @@
 import { STRINGS } from './strings.js';
 import { setFieldError, clearFieldError } from './field_error.js';
 
-/** Whether FFmpeg refuses to render a video with a side of `n` pixels: the
- *  ProRes 422 choices take no odd width, H.264 no odd width or height. AGR
- *  records no picture, so its size never matters. */
+/** Whether most codecs refuse to render a video with a side of `n` pixels: the
+ *  ProRes 422 choices take no odd width, H.264 no odd width or height (Ut Video
+ *  and ProRes 4444 take both). AGR records no picture, so its size never matters. */
 const isOddSide = (captureMode, n) => captureMode !== 'agr' && n % 2 === 1;
 
-/** Whether a batch at this size would capture clips that then fail to render. */
+/** Whether a batch at this size would capture clips most codecs can't render. */
 export function hasOddSize({ captureMode, width, height }) {
   return isOddSide(captureMode, width) || isOddSide(captureMode, height);
 }
@@ -52,12 +52,14 @@ const FIELDS = [
  * Marks or clears the capture fields from the current form. Only touches a
  * mark this module set, so the Render tab's own error on the same folder field
  * is left alone.
- * @param {Parameters<typeof captureFieldProblems>[0]} setup
+ * @param {Parameters<typeof captureFieldProblems>[0]} setup without a
+ *   captureMode, the marks that go by it (AGR FPS, the size) stay as they are
  * @param {boolean} show false clears our marks (nothing is being captured yet)
  */
 export function syncCaptureFieldErrors(setup, show = true) {
   const problems = captureFieldProblems(setup);
   for (const [key, selector] of FIELDS) {
+    if (setup.captureMode === undefined && ['agr', 'width', 'height'].includes(key)) continue;
     const input = document.querySelector(selector);
     if (!input) continue;
     const message = show ? problems[key] : '';
