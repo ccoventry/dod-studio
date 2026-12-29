@@ -1,7 +1,8 @@
 //! Old blocks of a recording written over another part of it (a file put
 //! together again by a recovery tool, or a copy that went wrong), told from a
 //! second recording joined behind the first (`appenddemo`). Both make the
-//! clock step back; only a copy's frames are in the file twice.
+//! clock step back; a copy's frames are in the file twice, and a directory that
+//! lists one recording rules out a second.
 
 use std::collections::HashSet;
 
@@ -191,7 +192,10 @@ fn longest_run(pieces: &[Piece]) -> Vec<bool> {
 /// Whether every piece that `keep` leaves out is an old block: no longer than
 /// one gets, most of its frames in what is kept too, and, in a demo without a
 /// directory that lists one recording, not right behind the end of a section,
-/// where a second one starts.
+/// where a second one starts. With such a directory it needs no copy (the place
+/// it came from can be damaged too) when it starts at a gap and the recording
+/// goes on behind it: not where the clock steps back with no gap, as a good
+/// recording's can early on (`joins.rs`).
 fn are_old_blocks(bytes: &[u8], pieces: &[Piece], keep: &[bool]) -> bool {
     let listed = entries(bytes).iter().filter(|e| e.is_playback()).count();
     // A frame is told by its header (type, time, number) and length.
@@ -201,20 +205,27 @@ fn are_old_blocks(bytes: &[u8], pieces: &[Piece], keep: &[bool]) -> bool {
         .flat_map(|(p, _)| timed_frames(bytes, p.seg))
         .map(|f| key(&f))
         .collect();
+    let last_kept = keep.iter().rposition(|&kept| kept);
     let mut left_out = 0;
-    pieces.iter().zip(keep).all(|(piece, &kept)| {
-        left_out = if kept { 0 } else { left_out + piece.len() };
+    let mut starts_at_a_gap = false;
+    (pieces.iter().zip(keep).enumerate()).all(|(i, (piece, &kept))| {
         if kept {
+            left_out = 0;
             return true;
         }
+        if left_out == 0 {
+            starts_at_a_gap = i > 0 && pieces[i - 1].of != piece.of;
+        }
+        left_out += piece.len();
         let frames = timed_frames(bytes, piece.seg);
-        let copied = frames
-            .iter()
-            .filter(|f| kept_frames.contains(&key(f)))
-            .count();
+        let copied = frames.iter().filter(|f| kept_frames.contains(&key(f)));
+        let is_copy = copied.count() * 2 >= frames.len();
+        let goes_on_behind = last_kept.is_some_and(|last| last > i);
         left_out <= MAX_OLD_BLOCK
-            && copied * 2 >= frames.len()
-            && (listed == 1 || !follows_a_section_end(bytes, piece.seg.start))
+            && match listed {
+                1 => is_copy || (starts_at_a_gap && goes_on_behind),
+                _ => is_copy && !follows_a_section_end(bytes, piece.seg.start),
+            }
     })
 }
 

@@ -500,3 +500,39 @@ fn a_joined_demo_with_a_gap_is_refused_at_once() {
     };
     assert_eq!(reasons, [Refusal::SeveralRecordings]);
 }
+
+/// A block in the wrong place whose own place is damaged too: its frames are in
+/// the file once, and the demo's directory still lists one recording.
+#[test]
+fn a_block_whose_original_is_gone_is_left_out() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    for (from, to) in [(end / 4, end * 5 / 8), (end * 3 / 4, end / 4)] {
+        let mut bytes = whole.clone();
+        bytes.copy_within(from..from + 1_000_000, to);
+        bytes[from..from + 1_000_000].fill(0xEE);
+        let kept = kept_of_one_recording(&bytes);
+        assert!((75.0..90.0).contains(&kept), "{from}: {kept}");
+    }
+}
+
+/// A good recording's clock can start over early in its play, with no gap
+/// there. It is one recording, of which a gap later on costs only itself.
+#[test]
+fn a_clock_that_starts_over_early_is_kept() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
+    for (early, later) in [(400, 1000.0), (400, 20.0), (30_000, 200.0)] {
+        let mut bytes = whole.clone();
+        for &at in &starts[..early] {
+            let time = frame_walk::frame_time(&bytes, at).unwrap() + later;
+            bytes[at + 1..at + 5].copy_from_slice(&time.to_le_bytes());
+        }
+        let gap = starts[starts.len() * 3 / 4];
+        bytes[gap..gap + 8192].fill(0xEE);
+        let (report, _) = repaired(&bytes);
+        assert!(report.percent_kept() > 99.0, "{early}: {report:?}");
+    }
+}
