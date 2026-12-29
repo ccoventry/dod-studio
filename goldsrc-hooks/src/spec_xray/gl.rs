@@ -30,16 +30,13 @@ pub(super) struct Look {
 
 /// Runs `draw` (the renderer's `StudioDrawPlayer`) with the pass's common
 /// state, then puts it back. Each `StudioDrawPoints` call inside it goes
-/// through [`draw_steps`], which draws the look's steps. `false` when GL is
-/// not available (nothing drawn).
+/// through [`draw_steps`], which draws the look's steps. `false` when GL or
+/// its second texture unit is not available (nothing drawn).
 ///
 /// Safety: on the engine's thread, with its GL context current.
 pub(super) unsafe fn silhouette_pass(look: Look, draw: impl FnOnce()) -> bool {
     match imp::get() {
-        Some(gl) => {
-            unsafe { silhouette_pass_on(gl, look, draw) };
-            true
-        }
+        Some(gl) => unsafe { silhouette_pass_on(gl, look, draw) },
         None => false,
     }
 }
@@ -65,7 +62,7 @@ pub(super) fn in_pass() -> bool {
 
 /// For `ds_debug_status`: whether this session can draw silhouettes.
 pub(super) fn driver_status() -> &'static str {
-    driver_words(imp::found())
+    driver_words(imp::active_texture_found())
 }
 
 /// The status words for `found`: `None` before the first pass asked.
@@ -77,7 +74,7 @@ fn driver_words(found: Option<bool>) -> &'static str {
     }
 }
 
-/// The hook-log line for the first look at the driver.
+/// The hook-log line for the first `glActiveTexture` lookup.
 fn driver_log_line(found: bool) -> &'static str {
     if found {
         "x-ray: glActiveTexture found: silhouettes can be drawn"
@@ -260,9 +257,6 @@ struct Pass {
     in_front: AtomicU32,
     /// The in-view outline's line width ([`line_width`]), as `f32` bits.
     width: AtomicU32,
-    /// The texture unit the engine had active: the one it binds skins on, so
-    /// the one active during its draws.
-    engine_unit: AtomicU32,
 }
 
 impl Pass {
@@ -279,7 +273,7 @@ impl Pass {
         f32::from_bits(self.width.load(Ordering::Relaxed))
     }
 
-    fn start(&self, look: Look, depth: Depth, width: f32, engine_unit: u32) {
+    fn start(&self, look: Look, depth: Depth, width: f32) {
         self.width.store(width.to_bits(), Ordering::Relaxed);
         let [r, g, b] = look.colour;
         self.colour
@@ -289,7 +283,6 @@ impl Pass {
         self.solid.store(look.solid, Ordering::Relaxed);
         self.behind.store(depth.behind, Ordering::Relaxed);
         self.in_front.store(depth.in_front, Ordering::Relaxed);
-        self.engine_unit.store(engine_unit, Ordering::Relaxed);
         self.active.store(true, Ordering::Relaxed);
     }
 
@@ -313,7 +306,6 @@ static PASS: Pass = Pass {
     behind: AtomicU32::new(GL_GREATER),
     in_front: AtomicU32::new(GL_LESS),
     width: AtomicU32::new(0),
-    engine_unit: AtomicU32::new(GL_TEXTURE0),
 };
 
 /// The texture bound on the tint unit, or 0 before the first pass: a unit
@@ -459,7 +451,10 @@ trait GlCalls {
     unsafe fn polygon_mode(&self, face: u32, mode: u32);
     unsafe fn line_width(&self, width: f32);
     unsafe fn blend_func(&self, src: u32, dst: u32);
-    /// `glActiveTexture`: the unit the texture calls below are for.
+    /// Whether [`GlCalls::active_texture`] does anything: `glActiveTexture` is
+    /// not one of `opengl32.dll`'s exports, the driver hands it out.
+    unsafe fn has_active_texture(&self) -> bool;
+    /// The unit the texture calls below are for.
     unsafe fn active_texture(&self, unit: u32);
     unsafe fn is_texture(&self, id: u32) -> bool;
     /// Binds `GL_TEXTURE_2D` on the active unit.
@@ -490,18 +485,21 @@ fn behind(depth_func: u32) -> u32 {
     }
 }
 
-/// The attribute groups saved round the pass: fog (on or off), the colour
-/// buffer's (blending on or off and its function) and every texture unit's
-/// settings, switches and bindings.
-const PASS_ATTRIBS: u32 = GL_FOG_BIT | GL_COLOR_BUFFER_BIT | GL_TEXTURE_BIT;
+/// The attribute groups saved round the pass: fog (on or off) and the colour
+/// buffer's (blending on or off and its function). The texture units go back
+/// after each part ([`with_units_saved`]).
+const PASS_ATTRIBS: u32 = GL_FOG_BIT | GL_COLOR_BUFFER_BIT;
 
 /// [`silhouette_pass`] on `gl`: saves the state the steps change, draws,
-/// and puts all of it back. Fog, blending and the texture units go back with
-/// [`PASS_ATTRIBS`], as the engine or a map set them.
+/// and puts all of it back. Fog and blending go back with [`PASS_ATTRIBS`],
+/// as the engine or a map set them.
 ///
 /// Safety: as [`silhouette_pass`].
-unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce()) {
+unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce()) -> bool {
     unsafe {
+        if !gl.has_active_texture() {
+            return false;
+        }
         let func = gl.get_integer(GL_DEPTH_FUNC) as u32;
         let mask = gl.get_boolean(GL_DEPTH_WRITEMASK);
         let mut polygon = [GL_FILL as i32; 2];
@@ -509,35 +507,39 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         let width = gl.get_float(GL_LINE_WIDTH);
         let mut viewport = [0i32; 4];
         gl.get_integers(GL_VIEWPORT, &mut viewport);
-        let engine_unit = gl.get_integer(GL_ACTIVE_TEXTURE) as u32;
         gl.push_attrib(PASS_ATTRIBS);
-        gl.active_texture(TINT_UNIT);
-        bind_stand_in(gl);
-        gl.active_texture(engine_unit);
-        PASS.start(
-            look,
-            Depth::for_frame(func),
-            line_width(viewport[3]),
-            engine_unit,
-        );
+        PASS.start(look, Depth::for_frame(func), line_width(viewport[3]));
         draw();
         PASS.end();
         gl.line_width(width);
         restore_polygon_mode(gl, polygon);
         gl.depth_mask(mask);
         gl.depth_func(func);
-        pop_attribs_keeping_the_skin(gl);
+        gl.pop_attrib();
     }
+    true
 }
 
-/// `glPopAttrib`, but the engine's own unit and the skin it bound last stay
-/// as they are: it keeps a record of both and skips a bind it thinks is
-/// already made, so putting back the skin from before the pass would leave
-/// its next draw with the wrong one.
+/// Runs `draw`, one part's steps, with the stand-in texture on the tint unit,
+/// and puts every texture unit back after it. `draw` gets the unit the engine
+/// has active, the one it binds skins on.
 ///
-/// Safety: as [`silhouette_pass`], with [`PASS_ATTRIBS`] pushed.
-unsafe fn pop_attribs_keeping_the_skin(gl: &impl GlCalls) {
+/// Round each part and not the whole pass: between them the renderer runs,
+/// and a unit it switches itself (multitexture off after the world) must stay
+/// as it left it. The unit active at the end and the skin bound on it stay
+/// too: the engine keeps a record of both and skips a bind it thinks is made,
+/// so putting back the skin from before the part would leave its next draw
+/// with the wrong one.
+///
+/// Safety: as [`silhouette_pass`].
+unsafe fn with_units_saved(gl: &impl GlCalls, draw: impl FnOnce(u32)) {
     unsafe {
+        let engine_unit = gl.get_integer(GL_ACTIVE_TEXTURE) as u32;
+        gl.push_attrib(GL_TEXTURE_BIT);
+        gl.active_texture(TINT_UNIT);
+        bind_stand_in(gl);
+        gl.active_texture(engine_unit);
+        draw(engine_unit);
         let unit = gl.get_integer(GL_ACTIVE_TEXTURE) as u32;
         let skin = gl.get_integer(GL_TEXTURE_BINDING_2D) as u32;
         gl.pop_attrib();
@@ -583,13 +585,17 @@ unsafe fn draw_steps_in_pass(gl: &impl GlCalls, draw: impl Fn()) {
     if !in_pass() {
         return;
     }
-    let pass = PassNow {
-        look: PASS.look(),
-        depth: PASS.depth(),
-        width: PASS.width(),
-        engine_unit: PASS.engine_unit.load(Ordering::Relaxed),
+    unsafe {
+        with_units_saved(gl, |engine_unit| {
+            let pass = PassNow {
+                look: PASS.look(),
+                depth: PASS.depth(),
+                width: PASS.width(),
+                engine_unit,
+            };
+            draw_steps_on(gl, pass, draw)
+        })
     };
-    unsafe { draw_steps_on(gl, pass, draw) };
 }
 
 /// The running pass, as its steps read it.
@@ -704,8 +710,7 @@ mod imp {
         gen_textures: GenTexturesFn,
         tex_image_2d: TexImage2dFn,
         is_texture: IsEnabledFn,
-        /// From the driver, not `opengl32.dll` ([`active_texture`]).
-        active_texture: EnumFn,
+        wgl_get_proc_address: WglGetProcAddressFn,
         blend_func: BlendFuncFn,
         get_integerv: GetIntegervFn,
         get_floatv: GetFloatvFn,
@@ -778,8 +783,14 @@ mod imp {
             unsafe { (self.blend_func)(src, dst) }
         }
 
+        unsafe fn has_active_texture(&self) -> bool {
+            active_texture(self).is_some()
+        }
+
         unsafe fn active_texture(&self, unit: u32) {
-            unsafe { (self.active_texture)(unit) }
+            if let Some(active_texture) = active_texture(self) {
+                unsafe { active_texture(unit) }
+            }
         }
 
         unsafe fn is_texture(&self, id: u32) -> bool {
@@ -826,39 +837,36 @@ mod imp {
     }
 
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
+    static ACTIVE_TEXTURE: OnceLock<Option<EnumFn>> = OnceLock::new();
 
-    /// `glActiveTexture` (GL 1.3) from the driver, through `opengl32.dll`'s
-    /// `wglGetProcAddress` at `wgl_get_proc_address`: not one of its exports.
-    /// The driver answers only where the engine's context is current.
-    ///
-    /// Safety: on the engine's thread, with its GL context current.
-    unsafe fn active_texture(wgl_get_proc_address: usize) -> Option<EnumFn> {
-        // Safety: the export's own signature; the name is NUL-terminated.
-        let found = unsafe {
-            let ask: WglGetProcAddressFn = std::mem::transmute(wgl_get_proc_address);
-            ask(c"glActiveTexture".as_ptr() as *const u8)
-        };
-        // Some drivers answer 1, 2, 3 or -1 for "no such function".
-        if matches!(found, 0..=3) || found == usize::MAX {
-            return None;
-        }
-        // Safety: the driver's glActiveTexture, stdcall.
-        Some(unsafe { std::mem::transmute::<usize, EnumFn>(found) })
+    /// `glActiveTexture` (GL 1.3), from the driver through `wglGetProcAddress`,
+    /// asked for once, by the first pass, where the engine's context is
+    /// current (the driver answers only then).
+    fn active_texture(gl: &Gl) -> Option<EnumFn> {
+        *ACTIVE_TEXTURE.get_or_init(|| {
+            // Safety: the export's own signature; the name is NUL-terminated.
+            let found =
+                unsafe { (gl.wgl_get_proc_address)(c"glActiveTexture".as_ptr() as *const u8) };
+            // Some drivers answer 1, 2, 3 or -1 for "no such function".
+            let active_texture = if matches!(found, 0..=3) || found == usize::MAX {
+                None
+            } else {
+                // Safety: the driver's glActiveTexture, stdcall.
+                Some(unsafe { std::mem::transmute::<usize, EnumFn>(found) })
+            };
+            let line = super::driver_log_line(active_texture.is_some());
+            // Safety: once per process, on the engine's thread.
+            unsafe { crate::debug::report(line) };
+            active_texture
+        })
     }
 
-    /// Whether everything the pass needs was there, once it was asked for.
-    pub(super) fn found() -> Option<bool> {
-        GL.get().map(Option::is_some)
+    /// Whether the driver gave `glActiveTexture`, once a pass has asked.
+    pub(super) fn active_texture_found() -> Option<bool> {
+        ACTIVE_TEXTURE.get().map(Option::is_some)
     }
 
     fn load() -> Option<Gl> {
-        let gl = look_up();
-        // Safety: once per process, on the engine's thread.
-        unsafe { crate::debug::report(super::driver_log_line(gl.is_some())) };
-        gl
-    }
-
-    fn look_up() -> Option<Gl> {
         let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
         if module.is_null() {
             return None;
@@ -877,7 +885,7 @@ mod imp {
                 gen_textures: t::<usize, GenTexturesFn>(proc(c"glGenTextures")?),
                 tex_image_2d: t::<usize, TexImage2dFn>(proc(c"glTexImage2D")?),
                 is_texture: t::<usize, IsEnabledFn>(proc(c"glIsTexture")?),
-                active_texture: active_texture(proc(c"wglGetProcAddress")?)?,
+                wgl_get_proc_address: t::<usize, WglGetProcAddressFn>(proc(c"wglGetProcAddress")?),
                 get_integerv: t::<usize, GetIntegervFn>(proc(c"glGetIntegerv")?),
                 get_floatv: t::<usize, GetFloatvFn>(proc(c"glGetFloatv")?),
                 get_booleanv: t::<usize, GetBooleanvFn>(proc(c"glGetBooleanv")?),
@@ -924,6 +932,9 @@ mod imp {
         unsafe fn polygon_mode(&self, _face: u32, _mode: u32) {}
         unsafe fn line_width(&self, _width: f32) {}
         unsafe fn blend_func(&self, _src: u32, _dst: u32) {}
+        unsafe fn has_active_texture(&self) -> bool {
+            false
+        }
         unsafe fn active_texture(&self, _unit: u32) {}
         unsafe fn is_texture(&self, _id: u32) -> bool {
             false
@@ -940,7 +951,7 @@ mod imp {
         None
     }
 
-    pub(super) fn found() -> Option<bool> {
+    pub(super) fn active_texture_found() -> Option<bool> {
         None
     }
 }

@@ -4,17 +4,35 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 
-/// A GL that answers from `enabled` and records every call that changes
-/// state, and the draws, in order.
+/// A GL that answers from `enabled`, keeps its two texture units as a real one
+/// does, and records every call that changes state, and the draws, in order.
 struct Recorder {
     enabled: Vec<u32>,
-    unit: Cell<u32>,
-    /// What is bound on the units, unit 0 first.
-    bound: RefCell<[u32; 2]>,
+    active_texture: bool,
+    units: Cell<Units>,
+    /// What each `push_attrib` saved of the units: nothing without
+    /// `GL_TEXTURE_BIT`.
+    saved: RefCell<Vec<Option<Units>>>,
     /// The textures this GL context knows.
     textures: RefCell<Vec<u32>>,
     calls: RefCell<Vec<String>>,
 }
+
+/// The texture units: the active one, and what is bound and switched on on
+/// units 0 and 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Units {
+    active: u32,
+    bound: [u32; 2],
+    on: [bool; 2],
+}
+
+/// The units as the engine leaves them for a model.
+const ENGINE_UNITS: Units = Units {
+    active: GL_TEXTURE0,
+    bound: [SKIN, LIGHTMAP],
+    on: [true, false],
+};
 
 /// The texture the engine has on unit 0 before a pass.
 const SKIN: u32 = 7;
@@ -25,15 +43,20 @@ impl Recorder {
     fn with(enabled: &[u32]) -> Self {
         Self {
             enabled: enabled.to_vec(),
-            unit: Cell::new(GL_TEXTURE0),
-            bound: RefCell::new([SKIN, LIGHTMAP]),
+            active_texture: true,
+            units: Cell::new(ENGINE_UNITS),
+            saved: RefCell::new(Vec::new()),
             textures: RefCell::new(vec![SKIN, LIGHTMAP]),
             calls: RefCell::new(Vec::new()),
         }
     }
 
-    fn slot(&self) -> usize {
-        (self.unit.get() - GL_TEXTURE0) as usize
+    /// Changes the active unit's binding or switch.
+    fn on_active_unit(&self, change: impl FnOnce(&mut u32, &mut bool)) {
+        let mut units = self.units.get();
+        let slot = (units.active - GL_TEXTURE0) as usize;
+        change(&mut units.bound[slot], &mut units.on[slot]);
+        self.units.set(units);
     }
 
     fn note(&self, call: String) {
@@ -51,8 +74,10 @@ impl GlCalls for Recorder {
             GL_DEPTH_FUNC => out[0] = GL_LEQUAL as i32,
             GL_POLYGON_MODE => out.fill(GL_FILL as i32),
             GL_VIEWPORT => out.copy_from_slice(&[0, 0, 1920, 1080]),
-            GL_ACTIVE_TEXTURE => out[0] = self.unit.get() as i32,
-            GL_TEXTURE_BINDING_2D => out[0] = self.bound.borrow()[self.slot()] as i32,
+            GL_ACTIVE_TEXTURE => out[0] = self.units.get().active as i32,
+            GL_TEXTURE_BINDING_2D => {
+                self.on_active_unit(|bound, _| out[0] = *bound as i32);
+            }
             _ => {}
         }
     }
@@ -72,15 +97,26 @@ impl GlCalls for Recorder {
         self.note(format!("depth_mask {mask}"));
     }
     unsafe fn enable(&self, cap: u32) {
+        if cap == GL_TEXTURE_2D {
+            self.on_active_unit(|_, on| *on = true);
+        }
         self.note(format!("enable {cap:#x}"));
     }
     unsafe fn disable(&self, cap: u32) {
+        if cap == GL_TEXTURE_2D {
+            self.on_active_unit(|_, on| *on = false);
+        }
         self.note(format!("disable {cap:#x}"));
     }
     unsafe fn push_attrib(&self, mask: u32) {
+        let units = (mask & GL_TEXTURE_BIT != 0).then(|| self.units.get());
+        self.saved.borrow_mut().push(units);
         self.note(format!("push_attrib {mask:#x}"));
     }
     unsafe fn pop_attrib(&self) {
+        if let Some(units) = self.saved.borrow_mut().pop().unwrap() {
+            self.units.set(units);
+        }
         self.note("pop_attrib".to_string());
     }
     unsafe fn polygon_mode(&self, face: u32, mode: u32) {
@@ -92,21 +128,27 @@ impl GlCalls for Recorder {
     unsafe fn blend_func(&self, src: u32, dst: u32) {
         self.note(format!("blend_func {src:#x} {dst:#x}"));
     }
+    unsafe fn has_active_texture(&self) -> bool {
+        self.active_texture
+    }
     unsafe fn active_texture(&self, unit: u32) {
-        self.unit.set(unit);
+        self.units.set(Units {
+            active: unit,
+            ..self.units.get()
+        });
         self.note(format!("active_texture {unit:#x}"));
     }
     unsafe fn is_texture(&self, id: u32) -> bool {
         self.textures.borrow().contains(&id)
     }
     unsafe fn bind_texture(&self, id: u32) {
-        self.bound.borrow_mut()[self.slot()] = id;
+        self.on_active_unit(|bound, _| *bound = id);
         self.note(format!("bind_texture {id}"));
     }
     unsafe fn make_texture(&self) -> u32 {
         let id = 100;
         self.textures.borrow_mut().push(id);
-        self.bound.borrow_mut()[self.slot()] = id;
+        self.on_active_unit(|bound, _| *bound = id);
         self.note(format!("make_texture {id}"));
         id
     }
@@ -193,13 +235,62 @@ fn applied(step: Step, paint: Paint) -> Vec<String> {
 }
 
 /// The fragment colour and alpha `paint` gives where the engine's light is
-/// `light`: the two units' sums, as GL works out `GL_INTERPOLATE`,
-/// `GL_RGB_SCALE` and `GL_MODULATE`.
+/// `light`: worked out from the settings the two units get.
 fn fragment(paint: Paint, light: f32) -> [f32; 4] {
-    let [lit, _, _, unlit] = paint.shade;
-    let shade = ((lit * light + unlit * (1.0 - light)) * LIGHT_GAIN as f32).min(1.0);
-    let [r, g, b, a] = paint.tint;
-    [shade * r, shade * g, shade * b, a]
+    let vertex = [light, light, light, 1.0];
+    let shade = combined(&SHADE_ENV, paint.shade, vertex, vertex);
+    combined(&TINT_ENV, paint.tint, vertex, shade)
+}
+
+/// What a texture unit with the combiner settings `env` makes, as GL 1.3
+/// defines `GL_COMBINE`: from its `constant`, the vertex colour and what the
+/// unit before it made. A setting `env` leaves out panics when it is needed,
+/// except the alpha's, which then is the unit before's.
+fn combined(
+    env: &[(u32, i32)],
+    constant: [f32; 4],
+    vertex: [f32; 4],
+    previous: [f32; 4],
+) -> [f32; 4] {
+    let setting = |name: u32| {
+        let found = env.iter().find(|(n, _)| *n == name);
+        found.unwrap_or_else(|| panic!("{name:#x} not set")).1
+    };
+    let source = |name: u32| match setting(name) {
+        GL_CONSTANT => constant,
+        GL_PRIMARY_COLOR => vertex,
+        GL_PREVIOUS => previous,
+        other => panic!("source {other:#x}"),
+    };
+    let argument = |source_name: u32, operand_name: u32| {
+        let [r, g, b, a] = source(source_name);
+        match setting(operand_name) {
+            GL_SRC_COLOR => [r, g, b],
+            GL_SRC_ALPHA => [a; 3],
+            other => panic!("operand {other:#x}"),
+        }
+    };
+    assert_eq!(setting(GL_TEXTURE_ENV_MODE), GL_COMBINE);
+    let first = argument(GL_SOURCE0_RGB, GL_OPERAND0_RGB);
+    let second = || argument(GL_SOURCE1_RGB, GL_OPERAND1_RGB);
+    let third = || argument(GL_SOURCE2_RGB, GL_OPERAND2_RGB);
+    let mixed: [f32; 3] = match setting(GL_COMBINE_RGB) {
+        GL_REPLACE => first,
+        GL_MODULATE => std::array::from_fn(|i| first[i] * second()[i]),
+        GL_INTERPOLATE => {
+            std::array::from_fn(|i| first[i] * third()[i] + second()[i] * (1.0 - third()[i]))
+        }
+        other => panic!("GL_COMBINE_RGB {other:#x}"),
+    };
+    let [r, g, b] = mixed.map(|c| (c * setting(GL_RGB_SCALE) as f32).min(1.0));
+    let alpha = if env.iter().any(|(name, _)| *name == GL_COMBINE_ALPHA) {
+        assert_eq!(setting(GL_COMBINE_ALPHA), GL_REPLACE);
+        assert_eq!(setting(GL_OPERAND0_ALPHA), GL_SRC_ALPHA);
+        (source(GL_SOURCE0_ALPHA)[3] * setting(GL_ALPHA_SCALE) as f32).min(1.0)
+    } else {
+        previous[3]
+    };
+    [r, g, b, alpha]
 }
 
 /// What the picture shows for `fragment` over `under`.
@@ -222,18 +313,13 @@ fn the_pass_puts_back_everything_its_steps_change() {
     let gl = Recorder::with(&[GL_TEXTURE_2D]);
     unsafe { silhouette_pass_on(&gl, GREEN, || gl.note("draw".to_string())) };
     let want = [
-        "push_attrib 0x44080",
-        "active_texture 0x84c1",
-        "make_texture 100",
-        "active_texture 0x84c0",
+        "push_attrib 0x4080",
         "draw",
         "line_width 1",
         "polygon_mode 0x408 0x1b02",
         "depth_mask 1",
         "depth_func 0x203",
         "pop_attrib",
-        "active_texture 0x84c0",
-        "bind_texture 7",
     ];
     assert_eq!(gl.calls(), want);
     assert_eq!(
@@ -244,27 +330,99 @@ fn the_pass_puts_back_everything_its_steps_change() {
 }
 
 #[test]
-fn the_skin_the_engine_bound_last_stays_bound_after_the_pass() {
+fn each_parts_steps_leave_the_texture_units_as_they_were_but_for_the_last_skin() {
     let _turn = pass_turn();
     let gl = Recorder::with(&[]);
-    // The renderer binds the model's own skin during the pass.
-    unsafe { silhouette_pass_on(&gl, GREEN, || gl.bind_texture(9)) };
-    let calls = gl.calls();
+    unsafe {
+        silhouette_pass_on(&gl, GREEN, || {
+            // The renderer binds the model's own skin in the part's draw.
+            draw_steps_in_pass(&gl, || {
+                assert_eq!(gl.units.get().on, [true, true], "both make the colour");
+                assert_eq!(gl.units.get().active, GL_TEXTURE0, "the engine's");
+                gl.bind_texture(9);
+            });
+        })
+    };
+    let want = Units {
+        bound: [9, LIGHTMAP],
+        ..ENGINE_UNITS
+    };
     assert_eq!(
-        calls[calls.len() - 3..],
-        ["pop_attrib", "active_texture 0x84c0", "bind_texture 9"],
+        gl.units.get(),
+        want,
         "the engine takes 9 for bound and would skip its next bind of it"
     );
 }
 
 #[test]
+fn a_unit_the_renderer_switches_itself_during_the_pass_stays_as_it_left_it() {
+    let _turn = pass_turn();
+    let gl = Recorder::with(&[]);
+    // Multitexture still on after a brush, unit 1 active.
+    gl.units.set(Units {
+        active: GL_TEXTURE1,
+        bound: [SKIN, LIGHTMAP],
+        on: [true, true],
+    });
+    unsafe {
+        silhouette_pass_on(&gl, GREEN, || {
+            // The renderer turns it off before the model's first part.
+            gl.disable(GL_TEXTURE_2D);
+            gl.active_texture(GL_TEXTURE0);
+            draw_steps_in_pass(&gl, || gl.bind_texture(9));
+        })
+    };
+    let want = Units {
+        bound: [9, LIGHTMAP],
+        ..ENGINE_UNITS
+    };
+    assert_eq!(gl.units.get(), want);
+}
+
+#[test]
+fn skins_go_on_the_unit_the_engine_has_active_whichever_it_is() {
+    let _turn = pass_turn();
+    let gl = Recorder::with(&[]);
+    let engine = Units {
+        active: GL_TEXTURE1,
+        ..ENGINE_UNITS
+    };
+    gl.units.set(engine);
+    unsafe {
+        silhouette_pass_on(&gl, GREEN, || {
+            draw_steps_in_pass(&gl, || gl.bind_texture(9));
+        })
+    };
+    let want = Units {
+        bound: [SKIN, 9],
+        ..engine
+    };
+    assert_eq!(gl.units.get(), want);
+}
+
+#[test]
+fn without_active_texture_nothing_is_drawn_and_fog_is_still_switched() {
+    let _turn = pass_turn();
+    let gl = Recorder {
+        active_texture: false,
+        ..Recorder::with(&[])
+    };
+    let drawn = unsafe { silhouette_pass_on(&gl, GREEN, || gl.note("draw".to_string())) };
+    assert!(!drawn);
+    assert_eq!(gl.calls(), Vec::<String>::new());
+    unsafe { with_pass_fog_on(&gl, Fog::On, || {}) };
+    assert_eq!(gl.calls(), ["enable 0xb60", "disable 0xb60"]);
+}
+
+#[test]
 fn the_tint_unit_gets_one_texture_made_once_and_again_when_its_context_is_gone() {
     let _turn = pass_turn();
+    let one_part = |gl: &Recorder| unsafe {
+        silhouette_pass_on(gl, GREEN, || draw_steps_in_pass(gl, || {}));
+    };
     let first = Recorder::with(&[]);
-    unsafe {
-        silhouette_pass_on(&first, GREEN, || {});
-        silhouette_pass_on(&first, GREEN, || {});
-    }
+    one_part(&first);
+    one_part(&first);
     let on_the_tint_unit = |gl: &Recorder| -> Vec<String> {
         let calls = gl.calls();
         let next = calls.iter().skip(1).cloned();
@@ -273,6 +431,7 @@ fn the_tint_unit_gets_one_texture_made_once_and_again_when_its_context_is_gone()
             .zip(next)
             .filter(|(c, _)| *c == "active_texture 0x84c1")
             .map(|(_, next)| next)
+            .filter(|next| next.contains("texture"))
             .collect()
     };
     assert_eq!(
@@ -280,7 +439,7 @@ fn the_tint_unit_gets_one_texture_made_once_and_again_when_its_context_is_gone()
         ["make_texture 100", "bind_texture 100"]
     );
     let after_a_mode_change = Recorder::with(&[]);
-    unsafe { silhouette_pass_on(&after_a_mode_change, GREEN, || {}) };
+    one_part(&after_a_mode_change);
     assert_eq!(on_the_tint_unit(&after_a_mode_change), ["make_texture 100"]);
 }
 
@@ -294,11 +453,10 @@ fn the_status_and_the_log_say_whether_silhouettes_can_be_drawn() {
 }
 
 #[test]
-fn the_pass_saves_fog_blending_and_the_texture_units() {
+fn the_pass_saves_fog_and_blending() {
     for (group, what) in [
         (GL_FOG_BIT, "the fog switch"),
         (GL_COLOR_BUFFER_BIT, "the blend switch and function"),
-        (GL_TEXTURE_BIT, "the units' switches, settings and bindings"),
     ] {
         assert_eq!(PASS_ATTRIBS & group, group, "{what}");
     }
@@ -481,15 +639,6 @@ fn the_shade_units_constant_stays_in_gls_range() {
             constant.iter().all(|c| (0.0..=1.0).contains(c)),
             "{share}: {constant:?}"
         );
-    }
-}
-
-#[test]
-fn the_units_never_read_a_texture() {
-    // GL_TEXTURE as a source: the skin, or the stand-in's undefined texel.
-    const GL_TEXTURE: i32 = 0x1702;
-    for (name, value) in SHADE_ENV.iter().chain(&TINT_ENV) {
-        assert_ne!(*value, GL_TEXTURE, "{name:#x}");
     }
 }
 

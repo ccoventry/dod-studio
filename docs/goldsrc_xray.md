@@ -121,8 +121,8 @@ the range checked on PRE: the movie installs' `brightness 10`, `gamma 3`,
 `glActiveTexture` is GL 1.3 and not one of `opengl32.dll`'s exports: it is
 asked of the driver once (`wglGetProcAddress`), where the engine's context is
 current. A driver without it has no `GL_COMBINE` either, so it gets no
-silhouettes. The hook log says which, once, and so does the x-ray line of
-`ds_debug_status`.
+silhouettes. The hook log says which, once, at the first pass, and so does the
+x-ray line of `ds_debug_status`.
 
 The renderer draws a player part by part (body, helmet, head, gear, then the
 gun), each through its own `StudioDrawPoints`. Nothing in the pass writes
@@ -131,11 +131,15 @@ far side of the body is laid over it all the same (Limits). Each step sets
 the whole of its GL state before its draw, not only what changed since the
 last one: between two parts the renderer turns texturing back on and binds
 the next skin, and the engine's `GL_StudioDrawShadow`, which runs after
-every part, turns depth writes on. The texture units go back with
-`glPushAttrib(GL_TEXTURE_BIT)`. That alone would also put back the skin from
-before the pass, behind the engine's record of what it last bound, so its next
-draw of the last skin would skip the bind and use the wrong one: the skin
-bound at the end of the pass is bound again after it.
+every part, turns depth writes on.
+
+The texture units are saved and put back round each part, not round the whole
+player: between parts the renderer runs, and a unit it switches itself (off
+after the world, whose light sits on unit 1) has to stay as it left it.
+`glPopAttrib` of `GL_TEXTURE_BIT` alone would also put back the skin from
+before the part, behind the engine's record of what it last bound, so its next
+draw would skip the bind and use the wrong one: the unit and the skin the
+engine has at the end of the part are set again after it.
 
 **Edges.** The silhouette has the frame's own anti-aliasing and nothing
 more: under HLAE (how Studio captures) the game draws without any unless the
@@ -204,10 +208,9 @@ The silhouette is drawn with:
   floor in plain view, under every x-rayed player (in the team colour, seen
   when fog made the colour).
   The player's own draw keeps their shadow;
-- no fog, and the texture units and blending as above, their state back
-  afterwards with
-  `glPushAttrib(GL_FOG_BIT | GL_COLOR_BUFFER_BIT | GL_TEXTURE_BIT)`. Models
-  are drawn with the fixed-function pipeline on both builds (the Anniversary engine's
+- no fog, and the blending above, back afterwards with
+  `glPushAttrib(GL_FOG_BIT | GL_COLOR_BUFFER_BIT)`. Models are drawn with
+  the fixed-function pipeline on both builds (the Anniversary engine's
   shaders draw the world only; #1629 saw fog fade the old shell on both), so
   the same calls work on both. The player themselves keeps their fog.
 
@@ -357,15 +360,23 @@ it on both builds. With HLAE 2.192.4's split streams (`mirv_movie_splitstreams
 3`) and its key matte (`mirv_matte_method 1`, the default) the silhouettes
 land in the entity stream and not the world stream.
 
-**Key matte.** In that stream the world is the matte's black, so a see-through
-silhouette would show black through it, not the wall: before #1759 the Axis
-red came out about 130-147 of 255 in red there, measured on both builds, and
-keyed over the world stream it was a darker shape than in the main picture. So
-while HLAE is set to split streams (`mirv_movie_splitstreams` not 0) with the
-key matte (`mirv_matte_method` not 2), silhouettes are drawn solid
-(`spec_xray/hlae_matte.rs`), and come out in the team colour's own shades. HLAE
-doesn't say whether it is recording, so with those two set the preview shows
-them solid too.
+(With a `mirv_matte_entities` list the world stream has the players not on it.)
+What follows was read in HLAE 2.194.0's source; without HLAE's cvars nothing
+here applies and silhouettes are see-through.
+
+**Key matte.** In the entity stream the world is the matte's black, so a
+see-through silhouette would show black through it, not the wall: before #1759
+the Axis red came out about 130-147 of 255 in red there, measured on both
+builds, and keyed over the world stream it was a darker shape than in the main
+picture. So in that stream silhouettes are drawn solid, in the team colour's
+own shades. HLAE has no cvar for which stream it is drawing
+(`spec_xray/hlae_matte.rs`): the world stream is the engine's own view, and
+for the entity stream HLAE calls `R_RenderView` a second time at the buffer
+swap, without a new `V_CalcRefdef`. So the views are counted from
+`V_CalcRefdef`, with one more in front when the HUD is recorded separately
+(`mirv_movie_separate_hud`), and the second is solid when
+`mirv_movie_splitstreams` is 2 or 3 and `mirv_matte_method` is not 2. Outside a
+recording there is no second view, so the preview is as see-through as ever.
 
 **Alpha matte** (`mirv_matte_method 2`). The entity stream is a mask, and
 silhouettes are white in it, like the players (#1759). HLAE whitens an entity
@@ -374,4 +385,4 @@ made (`GlPrimMods.cpp`, `Replace::OnGlBegin`). Fog and the blend's constants
 come after that, which is why the colour has to be made on units 0 and 1. That
 texture has no alpha, so the silhouette's 0.85 stays; the blend adds the
 colour whole, so white stays full white. The world stream is the whole ordinary
-picture with this method, silhouettes as see-through as ever.
+picture with this method.

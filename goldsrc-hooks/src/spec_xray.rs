@@ -12,7 +12,7 @@
 //! `strafe_twitch`), [`before_player_drawn`] draws him once more as a
 //! silhouette: his own model, nothing pushed out (#1742), in his team's
 //! colour shaded by the engine's own lighting of the model and a little
-//! see-through (solid in HLAE's key matte streams, `hlae_matte.rs`), with no
+//! see-through (solid in HLAE's key matte, `hlae_matte.rs`), with no
 //! outline of its own (`gl.rs`), the depth test turned round (`GL_GREATER`)
 //! so it only lands where something already drawn is in front of it. A player
 //! in the open gets none, a player behind a wall shows through it, and one
@@ -56,7 +56,7 @@ mod gl;
 mod hlae_matte;
 mod textures;
 
-pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked, mark_view_hooked};
+pub use defer::{defer, mark_flush_hooked, mark_view_hooked};
 
 /// The setting: 0 off, 1 players behind walls show through as silhouettes,
 /// 2 and players in view get an outline too.
@@ -278,7 +278,7 @@ pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut 
     let look = gl::Look {
         colour,
         outline_in_view: outlines_in_view(XRAY.value()),
-        solid: engfuncs.is_some_and(hlae_matte::key_matte_streams),
+        solid: engfuncs.is_some_and(hlae_matte::in_key_matte_entity_view),
     };
     let shadows = engfuncs.map_or(std::ptr::null_mut(), shadows_cvar);
     // Safety: the entity being drawn, valid for this call, and `r_shadows`'
@@ -420,11 +420,22 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
 /// last entity added was a player [`after_add_entity`] let through.
 pub fn before_calc_refdef() {
     defer::forget();
+    hlae_matte::view_set_up();
     let cvar = DEV_OVERVIEW.load(Ordering::Relaxed);
     if OVERVIEW_SET.swap(false, Ordering::Relaxed) && !cvar.is_null() {
         // Safety: `dev_overview`'s cvar_t, which the engine keeps for good.
         unsafe { (*cvar).value = 0.0 };
     }
+}
+
+/// Draws the players held back from the solid entities (#1603), at the start
+/// of `HUD_DrawNormalTriangles`.
+///
+/// Safety: on the engine's thread, from `HUD_DrawNormalTriangles`, with its
+/// GL context current.
+pub unsafe fn before_normal_triangles() {
+    hlae_matte::view_drawn();
+    unsafe { defer::flush() };
 }
 
 /// The engine's `StudioDrawPoints`, as the client calls it. During our pass
@@ -476,9 +487,10 @@ pub fn status() -> String {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
-        "{} player silhouette(s) drawn so far, {}, {}",
+        "{} player silhouette(s) drawn so far, {}, {}, {}",
         PASSES.load(Ordering::Relaxed),
         gl::driver_status(),
+        hlae_matte::status(),
         defer::status()
     )
 }
