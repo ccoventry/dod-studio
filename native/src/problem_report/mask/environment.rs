@@ -19,8 +19,8 @@
 //! - all of it where other data overwrote the `=` too, or, where the piece
 //!   starts in the value, up to seven letters;
 //!
-//! and, where fewer than three letters or digits (A to Z, 0 to 9) stand right
-//! before the `=`:
+//! and, where fewer than three letters (A to Z), digits or marks of a name
+//! stand right before the `=`:
 //! - up to six letters, when the end is overwritten too, and up to three when
 //!   it isn't (`AB=1`);
 //! - what follows two control characters in a row, one that the piece starts
@@ -74,8 +74,8 @@ const MAX_VALUE_UNITS: usize = 32_767;
 
 /// The fewest letters, digits or marks of a name ([`is_name_unit`]) right
 /// before a `=` that are a name by themselves, or what is left of one
-/// (`IER=`): what follows goes up to a NUL,
-/// whatever it holds, since other data can have overwritten a part of it.
+/// (`IER=`): what follows goes up to a NUL, whatever it holds, since other
+/// data can have overwritten a part of it.
 const MIN_SURE_NAME_UNITS: usize = 3;
 
 /// The fewest units that are a variable on its own, name, `=` and value
