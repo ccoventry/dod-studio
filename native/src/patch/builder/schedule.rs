@@ -324,6 +324,8 @@ pub(super) struct ChainJob<'a> {
 pub(super) struct JobSchedule<'a> {
     config: &'a PatcherConfig,
     job: ChainJob<'a>,
+    /// Whether the demo opens with a fast-forward towards clip 1.
+    fast_forwards_to_clip_1: bool,
     commands: Vec<(i32, String)>,
 }
 
@@ -331,15 +333,27 @@ impl<'a> JobSchedule<'a> {
     /// Starts the schedule with what runs once the demo has loaded: the
     /// fast-forward towards clip 1, the camera on an HLTV demo's player, and
     /// the DEMO_START and first NEXT_CLIP markers.
-    pub fn start(config: &'a PatcherConfig, job: ChainJob<'a>) -> Self {
+    ///
+    /// They run at the Initial Delay, or with clip 1's speed drop when that
+    /// comes no later (`clip_1_speed_drop`, a kill in the recording's first
+    /// seconds), and then without the fast-forward: there is nothing to skip,
+    /// and one behind the speed drop would run on through clip 1's recording
+    /// with nothing drawn. The markers never come after clip 1's own: a
+    /// DEMO_START ends the clip recording as one that never stopped
+    /// (goldsrc-hooks `clip_log.rs`).
+    pub fn start(config: &'a PatcherConfig, job: ChainJob<'a>, clip_1_speed_drop: i32) -> Self {
+        let initial_delay_ticks = (config.initial_delay * job.demo_fps) as i32;
         let mut schedule = JobSchedule {
             config,
             job,
+            fast_forwards_to_clip_1: clip_1_speed_drop > initial_delay_ticks,
             commands: Vec::new(),
         };
-        let initial_delay_ticks = (config.initial_delay * schedule.job.demo_fps) as i32;
-        schedule.push(initial_delay_ticks, "sys_fast_forward");
-        schedule.push_spectate(initial_delay_ticks);
+        let opening_tick = initial_delay_ticks.min(clip_1_speed_drop);
+        if schedule.fast_forwards_to_clip_1 {
+            schedule.push(opening_tick, "sys_fast_forward");
+        }
+        schedule.push_spectate(opening_tick);
 
         // One marker per demo, at its very first scheduled tick — the engine's
         // own live signal that this demo has started playing. Read back by
@@ -353,13 +367,13 @@ impl<'a> JobSchedule<'a> {
             schedule.job.total,
             schedule.job.clip_count
         );
-        schedule.push_echos(initial_delay_ticks, &demo_start);
+        schedule.push_echos(opening_tick, &demo_start);
 
         // Fast-forward towards clip 1 starts at the very same tick as
         // DEMO_START above — playback has nothing to do before it. Read back
         // as `MarkerKind::NextClip` for the "fast-forwarding to clip N of M"
         // OS notification (issue #98).
-        schedule.push_next_clip(initial_delay_ticks, 1);
+        schedule.push_next_clip(opening_tick, 1);
         schedule
     }
 

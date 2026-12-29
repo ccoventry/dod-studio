@@ -713,7 +713,7 @@ pub(super) fn streak_with_kills(
 /// Named after the running test, which the harness puts on the thread. That
 /// is unique per test, so folders are isolated; `mock_config_in` removes
 /// each one when the test ends (#1595).
-fn mock_config() -> PatcherConfig {
+pub(super) fn mock_config() -> PatcherConfig {
     let tag = std::thread::current()
         .name()
         .map(|n| n.replace(|c: char| !c.is_ascii_alphanumeric(), "_"))
@@ -1769,23 +1769,24 @@ fn test_a_sound_flush_clamped_at_the_demos_start_gives_a_shorter_lead_in() {
     let job = &jobs[1];
     let syncs = audio_sync_ticks(job);
     assert_eq!(syncs, vec![0], "the flush is clamped to the demo's start");
-    // The hook batch runs both on load (everything up to the first
-    // fast-forward does), so the video starts at the demo's start either
-    // way: 0.5 s ahead of the window, as planned.
+    // The hook batch starts OBS on the AUDIO_SYNC at the demo's start and
+    // the window 0.5 s later, at its own time, as planned.
     let planned = plan_leads_secs(job);
     assert_eq!(planned.len(), 1);
     assert!((planned[0] - 0.5).abs() < 0.01, "plan {planned:?}");
     // The video the plan expects is what the batch records: from the
-    // demo's start (record start on load) to the record stop, 4.5 s.
+    // AUDIO_SYNC at the demo's start to the record stop, 4.5 s.
     let text = crate::patch::runtime_batch::batch_file(&jobs, &streaks, false).unwrap();
     let at = |command: &str| -> f64 {
         text.lines()
-            .find(|l| l.ends_with(command))
+            .find(|l| l.contains(command))
             .and_then(|l| l.split('\t').nth(1))
             .and_then(|t| t.parse().ok())
             .unwrap_or_else(|| panic!("no {command} in {text}"))
     };
-    let recorded = at("sys_record_stop") - at("sys_record_start");
+    let lead_in = at("sys_record_start") - at("AUDIO_SYNC - Tick");
+    assert!((lead_in - planned[0]).abs() < 0.002, "batch {text}");
+    let recorded = at("sys_record_stop") - at("AUDIO_SYNC - Tick");
     assert!((recorded - 4.5).abs() < 0.002, "batch {text}");
     let plan = job.blocks[0].plan.as_ref().expect("a plan");
     assert!(
