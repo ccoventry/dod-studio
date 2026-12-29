@@ -7,8 +7,9 @@
 // Saving: every change that marks the project dirty also runs sync(), which
 // compares each highlight's work with what it last saw and saves the ones
 // that changed, a demo at a time, a moment after the last change. Marks made
-// inside a project are saved too, so the library holds everything ever
-// marked; the latest mark of a highlight wins.
+// inside a project are saved too, so the library holds everything marked
+// since it began (a loaded project's marks are not written, see noteLoaded());
+// the latest mark of a highlight wins.
 //
 // Bringing in: a demo sync() hasn't seen before (one a scan just added) is
 // looked up by its contents (`source_key`, size + head hash), so a moved,
@@ -26,6 +27,7 @@
 // looking at, and could outlive it.
 
 import { reviewLibraryGet, reviewLibraryUpdate, logFrontendEvent } from './ipc_bridge.js';
+import { tagKindsOf } from './likely_keeps.js';
 import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
@@ -87,6 +89,9 @@ export function libraryEntry(streak) {
   if (streak.victims) entry.victims = streak.victims;
   if (streak.curation) entry.curation = streak.curation;
   if (streak.notes && streak.notes.trim()) entry.notes = streak.notes;
+  // What its kills don't say by themselves, for Likely Keeps to learn from once the demo is gone.
+  const tagKinds = tagKindsOf(streak);
+  if (tagKinds) entry.tag_kinds = tagKinds;
   return entry;
 }
 

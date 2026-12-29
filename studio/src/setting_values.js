@@ -10,6 +10,7 @@
 
 import { settingValues } from "./ipc_bridge.js";
 import { STRINGS } from "./strings.js";
+import { placesNow } from "./place_names.js";
 import { escapeHtml } from "./html.js";
 import { describeSource } from "./cfg_warnings.js";
 
@@ -46,9 +47,9 @@ export function sourceNotes(view) {
   const notes = [];
   if (!view.live && view.notLive) {
     const why = S.NOT_LIVE[view.notLive];
-    notes.push(typeof why === "function" ? why(view.error || "") : why);
+    notes.push(typeof why === "function" ? why(view.error || "") : placesNow(why));
   }
-  if (!view.gameDirFound) notes.push(S.NO_GAME_FOLDER);
+  if (!view.gameDirFound) notes.push(placesNow(S.NO_GAME_FOLDER));
   notes.push(view.live ? S.LIVE_NOTE : S.FILES_NOTE);
   if (view.defaultsOf) notes.push(S.defaultsOf(S.BUILD[view.defaultsOf]));
   // With no game folder there is no version to know; that line says why.

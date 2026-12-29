@@ -435,11 +435,11 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
   });
 }
 
+/** Rejects with what is wrong; the caller says it. */
 export async function validatePaths(hlaePath, hlPath) {
   return await invoke('validate_paths', { hlaePath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (validate_paths):", err);
-      showToast(STRINGS.IPC.validationError(err), 'error');
       throw err;
     });
 }
@@ -841,6 +841,16 @@ export async function reviewLibraryGet(keys) {
     });
 }
 
+/** Every mark in the review library, as reviewLibraryGet gives a demo's. */
+export async function reviewLibraryAll() {
+  return invoke("review_library_all")
+    .catch((err) => {
+      console.error("IPC Execution Error (review_library_all):", err);
+      showToast(STRINGS.IPC.reviewLibraryFailed(err), 'error', 8000);
+      throw err;
+    });
+}
+
 /** Saves one demo's changed highlights to the review library (#848):
  *  `changes` maps a highlight id to its entry, or null to remove it. */
 export async function reviewLibraryUpdate(key, name, changes) {
@@ -1006,6 +1016,15 @@ export async function cancelCaptureBatch() {
     });
 }
 
+/** Ends the running batch once its clip is done, or where it holds (resolves true). */
+export async function stopBatchAfterClip() {
+  return invoke("stop_batch_after_clip")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_batch_after_clip):", err);
+      throw err;
+    });
+}
+
 export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {
@@ -1063,7 +1082,7 @@ export async function queueRenderBatch(payload) {
 }
 
 /** Starts the batch: every Queued row renders (#70). `handoff` (#1868) is
- *  Render While Capturing's: a batch that already runs takes the clip, which
+ *  Render While Capturing's, the finish step's and the Clips page's: a batch that already runs takes the clip, which
  *  is no error; any other Start while one runs is refused. `clearsSeen` is
  *  the `clears` of the queue's summary the hand-off just made, so a Clear
  *  Queue since then is refused in its own words (#2011); `endsSeen` and
@@ -1573,6 +1592,16 @@ export async function revealInExplorer(path) {
     .catch((err) => {
       console.error("IPC Execution Error (reveal_in_explorer):", err);
       showToast(STRINGS.IPC.folderOpenFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** Opens a finished video in the PC's own player. */
+export async function playVideo(path) {
+  return invoke("play_video", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (play_video):", err);
+      showToast(STRINGS.IPC.videoPlayFailed(err), 'error');
       throw err;
     });
 }
@@ -2161,7 +2190,8 @@ export async function overviewExport(request) {
 }
 
 /** Writes the high-quality copy (`<map>_hd.tga`) DoD Studio's hook tiles from.
- *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON. */
+ *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON.
+ *  Answers `{ written, backed_up, removed }`, as `overviewExport` does. */
 export async function overviewExportHd(meta, rgba) {
   return invoke("overview_export_hd", rgba, {
     headers: { 'x-overview': encodeURIComponent(JSON.stringify(meta)) },

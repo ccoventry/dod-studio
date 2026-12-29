@@ -107,7 +107,7 @@ Code that drives FFmpeg, HLAE, OBS, Blender or VEGAS runs on whatever version th
 ## Checked by tools
 
 Today, all in CI (#1179):
-- `cargo fmt --check` and Clippy with `-D warnings`, which includes `too_many_arguments` at threshold 7 (`clippy.toml`). A function that still needs more carries `#[allow(clippy::too_many_arguments)]` with a one-line reason above it; there is no workspace-wide allow. Not tool-checked: every other `#[allow(...)]` carries a one-line reason above it too (review checks it).
+- `cargo fmt --check` and Clippy with `-D warnings`, which includes `too_many_arguments` at threshold 7 (`clippy.toml`). A function that still needs more carries `#[expect(clippy::too_many_arguments, reason = "...")]`; there is no workspace-wide allow. Every other `#[allow(...)]` and `#[expect(...)]` carries its reason in the attribute too, tests and examples included (`clippy::allow_attributes_without_reason` in the root `Cargo.toml`, #2034).
 - Clippy `unwrap_used` and `expect_used` outside tests (section 4).
 - `source-checks/tests/test_attribute_scan.rs` (CLAUDE.md, #743): a `fn` in a `#[cfg(test)] mod` with no `#[test]` that nothing calls fails the build, and so does an `#[ignore]` with no reason (`#[ignore = "needs ..."]`, #2159). The heuristic is written at the top of the file.
 - `source-checks/tests/plural_brackets_rs.rs` (#2302): a word followed by `(s)`, `(es)` or `(ies)` in a string literal of `native`, `studio/src-tauri`, `hl-demo-auditor` or `analysis` (tests included, comments not) fails; the text picks the word by its count with `plural` / `counted` (`native::utils::plural`).

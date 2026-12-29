@@ -133,6 +133,7 @@ const CATALOG = [
   ['HD.missesLoads', (n) => [n, 'sprite'], '1 frame', '2 frames'],
   ['HD.missesLoads', (n) => [n, 'world'], '1 load', '2 loads'],
   ['OVERVIEWS.footer', (n) => ['dod_anzio', n, n], 'dod_anzio: 1 area, 1 floor piece', 'dod_anzio: 2 areas, 2 floor pieces'],
+  ['OVERVIEWS.backedUp', (n) => [n], "Kept 1 file that wasn't DoD Studio's last save in dodstudio_backup first (hover for where).", "Kept 2 files that weren't DoD Studio's last save in dodstudio_backup first (hover for where)."],
 ];
 
 // [project_log.js function, (count) => arguments, text for 1, text for 2]

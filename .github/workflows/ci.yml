@@ -70,6 +70,7 @@ jobs:
       frontend: ${{ steps.areas.outputs.frontend }}
       web_python: ${{ steps.areas.outputs.web_python }}
       hd_tools: ${{ steps.areas.outputs.hd_tools }}
+      ffmpeg: ${{ steps.areas.outputs.ffmpeg }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -162,6 +163,71 @@ jobs:
       - name: cargo test --doc (dem-patch)
         if: matrix.part == 'rest'
         run: cargo test -p dem --doc --locked
+
+  # The tests that run a real FFmpeg (#1687): every codec's arguments, the HUD
+  # merge, segments and joins, on each FFmpeg version Studio is tested with. No
+  # other job has an FFmpeg, and there these tests are skipped, so they pass
+  # whatever a change broke. One job per version, since versions do differ:
+  # FFmpeg 9 refuses `-thread_queue_size` on an input, which failed every render
+  # (#1657), and 9.1 follows a colour tag 8.1 ignores (#1680). Not required
+  # checks: the rulesets get them only once this workflow is on dev
+  # (docs/ci_rules.md).
+  ffmpeg-tests:
+    name: FFmpeg tests (${{ matrix.ffmpeg }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.ffmpeg == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      # Let every version finish, so one red run shows which ones are affected.
+      fail-fast: false
+      matrix:
+        ffmpeg: ["7.1", "8.1", "9.1"]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Each package in the list is pinned by its SHA-256, which conda (on the
+      # runner image already) checks: another file fails the job. FFmpeg finds
+      # its DLLs beside itself. The channel is named so that conda leaves its own
+      # default ones, which have terms to accept, out of it.
+      - name: Get FFmpeg ${{ matrix.ffmpeg }}
+        shell: bash
+        run: |
+          "$CONDA/condabin/conda.bat" create --yes --quiet --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ffmpeg" --file .github/ffmpeg/${{ matrix.ffmpeg }}.txt
+          ffmpeg="$RUNNER_TEMP/ffmpeg/Library/bin/ffmpeg.exe"
+          "$ffmpeg" -hide_banner -version | head -1 | tee version.txt
+          grep -q "^ffmpeg version ${{ matrix.ffmpeg }}" version.txt
+          echo "DODSTUDIO_TEST_FFMPEG=$ffmpeg" >> "$GITHUB_ENV"
+          # A render test writes here: the temp folder is on the Windows drive,
+          # which Studio keeps 50 GB free on, more than the runner has.
+          echo "DOD_RENDER_TEST_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.98.1
+
+      # The cache Rust tests (native) saves from dev: the same crates, built the
+      # same way. `shared-key` is the name that job's own key comes to; if it
+      # changes there, this job only compiles longer.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native-rust-tests-part
+          save-if: false
+
+      # By name, the ignored ones too. A test skips on its own only with no
+      # FFmpeg at all: one that DODSTUDIO_TEST_FFMPEG names and that doesn't run
+      # fails it. The last line fails the job when a listed test did not run.
+      # `shell: bash` adds pipefail, so a failing test still fails through tee.
+      - name: FFmpeg tests
+        shell: bash
+        run: |
+          names="$(python .github/scripts/ffmpeg_tests.py list | tr -d '\r')"
+          # shellcheck disable=SC2086 # one argument per test
+          cargo test -p native --config profile.test.package.native.opt-level=0 --lib --test render_exit --locked -- --include-ignored $names 2>&1 | tee ffmpeg-tests.log
+          python .github/scripts/ffmpeg_tests.py check ffmpeg-tests.log
 
   # The "files in step" checks, which read source files and compile nothing:
   # file-size ceilings, a test fn that lost its #[test], the console-name table
