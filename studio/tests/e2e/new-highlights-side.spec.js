@@ -433,6 +433,27 @@ for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 
   });
 }
 
+for (const [kind, notes] of [['an empty', ''], ['a long', 'One\nTwo\nThree\nFour\nFive']]) {
+  test(`Tab onto ${kind} note's box brings all of it over the bottom line`, async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await bootSide(page, { demos: [longDemo(2, { notes })] });
+    const line = lines(page).nth(5);
+    await arrow(line).click();
+    const note = line.getByRole('textbox', { name: 'Note' });
+    await line.getByRole('spinbutton', { name: 'Last kill' }).focus();
+    const under = () => note.evaluate((box) => Math.round(box.getBoundingClientRect().bottom - document.querySelector('.highlights-foot').getBoundingClientRect().top));
+    // Its first row in sight over the line, and its lower edge under it.
+    await note.evaluate((box) => {
+      const top = document.querySelector('.highlights-foot').getBoundingClientRect().top;
+      document.querySelector('#pane-details-config').scrollTop += box.getBoundingClientRect().top + 24 - top;
+    });
+    expect(await under()).toBeGreaterThan(0);
+    await page.keyboard.press('Tab');
+    await expect(note).toBeFocused();
+    expect(await under()).toBeLessThanOrEqual(0);
+  });
+}
+
 test('the page keeps room for its bottom line as the window grows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   await bootSide(page);
