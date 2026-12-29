@@ -112,6 +112,36 @@ describe('asking which copies are on this PC (#1584)', () => {
     expect(t.names()).toEqual(['E:\\whole.dem']);
   });
 
+  it('uses the answer for the list until the open demo\'s comes, and asks no more meanwhile', async () => {
+    const a = short('a');
+    const t = setup([a], {});
+    let answerOpen;
+    t.ask.mockImplementation((_, opened) => (opened ? new Promise((resolve) => { answerOpen = resolve; }) : Promise.resolve([[longer('whole')]])));
+    t.copies.opened([a]);
+    t.names();
+    await turn();
+    t.names();
+    await turn();
+    answerOpen([[longer('best')]]);
+    await turn();
+    expect(t.names()).toEqual(['E:\\best.dem']);
+    expect(t.ask).toHaveBeenCalledTimes(1);
+
+    // The list was asked first.
+    const b = short('b');
+    t.demos = [b];
+    t.names();
+    t.copies.opened([b]);
+    await turn();
+    expect(t.names()).toEqual(['E:\\whole.dem']);
+    t.names();
+    await turn();
+    expect(t.ask).toHaveBeenCalledTimes(3);
+    answerOpen([[longer('best')]]);
+    await turn();
+    expect(t.names()).toEqual(['E:\\best.dem']);
+  });
+
   it('asks nothing again on focus while it is still asking, or with nobody listening', async () => {
     const a = short('a');
     const t = setup([a], { [a.path]: [longer('whole', { driveGone: true })] });

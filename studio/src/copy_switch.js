@@ -183,11 +183,17 @@ export function createCopySwitch({
     const why = heldBack(demo);
     if (why) return refuse(demo, why);
     let settled = null;
+    let isCancelled = false;
     await scan([path], {
       besides: demo,
-      settle: async ([better], options) => { settled = settleBrought(demo, better, options); return settled; },
+      // With no demo when the file couldn't be read, or the scan was cancelled before it was.
+      settle: async ([better], options) => {
+        isCancelled = options.cancelled;
+        if (better) settled = settleBrought(demo, better, options);
+        return settled ?? { leftOut: [], replaced: [] };
+      },
     });
-    if (!settled) refuse(demo, S.switchNotScanned(fileNameOf(path)));
+    if (!settled) refuse(demo, isCancelled ? S.SWITCH_CANCELLED : S.switchNotScanned(fileNameOf(path)));
     return settled?.replaced.length > 0;
   }
 

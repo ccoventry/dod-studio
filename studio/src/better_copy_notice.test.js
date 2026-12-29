@@ -66,10 +66,13 @@ describe('the better copy notice while it switches (#1584)', () => {
   });
 
   it('has Switch wait for a drive that is not there, and Keep say what it does', () => {
+    const inProject = setup({ worse: WORSE.DAMAGED, repaired: false, better: demoOf('whole', [1, 2]) });
+    expect(inProject.buttons()[1].title).toBe(S.KEEP_TITLE);
+    inProject.buttons()[0].click();
+    expect(inProject.said()).toEqual([[S.SWITCHING, 'true'], [S.KEEP, 'true']]);
     const t = setup(outside({ driveGone: true }));
     const [swap, keep] = t.buttons();
     expect([swap.title, swap.getAttribute('aria-disabled')]).toEqual([S.SWITCH_DRIVE_GONE, 'true']);
     expect([keep.title, keep.getAttribute('aria-disabled')]).toEqual([S.KEEP_TITLE_OUTSIDE, 'false']);
-    expect(setup({ worse: WORSE.DAMAGED, repaired: false, better: demoOf('whole', [1, 2]) }).buttons()[1].title).toBe(S.KEEP_TITLE);
   });
 });

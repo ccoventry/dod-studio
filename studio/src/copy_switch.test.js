@@ -49,7 +49,10 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
     scan: async ([path], { besides, settle }) => {
       t.scans.push([path, besides.name]);
       const demo = scanned[path];
-      if (!demo) return true;
+      if (!demo) {
+        await settle([], { takeBackMarks: vi.fn(), cancelled: t.cancelled });
+        return true;
+      }
       t.demos.push(demo);
       t.onLook?.();
       t.settled = await settle([demo], { takeBackMarks: (n) => { t.tookBack += n; }, cancelled: t.cancelled });
@@ -358,6 +361,9 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
     const unread = bring(stick, wholeOf([1, 2]), { scanned: {} });
     expect(await unread.copies.switchCopy(stick)).toBe(false);
     expect(unread.said()).toBe("Nothing was switched: the scan didn't add whole.dem.");
+    unread.cancelled = true;
+    expect(await unread.copies.switchCopy(unread.demos[1])).toBe(false);
+    expect(unread.said()).toBe('Nothing was switched: the scan was cancelled.');
 
     const held = bring(stick, wholeOf([1, 2]));
     held.held = true;

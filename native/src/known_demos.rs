@@ -547,7 +547,8 @@ impl Finder<'_> {
         let Some(stamp) = hl_demo_auditor::stamp(own).filter(|s| s.size == copy.size) else {
             return false;
         };
-        // One of an undamaged demo's size is no longer than it, whatever it holds.
+        // One of an undamaged demo's size isn't longer than it, whatever it holds;
+        // outside_copy.js decides on the rest.
         if demo.scan_of(stamp).is_some_and(|scan| !scan.damaged) {
             return false;
         }

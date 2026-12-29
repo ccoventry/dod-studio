@@ -365,6 +365,11 @@ fn a_file_is_compared_again_only_once_it_changed() {
 
     library.look_with(&stick, true, &count);
     assert_eq!(asked.get(), 0);
+    // A new scan of the same file changes nothing about that.
+    let path = PathBuf::from(&stick.path);
+    library.scanned(&path, whole());
+    library.look_with(&stick, true, &count);
+    assert_eq!(asked.get(), 0);
 
     let backup = library.dir.path().join("backup.dem");
     let full = crate::test_support::ci_fixture();
@@ -377,6 +382,43 @@ fn a_file_is_compared_again_only_once_it_changed() {
     let look = library.look_with(&stick, true, &count);
     assert!(asked.get() > 0);
     assert_eq!(names(&look.copies[0]), ["backup.dem", "whole.dem"]);
+}
+
+#[test]
+fn a_comparison_of_a_file_that_changed_since_is_not_kept() {
+    let (library, stick) = with_a_backup("known_demos_stale_outcome");
+    library.look(&stick, true);
+    let mut known = KnownDemos::load(&library.file());
+    let path = Path::new(&stick.path);
+    let stamp = hl_demo_auditor::stamp(path).unwrap();
+    let outcome = Compared {
+        modified_ns: 1,
+        is_same: true,
+    };
+
+    let before = Stamp { size: 1, ..stamp };
+    known.note_compared(path, before, "other".into(), outcome);
+    assert_eq!(known.at(path, stamp).unwrap().compared.len(), 2);
+    known.note_compared(path, stamp, "other".into(), outcome);
+    assert_eq!(known.at(path, stamp).unwrap().compared.len(), 3);
+}
+
+/// On Windows an entry's key is in lower case.
+#[cfg(windows)]
+#[test]
+fn a_cache_from_before_paths_were_kept_still_names_a_file_as_the_disk_does() {
+    let library = Library::new("known_demos_older_cache");
+    library.demo("Whole.dem", None);
+    let cut = library.demo("stick.dem", Some(CUT_AT));
+    library.search();
+    let read = std::fs::read(library.rosters()).unwrap();
+    let mut older: serde_json::Value = serde_json::from_slice(&read).unwrap();
+    for file in older["files"].as_object_mut().unwrap().values_mut() {
+        assert!(file.as_object_mut().unwrap().remove("path").is_some());
+    }
+    std::fs::write(library.rosters(), older.to_string()).unwrap();
+
+    assert_eq!(names(&library.beside(&cut)), ["Whole.dem"]);
 }
 
 #[test]
@@ -397,9 +439,12 @@ fn an_undamaged_demo_is_compared_with_nothing() {
 fn a_copy_of_its_size_is_not_read_from_the_cloud_and_is_named_when_its_drive_is_gone() {
     let (library, stick) = with_a_backup("known_demos_size_cloud");
     let in_the_cloud = |path: &Path| !path.ends_with("stick.dem");
-    let look = library.look_with(&stick, true, &in_the_cloud);
-    assert!(look.copies[0].is_empty());
-    assert_eq!(compared_with(&library, &stick), []);
+    let itself: &dyn Fn(&Path) -> bool = &|path| !in_the_cloud(path);
+    for online_only in [&in_the_cloud, itself] {
+        let look = library.look_with(&stick, true, online_only);
+        assert!(look.copies[0].is_empty());
+        assert_eq!(compared_with(&library, &stick), []);
+    }
 
     let mut away = KnownDemos::default()
         .opened(&library.dir.path().join("whole.dem"), whole())
@@ -420,6 +465,7 @@ fn a_memory_that_cannot_be_read_just_now_is_not_written_over() {
     let opened = KnownDemos::default().opened(&full, whole()).unwrap();
     // A folder in its place can't be read, as a locked file can't.
     std::fs::create_dir_all(library.file()).unwrap();
+    assert!(KnownDemos::load_to_change(&library.file()).is_err());
 
     assert!(remember(&library.file(), vec![opened]).is_err());
     assert!(library.file().is_dir());

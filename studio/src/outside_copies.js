@@ -34,9 +34,9 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
   const asking = new WeakSet();
   let gathered = [];
   let open = [];
-  // Those opened since Studio started: asked about as such from then on, and what comes
-  // back for the list, which knows less, no longer counts for them.
-  const wasOpened = new WeakSet();
+  // Those answered as open ones since Studio started: asked about as such from then on, and
+  // what comes back for the list, which knows less, no longer counts for them.
+  const answeredOpen = new WeakSet();
   const listeners = new Set();
   // Copies that a scan showed to be no better than their demo, by its object: not said
   // again while Studio is open.
@@ -77,9 +77,10 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     demos.forEach((demo) => asking.add(demo));
     const found = await ask(demos.map(projectDemo), opened);
     demos.forEach((demo) => asking.delete(demo));
+    if (opened && found) demos.forEach((demo) => answeredOpen.add(demo));
     const said = (demo) => JSON.stringify(betterKnown(demo));
     const changed = demos.filter((demo, i) => {
-      if (!opened && wasOpened.has(demo)) return false;
+      if (!opened && answeredOpen.has(demo)) return false;
       const before = said(demo);
       // Not answered: as if there were none, until it is opened.
       answers.set(demo, found?.[i] ?? []);
@@ -108,7 +109,7 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     if (listeners.size === 0) return;
     const again = getDemos().filter((demo) => !asking.has(demo) && answers.get(demo)?.some((copy) => copy.driveGone));
     [true, false].forEach((opened) => {
-      const demos = again.filter((demo) => wasOpened.has(demo) === opened);
+      const demos = again.filter((demo) => answeredOpen.has(demo) === opened);
       if (demos.length > 0) askAbout(demos, opened);
     });
   });
@@ -124,7 +125,6 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     opened(demos) {
       if (demos.length === open.length && demos.every((demo, i) => demo === open[i])) return;
       open = [...demos];
-      open.forEach((demo) => wasOpened.add(demo));
       if (open.length > 0) askAbout(open, true);
     },
     /** The copy at `path` turned out no better than `demo`. */

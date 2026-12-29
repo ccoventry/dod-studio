@@ -353,7 +353,7 @@ export function createQueueScan({
       // demos' saved marks: those move with the rest of a demo's work.
       const openBefore = getDemos()[getSelectedDemoIdx()];
       const settler = settle ?? (leaveOutCopies ? settleCopies : null);
-      const { leftOut, replaced } = settler && addedDemos.length > 0
+      const { leftOut, replaced } = settle || (settler && addedDemos.length > 0)
         ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled }), addedDemos, place, (marks) => takeBack(marks + 1))
         : { leftOut: [], replaced: [] };
       if (!settle) {
@@ -366,8 +366,9 @@ export function createQueueScan({
       // The first demo scanned, or the copy that stands in for it.
       const firstScanned = leftOut.find((p) => p.demo === newlyScanned[0])?.keepers[0] ?? newlyScanned[0];
       const fallbackIdx = getDemos().length > 0 ? 0 : null;
-      // A settler can have taken out both what was scanned and its keeper: what was open stays.
-      const selectedDemoIdx = [firstScanned, firstScanned && openBefore]
+      // A caller's settler can have taken out what was scanned, or got nothing: what was
+      // open stays.
+      const selectedDemoIdx = [firstScanned, settle && openBefore]
         .map((demo) => getDemos().indexOf(demo)).find((idx) => idx >= 0) ?? fallbackIdx;
       setSelectedDemoIdx(selectedDemoIdx);
       // renderMasterList calls this with (null, null) whenever the queue is

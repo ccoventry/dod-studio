@@ -33,6 +33,9 @@ describe('a better copy of a demo outside the project (#1584)', () => {
   it('is none that is no longer, or of a demo that is missing or gives no length', () => {
     expect(found(own('whole'), copy('other', { lengthSecs: 1005 }))).toBeNull();
     expect(found(own('stick_repaired'), copy('short', { lengthSecs: 700 }))).toBeNull();
+    // A backup of it under another name.
+    expect(found(own('stick_repaired'), copy('backup', { lengthSecs: 1000, scan: null }))).toBeNull();
+    expect(found(own('stick_repaired'), copy('whole', { lengthSecs: 1000, scan: null, size: BYTES - 5 }))).toEqual(['whole.dem', WORSE.REPAIRED]);
     expect(found(own('short', { missing: true }), copy('whole'))).toBeNull();
     expect(found(own('short', { playback_frames: 0 }), copy('whole'))).toBeNull();
     expect(found(own('short'), copy('whole', { lengthSecs: null }))).toBeNull();

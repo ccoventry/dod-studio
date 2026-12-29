@@ -43,7 +43,11 @@ function whatIsWorse(demo, copy, own) {
     if (!hasAll || secs < own * (1 - SAME_SHARE)) return null;
     return scannedCutOff(demo) && !unread ? WORSE.CUT_OFF : WORSE.DAMAGED;
   }
-  if (repaired && !copyRepaired) return secs * demo.tickrate >= leastOfWhole(demo.playback_frames) ? WORSE.REPAIRED : null;
+  if (repaired && !copyRepaired) {
+    // A repair changes the size: one of the same size is this repaired one under another name.
+    const isBackup = !copy.scan && copy.size === sizeOf(demo);
+    return !isBackup && secs * demo.tickrate >= leastOfWhole(demo.playback_frames) ? WORSE.REPAIRED : null;
+  }
   // A repair adds to the length, so a repaired copy is longer only when this one is short beside the whole.
   const least = copyRepaired && !repaired ? leastOfWhole(secs * demo.tickrate) / demo.tickrate : secs;
   if (least - own > least * SAME_SHARE) return WORSE.SHORTER;

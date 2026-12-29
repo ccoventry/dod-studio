@@ -102,6 +102,19 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
   });
 
+  it('tells the settler too when nothing could be read, and leaves open what was', async () => {
+    const [first, reading] = [demoOf('first', [7]), demoOf('reading', [8])];
+    for (const cancelled of [true, false]) {
+      h.outcome = { demos: [], unchanged: 0, copies: [], cancelled };
+      const t = make([first, reading]);
+      t.selected = 1;
+      const settle = vi.fn(async () => ({ leftOut: [], replaced: [] }));
+      await t.scan.triggerAutoScan(['E:/whole.dem'], { besides: reading, settle });
+      expect(settle).toHaveBeenCalledWith([], { takeBackMarks: expect.any(Function), cancelled });
+      expect(t.selected).toBe(1);
+    }
+  });
+
   it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
     const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
     const copy = (n, row, queued) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued });
