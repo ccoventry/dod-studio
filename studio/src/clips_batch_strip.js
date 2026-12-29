@@ -10,7 +10,7 @@ import { againLabel, captureWords, endWords, renderCounts, renderWords } from '.
 import { cancelQueuedRenderJobs, cancelRenderJobs, logFrontendEvent } from './ipc_bridge.js';
 import { batchProgress, JOB_STATUS } from './render_jobs.js';
 import { isRenderBatchRunning, renderBatchNow } from './render_pane.js';
-import { borrow, button, el, find } from './shell_nodes.js';
+import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { isSaidElsewhere } from './status_line.js';
 import { isSkipped } from './take_index.js';
 import { showToast } from './toast.js';
@@ -48,7 +48,7 @@ function clipsWith(jobs, all) {
  *   only: `{ get(), set({ uids, first }) }`, the clips the list is cut down to and those
  *   of them that come first, or null for all.
  * @returns {{ refresh: () => void, borrowLines: () => () => void }}  borrowLines() moves
- *   today's bar and lines in here and returns what gives them back.
+ *   today's bar, lines and Last Batch in here and returns what gives them back.
  */
 export function buildBatchStrip(parent, { news, source, render, finish, only }) {
   const strip = el('section', 'clips-strip');
@@ -83,9 +83,13 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
   close.setAttribute('aria-label', S.CLOSE);
   const endWord = el('div', 'clips-strip-words');
   endWord.append(endTitle, endDetail);
-  end.append(endWord, showOnly, renderBtn, again, close, endNote);
+  // Today's Last Batch, for what the rows don't say: each take's size and OBS's frames.
+  const takes = el('div', 'clips-strip-takes');
+  const showTakes = button('clips-text-btn', S.SHOW_TAKES, { title: S.SHOW_TAKES_TITLE });
+  const openTakes = panelOf(showTakes, takes);
+  end.append(endWord, showTakes, showOnly, renderBtn, again, close, endNote);
 
-  strip.append(work, lines, end);
+  strip.append(work, lines, end, takes);
   parent.append(strip);
 
   // What each button does now, set as the strip is drawn.
@@ -223,6 +227,8 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
     say(endTitle, came?.title ?? '');
     say(endDetail, came?.detail ?? '');
     say(endNote, came?.note ?? '');
+    showTakes.hidden = !came || !batch?.rows?.length;
+    if (showTakes.hidden) openTakes(false);
     drawRest({ batch: came && batch, renders: came && renders, busy: rendering, byUid, all });
     pressed.close = () => { closedLines = said; news.close(); };
     strip.hidden = !mode && end.hidden;
@@ -232,7 +238,7 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
   }
 
   function borrowLines() {
-    const back = [borrow(find('#capture-progress-container'), doing), ...LINES.map((id) => borrow(find(id), lines))];
+    const back = [borrow(find('#capture-progress-container'), doing), ...LINES.map((id) => borrow(find(id), lines)), borrow(find('#batch-results'), takes)];
     return () => {
       find('#batch-status').classList.remove('clips-said');
       back.forEach((giveBack) => giveBack());
