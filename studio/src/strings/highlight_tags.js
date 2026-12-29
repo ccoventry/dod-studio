@@ -66,7 +66,7 @@ export const HIGHLIGHT_TAGS_STRINGS = {
     },
     FLAG_TITLES: {
       cap_out: 'The player\'s team took the last flag it needed and won the round within 15 s after this kill. The player was one of those who took it, or the victim fell near it.',
-      saved_last_flag: 'Work in progress: this tag can still be wrong or missing. The enemy held every other flag when this kill was made right by the last one, and didn\'t get it in the 20 s after. A flag nobody takes in the whole demo can\'t be placed, so its kills go without.',
+      saved_last_flag: 'Work in progress: this tag can still be wrong or missing. The enemy held every other flag when this kill was made right by the last one, and didn\'t get it in the 20 s after, or the demo ended first. A flag the demo never shows anyone taking can\'t be placed, so its kills go without.',
       cleared_flag: 'This kill stopped a timed capture: one of the cappers died and the capture bar went away within about a second. Told from the timing, so once in a while a kill elsewhere gets it.',
     },
   },

@@ -3838,11 +3838,6 @@ input[type="checkbox"].hd-box-pattern {
   min-width: 0;
 }
 
-/* A long name wraps in itself, never under its box. */
-.highlight-tag-boxes > .control-group {
-  flex-wrap: nowrap;
-}
-
 .input-row > .highlight-tag-boxes {
   flex: 1;
 }

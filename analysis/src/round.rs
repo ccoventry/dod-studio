@@ -39,7 +39,9 @@ pub fn use_rounds_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
         }
 
         AnalyzerEvent::Finalization => {
-            if let Some(Round::Active { start_time, .. }) = state.rounds.pop() {
+            // A demo can stop between a win and the next round's reset.
+            let active = |r: &mut Round| matches!(r, Round::Active { .. });
+            if let Some(Round::Active { start_time, .. }) = state.rounds.pop_if(active) {
                 state.rounds.push(Round::Completed {
                     start_time: start_time.clone(),
                     end_time: state.current_time.clone(),

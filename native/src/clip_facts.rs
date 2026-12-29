@@ -176,7 +176,11 @@ mod tests {
             "/../test-fixtures/ci_fixture.dem"
         );
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let analysis = Analysis::try_from_bytes(&bytes).unwrap();
+        let mut analysis = Analysis::try_from_bytes(&bytes).unwrap();
+        // The fixture's one cap out has no kill leading into it.
+        for kill in &mut analysis.state.kill_positions {
+            kill.capture_area.cap_out = true;
+        }
         let highlights = analysis::highlights::highlights(&analysis);
         let mut headshots = 0;
         for highlight in highlights.shown() {
@@ -196,6 +200,7 @@ mod tests {
                 .map(|k| k.flag_tags.clone())
                 .collect();
             assert_eq!(facts.flag_tags, shown);
+            assert!(shown.iter().all(|tags| tags.contains(&FlagTag::CapOut)));
             headshots += facts
                 .headshots
                 .iter()

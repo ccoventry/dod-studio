@@ -14,8 +14,8 @@ use dod::Team;
 use std::time::Duration;
 
 /// A round its team won this soon after a capture was won by that capture. On
-/// 1,040 round wins (575 demos, 21 maps) the winner's own capture came less
-/// than 1 s before every one of them.
+/// 1,040 round wins (575 demos, 21 maps) the winner's own capture came at most
+/// 0.56 s before every one of them.
 const WIN_AFTER: Duration = Duration::from_millis(1500);
 
 /// How long before the capture a kill still led into the cap out. The last
@@ -24,14 +24,17 @@ const WIN_AFTER: Duration = Duration::from_millis(1500);
 const LED_IN: Duration = Duration::from_secs(15);
 
 /// A kill by someone other than the last flag's cappers counts only when the
-/// victim fell this near it, in world units: in the way, or coming back.
+/// victim fell this near it, in world units: there such kills nearly double in
+/// the last 15 s (67 a second, 38 in the 15 s before that); further off they
+/// hardly change.
 const LED_IN_UNITS: f32 = 1000.0;
 
 /// How near the last flag an enemy has to fall for the kill to have saved it:
 /// about two seconds' run.
 const SAVED_UNITS: f32 = 500.0;
 
-/// How long the flag must then stay out of the enemy's hands. Of 1,440 kills
+/// How long the flag must then stay out of the enemy's hands, or until the
+/// demo stops: a save as time runs out is one too. Of 1,440 kills
 /// that near it, it fell within 10 s of 280, in the next 10 s of 57 and in
 /// the 10 s after of 37.
 const SAVED_FOR: Duration = Duration::from_secs(20);
@@ -60,9 +63,10 @@ pub fn use_flag_moment_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
     }
 }
 
-/// The one flag `team` does not hold, when it holds every other.
+/// The one flag `team` does not hold, when it holds every other. With two
+/// flags on the map that would be any even moment, so it takes three.
 fn only_flag_missing(objectives: &Objectives, team: &Team) -> Option<u8> {
-    if objectives.flags.len() < 2 || !is_playing(team) {
+    if objectives.flags.len() < 3 || !is_playing(team) {
         return None;
     }
     let mut missing = objectives
@@ -85,26 +89,31 @@ fn within(a: Option<[f32; 3]>, b: Option<[f32; 3]>, units: f32) -> bool {
     a.zip(b).is_some_and(|(a, b)| distance(a, b) <= units)
 }
 
-/// The captures that won a round: the winner's last one, just before it.
-pub(crate) fn cap_outs(state: &AnalyzerState) -> Vec<&FlagCapture> {
-    let wins = state.rounds.iter().filter_map(|round| match round {
+/// The rounds a team won, and when.
+fn wins(state: &AnalyzerState) -> impl Iterator<Item = (Duration, &Team)> {
+    state.rounds.iter().filter_map(|round| match round {
         Round::Completed {
             end_time,
             winner_stats: Some((team, _)),
             ..
         } => Some((end_time.viewdemo_offset, team)),
         _ => None,
-    });
-    wins.filter_map(|(won, team)| {
-        let last = state
-            .objectives
-            .captures
-            .iter()
-            .rfind(|c| c.time.viewdemo_offset <= won)?;
-        (same_side(&last.team, team) && won - last.time.viewdemo_offset <= WIN_AFTER)
-            .then_some(last)
     })
-    .collect()
+}
+
+/// The captures that won a round: the winner's last one, just before it.
+pub(crate) fn cap_outs(state: &AnalyzerState) -> Vec<&FlagCapture> {
+    wins(state)
+        .filter_map(|(won, team)| {
+            let last = state
+                .objectives
+                .captures
+                .iter()
+                .rfind(|c| c.time.viewdemo_offset <= won)?;
+            (same_side(&last.team, team) && won - last.time.viewdemo_offset <= WIN_AFTER)
+                .then_some(last)
+        })
+        .collect()
 }
 
 fn mark_cap_outs(state: &mut AnalyzerState) {
@@ -130,7 +139,7 @@ fn mark_cap_outs(state: &mut AnalyzerState) {
 }
 
 /// Where a flag is, as far as the demo says: the middle of where its cappers
-/// stood. `None` for one nobody took in this demo.
+/// stood. `None` for one the demo never shows anyone taking.
 fn flag_origin(captures: &[FlagCapture], area: u8) -> Option<[f32; 3]> {
     let stood: Vec<[f32; 3]> = captures
         .iter()
@@ -152,16 +161,15 @@ fn mark_saved_flags(state: &mut AnalyzerState) {
             return false;
         };
         let at = kill.time.viewdemo_offset;
+        let soon = |then: Duration| then >= at && then - at <= SAVED_FOR;
+        let by_enemy = |team: &Team| {
+            let enemy = kill.victim_team.as_ref();
+            enemy.is_some_and(|enemy| same_side(team, enemy))
+        };
+        // A win too: a capture can come without its flag's number.
         let lost = captures.iter().any(|c| {
-            let taken = c.time.viewdemo_offset;
-            c.area_index == Some(area)
-                && taken >= at
-                && taken - at <= SAVED_FOR
-                && kill
-                    .victim_team
-                    .as_ref()
-                    .is_some_and(|enemy| same_side(&c.team, enemy))
-        });
+            c.area_index == Some(area) && soon(c.time.viewdemo_offset) && by_enemy(&c.team)
+        }) || wins(state).any(|(won, team)| soon(won) && by_enemy(team));
         !lost
             && (kill.capture_area.cleared_flag
                 || within(kill.victim_origin, flag_origin(captures, area), SAVED_UNITS))
@@ -337,14 +345,85 @@ mod tests {
 
     #[test]
     fn a_broken_capture_of_the_last_flag_saved_it_wherever_the_flag_is() {
-        let mut state = match_of(&[Allies, Axis]);
+        let mut state = match_of(&[Allies, Axis, Axis]);
         kill(&mut state, 50.0, 0, 0.0);
         assert_eq!(tags(&mut state), [vec![]]);
         state.kill_positions[0].capture_area.cleared_flag = true;
-        // One tag, the bigger one.
-        assert_eq!(tags(&mut state), [vec![FlagTag::SavedLastFlag]]);
+        // Both, so that the sure one stays when the other is off in Settings.
+        assert_eq!(
+            tags(&mut state),
+            [vec![FlagTag::SavedLastFlag, FlagTag::ClearedFlag]]
+        );
         state.kill_positions[0].capture_area.last_flag = None;
         assert_eq!(tags(&mut state), [vec![FlagTag::ClearedFlag]]);
+    }
+
+    #[test]
+    fn only_the_enemy_taking_that_flag_soon_after_loses_it() {
+        let saved = vec![vec![FlagTag::SavedLastFlag]];
+        let taken = |secs: f32, area: u8, team: Team| {
+            let mut state = match_of(&[Allies, Axis, Axis]);
+            capture(&mut state, 1.0, 0, Allies, 0.0);
+            kill(&mut state, 50.0, 0, 0.0);
+            assert_eq!(tags(&mut state), saved);
+            capture(&mut state, secs, area, team, 0.0);
+            state
+        };
+        // Another flag, by their own team, or before the kill.
+        assert_eq!(tags(&mut taken(55.0, 1, Axis)), saved);
+        assert_eq!(tags(&mut taken(55.0, 0, Allies)), saved);
+        assert_eq!(tags(&mut taken(49.9, 0, Axis)), saved);
+        assert_eq!(tags(&mut taken(50.0, 0, Axis)), [vec![]]);
+        // The demo doesn't say which flag, but the enemy won with it.
+        let mut state = taken(55.0, 0, Axis);
+        state.objectives.captures[1].area_index = None;
+        assert_eq!(tags(&mut state), saved);
+        win(&mut state, 55.3, Axis);
+        assert_eq!(tags(&mut state), [vec![]]);
+    }
+
+    #[test]
+    fn a_teamkill_or_a_suicide_by_the_last_flag_saves_nothing() {
+        let mut state = match_of(&[Allies, Axis, Axis]);
+        capture(&mut state, 1.0, 0, Allies, 0.0);
+        kill(&mut state, 50.0, 0, 0.0);
+        state.kill_positions[0].teamkill = true;
+        kill(&mut state, 51.0, 0, 0.0);
+        state.kill_positions[1].killer = None;
+        assert_eq!(tags(&mut state), [vec![], vec![]]);
+    }
+
+    #[test]
+    fn a_flag_is_in_the_middle_of_where_its_cappers_stood() {
+        let mut state = match_of(&[Allies, Axis, Axis]);
+        for (secs, x) in [(1.0, 9000.0), (2.0, 0.0), (3.0, 10.0)] {
+            capture(&mut state, secs, 0, Allies, x);
+        }
+        let captures = &state.objectives.captures;
+        assert_eq!(flag_origin(captures, 0), Some([10.0, 0.0, 0.0]));
+        assert_eq!(flag_origin(captures, 1), None);
+    }
+
+    #[test]
+    fn a_last_flag_takes_three_flags_and_a_playing_team() {
+        let lacks = |owners: &[Team], team| only_flag_missing(&match_of(owners).objectives, team);
+        assert_eq!(lacks(&[Allies, Axis], &Axis), None);
+        assert_eq!(lacks(&[Allies, Axis, Axis], &Axis), Some(0));
+        let neutral = Team::Unassigned;
+        assert_eq!(
+            lacks(&[Allies, neutral.clone(), neutral.clone()], &neutral),
+            None
+        );
+    }
+
+    #[test]
+    fn a_cap_out_as_the_demo_stops_still_counts() {
+        let mut state = match_of(&[Allies, Axis]);
+        kill(&mut state, 99.0, 0, 0.0);
+        capture(&mut state, 100.0, 1, Allies, 0.0);
+        win(&mut state, 100.3, Allies);
+        crate::round::use_rounds_updates(&mut state, &AnalyzerEvent::Finalization);
+        assert_eq!(tags(&mut state), [vec![FlagTag::CapOut]]);
     }
 
     #[test]

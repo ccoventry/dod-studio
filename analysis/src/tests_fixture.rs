@@ -736,6 +736,19 @@ fn the_capture_that_won_the_round_was_a_cap_out() {
         .collect();
     assert_eq!(cap_outs, [("POINT_ANZIO_STREET", Team::Axis, 598)]);
     assert!(state.kill_positions.iter().all(|k| !k.capture_area.cap_out));
+    // Where the flags' cappers stood, and the kill when one side lacked one flag.
+    let stood = state
+        .objectives
+        .captures
+        .iter()
+        .filter(|c| c.origin.is_some())
+        .count();
+    let lacked: Vec<_> = state
+        .kill_positions
+        .iter()
+        .filter_map(|k| Some((k.time.viewdemo_offset.as_secs(), k.capture_area.last_flag?)))
+        .collect();
+    assert_eq!((stood, lacked), (7, vec![(440, 1)]));
 }
 
 #[test]

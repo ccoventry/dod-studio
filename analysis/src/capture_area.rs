@@ -12,7 +12,9 @@
 //!   more players, and a count, never names. That gives
 //!   [`CaptureAreas::attackers`], per team, in both demo types.
 //!
-//! What it says about a kill ([`KillAreaTags`]) is only what the demo shows:
+//! What it says about a kill ([`KillAreaTags`]) is only what the demo shows,
+//! apart from the last three fields, which
+//! [`flag_moments`](crate::flag_moments) works out:
 //!
 //! - **capping**, for the killer and for the victim: known for the recorder
 //!   of a POV demo, from `ClientAreas`; [`Capping::Unknown`] for everyone
@@ -54,8 +56,8 @@ pub struct KillAreaTags {
     /// The killer stood in an area their team can capture. `Unknown` for a
     /// kill by the world or the victim themself.
     pub killer_capping: Capping,
-    /// The victim did: "killed while capping", and for the killer a flag
-    /// defence.
+    /// The victim did: "killed while capping". Like `killer_capping` it makes
+    /// no tag; the probes in `examples/` read both.
     pub victim_capping: Capping,
     /// This kill broke a timed capture.
     pub cleared_flag: bool,
@@ -76,7 +78,7 @@ pub enum FlagTag {
     CapOut,
     /// The kill kept the enemy from the one flag it still needed.
     SavedLastFlag,
-    /// The kill broke a timed capture of any other flag.
+    /// The kill broke a timed capture.
     ClearedFlag,
     /// A tag of another version, kept in a project it scanned: never made.
     #[serde(other)]
@@ -89,10 +91,7 @@ impl KillAreaTags {
         [
             (self.cap_out, FlagTag::CapOut),
             (self.saved_last_flag, FlagTag::SavedLastFlag),
-            (
-                self.cleared_flag && !self.saved_last_flag,
-                FlagTag::ClearedFlag,
-            ),
+            (self.cleared_flag, FlagTag::ClearedFlag),
         ]
         .into_iter()
         .filter_map(|(on, tag)| on.then_some(tag))

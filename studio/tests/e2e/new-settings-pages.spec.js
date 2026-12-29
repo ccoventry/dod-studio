@@ -97,6 +97,7 @@ test('unticking a highlight tag in Settings takes it off the clips, with no dot 
   });
   await line(page, 'settings').click();
   await expect(row(page, 'highlightTags').getByRole('group')).toHaveCount(0);
+  await expect(row(page, 'highlightTags').locator('.control-group').first()).toHaveCSS('flex-wrap', 'nowrap');
   for (const width of [1000, 1400]) {
     await page.setViewportSize({ width, height: 800 });
     // Each name is beside its switch, not under it.

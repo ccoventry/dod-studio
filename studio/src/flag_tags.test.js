@@ -9,6 +9,10 @@ describe('flagTagCounts', () => {
     expect(flagTagCounts(s)).toEqual([['cap_out', 1], ['cleared_flag', 2]]);
   });
 
+  it('keeps both tags of a kill that stopped a capture of the last flag', () => {
+    expect(flagTagCounts(streak([['saved_last_flag', 'cleared_flag']]))).toEqual([['saved_last_flag', 1], ['cleared_flag', 1]]);
+  });
+
   it('counts only the Kill Range', () => {
     const s = streak([['cap_out'], [], ['cleared_flag']], { start_index: 1, end_index: 2 });
     expect(flagTagCounts(s)).toEqual([['cleared_flag', 1]]);
