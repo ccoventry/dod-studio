@@ -640,7 +640,7 @@ fn a_box_the_game_survives_is_told_and_does_not_fail_the_launch() {
 /// #1726: the same with a box that Windows really shows, so reading one off
 /// the screen is covered too. The test's own process stands in for the game.
 /// The box is on screen for a moment, and the test fails if someone answers
-/// it with Cancel or Esc.
+/// it first.
 #[cfg(windows)]
 #[test]
 fn a_real_ok_cancel_box_is_told_and_does_not_fail_the_launch() {

@@ -7,8 +7,9 @@
 //! reason to diverge. If they ever do, that is the moment to make the feature.
 //!
 //! [`CheckedDemo`] and [`FakeGame`] are this crate's own: what a hand-over to
-//! the game needs (#1962). So is [`DIALOG_ON_SCREEN`]. [`Scratch`] exists because the old pattern leaked a
-//! directory into `%TEMP%` on every `cargo test` run:
+//! the game needs (#1962). So is [`DIALOG_ON_SCREEN`]. [`Scratch`] exists
+//! because the old pattern leaked a directory into `%TEMP%` on every `cargo
+//! test` run:
 //!
 //! ```ignore
 //! let dir = std::env::temp_dir().join(format!("dod_thing_{}", std::process::id()));
