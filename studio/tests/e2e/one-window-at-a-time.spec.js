@@ -43,10 +43,10 @@ for (const on of [true, false]) {
 }
 
 test('Setup opens at start only once the question about OBS is answered', async ({ page }) => {
-  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, setup_dismissed: false } });
+  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, setup_dismissed: false }, slow: { diagnose_executable_paths: 1500 } });
   const question = await openPopUp(page, 'obsRecording');
   const setup = page.locator('#setup-modal');
-  await page.waitForTimeout(TWO_LOOKS_MS);
+  await page.waitForTimeout(1500 + TWO_LOOKS_MS);
   await expect(setup).toBeHidden();
   await question.getByRole('button', { name: 'Leave it' }).click();
   await expect(setup).toBeVisible();
@@ -55,7 +55,7 @@ test('Setup opens at start only once the question about OBS is answered', async 
 });
 
 test('the question about OBS waits for Setup when OBS answers late', async ({ page }) => {
-  await bootPopUps(page, { orphan: { ...ORPHAN.orphan, after: 2500 }, settings: { ...ORPHAN.settings, setup_dismissed: false } });
+  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, setup_dismissed: false }, slow: { obs_check_orphan: 2500 } });
   const setup = page.locator('#setup-modal');
   const question = page.locator('#themed-confirm-modal');
   await expect(setup).toBeVisible();
