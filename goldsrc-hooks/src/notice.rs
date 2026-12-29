@@ -61,6 +61,17 @@ const LABEL: &str = "GAME_PROBLEM";
 /// batch would be told of what came up before it.
 const READER_WAIT: Duration = Duration::from_secs(30);
 
+/// Whether `line`, off the events pipe, tells of a problem.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the pipe is 32-bit only")
+)]
+pub(crate) fn is_problem_line(line: &str) -> bool {
+    line.strip_prefix(crate::events::TAG)
+        .and_then(|rest| rest.trim_start().strip_prefix(LABEL))
+        .is_some_and(|rest| rest.starts_with('\t'))
+}
+
 /// The notices. Only the engine's thread takes this.
 static QUEUE: Mutex<queue::Queue> = Mutex::new(queue::Queue::new());
 /// What Studio has been told since it began to read the pipe. Only the
@@ -249,6 +260,11 @@ mod tests {
         assert_eq!(told.look(true, heard), ["GAME_PROBLEM\tnew"]);
         assert!(told.look(true, heard).is_empty());
         assert_eq!(told.say("new", true, heard), None);
+        // Each frame hands them on.
+        let own = include_str!("notice.rs").split("mod tests").next().unwrap();
+        let (_, poll) = own.split_once("pub fn poll() {").unwrap();
+        let looked = poll.find(".look(connected, Instant::now());").unwrap();
+        assert!(looked < poll.find("crate::events::send(label);").unwrap());
     }
 
     #[test]
@@ -270,6 +286,13 @@ mod tests {
             crate::events::wire_line(&label).as_deref(),
             Some("[dod-studio] GAME_PROBLEM\tSpray a.png not used")
         );
+        assert!(is_problem_line(
+            "[dod-studio] GAME_PROBLEM\tSpray a.png not used"
+        ));
+        assert!(!is_problem_line(
+            "[dod-studio] BATCH_PROBLEM\tdemo 1 of 1 skipped: x"
+        ));
+        assert!(!is_problem_line("[dod-studio] GAME_FROZEN\t20.0"));
     }
 
     /// With no such check first, a notice would be in every clip that is

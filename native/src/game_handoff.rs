@@ -176,13 +176,13 @@ impl Sorting {
     ///
     /// A news line (`news`: the game froze or came back, or the hook met a
     /// problem, [`crate::capture_engine::is_game_news`]) is no line of the
-    /// command order, so it is
-    /// never left out or the start of the grace. It goes on at once when the
-    /// source has held no line since the start went; behind such a line it
-    /// waits in its place, so a give-up later lets it go after it, and the
-    /// echo lets it go ahead of itself while it drops the rest. Lines held
-    /// from before the start are no clip lines of this batch's, so it need
-    /// not wait behind them, and they start no grace that would let it go.
+    /// command order, so it is never left out or the start of the grace. It
+    /// goes on at once when the source has held no line since the start went;
+    /// behind such a line it waits in its place, so a give-up later lets it
+    /// go after it, and the echo lets it go ahead of itself while it drops
+    /// the rest. Lines held from before the start are no clip lines of this
+    /// batch's, so it need not wait behind them, and they start no grace that
+    /// would let it go.
     fn read(
         &mut self,
         marker: Marker,
@@ -266,7 +266,7 @@ impl Sorting {
     }
 }
 
-/// How many of `held` are lines of the command order: all but the freeze
+/// How many of `held` are lines of the command order: all but the news
 /// lines, which a source holds only to keep their place.
 fn count_of_the_order(held: &[Marker]) -> usize {
     held.iter()
@@ -416,11 +416,11 @@ impl GameHandoff {
     /// The hook's word that the game froze or came back (#2388), or that it
     /// met a problem (#1602, [`crate::capture_engine::is_game_news`]), is no
     /// line of the command order: a freeze comes from its watchdog thread
-    /// whenever the game stops or starts drawing, a problem whenever it is
-    /// met, and both go only to the live reader. So it is never counted as left out,
-    /// dropped or the start of a source's grace (a `GAME_FROZEN` while the
-    /// game is frozen past the start would otherwise let the earlier batch's
-    /// summary back in). It goes on in the place it arrived among the lines
+    /// whenever the game stops or starts drawing, to the live reader only,
+    /// and a problem whenever it is met, to the live reader or one that comes
+    /// within 30 s. So it is never counted as left out, dropped or the start
+    /// of a source's grace (a `GAME_FROZEN` while the game is frozen past the
+    /// start would otherwise let the earlier batch's summary back in). It goes on in the place it arrived among the lines
     /// that go on, where Last Batch's freeze mark (#2406) reads which clip it
     /// fell in: at once when its source has held nothing since the start
     /// went; behind a line held since then it waits in its place, so a

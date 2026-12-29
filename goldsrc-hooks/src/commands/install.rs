@@ -46,7 +46,6 @@ pub fn install() {
     add_command(CLEAR_DECALS_NAME, decals::command);
     add_command(crate::demo_reload::NAME, crate::demo_reload::command);
     crate::demo_reload::install();
-    crate::hlae_recording::install();
     crate::connect_guard::install();
     crate::restart_guard::install();
     crate::spec_mode_guard::install();

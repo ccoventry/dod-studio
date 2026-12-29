@@ -320,7 +320,9 @@ is the complete list):
   The DLL wraps the engine's `echo` command through its command list
   (`src/cmd_list.rs`, no per-build address). Markers queued before Studio
   connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
-  Studio then reads the log as before. See `src/events.rs` and
+  Studio then reads the log as before; the problem notices
+  (`ds_ui_show_problems`) then stay off the screen too, since a batch could go
+  unseen. See `src/events.rs` and
   `native/src/obs/pipe_tail.rs`.
 - **Setting values to Studio** (on with the command pipe): a third pipe,
   `\\.\pipe\dodstudio-hl-<pid>-cvars`, answers each connection with every

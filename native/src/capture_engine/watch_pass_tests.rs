@@ -751,9 +751,9 @@ fn a_game_problem_is_no_marker_of_the_batchs() {
     assert_eq!(watch.clock, before);
 }
 
-/// A problem said while an open game runs this batch's early lines goes to a
-/// live reader only, so it is this batch's, before the echo and behind lines
-/// a stop drops (#1602).
+/// A problem said while an open game runs this batch's early lines, or in the
+/// half minute before, is this batch's to tell of, before the echo and
+/// behind lines a stop drops (#1602).
 #[test]
 fn a_game_problem_before_the_open_games_echo_reaches_the_listener() {
     let problem = "[dod-studio] GAME_PROBLEM\tSpray a.png not used";
