@@ -161,8 +161,8 @@ export const CAPTURE_STRINGS = {
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).
-    WAITING_FOR_GAME: 'The game may still be capturing a batch from before DoD Studio closed. Studio checks its clips and marks them Captured once the game closes.',
-    STILL_RUNNING_NOT_STARTED: 'Not started: the game may still be capturing a batch from before DoD Studio closed. Wait for the game to close, or close it, and start again.',
+    WAITING_FOR_GAME: 'The game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Studio checks its clips and marks them Captured once the game closes.',
+    STILL_RUNNING_NOT_STARTED: 'Not started: the game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Wait for the game to close, or close it, and start again.',
   },
   // ── Clips a batch never got to, offered after catching up (batch_resume.js, #20) ──
   BATCH_RESUME: {
