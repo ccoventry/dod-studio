@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum Folders {
     One,
     Apart,
-    /// No file can be made in one of them, or looked for in the other.
+    /// No file can be made in one of them.
     CantTell,
 }
 
@@ -142,10 +142,13 @@ mod tests {
         assert_eq!(compare(&a, &round_about), Folders::One);
         assert_eq!(compare(&a, &b), Folders::Apart);
         assert_eq!(compare(&a, &dir.join("gone")), Folders::CantTell);
+        // Not "it isn't there": a share that dropped out answers so too.
+        assert!(shows_in(&a, &dir.join("gone")).is_err());
         for folder in [&a, &b] {
             assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
         }
     }
+
     #[test]
     fn a_pair_of_folders_is_asked_about_once() {
         let asked = std::cell::Cell::new(0);

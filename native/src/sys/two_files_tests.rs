@@ -30,7 +30,6 @@ fn side(place: &Place, identity: Option<FileIdentity>, changed: Option<i64>) -> 
         place: place.clone(),
         identity,
         changed,
-        created: None,
     }
 }
 
@@ -58,8 +57,8 @@ fn only_a_sure_answer_is_two_files() {
         (disk("c"), disk("d"), Two, folders_or_hold),
         (disk("c"), cloud("g"), Two, AskByHolding),
         (cloud("g"), cloud("g"), Two, Two),
-        // A program can number one file by each path to it.
-        (program("p"), program("p"), AskByHolding, MayBeOne),
+        // A program can number one file by each path to it, and make up times.
+        (program("p"), program("p"), MayBeOne, MayBeOne),
         // Another program's drive can show the very place it is compared
         // with, and say another time.
         (disk("c"), program("p"), MayBeOne, MayBeOne),
@@ -109,13 +108,6 @@ fn only_a_sure_answer_is_two_files() {
         &side(&disk("c"), other, Some(2)),
     );
     assert_eq!(numberless, AskByHolding);
-    // A Windows copy keeps the time of the last change, not when it was made.
-    let made_at = |created| Side {
-        created: Some(created),
-        ..side(&program("p"), None, Some(1))
-    };
-    assert_eq!(judge(&made_at(1), &made_at(2)), AskByHolding);
-    assert_eq!(judge(&made_at(1), &made_at(1)), MayBeOne);
     assert_eq!(same_number(&program("p"), &program("p")), One);
 }
 
@@ -187,6 +179,7 @@ fn has_own_share(path: &Path) -> bool {
 #[cfg(windows)]
 #[test]
 fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
+    use crate::sys::streaming_drive::{DriveKind, StreamingDrives};
     let dir = Scratch::new("two_files_share");
     let (file, copy) = (dir.join("a.dem"), dir.join("copy.dem"));
     fs::write(&file, b"HLDEMO").unwrap();
@@ -244,6 +237,9 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
         let name = share.to_string_lossy();
         assert!(name.starts_with(&format!(r"\\{host}\")), "{name}");
         assert_eq!(system::network_type(&share).unwrap(), system::SMB, "{host}");
+        // No disk driver of this PC serves it.
+        let kind = StreamingDrives::installed().kind_of(served.parent().unwrap());
+        assert_eq!(kind, Some(DriveKind::OtherProgram), "{host}");
         assert_eq!(system::place_of(&served).unwrap(), Place::Share, "{host}");
     }
 }
@@ -254,10 +250,16 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
 fn a_network_folder_of_another_kind_is_not_trusted() {
     // WebDAV, NFS, and one that no network knows.
     let (dav, nfs) = (0x002e, 0x0042);
-    assert_eq!(system::network_place(Some(system::SMB)), Place::Share);
-    for other in [Some(dav), Some(nfs), None] {
-        assert_eq!(system::network_place(other), Place::Unguarded);
+    let smb = system::SMB;
+    let place = |by_file, by_name| system::network_place(by_file, || by_name);
+    assert_eq!(place(Some(smb), None), Place::Share);
+    assert_eq!(place(None, Some(smb)), Place::Share);
+    // One name can be a folder of both kinds: the file itself says which.
+    for other in [dav, nfs] {
+        assert_eq!(place(Some(other), Some(smb)), Place::Unguarded);
+        assert_eq!(place(None, Some(other)), Place::Unguarded);
     }
+    assert_eq!(place(None, None), Place::Unguarded);
     assert_eq!(system::share_of(Path::new(r"\\?\C:\a.dem")), None);
     let real = system::share_of(Path::new(r"\\?\UNC\nas\demos\x\a.dem"));
     assert_eq!(real.unwrap(), *r"\\nas\demos");

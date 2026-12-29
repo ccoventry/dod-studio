@@ -9,8 +9,8 @@
 //! for a moment: the server then refuses to open the other one if it is the
 //! same. A server that shows one folder in two ways can miss that too, so when
 //! two network files last changed at the same instant, their folders are told
-//! apart by a file made in one and then in the other (`sys/one_folder.rs`). That instant alone proves nothing: Windows gives a
-//! copy its original's.
+//! apart by a file made in one and then in the other (`sys/one_folder.rs`).
+//! That instant alone proves nothing: Windows gives a copy its original's.
 
 use std::fmt;
 use std::io;
@@ -125,17 +125,14 @@ struct Side {
     /// When anything about the file last changed; FAT32 keeps no such time.
     /// One file has one, but a copy can have its original's.
     changed: Option<i64>,
-    created: Option<i64>,
 }
 
 impl Side {
     fn of(path: &Path) -> Result<Self, Doubt> {
-        let (changed, created) = system::times_of(path).map_err(Doubt::Unreadable)?;
         Ok(Self {
             place: system::place_of(path).map_err(Doubt::Unreadable)?,
             identity: FileIdentity::of(path),
-            changed,
-            created,
+            changed: system::changed_at(path).map_err(Doubt::Unreadable)?,
         })
     }
 }
@@ -159,8 +156,7 @@ fn judge(a: &Side, b: &Side) -> Judged {
     let numbered = a.identity.is_some() && b.identity.is_some();
     let same_number = numbered && a.identity == b.identity;
     // One file has one such time.
-    let differ = |a: Option<i64>, b: Option<i64>| a.is_some() && b.is_some() && a != b;
-    let changed_apart = differ(a.changed, b.changed);
+    let changed_apart = a.changed.is_some() && b.changed.is_some() && a.changed != b.changed;
     match (&a.place, &b.place) {
         // One volume: its numbers settle it.
         (Disk(one), Disk(other)) | (Cloud(one), Cloud(other)) if one == other => {
@@ -170,22 +166,13 @@ fn judge(a: &Side, b: &Side) -> Judged {
                 (false, _) => Judged::AskByHolding,
             }
         }
-        // A program can number one file by each path to it, but it gives the
-        // times it gets.
-        (Foreign(one), Foreign(other)) if one == other => {
-            if same_number {
-                Judged::One
-            } else if changed_apart || differ(a.created, b.created) {
-                Judged::AskByHolding
-            } else {
-                Judged::MayBeOne
-            }
-        }
+        // A program can number one file by each path to it, make up its times
+        // and keep a hold on the path alone.
+        (Foreign(one), Foreign(other)) if one == other && same_number => Judged::One,
         (Cloud(_), Cloud(_)) => Judged::MayBeOne,
         // It can show that very place.
         (Foreign(_), _) | (_, Foreign(_)) => Judged::MayBeOne,
-        // A program that pools disks can pass for one. A cloned disk has its
-        // original's numbers and times.
+        // A copy can have its original's time, and FAT32 keeps none.
         (Disk(_), Disk(_)) => match changed_apart {
             true => Judged::Two,
             false => Judged::AskFoldersFirst { must_tell: false },
@@ -279,8 +266,11 @@ mod system {
 
     /// Leaves a file that is only in the cloud there.
     const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x0010_0000;
-    const FILE_BASIC_INFO_CLASS: i32 = 0;
-    /// `WNNC_NET_LANMAN`'s high word: Windows' own network folders (SMB).
+    /// `FileBasicInfo` and `FileRemoteProtocolInfo`.
+    const BASIC_INFO: i32 = 0;
+    const REMOTE_PROTOCOL_INFO: i32 = 13;
+    /// Windows' own network folders (SMB), by the number `WNNC_NET_*` has in
+    /// its high word.
     pub(super) const SMB: u16 = 0x0002;
 
     /// `FILE_BASIC_INFO`.
@@ -292,6 +282,15 @@ mod system {
         written: i64,
         changed: i64,
         attributes: u32,
+    }
+
+    /// `FILE_REMOTE_PROTOCOL_INFO`.
+    #[repr(C, align(8))]
+    struct RemoteProtocol {
+        version_and_size: u32,
+        /// A `WNNC_NET_*`.
+        protocol: u32,
+        rest: [u32; 27],
     }
 
     /// `NETRESOURCEW`.
@@ -342,29 +341,52 @@ mod system {
         fn WNetGetNetworkInformationW(provider: *const u16, info: *mut NetInfo) -> u32;
     }
 
-    /// When a file last changed and when it was made, as its drive says.
-    pub fn times_of(path: &Path) -> io::Result<(Option<i64>, Option<i64>)> {
+    /// Fills in `info`, of `size` bytes, as Windows does for `class`.
+    ///
+    /// # Safety
+    /// `info` is the structure Windows documents for `class`, and `size` is no
+    /// more than it holds.
+    unsafe fn ask(path: &Path, class: i32, info: *mut c_void, size: usize) -> io::Result<()> {
         // Opened to ask about, not to read.
         let file = OpenOptions::new()
             .access_mode(0)
             .custom_flags(FILE_FLAG_OPEN_NO_RECALL)
             .open(path)?;
-        let mut info = BasicInfo::default();
-        // SAFETY: `file` is open for the whole call, and `BasicInfo` is this
-        // class's structure, of the size given.
-        let answered = unsafe {
-            GetFileInformationByHandleEx(
-                file.as_raw_handle(),
-                FILE_BASIC_INFO_CLASS,
-                (&raw mut info).cast(),
-                size_of::<BasicInfo>() as u32,
-            )
-        };
-        if answered == 0 {
-            return Err(io::Error::last_os_error());
+        // SAFETY: `file` is open for the whole call; the rest is the caller's.
+        match unsafe {
+            GetFileInformationByHandleEx(file.as_raw_handle(), class, info, size as u32)
+        } {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
         }
-        let known = |time: i64| (time != 0).then_some(time);
-        Ok((known(info.changed), known(info.created)))
+    }
+
+    pub fn changed_at(path: &Path) -> io::Result<Option<i64>> {
+        let mut info = BasicInfo::default();
+        // SAFETY: `BasicInfo` is this class's structure.
+        unsafe {
+            ask(
+                path,
+                BASIC_INFO,
+                (&raw mut info).cast(),
+                size_of::<BasicInfo>(),
+            )
+        }?;
+        Ok((info.changed != 0).then_some(info.changed))
+    }
+
+    /// The type of the network that serves `path`, as the open file says.
+    pub(super) fn network_of_file(path: &Path) -> io::Result<u16> {
+        /// Windows' size of the structure; the alignment here adds 4 bytes.
+        const SIZE: usize = 116;
+        let mut info = RemoteProtocol {
+            version_and_size: 0,
+            protocol: 0,
+            rest: [0; 27],
+        };
+        // SAFETY: `RemoteProtocol` is this class's structure.
+        unsafe { ask(path, REMOTE_PROTOCOL_INFO, (&raw mut info).cast(), SIZE) }?;
+        Ok((info.protocol >> 16) as u16)
     }
 
     pub fn place_of(path: &Path) -> io::Result<Place> {
@@ -377,7 +399,8 @@ mod system {
         // Some drives of other programs can't resolve a path of theirs.
         let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Some(share) = share_of(&real) {
-            return Ok(network_place(network_type(&share).ok()));
+            let by_file = network_of_file(path).ok();
+            return Ok(network_place(by_file, || network_type(&share).ok()));
         }
         let volume = crate::sys::disk::volume_key(&real).unwrap_or_default();
         Ok(match cloud.kind_of(real.parent().unwrap_or(&real)) {
@@ -387,10 +410,15 @@ mod system {
         })
     }
 
-    /// A network folder by the type of network it is on. One of no known type
-    /// is another program's, whose files may know no holds.
-    pub(super) fn network_place(net_type: Option<u16>) -> Place {
-        match net_type {
+    /// A network folder by the type of network it is on: as its open file
+    /// says, or else as its name does, since not every file answers (one on
+    /// this PC's own share didn't, #2522). One of no known type is another
+    /// program's, whose files may know no holds.
+    pub(super) fn network_place(
+        by_file: Option<u16>,
+        by_name: impl FnOnce() -> Option<u16>,
+    ) -> Place {
+        match by_file.or_else(by_name) {
             Some(SMB) => Place::Share,
             Some(_) | None => Place::Unguarded,
         }
@@ -413,7 +441,7 @@ mod system {
         Some(name)
     }
 
-    /// The type of the network that `share` is on, by Windows' number for it.
+    /// The type of the network that `share` is on, going by its name.
     pub(super) fn network_type(share: &OsStr) -> io::Result<u16> {
         let failed = |code: u32| io::Error::from_raw_os_error(code as i32);
         let mut name: Vec<u16> = share.encode_wide().chain([0]).collect();
@@ -467,8 +495,8 @@ mod system {
         std::fs::metadata(path).map(|_| Place::Disk(String::new()))
     }
 
-    pub fn times_of(_: &Path) -> io::Result<(Option<i64>, Option<i64>)> {
-        Ok((None, None))
+    pub fn changed_at(_: &Path) -> io::Result<Option<i64>> {
+        Ok(None)
     }
 }
 
