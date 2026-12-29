@@ -65,6 +65,7 @@ mod panic_log;
 mod patched_route;
 mod pc_id;
 mod pick_paths;
+mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
 mod players_tab;
@@ -99,6 +100,7 @@ mod settings_keep;
 mod settings_load;
 mod settings_manager;
 mod settings_migrations;
+mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
@@ -172,8 +174,8 @@ pub fn run() {
     let migration = native::shared::paths::migrate_legacy_appdata_dir();
     if migration.did_something() {
         native::log_markdown(&format!(
-            "📁 **Settings** — moved {} item(s) from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
-            migration.moved.len(),
+            "📁 **Settings** — moved {} from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
+            native::utils::plural::counted(migration.moved.len(), "item", "items"),
             native::shared::paths::LEGACY_APPDATA_DIR_NAME,
             native::shared::paths::APPDATA_DIR_NAME,
             if migration.skipped.is_empty() {
@@ -360,8 +362,10 @@ pub fn run() {
             review_manager::game_review_progress,
             review_manager::game_review_finished,
             review_library::review_library_get,
+            review_library::review_library_all,
             review_library::review_library_update,
             capture_batch_cmd::cancel_capture_batch,
+            stop_after_clip::stop_batch_after_clip,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
             scan_cmd::cancel_scan,
@@ -381,6 +385,7 @@ pub fn run() {
             clear_render_queue,
             capture_history_manager::take_capture_states,
             capture_history_manager::locate_rendered_videos,
+            play_video::play_video,
             clip_relink_manager::relink_rendered_clips,
             clip_relink_manager::cancel_relink_rendered_clips,
             take_delete_manager::measure_take_folders,

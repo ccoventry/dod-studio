@@ -7,7 +7,7 @@ vi.mock('./capture_pane.js', () => ({ markClipCaptured: vi.fn(), showCaptureRoom
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
-  settingHint, scanBusy, createClipRenderQueue, roomStatusLine, holdsForRoom,
+  settingHint, createClipRenderQueue, roomStatusLine, holdsForRoom,
   rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel, showClipRenderFailure,
 } = await import('./render_while_capturing.js');
 const { STRINGS } = await import('./strings.js');
@@ -52,13 +52,6 @@ describe('the CPU share each choice takes', () => {
   });
   it('labels each option with it', () => {
     expect(rendersAtOnceLabel(2, 4)).toBe('2 (about 50% of the CPU)');
-  });
-});
-
-describe('the backend errors it tells apart', () => {
-  it('reads "a scan holds the queue"', () => {
-    expect(scanBusy('A scan for takes is already running — wait for it to finish.')).toBe(true);
-    expect(scanBusy('disk full')).toBe(false);
   });
 });
 
@@ -189,13 +182,16 @@ describe('holdsForRoom', () => {
 describe('rendersMakeRoom', () => {
   it("decides from the mode it is given (the batch's), not Configuration's field (#1085)", async () => {
     const { rendersMakeRoom, setRenderWhileCapturing } = await import('./render_while_capturing.js');
-    const fields = { '#config-capture-mode': { value: 'obs' }, '#config-hook-runs-batch': { checked: true }, '#config-take-after-finish': { value: 'delete' } };
+    const { setTakeCleanupSetting } = await import('./take_cleanup.js');
+    const fields = { '#config-capture-mode': { value: 'obs' }, '#config-hook-runs-batch': { checked: true } };
     globalThis.document = { querySelector: (s) => fields[s] || null };
     try {
+      setTakeCleanupSetting('delete', false);
       setRenderWhileCapturing(true, 1);
       expect(rendersMakeRoom('agr')).toBe(false);
       expect(rendersMakeRoom('frame_sequence')).toBe(true);
     } finally {
+      setTakeCleanupSetting('keep', false);
       setRenderWhileCapturing(false, 1);
       delete globalThis.document;
     }

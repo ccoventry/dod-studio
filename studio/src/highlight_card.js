@@ -6,6 +6,7 @@
 // the values and wires the controls.
 
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { escapeHtml } from './html.js';
 import { CURATION, isRangeModified } from './take_index.js';
 import { REVIEW_COLORS, statusColor } from './status_colors.js';
@@ -23,7 +24,7 @@ function pickHtml({ rowNum, streakIdx, streak, skipped, tickTitle }) {
 }
 
 /** Keep, Maybe or Skip, drawn in the mark's own colour. */
-function reviewSelectHtml(streak) {
+export function reviewSelectHtml(streak) {
   const H = STRINGS.HIGHLIGHTS;
   const options = [
     ['', H.CURATION_UNREVIEWED],
@@ -49,7 +50,7 @@ function headHtml({ streak, timeText, durationText, showPlayer, partChip }) {
 
 /** The Status box, with the mark of one set by hand (#105) and of a take
  *  shared with other highlights, so two that turn Captured together say why. */
-function stateHtml(streak) {
+export function stateHtml(streak) {
   const H = STRINGS.HIGHLIGHTS;
   const status = streak.status || H.STATUS_UNSET_DEFAULT;
   // Each option in its own colour, not the selected one's (#527).
@@ -68,7 +69,7 @@ function stateHtml(streak) {
 
 /** What you type about the highlight: its Kill Range, clip name and note. The
  *  clip name's values are set by detail_pane.js, with the automatic name. */
-function fieldsHtml(streak) {
+export function fieldsHtml(streak) {
   const H = STRINGS.HIGHLIGHTS;
   const last = Math.max((streak.kills || []).length, 1);
   const narrowed = isRangeModified(streak);
@@ -81,7 +82,7 @@ function fieldsHtml(streak) {
         ${narrowed ? `<button type="button" class="kr-reset-btn" title="${H.KR_RESET_TITLE}">↺</button>` : ''}
       </div>
       <label class="highlight-field highlight-clip-name"><span>${H.CLIP_NAME_LABEL}</span>
-        <input type="text" class="streak-clip-name-input" spellcheck="false" title="${escapeHtml(H.CLIP_NAME_INPUT_TITLE)}" />
+        <input type="text" class="streak-clip-name-input" spellcheck="false" title="${escapeHtml(placesNow(H.CLIP_NAME_INPUT_TITLE))}" />
       </label>
       <textarea class="streak-notes-input" rows="1" aria-label="${H.NOTES_LABEL}" placeholder="${escapeHtml(H.NOTES_PLACEHOLDER)}">${escapeHtml(streak.notes)}</textarea>
     </div>`;
