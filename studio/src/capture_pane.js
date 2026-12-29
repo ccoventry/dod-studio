@@ -227,7 +227,7 @@ export function configCheckRequest() {
         offset_seconds: Number(c.offsetSeconds) || 0,
       })),
     context: {
-      captureFps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
+      captureFps: numberField('#config-capture-fps', 120, { integer: true, positive: true }),
       decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
       // Decides whether the game's demo filter applies to these commands.
       hookRunsBatch: seeksBetweenClips(),
@@ -275,9 +275,9 @@ export async function refreshLaunchGuard(state) {
 
   const preRollVal = numberField('#config-pre-roll', 5.0);
   const postRollVal = numberField('#config-post-roll', 1.0);
-  const recordStartLeadVal = numberField('#config-record-start-lead', 0.0);
-  const recordStopTrailVal = numberField('#config-record-stop-trail', 0.0);
-  const captureFpsVal = numberField('#config-capture-fps', 300, { integer: true, positive: true });
+  const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
+  const captureFpsVal = numberField('#config-capture-fps', 120, { integer: true, positive: true });
   const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
   const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
   // AGR mode writes a few KB a frame, at its own rate, and a video take is
@@ -545,7 +545,7 @@ function currentCaptureSetup() {
     agrFps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
     width: numberField('#config-res-width', 1280, { integer: true, positive: true }),
     height: numberField('#config-res-height', 720, { integer: true, positive: true }),
-    fps: numberField('#config-capture-fps', 300, { integer: true, positive: true }),
+    fps: numberField('#config-capture-fps', 120, { integer: true, positive: true }),
     // The same reading the Commands tab's profile row shows.
     commandProfile: profileState(getAllCommandProfiles(), getActiveCommandProfile(), lists),
     scheduledCount: lists.custom_commands.length,

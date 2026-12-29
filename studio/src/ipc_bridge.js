@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { numberField } from './number_field.js';
 import { previewErrorText } from './preview_error.js';
 import { repairError } from './repair_error.js';
 
@@ -383,12 +384,11 @@ export async function addMapBuild(mapName, sourcePath, gamePath) {
     });
 }
 
-
 // What the pre-roll and post-roll have to cover. Quiet on failure: a timing
 // hint that cannot be computed is not worth interrupting anyone over.
 export async function getRollFloors(preRoll, postRoll, decalFlush, customCommands = []) {
-  const recordStartLead = parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0;
-  const recordStopTrail = parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0;
+  const recordStartLead = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
   return invoke("roll_floors", { preRoll, postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands })
     .catch((err) => {
       console.error("IPC Execution Error (roll_floors):", err);

@@ -14,11 +14,11 @@ const TIMING_DIAGRAM_ILLUSTRATIVE_STREAK_SECONDS = 8.0;
  * once at init and on every `input` event from the five timing fields.
  */
 export function renderTimingDiagram() {
-  const preRoll = numberField('#config-pre-roll', 0);
-  const postRoll = numberField('#config-post-roll', 0);
-  const startLead = numberField('#config-record-start-lead', 0);
-  const stopTrail = numberField('#config-record-stop-trail', 0);
-  const initialDelay = numberField('#config-initial-delay', 0);
+  const preRoll = numberField('#config-pre-roll', 5.0);
+  const postRoll = numberField('#config-post-roll', 1.0);
+  const startLead = numberField('#config-record-start-lead', 5.0);
+  const stopTrail = numberField('#config-record-stop-trail', 5.0);
+  const initialDelay = numberField('#config-initial-delay', 3.0);
   const streak = TIMING_DIAGRAM_ILLUSTRATIVE_STREAK_SECONDS;
 
   // Initial Delay only applies to patched demos: with Seek Between Clips on,
