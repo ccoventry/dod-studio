@@ -25,7 +25,7 @@ async fn stands_still(args: &str, read: bool, long: Duration) -> (bool, String) 
         .args(args.split(' '))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .kill_on_drop(true);
     let mut child = cmd.spawn().expect("FFmpeg starts");
     let mut lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();

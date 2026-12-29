@@ -39,10 +39,10 @@ impl Work {
     fn or_else(self) -> &'static str {
         match self {
             Self::Render => {
-                ", or pick another FFmpeg in Configuration > Paths. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
+                ", or pick another FFmpeg in Configuration > Paths. In our tests only FFmpeg 8.1 has done this."
             }
             Self::Segments => {
-                ". You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
+                ". You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. In our tests only FFmpeg 8.1 has done this."
             }
             Self::Combine => ", or pick another FFmpeg in Configuration > Paths.",
         }
@@ -159,11 +159,11 @@ mod tests {
     fn giving_up_says_what_is_kept_and_what_to_do() {
         assert_eq!(
             gave_up(Work::Render, Outcome::StuckTwice),
-            "FFmpeg stopped responding twice and was ended. The take is still on the disk: Retry the render, or pick another FFmpeg in Configuration > Paths. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
+            "FFmpeg stopped responding twice and was ended. The take is still on the disk: Retry the render, or pick another FFmpeg in Configuration > Paths. In our tests only FFmpeg 8.1 has done this."
         );
         assert_eq!(
             gave_up(Work::Segments, Outcome::StuckTwice),
-            "FFmpeg stopped responding twice and was ended. The take and any finished segments are still on the disk: Retry the render to carry on from them. You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
+            "FFmpeg stopped responding twice and was ended. The take and any finished segments are still on the disk: Retry the render to carry on from them. You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. In our tests only FFmpeg 8.1 has done this."
         );
         assert_eq!(
             gave_up(Work::Combine, Outcome::StuckTwice),
