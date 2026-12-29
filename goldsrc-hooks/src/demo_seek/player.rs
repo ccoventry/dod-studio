@@ -9,7 +9,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress
 
 use super::chain::{counted_from, in_flight, stepped_seek, steps};
 use super::rewind::{
-    FEED_CLEAR_FRAMES, feed_clear_at, recording_start, rewind_base, rewind_step, rewinds,
+    FEED_CLEAR_FRAMES, feed_clear_at, recording_start, rewind_base, rewind_step, rewinds, shortened,
 };
 use super::*;
 
@@ -221,6 +221,7 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
             Some(from) => rewound(last_frame_time, from),
             None => sent(last_frame_time, seek.last_set),
         };
+        let ready = ready && bodies::ready_to_step();
         if !ready && seek.waited < MAX_WAIT_FRAMES {
             seek.waited += 1;
             return Ok(false);
@@ -233,7 +234,9 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
         let get_now: TimeFn = slot(player, SLOT_GET_WORLD_TIME);
         let set_world_time: SetWorldTimeFn = slot(player, SLOT_SET_WORLD_TIME);
         let cleared = seek.feed.cleared >= FEED_CLEAR_FRAMES;
-        let t = match rewind_step(get_now(player), seek.target, seek.feed.at, cleared) {
+        let now = get_now(player);
+        let next = rewind_step(now, seek.target, seek.feed.at, cleared);
+        let t = match shortened(next, now, bodies::short_steps_from(seek.target)) {
             Step::To(t) => t,
             Step::ClearFeed => {
                 // The kills the steps replayed too early to still be up
@@ -377,7 +380,7 @@ pub(super) fn seek(
             ));
         }
         set_world_time(player, to, 0);
-        bodies::cancel(); // one it replaces left its bodies half way
+        bodies::jump(to);
         // A follow-up still waits a frame, for the landing frame to reach
         // the client; a seek that was stepping is replaced by this one.
         *pending = then.map(|then| {

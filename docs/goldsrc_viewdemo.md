@@ -426,8 +426,8 @@ already up and re-dates them too, rather than emptying the feed. A capture batch
 `back` line (`goldsrc-hooks/src/batch.rs`).
 
 The dead bodies have the same trouble (#1601). A body is a temporary effect
-that `client.dll` makes from a `ClCorpse` message (2 to 3.5 s after the kill)
-and keeps on the client's clock: it lies for `cl_corpsestay` seconds, then
+that `client.dll` makes from a `ClCorpse` message (1.6 to 3.6 s after the kill
+for the 38 bodies of the two demos in `test-fixtures/`) and keeps on the client's clock: it lies for `cl_corpsestay` seconds, then
 sinks for 5 s. The steps replay every body of the demo so far in a second or
 two, so after a jump they all lay there as new and sank together. Now a rewind
 frees the later position's bodies, a body that would have sunk by the demo time
@@ -435,9 +435,11 @@ reached is freed on the way, and the landing gives each one left the age it
 would have there, in the client's seconds, counted from the middle of the step
 it arrived in (`goldsrc-hooks/src/demo_seek/bodies.rs`; what the game keeps of
 a body, `demo_seek/body_clock.rs`, checked by `tools/verify_body_offsets.py`).
-So a body is right to a quarter second once the kill feed has been emptied and
-to 2.5 s before that. A forward stepped seek keeps the bodies already there and
-ages them by the time it skips.
+The short steps start one body lifetime before the landing (`cl_corpsestay`
+plus 6 s, 60 s at most), or where the kill feed is emptied if that is earlier,
+so every body still about is right to a quarter second. That is about 20 more
+steps than the feed alone needs at the stock settings. A forward stepped seek
+keeps the bodies already there and ages them by the time it skips.
 
 ### The replayed console commands (#702)
 

@@ -511,13 +511,16 @@ pub struct TempEntS {
 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(
-    std::mem::offset_of!(TempEntS, entity) == 0x44
-        // Where `client.dll` writes a shell casing's `curstate.body`
-        // (`tempent_fix.rs`).
-        && std::mem::offset_of!(TempEntS, entity)
-            + std::mem::offset_of!(ClEntityS, curstate)
-            + std::mem::offset_of!(EntityStateS, body)
-            == 0x358,
+    // Each where `client.dll` reads or writes it: the body in a shell casing
+    // (`tempent_fix.rs`), the rest in a dead body or in `HUD_TempEntUpdate`
+    // (`demo_seek/body_clock.rs`).
+    std::mem::offset_of!(TempEntS, die) == 0x4
+        && std::mem::offset_of!(TempEntS, callback) == 0x28
+        && std::mem::offset_of!(TempEntS, next) == 0x2c
+        && std::mem::offset_of!(TempEntS, entity) == 0x44
+        && std::mem::offset_of!(TempEntS, entity.curstate.body) == 0x358
+        && std::mem::offset_of!(TempEntS, entity.curstate.fuser2) == 0x40c
+        && std::mem::offset_of!(TempEntS, entity.origin.z) == 0xb94,
     "TempEntS's layout doesn't match r_efx.h"
 );
 

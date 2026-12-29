@@ -11,14 +11,16 @@ checks that they are the ones the game reads:
      `curstate.fuser2` to the HUD's clock plus `SETTLE_SECONDS`, and `die` to
      that plus `cl_corpsestay` plus `SINK_SECONDS`. The callback and the maker
      read the same cvar pointer.
-  3. A new round ends each body in the game's table with a `die` of 0, which
-     `ended_by_the_game` looks for.
+  3. One loop clears the game's table of `MAX_BODIES` bodies, by a `die` of 0
+     in each, which `ended_by_the_game` looks for. What calls it is not checked.
   4. `HUD_TempEntUpdate` marks an effect it frees with a `die` of -1, as
      `free_effect` in `demo_seek/bodies.rs` does.
   5. `F` writes slot `SLOT_HUD_TEMP_ENT_UPDATE` of `cldll_func_t` with the
      address of the export named `HUD_TempEntUpdate`.
 
-Every constant comes out of the Rust sources rather than being restated here.
+The numbers checked come out of the Rust sources rather than being restated
+here. The four offsets below are restated: `engine/sdk.rs` asserts the same ones
+when it compiles.
 
 Usage:
     python goldsrc-hooks/tools/verify_body_offsets.py [game-folder ...]
@@ -114,10 +116,19 @@ def check_bodies(image: bytes, base: int, check) -> None:
     check(number_at(sink) == want, f"die is fuser2 plus the cvar plus {number_at(sink)}, SINK_SECONDS {want}")
     check(made_with == stay, "the maker and the callback read the same cvar")
 
-    # mov ecx, [eax]; test ecx, ecx; je; mov [ecx + die], 0; mov [eax], 0
-    emptied = re.search(
-        rb"\x8b\x08\x85\xc9\x74.\xc7\x41" + bytes([DIE]) + rb"\0{4}\xc7\x00\0{4}", image, re.DOTALL)
-    check(emptied, f"a new round sets each body's die to 0, at {emptied and hex(emptied.start())}")
+    # mov eax, table; mov ecx, [eax]; test ecx, ecx; je; mov [ecx + die], 0;
+    # mov [eax], 0; add eax, 4; cmp eax, end; jl
+    clears = list(re.finditer(
+        rb"\xb8(.{4})\x8b\x08\x85\xc9\x74.\xc7\x41" + bytes([DIE])
+        + rb"\0{4}\xc7\x00\0{4}\x83\xc0\x04\x3d(.{4})\x7c", image, re.DOTALL))
+    # The maker's loop reads the same table: mov edx, [esi * 4 + table].
+    tables = [m for m in clears if b"\x8b\x14\xb5" + m.group(1) in image]
+    check(len(tables) == 1, f"one loop clears the game's table of bodies: {[hex(m.start()) for m in tables]}")
+    if len(tables) != 1:
+        return
+    size = (address(tables[0].group(2)) - address(tables[0].group(1))) // 4
+    want = rust_number(BODY_CLOCK, "MAX_BODIES")
+    check(size == want, f"the table holds {size} bodies, MAX_BODIES {want:.0f}")
 
 
 def check_update(image: bytes, update: int, check) -> None:

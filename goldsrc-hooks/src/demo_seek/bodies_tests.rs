@@ -3,12 +3,17 @@ use super::*;
 const BODY: usize = 0x4a30;
 const SHELL: usize = 0x1234;
 
+/// Held by the tests that use [`STATE`], one global.
+pub(crate) static STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 /// The engine's two lists over a pool of its own, and the client's part of a
 /// frame.
 struct Effects {
     pool: Vec<*mut TempEntS>,
     free: *mut TempEntS,
     active: *mut TempEntS,
+    /// `client.dll`'s own table of bodies.
+    table: [*mut TempEntS; MAX_BODIES],
     now: f32,
     stay: f32,
     scale: f64,
@@ -29,6 +34,7 @@ impl Effects {
             pool,
             free,
             active: std::ptr::null_mut(),
+            table: [std::ptr::null_mut(); MAX_BODIES],
             now: 50.0,
             stay: 10.0,
             scale: 1.0,
@@ -42,6 +48,7 @@ impl Effects {
         unsafe {
             self.free = (*effect).next;
             (*effect).next = self.active;
+            (*effect).flags = 0x80000;
             (*effect).callback = callback as *mut _;
             (*effect).entity.origin.z = 100.0;
             (*effect).entity.curstate.fuser2 = self.now + 1.0;
@@ -51,8 +58,37 @@ impl Effects {
         effect
     }
 
+    /// As `client.dll`'s maker does, its table included.
     fn body(&mut self) -> *mut TempEntS {
-        self.make(BODY)
+        let body = self.make(BODY);
+        let mut found_room = false;
+        for place in &mut self.table {
+            if place.is_null() || *place == body {
+                *place = body;
+                return body;
+            }
+            unsafe {
+                if (**place).die < self.now {
+                    (**place).die = 0.0;
+                    *place = body;
+                    found_room = true;
+                }
+            }
+        }
+        if !found_room {
+            unsafe { (*body).die = (*body).entity.curstate.fuser2 + 5.0 };
+        }
+        body
+    }
+
+    /// The loop at `+0x4a05`.
+    fn clear_table(&mut self) {
+        for place in &mut self.table {
+            if !place.is_null() {
+                unsafe { (**place).die = 0.0 };
+                *place = std::ptr::null_mut();
+            }
+        }
     }
 
     /// One frame of `seconds`: ours, then the client's own update.
@@ -64,7 +100,10 @@ impl Effects {
             stay: self.stay,
         };
         unsafe { seeking.update(frame, &mut self.free, &mut self.active) };
-        self.client_update(seconds);
+        // With its clock still, the client only draws its effects.
+        if seconds > 0.0 {
+            self.client_update(seconds);
+        }
     }
 
     /// What `HUD_TempEntUpdate` and the body callback do.
@@ -73,7 +112,11 @@ impl Effects {
         unsafe {
             while let Some(effect) = (*link).as_mut() {
                 if effect.die < self.now {
-                    free_effect(link, &mut self.free);
+                    let ended = *link;
+                    effect.die = -1.0;
+                    *link = effect.next;
+                    effect.next = self.free;
+                    self.free = ended;
                     continue;
                 }
                 let sinks_from = effect.entity.curstate.fuser2 + self.stay;
@@ -108,6 +151,11 @@ impl Effects {
         let active = length(self.active);
         assert_eq!(active + length(self.free), self.pool.len(), "one is lost");
         active
+    }
+
+    /// One frame through the seek's own state, the clock standing still.
+    fn look(&mut self) {
+        unsafe { before_update(f64::from(self.now), &mut self.free, &mut self.active) };
     }
 
     fn land(&mut self, seeking: &mut Seeking) {
@@ -236,7 +284,7 @@ fn a_rewind_frees_the_later_positions_bodies_and_nothing_else() {
     assert!(effects.is_active(new));
 }
 
-/// A forward seek of 7 s with a body 6 s old and one already sinking.
+/// A forward seek with a body 6 s old and one already sinking.
 #[test]
 fn a_forward_seek_ages_the_bodies_already_there() {
     let mut effects = Effects::new(8);
@@ -275,15 +323,14 @@ fn at_another_speed_the_age_is_in_the_clients_seconds() {
     near(effects.sinks_in(body), 11.0 - 4.0);
 }
 
-/// `client.dll` ends every body when a new round starts, by a `die` of 0.
 #[test]
-fn a_body_the_new_round_took_stays_gone() {
+fn a_body_the_game_cleared_stays_gone() {
     let mut effects = Effects::new(8);
     let mut seek = Seeking::new(BODY, 995.0, false);
     seek.step_to(996.0);
     let body = effects.body();
     effects.frame(&mut seek, 0.01);
-    unsafe { (*body).die = 0.0 };
+    effects.clear_table();
     seek.step_to(997.0);
     effects.frame(&mut seek, 0.01);
     assert!(!effects.is_active(body));
@@ -343,12 +390,206 @@ fn a_seek_that_replaces_another_keeps_its_notes() {
     seek.step_to(994.0);
     let first = effects.body();
     effects.frame(&mut seek, 0.01);
-    seek.landed = true;
-    seek.carry_on();
+    // The first one's landing is not handled yet when the second one starts.
+    seek.landed = false;
     seek.step_to(1000.0);
     let second = effects.body();
     effects.frame(&mut seek, 0.01);
     effects.land(&mut seek);
     near(effects.sinks_in(first), 11.0 - 7.0);
     near(effects.sinks_in(second), 11.0 - 3.0);
+}
+
+/// The +10 button: the bodies there from before must not pass for ones its
+/// first step brought.
+#[test]
+fn a_forward_seek_is_ready_to_step_once_it_has_noted_the_bodies_there() {
+    let _alone = lock_or_recover(&STATE_TEST_LOCK);
+    let mut effects = Effects::new(8);
+    effects.stay = 0.0; // what `before_update` reads with no engine
+    let old = effects.body();
+    effects.now += 2.0;
+    let young = effects.body();
+    effects.now += 1.0;
+    start(Ok(BODY), 1000.0, false);
+    assert!(!ready_to_step(), "a step now would claim both bodies");
+    effects.look();
+    assert!(ready_to_step());
+    step_to(1003.0);
+    effects.look();
+    land();
+    effects.look();
+    assert!(!ON.load(Ordering::Relaxed), "it is over");
+    assert!(lock_or_recover(&STATE).is_none());
+    // 6 s old, which is all a body gets at a `cl_corpsestay` of 0, and 4 s.
+    assert!(!effects.is_active(old));
+    near(effects.sinks_in(young), -3.0);
+    near(effects.z(young), 85.0);
+}
+
+/// Back, then a seek that lands at once before the first one has.
+#[test]
+fn a_jump_that_cuts_a_seek_short_ages_the_bodies_it_held() {
+    let _alone = lock_or_recover(&STATE_TEST_LOCK);
+    let mut effects = Effects::new(8);
+    effects.stay = 0.0;
+    start(Ok(BODY), 995.0, true);
+    effects.look();
+    step_to(996.0);
+    let body = effects.body();
+    effects.look();
+    jump(998.0);
+    effects.look();
+    assert!(lock_or_recover(&STATE).is_none());
+    near(effects.ends_in(body), 6.0 - 2.5);
+    // With no seek on its way a jump starts nothing.
+    jump(1000.0);
+    assert!(lock_or_recover(&STATE).is_none());
+}
+
+/// A seek that replaces another keeps its notes; the end of one drops them.
+#[test]
+fn a_seek_replaced_carries_on_and_one_stopped_does_not() {
+    let _alone = lock_or_recover(&STATE_TEST_LOCK);
+    assert!(!carry_on());
+    start(Ok(BODY), 995.0, true);
+    step_to(996.0);
+    land();
+    assert!(carry_on());
+    {
+        let state = lock_or_recover(&STATE);
+        let seeking = state.as_ref().expect("on its way");
+        assert_eq!((seeking.reached, seeking.landed), (996.0, false));
+        assert!(seeking.clear, "the rewind's bodies still go");
+    }
+    cancel();
+    assert!(!carry_on());
+    start(Err("not the known client.dll".into()), 0.0, true);
+    assert!(!ON.load(Ordering::Relaxed));
+    assert!(ready_to_step(), "the seek goes on without");
+}
+
+#[test]
+fn a_long_stay_and_another_speed_count_for_the_bodies_already_there() {
+    let mut effects = Effects::new(8);
+    effects.stay = 30.0;
+    effects.scale = 2.0;
+    let body = effects.body();
+    effects.now += 6.0;
+    let mut seek = Seeking::new(BODY, 1000.0, false);
+    effects.frame(&mut seek, 0.0);
+    seek.step_to(1040.0);
+    effects.frame(&mut seek, 0.0);
+    effects.land(&mut seek);
+    // 40 demo seconds at double speed are 20 of the client's.
+    near(effects.sinks_in(body), 31.0 - 26.0);
+    near(effects.ends_in(body), 36.0 - 26.0);
+    near(effects.z(body), 100.0);
+}
+
+#[test]
+fn a_body_never_sinks_further_than_the_game_takes_it() {
+    near(body_clock::sunk(10.9, 10.0), 0.0);
+    near(body_clock::sunk(13.0, 10.0), 10.0);
+    near(body_clock::sunk(99.0, 10.0), 25.0);
+}
+
+/// A place whose effect ended keeps the callback until it is filled in anew.
+#[test]
+fn an_effect_that_does_not_run_the_callback_is_no_body() {
+    let mut effects = Effects::new(8);
+    let shell = effects.make(BODY);
+    unsafe { (*shell).flags = 0 };
+    let mut seek = Seeking::new(BODY, 30.0, true);
+    effects.frame(&mut seek, 0.0);
+    assert!(effects.is_active(shell));
+    assert!(seek.noted.is_empty());
+}
+
+/// In a paused demo the client's clock stands still and it frees nothing.
+#[test]
+fn a_cleared_body_goes_with_the_clock_standing_still() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 990.0, true);
+    effects.frame(&mut seek, 0.0);
+    seek.step_to(991.0);
+    let old = effects.body();
+    effects.frame(&mut seek, 0.0);
+    effects.clear_table();
+    let new = effects.body();
+    seek.step_to(992.0);
+    effects.land(&mut seek);
+    assert!(!effects.is_active(old));
+    assert!(effects.is_active(new));
+}
+
+/// `cl_corpsestay` 600 and a death every 4 s: more bodies than the game's
+/// table holds, and a new round that clears it.
+#[test]
+fn bodies_past_the_games_table_go_with_the_rest() {
+    let mut effects = Effects::new(400);
+    effects.stay = 600.0;
+    let mut seek = Seeking::new(BODY, 0.0, true);
+    for i in 1..=100 {
+        seek.step_to(f64::from(i) * 4.0);
+        effects.body();
+        effects.frame(&mut seek, 0.01);
+    }
+    assert_eq!(effects.count(), MAX_BODIES, "as many as the game keeps");
+    let newest = seek.noted.iter().map(|b| b.came_at).fold(0.0, f64::max);
+    assert_eq!(newest, 398.0, "the oldest went");
+    effects.clear_table();
+    let after = effects.body();
+    seek.step_to(404.0);
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    assert_eq!(effects.count(), 1);
+    assert!(effects.is_active(after));
+}
+
+/// A seek typed at the console: the HUD's clock stands far behind, so the game
+/// ends the first body when it makes the second. Neither is lost.
+#[test]
+fn bodies_made_with_the_console_down_are_not_taken_for_cleared_ones() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 999.0, true);
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(1000.0);
+    let clock = effects.now;
+    let first = effects.body();
+    unsafe {
+        (*first).entity.curstate.fuser2 = clock - 39.0;
+        (*first).die = clock - 24.0;
+    }
+    let second = effects.body();
+    assert_eq!(unsafe { (*first).die }, 0.0, "the game ended it");
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    near(effects.sinks_in(first), 11.0 - 0.5);
+    near(effects.sinks_in(second), 11.0 - 0.5);
+}
+
+#[test]
+fn the_short_steps_start_one_body_lifetime_before_the_landing() {
+    // `cl_corpsestay` reads 0 with no engine: a body lasts 6 s.
+    assert_eq!(short_steps_from(1000.0), 994.0);
+}
+
+#[test]
+fn the_landing_line_counts_the_bodies_and_says_how_old_they_are() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 990.0, true);
+    assert!(
+        seek.landing_line(1.0)
+            .ends_with("no dead bodies at the landing")
+    );
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(992.0);
+    effects.body();
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(1000.0);
+    effects.body();
+    effects.land(&mut seek);
+    let line = seek.landing_line(1.0);
+    assert!(line.ends_with(": 2, 4.00 to 9.00 s old"), "{line}");
 }
