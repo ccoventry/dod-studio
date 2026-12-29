@@ -363,6 +363,33 @@ mod tests {
         assert!(text.contains("at\t329.000\tsys_record_start"), "{text}");
     }
 
+    /// A demo recorded faster in its last seconds than on average: the clip's
+    /// end can't be due after the demo has run out.
+    #[test]
+    fn no_line_is_due_past_the_demos_end() {
+        // 200 s of 10,000 frames, with a kill 10 s before the end.
+        let mut s = streak("a.dem", &[(9000, 490.0)], 50.0);
+        s.frame_times = Arc::new(Vec::new());
+        s.total_demo_frames = 10_000;
+        s.kills[0].1 = 190.0;
+        let jobs = [job(
+            "a.dem",
+            &[
+                (8900, "sys_record_start"),
+                (9400, "sys_record_stop"),
+                (9750, "dodstudio_chain_01_next"),
+            ],
+        )];
+        let batch = |s: &CaptureStreak| batch_file(&jobs, std::slice::from_ref(s), false).unwrap();
+        let text = batch(&s);
+        assert!(text.contains("at\t488.000\tsys_record_start"), "{text}");
+        assert!(text.contains("at\t498.000\tsys_record_stop"), "{text}");
+        assert!(text.contains("next\t500.000"), "{text}");
+        // A length the kill doesn't fit in says nothing of the demo's end.
+        s.kills[0].1 = 900.0;
+        assert!(batch(&s).contains("next\t505.000"));
+    }
+
     #[test]
     fn obs_mode_waits_for_the_recording_at_each_audio_sync() {
         let streaks = [streak("a.dem", &[(3000, 330.0)], 100.0)];
