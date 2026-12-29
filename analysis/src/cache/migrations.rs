@@ -101,7 +101,7 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     // No step to 21 (#448): how far each player walked comes from the demo's
     // entity snapshots, which no entry keeps. The steps above stay for the day
-    // a later step chains from 25; until then a shipped build upgrades nothing.
+    // a later step chains from 26; until then a shipped build upgrades nothing.
     // No step to 22 (#2297): where a connection stall stops a POV demo comes
     // from its entity updates, which no entry keeps.
     // No step to 23 or 24 (#621): the rounds and the zoom around a kill, and
@@ -109,6 +109,8 @@ pub const MIGRATIONS: &[Migration] = &[
     // kept either.
     // No step to 25 (#2364): when a player left the server alive comes from
     // the demo's user-info updates, which no entry keeps.
+    // No step to 26 (#621): where the view pointed before a shot comes from
+    // the demo's frames, which no entry keeps.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -125,7 +127,7 @@ fn steps() -> &'static [Migration] {
 
 /// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
 /// itself, plus one step to the current schema that changes nothing when the
-/// real table has none (right after a bump with no step: v25, #2364), so tests
+/// real table has none (right after a bump with no step: v26, #621), so tests
 /// of the upgrade plumbing keep a schema that upgrades. Built from the real
 /// table, never a copy of it, so a real step added later is the one tested.
 #[cfg(test)]
@@ -636,8 +638,9 @@ mod tests {
     /// (#2297): a v21 entry has no entity updates to find a connection stall
     /// in. Nor v23 or v24 (#621): no older entry has the rounds fired or the
     /// zoom around a kill, nor the bullet holes a wallshot is told from.
-    /// Nor v25 (#2364): no entry keeps when a player left alive, so every
-    /// older entry is a miss.
+    /// Nor v25 (#2364): no entry keeps when a player left alive. Nor v26
+    /// (#621): nor where the view pointed before a shot, so every older entry
+    /// is a miss.
     #[test]
     fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
         let table = test_default();
@@ -653,9 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn no_older_entry_upgrades_to_25() {
+    fn no_older_entry_upgrades_to_26() {
         let current = super::super::SCHEMA_VERSION;
-        assert_eq!(current, 25);
+        assert_eq!(current, 26);
         for version in 0..current {
             assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
         }
