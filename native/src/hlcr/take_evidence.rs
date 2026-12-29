@@ -27,26 +27,24 @@
 //!   an AVI, and `take0000/sound.wav`. HLAE writes each stream with an FFmpeg
 //!   of its own, so the shortest stream is the take's length: a HUD stream
 //!   that stopped alone is a part of the take that is missing. When HLAE
-//!   numbered more than one `take*` folder, the newest that holds anything is
+//!   numbered more than one `take*` folder, the newest that holds any file is
 //!   the take: it is the one the hook's last summary is about.
 //! - **OBS:** `take0000/all/video.<ext>`, its sound inside, and what Studio
 //!   saw of the recording in the block folder (`obs::take_state`).
-//! - **AGR:** the `.agr` in the block folder, and its sound beside it, or
-//!   still in `take0000` when nobody has moved it yet
-//!   (`agr_take::place_take_sound`).
+//! - **AGR:** the `.agr` in the block folder, and its sound in `take0000`, or
+//!   beside the `.agr` once `agr_take::place_take_sound` moved it.
 
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 use super::agr_take;
-use super::combine;
 use super::scanner;
 use super::take_frames;
 use super::take_length;
-use super::take_meta::{self, RenderOutcome};
+use super::take_listing::{BlockFolder, Disk, StreamHolds, TakeListing, has_extension, look_at};
+use super::take_meta::{self, RenderOutcome, SessionMeta};
 use super::take_plan::{self, TakePlan};
+use super::take_record;
 use super::take_settings::CaptureSettings;
 use super::take_verdict::{
     self, AgrFile, AgrFiles, CutShortBy, Measure, MovieFiles, ObsFiles, ObsStart, Reach, Sound,
@@ -55,15 +53,6 @@ use super::take_verdict::{
 use crate::capture_engine::ClipSummary;
 use crate::obs::take_state::{self, ObsTakeState};
 use crate::patch::CaptureMode;
-use crate::sys::file_presence::FilePresence;
-
-/// How many folders deep a take's own files sit: `take0000/<stream>/`, and
-/// one more for the preview pictures (`take_frames::PREVIEW_DIR`).
-const TAKE_DEPTH: usize = 4;
-
-/// Longest one FFmpeg look at an OBS video may run: it only reads the file's
-/// header.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A take to read: where it is, how it was captured, and what is known of it
 /// besides its files.
@@ -108,11 +97,25 @@ impl Default for Heard {
     }
 }
 
+impl Heard {
+    /// Whether the batch says it never got to the clip, and nothing it heard
+    /// says otherwise (`take_verdict::Reach`).
+    fn never_reached(&self) -> bool {
+        self.reach != Reach::Reached
+            && self.cut_short.is_none()
+            && self.game.is_none()
+            && self.obs == ObsHeard::default()
+    }
+}
+
 /// What the OBS session told the batch about a clip. The session writes the
 /// same into the take's state file, but the fault that failed OBS can fail
 /// that write too, so either one saying it is enough.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ObsHeard {
+    /// Studio saw OBS stop this recording. The state file says "recording"
+    /// until its last write clears that, and that write can fail alone.
+    pub stopped: bool,
     /// OBS's recording of the clip did not start (#2271).
     pub not_recorded: bool,
     /// OBS started this many ms after the clip's first frame (#1109).
@@ -124,6 +127,7 @@ pub struct ObsHeard {
 /// What an OBS video's own header says.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VideoReport {
+    /// The file's length: its longest track's, sound included.
     pub secs: f64,
     pub has_audio: bool,
 }
@@ -141,11 +145,17 @@ pub enum Unread {
     Folder(String),
     /// The folder holds files, but no take Studio knows the shape of.
     UnknownFiles,
+    /// `dodstudio_take.json` is there and can't be read, and nothing else is:
+    /// the take may have been rendered and deleted, or never recorded.
+    TakeRecord,
     /// `dodstudio_obs_take.json` is there and can't be read, so whether OBS
     /// started late or was stopped isn't known.
     ObsState,
-    /// The video is there and its length can't be read.
-    VideoLength(String),
+    /// The stream of this name, beside others that read, holds nothing, or
+    /// frames that are no sequence HLAE writes.
+    Stream(String),
+    /// The video of this stream is there and its length can't be read.
+    Video { stream: String, why: String },
     /// The sound file is there and its length can't be read.
     SoundLength,
     /// The `.agr` is there and can't be looked at.
@@ -209,13 +219,10 @@ impl Gathered {
 
 /// Reads `take`'s files and puts them together with what its batch heard.
 /// `probe` reads an OBS video's header; no other mode's take calls it. Reads
-/// the disk (a folder listing per stream, file headers), so never on the
+/// the disk (a listing of every folder, file headers), so never on the
 /// window's thread.
 pub fn gather(take: &TakeToRead, probe: ProbeVideo) -> Gathered {
-    let folder = look_at(take.block_folder, |path| {
-        FilePresence::new().drive_answers(path)
-    });
-    gather_in(take, folder, probe)
+    gather_from(take, look_at(take.block_folder, &Disk::real()), probe)
 }
 
 /// An OBS video's length and whether it has sound, from `ffmpeg -i`'s report
@@ -225,12 +232,8 @@ pub async fn probe_obs_video(
     video: &Path,
     cancel: &AtomicBool,
 ) -> Result<VideoReport, String> {
-    let name = video.to_string_lossy();
-    let args = ["-hide_banner", "-i", name.as_ref()].map(String::from);
-    // `ffmpeg -i` with no output exits 1 after printing the report.
-    let run = take_frames::run_ffmpeg(ffmpeg, &args, cancel, PROBE_TIMEOUT).await?;
-    let report = combine::parse_report(&name, &run.stderr)
-        .filter(|report| report.duration_secs > 0.0)
+    let report = take_frames::report_with_length(ffmpeg, video, cancel)
+        .await?
         .ok_or(crate::messages::take_verdict::NO_VIDEO_LENGTH)?;
     Ok(VideoReport {
         secs: report.duration_secs,
@@ -238,92 +241,65 @@ pub async fn probe_obs_video(
     })
 }
 
-/// What a take's block folder is, before looking for the take in it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum BlockFolder {
-    /// Not there, or nothing in it but Studio's own files.
-    Empty,
-    HoldsFiles,
-    DriveGone,
-    Unreadable(String),
+/// What there is of the take to read.
+enum Found {
+    /// Nothing was recorded.
+    Nothing,
+    Files(TakeListing),
+    /// It couldn't be looked at, which `unread` already says.
+    Unknown,
 }
 
-fn look_at(block: &Path, drive_answers: impl FnOnce(&Path) -> bool) -> BlockFolder {
-    let is_there = match std::fs::read_dir(block) {
-        Ok(_) => true,
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
-        Err(e) if drive_answers(block) => return BlockFolder::Unreadable(e.to_string()),
-        Err(_) => return BlockFolder::DriveGone,
-    };
-    if !is_there {
-        return if drive_answers(block) {
-            BlockFolder::Empty
-        } else {
-            BlockFolder::DriveGone
-        };
-    }
-    match holds_files(block, TAKE_DEPTH) {
-        Ok(true) => BlockFolder::HoldsFiles,
-        Ok(false) => BlockFolder::Empty,
-        Err(e) => BlockFolder::Unreadable(e.to_string()),
-    }
-}
-
-/// Whether `folder` holds a file that isn't Studio's own record of the take,
-/// `depth` folders down. Lists every folder even once it found one, so a
-/// folder that can't be listed is an error rather than a stream nobody
-/// missed.
-fn holds_files(folder: &Path, depth: usize) -> std::io::Result<bool> {
-    let mut found = false;
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_file() {
-            found |= !take_meta::is_metadata(&entry.file_name());
-        } else if kind.is_dir() && depth > 1 {
-            found |= holds_files(&entry.path(), depth - 1)?;
-        }
-    }
-    Ok(found)
-}
-
-fn gather_in(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gathered {
-    if folder != BlockFolder::HoldsFiles && was_rendered(take.block_folder) {
-        return Gathered::RenderedAndDeleted;
-    }
+fn gather_from(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gathered {
     let mut unread = Vec::new();
-    let holds_files = match folder {
-        BlockFolder::Empty => Some(false),
-        BlockFolder::HoldsFiles => Some(true),
+    let folder_was_read = matches!(folder, BlockFolder::Empty | BlockFolder::HoldsFiles(_));
+    let mut found = match folder {
+        BlockFolder::HoldsFiles(listing) => Found::Files(listing),
+        BlockFolder::Empty => match rendered_from_here(take.block_folder) {
+            Ok(true) => return Gathered::RenderedAndDeleted,
+            Ok(false) => Found::Nothing,
+            Err(TakeRecordUnread) => {
+                unread.push(Unread::TakeRecord);
+                Found::Unknown
+            }
+        },
         BlockFolder::DriveGone => {
+            // Kept once Studio removed the folder itself (#1527), so it needs
+            // no drive.
+            if take_record::read(take.block_folder).is_some_and(|record| was_rendered(&record)) {
+                return Gathered::RenderedAndDeleted;
+            }
             unread.push(Unread::DriveGone);
-            None
+            Found::Unknown
         }
         BlockFolder::Unreadable(why) => {
             unread.push(Unread::Folder(why));
-            None
+            Found::Unknown
         }
     };
-    let (files, cut_by_batch_end) = match take.mode {
-        CaptureMode::FrameSequence | CaptureMode::DirectToVideo => {
-            let movie = read_movie(take, holds_files, &mut unread);
-            let files = if take.mode == CaptureMode::FrameSequence {
-                TakeFiles::FrameSequence(movie)
-            } else {
-                TakeFiles::DirectToVideo(movie)
-            };
-            (files, false)
+    if matches!(found, Found::Unknown) && take.heard.never_reached() {
+        // Nobody can look, and nobody needs to: the batch ended before it.
+        unread.clear();
+        found = Found::Nothing;
+    }
+    let mut cut_by_batch_end = false;
+    let files = match take.mode {
+        CaptureMode::FrameSequence => {
+            TakeFiles::FrameSequence(read_movie(take, &found, &mut unread))
+        }
+        CaptureMode::DirectToVideo => {
+            TakeFiles::DirectToVideo(read_movie(take, &found, &mut unread))
         }
         CaptureMode::Obs => {
-            let state = read_obs_state(take.block_folder, holds_files, &mut unread);
-            let files = read_obs(take, holds_files, state, probe, &mut unread);
-            let cut = state.is_some_and(|state| state.cut_by_batch_end);
-            (TakeFiles::Obs(files), cut)
+            let state = if folder_was_read {
+                read_obs_state(take.block_folder, &mut unread)
+            } else {
+                None
+            };
+            cut_by_batch_end = state.is_some_and(|state| state.cut_by_batch_end);
+            TakeFiles::Obs(read_obs(take, &found, state, probe, &mut unread))
         }
-        CaptureMode::Agr => {
-            let files = read_agr(take.block_folder, holds_files, &mut unread);
-            (TakeFiles::Agr(files), false)
-        }
+        CaptureMode::Agr => TakeFiles::Agr(read_agr(&found, &mut unread)),
     };
     Gathered::Take(Box::new(TakeOnDisk {
         evidence: TakeEvidence {
@@ -347,118 +323,112 @@ fn gather_in(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gathe
     }))
 }
 
-/// Whether the take's render history shows a finished render: with nothing
-/// left of the take itself, it was rendered and then deleted (#861).
-fn was_rendered(block: &Path) -> bool {
-    take_meta::read_history(block)
+/// The take's record is there and can't be read, so it can't say.
+struct TakeRecordUnread;
+
+/// Whether the take that is gone from `block` was rendered first (#861): its
+/// record, in the folder or kept in app data (#1527), lists a finished render.
+fn rendered_from_here(block: &Path) -> Result<bool, TakeRecordUnread> {
+    match take_meta::with_file_lock(|| take_meta::read_exact(&[block])) {
+        Ok(Some(record)) => Ok(was_rendered(&record)),
+        Ok(None) => Ok(take_record::read(block).is_some_and(|record| was_rendered(&record))),
+        Err(_) => Err(TakeRecordUnread),
+    }
+}
+
+fn was_rendered(record: &SessionMeta) -> bool {
+    record
+        .renders
         .iter()
         .any(|render| render.outcome == RenderOutcome::Finished)
 }
 
-/// HLAE's numbered `take*` folders in `block`, newest first, then the block
-/// itself.
-fn newest_first(block: &Path) -> Vec<PathBuf> {
-    let mut folders: Vec<PathBuf> = take_length::take_folders(block)
-        .into_iter()
-        .filter(|folder| folder != block)
-        .collect();
-    folders.sort_by_key(|folder| {
-        let name = folder.file_name().unwrap_or_default().to_string_lossy();
-        // `take10000` comes after `take9999`.
-        std::cmp::Reverse((name.len(), name.to_lowercase()))
-    });
-    folders.push(block.to_path_buf());
-    folders
-}
-
-/// `holds_files` is `None` when the folder couldn't be looked at, which
-/// `unread` already says.
-fn read_movie(
-    take: &TakeToRead,
-    holds_files: Option<bool>,
-    unread: &mut Vec<Unread>,
-) -> MovieFiles {
+fn read_movie(take: &TakeToRead, found: &Found, unread: &mut Vec<Unread>) -> MovieFiles {
     let capture_fps = u32::try_from(take.capture_fps).unwrap_or(0);
     let files = |video, sound| MovieFiles {
         video,
         sound,
         capture_fps,
     };
-    match holds_files {
-        None => return files(Measure::Unread, Sound::Finished(None)),
-        Some(false) => return files(Measure::Missing, Sound::Off),
-        Some(true) => {}
-    }
-    let found = newest_first(take.block_folder)
-        .into_iter()
-        .map(|folder| (scanner::collect_image_folders(&folder), folder))
-        .find(|(streams, folder)| !streams.is_empty() || scanner::take_wav(folder).is_some());
-    let Some((streams, folder)) = found else {
-        unread.push(Unread::UnknownFiles);
-        return files(Measure::Unread, Sound::Finished(None));
-    };
-    let video = if !streams.is_empty() {
-        shortest_stream(&streams, unread)
-    } else if scanner::holds_no_picture(take.block_folder) {
-        Measure::Missing
-    } else {
-        // A picture somewhere the scan doesn't look: not a take with none.
-        unread.push(Unread::UnknownFiles);
-        Measure::Unread
+    let listing = match found {
+        Found::Nothing => return files(Measure::Missing, Sound::Off),
+        Found::Unknown => return files(Measure::Unread, Sound::Finished(None)),
+        Found::Files(listing) => listing,
     };
     let counted_by_game = take.heard.game.as_ref().is_some_and(|g| g.frames.is_some());
     if capture_fps == 0 && !counted_by_game {
         unread.push(Unread::CaptureRate);
     }
-    files(video, read_sound(&folder, unread))
+    let folder = listing.newest_take();
+    let video = read_streams(listing, folder, unread);
+    let sound = match read_sound(listing, folder, unread) {
+        // Files Studio doesn't know may be the sound too.
+        Sound::Off if unread.contains(&Unread::UnknownFiles) => Sound::Finished(None),
+        sound => sound,
+    };
+    files(video, sound)
 }
 
-/// The frames of the shortest of `streams`: each has an FFmpeg of its own,
-/// and one that stopped alone leaves the take short of it. Unread when none
-/// can be counted; one that can't be, beside others that can, is still noted.
-fn shortest_stream(streams: &[PathBuf], unread: &mut Vec<Unread>) -> Measure<u64> {
-    let mut shortest = None;
+/// The frames of the shortest stream in `folder`. Unread when none can be
+/// counted; one that can't be, beside others that can, is still noted.
+fn read_streams(listing: &TakeListing, folder: &Path, unread: &mut Vec<Unread>) -> Measure<u64> {
+    let streams = listing.streams(folder);
+    let is_video =
+        |holds: &StreamHolds| matches!(holds, StreamHolds::Video(_) | StreamHolds::Frames(_));
+    if !streams.iter().any(|stream| is_video(&stream.holds)) {
+        if listing.holds_only_sound(folder) {
+            return Measure::Missing;
+        }
+        unread.push(Unread::UnknownFiles);
+        return Measure::Unread;
+    }
+    let mut shortest: Option<u64> = None;
     for stream in streams {
-        match stream_frames(stream) {
-            Ok(frames) => {
-                shortest = Some(shortest.map_or(frames, |least: u64| least.min(frames)));
+        let frames = match &stream.holds {
+            StreamHolds::Frames(frames) => Ok(*frames),
+            StreamHolds::Video(video) => avi_frames(video),
+            StreamHolds::NoVideo => {
+                unread.push(Unread::Stream(stream.name));
+                continue;
             }
-            Err(why) => unread.push(Unread::VideoLength(why)),
+            StreamHolds::OtherFiles => continue,
+        };
+        match frames {
+            Ok(frames) => shortest = Some(shortest.map_or(frames, |least| least.min(frames))),
+            Err(why) => unread.push(Unread::Video {
+                stream: stream.name,
+                why,
+            }),
         }
     }
     shortest.map_or(Measure::Unread, Measure::Known)
 }
 
-/// The frames `stream` holds: a sequence's files, or what its AVI's header
-/// says. An AVI with no frame count in it, or no header at all, was never
-/// finished and holds 0; one that can't be opened, or a video that isn't an
-/// AVI, whose frames nothing here counts, is an error.
-fn stream_frames(stream: &Path) -> Result<u64, String> {
-    let readable = match scanner::stream_video_path(stream) {
-        Some(video) if !has_extension(&video, "avi") => {
-            return Err(crate::messages::take_verdict::NOT_AN_AVI.to_string());
-        }
-        Some(video) => std::fs::File::open(video).map(drop),
-        None => std::fs::read_dir(stream).map(drop),
-    };
-    readable.map_err(|e| e.to_string())?;
-    Ok(scanner::stream_frame_count(stream) as u64)
+/// The frames an AVI's header says it holds. One with no count in it, or that
+/// doesn't start as an AVI does, was never finished and holds 0. One that
+/// can't be read, or a video that isn't an AVI, whose frames nothing here
+/// counts, is an error.
+fn avi_frames(video: &Path) -> Result<u64, String> {
+    use std::io::Read;
+    if !has_extension(video, "avi") {
+        return Err(crate::messages::take_verdict::NOT_AN_AVI.to_string());
+    }
+    // The count itself says nothing of a read that failed.
+    std::fs::File::open(video)
+        .and_then(|mut file| file.read(&mut [0; 1]))
+        .map_err(|e| e.to_string())?;
+    Ok(scanner::avi_video_frames(video).unwrap_or(0) as u64)
 }
 
-fn has_extension(path: &Path, extension: &str) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
-}
-
-/// The sound in `folder`: the wav HLAE wrote there, if any.
-fn read_sound(folder: &Path, unread: &mut Vec<Unread>) -> Sound {
-    let Some(wav) = scanner::take_wav(folder) else {
+/// The sound HLAE wrote in `folder`, if any.
+fn read_sound(listing: &TakeListing, folder: &Path, unread: &mut Vec<Unread>) -> Sound {
+    let Some(wav) = listing.wav_in(folder) else {
         return Sound::Off;
     };
     if take_length::is_unfinished_take(folder) {
         return Sound::Unfinished;
     }
-    let secs = take_length::wav_seconds(&wav);
+    let secs = take_length::wav_seconds(wav);
     if secs.is_none() {
         unread.push(Unread::SoundLength);
     }
@@ -467,13 +437,7 @@ fn read_sound(folder: &Path, unread: &mut Vec<Unread>) -> Sound {
 
 /// What Studio saw of the OBS recording in `block`. No file is a whole take
 /// that started on time; `None` is one that can't be told.
-fn read_obs_state(
-    block: &Path,
-    holds_files: Option<bool>,
-    unread: &mut Vec<Unread>,
-) -> Option<ObsTakeState> {
-    // The folder that couldn't be read is said once.
-    holds_files?;
+fn read_obs_state(block: &Path, unread: &mut Vec<Unread>) -> Option<ObsTakeState> {
     match take_state::read_checked(block) {
         Ok(state) => Some(state.unwrap_or_default()),
         Err(_) => {
@@ -485,7 +449,7 @@ fn read_obs_state(
 
 fn read_obs(
     take: &TakeToRead,
-    holds_files: Option<bool>,
+    found: &Found,
     state: Option<ObsTakeState>,
     probe: ProbeVideo,
     unread: &mut Vec<Unread>,
@@ -504,29 +468,30 @@ fn read_obs(
     // The lead-in on file is this recording's only once it ended as planned:
     // a write that failed since can leave an earlier recording's.
     let ended_as_planned = !known.recording && !salvaged && start == ObsStart::OnTime;
-    let lead = ended_as_planned.then_some(known.lead_ms).flatten();
+    let lead_ms = ended_as_planned.then_some(known.lead_ms).flatten();
     let mut files = ObsFiles {
         start,
         salvaged,
-        stopped: !known.recording,
+        stopped: heard.stopped || !known.recording,
         video: Measure::Unread,
         has_audio: true,
-        lead_ms: lead,
-        lead_prompt: lead.is_some() && known.lead_prompt,
+        lead_ms,
+        lead_prompt: lead_ms.is_some() && known.lead_prompt,
     };
-    match holds_files {
-        None => return files,
-        Some(false) => {
+    let listing = match found {
+        Found::Nothing => {
             files.video = Measure::Missing;
             return files;
         }
-        Some(true) => {}
-    }
-    let video = newest_first(take.block_folder)
-        .iter()
-        .flat_map(|folder| scanner::collect_image_folders(folder))
-        .find_map(|stream| scanner::stream_video_path(&stream));
-    let Some(video) = video else {
+        Found::Unknown => return files,
+        Found::Files(listing) => listing,
+    };
+    let streams = listing.streams(listing.newest_take());
+    let video = streams.into_iter().find_map(|stream| match stream.holds {
+        StreamHolds::Video(video) => Some((stream.name, video)),
+        _ => None,
+    });
+    let Some((stream, video)) = video else {
         // OBS's own file name, when Studio couldn't rename it, among others.
         unread.push(Unread::UnknownFiles);
         return files;
@@ -541,67 +506,57 @@ fn read_obs(
             files.video = Measure::Known(report.secs);
             files.has_audio = report.has_audio;
         }
-        Err(why) => unread.push(Unread::VideoLength(why)),
+        Err(why) => unread.push(Unread::Video { stream, why }),
     }
     files
 }
 
-fn read_agr(block: &Path, holds_files: Option<bool>, unread: &mut Vec<Unread>) -> AgrFiles {
-    match holds_files {
-        // There may well be one: `unread` says it couldn't be looked at.
-        None => {
-            return AgrFiles {
-                agr: AgrFile::HasFrames,
-                sound: Sound::Finished(None),
-            };
-        }
-        Some(false) => {
+fn read_agr(found: &Found, unread: &mut Vec<Unread>) -> AgrFiles {
+    let unknown = AgrFiles {
+        agr: AgrFile::HasFrames,
+        sound: Sound::Finished(None),
+    };
+    let listing = match found {
+        Found::Nothing => {
             return AgrFiles {
                 agr: AgrFile::Missing,
                 sound: Sound::Off,
             };
         }
-        Some(true) => {}
-    }
-    let sound_folder = if scanner::take_wav(block).is_some() {
-        Some(block.to_path_buf())
-    } else {
-        agr_take::take_sound(block).and_then(|wav| wav.parent().map(Path::to_path_buf))
+        Found::Unknown => return unknown,
+        Found::Files(listing) => listing,
     };
-    AgrFiles {
-        agr: read_agr_file(block, unread),
-        sound: sound_folder.map_or(Sound::Off, |folder| read_agr_sound(&folder)),
+    let agr = read_agr_file(listing, unread);
+    let sound_folder = listing.agr_sound_folder();
+    if agr == AgrFile::Missing && sound_folder.is_none() {
+        unread.push(Unread::UnknownFiles);
+        return unknown;
     }
-}
-
-/// An AGR take's sound. Its length isn't judged, so one that can't be read is
-/// nothing to say.
-fn read_agr_sound(folder: &Path) -> Sound {
-    read_sound(folder, &mut Vec::new())
+    AgrFiles {
+        agr,
+        // Its length isn't judged, so one that can't be read is nothing to say.
+        sound: sound_folder.map_or(Sound::Off, |folder| {
+            read_sound(listing, folder, &mut Vec::new())
+        }),
+    }
 }
 
 /// The block's `.agr`: one with frames, if any has them.
-fn read_agr_file(block: &Path, unread: &mut Vec<Unread>) -> AgrFile {
+fn read_agr_file(listing: &TakeListing, unread: &mut Vec<Unread>) -> AgrFile {
     let mut found = AgrFile::Missing;
-    let mut why = None;
-    for entry in std::fs::read_dir(block).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if !has_extension(&path, "agr") {
-            continue;
-        }
-        match std::fs::metadata(&path) {
-            Ok(_) if agr_take::agr_has_frames(&path) => return AgrFile::HasFrames,
+    let mut unreadable = None;
+    for agr in listing.agr_files() {
+        match std::fs::metadata(agr) {
+            Ok(_) if agr_take::agr_has_frames(agr) => return AgrFile::HasFrames,
             Ok(_) => found = AgrFile::HeaderOnly,
-            Err(e) => why = Some(e.to_string()),
+            Err(e) => unreadable = Some(e.to_string()),
         }
     }
-    match why {
-        Some(why) => {
-            unread.push(Unread::Agr(why));
-            AgrFile::HasFrames
-        }
-        None => found,
+    if let Some(why) = unreadable {
+        unread.push(Unread::Agr(why));
+        return AgrFile::HasFrames;
     }
+    found
 }
 
 #[cfg(test)]

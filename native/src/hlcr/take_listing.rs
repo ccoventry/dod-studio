@@ -1,0 +1,290 @@
+//! The files a take's block folder holds, listed once for reading the take
+//! (`take_evidence`, #1674).
+//!
+//! The Render tab's scan passes over what it can't list, which is right for a
+//! list of takes and wrong for saying what one take holds: a stream folder
+//! that can't be opened would look like a stream that isn't there. So this
+//! listing is a walk of its own beside `sys::folder_walk`, which drops those
+//! errors: one folder in the take that can't be listed, and the whole take is
+//! [`BlockFolder::Unreadable`]. Everything after works from this one listing,
+//! so a drive that goes away halfway can't make a take look shorter.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use super::scanner;
+use super::take_frames::{PREVIEW_DIR, is_frame_file};
+use super::take_meta;
+
+/// How many folders deep a take's own files sit: the block, `take0000`, the
+/// stream, and one more for what someone put in it.
+const TAKE_DEPTH: usize = 4;
+
+/// The first frame of every sequence HLAE writes.
+const FIRST_FRAME: &str = "00000.bmp";
+
+/// What an entry of a folder is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryKind {
+    Folder,
+    /// A file, or a link: a link is never followed, but it is something the
+    /// folder holds.
+    File,
+}
+
+/// How a folder is listed and a drive asked: the disk's own answers
+/// ([`Disk::real`]), or a test's.
+pub(super) struct Disk<'a> {
+    pub list: &'a dyn Fn(&Path) -> std::io::Result<Vec<(PathBuf, EntryKind)>>,
+    pub drive_answers: &'a dyn Fn(&Path) -> bool,
+}
+
+impl Disk<'static> {
+    pub fn real() -> Self {
+        Self {
+            list: &list_folder,
+            drive_answers: &|path| {
+                crate::sys::file_presence::FilePresence::new().drive_answers(path)
+            },
+        }
+    }
+}
+
+pub(super) fn list_folder(folder: &Path) -> std::io::Result<Vec<(PathBuf, EntryKind)>> {
+    std::fs::read_dir(folder)?
+        .map(|entry| {
+            let entry = entry?;
+            let kind = if entry.file_type()?.is_dir() {
+                EntryKind::Folder
+            } else {
+                EntryKind::File
+            };
+            Ok((entry.path(), kind))
+        })
+        .collect()
+}
+
+/// A take's block folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BlockFolder {
+    /// Not there, or nothing in it but Studio's own files and empty folders.
+    Empty,
+    HoldsFiles(TakeListing),
+    DriveGone,
+    /// It, or a folder in it, can't be listed, and why.
+    Unreadable(String),
+}
+
+/// Lists `block`. Studio's own files are left out: the take's record, the OBS
+/// state file and the preview pictures.
+pub(super) fn look_at(block: &Path, disk: &Disk) -> BlockFolder {
+    let mut listing = TakeListing {
+        block: block.to_path_buf(),
+        files: Vec::new(),
+        folders: Vec::new(),
+    };
+    let listed = (disk.list)(block);
+    let block_is_missing = listed
+        .as_ref()
+        .is_err_and(|e| e.kind() == ErrorKind::NotFound);
+    match listed.and_then(|entries| listing.add(entries, TAKE_DEPTH, disk)) {
+        Ok(()) if listing.files.is_empty() => BlockFolder::Empty,
+        Ok(()) => BlockFolder::HoldsFiles(listing),
+        Err(_) if !(disk.drive_answers)(block) => BlockFolder::DriveGone,
+        Err(_) if block_is_missing && !is_behind_a_dead_link(block) => BlockFolder::Empty,
+        Err(_) if block_is_missing => {
+            BlockFolder::Unreadable(crate::messages::take_verdict::DEAD_LINK.to_string())
+        }
+        Err(e) => BlockFolder::Unreadable(e.to_string()),
+    }
+}
+
+/// Whether a folder above `path` is a link that leads nowhere: its drive may
+/// be unplugged while the link's own drive answers.
+fn is_behind_a_dead_link(path: &Path) -> bool {
+    path.ancestors().skip(1).any(|folder| {
+        std::fs::symlink_metadata(folder).is_ok_and(|m| m.file_type().is_symlink())
+            && std::fs::metadata(folder).is_err()
+    })
+}
+
+/// Every file and folder of a take but Studio's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TakeListing {
+    block: PathBuf,
+    files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
+}
+
+/// One stream folder of a take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Stream {
+    /// The folder's name: `all`, `hudcolor`, ...
+    pub name: String,
+    pub holds: StreamHolds,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StreamHolds {
+    Video(PathBuf),
+    /// A frame sequence of this many frames, its first one there.
+    Frames(u64),
+    /// Nothing, or frames that are no sequence HLAE writes: a stream whose
+    /// recording can't be read.
+    NoVideo,
+    /// Only files that have nothing to do with a stream: not one.
+    OtherFiles,
+}
+
+impl TakeListing {
+    fn add(
+        &mut self,
+        entries: Vec<(PathBuf, EntryKind)>,
+        depth: usize,
+        disk: &Disk,
+    ) -> std::io::Result<()> {
+        for (path, kind) in entries {
+            let name = path.file_name().unwrap_or_default();
+            match kind {
+                EntryKind::File if take_meta::is_metadata(name) => {}
+                EntryKind::File => self.files.push(path),
+                EntryKind::Folder if name.eq_ignore_ascii_case(PREVIEW_DIR) => {}
+                EntryKind::Folder => {
+                    if depth > 1 {
+                        let inside = (disk.list)(&path)?;
+                        self.add(inside, depth - 1, disk)?;
+                    }
+                    self.folders.push(path);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// HLAE's newest numbered `take*` folder that holds any file, or the block
+    /// itself when none does.
+    pub fn newest_take(&self) -> &Path {
+        self.folders_in(&self.block)
+            .filter(|folder| is_take_folder(folder) && self.files_under(folder).next().is_some())
+            // `take10000` comes after `take9999`.
+            .max_by_key(|folder| (name_of(folder).len(), name_of(folder).to_lowercase()))
+            .unwrap_or(&self.block)
+    }
+
+    /// The stream folders of the take in `take`, by name.
+    pub fn streams(&self, take: &Path) -> Vec<Stream> {
+        let mut streams: Vec<Stream> = self
+            .folders_in(take)
+            .filter(|folder| !(take == self.block && is_take_folder(folder)))
+            .map(|folder| Stream {
+                name: name_of(folder),
+                holds: self.stream_holds(folder),
+            })
+            .collect();
+        streams.sort_by(|a, b| a.name.cmp(&b.name));
+        streams
+    }
+
+    fn stream_holds(&self, stream: &Path) -> StreamHolds {
+        if let Some(video) = scanner::stream_video_path(stream) {
+            return StreamHolds::Video(video);
+        }
+        let files: Vec<&Path> = self.files_in(stream).collect();
+        let is_first = |file: &&Path| name_of(file).eq_ignore_ascii_case(FIRST_FRAME);
+        if files.iter().any(is_first) {
+            let frames = files.iter().filter(|file| is_numbered_bmp(file)).count();
+            StreamHolds::Frames(frames as u64)
+        } else if files.is_empty() || files.iter().any(|file| is_frame_file(file)) {
+            StreamHolds::NoVideo
+        } else {
+            StreamHolds::OtherFiles
+        }
+    }
+
+    /// The sound in `folder` itself: the first wav by name, as the render
+    /// picks it (`scanner::take_wav`).
+    pub fn wav_in(&self, folder: &Path) -> Option<&Path> {
+        self.files_in(folder)
+            .filter(|file| has_extension(file, "wav"))
+            .min_by_key(|file| name_of(file).to_lowercase())
+    }
+
+    /// Whether the take in `take` holds sound files beside its streams and
+    /// nothing else.
+    pub fn holds_only_sound(&self, take: &Path) -> bool {
+        self.wav_in(take).is_some()
+            && self
+                .files_under(take)
+                .all(|file| file.parent() == Some(take) && has_extension(file, "wav"))
+    }
+
+    /// The `.agr` files in the block folder.
+    pub fn agr_files(&self) -> impl Iterator<Item = &Path> {
+        self.files_in(&self.block)
+            .filter(|file| has_extension(file, "agr"))
+    }
+
+    /// The folder an AGR take's sound is in: the newest `take*` one with a
+    /// wav, or the block once `agr_take::place_take_sound` moved it there. In
+    /// that order, as a wav still in a `take*` folder replaces a placed one.
+    pub fn agr_sound_folder(&self) -> Option<&Path> {
+        let take = self.newest_take();
+        [take, &self.block]
+            .into_iter()
+            .find(|folder| self.wav_in(folder).is_some())
+    }
+
+    fn files_in<'a>(&'a self, folder: &Path) -> impl Iterator<Item = &'a Path> {
+        entries_in(&self.files, folder)
+    }
+
+    fn folders_in<'a>(&'a self, folder: &Path) -> impl Iterator<Item = &'a Path> {
+        entries_in(&self.folders, folder)
+    }
+
+    fn files_under<'a>(&'a self, folder: &Path) -> impl Iterator<Item = &'a Path> {
+        self.files
+            .iter()
+            .map(PathBuf::as_path)
+            .filter(move |file| file.starts_with(folder))
+    }
+}
+
+fn entries_in<'a>(paths: &'a [PathBuf], folder: &Path) -> impl Iterator<Item = &'a Path> {
+    paths
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(move |path| path.parent() == Some(folder))
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// One of the folders HLAE numbers its recordings into, by the same rule as
+/// `take_length::take_folders`.
+fn is_take_folder(folder: &Path) -> bool {
+    name_of(folder).to_lowercase().starts_with("take")
+}
+
+pub(super) fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+}
+
+/// A frame FFmpeg reads as part of HLAE's sequence (`00012.bmp`), and not a
+/// copy or a picture put beside them.
+fn is_numbered_bmp(file: &Path) -> bool {
+    has_extension(file, "bmp")
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.parse::<u64>().is_ok())
+}
+
+#[cfg(test)]
+#[path = "take_listing_tests.rs"]
+mod tests;

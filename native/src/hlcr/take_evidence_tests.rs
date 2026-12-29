@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use super::*;
+use crate::hlcr::take_listing::EntryKind;
 use crate::hlcr::take_meta::{RenderAttempt, SessionMeta};
 use crate::hlcr::take_verdict::{Note, Outcome, Refusal};
 use crate::obs::take_state;
@@ -7,6 +10,14 @@ use crate::test_support::{Scratch, test_ffmpeg};
 /// Every take here is planned, and recorded by the game, as 1 s at 100 fps.
 const FPS: i32 = 100;
 const FRAMES: u32 = 100;
+
+const ALL_MODES: [CaptureMode; 4] = [
+    CaptureMode::FrameSequence,
+    CaptureMode::DirectToVideo,
+    CaptureMode::Obs,
+    CaptureMode::Agr,
+];
+
 /// A test wav's byte rate, small so a second of sound is a small file.
 const WAV_BYTES_PER_SEC: u32 = 1000;
 
@@ -240,19 +251,42 @@ fn a_hud_stream_that_stopped_alone_makes_the_take_short() {
     );
 }
 
+/// Whatever there is, or isn't, to hold it to: the game's frames, the sound,
+/// neither.
 #[test]
-fn an_avi_never_finished_holds_no_frames() {
+fn a_video_with_no_frames_is_never_captured() {
     let block = Scratch::new("evidence_unfinished_avi");
-    write_video_take(block.path());
+    let sound = block.join("take0000/sound.wav");
     for unfinished in [avi(0), Vec::new()] {
         write(&block.join("take0000/all/video.avi"), &unfinished);
-        let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
-        assert_eq!(movie(&gathered).video, Measure::Known(0));
-        assert!(matches!(
-            refusal(gathered.answer()),
-            Refusal::FewerFrames { file_frames: 0, .. }
-        ));
+        for wav in [Some(whole_wav()), Some(wav(0, 0)), None] {
+            match wav {
+                Some(wav) => write(&sound, &wav),
+                None => std::fs::remove_file(&sound).unwrap(),
+            }
+            for game in [Some(summary()), None] {
+                let mut take = take(block.path(), CaptureMode::DirectToVideo);
+                take.heard.game = game;
+                let gathered = gather_unprobed(&take);
+                assert_eq!(movie(&gathered).video, Measure::Known(0));
+                assert_eq!(refusal(gathered.answer()), Refusal::EmptyVideo);
+            }
+        }
     }
+}
+
+/// HLAE's FFmpeg for one stream never started, or its frames are lost.
+#[test]
+fn a_stream_folder_with_no_video_beside_whole_ones_leaves_the_take_untold() {
+    let block = Scratch::new("evidence_empty_stream");
+    write_video_take(block.path());
+    std::fs::create_dir_all(block.join("take0000/hudcolor")).unwrap();
+    write(&block.join("take0000/hudalpha/00007.bmp"), b"BM");
+    // Not a stream, and nothing to say.
+    write(&block.join("take0000/notes/notes.txt"), b"mine");
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    let streams = ["hudalpha", "hudcolor"].map(|name| Unread::Stream(name.to_string()));
+    assert_eq!(gathered.answer(), Answer::CantTell(streams.to_vec()));
 }
 
 #[test]
@@ -286,15 +320,22 @@ fn a_take_with_its_sound_export_off_is_captured_with_the_note() {
 }
 
 #[test]
-fn the_newest_take_folder_that_holds_anything_is_the_take() {
+fn the_newest_take_folder_is_the_take_whatever_it_holds() {
     let block = Scratch::new("evidence_newest");
-    write(&block.join("take9999/all/video.avi"), &avi(10));
-    write(&block.join("take9999/sound.wav"), &whole_wav());
-    write(&block.join("take10000/all/video.avi"), &avi(FRAMES));
-    write(&block.join("take10000/sound.wav"), &whole_wav());
-    std::fs::create_dir_all(block.join("take10001/all")).unwrap();
-    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
-    assert_eq!(movie(&gathered).video, Measure::Known(u64::from(FRAMES)));
+    write_video_take(block.path());
+    write(&block.join("take0001/all/video.avi"), &avi(10));
+    write(&block.join("take0001/sound.wav"), &whole_wav());
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    assert_eq!(movie(&gather_unprobed(&direct)).video, Measure::Known(10));
+    // Only its sound: its own FFmpeg never started.
+    write(&block.join("take0002/sound.wav"), &whole_wav());
+    assert_eq!(refusal(gather_unprobed(&direct).answer()), Refusal::NoVideo);
+    // Nothing Studio knows: not passed over for the older one.
+    write(&block.join("take0003/odd.bin"), b"odd");
+    assert_eq!(
+        gather_unprobed(&direct).answer(),
+        Answer::CantTell(vec![Unread::UnknownFiles])
+    );
 }
 
 #[test]
@@ -305,12 +346,7 @@ fn a_take_nobody_recorded_is_nothing_on_disk() {
     std::fs::create_dir_all(block.join("take0000/all")).unwrap();
     take_meta::write(block.path(), &SessionMeta::new("s", FPS)).unwrap();
     for folder in [block.path().to_path_buf(), block.join("not_made")] {
-        for mode in [
-            CaptureMode::FrameSequence,
-            CaptureMode::DirectToVideo,
-            CaptureMode::Obs,
-            CaptureMode::Agr,
-        ] {
+        for mode in ALL_MODES {
             let gathered = gather_unprobed(&take(&folder, mode));
             assert_eq!(parts(&gathered).1, []);
             assert_eq!(refusal(gathered.answer()), Refusal::NothingOnDisk);
@@ -332,13 +368,8 @@ fn a_take_that_cannot_be_looked_at_is_never_judged_by_its_files() {
             Unread::Folder("Access is denied.".to_string()),
         ),
     ] {
-        for mode in [
-            CaptureMode::FrameSequence,
-            CaptureMode::DirectToVideo,
-            CaptureMode::Obs,
-            CaptureMode::Agr,
-        ] {
-            let gathered = gather_in(&take(block.path(), mode), folder.clone(), &mut |_| {
+        for mode in ALL_MODES {
+            let gathered = gather_from(&take(block.path(), mode), folder.clone(), &mut |_| {
                 panic!("nothing to probe")
             });
             assert_eq!(gathered.answer(), Answer::CantTell(vec![unread.clone()]));
@@ -352,34 +383,48 @@ fn a_clip_cut_short_on_a_drive_that_went_away_is_cut_short() {
     let block = Scratch::new("evidence_gone_cut");
     let mut take = take(block.path(), CaptureMode::DirectToVideo);
     take.heard.cut_short = Some(CutShortBy::DriveGone);
-    let gathered = gather_in(&take, BlockFolder::DriveGone, &mut |_| unreachable!());
+    let gathered = gather_from(&take, BlockFolder::DriveGone, &mut |_| unreachable!());
     assert_eq!(
         refusal(gathered.answer()),
         Refusal::CutShort(CutShortBy::DriveGone)
     );
 }
 
+/// The drive is unplugged mid-batch and the batch ends: the clips after that
+/// one have no take on it to look for.
 #[test]
-fn a_folder_that_is_not_there_is_missing_only_when_its_drive_is() {
-    let root = Scratch::new("evidence_look");
-    let gone = root.join("gone");
-    assert_eq!(look_at(&gone, |_| true), BlockFolder::Empty);
-    assert_eq!(look_at(&gone, |_| false), BlockFolder::DriveGone);
-    // A file where the folder should be can't be listed.
-    write(&gone, b"a file");
-    assert!(matches!(
-        look_at(&gone, |_| true),
-        BlockFolder::Unreadable(_)
-    ));
-    assert_eq!(look_at(&gone, |_| false), BlockFolder::DriveGone);
-    assert_eq!(look_at(root.path(), |_| true), BlockFolder::HoldsFiles);
+fn a_clip_never_reached_on_a_drive_that_went_away_was_never_reached() {
+    let block = Scratch::new("evidence_gone_unreached");
+    for (reach, expected) in [
+        (Reach::NotReached, Refusal::NotReached),
+        (Reach::SkippedByGame, Refusal::SkippedByGame),
+    ] {
+        for mode in ALL_MODES {
+            let mut take = take(block.path(), mode);
+            take.heard = Heard {
+                reach,
+                ..Heard::default()
+            };
+            for folder in [
+                BlockFolder::DriveGone,
+                BlockFolder::Unreadable("denied".to_string()),
+            ] {
+                let gathered = gather_from(&take, folder, &mut |_| unreachable!());
+                assert_eq!(refusal(gathered.answer()), expected);
+            }
+            // The hook's summary says it was reached after all.
+            take.heard.game = Some(summary());
+            let gathered = gather_from(&take, BlockFolder::DriveGone, &mut |_| unreachable!());
+            assert_eq!(gathered.answer(), Answer::CantTell(vec![Unread::DriveGone]));
+        }
+    }
 }
 
 #[test]
 fn files_in_a_shape_studio_does_not_know_are_not_nothing_recorded() {
     let block = Scratch::new("evidence_unknown");
     write(&block.join("take0000/all/2026-12-29 01-02-03.flv"), b"flv");
-    for mode in [CaptureMode::DirectToVideo, CaptureMode::Obs] {
+    for mode in ALL_MODES {
         let gathered = gather_unprobed(&take(block.path(), mode));
         assert_eq!(
             gathered.answer(),
@@ -388,18 +433,20 @@ fn files_in_a_shape_studio_does_not_know_are_not_nothing_recorded() {
     }
 }
 
-/// Frames beside the sound but not where the scan looks: not a take whose
-/// FFmpeg never started.
+/// Not a take whose FFmpeg never started: frames of another format, or none
+/// where the first should be.
 #[test]
-fn a_picture_where_the_scan_does_not_look_is_not_no_video() {
-    let block = Scratch::new("evidence_odd_picture");
-    write(&block.join("take0000/sound.wav"), &whole_wav());
-    write(&block.join("take0000/all/00001.bmp"), b"BM");
-    let gathered = gather_unprobed(&take(block.path(), CaptureMode::FrameSequence));
-    assert_eq!(
-        gathered.answer(),
-        Answer::CantTell(vec![Unread::UnknownFiles])
-    );
+fn frames_studio_cannot_read_beside_the_sound_are_not_no_video() {
+    for (tag, frame) in [("tga", "00000.tga"), ("late", "00001.bmp")] {
+        let block = Scratch::new(format!("evidence_odd_frames_{tag}"));
+        write(&block.join("take0000/sound.wav"), &whole_wav());
+        write(&block.join("take0000/all").join(frame), b"a frame");
+        let gathered = gather_unprobed(&take(block.path(), CaptureMode::FrameSequence));
+        assert_eq!(
+            gathered.answer(),
+            Answer::CantTell(vec![Unread::UnknownFiles])
+        );
+    }
 }
 
 #[test]
@@ -424,12 +471,17 @@ fn a_sound_with_no_readable_header_leaves_a_whole_video_untold() {
 fn a_video_whose_frames_nothing_counts_is_untold() {
     let block = Scratch::new("evidence_not_avi");
     write(&block.join("take0000/all/video.mkv"), b"mkv");
+    write(&block.join("take0000/hudcolor/video.mkv"), b"mkv");
     write(&block.join("take0000/sound.wav"), &whole_wav());
     let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
-    assert!(matches!(
+    let not_an_avi = |stream: &str| Unread::Video {
+        stream: stream.to_string(),
+        why: crate::messages::take_verdict::NOT_AN_AVI.to_string(),
+    };
+    assert_eq!(
         gathered.answer(),
-        Answer::CantTell(unread) if matches!(unread[..], [Unread::VideoLength(_)])
-    ));
+        Answer::CantTell(vec![not_an_avi("all"), not_an_avi("hudcolor")])
+    );
 }
 
 /// HLAE's FFmpeg, or a virus scan, can hold the file.
@@ -504,6 +556,65 @@ fn a_take_rendered_and_deleted_is_not_a_missing_one() {
     // A rendered take still there is judged like any other.
     take_meta::write(block.path(), &meta(RenderOutcome::Finished)).unwrap();
     write_video_take(block.path());
+    assert_eq!(notes(gather_unprobed(&direct).answer()), vec![]);
+}
+
+/// Files are still there, nobody read them: not a take that was deleted.
+#[test]
+fn a_rendered_take_that_cannot_be_read_is_untold_not_deleted() {
+    let block = Scratch::new("evidence_rendered_unread");
+    write_video_take(block.path());
+    let record = SessionMeta {
+        renders: vec![finished_render()],
+        ..SessionMeta::new("s", FPS)
+    };
+    take_meta::write(block.path(), &record).unwrap();
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    let unreadable = BlockFolder::Unreadable("denied".to_string());
+    let gathered = gather_from(&direct, unreadable, &mut |_| unreachable!());
+    assert_eq!(
+        gathered.answer(),
+        Answer::CantTell(vec![Unread::Folder("denied".to_string())])
+    );
+    // The record on the drive can't speak for a drive that isn't there.
+    let gathered = gather_from(&direct, BlockFolder::DriveGone, &mut |_| unreachable!());
+    assert_eq!(gathered.answer(), Answer::CantTell(vec![Unread::DriveGone]));
+}
+
+/// Delete Take removes the block folder and keeps the record in app data.
+#[test]
+fn a_rendered_take_whose_folder_studio_removed_needs_no_drive() {
+    let root = Scratch::new("evidence_rendered_kept");
+    take_record::use_store_for_test(&root.join("store"));
+    let block = root.join("session/block");
+    let record = SessionMeta {
+        renders: vec![finished_render()],
+        ..SessionMeta::new("s", FPS)
+    };
+    take_record::keep(&block, &record).unwrap();
+    let direct = take(&block, CaptureMode::DirectToVideo);
+    for folder in [BlockFolder::Empty, BlockFolder::DriveGone] {
+        let gathered = gather_from(&direct, folder, &mut |_| unreachable!());
+        assert_eq!(gathered.answer(), Answer::RenderedAndDeleted);
+    }
+}
+
+/// A crash mid-write leaves it cut off, and it is all a rendered and deleted
+/// take left.
+#[test]
+fn an_empty_block_with_an_unreadable_record_is_untold() {
+    let block = Scratch::new("evidence_bad_record");
+    write(&block.join(take_meta::TAKE_FILE), b"{\"format\":2,");
+    for mode in ALL_MODES {
+        let gathered = gather_unprobed(&take(block.path(), mode));
+        assert_eq!(
+            gathered.answer(),
+            Answer::CantTell(vec![Unread::TakeRecord])
+        );
+    }
+    // Beside a take that reads, the record isn't asked.
+    write_video_take(block.path());
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
     assert_eq!(notes(gather_unprobed(&direct).answer()), vec![]);
 }
 
@@ -620,6 +731,41 @@ fn what_the_batch_heard_of_obs_counts_without_the_state_file() {
     }
 }
 
+/// The write that clears "recording" can fail alone.
+#[test]
+fn a_stop_the_batch_saw_counts_over_a_state_file_left_behind() {
+    let block = Scratch::new("evidence_obs_left_behind");
+    write_obs_take(block.path());
+    let left_behind = ObsTakeState {
+        recording: true,
+        lead_ms: Some(400),
+        ..ObsTakeState::default()
+    };
+    take_state::save(block.path(), left_behind);
+    let mut take = take(block.path(), CaptureMode::Obs);
+    take.heard.obs.stopped = true;
+    let gathered = gather_obs(&take, 1.0);
+    assert_eq!(notes(gathered.answer()), vec![]);
+    assert_eq!(obs(&gathered).lead_ms, None, "not this recording's");
+}
+
+#[test]
+fn the_late_start_the_batch_heard_is_named_over_the_files() {
+    let block = Scratch::new("evidence_obs_both_late");
+    write_obs_take(block.path());
+    let late = ObsTakeState {
+        started_late_ms: Some(605),
+        ..ObsTakeState::default()
+    };
+    take_state::save(block.path(), late);
+    let mut take = take(block.path(), CaptureMode::Obs);
+    take.heard.obs.started_late_ms = Some(40);
+    assert_eq!(
+        refusal(gather_obs(&take, 1.0).answer()),
+        Refusal::ObsStartedLate { ms: 40 }
+    );
+}
+
 #[test]
 fn what_ended_the_batch_is_named_over_the_state_files_word() {
     let block = Scratch::new("evidence_obs_cancel");
@@ -699,7 +845,10 @@ fn an_obs_video_whose_length_cannot_be_read_is_untold() {
     let gathered = gather(&obs_take, &mut |_| Err("no FFmpeg".to_string()));
     assert_eq!(
         gathered.answer(),
-        Answer::CantTell(vec![Unread::VideoLength("no FFmpeg".to_string())])
+        Answer::CantTell(vec![Unread::Video {
+            stream: "all".to_string(),
+            why: "no FFmpeg".to_string(),
+        }])
     );
 }
 
@@ -766,6 +915,20 @@ async fn ffmpeg_reads_an_obs_videos_length_and_sound() {
     let silent = make("silent.mkv", false);
     let report = probe_obs_video(&ffmpeg, &silent, &cancel).await.unwrap();
     assert!(!report.has_audio);
+    // The longest track is the file's length: the sound here.
+    let made = std::process::Command::new(&ffmpeg)
+        .current_dir(folder.path())
+        .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=size=64x48:rate=30:duration=1", "-f", "lavfi"])
+        .args(["-i", "sine=duration=3", "-c:v", "mjpeg", "-c:a"])
+        .args(["pcm_s16le", "long_sound.mkv"])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let report = probe_obs_video(&ffmpeg, &folder.join("long_sound.mkv"), &cancel)
+        .await
+        .unwrap();
+    assert!((report.secs - 3.0).abs() < 0.1, "{} s", report.secs);
     // A file cut off before it says anything.
     let cut = folder.join("cut.mp4");
     std::fs::write(&cut, b"\0\0\0\x18ftypisom").unwrap();
@@ -793,17 +956,48 @@ fn an_agr_take_is_read_with_its_sound_moved_or_not() {
     });
     assert_eq!(parts(&gather_unprobed(&agr_take)).0.files, files);
     // As `agr_take::place_take_sound` leaves it.
-    std::fs::rename(
-        block.join("take0000/sound.wav"),
-        block.join("chain_01_b0.wav"),
-    )
-    .unwrap();
+    let placed = block.join("chain_01_b0.wav");
+    std::fs::rename(block.join("take0000/sound.wav"), &placed).unwrap();
     assert_eq!(parts(&gather_unprobed(&agr_take)).0.files, files);
-    write(&block.join("chain_01_b0.wav"), &wav(0, 500));
+    write(&placed, &wav(0, 500));
     assert_eq!(
         refusal(gather_unprobed(&agr_take).answer()),
         Refusal::SoundUnfinished
     );
+    // A newer one still to be moved is the take's, and the only one asked.
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    assert_eq!(parts(&gather_unprobed(&agr_take)).0.files, files);
+}
+
+#[test]
+fn an_agr_file_with_frames_counts_beside_an_empty_one() {
+    let block = Scratch::new("evidence_agr_two");
+    let header = [1; agr_take::AGR_HEADER_BYTES as usize];
+    write(&block.join("a.agr"), &header);
+    write(&block.join("b.AGR"), &[1; 40]);
+    write(&block.join("c.agr"), &header);
+    let agr_take = take(block.path(), CaptureMode::Agr);
+    assert_eq!(
+        notes(gather_unprobed(&agr_take).answer()),
+        vec![Note::NoSound]
+    );
+}
+
+/// Listed, and gone or closed to Studio when it is looked at.
+#[test]
+fn an_agr_file_that_cannot_be_looked_at_is_untold() {
+    let block = Scratch::new("evidence_agr_unread");
+    let disk = Disk {
+        list: &|folder| Ok(vec![(folder.join("chain_01_b0.agr"), EntryKind::File)]),
+        drive_answers: &|_| true,
+    };
+    let agr_take = take(block.path(), CaptureMode::Agr);
+    let folder = look_at(block.path(), &disk);
+    let gathered = gather_from(&agr_take, folder, &mut |_| unreachable!());
+    assert!(matches!(
+        gathered.answer(),
+        Answer::CantTell(unread) if matches!(unread[..], [Unread::Agr(_)])
+    ));
 }
 
 #[test]

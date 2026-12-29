@@ -3,9 +3,10 @@
 // per refusal, with the numbers it was refused on, for wherever a clip's
 // status shows (the owner's condition, Dec 25: a clip never shows as not
 // Captured without its reason). And what couldn't be read of a take Studio
-// can't tell about (`hlcr/take_evidence.rs`), a line each too. Worded like the Capture tab's take statuses
-// (`studio/src/strings/capture.js`, `STATUS` and its neighbours). Each line
-// has no closing full stop, so a caller can put it in a cell or a sentence.
+// can't tell about (`hlcr/take_evidence.rs`), a line each too. Worded like the
+// Capture tab's take statuses (`studio/src/strings/capture.js`, `STATUS` and
+// its neighbours). Each line has no closing full stop, so a caller can put it
+// in a cell or a sentence.
 
 use crate::capture_engine::clip_verdict::{ClipFailure, ShortClip};
 use crate::hlcr::take_evidence::Unread;
@@ -24,6 +25,7 @@ pub fn not_captured(refusal: Refusal) -> String {
             "The take has sound but no video: HLAE's FFmpeg never started, check HLAE's ffmpeg.ini path"
                 .to_string()
         }
+        Refusal::EmptyVideo => "The video holds no frames".to_string(),
         Refusal::FewerFrames {
             file_frames,
             game_frames,
@@ -72,6 +74,10 @@ pub const NO_VIDEO_LENGTH: &str = "FFmpeg found no video with a length in it";
 /// Why a take HLAE recorded can't have its frames counted: HLAE writes AVIs.
 pub const NOT_AN_AVI: &str = "it isn't an AVI, the only video whose frames Studio counts";
 
+/// Why a take's folder can't be read when a folder above it is a link whose
+/// target isn't there.
+pub const DEAD_LINK: &str = "a folder link on the way to it leads nowhere";
+
 /// The line that says what couldn't be read of a take.
 pub fn unread(what: &Unread) -> String {
     match what {
@@ -80,10 +86,16 @@ pub fn unread(what: &Unread) -> String {
         Unread::UnknownFiles => {
             "The take's folder holds files, but none that Studio knows as a take".to_string()
         }
+        Unread::TakeRecord => "Studio's own record of this take can't be read".to_string(),
         Unread::ObsState => {
             "Studio's own note of how OBS recorded this clip can't be read".to_string()
         }
-        Unread::VideoLength(why) => format!("The video's length can't be read: {why}"),
+        Unread::Stream(name) => {
+            format!("The take's {name} folder holds no video that Studio can read")
+        }
+        Unread::Video { stream, why } => {
+            format!("The length of the video in the take's {stream} folder can't be read: {why}")
+        }
         Unread::SoundLength => "The sound file's length can't be read".to_string(),
         Unread::Agr(why) => format!("The .agr file can't be read: {why}"),
         Unread::CaptureRate => {
@@ -537,8 +549,13 @@ mod tests {
             Unread::DriveGone,
             Unread::Folder(why()),
             Unread::UnknownFiles,
+            Unread::TakeRecord,
             Unread::ObsState,
-            Unread::VideoLength(why()),
+            Unread::Stream("hudcolor".to_string()),
+            Unread::Video {
+                stream: "hudalpha".to_string(),
+                why: why(),
+            },
             Unread::SoundLength,
             Unread::Agr(why()),
             Unread::CaptureRate,
@@ -552,8 +569,10 @@ mod tests {
                 "The drive this take was captured to isn't there",
                 "The take's folder can't be read: Access is denied.",
                 "The take's folder holds files, but none that Studio knows as a take",
+                "Studio's own record of this take can't be read",
                 "Studio's own note of how OBS recorded this clip can't be read",
-                "The video's length can't be read: Access is denied.",
+                "The take's hudcolor folder holds no video that Studio can read",
+                "The length of the video in the take's hudalpha folder can't be read: Access is denied.",
                 "The sound file's length can't be read",
                 "The .agr file can't be read: Access is denied.",
                 "The rate this take was captured at isn't known, so its length can't be checked",
