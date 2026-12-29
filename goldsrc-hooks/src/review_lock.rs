@@ -86,6 +86,8 @@ const PLAYBACK_LOCKED: &[&str] = &[
     "GotoTime",
     "GotoButton",
     "ReloadButton",
+    // Only in a layout edited before #899.
+    LOAD_BUTTON,
     TIME_SLIDER,
 ];
 
@@ -475,7 +477,7 @@ mod tests {
     fn the_playback_tab_locks_what_moves_the_demo_and_keeps_the_rest() {
         let res = include_str!("../ui/Playback.res");
         for name in PLAYBACK_LOCKED {
-            if *name != TIME_SLIDER {
+            if ![TIME_SLIDER, LOAD_BUTTON].contains(name) {
                 assert!(
                     res.contains(&format!("\"{name}\"")),
                     "{name} is not in Playback.res"

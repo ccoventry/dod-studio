@@ -762,7 +762,7 @@ pub(crate) fn designed_size() -> Option<(i32, i32)> {
 }
 
 /// The window's size as its `.res` laid it out, read straight after loading
-/// it: what the tabs' designs are worked back to.
+/// it: how much bigger the window is than that says how big to lay it out.
 static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 
 /// The smallest the window may be, with a border and title bar as big as those
@@ -1136,8 +1136,8 @@ mod hook {
     /// Frames left to keep giving the borrowed console input line the
     /// keyboard after the console key opened the window.
     static FOCUS_ENTRY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    /// The console key opened the console window and our tab took its place:
-    /// the game thinks its console is open until the key closes it again.
+    /// The console key opened the console window and ours took its place: the
+    /// game thinks its console is open until the key closes it again.
     static CONSOLE_OPENED_BY_KEY: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
@@ -1911,11 +1911,11 @@ mod hook {
                         // Not once the player clicks anywhere else: it would
                         // keep the keyboard from a box on a tab and cover the
                         // tab. The console shows it again at the next letter.
-                        if vgui.visible(vp)
-                            && mouse_down()
-                            && !under_mouse(vgui, vp)
-                            && !under_mouse(vgui, entry)
-                        {
+                        // Nor behind a closed menu, whose windows keep their
+                        // own flags: the review's note box would lose it.
+                        let clicked_elsewhere =
+                            || mouse_down() && !under_mouse(vgui, vp) && !under_mouse(vgui, entry);
+                        if vgui.visible(vp) && (!vgui.shown(vp) || clicked_elsewhere()) {
                             vgui.set_visible(vp, false);
                         }
                         if vgui.visible(vp) {
@@ -2168,6 +2168,25 @@ mod hook {
         cursor().is_some_and(|at| unsafe { covers(vgui, vp, at) })
     }
 
+    /// The GameUI window or open menu in front where the mouse is: vgui2 lists
+    /// its popups back to front. Those `frame_vp`, our window, sits in don't
+    /// count.
+    unsafe fn front_under_mouse(vgui: &Vgui, frame_vp: Vpanel) -> Option<Vpanel> {
+        unsafe {
+            let mut around = Vec::new();
+            let mut above = vgui.parent_of(frame_vp);
+            while above != 0 && around.len() < 32 {
+                around.push(above);
+                above = vgui.parent_of(above);
+            }
+            vgui.gameui_popups()
+                .into_iter()
+                .rev()
+                .map(|(vp, _)| vp)
+                .find(|&vp| !around.contains(&vp) && vgui.shown(vp) && under_mouse(vgui, vp))
+        }
+    }
+
     /// Shows, along the bottom of the window, the help text of the control
     /// under the mouse.
     unsafe fn update_help(vgui: &Vgui, frame_vp: Vpanel, lent: &mut Lent) {
@@ -2403,7 +2422,17 @@ mod hook {
         for b in back {
             unsafe {
                 if !vgui.still(b.source_name, b.source) {
-                    continue; // that window is gone
+                    // That window is gone, but what it lent is ours by now,
+                    // so it stayed, over the button of ours it stood in for.
+                    // Still being our page's child says it is alive.
+                    let on_a_page = PAGE_OBJECTS.iter().any(|page| {
+                        let page = vpanel_of(page.load(Ordering::Acquire) as *mut c_void);
+                        page != 0 && vgui.child_list(page).contains(&b.control)
+                    });
+                    if on_a_page {
+                        vgui.set_visible(b.control, false);
+                    }
+                    continue;
                 }
                 vgui.set_parent(b.control, b.source);
                 vgui.place(b.control, b.home);
@@ -2451,20 +2480,32 @@ mod hook {
         }
     }
 
-    /// Whether our window, with its console, is on screen. If so, the window
-    /// stays open (ESC brings it back with the menu) and the console window is
-    /// made visible for the caller's `toggleconsole` to close the game's way,
-    /// which goes back to the game.
-    pub(super) fn back_to_game_if_open() -> bool {
+    /// What the console key does with our window, before the game's own
+    /// `toggleconsole`.
+    pub(super) enum KeyDone {
+        /// The window isn't on screen: the key opens it.
+        Nothing,
+        /// The caller's `toggleconsole` goes back to the game.
+        BackToGame,
+        /// The console's input line has the keyboard; nothing left to do.
+        ToInputLine,
+    }
+
+    /// With our window, and its console, on screen: the window stays open (ESC
+    /// brings it back with the menu) and the console window is made visible
+    /// for the caller's `toggleconsole` to close the game's way, which goes
+    /// back to the game. At the main menu there is no game to go back to, and
+    /// the key goes to the input line.
+    pub(super) fn console_key() -> KeyDone {
         let Ok(vgui) = Vgui::get() else {
-            return false;
+            return KeyDone::Nothing;
         };
         unsafe {
             let Some((_, vp)) = window(&vgui) else {
-                return false;
+                return KeyDone::Nothing;
             };
             if !vgui.visible(vp) {
-                return false;
+                return KeyDone::Nothing;
             }
             if !vgui.shown(vp) {
                 // The menu is closed around our window (ESC, or this key's
@@ -2481,7 +2522,14 @@ mod hook {
                 crate::debug::report(
                     "studio_panel: the console key found the window behind a closed menu; opening it again",
                 );
-                return false;
+                return KeyDone::Nothing;
+            }
+            if crate::map_text::level_name().is_none() && !crate::engine::playing_demo() {
+                FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
+                crate::debug::report(
+                    "studio_panel: the console key at the main menu went to the input line",
+                );
+                return KeyDone::ToInputLine;
             }
             CONSOLE_OPENED_BY_KEY.store(false, Ordering::Release);
             // Visible for the engine's toggle to see it open and hide it. It
@@ -2489,7 +2537,7 @@ mod hook {
             if let Some(window) = vgui.popup(CONSOLE) {
                 vgui.set_visible(window, true);
             }
-            true
+            KeyDone::BackToGame
         }
     }
 
@@ -2831,6 +2879,15 @@ mod hook {
 
     unsafe fn handle(this: *mut c_void, raw: *const c_char, own: &AtomicUsize) {
         let command = text(raw);
+        // A page of the window before `ds_ui_panel reset`: vgui2 keeps it, and
+        // it hears each press of the buttons that were lent to it too.
+        let retired = std::ptr::eq(own, &PAGE_ON_COMMAND)
+            && !PAGE_OBJECTS
+                .iter()
+                .any(|p| p.load(Ordering::Acquire) == this as usize);
+        if retired {
+            return;
+        }
         let playback = PAGE_OBJECTS[PLAYBACK_PAGE].load(Ordering::Acquire) as *mut c_void;
         let result = match action(&command) {
             // Greyed out during a review (#826); refused here too, in case a
@@ -2840,7 +2897,11 @@ mod hook {
             {
                 Err(crate::review_lock::LOCKED_NOTE.to_string())
             }
-            Action::Vcr(_) if this == playback && vcr_buttons::is_echo(&command) => Ok(()),
+            Action::Vcr(_) | Action::Engine(_)
+                if this == playback && unsafe { vcr_buttons::is_echo(&command) } =>
+            {
+                Ok(())
+            }
             // The Demos and Highlights tabs' borrowed Load / Go buttons say
             // "load" too, and their parent is the page now. Their own window
             // has already acted on it; switching tabs here sent Go to Demos.

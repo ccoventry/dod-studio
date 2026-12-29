@@ -1,5 +1,7 @@
 //! The playback strip's loading progress (#465): while `viewdemo` is still
-//! reading the demo, a label and a progress bar say how far it has got.
+//! reading the demo, a label and a progress bar say how far it has got. Only
+//! a `Playback.res` edited before #899 has those two; the tabs' own strip
+//! (`load_strip`) goes by [`demo_percent`] in every window.
 //!
 //! The demo player reads the whole file into its world before it is done
 //! ("Demo file completely loaded."), and plays and seeks only as far as it

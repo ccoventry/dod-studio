@@ -20,6 +20,16 @@ pub(super) fn line(playing: bool, name: Option<&str>, room: usize) -> String {
     }
 }
 
+/// Pixels a character takes at most on average, in text at its own size.
+const CHARACTER_WIDE: i32 = 8;
+
+/// How many characters fit a label `wide` pixels wide, with the text `scale`
+/// (a fraction) times its own size: the label cuts off what is past its end,
+/// which is where names differ.
+pub(super) fn room(wide: i32, scale: (i32, i32)) -> usize {
+    (wide.max(0) * scale.1.max(1) / (CHARACTER_WIDE * scale.0.max(1))) as usize
+}
+
 /// `name` without its folders and `.dem`.
 fn file_name(name: &str) -> &str {
     let file = name.trim().rsplit(['/', '\\']).next().unwrap_or_default();
@@ -71,6 +81,15 @@ mod tests {
         assert_eq!(line(true, Some(long), 80), long);
         // Letters of more than one byte aren't cut in two.
         assert_eq!(line(true, Some("éééééééééé"), 9), "ééé...ééé");
+    }
+
+    /// On the 25th Anniversary game the text grows with the screen, the label
+    /// only with the window.
+    #[test]
+    fn bigger_text_leaves_room_for_fewer_letters() {
+        assert_eq!(room(520, (1, 1)), 65);
+        assert_eq!(room(520, (1440, 720)), 32);
+        assert_eq!(room(-4, (0, 0)), 0);
     }
 
     #[test]

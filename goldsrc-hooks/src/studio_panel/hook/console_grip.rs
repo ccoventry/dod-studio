@@ -15,8 +15,17 @@ static WAS_DOWN: AtomicBool = AtomicBool::new(false);
 const REMEMBERED: &str = "DodStudio/ConsoleShare";
 
 thread_local! {
-    /// Where the mouse and the history's height were when the drag began.
-    static DRAG: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+    static DRAG: std::cell::Cell<Option<Drag>> = const { std::cell::Cell::new(None) };
+}
+
+/// A press on the grip that hasn't ended.
+#[derive(Clone, Copy)]
+struct Drag {
+    /// Where the mouse was, and how tall the history.
+    from: i32,
+    history: i32,
+    /// Whether it has moved the grip.
+    moved: bool,
 }
 
 pub(super) fn share() -> i32 {
@@ -37,7 +46,7 @@ pub(super) unsafe fn update(vgui: &Vgui, frame_vp: Vpanel, now: &regions::Region
     let pressed = down && !WAS_DOWN.swap(down, Ordering::AcqRel);
     if !down {
         WAS_DOWN.store(false, Ordering::Release);
-        if DRAG.take().is_some() {
+        if DRAG.take().is_some_and(|drag| drag.moved) {
             crate::window_layout::remember_number(REMEMBERED, share());
             // Safety: the hook log's own writer, from the engine's thread.
             unsafe {
@@ -52,17 +61,24 @@ pub(super) unsafe fn update(vgui: &Vgui, frame_vp: Vpanel, now: &regions::Region
     let Some((_, y)) = cursor() else { return };
     if pressed {
         let on_grip = unsafe {
-            vgui.shown(frame_vp)
+            front_under_mouse(vgui, frame_vp) == Some(frame_vp)
                 && vgui
                     .child_named(frame_vp, CONSOLE_GRIP)
                     .is_some_and(|vp| under_mouse(vgui, vp))
         };
-        DRAG.set(on_grip.then_some((y, now.history)));
+        DRAG.set(on_grip.then_some(Drag {
+            from: y,
+            history: now.history,
+            moved: false,
+        }));
     }
-    if let Some((from, history)) = DRAG.get() {
-        SHARE.store(
-            regions::share_of(history + from - y, now.spare),
-            Ordering::Release,
-        );
+    if let Some(drag) = DRAG.get()
+        && let Some(share) = regions::dragged(drag.history, y - drag.from, now.spare, drag.moved)
+    {
+        SHARE.store(share, Ordering::Release);
+        DRAG.set(Some(Drag {
+            moved: true,
+            ..drag
+        }));
     }
 }

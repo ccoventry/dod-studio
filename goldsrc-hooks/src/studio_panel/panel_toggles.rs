@@ -76,21 +76,26 @@ pub fn engine_toggleconsole() -> Option<usize> {
 }
 
 /// The console key. With `ds_ui_console_in_panel 1` it goes back to the
-/// game when our window is on screen, leaving it open for the next ESC;
+/// game when our window is on screen, leaving it open for the next ESC, or to
+/// the input line at the main menu, where there is no game to go back to;
 /// otherwise it runs the engine's own `toggleconsole` (which also brings up
 /// the menu when in game) and [`poll`] then swaps the console window for ours.
 unsafe extern "C" fn wrapped_toggleconsole() {
     if console_in_panel() {
         #[cfg(target_arch = "x86")]
-        if hook::back_to_game_if_open() {
+        match hook::console_key() {
             // The game closes its console window its own way, which also
             // closes the menu. That also keeps ESC on the main menu from
             // bringing the stock console back.
-            unsafe {
-                crate::debug::report("studio_panel: the console key went back to the game");
-                crate::cmd_list::call_real(&REAL_TOGGLECONSOLE);
+            hook::KeyDone::BackToGame => {
+                unsafe {
+                    crate::debug::report("studio_panel: the console key went back to the game");
+                    crate::cmd_list::call_real(&REAL_TOGGLECONSOLE);
+                }
+                return;
             }
-            return;
+            hook::KeyDone::ToInputLine => return,
+            hook::KeyDone::Nothing => {}
         }
         CONSOLE_PENDING.store(VIEWDEMO_WAIT_FRAMES, Ordering::Release);
     }

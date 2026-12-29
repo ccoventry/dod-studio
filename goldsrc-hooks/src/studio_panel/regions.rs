@@ -85,15 +85,22 @@ pub(super) fn grip_bounds(row: Rect, wide: i32) -> Rect {
     (row.0 + (row.2 - w) / 2, row.1 + 1, w, (row.3 - 2).max(1))
 }
 
-/// The share that makes the history `history` tall.
-pub(super) fn share_of(history: i32, spare: i32) -> i32 {
-    if spare <= 0 {
-        return DEFAULT_SHARE;
-    }
+/// The share that makes the history `history` tall, of `spare` to share.
+fn share_of(history: i32, spare: i32) -> i32 {
     // Rounded up, so the history never comes back a pixel shorter than the
     // mouse is.
     let history = i64::from(history.clamp(0, spare));
     ((history * 1000 + i64::from(spare) - 1) / i64::from(spare)) as i32
+}
+
+/// The mouse has to move this far for a press on the grip to be a drag.
+const DRAG_FROM: i32 = 3;
+
+/// The share after the grip, pressed with the history `history` tall, was
+/// moved down by `down` pixels. `None` leaves it as it is: a press that isn't
+/// a drag, or a window with nothing to share.
+pub(super) fn dragged(history: i32, down: i32, spare: i32, dragging: bool) -> Option<i32> {
+    (spare > 0 && (dragging || down.abs() >= DRAG_FROM)).then(|| share_of(history - down, spare))
 }
 
 /// Where the console's type-ahead list starts, for an input line at `entry`
@@ -166,7 +173,19 @@ mod tests {
         // Past either end stops there.
         assert_eq!(share_of(900, 333), 1000);
         assert_eq!(share_of(-5, 333), 0);
-        assert_eq!(share_of(5, 0), DEFAULT_SHARE);
+    }
+
+    #[test]
+    fn a_press_on_the_grip_is_a_drag_once_the_mouse_moves() {
+        for down in [-2, 0, 2] {
+            assert_eq!(dragged(100, down, 333, false), None);
+        }
+        assert_eq!(dragged(100, 3, 333, false), Some(share_of(97, 333)));
+        assert_eq!(dragged(100, -40, 333, false), Some(share_of(140, 333)));
+        // Back to where it was pressed, still the same drag.
+        assert_eq!(dragged(100, 0, 333, true), Some(share_of(100, 333)));
+        // The smallest window has nothing to share.
+        assert_eq!(dragged(0, -40, 0, true), None);
     }
 
     #[test]

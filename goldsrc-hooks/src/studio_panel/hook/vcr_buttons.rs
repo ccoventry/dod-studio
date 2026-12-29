@@ -40,8 +40,44 @@ pub(super) unsafe fn update(vgui: &Vgui, lent: &Lent) {
     }
 }
 
-/// Whether `command`, heard by the playback strip, is the copy of a press the
-/// bar has already acted on: ours say `vcr play`, the bar's `play`.
-pub(super) fn is_echo(command: &str) -> bool {
-    EVER_LENT.load(Ordering::Acquire) && is_lent_command(command)
+/// Whether `command`, just heard by the playback strip, is the copy of a press
+/// the bar acts on itself ([`is_copy`]).
+pub(super) unsafe fn is_echo(command: &str) -> bool {
+    let ever_lent = EVER_LENT.load(Ordering::Acquire);
+    ever_lent && is_copy(command, ever_lent, unsafe { pressed() })
+}
+
+/// Whose control the mouse is on, in the window that is in front there: a
+/// button sends its command as the mouse lets go of it.
+unsafe fn pressed() -> Pressed {
+    let Ok(vgui) = Vgui::get() else {
+        return Pressed::Unknown;
+    };
+    unsafe {
+        let Some((_, frame_vp)) = window(&vgui) else {
+            return Pressed::Unknown;
+        };
+        let front = front_under_mouse(&vgui, frame_vp);
+        if front.is_some() && front == vgui.bar() {
+            return Pressed::Bars;
+        }
+        if front != Some(frame_vp) {
+            return Pressed::Unknown;
+        }
+        let page = vpanel_of(PAGE_OBJECTS[PLAYBACK_PAGE].load(Ordering::Acquire) as *mut c_void);
+        let under: Vec<Vpanel> = vgui
+            .child_list(page)
+            .into_iter()
+            .filter(|&c| vgui.visible(c) && under_mouse(&vgui, c))
+            .collect();
+        let lent = LENT.with(|cell| {
+            cell.try_borrow()
+                .is_ok_and(|lent| lent.borrowed.iter().any(|b| under.contains(&b.control)))
+        });
+        match (lent, under.is_empty()) {
+            (true, _) => Pressed::Bars,
+            (false, false) => Pressed::Ours,
+            (false, true) => Pressed::Unknown,
+        }
+    }
 }

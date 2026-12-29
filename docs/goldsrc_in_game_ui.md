@@ -21,8 +21,8 @@ What the hook DLL learned about `GameUI.dll` and `vgui2.dll` while building `ds_
 ## 3. How the window is built (#565)
 
 - `operator new` plus `Frame::Frame`, parented to `"TaskBar"` (a popup parented to an inner panel once never showed), then `LoadControlSettings`, `Activate` (slot 160) and `OnCommand` (slot 87) through a copied vftable.
-- Tabs are a `PropertySheet`, as `COptionsDialog` does it, one `.res` per tab in `dodstudio_ui`.
-- **Loans:** other windows' live controls (the VCR bar's TimeSlider and TimeLabel, the console's history and entry) are reparented with `IPanel::SetParent` into `...Slot` controls on our window and handed back when it closes. The stock bar is parked off screen, not hidden, because hidden panels stop thinking.
+- Tabs are a `PropertySheet`, as `COptionsDialog` does it, one `.res` per tab in `dodstudio_ui`. The playback controls and the console are two more pages of the same class, left out of the sheet and placed on the window over and under it (#899).
+- **Loans:** other windows' live controls (the VCR bar's TimeSlider, TimeLabel and nine buttons, the console's history and entry) are reparented with `IPanel::SetParent` into `...Slot` controls on our window and handed back when it closes. The stock bar is parked off screen, not hidden, because hidden panels stop thinking.
 - Settings-tab CheckButtons named `cvar_<name>` are polled in both directions.
 - vgui2 slots (both builds, all in `verify_studio_panel.py`): Panel 47 `SetEnabled(bool)` (`ApplySettings` calls it with the `enabled` key), 58 `InvalidateLayout(bool layoutNow, bool reloadScheme)`; Menu 166 `SetFixedWidth(int)` (a ComboBox resets it to its own width at every open, so widen while it is open); ListPanel 99 `OnMouseWheeled(int)`, which is the scroll bar's `SetValue(GetValue() - 3 * delta)`.
 - vgui2.dll's interfaces: `VGUI_Input004` (CInputWin32), `VGUI_Panel007`, `VGUI_Surface026` (in hw.dll, for the hook), `VGUI_ivgui006`, `VGUI_Scheme009`, `VGUI_System009`, `VGUI_Localize003`.
@@ -31,6 +31,7 @@ What the hook DLL learned about `GameUI.dll` and `vgui2.dll` while building `ds_
 
 - **ESC** hides GameUI around our window but leaves the window's own visible flag set: check visibility up the parent chain.
 - **Anniversary ESC** closes and deletes every GameUI `Frame` unless #396's `frame_esc` patch (2 bytes in the shared `Frame::OnKeyCodePressed`, vftable slot 100) is in. A kept `VPANEL` handle to a deleted panel crashes vgui2 on any call, so only use handles still listed as GameUI popups.
+- **A page hears every button that was ever put on it** (#565, #899): a lent button's command goes to its own window, which acts on it, and to each page it was lent to, a page of the window from before `ds_ui_panel reset` included, and it still does once the button is back home. Drop the copy (`loans::is_copy`), or the press counts twice.
 - Windows keep their position within a session, but the VCR bar re-centres when it reopens (#410 remembers layouts). The Anniversary VCR bar cannot be resized.
 - Screen grabs come back blank while the display is off, and frames fade in over about a second.
 - **The VCR bar's stale slider** (#663, #715): `CDemoPlayerDialog::Update` (which `OnThink` and `OnCommand` call; GameUI pre-Anniversary `+0x1f9f0`, Anniversary `+0x26b50`) seeks and pauses whenever the slider value differs from its own `m_iLastValue` (`+0x29c`, Anniversary `+0x2a4`; slider `+0x250` / `+0x258`), and it only thinks while shown. After a second `viewdemo` the first ESC therefore jumped to the demo's first whole second, paused. The hook keeps the hidden bar in step. Stock DoD's first ESC after a `viewdemo` stalls and may jump playback on its own.

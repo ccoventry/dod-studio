@@ -290,14 +290,16 @@ fn restored_size(saved: Saved, design: Option<(i32, i32)>) -> Option<(i32, i32)>
 }
 
 /// The top and the height of a window put back `tall` pixels tall at `saved`,
-/// on a screen `screen_tall` tall: one that would pass the bottom, and didn't
-/// when it was saved, moves up, and is no taller than the screen.
+/// on a screen `screen_tall` tall: one that would pass the bottom moves up,
+/// and is no taller than the screen. One that already passed it when it was
+/// saved keeps passing it by as much, so only what it grew by moves it.
 fn above_the_bottom(tall: i32, saved: Rect, screen_tall: i32) -> (i32, i32) {
-    if saved.y + tall <= screen_tall || saved.y + saved.h > screen_tall {
+    let past = (saved.y + saved.h - screen_tall).max(0);
+    if saved.y + tall <= screen_tall + past {
         return (saved.y, tall);
     }
     let tall = tall.min(screen_tall);
-    (screen_tall - tall, tall)
+    ((screen_tall + past - tall).min(saved.y), tall)
 }
 
 /// `module/name<TAB>x y w h [design_w design_h]`, one window per line.

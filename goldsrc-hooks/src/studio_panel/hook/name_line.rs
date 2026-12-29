@@ -10,10 +10,6 @@ use super::*;
 /// written again.
 static SHOWN: std::sync::Mutex<(Vpanel, String)> = std::sync::Mutex::new((0, String::new()));
 
-/// Pixels a character takes at most on average, in a layout at its own size:
-/// the label cuts off what is past its end, which is where names differ.
-const CHARACTER_WIDE: i32 = 8;
-
 /// Runs every frame while the window shows.
 pub(super) unsafe fn update(vgui: &Vgui) {
     unsafe {
@@ -22,10 +18,10 @@ pub(super) unsafe fn update(vgui: &Vgui) {
         let Some(label) = vgui.child_named(page, demo_name::DEMO_NAME) else {
             return;
         };
-        let room = vgui.rect(label).2 / tab_layout::enlarged(CHARACTER_WIDE).max(1);
+        let room = demo_name::room(vgui.rect(label).2, text_scale::text_scale(vgui));
         let playing = crate::engine::playing_demo() || load_progress::demo_percent().is_some();
         let name = crate::demo_reload::current_demo();
-        let text = demo_name::line(playing, name.as_deref(), room.max(0) as usize);
+        let text = demo_name::line(playing, name.as_deref(), room);
         let mut shown = lock_or_recover(&SHOWN);
         if shown.0 == label && shown.1 == text {
             return;

@@ -294,6 +294,19 @@ fn a_lent_vcr_button_and_ours_ask_for_the_same_thing_in_two_ways() {
         assert_eq!(action(&format!("vcr {command}")), action(command));
         assert!(matches!(action(command), Action::Vcr(_)), "{command}");
     }
+    // Before the bar lends any, there is no copy to hear.
+    assert!(!is_copy("play", false, Pressed::Unknown));
+    // The bar runs whatever its own button says; ours in an old layout say
+    // the bar's words, and the player's own buttons anything.
+    for command in ["play", "engine ds_demo_seek_by 5"] {
+        assert!(is_copy(command, true, Pressed::Bars), "{command}");
+        assert!(!is_copy(command, true, Pressed::Ours), "{command}");
+    }
+    assert!(is_copy("play", true, Pressed::Unknown));
+    for ours in ["vcr play", "engine ds_demo_seek_by 5", "goto"] {
+        assert!(!is_copy(ours, true, Pressed::Unknown), "{ours}");
+    }
+    assert!(!is_copy("vcr play", true, Pressed::Bars));
     // Load and Events stay ours, and nothing but the bar's words is `vcr`'s.
     assert!(!is_lent_command("load") && !is_lent_command("events"));
     assert_eq!(action("vcr events"), Action::Vcr("events"));

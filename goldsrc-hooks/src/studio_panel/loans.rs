@@ -134,6 +134,33 @@ pub(super) fn is_vcr_button(loan: &Loan) -> bool {
     loan.source == VCR_BAR && loan.slot.ends_with("Button")
 }
 
+/// Where a press the playback strip hears of was made, going by the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pressed {
+    /// On a control of the strip's own.
+    Ours,
+    /// On one of the VCR bar's, on the strip or back on the bar.
+    Bars,
+    /// On neither: from the keyboard, say.
+    Unknown,
+}
+
+/// Whether `command`, heard by the playback strip, is the copy of a press the
+/// VCR bar acts on itself. A panel hears every button that was ever put on
+/// it, so once the bar has lent its buttons (`ever_lent`) the strip gets a
+/// copy of each press of them, whatever command the bar's layout gives them.
+/// Our own buttons say `vcr play`; one in a layout edited before #899, or
+/// added by the player, may say `play` as the bar's do.
+pub(super) fn is_copy(command: &str, ever_lent: bool, pressed: Pressed) -> bool {
+    ever_lent
+        && !command.starts_with("vcr ")
+        && match pressed {
+            Pressed::Ours => false,
+            Pressed::Bars => true,
+            Pressed::Unknown => is_lent_command(command),
+        }
+}
+
 /// Whether `command` is one of those buttons' own.
 pub(super) fn is_lent_command(command: &str) -> bool {
     LOANS.iter().filter(|l| is_vcr_button(l)).any(|l| {
