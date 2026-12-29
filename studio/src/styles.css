@@ -1657,9 +1657,14 @@ button.danger-btn {
 }
 
 /* The unsaved-changes prompt: closing Studio asks it whatever is open, that
-   question included. Under a themed confirm, which its Save may open. */
+   question included. Under a themed confirm that opens after it, but over one that
+   was open already (drawOverQuestion in themed_confirm.js). */
 #unsaved-changes-modal {
   z-index: 1070;
+}
+
+#unsaved-changes-modal.over-question {
+  z-index: 1110;
 }
 
 /* The question before tracked demos leave the queue. The Needs attention

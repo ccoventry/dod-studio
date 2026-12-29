@@ -34,6 +34,7 @@ import { allHighlights } from './set_aside.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
+import { drawOverQuestion } from './themed_confirm.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
@@ -635,6 +636,7 @@ export function createProjectSession({
     pendingUnsavedChangesResolve?.(false);
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
+      drawOverQuestion(unsavedChangesModal);
       unsavedChangesModal.style.display = 'flex';
     }
     // Before the focus moves, which runs the left field's change handler.
