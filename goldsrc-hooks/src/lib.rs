@@ -149,8 +149,9 @@
 //!   where the game would otherwise crash; `GOLDSRC_HOOKS_TEMPENT_FIX=0` turns
 //!   it off.
 //! - `hull_trace_guard`: stop the engine crashing when a player-movement trace
-//!   walks a previous map's collision data (issue #384). On by default for the
-//!   same reason; `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
+//!   walks a previous map's collision data (issue #384), and freezing when one
+//!   starts or ends nowhere (issue #2407). On by default for the same reason;
+//!   `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
 //! - `demo_damage`: when a demo stops because its file is damaged (or
 //!   `viewdemo` loads it only up to the damage), says so in the console, the
 //!   DoD Studio window and on screen, and tells Studio over the events pipe
@@ -267,6 +268,9 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `hud_sprite_guard`: skip a HUD sprite the game has already unloaded,
+//!   which crashes it when a demo loads while an objective icon shows (issue
+//!   #2480).
 //! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
 //!   the engine would come back in the same process without this DLL and HLAE,
 //!   or crash (issues #2353, #2354).
@@ -416,6 +420,7 @@ mod hltv_fov;
 mod hltv_messages;
 mod hltv_print_fix;
 mod hud_sprite_edges;
+mod hud_sprite_guard;
 mod hud_sprite_lod;
 mod hud_sprites;
 mod hudelement;
@@ -605,6 +610,11 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // Only frees memory the game never uses again, so on unless asked not to.
     map_file_leak::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix rather than a capture setting, so on unless asked not to.
+    hud_sprite_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_HUD_SPRITE_GUARD", true),
         Ordering::Relaxed,
     );
     hull_trace_guard::ENABLED.store(
