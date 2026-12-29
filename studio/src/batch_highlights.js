@@ -29,11 +29,19 @@ export function noteSent(streaks) {
 /** Whether a batch was sent with `streak`, or with one it stands for. */
 export const wasSent = (streak) => sent.has(streak);
 
+/** `streak`'s Kill Range, set or not. */
+function rangeOf({ start_index, end_index, kills = [] }) {
+  return { start_index: start_index ?? 0, end_index: end_index ?? Math.max(kills.length - 1, 0) };
+}
+
 /** Takes a match of the kill matcher (split_carry.js): `to`, of the demo
  *  `piece`, takes `from`'s place in the queue, and `from`'s Kill Range is
  *  `start_index` to `end_index` in it. */
 export function takesPlace({ from, to, piece, start_index, end_index }) {
   if (from === to || !sent.has(from)) return;
+  // Two in one: two that a repair joined into one life, or `to`, queued
+  // already, was sent with a clip of its own. The kills of both are in it.
+  const other = sentKills.get(to) ?? (sent.has(to) ? rangeOf(to) : undefined);
   sent.add(to);
   inPlaceOf.delete(to); // Nothing stands for it, so no chain comes round to its start.
   inPlaceOf.set(from, { streak: to, demoPath: piece.path });
@@ -41,8 +49,6 @@ export function takesPlace({ from, to, piece, start_index, end_index }) {
   const own = sentKills.get(from);
   const shift = start_index - (from.start_index ?? 0);
   const kills = own ? { start_index: own.start_index + shift, end_index: own.end_index + shift } : { start_index, end_index };
-  // Two that a repair joined into one life: both are in it.
-  const other = sentKills.get(to);
   sentKills.set(to, other ? {
     start_index: Math.min(other.start_index, kills.start_index),
     end_index: Math.max(other.end_index, kills.end_index),

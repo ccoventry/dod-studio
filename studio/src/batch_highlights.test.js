@@ -82,12 +82,41 @@ describe('a batch whose demo is replaced while it runs (#1735)', () => {
       expect(now.streaks[1].kill_count).toBe(2);
     });
 
-    it('also when that demo is replaced in turn', () => {
+    it('also when that demo is replaced in turn, with more kills before them too', () => {
+      const earlier = (demo) => {
+        demo.streaks.forEach((s) => { s.kills.unshift([s.start_tick - 40, s.kills[0][1] - 0.4, 'Colt']); s.victims.unshift('d'); });
+        return demo;
+      };
       const { now } = captured((original, takeIndex) => {
-        const repaired = swapTo(longer(fresh('C:/two_repaired.dem')))(original, takeIndex);
-        return swapTo(longer(fresh('C:/two_repaired_split1.dem')))(repaired, takeIndex);
+        const repaired = swapTo(earlier(fresh('C:/two_repaired.dem')))(original, takeIndex);
+        return swapTo(earlier(earlier(longer(fresh('C:/two_repaired_split1.dem')))))(repaired, takeIndex);
       });
-      expect(ranges(now)).toEqual([[0, 1], [0, 1], [undefined, undefined]]);
+      expect(ranges(now)).toEqual([[2, 3], [2, 3], [undefined, undefined]]);
+    });
+
+    it('covers its own clip too when the demo that took the place was in the batch', () => {
+      const repaired = longer(fresh('C:/two_repaired.dem'));
+      const original = { path: 'C:/two.dem', map_name: 'dod_anzio', tickrate: 100, streaks: [hl(1000, 'K98')] };
+      const dispatches = createDispatches();
+      dispatches.add({ sessionId: 's', streaks: [original.streaks[0], repaired.streaks[0]], demoPaths: [original.path, repaired.path] });
+      swapTo(repaired)(original, {});
+      [0, 1].forEach((i) => markBlockCaptured(block(i), dispatches.of('s'), {}));
+      expect(ranges(repaired)[0]).toEqual([0, 2]);
+    });
+
+    it('is set over a Captured set by hand, and not again once the clip is marked', () => {
+      const takeIndex = {};
+      const demo = longer(fresh('C:/two_repaired.dem'));
+      const { now, batch } = captured((original) => {
+        swapTo(demo)(original, takeIndex);
+        Object.assign(demo.streaks[1], { status: 'Captured', statusByHand: true });
+        return demo;
+      });
+      expect(ranges(now)[1]).toEqual([0, 1]);
+      // Every kill again, by the user, between the clip's mark and the batch's end.
+      now.streaks[1].end_index = 2;
+      markBlockCaptured(block(1), batch, takeIndex);
+      expect(ranges(now)[1]).toEqual([0, 2]);
     });
 
     it('leaves a range the user has set since, and one whose clip failed', () => {
