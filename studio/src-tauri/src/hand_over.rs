@@ -7,9 +7,10 @@
 use native::patch::settled_demo::CheckedDemos;
 use native::sys::game_remote::{Sent, send_console_commands};
 
-/// The game's pipe is gone for a moment after each client, while the hook opens
-/// it again: a send that finds none tries again this many times, this far
-/// apart.
+/// A send that finds no pipe tries again this many times, this far apart. The
+/// hook keeps one pipe for the game's life (#2265), but a hook DLL from before
+/// that, which a locally built Studio's DLL override can name, closes its pipe
+/// after each client and makes it again.
 const REOPEN_TRIES: u32 = 20;
 const REOPEN_WAIT: std::time::Duration = std::time::Duration::from_millis(25);
 
@@ -101,8 +102,9 @@ mod tests {
         assert_eq!(game.received(), "echo other\necho review\n");
     }
 
-    /// The pipe opens again a moment after the compare: the send waits for it
-    /// rather than comparing the demos once more.
+    /// A pipe that is gone after the compare and there again a moment later, as
+    /// an older hook DLL's is: the send waits for it rather than comparing the
+    /// demos once more.
     #[test]
     fn a_pipe_that_is_opening_again_is_waited_for_without_another_compare() {
         let game = FakeGame::start();

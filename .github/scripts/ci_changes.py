@@ -28,7 +28,8 @@ import sys
 
 # A path matches a pattern when the pattern ends in `/` and the path starts with
 # it, or when the whole path (or, for patterns without a `/`, its file name, so
-# `Cargo.toml` is every crate's manifest) matches the glob.
+# `Cargo.toml` is every crate's manifest) matches the glob. In a pattern with a
+# `/`, `*` stays inside one folder: `tools/*.py` is not `tools/hd/a.py`.
 ALWAYS_ALL = [
     "Cargo.toml", "Cargo.lock",
     "package.json", "package-lock.json",
@@ -57,13 +58,19 @@ RUST = [
     "studio/src/render_clear_refusals.js",
     "studio/src/watch_in_game_logic.js",
 ]
+# The hook's own Python tools build into nothing, and only source-checks, which
+# runs on every PR, reads any (hook_tool_reads.rs there holds that, #1798). Not
+# tools/hd/: tests in native/src/hd/ read its scripts, and the app ships them.
+RUST_EXCLUDE = ["goldsrc-hooks/tools/*.py"]
 
 # Hooks 32-bit: the hook crate, the crates it depends on, and the native files
-# its tests read (native/src/sys/: the pipe and review-request tables).
+# its tests read (native/src/sys/: the pipe and review-request tables). No Python:
+# nothing in the crate reads its tools' scripts, tools/hd/ included (#1798).
 HOOKS = [
     "goldsrc-hooks/", "analysis/", "dod/", "dem-patch/", "lock-recover/", "localizations/", "native/src/sys/",
     "rustfmt.toml", "clippy.toml",
 ]
+HOOKS_EXCLUDE = ["goldsrc-hooks/tools/*.py", "goldsrc-hooks/tools/hd/*.py"]
 
 # The Playwright suite: the frontend, its harness and its config. Vitest is not
 # here; it reads Rust and web-analyzer files, so it runs on every PR (in
@@ -76,24 +83,31 @@ FRONTEND_ALSO = ["studio/src-tauri/tauri.conf.json"]
 # Web analyzer and Python: the wasm build's crates, the web analyzer's page and
 # tests, and every Python file CI compiles or tests. The page is bundled with
 # Studio's report modules and stylesheets (#238); all of studio/src/ rather than
-# today's list of them, so a new import needs no edit here.
+# today's list of them, so a new import needs no edit here. The wiki's pages and
+# the two lists build_wiki.py reads are here for test_build_wiki.py.
 WEB_AND_PYTHON = [
     "*.py", "web-analyzer/", "analysis/", "dod/", "dem-patch/", "lock-recover/", "localizations/",
     "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
+    "docs/wiki/", "goldsrc-hooks/ui/Commands.txt", "goldsrc-hooks/src/old_names.rs",
 ]
 
 # HD texture tools tests (#1797): the scripts and their tests, and the file
 # whose wheel URLs give the versions the job installs (hd_tools_pins.py).
 HD_TOOLS = ["goldsrc-hooks/tools/hd/", "native/src/hd/python.rs"]
 
-OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools"]
+# FFmpeg tests (#1687): three Windows jobs, so only for the crate that has them.
+# What its other crates do can't change an FFmpeg command line.
+FFMPEG = ["native/"]
+
+OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools", "ffmpeg"]
 
 
 def matches(path, pattern):
     if pattern.endswith("/"):
         return path.startswith(pattern)
     if "/" in pattern:
-        return fnmatch.fnmatchcase(path, pattern)
+        names, globs = path.split("/"), pattern.split("/")
+        return len(names) == len(globs) and all(map(fnmatch.fnmatchcase, names, globs))
     return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
 
 
@@ -111,11 +125,12 @@ def decide(event, base, paths):
     if everything:
         return {name: True for name in OUTPUTS}
     areas = {
-        "rust": any_match(paths, RUST),
-        "hooks": any_match(paths, HOOKS),
+        "rust": any_match(paths, RUST, RUST_EXCLUDE),
+        "hooks": any_match(paths, HOOKS, HOOKS_EXCLUDE),
         "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
         "hd_tools": any_match(paths, HD_TOOLS),
+        "ffmpeg": any_match(paths, FFMPEG),
     }
     return {"everything": False, **areas}
 

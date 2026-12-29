@@ -1,6 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { markBlockCaptured } from './take_index.js';
-import { batchMarkedText } from './capture_pane_logic.js';
+import { batchMarkedText, createDispatches } from './capture_pane_logic.js';
+
+describe('createDispatches', () => {
+  it('reads a report against the batch it is about, past the starts that came to nothing since', () => {
+    const dispatches = createDispatches();
+    const sent = ['s1', 's2', 's3', 's4', 's5'].map((sessionId) => ({ sessionId }));
+    sent.forEach(dispatches.add);
+    expect(sent.map(({ sessionId }) => dispatches.of(sessionId))).toEqual(sent);
+    expect(dispatches.of('another window')).toBeNull();
+    expect(dispatches.of(undefined)).toBeNull();
+  });
+});
 
 describe('batchMarkedText (#1667)', () => {
   const block = (i) => ({ take_key: `s/b${i}`, source_streak_indices: [i] });

@@ -480,8 +480,6 @@ mod tests {
         let dir = std::env::temp_dir();
         let bytes = get_available_bytes(&dir);
         assert!(bytes.is_some_and(|b| b > 0), "{}: {bytes:?}", dir.display());
-        // Cached for TTL_MS, so a second call agrees.
-        assert_eq!(get_available_bytes(&dir), bytes);
         assert_eq!(
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
@@ -491,6 +489,34 @@ mod tests {
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
         );
+    }
+
+    /// An answer is kept for TTL_MS, so a second call within it gives the first
+    /// one's. A file is put where the folder would be between the two: a fresh
+    /// look would answer `None`. Another test may drop every kept answer
+    /// meanwhile ([`forget_free_space`]), and a busy PC may take longer than
+    /// TTL_MS, so only a try with neither is judged. Each try asks about a
+    /// folder of its own, whose answer is no older than the try.
+    #[test]
+    fn a_second_call_within_the_ttl_gives_the_first_ones_answer() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let scratch = crate::test_support::Scratch::new("disk_free_space_kept");
+        let judged = (0..20).any(|n| {
+            let folder = scratch.join(format!("try {n}"));
+            let epoch = FREE_SPACE_EPOCH.load(SeqCst);
+            let started = std::time::Instant::now();
+            let first = get_available_bytes(&folder);
+            std::fs::write(&folder, b"").unwrap();
+            let second = get_available_bytes(&folder);
+            let kept = started.elapsed().as_millis() < TTL_MS;
+            let judged = kept && FREE_SPACE_EPOCH.load(SeqCst) == epoch;
+            if judged {
+                assert!(first.is_some_and(|b| b > 0), "{}", folder.display());
+                assert_eq!(second, first, "{}", folder.display());
+            }
+            judged
+        });
+        assert!(judged, "the kept answer was dropped in every try");
     }
 
     /// #2274: a folder on a `subst` drive read as on no known drive, so Studio

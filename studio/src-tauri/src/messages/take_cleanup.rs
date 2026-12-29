@@ -4,6 +4,7 @@
 // (#237). Each function returns the line only; the caller still writes it to
 // the log.
 
+use native::utils::plural::plural;
 use std::fmt::Display;
 
 /// A take moved to the Recycle Bin.
@@ -14,7 +15,10 @@ pub fn take_cleanup_recycled(take_folder: impl Display, size: &str, because: &st
 /// How many block folders went whole and how many records were kept (#1527).
 pub fn take_cleanup_folders_tidied(folders: usize, sessions: usize, records: usize) -> String {
     format!(
-        "[take-cleanup] Removed {folders} take folder(s) whole and {sessions} emptied session folder(s); kept {records} take record(s) in app data."
+        "[take-cleanup] Removed {folders} take {} whole and {sessions} emptied session {}; kept {records} take {} in app data.",
+        plural(folders, "folder", "folders"),
+        plural(sessions, "folder", "folders"),
+        plural(records, "record", "records")
     )
 }
 
@@ -105,7 +109,8 @@ pub fn take_cleanup_room_short(
 /// Making room stopped by the user part-way.
 pub fn take_cleanup_room_cancelled(job: impl Display, done: usize, total: usize) -> String {
     format!(
-        "[take-cleanup] Making room for {job} stopped: cancelled after {done} of {total} takes."
+        "[take-cleanup] Making room for {job} stopped: cancelled after {done} of {total} {}.",
+        plural(total, "take", "takes")
     )
 }
 
@@ -131,6 +136,16 @@ pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
     )
 }
 
+/// The "Making room" warning's note on finished takes kept because their clip
+/// isn't where it was rendered, or nothing when there are none.
+pub fn moved_takes_note(moved_takes: usize) -> String {
+    match moved_takes {
+        0 => String::new(),
+        1 => " 1 finished take stays because its clip isn't where it was rendered (moved or renamed).".to_string(),
+        n => format!(" {n} finished takes stay because their clips aren't where they were rendered (moved or renamed)."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,7 +154,7 @@ mod tests {
     fn take_cleanup_lines_match_their_original_inline_text() {
         assert_eq!(
             take_cleanup_folders_tidied(3, 0, 2),
-            "[take-cleanup] Removed 3 take folder(s) whole and 0 emptied session folder(s); kept 2 take record(s) in app data."
+            "[take-cleanup] Removed 3 take folders whole and 0 emptied session folders; kept 2 take records in app data."
         );
         assert_eq!(
             take_cleanup_recycled("D:/takes/a", "1.5 GB", "the render finished"),
@@ -203,6 +218,19 @@ mod tests {
         assert!(
             take_cleanup_stays_partial("D:/takes/b0", PartialTake::Unreadable)
                 .contains("(its OBS state file can't be read)")
+        );
+    }
+
+    #[test]
+    fn the_moved_takes_note_counts_them() {
+        assert_eq!(moved_takes_note(0), "");
+        assert_eq!(
+            moved_takes_note(1),
+            " 1 finished take stays because its clip isn't where it was rendered (moved or renamed)."
+        );
+        assert_eq!(
+            moved_takes_note(3),
+            " 3 finished takes stay because their clips aren't where they were rendered (moved or renamed)."
         );
     }
 }
