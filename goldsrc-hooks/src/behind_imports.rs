@@ -17,7 +17,17 @@
 //! | `vgui.dll` | | yes | yes | yes |
 //!
 //! POST's `hw.dll` imports none of them, which is why only PRE moved the
-//! pointer on its own. Each module's import slot is pointed at a function here
+//! pointer on its own.
+//!
+//! A game on another desktop than the one in use (`other_desktop`) gets the
+//! same treatment for its calls on the pointer, whatever the setting says and
+//! whichever window it takes for the front one. There `client.dll` is hooked
+//! too: its `IN_ActivateMouse` most likely changes Windows' own mouse
+//! acceleration (`SystemParametersInfo(SPI_SETMOUSE)`, as in Valve's public
+//! `inputw32.cpp`) and only puts it back when the game lets go of the mouse.
+//! On the ordinary desktop `client.dll` is left alone.
+//!
+//! Each module's import slot is pointed at a function here
 //! that, while the game is meant to stay behind and isn't in the foreground,
 //! swallows a pointer move or confinement and shows or moves the game window
 //! without activating it, at the bottom of the stack. Otherwise it calls what
@@ -32,8 +42,10 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
 use crate::pe;
 
 /// The modules hooked, in the order of the `M` index below.
-const MODULES: [&str; 4] = ["hw.dll", "SDL2.dll", "vgui2.dll", "vgui.dll"];
+const MODULES: [&str; 5] = ["hw.dll", "SDL2.dll", "vgui2.dll", "vgui.dll", "client.dll"];
 const N: usize = MODULES.len();
+/// `client.dll`'s index: hooked only for a game on another desktop.
+const CLIENT: usize = 4;
 
 static HOOKED: [AtomicBool; N] = [const { AtomicBool::new(false) }; N];
 static REAL_SET_CURSOR_POS: [AtomicPtr<c_void>; N] =
@@ -44,16 +56,23 @@ static REAL_SHOW_WINDOW: [AtomicPtr<c_void>; N] =
     [const { AtomicPtr::new(std::ptr::null_mut()) }; N];
 static REAL_SET_WINDOW_POS: [AtomicPtr<c_void>; N] =
     [const { AtomicPtr::new(std::ptr::null_mut()) }; N];
+static REAL_SYSTEM_PARAMETERS_INFO: [AtomicPtr<c_void>; N] =
+    [const { AtomicPtr::new(std::ptr::null_mut()) }; N];
 
 /// Set while the start-up watch runs, before the setting arrives over the pipe.
 pub static STARTING_BEHIND: AtomicBool = AtomicBool::new(false);
 
 static SWALLOWED_MOVES: AtomicU32 = AtomicU32::new(0);
 static SWALLOWED_CLIPS: AtomicU32 = AtomicU32::new(0);
+static SWALLOWED_SETTINGS: AtomicU32 = AtomicU32::new(0);
+/// Whether the pointer is confined by a call this let through, so that the
+/// game may still lift its own confinement from another desktop.
+static CONFINED_BY_GAME: AtomicBool = AtomicBool::new(false);
 
 type SetCursorPosFn = unsafe extern "system" fn(i32, i32) -> i32;
 type ClipCursorFn = unsafe extern "system" fn(*const c_void) -> i32;
 type ShowWindowFn = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+type SystemParametersInfoFn = unsafe extern "system" fn(u32, u32, *mut c_void, u32) -> i32;
 type SetWindowPosFn = unsafe extern "system" fn(*mut c_void, isize, i32, i32, i32, i32, u32) -> i32;
 
 const SW_SHOWNORMAL: i32 = 1;
@@ -69,6 +88,10 @@ const SWP_NOSIZE: u32 = 0x1;
 const SWP_NOMOVE: u32 = 0x2;
 const SWP_NOZORDER: u32 = 0x4;
 const SWP_NOACTIVATE: u32 = 0x10;
+/// `SystemParametersInfo` actions that change the mouse for every program:
+/// acceleration and speed.
+const SPI_SETMOUSE: u32 = 0x4;
+const SPI_SETMOUSESPEED: u32 = 0x71;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -111,6 +134,50 @@ fn holding_back() -> bool {
     wanted() && !game_in_front()
 }
 
+/// Why the game's calls on the pointer go no further.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hold {
+    /// The game is meant to stay behind and isn't in front.
+    Behind,
+    /// The game is on another desktop than the one in use.
+    OtherDesktop,
+}
+
+impl Hold {
+    /// For the log.
+    fn why(self) -> &'static str {
+        match self {
+            Self::Behind => "the game is meant to stay behind",
+            Self::OtherDesktop => "the game is on another desktop",
+        }
+    }
+}
+
+fn pointer_hold() -> Option<Hold> {
+    if crate::other_desktop::elsewhere() {
+        Some(Hold::OtherDesktop)
+    } else {
+        holding_back().then_some(Hold::Behind)
+    }
+}
+
+/// Whether a `ClipCursor` call goes no further. `confines` is false for the
+/// call that frees the pointer: from another desktop it would free it from
+/// whatever the user's own program confined it to, unless the confinement is
+/// `the_games`.
+fn swallows_clip(hold: Option<Hold>, confines: bool, the_games: bool) -> bool {
+    match hold {
+        None => false,
+        Some(_) if confines => true,
+        Some(Hold::Behind) => false,
+        Some(Hold::OtherDesktop) => !the_games,
+    }
+}
+
+fn changes_the_mouse(action: u32) -> bool {
+    matches!(action, SPI_SETMOUSE | SPI_SETMOUSESPEED)
+}
+
 fn is_game_window(hwnd: *mut c_void) -> bool {
     let mut class = [0u8; 32];
     let n = unsafe { GetClassNameA(hwnd, class.as_mut_ptr(), class.len() as i32) };
@@ -148,11 +215,12 @@ fn real<F: Copy>(slot: &AtomicPtr<c_void>) -> F {
 }
 
 unsafe extern "system" fn set_cursor_pos<const M: usize>(x: i32, y: i32) -> i32 {
-    if holding_back() {
+    if let Some(hold) = pointer_hold() {
         if SWALLOWED_MOVES.fetch_add(1, Ordering::Relaxed) < 5 {
             report(&format!(
-                "{} moved the pointer to ({x}, {y}); left it where the user has it",
-                MODULES[M]
+                "{} moved the pointer to ({x}, {y}); left it where the user has it ({})",
+                MODULES[M],
+                hold.why()
             ));
         }
         return 1;
@@ -161,16 +229,47 @@ unsafe extern "system" fn set_cursor_pos<const M: usize>(x: i32, y: i32) -> i32 
 }
 
 unsafe extern "system" fn clip_cursor<const M: usize>(rect: *const c_void) -> i32 {
-    if !rect.is_null() && holding_back() {
-        if SWALLOWED_CLIPS.fetch_add(1, Ordering::Relaxed) < 5 {
+    let confines = !rect.is_null();
+    let hold = pointer_hold();
+    if swallows_clip(hold, confines, CONFINED_BY_GAME.load(Ordering::Acquire)) {
+        if confines
+            && let Some(hold) = hold
+            && SWALLOWED_CLIPS.fetch_add(1, Ordering::Relaxed) < 5
+        {
             report(&format!(
-                "{} confined the pointer; left it free",
-                MODULES[M]
+                "{} confined the pointer; left it free ({})",
+                MODULES[M],
+                hold.why()
             ));
         }
         return 1;
     }
-    unsafe { real::<ClipCursorFn>(&REAL_CLIP_CURSOR[M])(rect) }
+    let done = unsafe { real::<ClipCursorFn>(&REAL_CLIP_CURSOR[M])(rect) };
+    if done != 0 {
+        CONFINED_BY_GAME.store(confines, Ordering::Release);
+    }
+    done
+}
+
+unsafe extern "system" fn system_parameters_info<const M: usize>(
+    action: u32,
+    param: u32,
+    value: *mut c_void,
+    save: u32,
+) -> i32 {
+    if changes_the_mouse(action) && crate::other_desktop::elsewhere() {
+        if SWALLOWED_SETTINGS.fetch_add(1, Ordering::Relaxed) < 5 {
+            report(&format!(
+                "{} changed Windows' mouse settings ({action:#x}); left them as the user has them ({})",
+                MODULES[M],
+                Hold::OtherDesktop.why()
+            ));
+        }
+        return 1;
+    }
+    unsafe {
+        real::<SystemParametersInfoFn>(&REAL_SYSTEM_PARAMETERS_INFO[M])(action, param, value, save)
+    }
 }
 
 unsafe extern "system" fn show_window<const M: usize>(hwnd: *mut c_void, cmd: i32) -> i32 {
@@ -271,6 +370,16 @@ fn install_one<const M: usize>(module: *mut c_void) {
     ) {
         hooked.push("ClipCursor");
     }
+    if M == CLIENT
+        && hook(
+            module,
+            "SystemParametersInfoA",
+            system_parameters_info::<M> as *mut c_void,
+            &REAL_SYSTEM_PARAMETERS_INFO[M],
+        )
+    {
+        hooked.push("SystemParametersInfoA");
+    }
     report(&format!(
         "{}: {}",
         MODULES[M],
@@ -282,12 +391,17 @@ fn install_one<const M: usize>(module: *mut c_void) {
     ));
 }
 
+/// Whether module `m` of the list is hooked in this session.
+fn takes_part(m: usize) -> bool {
+    m != CLIENT || crate::other_desktop::is_other()
+}
+
 /// Hooks every listed module that has loaded and isn't hooked yet. Cheap once
 /// all are done; call it as often as convenient (the start-up watch, the
-/// setting turning on).
+/// setting turning on, a game on another desktop).
 pub fn install_loaded() {
     fn one<const M: usize>() {
-        if HOOKED[M].load(Ordering::Acquire) {
+        if !takes_part(M) || HOOKED[M].load(Ordering::Acquire) {
             return;
         }
         let name = format!("{}\0", MODULES[M]);
@@ -301,11 +415,15 @@ pub fn install_loaded() {
     one::<1>();
     one::<2>();
     one::<3>();
+    one::<CLIENT>();
 }
 
-/// Whether every listed module is hooked.
+/// Whether every module to hook in this session is hooked.
 pub fn all_installed() -> bool {
-    HOOKED.iter().all(|h| h.load(Ordering::Acquire))
+    HOOKED
+        .iter()
+        .enumerate()
+        .all(|(m, h)| !takes_part(m) || h.load(Ordering::Acquire))
 }
 
 #[cfg(test)]
@@ -336,5 +454,97 @@ mod tests {
     fn every_module_has_its_slots() {
         assert_eq!(HOOKED.len(), MODULES.len());
         assert_eq!(REAL_SET_CURSOR_POS.len(), MODULES.len());
+        assert_eq!(MODULES[CLIENT], "client.dll");
+    }
+
+    #[test]
+    fn a_game_that_is_not_held_back_keeps_the_pointer() {
+        for the_games in [false, true] {
+            assert!(!swallows_clip(None, true, the_games));
+            assert!(!swallows_clip(None, false, the_games));
+        }
+    }
+
+    #[test]
+    fn a_game_kept_behind_cannot_confine_the_pointer_but_can_free_it() {
+        for the_games in [false, true] {
+            assert!(swallows_clip(Some(Hold::Behind), true, the_games));
+            assert!(!swallows_clip(Some(Hold::Behind), false, the_games));
+        }
+    }
+
+    #[test]
+    fn a_game_on_another_desktop_frees_only_its_own_confinement() {
+        let hold = Some(Hold::OtherDesktop);
+        assert!(swallows_clip(hold, true, false));
+        assert!(swallows_clip(hold, true, true));
+        assert!(swallows_clip(hold, false, false));
+        assert!(!swallows_clip(hold, false, true));
+    }
+
+    #[test]
+    fn only_the_actions_that_change_the_mouse_count() {
+        assert!(changes_the_mouse(SPI_SETMOUSE));
+        assert!(changes_the_mouse(SPI_SETMOUSESPEED));
+        // SPI_GETMOUSE and SPI_GETMOUSESPEED only read.
+        assert!(!changes_the_mouse(0x3));
+        assert!(!changes_the_mouse(0x70));
+    }
+
+    static REACHED_WINDOWS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "system" fn moved(_: i32, _: i32) -> i32 {
+        REACHED_WINDOWS.fetch_add(1, Ordering::SeqCst);
+        1
+    }
+    unsafe extern "system" fn clipped(_: *const c_void) -> i32 {
+        REACHED_WINDOWS.fetch_add(1, Ordering::SeqCst);
+        1
+    }
+    unsafe extern "system" fn set(_: u32, _: u32, _: *mut c_void, _: u32) -> i32 {
+        REACHED_WINDOWS.fetch_add(1, Ordering::SeqCst);
+        1
+    }
+
+    /// Makes every call on the pointer the game makes, through our functions,
+    /// and returns how many of the four reached Windows (stand-ins here, so
+    /// the real pointer never moves).
+    fn reached_windows() -> u32 {
+        REAL_SET_CURSOR_POS[CLIENT].store(moved as *mut c_void, Ordering::Release);
+        REAL_CLIP_CURSOR[CLIENT].store(clipped as *mut c_void, Ordering::Release);
+        REAL_SYSTEM_PARAMETERS_INFO[CLIENT].store(set as *mut c_void, Ordering::Release);
+        REACHED_WINDOWS.store(0, Ordering::SeqCst);
+        CONFINED_BY_GAME.store(false, Ordering::Release);
+        let area = [0i32, 0, 1280, 720];
+        let mut acceleration = [0i32, 0, 1];
+        unsafe {
+            assert_eq!(set_cursor_pos::<CLIENT>(640, 360), 1);
+            assert_eq!(clip_cursor::<CLIENT>(area.as_ptr().cast()), 1);
+            assert_eq!(clip_cursor::<CLIENT>(std::ptr::null()), 1);
+            assert_eq!(
+                system_parameters_info::<CLIENT>(
+                    SPI_SETMOUSE,
+                    0,
+                    acceleration.as_mut_ptr().cast(),
+                    0
+                ),
+                1
+            );
+        }
+        REACHED_WINDOWS.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_game_on_another_desktop_never_reaches_the_pointer() {
+        // One test, not two: both halves share the stand-ins and the counter.
+        let hidden =
+            crate::other_desktop::testing::on_another_desktop("ds-test-pointer", reached_windows);
+        assert_eq!(hidden, 0);
+        let _turn = crate::other_desktop::testing::my_turn();
+        assert_eq!(
+            reached_windows(),
+            4,
+            "on the ordinary desktop every call goes through"
+        );
     }
 }

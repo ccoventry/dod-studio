@@ -87,6 +87,61 @@ class PlayCommandTests(unittest.TestCase):
                          'playdemo "../Half-Life - X/dod/a"')
 
 
+class FakeConsole:
+    """Answers `volume` the way the game does; config.cfg puts it back `resets` times."""
+
+    def __init__(self, resets=0, answers=True):
+        self.lines, self.resets, self.answers = [], resets, answers
+
+    def text(self):
+        return "\n".join(self.lines)
+
+    def send(self, _pid, _commands, timeout=30):
+        if self.answers:
+            value = "0.5" if self.resets else "0"
+            self.resets = max(0, self.resets - 1)
+            self.lines += [f'"volume" is "{value}"', f'"MP3Volume" is "{value}"']
+        return None
+
+
+class QuietTests(unittest.TestCase):
+    def silence(self, console, send=None):
+        now = [0.0]
+        with mock.patch.object(game_probe, "send_commands", side_effect=send or console.send):
+            return game_probe.silence(1, console, clock=lambda: now[0],
+                                      sleep=lambda s: now.__setitem__(0, now[0] + s))
+
+    def test_a_volume_that_stays_off_is_confirmed(self):
+        self.assertIsNone(self.silence(FakeConsole()))
+
+    def test_a_volume_config_cfg_puts_back_is_turned_off_again(self):
+        console = FakeConsole(resets=2)
+        self.assertIsNone(self.silence(console))
+        self.assertTrue(console.lines[-1].endswith('is "0"'))
+
+    def test_only_the_last_two_answers_count(self):
+        both = lambda value: f'"volume" is "{value}"\n"MP3Volume" is "{value}"\n'
+        self.assertTrue(game_probe.is_quiet(both("0.5") + both("0") + both("0.000000")))
+        self.assertFalse(game_probe.is_quiet(both("0") + both("0") + both("0.5")))
+        self.assertFalse(game_probe.is_quiet(both("0")))
+        self.assertFalse(game_probe.is_quiet('"volume" is "0"\n"volume" is "0"\n'))
+
+    def test_a_game_that_never_confirms_it_is_an_error(self):
+        self.assertIn("never confirmed", self.silence(FakeConsole(answers=False)))
+
+    def test_a_volume_that_never_goes_down_is_an_error(self):
+        self.assertIn("never confirmed", self.silence(FakeConsole(resets=100)))
+
+    def test_a_pipe_that_never_opens_is_an_error(self):
+        err = self.silence(FakeConsole(), send=lambda *_a, **_k: "could not open the pipe")
+        self.assertIn("could not open the pipe", err)
+
+    def test_a_demo_on_the_launch_line_is_refused(self):
+        args = SimpleNamespace(quiet=True, at_launch=True)
+        with mock.patch.object(game_probe, "WINDOWS", True), self.assertRaises(game_probe.Refused):
+            game_probe.preflight(args)
+
+
 class HookLogPathTests(unittest.TestCase):
     """A test run that read the user's own log would report "no crash" for a run
     that crashed, so the probe reads the folder the game was told to log to."""
@@ -168,7 +223,7 @@ class RunLaunchTests(unittest.TestCase):
             root = game_probe.Path(tmp).resolve()
             args = SimpleNamespace(out=str(root / "run1"), owner_data=False, fullscreen=False, game="dod",
                                    width=1280, height=720, addons=False, demoedit=False, launch_args="",
-                                   demo=None, at_launch=False, install="pre", account_label="test")
+                                   demo=None, at_launch=False, quiet=False, install="pre", account_label="test")
             paths = (root, root / "hl.exe", root / "hlae" / "HLAE.exe", root / "afx.dll", root / "hooks.dll")
             clean = {k: v for k, v in game_probe.os.environ.items()
                      if k not in ("DOD_STUDIO_DATA_DIR", "DOD_STUDIO_LOG_DIR")}

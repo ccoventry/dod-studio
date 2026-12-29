@@ -95,6 +95,15 @@ A demo started from the menu goes through the remote pipe, since the engine
 cuts its launch command line at every '-'; `--at-launch` plays a copy named
 dodstudio_probe.dem instead, deleted afterwards.
 
+`--quiet` turns the game's own volume and its menu music off over the pipe, before the demo
+starts, and ends the run when the game doesn't confirm it: for a game the user must not hear,
+such as one on a hidden desktop. `+volume 0` on the launch line doesn't hold, since config.cfg
+sets it again. Until the pipe opens, a few seconds in, the menu can still be heard. For a test
+that needs no sound at all, `--launch-args -nosound` is meant to keep it off from the start (the
+engine's own switch, not tried on DoD yet); no sound.wav may come out of that. A game that quits
+by itself saves the volume in its config.cfg, so use --quiet on a copy of an install, or put the
+file back.
+
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
 the DS_TEST_OUT environment variable, else the system temp
@@ -220,6 +229,8 @@ def preflight(args):
     # rather than fail later on a name the Windows-only setup never made.
     if not WINDOWS:
         raise Refused("game_probe drives the game through Win32 and only runs on Windows")
+    if args.quiet and args.at_launch:
+        raise Refused("--quiet can't go with --at-launch: that demo starts before the sound can be turned off")
     args.account_label = check_account()
     if pids_named("hl.exe"):
         raise Refused("hl.exe is already running; the probe never touches a game it didn't start")
@@ -318,6 +329,34 @@ def send_commands(pid, commands, timeout=30):
             if time.time() > deadline:
                 return f"could not open {name}: {e}"
             time.sleep(0.5)
+
+
+# The game's sounds and its menu music, off, then asked for: the console answers `"volume" is "0"`.
+QUIET = ["volume 0", "MP3Volume 0", "volume", "MP3Volume"]
+QUIET_ANSWERS = [re.compile(rf'"{name}" is "([^"]*)"', re.IGNORECASE) for name in ("volume", "mp3volume")]
+
+
+def is_quiet(console_text):
+    """Whether the game's last two answers for each volume are both 0: it held for a second."""
+    for answer in QUIET_ANSWERS:
+        last = answer.findall(console_text)[-2:]
+        if len(last) < 2 or not all(re.fullmatch(r"0(\.0*)?", value) for value in last):
+            return False
+    return True
+
+
+def silence(pid, console, timeout=60, clock=time.time, sleep=time.sleep):
+    """Turns the game's own volume off and waits until its console confirms it. Sent
+    again every second: config.cfg, which sets the volume too, may still be to come.
+    Returns an error or None."""
+    err = send_commands(pid, QUIET, timeout=timeout)
+    deadline = clock() + 15
+    while err is None and clock() < deadline:
+        sleep(1)
+        if is_quiet(console.text()):
+            return None
+        err = send_commands(pid, QUIET, timeout=5)
+    return f"could not turn the game's sound off: {err or 'its console never confirmed it'}"
 
 
 DEMO_TIME = re.compile(r"\[demo\s+(\d+\.\d+)\]")
@@ -882,6 +921,11 @@ def run(args):
             return bool(rx.search(console.text()) or rx.search(hooklog.text())
                         or rx.search("\n".join(events)))
 
+        if args.quiet:
+            err = silence(pid, console)
+            if err:
+                report["error"] = err
+                return report, out
         if args.demo and not args.at_launch:
             # Through the pipe, not `+playdemo` on the command line: the engine
             # splits its command line at every '-', which cuts most demo names.
@@ -1135,6 +1179,8 @@ def main():
     p.add_argument("--launch-args", default="",
                    help="appended to the game's command line as given, e.g. Studio's "
                         "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
+    p.add_argument("--quiet", action="store_true",
+                   help="turn the game's own sound off before the demo starts (see above)")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--owner-data", action="store_true",
