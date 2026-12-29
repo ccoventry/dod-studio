@@ -32,6 +32,7 @@ describe('what a repair of a damaged demo would bring back', () => {
   it('is looked for once Repair is offered, and kept', async () => {
     const { tries, answers, look, heard, open } = setUp();
     const demo = damagedDemo();
+    expect(tries.of(demo)).toBeNull();
     tries.show([demo]);
     tries.hear(demo, 'checking', null);
     expect(look).not.toHaveBeenCalled();
