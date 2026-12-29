@@ -252,10 +252,13 @@ pub(crate) fn map_ended(
 /// keeps today's date where the drive refuses.
 pub(crate) fn date_piece(path: &Path, ended: Option<SystemTime>) {
     if let Some(ended) = ended
-        && let Err(e) = std::fs::File::options()
-            .write(true)
-            .open(path)
-            .and_then(|file| file.set_modified(ended))
+        // A virus scan can hold the file just written for a moment (#2013).
+        && let Err(e) = crate::sys::file_in_use::retry_while_in_use(|| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(ended)
+        })
     {
         crate::log_markdown(&crate::messages::demo_split::piece_not_dated(
             path.display(),

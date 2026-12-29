@@ -448,7 +448,8 @@ pub fn split_file_cancellable(
 /// demo is read, before a map starts, while one is written, and before one
 /// is saved; a map already saved stays. Every map asked for ends with a
 /// "finished", "failed" or "cancelled" `progress` call. `Err` only when the
-/// demo can't be read at all.
+/// demo can't be read, or is damaged and has to be repaired first; no map
+/// then has a `progress` call of its own.
 ///
 /// With [`Keep::AtLeast`], a kept map whose piece is already next to the
 /// demo isn't written again: it is in [`SplitDone::already`], so a second
