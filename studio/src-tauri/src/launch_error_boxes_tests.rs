@@ -637,9 +637,10 @@ fn a_box_the_game_survives_is_told_and_does_not_fail_the_launch() {
     assert!(!env.launch_failed);
 }
 
-/// #1726: the same with a box that Windows really shows, OK and Cancel like
-/// the game's own about OpenGL, so reading one off the screen is covered too.
-/// The test's own process stands in for the game.
+/// #1726: the same with a box that Windows really shows, so reading one off
+/// the screen is covered too. The test's own process stands in for the game.
+/// The box is on screen for a moment, and the test fails if someone answers
+/// it with Cancel or Esc.
 #[cfg(windows)]
 #[test]
 fn a_real_ok_cancel_box_is_told_and_does_not_fail_the_launch() {
@@ -648,6 +649,7 @@ fn a_real_ok_cancel_box_is_told_and_does_not_fail_the_launch() {
     };
     const TITLE: &str = "Video mode change failure";
     const TEXT: &str = "The previous attempt to start in OpenGL video mode failed.";
+    let _alone = lock_recover::lock_or_recover(&crate::test_support::DIALOG_ON_SCREEN);
     let answer = std::thread::spawn(|| {
         let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
         let (title, text) = (wide(TITLE), wide(TEXT));
@@ -692,7 +694,9 @@ fn a_real_ok_cancel_box_is_told_and_does_not_fail_the_launch() {
     assert!(!env.launch_failed);
 
     // SAFETY: posting to a window handle; a stale one just fails.
-    unsafe { PostMessageW(shown.window as _, WM_COMMAND, IDOK as usize, 0) };
+    let posted = unsafe { PostMessageW(shown.window as _, WM_COMMAND, IDOK as usize, 0) };
+    // Without its answer the box, and so the join, would wait for ever.
+    assert_ne!(posted, 0, "the answer didn't reach the box");
     assert_eq!(answer.join().expect("the box's thread"), IDOK);
     assert!(on_screen().is_none());
 }

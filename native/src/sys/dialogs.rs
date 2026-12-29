@@ -80,7 +80,7 @@ impl ErrorDialog {
                 .map(|c| format!(", code {}", c.trim()))
                 .unwrap_or_default();
             format!(
-                "HLAE couldn't attach to the game (AfxHook error{code}). The game closed while HLAE was starting it, or is open without HLAE. Steam not signed in, the game crashing at startup or antivirus blocking HLAE can cause this."
+                "HLAE couldn't attach to the game (AfxHook error{code}). The game closed while HLAE was starting it, or opened without HLAE. Steam not signed in, the game crashing at startup, antivirus blocking HLAE or a damaged HLAE file can cause this."
             )
         } else if self.is_assertion_failure() {
             let expression = self
@@ -292,8 +292,9 @@ mod tests {
             "{}",
             hlae.summary()
         );
-        // HLAE lets the game go on when only its hook file is bad (code 13).
-        assert!(hlae.summary().contains("or is open without HLAE"));
+        // HLAE lets the game go on when AfxHookGoldSrc.dll can't be loaded
+        // (code 13).
+        assert!(hlae.summary().contains("or opened without HLAE"));
 
         let assert_box = dialog(
             "Microsoft Visual C++ Runtime Library",
