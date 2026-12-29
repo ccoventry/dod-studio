@@ -1,0 +1,82 @@
+// batch_owner.rs
+// Which Studio has a capture batch in hand.
+//
+// A second Studio window can be started while the first one runs a batch. The
+// batch's manifest reads "planned" all that time, which is also how a batch
+// Studio stopped watching looks (`batch_catch_up`), so the second window's
+// start-up check wrote the first one's batch off as finished. The Studio that
+// has a batch in hand therefore holds a lock on a file beside its manifest,
+// which Windows lets go of however that Studio ends.
+
+use native::log_markdown;
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
+
+/// A batch this Studio has in hand, until dropped.
+pub(crate) struct BatchOwner {
+    /// Open and locked. `None` when the file couldn't be locked: the batch
+    /// goes on, as before there was one.
+    lock: Option<(File, PathBuf)>,
+}
+
+/// Takes the batch `session_id`, whose manifest is in `dir`, in hand: `None`
+/// while another Studio has it.
+pub(crate) fn claim(dir: &Path, session_id: &str) -> Option<BatchOwner> {
+    let path = crate::manifest_file::path_in(dir, session_id).with_extension("lock");
+    let opened = std::fs::create_dir_all(dir).and_then(|()| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+    });
+    let locked = opened.and_then(|file| match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    });
+    match locked {
+        Ok(Some(file)) => Some(BatchOwner {
+            lock: Some((file, path)),
+        }),
+        Ok(None) => None,
+        Err(e) => {
+            log_markdown(&crate::messages::batch::batch_not_locked(path.display(), e));
+            Some(BatchOwner { lock: None })
+        }
+    }
+}
+
+impl Drop for BatchOwner {
+    fn drop(&mut self) {
+        // Removed before the lock goes, so it isn't another Studio's by then.
+        if let Some((_file, path)) = &self.lock {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn a_batch_is_in_one_hand_at_a_time() {
+        let dir = Scratch::new("batch_owner");
+        let first = claim(&dir, "session_a").expect("nobody has it");
+        assert!(claim(&dir, "session_a").is_none());
+        assert!(claim(&dir, "session_b").is_some());
+        drop(first);
+        assert!(claim(&dir, "session_a").is_some());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// A Studio that crashed leaves the file, with nobody's lock on it.
+    #[test]
+    fn a_lock_file_left_behind_holds_nothing() {
+        let dir = Scratch::new("batch_owner_left");
+        std::fs::write(dir.path().join("session_a.lock"), b"").unwrap();
+        assert!(claim(&dir, "session_a").is_some());
+    }
+}

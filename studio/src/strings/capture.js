@@ -6,6 +6,10 @@ import { counted, plural } from '../plural.js';
 /** The no-map leave-out names at most this many demos, then counts the rest. */
 const NO_MAP_NAMES_MAX = 5;
 
+/** Why clips of a batch from before Studio closed were not looked for, and when they will be. */
+const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the capture folder', 'the capture folders')} ${folders.join(', ')} can't be reached. `
+  + `Studio checks ${plural(n, 'it', 'them')} the next time it starts with the drive connected.`;
+
 export const CAPTURE_STRINGS = {
   CAPTURE: {
     andNMore: (n) => `...and ${n} more`,
@@ -139,6 +143,9 @@ export const CAPTURE_STRINGS = {
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
+    // Its clips on a capture drive that isn't there: checked at a later start.
+    noneChecked: (n, folders) => `A capture batch ran while DoD Studio was closed, but its ${plural(n, 'clip', `${n} clips`)} could not be checked: ${clipsOutOfReach(n, folders)}`,
+    someNotChecked: (n, folders) => ` ${n} could not be checked: ${clipsOutOfReach(n, folders)}`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
@@ -149,6 +156,7 @@ export const CAPTURE_STRINGS = {
     notSavedLog: (why) => `Batch catch-up: marked the open project but did not save it (${why}).`,
     NOT_SAVED_NOT_ONLY_CHANGE: 'it had other unsaved changes, or the save failed: see the project line above',
     NO_PROJECT_LOG: 'Batch catch-up: marked the open queue; no project file is open, so nothing was saved.',
+    projectNotNotedLog: (err) => `Could not tell the running batch where its project is saved: ${err}`,
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).

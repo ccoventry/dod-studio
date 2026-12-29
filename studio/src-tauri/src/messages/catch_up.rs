@@ -63,6 +63,22 @@ pub fn session_ran_while_closed(session: impl Display, captured: usize, total: u
     )
 }
 
+/// A batch left alone because another Studio window is still running it.
+pub fn another_studio_has_it(session: impl Display) -> String {
+    format!(
+        "[batch-catch-up] session {session}: another DoD Studio window is still running it, so its takes are not checked here"
+    )
+}
+
+/// Clips of a batch that couldn't be looked for in `folders`, whose drives
+/// aren't there.
+pub fn clips_out_of_reach(session: impl Display, count: usize, folders: impl Display) -> String {
+    format!(
+        "[batch-catch-up] session {session}: {} not be looked for, as {folders} can't be reached; the batch is checked again at the next start",
+        plural(count, "1 clip could", &format!("{count} clips could"))
+    )
+}
+
 /// Running games that cannot be capturing a batch.
 pub fn games_without_hlae(count: usize) -> String {
     format!(
@@ -129,6 +145,10 @@ mod tests {
         assert_eq!(
             session_ran_while_closed("s1", 2, 3),
             "[batch-catch-up] session s1 ran while Studio was closed: 2/3 takes on disk"
+        );
+        assert_eq!(
+            clips_out_of_reach("s1", 1, "E:/caps"),
+            "[batch-catch-up] session s1: 1 clip could not be looked for, as E:/caps can't be reached; the batch is checked again at the next start"
         );
         assert_eq!(
             games_without_hlae(2),

@@ -334,6 +334,30 @@ describe('createBatchCatchUp', () => {
     expect(resume.offer).toHaveBeenCalledWith(unfinished, expect.objectContaining({ captured: 1, total: 2 }));
   });
 
+  it('marks the clips it found, and offers nothing, while a capture drive is not connected', async () => {
+    const d = demos();
+    const away = batch(d, { unchecked: 1, missing_folders: ['E:/caps'] });
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [away] })), showResult: vi.fn() });
+    const resume = fakeResume();
+    const c = createBatchCatchUp({ resume, getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[0].streaks[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(resume.offer).not.toHaveBeenCalled();
+    expect(io.showResult).not.toHaveBeenCalled(); // Last Batch would call the clip missing
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.* 1 could not be checked: the capture folder E:\/caps can't be reached.*drive connected/), 'info');
+  });
+
+  it('does not say that none of the clips are on disk when none could be looked for', async () => {
+    const d = demos();
+    const away = batch(d, { unchecked: 2, missing_folders: ['E:/caps'] });
+    away.blocks = away.blocks.map((b) => ({ ...b, captured: false }));
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [away] })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(io.toast.mock.calls).toEqual([[expect.stringMatching(/its 2 clips could not be checked: the capture folder E:\/caps can't be reached/), 'info']]);
+    expect(io.toast.mock.calls[0][0]).not.toContain('on disk');
+  });
+
   it('offers nothing when every clip is on disk', async () => {
     const d = demos();
     const resume = fakeResume();

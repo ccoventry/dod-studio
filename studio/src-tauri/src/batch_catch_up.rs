@@ -7,16 +7,22 @@
 // Studio checks those batches' takes on disk the same way a live batch does at
 // its end and hands the frontend what it found; `batch_catch_up.js` marks the
 // highlights. The manifest is then rewritten as "unwatched", so a batch is
-// caught up on once.
+// caught up on once. One with clips on a capture drive that isn't there stays
+// planned, and the next start checks it again (`catch_up_drives`).
+//
+// A batch another Studio window is still running is planned too, and is left
+// to that window (`batch_owner`).
 //
 // While a game with HLAE in it is running, a planned batch may still be
 // going, so the check waits until no such game is left. Reconnecting to that
 // game's events pipe to resume live progress is not done: the batch's
 // progress state lived in the Studio that closed.
 
+use crate::batch_owner::BatchOwner;
 use crate::capture_manager::{
     CaptureManifest, VerifiedBlock, record_capture_settings, verify_capture_takes_settling,
 };
+use crate::catch_up_drives::out_of_reach;
 use crate::catch_up_takes::{
     apply_console_log, apply_obs_not_recorded, apply_obs_take_states, apply_unfinished_takes,
     follow_moved_takes, read_console_log,
@@ -59,6 +65,11 @@ pub struct CaughtUpBatch {
     /// What the batch captured with (part of #1085); `None` for a manifest
     /// from before it was recorded.
     pub capture_settings: Option<native::hlcr::take_settings::CaptureSettings>,
+    /// How many of `blocks` couldn't be looked for, as the capture folders in
+    /// `missing_folders` are on drives that aren't there: the batch comes
+    /// back at the next start.
+    pub unchecked: usize,
+    pub missing_folders: Vec<String>,
 }
 
 /// What the startup check found.
@@ -83,7 +94,8 @@ fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
 }
 
 /// Checks `manifest`'s takes on disk, records the capture settings beside
-/// them as a watched batch does, and rewrites its manifest as unwatched.
+/// them as a watched batch does, and rewrites its manifest as unwatched,
+/// unless some of its clips couldn't be looked for.
 /// `log` is the game's console log (`log_path`), which says which clip the
 /// game was recording when it closed (`catch_up_takes`).
 fn catch_up_one(
@@ -115,8 +127,24 @@ fn catch_up_one(
         native::hlcr::agr_take::place_batch_sounds(&manifest.blocks);
     }
     record_capture_settings(&manifest, &blocks);
-    crate::manifest_file::write_in(dir, &manifest, OUTCOME_UNWATCHED, Some(&blocks));
+    let away = out_of_reach(&blocks);
+    let missing_folders: Vec<String> = away
+        .folders
+        .iter()
+        .map(|f| f.display().to_string())
+        .collect();
+    if away.clips == 0 {
+        crate::manifest_file::write_in(dir, &manifest, OUTCOME_UNWATCHED, Some(&blocks));
+    } else {
+        log_markdown(&crate::messages::catch_up::clips_out_of_reach(
+            &manifest.session_id,
+            away.clips,
+            missing_folders.join(", "),
+        ));
+    }
     CaughtUpBatch {
+        unchecked: away.clips,
+        missing_folders,
         session_id: manifest.session_id,
         project_path: manifest.project_path,
         streak_uids: manifest.streak_uids,
@@ -133,9 +161,26 @@ fn catch_up_one(
 /// Catches up on the planned batches in `dir`; with `only`, just those
 /// sessions. `log_path` is the game's console log, read once for them all.
 fn catch_up_in(dir: &Path, only: Option<&[String]>, log_path: &Path) -> Vec<CaughtUpBatch> {
+    let named = |m: &CaptureManifest| only.is_none_or(|ids| ids.contains(&m.session_id));
+    // Held until each batch is caught up on.
+    let mine: Vec<(String, BatchOwner)> = catchable_in(dir)
+        .into_iter()
+        .filter(named)
+        .filter_map(|m| {
+            let owner = crate::batch_owner::claim(dir, &m.session_id);
+            if owner.is_none() {
+                log_markdown(&crate::messages::catch_up::another_studio_has_it(
+                    &m.session_id,
+                ));
+            }
+            Some((m.session_id, owner?))
+        })
+        .collect();
+    // Read again: a Studio that let go of one in between has given it its
+    // outcome.
     let batches: Vec<CaptureManifest> = catchable_in(dir)
         .into_iter()
-        .filter(|m| only.is_none_or(|ids| ids.contains(&m.session_id)))
+        .filter(|m| mine.iter().any(|(id, _)| *id == m.session_id))
         .collect();
     if batches.is_empty() {
         return Vec::new();
@@ -296,6 +341,61 @@ mod tests {
 
         // Rewritten as unwatched, so the next start leaves it alone.
         assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+    }
+
+    /// A second window started while the first one gets its demos ready or
+    /// checks its takes: the batch is the first one's to end.
+    #[test]
+    fn a_batch_another_studio_is_running_is_left_to_it() {
+        let manifests = Scratch::new("catch_up_other_studio");
+        let takes = Scratch::new("catch_up_other_studio_takes");
+        let m = manifest(
+            "session_a",
+            vec![block(&takes.path().join("b0"), 0, vec![0])],
+            &["u0"],
+        );
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+        let other = crate::batch_owner::claim(&manifests, "session_a").unwrap();
+
+        assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+        assert_eq!(crate::manifest_file::read_planned_in(&manifests).len(), 1);
+
+        // That Studio is gone, its batch without an outcome.
+        drop(other);
+        assert_eq!(catch_up_in(&manifests, None, &no_log()).len(), 1);
+        assert!(crate::manifest_file::read_planned_in(&manifests).is_empty());
+    }
+
+    /// The capture drive is unplugged at this start: the clip found is
+    /// reported, and the batch is there for the start that finds the drive.
+    #[cfg(windows)]
+    #[test]
+    fn a_batch_on_a_drive_that_is_not_there_is_checked_again() {
+        let missing = (b'D'..=b'Z')
+            .map(|letter| format!("{}:/", letter as char))
+            .find(|root| !Path::new(root).exists())
+            .expect("a drive letter nothing is mounted at");
+        let manifests = Scratch::new("catch_up_drive_away");
+        let takes = Scratch::new("catch_up_drive_away_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let away = Path::new(&missing).join("caps/session_a/b1");
+        let m = manifest(
+            "session_a",
+            vec![block(&done, 0, vec![0]), block(&away, 1, vec![1])],
+            &["u0", "u1"],
+        );
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        for _start in 0..2 {
+            let batches = catch_up_in(&manifests, None, &no_log());
+            assert_eq!(batches.len(), 1);
+            let captured: Vec<bool> = batches[0].blocks.iter().map(|v| v.captured).collect();
+            assert_eq!(captured, vec![true, false]);
+            assert_eq!(batches[0].unchecked, 1);
+            assert_eq!(batches[0].missing_folders.len(), 1);
+        }
     }
 
     #[test]

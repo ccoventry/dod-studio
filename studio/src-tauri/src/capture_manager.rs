@@ -450,6 +450,9 @@ pub struct CaptureManager {
     /// Recording blocks the most recent batch planned, used to verify takes
     /// against disk once the batch ends.
     pub last_manifest: Arc<Mutex<Option<CaptureManifest>>>,
+    /// The file the running batch's project was saved in since it started
+    /// (`batch_project.rs`). `None` from `claim_batch` until it is.
+    pub saved_project: Arc<Mutex<Option<String>>>,
     /// Whether the running batch's start has reached the game, for the
     /// close prompt (#545). Reset to `Preparing` when a batch starts.
     pub batch_start: Arc<native::game_handoff::BatchStart>,
@@ -463,6 +466,7 @@ impl CaptureManager {
             stop_cause: Arc::new(native::capture_engine::StopCause::default()),
             last_config: Arc::new(Mutex::new(None)),
             last_manifest: Arc::new(Mutex::new(None)),
+            saved_project: Arc::new(Mutex::new(None)),
             batch_start: Arc::new(native::game_handoff::BatchStart::default()),
         }
     }
@@ -1249,6 +1253,7 @@ fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
         .batch_start
         .set(native::game_handoff::StartState::Preparing);
     *lock_or_recover(&manager.last_config) = None;
+    *lock_or_recover(&manager.saved_project) = None;
     Ok(())
 }
 
@@ -1350,6 +1355,7 @@ pub async fn start_capture_batch_impl(
     let stop_cause_arc = Arc::clone(&manager.stop_cause);
     let batch_start_arc = Arc::clone(&manager.batch_start);
     let manifest_arc = Arc::clone(&manager.last_manifest);
+    let saved_project = Arc::clone(&manager.saved_project);
     let hl_path = PathBuf::from(&patcher_config.game_path);
 
     let app_handle_clone = app_handle.clone();
@@ -1474,6 +1480,11 @@ pub async fn start_capture_batch_impl(
         // The clips' own links (#1489) go however the batch ends, also when
         // it ends before the game starts: the listener holds this from there.
         let take_links = native::patch::TakeLinksGuard::new(&patcher_config);
+        // Likewise, so another Studio window leaves the batch to this one.
+        let batch_owner = crate::batch_owner::claim(
+            &crate::manifest_file::manifests_dir(),
+            &patcher_config.session_id,
+        );
 
         // Nothing to capture: an error, and no manifest for the next start
         // to check (#1888).
@@ -1498,6 +1509,9 @@ pub async fn start_capture_batch_impl(
         let map_demos = crate::map_builds_manager::map_demos(&patch_jobs);
 
         {
+            // Held from here, so a save of the project meanwhile finds either
+            // this manifest or none.
+            let mut slot = lock_or_recover(&manifest_arc);
             let manifest = CaptureManifest {
                 session_id: patcher_config.session_id.clone(),
                 blocks: patch_jobs
@@ -1510,7 +1524,7 @@ pub async fn start_capture_batch_impl(
                 streak_uids,
                 streak_sources,
                 one_alone,
-                project_path,
+                project_path: lock_or_recover(&saved_project).take().or(project_path),
                 settings: Some(native::hlcr::take_settings::CaptureSettings::from_config(
                     &patcher_config,
                     env!("CARGO_PKG_VERSION"),
@@ -1522,7 +1536,6 @@ pub async fn start_capture_batch_impl(
             // On disk as well (#19), so a batch that goes wrong leaves a record
             // behind after the process is gone. Rewritten with outcomes at the end.
             crate::manifest_file::write(&manifest, "planned", None);
-            let mut slot = lock_or_recover(&manifest_arc);
             *slot = Some(manifest);
         }
 
@@ -1916,6 +1929,7 @@ pub async fn start_capture_batch_impl(
             // it ends (#207, #1549).
             let _copy_pins = copies.pins;
             let _take_links = take_links;
+            let _batch_owner = batch_owner;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // `through_current_demo` counts clips through and including the
                 // current demo -- updated once per DemoLoading (never per

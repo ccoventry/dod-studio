@@ -19,7 +19,11 @@
 // which is itself the useful signal. Since
 // #545 it is also how Studio catches up on a batch that ran while it was
 // closed (`batch_catch_up`), which rewrites the file as `"unwatched"`, and
-// offers to capture the clips it never got to (`batch_resume.js`, #20).
+// offers to capture the clips it never got to (`batch_resume.js`, #20). A
+// batch with clips on a capture drive that isn't there stays `"planned"`
+// (`catch_up_drives`), and so does the project's file, kept current while the
+// batch runs (`batch_project`). The Studio that has a batch in hand holds the
+// `.lock` file beside its manifest (`batch_owner`).
 //
 // Best-effort throughout: a failed write is logged and never fails a batch.
 
@@ -32,6 +36,10 @@ use std::sync::Mutex;
 
 /// Manifests kept; older ones are deleted when a new one is written.
 const KEEP_MANIFESTS: usize = 50;
+
+/// Held by each write, so a rewrite of a planned file (`rewrite_planned_in`)
+/// never lands on the outcome its batch just ended with.
+static WRITING: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize)]
 struct ManifestFile<'a> {
@@ -91,6 +99,11 @@ fn file_name(session_id: &str) -> String {
     }
 }
 
+/// Where the batch `session_id`'s manifest is in `dir`.
+pub(crate) fn path_in(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(file_name(session_id))
+}
+
 /// Writes (or rewrites) this batch's manifest file. Logs and returns on error.
 pub fn write(manifest: &CaptureManifest, outcome: &str, verified: Option<&[VerifiedBlock]>) {
     write_in(&manifests_dir(), manifest, outcome, verified);
@@ -125,6 +138,28 @@ pub(crate) fn write_in(
     outcome: &str,
     verified: Option<&[VerifiedBlock]>,
 ) -> Option<PathBuf> {
+    let _one_write = lock_or_recover(&WRITING);
+    write_locked(dir, manifest, outcome, verified)
+}
+
+/// Rewrites the file of a batch that hasn't ended with what `manifest` holds
+/// now. Returns whether it did: a batch with an outcome keeps its file.
+pub(crate) fn rewrite_planned_in(dir: &Path, manifest: &CaptureManifest) -> bool {
+    let _one_write = lock_or_recover(&WRITING);
+    let planned = std::fs::read(path_in(dir, &manifest.session_id))
+        .ok()
+        .and_then(|file| serde_json::from_slice::<ManifestRecord>(&file).ok())
+        .is_some_and(|record| record.outcome == "planned");
+    planned && write_locked(dir, manifest, "planned", None).is_some()
+}
+
+/// [`write_in`], for a caller that holds [`WRITING`].
+fn write_locked(
+    dir: &Path,
+    manifest: &CaptureManifest,
+    outcome: &str,
+    verified: Option<&[VerifiedBlock]>,
+) -> Option<PathBuf> {
     let body = ManifestFile {
         session_id: &manifest.session_id,
         outcome,
@@ -142,7 +177,7 @@ pub(crate) fn write_in(
     };
     let result = (|| -> std::io::Result<PathBuf> {
         std::fs::create_dir_all(dir)?;
-        let path = dir.join(file_name(&manifest.session_id));
+        let path = path_in(dir, &manifest.session_id);
         let tmp = path.with_extension("json.tmp");
         let json = serde_json::to_vec_pretty(&body).map_err(std::io::Error::other)?;
         std::fs::write(&tmp, json)?;
