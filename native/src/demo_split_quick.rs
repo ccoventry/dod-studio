@@ -36,7 +36,7 @@ pub(crate) fn quick_lengths(bytes: &[u8]) -> Option<(Vec<MapSegment>, Vec<f32>)>
     let starts = starts_of(&demo.entries);
     let played = (0..starts.len())
         .map(|i| played_seconds(&demo, &starts, i))
-        .collect::<Option<_>>()?;
+        .collect();
     let last = last_playback_entry(demo.types.iter().copied());
     let segments = segments_from_frames(
         &demo.entries,
@@ -64,8 +64,8 @@ fn starts_of(entries: &[Vec<QuickFrame>]) -> Vec<(usize, usize)> {
 
 /// How many seconds of play map `i` of `starts` has, or 0 without a playback
 /// frame.
-fn played_seconds(demo: &QuickDemo, starts: &[(usize, usize)], i: usize) -> Option<f32> {
-    let &(ei, fi) = starts.get(i)?;
+fn played_seconds(demo: &QuickDemo, starts: &[(usize, usize)], i: usize) -> f32 {
+    let (ei, fi) = starts[i];
     let next = starts.get(i + 1).copied();
     let (next_e, next_f) = next.unwrap_or((demo.entries.len(), 0));
     // The last playback entry with a frame of this map.
@@ -73,7 +73,7 @@ fn played_seconds(demo: &QuickDemo, starts: &[(usize, usize)], i: usize) -> Opti
         .rev()
         .find(|&e| demo.types.get(e) == Some(&PLAYBACK_ENTRY) && (e < next_e || next_f > 0));
     let Some(frames) = last.and_then(|e| demo.entries.get(e)) else {
-        return Some(0.0);
+        return 0.0;
     };
     let whole = last != Some(next_e);
     let frames = if whole {
@@ -90,7 +90,7 @@ fn played_seconds(demo: &QuickDemo, starts: &[(usize, usize)], i: usize) -> Opti
     } else {
         demo.entries[ei][fi].time
     };
-    Some(end.map_or(0.0, |f| (f.time - start).max(0.0)))
+    end.map_or(0.0, |f| (f.time - start).max(0.0))
 }
 
 /// A demo's directory entries as [`quick_walk`] reads them.
@@ -168,7 +168,7 @@ fn quick_walk(bytes: &[u8]) -> Option<QuickDemo> {
 }
 
 /// The map a network message signs on to, when it carries a `SvcServerInfo`
-/// that passes [`quick_maps`]' checks: (map, the checksum it carries).
+/// that passes [`quick_maps`](crate::demo_split::quick_maps)' checks: (map, the checksum it carries).
 fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
     let printable = |s: &[u8]| s.iter().all(|&b| (0x20..0x7f).contains(&b));
     let mut at = 0;
@@ -196,7 +196,7 @@ fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
     None
 }
 
-/// [`segments`]' rules over walked frames: the first map starts at entry 0,
+/// [`segments`](crate::demo_split::segments)' rules over walked frames: the first map starts at entry 0,
 /// frame 0 and is the header's; a later one at each signon past entry 0.
 /// The last map ends with entry `last` ([`last_playback_entry`]).
 fn segments_from_frames(

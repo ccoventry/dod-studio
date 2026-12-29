@@ -148,6 +148,12 @@ export function createQueueRepair({
     const written = [{ path: result.written, index: 0 }];
     const endSwap = beginDemoSwap(demo, written, { getDemos, replaceDemos });
     removeDemo(demo);
+    let inGroup = false;
+    const keepInGroup = (demos) => {
+      const repaired = demos.find((d) => samePath(d.path, result.written));
+      if (repaired && !inGroup) replaceInGroup(demo, repaired);
+      inGroup ||= Boolean(repaired);
+    };
     showToast(repairResultText(result), 'success', 6000);
     try {
       await scan([result.written], {
@@ -156,16 +162,17 @@ export function createQueueRepair({
         // A grouped part's repaired demo is the same part (#2081): it takes
         // the original's place in its group inside the scan, before the
         // scan's match grouping would ask to group the parts again.
-        beforeGrouping: (added) => {
-          const repaired = added.find((d) => samePath(d.path, result.written));
-          if (repaired) replaceInGroup(demo, repaired);
-        },
+        beforeGrouping: keepInGroup,
       });
     } finally {
-      endSwap(() => carryWork(demo, written, (r) => repairCarryReport(demo, r, result.written)));
       const elapsed = durationTextMs(progress.ms(job));
       progress.end(job, R.queueDoneLine(elapsed));
       logFrontendEvent(R.queueEndLog(name, elapsed));
+      endSwap(() => {
+        // Not done yet when the scan threw before its match grouping.
+        keepInGroup(getDemos());
+        carryWork(demo, written, (r) => repairCarryReport(demo, r, result.written));
+      });
     }
     return getDemos().find((d) => samePath(d.path, result.written)) || true;
   }
@@ -204,9 +211,11 @@ export function createQueueRepair({
     // A piece may be in the queue already, with work of its own
     // (queue_split.js).
     const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    let inGroup = false;
     const keepInGroup = (demos) => {
       const piece = firstMapPieceIn(written, demos);
-      if (piece) replaceInGroup(demo, piece);
+      if (piece && !inGroup) replaceInGroup(demo, piece);
+      inGroup ||= Boolean(piece);
     };
     // The scan doesn't add a piece that is in the queue already.
     keepInGroup(getDemos());
@@ -222,10 +231,14 @@ export function createQueueRepair({
         beforeGrouping: keepInGroup,
       });
     } finally {
-      endSwap(() => carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued));
       const elapsed = durationTextMs(progress.ms(job));
       progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length));
       logFrontendEvent(R.queueEndLog(name, elapsed));
+      endSwap(() => {
+        // Not done yet when the scan threw before its match grouping.
+        keepInGroup(getDemos());
+        carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
+      });
     }
     return true;
   }

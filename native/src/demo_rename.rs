@@ -18,7 +18,6 @@
 //! finds them.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use analysis::Team;
 use analysis::{Analysis, TeamTag};
@@ -895,7 +894,7 @@ pub fn undo_last_reporting(
     let mut again: Vec<(LoggedRename, Retry)> = Vec::new();
     // One for the pass, so a drive that is gone is asked once.
     let mut drives = FilePresence::new();
-    let missing_drive = logged::missing_drive_retry(log.created_unix_secs, SystemTime::now());
+    let missing_drive = logged::missing_drive_retry(log.created_unix_secs, now_unix_secs());
     for (i, logged) in log.renames.iter().rev().enumerate() {
         let pair = &logged.pair;
         let back = RenamePair {

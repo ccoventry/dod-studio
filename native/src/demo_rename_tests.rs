@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use super::*;
 use crate::test_support::Scratch;
 
@@ -1382,14 +1380,13 @@ fn an_undo_waits_for_the_drive_the_demo_is_on() {
 /// batches before it.
 #[test]
 fn an_undo_waits_a_month_for_a_drive() {
-    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-    let day = 24 * 60 * 60;
-    let retry = |days: u64| logged::missing_drive_retry(1_000_000_000 - days * day, now);
+    let (now, day) = (1_000_000_000, 24 * 60 * 60);
+    let retry = |days: u64| logged::missing_drive_retry(now - days * day, now);
     assert_eq!(retry(0), Retry::WhenItEnds);
     assert_eq!(retry(29), Retry::WhenItEnds);
     assert_eq!(retry(31), Retry::Unknown);
-    let tomorrow = logged::missing_drive_retry(1_000_000_000 + day, now);
-    assert_eq!(tomorrow, Retry::WhenItEnds, "the clock was set back");
+    let later = logged::missing_drive_retry(u64::MAX, now);
+    assert_eq!(later, Retry::WhenItEnds, "the clock was set back");
 }
 
 /// The log keeps the drive's own number, which tells another stick at its
@@ -1404,36 +1401,58 @@ fn a_rename_logs_the_volume_it_is_on() {
     assert_eq!(logged(&dir, "a.dem", "b.dem").volume, volume);
 }
 
+/// A batch of one demo renamed at `created` on a drive that is out.
 #[cfg(windows)]
-fn unix_now() -> u64 {
-    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    since.unwrap().as_secs()
+fn batch_on_a_missing_drive(created: u64) -> RenameLog {
+    let letter = ('D'..='Z')
+        .map(|l| format!("{l}:\\"))
+        .find(|root| std::fs::metadata(root).is_err())
+        .expect("a free drive letter");
+    RenameLog {
+        created_unix_secs: created,
+        undone: false,
+        retrying: false,
+        renames: vec![logged(Path::new(&letter), "a.dem", "b.dem")],
+        folded: Vec::new(),
+    }
 }
 
 /// Undo pressed twice with the drive out still offers it.
 #[cfg(windows)]
 #[test]
 fn an_undo_pressed_twice_with_the_drive_out_is_still_offered() {
-    let letter = ('D'..='Z')
-        .map(|l| format!("{l}:\\"))
-        .find(|root| std::fs::metadata(root).is_err())
-        .expect("a free drive letter");
     let dir = Scratch::new("rename_undo_twice");
     let (logs, records) = (dir.join("logs"), dir.join("records"));
     std::fs::create_dir(&logs).unwrap();
-    let log = RenameLog {
-        created_unix_secs: unix_now(),
-        undone: false,
-        retrying: false,
-        renames: vec![logged(Path::new(&letter), "a.dem", "b.dem")],
-        folded: Vec::new(),
-    };
+    let log = batch_on_a_missing_drive(now_unix_secs());
     save_log(&logs.join("rename_1.json"), &log).unwrap();
     for _ in 0..3 {
         let undone = undo_last(&logs, &records);
         assert!(undone.given_up.is_empty(), "{undone:?}");
         assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
     }
+}
+
+/// Past the month it is tried once more, and the batch before it is next.
+#[cfg(windows)]
+#[test]
+fn a_drive_out_for_a_month_no_longer_holds_back_older_renames() {
+    let dir = Scratch::new("rename_undo_month");
+    let (logs, records) = (dir.join("logs"), dir.join("records"));
+    std::fs::create_dir(&logs).unwrap();
+    let out = batch_on_a_missing_drive(2);
+    std::fs::write(dir.join("d.dem"), b"mine").unwrap();
+    let older = RenameLog {
+        created_unix_secs: 1,
+        renames: vec![logged(&dir, "c.dem", "d.dem")],
+        ..batch_on_a_missing_drive(1)
+    };
+    save_log(&logs.join("rename_2.json"), &out).unwrap();
+    save_log(&logs.join("rename_1.json"), &older).unwrap();
+    assert!(undo_last(&logs, &records).given_up.is_empty());
+    assert_eq!(undo_last(&logs, &records).given_up.len(), 1);
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "c.dem").as_deref(), Some("mine"));
 }
 
 /// A link and the demo it points at are one file, but not one name: the

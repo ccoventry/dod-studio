@@ -51,7 +51,7 @@ function app(scan) {
     removeDemo: (d) => { queue.demos = queue.demos.filter((x) => x !== d); },
     replaceDemos: (demos) => { queue.demos = demos; },
     scan: vi.fn(() => scan(queue)),
-    getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), pickedDemosPresent: vi.fn(),
+    getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), pickedDemosPresent: vi.fn(), replaceInGroup: vi.fn(),
   };
   return { demo, queue, wiring };
 }
@@ -108,13 +108,14 @@ describe.each(Object.keys(JOBS))('%s of a queued demo', (kind) => {
     expect(withSwappedDemos(queue.demos)).toBe(queue.demos);
   });
 
-  it('carries the marks when the scan throws after the new file came in', async () => {
+  it('carries the marks and the place in a group when the scan throws after the new file came in', async () => {
     const { demo, queue, wiring } = app(async (q) => {
       q.demos.push({ path: FIRST.path, map_name: 'dod_armory', streaks: [{ ...player, kills }] });
       throw new Error('test');
     });
     await expect(JOBS[kind](wiring, demo)).rejects.toThrow('test');
     expect(queue.demos.map((d) => d.path)).toEqual([FIRST.path]);
+    expect(wiring.replaceInGroup).toHaveBeenCalledWith(demo, queue.demos[0]);
     expect(queue.demos[0].streaks[0]).toMatchObject({ curation: 'Keep', notes: 'mine' });
   });
 });

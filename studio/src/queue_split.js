@@ -127,9 +127,11 @@ export function createQueueSplit({
     // there, or one written again under the name of a cut-short file, whose
     // row the scan reads again and keeps the work of.
     const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    let inGroup = false;
     const keepInGroup = (demos) => {
       const piece = firstMapPieceIn(written, demos);
-      if (piece) replaceInGroup(demo, piece);
+      if (piece && !inGroup) replaceInGroup(demo, piece);
+      inGroup ||= Boolean(piece);
     };
     // The scan doesn't add a piece that is in the queue already (#2368), so
     // that one takes the original's place in its group here.
@@ -148,8 +150,12 @@ export function createQueueSplit({
         beforeGrouping: keepInGroup,
       });
     } finally {
-      endSwap(() => carryWork(demo, written, queued));
       progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length, already.length));
+      endSwap(() => {
+        // Not done yet when the scan threw before its match grouping.
+        keepInGroup(getDemos());
+        carryWork(demo, written, queued);
+      });
     }
     return true;
   }

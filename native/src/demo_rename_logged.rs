@@ -3,7 +3,6 @@
 //! copy put in its place, or the same path on another USB stick.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,21 +11,20 @@ use crate::sys::volume::serial_of;
 
 use super::{NotDone, RenamePair, Retry};
 
-/// How long an Undo waits for a drive that is out: long enough to find the
-/// stick again, and not for ever, as one that is lost would hold back every
-/// batch before it.
-const WAITS_FOR_ITS_DRIVE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long after a rename its Undo waits for a drive that is out: long enough
+/// to find the stick again, and not for ever, as one that is lost would hold
+/// back every batch before it.
+const WAITS_FOR_ITS_DRIVE_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// Whether a rename of the batch made at `created_unix_secs` waits while its
-/// drive is out or another has its letter, however often Undo is pressed, as
-/// the reason given promises. Past [`WAITS_FOR_ITS_DRIVE`] it is tried once
-/// more, then given up.
-pub(super) fn missing_drive_retry(created_unix_secs: u64, now: SystemTime) -> Retry {
-    let created = SystemTime::UNIX_EPOCH + Duration::from_secs(created_unix_secs);
-    match now.duration_since(created) {
-        Ok(age) if age > WAITS_FOR_ITS_DRIVE => Retry::Unknown,
-        // Within it, or the clock was set back since.
-        _ => Retry::WhenItEnds,
+/// drive is out or another has its letter, however often Undo is pressed. Past
+/// [`WAITS_FOR_ITS_DRIVE_SECS`] it is tried once more, then given up. A batch
+/// from later than `now` (the clock was set back since) waits.
+pub(super) fn missing_drive_retry(created_unix_secs: u64, now_unix_secs: u64) -> Retry {
+    if now_unix_secs.saturating_sub(created_unix_secs) > WAITS_FOR_ITS_DRIVE_SECS {
+        Retry::Unknown
+    } else {
+        Retry::WhenItEnds
     }
 }
 
