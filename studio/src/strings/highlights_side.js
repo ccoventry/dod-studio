@@ -78,7 +78,7 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
       },
       SAME_HIGHLIGHT: {
         badgeTitle: (...args) => tickAll(SAME.badgeTitle(...args)),
-        CHECKBOX_TITLE: tickAll(SAME.CHECKBOX_TITLE),
+        CHECKBOX_TITLE: tickAll(SAME.CHECKBOX_TITLE).replace('in the queue', 'in the list'),
         OTHER_COPY_SKIP_CHECKBOX_TITLE: tickAll(SAME.OTHER_COPY_SKIP_CHECKBOX_TITLE),
         conflictTitle: (...args) => tickAll(SAME.conflictTitle(...args)),
       },

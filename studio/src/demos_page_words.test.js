@@ -130,6 +130,7 @@ describe('the Demos page\'s words, said from the catalog', () => {
   it('reach the texts of a question with a title and a message', () => {
     expect(STRINGS.REPAIR.repairFirstOffer(1, 1, false, 1).message).toContain('add it to the list again');
     expect(STRINGS.SAME_HIGHLIGHT.undoGone('a', 'b')).toContain('the list changed since');
+    expect(STRINGS.HIGHLIGHTS_SIDE.INSTEAD.SAME_HIGHLIGHT.CHECKBOX_TITLE).toContain('in the list has this highlight');
     expect(STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK).toContain('are in the open project, or');
   });
 
