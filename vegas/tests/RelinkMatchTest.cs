@@ -532,7 +532,7 @@ public static class RelinkMatchTest
         Check("a clean run has no left-off line", false, EntryPoint.Summary(new EntryPoint.Summed(), new EntryPoint.RelinkList(), 12).Contains("no nameplate"));
         Check("the end box names a wrong-size file", true, text.Contains(@"R05.mov (H:\m\R06.mov)"));
         Check("the unused hint warns Remove All Unused Media takes more", true, text.Contains("also removes any other unused media"));
-        Check("the end box names the script's revision", true, text.Contains("Script 2026-12-08c (#1526)"));
+        Check("the end box names the script's revision", true, text.Contains("Script 2026-12-24 (#2067)"));
 
         EntryPoint.Summed many = new EntryPoint.Summed();
         for (int i = 1; i <= 30; i++) many.Unsure.Add("clip" + i.ToString("00") + ".mov");
