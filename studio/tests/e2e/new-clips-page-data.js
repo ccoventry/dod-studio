@@ -1,6 +1,7 @@
 // The new look's Clips page with a clip in each state, for new-clips-page.spec.js.
 // Mocked IPC only; every demo, player and clip is made up.
 import { expect } from './fixtures.js';
+import { pressMenuButton } from './menu_press.js';
 import { bootList } from './new-demos-list-data.js';
 
 const DAY_MS = 86_400_000;
@@ -96,7 +97,7 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
       changed_demos: () => [],
       locate_missing_demos: () => [],
       steam_state: () => 'ready',
-      locate_rendered_videos: ({ paths }) => paths,
+      locate_rendered_videos: ({ videos }) => videos.map((video) => video.path),
       get_render_jobs: () => list,
       queue_render_batch: ({ payload }) => {
         payload.render_directories.forEach((folder) => {
@@ -120,10 +121,5 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
 /** The backend's word on the render list, which it sends at each change. */
 export const sendJobs = (page, jobs) => page.evaluate((list) => window.__mockEmit('render_jobs_snapshot', list), jobs);
 
-/** Opens a clip's ⋯ menu. Any scroll closes it, so the row is brought into view first. */
-export async function openMenu(clip) {
-  const more = clip.locator('.clip-more');
-  await more.scrollIntoViewIfNeeded();
-  await more.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
-  await more.click();
-}
+/** Opens a clip's ⋯ menu. */
+export const openMenu = (clip) => pressMenuButton(clip.locator('.clip-more'));

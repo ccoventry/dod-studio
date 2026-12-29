@@ -640,12 +640,12 @@ export async function takePovOwnSprayNotice() {
 }
 
 /** The settings values this version couldn't read, as paths into the
- *  settings file: the list once after the load, then empty (#1623). */
-export async function takeUnreadSettingsNotice() {
-  return invoke('take_unread_settings_notice')
+ *  settings file (#1623), or null when it couldn't be asked. */
+export async function unreadSettingsPaths() {
+  return invoke('unread_settings_paths')
     .catch((err) => {
-      console.error("IPC Execution Error (take_unread_settings_notice):", err);
-      return [];
+      console.error("IPC Execution Error (unread_settings_paths):", err);
+      return null;
     });
 }
 
@@ -1184,11 +1184,11 @@ export async function takeCaptureStates(takeFolders) {
     });
 }
 
-/** The project's rendered videos (#1264): where each of `paths` is now, in
- *  order, the path itself, the same file name found in a render export
- *  folder, or null when missing. Resolves to null when the lookup failed. */
-export async function locateRenderedVideos(paths) {
-  return invoke("locate_rendered_videos", { paths })
+/** Where each of the project's rendered `videos` (`videoToLocate`) is now (#1264),
+ *  in order: its own path, the file of its name in a render export folder that is
+ *  it, or null when missing. Resolves to null when the lookup failed. */
+export async function locateRenderedVideos(videos) {
+  return invoke("locate_rendered_videos", { videos })
     .catch((err) => {
       console.error("IPC Execution Error (locate_rendered_videos):", err);
       return null;
