@@ -5,7 +5,7 @@ use std::fmt::Display;
 
 use hl_demo_auditor::Likeness;
 
-use crate::demo_backup::{CopyReport, Scan, ScannedDemo};
+use crate::demo_backup::{CompareReport, CopyReport, FailedDemo, Scan, ScannedDemo};
 use crate::utils::duration_text::duration_text;
 use crate::utils::plural::counted;
 
@@ -15,8 +15,8 @@ const BYTES_PER_GB: f64 = 1024.0 * BYTES_PER_MB;
 /// The most folders the activity log names as left out of one scan.
 const LEFT_OUT_NAMED: usize = 5;
 
-/// The most demos the activity log names as failed in one job; the rest are
-/// counted.
+/// The most demos the activity log names as failed or different in one job; the
+/// rest are counted.
 const FAILED_LINES: usize = 20;
 
 fn demos(count: usize) -> String {
@@ -94,7 +94,7 @@ pub fn leads_back(folder: impl Display) -> String {
 /// Another program has the demo open to write.
 pub fn being_written(path: impl Display) -> String {
     format!(
-        "{path} is being written to by another program. If the game is recording it, back it up once that has ended."
+        "{path} is being written to by another program. If the game is recording it, wait until that has ended."
     )
 }
 
@@ -118,9 +118,9 @@ pub fn no_room(folder: impl Display, needed: u64, headroom: u64, free: u64) -> S
     )
 }
 
-/// The original was written to while it was copied.
-pub fn changed_while_copied(path: impl Display) -> String {
-    format!("{path} changed while it was being copied. Try again in a moment.")
+/// A file was written to while it was copied or compared.
+pub fn changed_meanwhile(path: impl Display) -> String {
+    format!("{path} changed while Studio was reading it. Try again in a moment.")
 }
 
 /// The copy can't be read back; it was removed again.
@@ -167,12 +167,16 @@ pub fn scan_cancelled(secs: f64) -> String {
 pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
     let count = |which: fn(&ScannedDemo) -> bool| scan.demos.iter().filter(|d| which(d)).count();
     // As `backup_logic.js`'s demoState has them.
-    let is_backed_up = |d: &ScannedDemo| d.copies.iter().any(|c| !c.may_be_demo);
-    let backed_up = scan.demos.iter().filter(|d| is_backed_up(d)).count();
-    let size_only = count(|d| {
-        let mut copies = d.copies.iter().filter(|c| !c.may_be_demo).peekable();
-        copies.peek().is_some() && copies.all(|c| c.likeness == Likeness::SizeOnly)
-    });
+    let surest = |d: &ScannedDemo| {
+        let sure = d.copies.iter().filter(|c| !c.may_be_demo);
+        sure.map(|c| c.likeness).min()
+    };
+    let matched = |by: Likeness| {
+        let demos = scan.demos.iter();
+        demos.filter(|d| surest(d) == Some(by)).count()
+    };
+    let (whole, ends) = (matched(Likeness::Whole), matched(Likeness::Ends));
+    let size_only = matched(Likeness::SizeOnly);
     let in_doubt = count(|d| !d.copies.is_empty() && d.copies.iter().all(|c| c.may_be_demo));
     let unreadable = count(|d| d.unreadable);
     let not_there = if scan.missing_backups.is_empty() {
@@ -195,10 +199,10 @@ pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
         count => format!(", {count} with only a match that may be the demo itself"),
     };
     format!(
-        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable{not_sure}; opened {}, the rest remembered{not_there}{unread}{}",
+        "[demo backup] compared in {}: {}, {whole} backed up, {ends} matched by start and end, {size_only} by size only, {} not backed up, {unreadable} unreadable{not_sure}; opened {}, the rest remembered{not_there}{unread}{}",
         duration_text(secs),
         demos(scan.demos.len()),
-        scan.demos.len() - backed_up - in_doubt - unreadable,
+        scan.demos.len() - whole - ends - size_only - in_doubt - unreadable,
         counted(reads, "file", "files"),
         left_out(&scan.left_out),
     )
@@ -233,21 +237,74 @@ pub fn copy_not_started(why: impl Display) -> String {
     format!("[demo backup] nothing copied: {why}")
 }
 
+/// A line for each failure, up to [`FAILED_LINES`]; `what` wasn't done.
+fn failed(demos: &[FailedDemo], what: &str) -> Vec<String> {
+    named(demos, &format!("not {what}"), |demo| demo.why.clone())
+}
+
+/// A line for each of `items`, up to [`FAILED_LINES`], and how many more.
+fn named<T>(items: &[T], what: &str, text: impl Fn(&T) -> String) -> Vec<String> {
+    let mut lines: Vec<String> = items
+        .iter()
+        .take(FAILED_LINES)
+        .map(|item| format!("[demo backup] {what}: {}", text(item)))
+        .collect();
+    if items.len() > FAILED_LINES {
+        lines.push(format!(
+            "[demo backup] and {} more {what}",
+            items.len() - FAILED_LINES
+        ));
+    }
+    lines
+}
+
+/// Comparing a file whole would download it.
+pub fn only_in_the_cloud(path: impl Display) -> String {
+    format!("{path} is only in the cloud, and comparing it would download it.")
+}
+
+/// A match is the demo by another path, since the scan.
+pub fn is_the_demo(path: impl Display) -> String {
+    format!("{path} is the demo itself by another path, so it is no backup.")
+}
+
+pub fn compare_started(count: usize) -> String {
+    format!(
+        "[demo backup] comparing {} with their copies whole",
+        demos(count)
+    )
+}
+
+pub fn compare_not_started(why: impl Display) -> String {
+    format!("[demo backup] nothing compared whole: {why}")
+}
+
+/// How a compare job ended: a line for each copy that differs and each failure,
+/// then what it came to.
+pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
+    let (same, differ): (Vec<_>, Vec<_>) = report.compared.iter().partition(|c| c.same);
+    let mut lines = named(&differ, "different", |c| {
+        format!("{} is not the same as {}", c.copy, c.demo)
+    });
+    lines.extend(failed(&report.failed, "compared"));
+    let ended = match report.cancelled {
+        true => "comparing whole cancelled",
+        false => "compared whole",
+    };
+    lines.push(format!(
+        "[demo backup] {ended} after {}: {} the same, {} different, {} not compared",
+        duration_text(secs),
+        same.len(),
+        differ.len(),
+        report.failed.len()
+    ));
+    lines
+}
+
 /// How a copy job ended: a line for each failure, up to [`FAILED_LINES`], then
 /// what it came to.
 pub fn copy_ended(report: &CopyReport, secs: f64) -> Vec<String> {
-    let mut lines: Vec<String> = report
-        .failed
-        .iter()
-        .take(FAILED_LINES)
-        .map(|failed| format!("[demo backup] not copied: {}", failed.why))
-        .collect();
-    if report.failed.len() > FAILED_LINES {
-        lines.push(format!(
-            "[demo backup] and {} more not copied",
-            report.failed.len() - FAILED_LINES
-        ));
-    }
+    let mut lines = failed(&report.failed, "copied");
     let made = report.copied.iter().filter(|c| c.made).count();
     if report.read_from_drive < made {
         lines.push(
@@ -273,7 +330,7 @@ pub fn copy_ended(report: &CopyReport, secs: f64) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::demo_backup::{BackupCopy, CopiedDemo, FailedDemo, ScannedDemo};
+    use crate::demo_backup::{BackupCopy, ComparedCopy, CopiedDemo};
 
     #[test]
     fn a_scan_counts_what_is_backed_up_and_names_what_it_could_not_look_in() {
@@ -297,24 +354,26 @@ mod tests {
                 demo(&[Likeness::Ends, Likeness::SizeOnly]),
                 demo(&[Likeness::SizeOnly]),
                 demo(&[]),
+                demo(&[Likeness::Whole, Likeness::Ends]),
             ],
             ..Scan::default()
         };
         assert_eq!(
             scan_ended(&scan, 4, 2.1),
-            "[demo backup] compared in 2.1 s: 3 demos, 2 backed up (1 by size only), 1 not, 0 unreadable; opened 4 files, the rest remembered"
+            "[demo backup] compared in 2.1 s: 4 demos, 1 backed up, 1 matched by start and end, 1 by size only, 1 not backed up, 0 unreadable; opened 4 files, the rest remembered"
         );
         scan.unread_backups = vec!["E:/x.dem".into()];
         // Its other copy is matched by its size.
         scan.demos[0].copies[0].may_be_demo = true;
         assert!(
-            scan_ended(&scan, 4, 2.1)
-                .contains("2 backed up (2 by size only), 1 not, 0 unreadable;")
+            scan_ended(&scan, 4, 2.1).contains(
+                "1 backed up, 0 matched by start and end, 2 by size only, 1 not backed up,"
+            )
         );
         scan.demos[1].copies[0].may_be_demo = true;
         let line = scan_ended(&scan, 4, 2.1);
         assert!(line.contains(
-            "1 backed up (1 by size only), 1 not, 0 unreadable, 1 with only a match that may be the demo itself;"
+            "1 by size only, 1 not backed up, 0 unreadable, 1 with only a match that may be the demo itself;"
         ));
         assert!(line.ends_with("; 1 file in the backup folders couldn't be read"));
         scan.unread_backups.clear();
@@ -357,6 +416,31 @@ mod tests {
         report.read_from_drive = 2;
         report.stopped = Some("it is gone".into());
         assert!(copy_ended(&report, 2.1)[0].contains("stopped (it is gone) after 2.1 s"));
+    }
+
+    #[test]
+    fn a_compare_names_the_copies_that_differ() {
+        let compared = |copy: &str, same| ComparedCopy {
+            demo: "D:/a.dem".into(),
+            copy: copy.into(),
+            same,
+        };
+        let report = CompareReport {
+            compared: vec![compared("E:/1.dem", false), compared("E:/2.dem", true)],
+            failed: vec![FailedDemo {
+                path: "D:/b.dem".into(),
+                why: "why".into(),
+            }],
+            cancelled: false,
+        };
+        assert_eq!(
+            compare_ended(&report, 2.1),
+            [
+                "[demo backup] different: E:/1.dem is not the same as D:/a.dem",
+                "[demo backup] not compared: why",
+                "[demo backup] compared whole after 2.1 s: 1 the same, 1 different, 1 not compared",
+            ]
+        );
     }
 
     #[test]

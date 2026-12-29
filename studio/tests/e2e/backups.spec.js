@@ -34,6 +34,7 @@ async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states
       demo_backup_folders: ({ folders: asked }) => (asked.some((f) => silent.includes(f)) ? new Promise(() => {}) : asked.map((path) => states.find((s) => s.path === path) ?? { path, exists: false, free_bytes: null })),
       scan_demo_backups: held('Check'),
       copy_demo_backups: held('Copy'),
+      compare_demo_backups: held('Compare'),
     };
   }, { folders, backups, states, picked, silent });
   await page.goto('/index.html');
@@ -243,6 +244,35 @@ test('what the check could not look at stays named after a backup', async ({ pag
   await finish(page, 'Copy', { copied: [{ from: FOUND[1].path, to: `${USB}\\Demos\\flash.dem`, made: true }], failed: [], cancelled: false, stopped: null });
   await expect(status(page)).toContainText('1 demo copied and checked');
   await expect(status(page)).toContainText(warnings);
+});
+
+test('a copy that only looks right is backed up once it was compared in full', async ({ page }) => {
+  await openTab(page);
+  await check(page);
+  await expect(page.locator('#backup-compare-btn')).toBeHidden();
+  const looks = (name) => demo(name, [{ path: `${USB}\\league\\${name}`, likeness: 'ends' }]);
+  await check(page, found([looks('flash.dem'), looks('kalt.dem')]));
+  await expect(rows(page).locator('.backup-state')).toHaveText(['Looks backed up', 'Looks backed up']);
+  await expect(status(page)).toContainText('2 demos: 0 backed up, 0 not backed up, 2 look backed up.');
+  await expect(page.locator('#backup-copy-btn')).toBeDisabled();
+  await page.getByRole('button', { name: 'Compare 2 Demos in Full' }).click();
+  await expect(page.locator('#backup-check-btn')).toBeDisabled();
+  await page.evaluate((mb) => window.__mockEmit('demo_backup_compare_progress', { file: 'flash.dem', demo: 1, demos: 2, done_bytes: 40 * mb, total_bytes: 160 * mb }), MB);
+  await expect(status(page)).toContainText('Comparing 1 of 2 in full: 40.0 MB of 160.0 MB');
+  const [flash, kalt] = [looks('flash.dem'), looks('kalt.dem')];
+  await finish(page, 'Compare', {
+    compared: [{ demo: flash.path, copy: flash.copies[0].path, same: true }, { demo: kalt.path, copy: kalt.copies[0].path, same: false }],
+    failed: [],
+    cancelled: false,
+  });
+  await expect(status(page)).toHaveText(/^Compared in full in \d+\.\d s: 1 demo is backed up, 1 copy is not the same \(see the list\)\.$/);
+  await expect(rows(page).locator('.backup-state')).toHaveText(['Not backed up', 'Backed up']);
+  await expect(rows(page).nth(0)).toContainText(`Not the same as this demo, so no backup of it: ${USB}\\league\\kalt.dem`);
+  await expect(page.locator('#backup-compare-btn')).toBeHidden();
+  await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 1 Demo');
+  expect(await calls(page, 'compare_demo_backups')).toEqual([{
+    demos: [flash, kalt].map((d) => ({ demo: d.path, copies: [d.copies[0].path] })), folders: [DEMOS], backups: [USB, CLOUD],
+  }]);
 });
 
 test('a match that may be the demo itself is no backup', async ({ page }) => {

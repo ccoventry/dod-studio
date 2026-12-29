@@ -1478,6 +1478,17 @@ export async function scanDemoBackups(folders, backups) {
     });
 }
 
+/** Compares each of `demos` (`[{ demo, copies }]`, paths) with its copies
+ *  whole, until one is the same. Resolves `{ compared: [{ demo, copy, same }],
+ *  failed: [{ path, why }], cancelled }`. */
+export async function compareDemoBackups({ demos, folders, backups }) {
+  return invoke("compare_demo_backups", { demos, folders, backups })
+    .catch((err) => {
+      console.error("IPC Execution Error (compare_demo_backups):", err);
+      throw err;
+    });
+}
+
 /** Copies `demos`, found in `folders`, to the `backup` folder. Resolves
  *  `{ copied: [{ from, to, made }], failed: [{ path, why }], cancelled, stopped }`. */
 export async function copyDemoBackups({ demos, folders, backup }) {
@@ -1488,7 +1499,7 @@ export async function copyDemoBackups({ demos, folders, backup }) {
     });
 }
 
-/** Resolves false when no scan or copy ran. */
+/** Resolves false when no job ran. */
 export async function cancelDemoBackup() {
   return invoke("cancel_demo_backup")
     .catch((err) => {

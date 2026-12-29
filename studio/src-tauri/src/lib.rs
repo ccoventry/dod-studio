@@ -430,6 +430,7 @@ pub fn run() {
             audit_cmd::cancel_audit,
             demo_backup_manager::demo_backup_folders,
             demo_backup_manager::scan_demo_backups,
+            demo_backup_manager::compare_demo_backups,
             demo_backup_manager::copy_demo_backups,
             demo_backup_manager::cancel_demo_backup,
             crash_maps_manager::crash_map_warnings,

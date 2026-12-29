@@ -11,31 +11,32 @@
 //! contents is used as it is, and of two demos with the same contents in one
 //! job only the first is copied.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use hl_demo_auditor::{
-    ContentHasher, ContentHashes, KeyCache, Stamp, canonical_unopened, stamp_unopened,
-};
+use hl_demo_auditor::{ContentHasher, ContentHashes, KeyCache, canonical_unopened, stamp_unopened};
 use serde::Serialize;
 
 use super::layout::{Layout, Root, outermost_listed};
 use super::own_folder::{Drives, OwnFolders, Pair};
+use super::whole_read::{
+    ReadError, ReadWhole, check_cancel, hash_file, open_unwritten, read_error,
+};
 use super::{BackupError, check_folders, text};
 use crate::log_markdown;
 use crate::messages::demo_backup as messages;
 use crate::shared::audit_keys;
-use crate::shared::drive_read::{AlignedBuffer, DriveFile};
+use crate::shared::drive_read::DriveFile;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::{
     CHUNK_BYTES, PARTIAL_SUFFIX, PartialCopy, file_name_of, names_for, remove_left_behind, stamp_of,
 };
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_identity::is_same_file;
-use crate::sys::file_in_use::{is_in_use, retry_while_in_use};
+use crate::sys::file_in_use::retry_while_in_use;
 use crate::sys::file_move::move_no_replace;
 use crate::sys::one_folder::Folders;
 
@@ -112,7 +113,8 @@ pub struct CopyProgress {
 /// Why a demo has no copy.
 #[derive(Debug)]
 enum CopyError {
-    Cancelled,
+    /// Reading it, or the file it is compared with, failed or was cancelled.
+    Read(ReadError),
     /// Not in one of the scanned folders, or not a demo.
     NotFromScan(PathBuf),
     /// The scanned folder it is in isn't there any more.
@@ -121,12 +123,6 @@ enum CopyError {
     LeadsBack(PathBuf),
     /// A file there may be the demo itself, in a folder with two names.
     MayBeDemo(PathBuf),
-    /// Another program has it open to write: a demo being recorded.
-    InUse(PathBuf),
-    Read {
-        path: PathBuf,
-        source: io::Error,
-    },
     Write {
         path: PathBuf,
         source: io::Error,
@@ -136,8 +132,6 @@ enum CopyError {
         needed: u64,
         free: u64,
     },
-    /// The original was written to while it was copied.
-    Changed(PathBuf),
     /// The copy doesn't read back as what was written.
     CopyDiffers(PathBuf),
     /// The copy can't be read back.
@@ -150,21 +144,17 @@ enum CopyError {
 impl std::fmt::Display for CopyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
-            // Told by the report's `cancelled`, never shown.
-            Self::Cancelled => "cancelled".to_string(),
+            Self::Read(e) => return e.fmt(f),
             Self::NotFromScan(path) => messages::not_from_scan(path.display()),
             Self::FolderGone(path) => messages::folder_gone(path.display()),
             Self::LeadsBack(path) => messages::leads_back(path.display()),
             Self::MayBeDemo(path) => messages::may_be_the_demo(path.display()),
-            Self::InUse(path) => messages::being_written(path.display()),
-            Self::Read { path, source } => messages::could_not_read(path.display(), source),
             Self::Write { path, source } => messages::could_not_write(path.display(), source),
             Self::NoRoom {
                 folder,
                 needed,
                 free,
             } => messages::no_room(folder.display(), *needed, FREE_SPACE_HEADROOM_BYTES, *free),
-            Self::Changed(path) => messages::changed_while_copied(path.display()),
             Self::CopyDiffers(path) => messages::copy_differs(path.display()),
             Self::ReadBack { path, source } => {
                 messages::could_not_read_back(path.display(), source)
@@ -177,11 +167,16 @@ impl std::fmt::Display for CopyError {
 impl std::error::Error for CopyError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Read { source, .. }
-            | Self::Write { source, .. }
-            | Self::ReadBack { source, .. } => Some(source),
+            Self::Read(e) => e.source(),
+            Self::Write { source, .. } | Self::ReadBack { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+impl From<ReadError> for CopyError {
+    fn from(e: ReadError) -> Self {
+        Self::Read(e)
     }
 }
 
@@ -314,13 +309,6 @@ struct CopyJob<'a, 't> {
     at: CopyProgress,
 }
 
-/// What a read of all of a file found, and the file's stamp from before it.
-#[derive(Clone, Copy)]
-struct ReadWhole {
-    stamp: Stamp,
-    hashes: ContentHashes,
-}
-
 /// A copy written and read back, not yet under its own name.
 struct CheckedCopy {
     partial: PartialCopy,
@@ -341,7 +329,7 @@ impl CopyJob<'_, '_> {
                         self.save_cache();
                     }
                 }
-                Err(CopyError::Cancelled) => {
+                Err(CopyError::Read(ReadError::Cancelled)) => {
                     report.cancelled = true;
                     return report;
                 }
@@ -427,14 +415,14 @@ impl CopyJob<'_, '_> {
                         Ok(there) if there.hashes == demo.hashes => {
                             // Reading the other one can take minutes.
                             if stamp_unopened(source) != Some(demo.stamp) {
-                                return Err(CopyError::Changed(source.to_path_buf()));
+                                return Err(ReadError::Changed(source.to_path_buf()).into());
                             }
-                            self.remember(source, demo);
-                            self.remember(&to, there);
+                            demo.remember(source, self.tools.cache);
+                            there.remember(&to, self.tools.cache);
                             self.made.push((there.hashes, to.clone()));
                             return Ok(copied(source, &to, false));
                         }
-                        Err(CopyError::Cancelled) => return Err(CopyError::Cancelled),
+                        Err(e @ ReadError::Cancelled) => return Err(e.into()),
                         _ => {}
                     }
                 }
@@ -468,13 +456,6 @@ impl CopyJob<'_, '_> {
             path: folder,
             source: io::ErrorKind::AlreadyExists.into(),
         })
-    }
-
-    fn check_cancel(&self) -> Result<(), CopyError> {
-        if self.tools.cancel.load(Ordering::Relaxed) {
-            return Err(CopyError::Cancelled);
-        }
-        Ok(())
     }
 
     fn step(&mut self, step: CopyStep) {
@@ -519,7 +500,7 @@ impl CopyJob<'_, '_> {
         let mut chunk = vec![0; CHUNK_BYTES];
         let mut copied_bytes = 0;
         loop {
-            self.check_cancel()?;
+            check_cancel(self.tools.cancel)?;
             let n = input.read(&mut chunk).map_err(read_error(source))?;
             if n == 0 {
                 break;
@@ -535,11 +516,11 @@ impl CopyJob<'_, '_> {
         }
         // On the disk before it is read back and gets a demo's name.
         partial.file.sync_all().map_err(write_error(&named))?;
-        self.check_cancel()?;
-        let changed = || CopyError::Changed(source.to_path_buf());
+        check_cancel(self.tools.cancel)?;
+        let changed = || ReadError::Changed(source.to_path_buf());
         let hashes = hasher.finish().map_err(|_| changed())?;
         if stamp_of(source).map_err(read_error(source))? != before {
-            return Err(changed());
+            return Err(changed().into());
         }
         self.step(CopyStep::Checking);
         let half_done = self.finished_bytes + size / 2;
@@ -551,20 +532,26 @@ impl CopyJob<'_, '_> {
             .map_err(not_read_back)?;
         let is_from_drive = copy.is_past_memory();
         let copy_size = copy.len().map_err(not_read_back)?;
-        let read_back = self
-            .hash_file(copy, copy_size, &partial.path, |bytes| {
-                half_done + bytes / 2
-            })
-            .map_err(|e| match e {
-                CopyError::Read { source, .. } => not_read_back(source),
-                other => other,
-            })?;
+        let CopyTools {
+            cancel, progress, ..
+        } = &mut *self.tools;
+        let at = &mut self.at;
+        let mut on_bytes = |bytes| {
+            at.done_bytes = half_done + bytes / 2;
+            progress(at);
+        };
+        let read_back = hash_file(copy, copy_size, &partial.path, cancel, &mut on_bytes).map_err(
+            |e| match e {
+                ReadError::Failed { source, .. } => not_read_back(source),
+                other => other.into(),
+            },
+        )?;
         if read_back != hashes {
             return Err(CopyError::CopyDiffers(named));
         }
         self.read_from_drive += usize::from(is_from_drive);
         if let Some(stamp) = stamp {
-            self.remember(source, ReadWhole { stamp, hashes });
+            ReadWhole { stamp, hashes }.remember(source, self.tools.cache);
         }
         Ok(CheckedCopy { partial, hashes })
     }
@@ -642,76 +629,29 @@ impl CopyJob<'_, '_> {
 
     /// `path`'s hashes, to compare it with another file. The bar stays where
     /// it is: how much there is to compare isn't known ahead.
-    fn compare_hashes(&mut self, path: &Path) -> Result<ReadWhole, CopyError> {
-        let file = open_unwritten(path)?;
-        let size = file.metadata().map_err(read_error(path))?.len();
-        self.compare_file(file, size, path)
+    fn compare_hashes(&mut self, path: &Path) -> Result<ReadWhole, ReadError> {
+        self.compare_with(path, ReadWhole::of)
     }
 
-    /// [`Self::compare_hashes`] of a file already in the backup folder, read
-    /// from its drive: Windows can still hold what an earlier job wrote there.
-    fn compare_from_drive(&mut self, path: &Path) -> Result<ReadWhole, CopyError> {
-        // Keeps writers out while the other handle reads.
-        let _unwritten = open_unwritten(path)?;
-        let file = DriveFile::open(path, CHUNK_BYTES).map_err(read_error(path))?;
-        let size = file.len().map_err(read_error(path))?;
-        self.compare_file(file, size, path)
+    /// [`Self::compare_hashes`] of a file already in the backup folder.
+    fn compare_from_drive(&mut self, path: &Path) -> Result<ReadWhole, ReadError> {
+        self.compare_with(path, ReadWhole::from_drive)
     }
 
-    /// `file`, open at `path`, read whole. Refused when it changes meanwhile.
-    fn compare_file(
+    fn compare_with(
         &mut self,
-        file: impl Read,
-        size: u64,
         path: &Path,
-    ) -> Result<ReadWhole, CopyError> {
+        read: fn(&Path, &AtomicBool, &mut dyn FnMut(u64)) -> Result<ReadWhole, ReadError>,
+    ) -> Result<ReadWhole, ReadError> {
         self.step(CopyStep::Comparing);
-        let done = self.at.done_bytes;
-        let changed = || CopyError::Changed(path.to_path_buf());
-        let stamp = stamp_unopened(path).ok_or_else(changed)?;
-        let hashes = self.hash_file(file, size, path, |_| done)?;
-        match stamp_unopened(path) == Some(stamp) {
-            true => Ok(ReadWhole { stamp, hashes }),
-            false => Err(changed()),
-        }
+        let CopyTools {
+            cancel, progress, ..
+        } = &mut *self.tools;
+        let at = &self.at;
+        read(path, cancel, &mut |_| progress(at))
     }
 
-    /// The hashes of `file`, open at `path` and `size` bytes long, all of it
-    /// read; `done_bytes` turns the bytes read so far into the job's progress.
-    fn hash_file(
-        &mut self,
-        mut file: impl Read,
-        size: u64,
-        path: &Path,
-        done_bytes: impl Fn(u64) -> u64,
-    ) -> Result<ContentHashes, CopyError> {
-        let mut hasher = ContentHasher::new(size);
-        // The copy's read back takes no other buffer (`DriveFile`).
-        let mut chunk = AlignedBuffer::new(CHUNK_BYTES);
-        let mut read_bytes = 0;
-        loop {
-            self.check_cancel()?;
-            let n = file.read(chunk.as_mut()).map_err(read_error(path))?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(chunk.filled(n));
-            read_bytes += n as u64;
-            self.at.done_bytes = done_bytes(read_bytes);
-            (self.tools.progress)(&self.at);
-        }
-        hasher.finish().map_err(read_error(path))
-    }
-
-    /// Keeps what a read of all of `path` found for the next scan, under the
-    /// name the scan looks it up by.
-    fn remember(&mut self, path: &Path, read: ReadWhole) {
-        let path = canonical_unopened(path);
-        let ReadWhole { stamp, hashes } = read;
-        self.tools.cache.remember_contents(&path, stamp, hashes);
-    }
-
-    /// [`Self::remember`] for the copy of `source` just made at `to`.
+    /// Keeps for the next scan that `to` was just made from `source`.
     fn remember_copy(&mut self, to: &Path, hashes: ContentHashes, source: &Path) {
         if let Some(stamp) = stamp_unopened(to) {
             let (to, demo) = (canonical_unopened(to), canonical_unopened(source));
@@ -728,42 +668,11 @@ impl CopyJob<'_, '_> {
     }
 }
 
-/// Opens a demo to read while nobody writes to it: one the game still records
-/// has a size and a date that can stand still for as long as a copy takes, and
-/// half a demo would be backed up as the whole one. Only Windows can refuse a
-/// writer; it also keeps one out until the copy is made.
-fn open_unwritten(path: &Path) -> Result<File, CopyError> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 1;
-        const FILE_SHARE_DELETE: u32 = 4;
-        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
-    }
-    options.open(path).map_err(|e| {
-        if is_in_use(&e) {
-            CopyError::InUse(path.to_path_buf())
-        } else {
-            read_error(path)(e)
-        }
-    })
-}
-
 fn copied(from: &Path, to: &Path, made: bool) -> CopiedDemo {
     CopiedDemo {
         from: text(from),
         to: text(to),
         made,
-    }
-}
-
-fn read_error(path: &Path) -> impl Fn(io::Error) -> CopyError {
-    let path = path.to_path_buf();
-    move |source| CopyError::Read {
-        path: path.clone(),
-        source,
     }
 }
 

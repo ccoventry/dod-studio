@@ -4784,8 +4784,8 @@ button.setup-skip:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.backup-state-contents { color: var(--ok-update); }
-.backup-state-size { color: var(--info); }
+.backup-state-whole { color: var(--ok-update); }
+.backup-state-ends, .backup-state-size { color: var(--info); }
 .backup-state-missing, .backup-state-doubt { color: var(--warn-note); }
 .backup-state-unreadable { color: var(--danger-pale); }
 

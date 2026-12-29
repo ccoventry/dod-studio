@@ -2,8 +2,9 @@
 // The Demo Auditor's Backups tab (#1331): which demos have a copy in a backup
 // folder, and Back Up, which copies the ones that don't. Check Backups only
 // compares; nothing is copied until Back Up is pressed, and nothing is ever
-// moved, replaced or deleted (native::demo_backup). A copy counts once it was
-// read back, so a row turns to Backed up only then. A job's result shows as
+// moved, replaced or deleted (native::demo_backup). A row says Backed up only
+// once every byte of a copy was compared: as Studio makes one, or by Compare in
+// Full for a file that only looks like a copy. A job's result shows as
 // soon as it is known: asking the backup folders' drives again can take a
 // while when one is a network drive that is off, so nothing waits for that.
 //
@@ -12,13 +13,13 @@
 
 import { listen } from '@tauri-apps/api/event';
 import {
-  cancelDemoBackup, copyDemoBackups, demoBackupFolders, revealInExplorer, scanDemoBackups,
+  cancelDemoBackup, compareDemoBackups, copyDemoBackups, demoBackupFolders, revealInExplorer, scanDemoBackups,
 } from './ipc_bridge.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
-  afterCopy, backupTotals, copyProgressView, copyQuestion, copyResultLine, demoState, demosToCopy,
-  goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyProgressView,
+  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
 import { createFolderList } from './folder_list.js';
@@ -51,6 +52,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   const $ = (id) => document.querySelector(`#backup-${id}`);
   const checkBtn = $('check-btn');
   const copyBtn = $('copy-btn');
+  const compareBtn = $('compare-btn');
   const cancelBtn = $('cancel-btn');
   const targetWrap = $('target-wrap');
   const targetSelect = $('target');
@@ -63,7 +65,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   if (!checkBtn || !body) return null;
 
   // The last check's answer (`native::demo_backup::Scan`), and its demos as
-  // they are after the copies since; null until a check has run on the folders
+  // they are after the copies and compares since; null until a check has run on the folders
   // as they are.
   let scan = null;
   let demos = null;
@@ -72,7 +74,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   let asked = 0; // counts askFolders' questions: an older answer is dropped
   let opened = false; // the drives are asked only once the tab is shown
   let pickedTarget = '';
-  let job = ''; // 'check' or 'copy' while one runs
+  let job = ''; // 'check', 'compare' or 'copy' while one runs
   let cancelling = false;
   let aboutCheck = false; // the status line is checkedLine()'s
   let view = null;
@@ -172,8 +174,12 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     checkBtn.title = canCheck ? S.CHECK_TITLE : S.CHECK_NEEDS_FOLDERS;
     cancelBtn.disabled = !job || cancelling;
     renderTarget();
-    sizeWrap.hidden = backupTotals(demos ?? []).sizeOnly === 0;
+    const { sizeOnly, looks } = backupTotals(demos ?? []);
+    sizeWrap.hidden = sizeOnly === 0;
     sizeBox.disabled = !!job;
+    compareBtn.hidden = looks === 0;
+    compareBtn.disabled = !!job;
+    compareBtn.textContent = S.compareButton(looks);
     const missing = toCopy().length;
     copyBtn.textContent = missing ? S.copyButton(missing) : S.COPY_BUTTON;
     copyBtn.title = whyNoCopy(missing);
@@ -182,7 +188,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
 
   function whyNoCopy(missing) {
     if (!demos) return S.COPY_NEEDS_CHECK;
-    if (!missing) return S.copyNothing(backupTotals(demos).sizeOnly);
+    if (!missing) return S.copyNothing(backupTotals(demos));
     if (target()) return '';
     return folderStates().length < getBackupFolders().backupFolders.length ? S.COPY_ASKING : S.COPY_NO_FOLDER;
   }
@@ -236,13 +242,15 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
 
     const where = document.createElement('td');
     where.append(...demo.copies.map(copyLine));
-    const note = demo.failed ? S.notCopied(demo.failed) : (copied && demo.in_cloud && S.IN_CLOUD_NOTE);
-    if (note) {
+    const note = (text, className) => {
       const el = document.createElement('div');
-      el.className = demo.failed ? 'backup-failed' : 'text-muted';
-      el.textContent = note;
+      el.className = className;
+      el.textContent = text;
       where.append(el);
-    }
+    };
+    (demo.different ?? []).forEach((path) => note(S.different(shownPath(path)), 'backup-failed'));
+    if (demo.failed) note(demo.failed, 'backup-failed');
+    else if (copied && demo.in_cloud) note(S.IN_CLOUD_NOTE, 'text-muted');
     const tr = document.createElement('tr');
     tr.dataset.state = state;
     tr.append(name, size, stateCell, where);
@@ -303,6 +311,14 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     if (job === 'copy') draw({ ...copyProgressView(payload), current: payload?.file ?? '' });
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
+  listen('demo_backup_compare_progress', ({ payload }) => {
+    if (job === 'compare') draw({ ...compareProgressView(payload), current: payload?.file ?? '' });
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
+
+  /** The status line about a job that ended; what the check couldn't look at
+   *  stands, since a copy of it was never looked for. */
+  const sayEnded = (line) => say([line, notCheckedLine(scan)].filter(Boolean).join(' '));
+
   function checkedLine() {
     const gone = goneSince(scan, folderStates());
     return [
@@ -345,8 +361,20 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     copying = null;
     if (done) demos = afterCopy(demos, done.answer);
     render();
-    // What the check couldn't look at stands: a copy of it was never looked for.
-    if (done) say([copyResultLine(done.answer, done.elapsed), notCheckedLine(scan)].filter(Boolean).join(' '));
+    if (done) sayEnded(copyResultLine(done.answer, done.elapsed));
+  });
+
+  compareBtn.addEventListener('click', async () => {
+    const wanted = demosToCompare(demos ?? []);
+    if (!wanted.length) return;
+    demos = demos.map((d) => ({ ...d, failed: '' }));
+    const { demoFolders, backupFolders } = getBackupFolders();
+    const done = await run('compare', compareProgressView(null), () => compareDemoBackups({
+      demos: wanted, folders: demoFolders, backups: backupFolders,
+    }));
+    if (done) demos = afterCompare(demos, done.answer);
+    render();
+    if (done) sayEnded(compareResultLine(done.answer, done.elapsed));
   });
 
   cancelBtn.addEventListener('click', async () => {

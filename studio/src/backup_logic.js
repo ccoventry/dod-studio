@@ -1,10 +1,11 @@
 // backup_logic.js
 // The Demo Auditor's Backups tab (#1331), the parts with no DOM: what each
 // demo's row says, what there is to copy and whether it fits, the progress
-// lines, and the rows after a copy. backup_pane.js draws them.
+// lines, and the rows after a copy or a compare. backup_pane.js draws them.
 //
 // A demo here is the backend's `ScannedDemo` (native::demo_backup), with
-// `failed` added: why the last Back Up couldn't copy it.
+// `failed` added, what the last job couldn't do with it, and `different`, the
+// matches that a full compare found to be another demo or a damaged copy.
 import { STRINGS } from './strings.js';
 import { gbOrMbText } from './byte_size.js';
 import { shownPath } from './path_display.js';
@@ -12,16 +13,17 @@ import { shownPath } from './path_display.js';
 const S = STRINGS.BACKUPS;
 
 /// The order the states are listed in: what needs doing first.
-const STATE_ORDER = ['missing', 'unreadable', 'doubt', 'size', 'contents'];
-
-const isSizeOnly = (copy) => copy.likeness === 'size_only';
+const STATE_ORDER = ['missing', 'unreadable', 'doubt', 'size', 'ends', 'whole'];
 
 /// A demo's state: `missing` and `unreadable` have no backup, `doubt` only a
-/// file that may be the demo itself, `size` one matched by its size, `contents`
-/// a sure one.
+/// file that may be the demo itself, `size` one matched by its size, `ends` one
+/// matched by its size, start and end, and only `whole` one with every byte the
+/// same, which alone is called backed up.
 export function demoState(demo) {
   const copies = demo.copies.filter((c) => !c.may_be_demo);
-  if (copies.some((c) => !isSizeOnly(c))) return 'contents';
+  for (const likeness of ['whole', 'ends']) {
+    if (copies.some((c) => c.likeness === likeness)) return likeness;
+  }
   if (copies.length) return 'size';
   if (demo.copies.length) return 'doubt';
   return demo.unreadable ? 'unreadable' : 'missing';
@@ -30,9 +32,8 @@ export function demoState(demo) {
 /// What a row's state means, for its tooltip.
 export function stateTitle(demo) {
   const state = demoState(demo);
-  const whole = demo.copies.find((c) => c.likeness === 'whole' && !c.may_be_demo);
-  if (state !== 'contents' || !whole) return S.STATE_TITLE[state];
-  const at = whole.read_whole_at;
+  if (state !== 'whole') return S.STATE_TITLE[state];
+  const at = demo.copies.find((c) => c.likeness === 'whole' && !c.may_be_demo).read_whole_at;
   return S.comparedWhole(at ? new Date(at * 1000).toLocaleDateString() : '');
 }
 
@@ -41,6 +42,14 @@ export function stateTitle(demo) {
 export function demosToCopy(demos, sizeToo = false) {
   const states = ['missing', 'doubt', ...(sizeToo ? ['size'] : [])];
   return demos.filter((d) => states.includes(demoState(d)));
+}
+
+/// The demos Compare in Full compares, each with the copies it tries.
+export function demosToCompare(demos) {
+  return demos.filter((d) => demoState(d) === 'ends').map((d) => ({
+    demo: d.path,
+    copies: d.copies.filter((c) => c.likeness === 'ends' && !c.may_be_demo).map((c) => c.path),
+  }));
 }
 
 /// The demos as the table lists them: by state, then as they were found.
@@ -59,7 +68,8 @@ export function backupTotals(demos) {
   const count = (state) => demos.filter((d) => demoState(d) === state).length;
   return {
     total: demos.length,
-    backedUp: count('contents'),
+    backedUp: count('whole'),
+    looks: count('ends'),
     sizeOnly: count('size'),
     inDoubt: count('doubt'),
     missing: count('missing'),
@@ -135,6 +145,41 @@ export function copyProgressView(p) {
   return { pct, text: line(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
 }
 
+/// `demo_backup_compare_progress` → the bar and its line.
+export function compareProgressView(p) {
+  if (!p) return { pct: 0, text: S.STARTING_COMPARE };
+  const pct = p.total_bytes ? (p.done_bytes / p.total_bytes) * 100 : 0;
+  return { pct, text: S.comparingWhole(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
+}
+
+/** When a job that ended at `now` (ms) read a file, as `read_whole_at` has it. */
+const secondsOf = (now) => Math.floor(now / 1000);
+
+/// The demos after a compare job, ended at `now` (ms): a copy with every byte
+/// the same counts as whole, one that differs is no copy any more.
+export function afterCompare(demos, report, now = Date.now()) {
+  const failures = new Map(report.failed.map((f) => [f.path, f.why]));
+  return demos.map((demo) => {
+    const compared = new Map(report.compared.filter((c) => c.demo === demo.path).map((c) => [c.copy, c.same]));
+    const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path)) : demo.failed;
+    if (!compared.size) return { ...demo, failed };
+    const copies = demo.copies
+      .filter((c) => compared.get(c.path) !== false)
+      .map((c) => (compared.get(c.path) ? { ...c, likeness: 'whole', read_whole_at: secondsOf(now) } : c));
+    const different = [...compared].filter(([, same]) => !same).map(([path]) => path);
+    return { ...demo, failed, copies, different: [...(demo.different ?? []), ...different] };
+  });
+}
+
+/// The status line of a finished compare job.
+export function compareResultLine(report, elapsed) {
+  if (report.cancelled) return S.COMPARE_CANCELLED;
+  const same = report.compared.filter((c) => c.same).length;
+  return S.comparedAll({
+    same, different: report.compared.length - same, failed: report.failed.length, elapsed,
+  });
+}
+
 /// The demos after a copy job, ended at `now` (ms): each copied one has its
 /// copy, each failed one says why.
 export function afterCopy(demos, report, now = Date.now()) {
@@ -143,10 +188,10 @@ export function afterCopy(demos, report, now = Date.now()) {
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      const copy = { path: to, likeness: 'whole', read_whole_at: Math.floor(now / 1000), may_be_demo: false };
+      const copy = { path: to, likeness: 'whole', read_whole_at: secondsOf(now), may_be_demo: false };
       return { ...demo, in_cloud: false, failed: '', copies: [copy, ...demo.copies] };
     }
-    return failures.has(demo.path) ? { ...demo, failed: failures.get(demo.path) } : demo;
+    return failures.has(demo.path) ? { ...demo, failed: S.notCopied(failures.get(demo.path)) } : demo;
   });
 }
 

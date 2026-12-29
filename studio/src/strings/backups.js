@@ -12,7 +12,7 @@ export const BACKUPS_STRINGS = {
     TITLE: 'Back Up Demos',
     HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder, where Studio checks the copy on this PC and the sync program does the upload. '
       + 'Demos are only copied, never moved, replaced or deleted, and only when you press Back Up.',
-    HINT_MATCHING: 'A copy Studio made was compared whole. Any other copy counts when its size, start and end are the demo\'s, under any name, so damage in the middle of it would not show. '
+    HINT_MATCHING: 'Backed up means every byte was compared, as Studio does with each copy it makes. Looks backed up means a file\'s size, start and end are the demo\'s, under any name: damage in its middle would not show until you compare it in full. '
       + 'A folder that a sync program keeps the same as the demos\' own is no backup: a demo deleted in one goes in both. '
       + 'The Duplicates tab lists backups as duplicates: leave the backup folders out of its check.',
 
@@ -39,9 +39,15 @@ export const BACKUPS_STRINGS = {
     COPY_BUTTON: 'Back Up',
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
-    copyNothing: (sizeOnly) => (sizeOnly
-      ? `Every demo that could be read has a match, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`
-      : 'Every demo that could be read has a backup.'),
+    copyNothing: ({ sizeOnly, looks }) => {
+      if (sizeOnly) return `Every demo that could be read has a match, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`;
+      return looks
+        ? `Every demo that could be read has a match, but ${counted(looks, 'only looks', 'only look')} backed up. Compare ${plural(looks, 'it', 'them')} in full to be sure.`
+        : 'Every demo that could be read has a backup.';
+    },
+    COMPARE_BUTTON: 'Compare in Full',
+    compareButton: (n) => `Compare ${counted(n, 'Demo', 'Demos')} in Full`,
+    COMPARE_TITLE: 'Reads the demos that look backed up and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     SIZE_TOO: 'Also copy size matches',
     SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
     COPY_ASKING: 'Still looking for the backup folders…',
@@ -60,19 +66,22 @@ export const BACKUPS_STRINGS = {
       unreadable: "Couldn't be read",
       doubt: 'Not sure',
       size: 'Size match',
-      contents: 'Backed up',
+      ends: 'Looks backed up',
+      whole: 'Backed up',
     },
     STATE_TITLE: {
       missing: 'No .dem file in the backup folders Studio could look in is this demo. A copy inside a .zip is not looked for.',
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
       doubt: "The file found may be this demo itself: its folder can be the demo's own under another name, and the drive doesn't say. Back it up to another folder to be sure of a copy.",
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
-      contents: 'Matched by size and by how the file starts and ends, so a renamed copy counts. The middle was not compared.',
+      ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared whole${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
+    notCompared: (why) => `Not compared: ${why}`,
+    different: (path) => `Not the same as this demo, so no backup of it: ${path}`,
 
     STARTING_CHECK: 'Looking for demos…',
     listing: (folders) => `Looking for demos: ${counted(folders, 'folder', 'folders')} read`,
@@ -81,13 +90,16 @@ export const BACKUPS_STRINGS = {
     copying: (demo, of, done, total) => `Copying ${demo} of ${of}: ${done} of ${total}`,
     checking: (demo, of, done, total) => `Checking the copy of ${demo} of ${of}: ${done} of ${total}`,
     comparingOne: (demo, of) => `Comparing ${demo} of ${of} with a file that is already there`,
+    STARTING_COMPARE: 'Starting…',
+    comparingWhole: (demo, of, done, total) => `Comparing ${demo} of ${of} in full: ${done} of ${total}`,
     CANCELLING: 'Cancelling…',
     CANCEL_FAILED: "Couldn't cancel. Press Cancel again.",
     CHECK_CANCELLED: 'Cancelled. Nothing was listed.',
 
     // The status line after a check.
-    checked: ({ total, backedUp, sizeOnly, inDoubt, missing, unreadable }) => {
+    checked: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable }) => {
       const parts = [`${backedUp} backed up`, `${missing} not backed up`];
+      if (looks) parts.push(counted(looks, 'looks backed up', 'look backed up'));
       if (sizeOnly) parts.push(counted(sizeOnly, 'size match', 'size matches'));
       if (inDoubt) parts.push(`${inDoubt} not sure`);
       if (unreadable) parts.push(`${unreadable} couldn't be read`);
@@ -102,6 +114,15 @@ export const BACKUPS_STRINGS = {
     unreadBackups: (shown, more) => `Couldn't be read, so not counted as backups: ${shownAndMore(shown, more)}.`,
     sameDrive: (folders) => `${folders.join(', ')} ${plural(folders.length, 'is', 'are')} on the same drive as the demos, so a drive that fails takes both.`,
     goneSince: (folders) => `Not connected any more: ${folders.join(', ')}.`,
+
+    // The status line after a full compare.
+    comparedAll: ({ same, different, failed, elapsed }) => {
+      const parts = [`${counted(same, 'demo is', 'demos are')} backed up`];
+      if (different) parts.push(`${counted(different, 'copy is', 'copies are')} not the same (see the list)`);
+      if (failed) parts.push(`${demos(failed)} not compared (see the list)`);
+      return `Compared in full in ${elapsed}: ${parts.join(', ')}.`;
+    },
+    COMPARE_CANCELLED: 'Cancelled. The demos compared by then stay compared.',
 
     // The status line after a copy.
     copied: ({ made, already, failed, elapsed }) => {
@@ -120,9 +141,10 @@ export const BACKUPS_STRINGS = {
     confirmNotLookedIn: (folders) => `The check didn't look in ${folders.join(', ')}, which ${plural(folders.length, 'wasn\'t', 'weren\'t')} connected, so demos that are only backed up there get another copy.`,
     CONFIRM_QUESTION: 'Back up anyway?',
 
-    footer: ({ total, backedUp, sizeOnly, inDoubt, missing, unreadable }) => [
+    footer: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable }) => [
       `Demos checked: ${total}`,
       `Backed up: ${backedUp}`,
+      looks && `Looks backed up: ${looks}`,
       sizeOnly && `Size match: ${sizeOnly}`,
       inDoubt && `Not sure: ${inDoubt}`,
       `Not backed up: ${missing}`,

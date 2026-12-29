@@ -5,7 +5,8 @@
 //! have a copy in a backup folder and where, matched by contents
 //! (`hl_demo_auditor::find_folder_backups`), so a renamed copy counts.
 //! [`copy_demos`] copies the missing ones to one of the backup folders, their
-//! folders kept (`layout.rs`).
+//! folders kept (`layout.rs`), and [`compare_demos`] reads demos and the copies
+//! a scan matched them with whole, to be sure that they are the same.
 //!
 //! Demos are only ever read: nothing here moves, renames, replaces or deletes
 //! one, on either side. A demo whose data is only in the cloud is not opened
@@ -36,10 +37,15 @@ use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_identity::{is_same_file, share_a_drive};
 use crate::sys::one_folder::Folders;
 
+mod compare;
 mod copy;
 mod layout;
 mod own_folder;
+mod whole_read;
 
+pub use compare::{
+    CompareProgress, CompareReport, CompareRequest, ComparedCopy, DemoAndCopies, compare_demos,
+};
 pub use copy::{
     CopiedDemo, CopyProgress, CopyReport, CopyRequest, CopyStep, FailedDemo, copy_demos,
 };

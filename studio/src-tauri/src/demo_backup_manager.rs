@@ -1,6 +1,6 @@
 //! The Demo Auditor's Backups tab (#1331): the IPC around
 //! `native::demo_backup`, which says which demos have a copy in the backup
-//! folders and copies the missing ones. `studio/src/backup_pane.js` draws it.
+//! folders, compares them whole and copies the missing ones. `studio/src/backup_pane.js` draws it.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
@@ -8,7 +8,8 @@ use std::time::Instant;
 
 use hl_demo_auditor::AuditProgress;
 use native::demo_backup::{
-    self, CopyProgress, CopyReport, CopyRequest, FolderState, Scan, ScanRequest,
+    self, CompareProgress, CompareReport, CompareRequest, CopyProgress, CopyReport, CopyRequest,
+    DemoAndCopies, FolderState, Scan, ScanRequest,
 };
 use native::messages::demo_backup as messages;
 use serde::Serialize;
@@ -17,7 +18,7 @@ use tauri::{AppHandle, Emitter};
 use crate::audit_manager::key_cache_file;
 use crate::copy_throttle::{Moment, throttled};
 
-/// One scan or copy at a time: a scan during a copy would list the demos
+/// One scan, compare or copy at a time: a scan during a copy would list the demos
 /// still to come as not backed up.
 #[derive(Default)]
 pub struct DemoBackupManager {
@@ -27,7 +28,7 @@ pub struct DemoBackupManager {
 
 impl DemoBackupManager {
     /// Takes the one place there is, until the answer is dropped. Refused and
-    /// logged, by `not_started`'s line, when a scan or a copy runs.
+    /// logged, by `not_started`'s line, when another job runs.
     fn start(&self, not_started: fn(&str) -> String) -> Result<Running, String> {
         if self.running.swap(true, Ordering::SeqCst) {
             let why = crate::messages::DEMO_BACKUP_ALREADY_RUNNING.to_string();
@@ -46,7 +47,7 @@ impl DemoBackupManager {
     }
 }
 
-/// Held while a scan or a copy runs.
+/// Held while a job runs.
 struct Running(Arc<AtomicBool>);
 
 impl Drop for Running {
@@ -125,6 +126,41 @@ pub async fn scan_demo_backups(
     .await
 }
 
+/// Compares each of `demos`, found by a scan of `folders` with `backups`, with
+/// its copies whole, emitting `demo_backup_compare_progress`
+/// ([`CompareProgress`], [`throttled`]). [`cancel_demo_backup`] stops it; what
+/// was compared by then counts. A demo that can't be compared is in the report.
+#[tauri::command]
+pub async fn compare_demo_backups(
+    app_handle: AppHandle,
+    state: tauri::State<'_, DemoBackupManager>,
+    demos: Vec<DemoAndCopies>,
+    folders: Vec<String>,
+    backups: Vec<String>,
+) -> Result<CompareReport, String> {
+    let running = state.start(|why| messages::compare_not_started(why))?;
+    let cancel = Arc::clone(&state.cancel);
+    let request = CompareRequest {
+        demos,
+        folders,
+        backups,
+    };
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let _running = running;
+        let moment = |p: &CompareProgress| Moment {
+            demo: p.demo,
+            step: (),
+            finished: p.done_bytes == p.total_bytes,
+        };
+        let mut send = throttled(moment, |p| {
+            let _ = app_handle.emit("demo_backup_compare_progress", p);
+        });
+        demo_backup::compare_demos(&request, &key_cache_file(), &cancel, &mut send)
+            .map_err(|e| e.to_string())
+    }))
+    .await
+}
+
 /// Copies `demos`, found by a scan of `folders`, to `backup`, emitting
 /// `demo_backup_copy_progress` ([`CopyProgress`], [`throttled`]).
 /// [`cancel_demo_backup`] stops it; the copies finished by then stay. A demo
@@ -160,8 +196,7 @@ pub async fn copy_demo_backups(
     .await
 }
 
-/// Stops the running scan or copy at its next file or chunk; false when none
-/// runs.
+/// Stops the running job at its next file or chunk; false when none runs.
 #[tauri::command]
 pub fn cancel_demo_backup(state: tauri::State<'_, DemoBackupManager>) -> bool {
     state.stop()

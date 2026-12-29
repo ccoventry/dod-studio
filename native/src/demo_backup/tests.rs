@@ -11,6 +11,9 @@ use crate::shared::partial_copy::{CHUNK_BYTES, PARTIAL_SUFFIX};
 use crate::sys::one_folder::Folders as Answer;
 use crate::test_support::Scratch;
 
+#[path = "compare_tests.rs"]
+mod compare_tests;
+
 /// A folder of demos, a backup folder and a key cache file.
 struct Folders {
     dir: Scratch,

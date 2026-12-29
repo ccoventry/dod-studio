@@ -1,44 +1,48 @@
 import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
-  afterCopy, backupTotals, copyProgressView, copyQuestion, copyResultLine, demoState, demosToCopy,
-  goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyProgressView,
+  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 
 const MB = 1024 * 1024;
 const demo = (path, copies = [], more = {}) => ({
   path, size_bytes: 100 * MB, copies, in_cloud: false, unreadable: false, ...more,
 });
-const sure = { path: 'E:\\b\\x.dem', likeness: 'ends' };
-const whole = { ...sure, likeness: 'whole' };
+const ends = { path: 'E:\\b\\x.dem', likeness: 'ends' };
+const whole = { path: 'E:\\b\\w.dem', likeness: 'whole' };
 const bySize = { path: 'G:\\b\\x.dem', likeness: 'size_only' };
 
 describe('a demo\'s state (#1331)', () => {
-  it('is a size match only when every copy is one', () => {
+  it('is the surest of its copies, and backed up only with one compared whole', () => {
     expect(demoState(demo('a', [bySize]))).toBe('size');
-    expect(demoState(demo('a', [bySize, sure]))).toBe('contents');
+    expect(demoState(demo('a', [bySize, ends]))).toBe('ends');
+    expect(demoState(demo('a', [bySize, ends, whole]))).toBe('whole');
+    expect(STRINGS.BACKUPS.STATE).toMatchObject({ ends: 'Looks backed up', whole: 'Backed up' });
     expect(demoState(demo('a'))).toBe('missing');
     expect(demoState(demo('a', [], { unreadable: true }))).toBe('unreadable');
   });
 
   it('lists what needs doing first and keeps the found order within a state', () => {
-    const demos = [demo('a', [sure]), demo('b'), demo('c', [bySize]), demo('d'), demo('e', [], { unreadable: true })];
-    expect(listedDemos(demos).map((d) => d.path)).toEqual(['b', 'd', 'e', 'c', 'a']);
+    const demos = [demo('w', [whole]), demo('a', [ends]), demo('b'), demo('c', [bySize]), demo('d'), demo('e', [], { unreadable: true })];
+    expect(listedDemos(demos).map((d) => d.path)).toEqual(['b', 'd', 'e', 'c', 'a', 'w']);
   });
 
-  it('copies the missing ones only, never one it could not read', () => {
-    const demos = [demo('a', [bySize]), demo('b'), demo('c', [], { unreadable: true })];
+  it('copies the missing ones only, never one it could not read or that looks backed up', () => {
+    const demos = [demo('a', [bySize]), demo('b'), demo('e', [ends]), demo('c', [], { unreadable: true })];
     expect(demosToCopy(demos).map((d) => d.path)).toEqual(['b']);
     expect(demosToCopy(demos, true).map((d) => d.path)).toEqual(['a', 'b']);
   });
 
-  it('never counts a size match as a sure backup', () => {
-    const demos = [demo('a', [sure]), demo('b', [bySize]), demo('c'), demo('d', [], { unreadable: true })];
-    expect(backupTotals(demos)).toEqual({ total: 4, backedUp: 1, sizeOnly: 1, inDoubt: 0, missing: 1, unreadable: 1 });
+  it('never counts a size match, or one by its ends, as a sure backup', () => {
+    const demos = [demo('a', [whole]), demo('e', [ends]), demo('b', [bySize]), demo('c'), demo('d', [], { unreadable: true })];
+    expect(backupTotals(demos)).toEqual({ total: 5, backedUp: 1, looks: 1, sizeOnly: 1, inDoubt: 0, missing: 1, unreadable: 1 });
     const S = STRINGS.BACKUPS;
-    expect(S.footer(backupTotals(demos))).toBe("Demos checked: 4 | Backed up: 1 | Size match: 1 | Not backed up: 1 | Couldn't be read: 1");
-    expect(S.copyNothing(1)).toMatch(/1 is matched by size only/);
-    expect(S.copyNothing(0)).toBe('Every demo that could be read has a backup.');
+    expect(S.footer(backupTotals(demos))).toBe("Demos checked: 5 | Backed up: 1 | Looks backed up: 1 | Size match: 1 | Not backed up: 1 | Couldn't be read: 1");
+    expect(S.checked(backupTotals(demos))).toBe("5 demos: 1 backed up, 1 not backed up, 1 looks backed up, 1 size match, 1 couldn't be read.");
+    expect(S.copyNothing({ sizeOnly: 1, looks: 2 })).toMatch(/1 is matched by size only/);
+    expect(S.copyNothing({ sizeOnly: 0, looks: 2 })).toMatch(/2 only look backed up\. Compare them in full/);
+    expect(S.copyNothing({ sizeOnly: 0, looks: 0 })).toBe('Every demo that could be read has a backup.');
   });
 
   it('says which copies were compared whole', () => {
@@ -46,7 +50,7 @@ describe('a demo\'s state (#1331)', () => {
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
     const day = new Date(at * 1000).toLocaleDateString();
     expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared whole on ${day}: every byte of the copy was the same.`);
-    expect(stateTitle(demo('a', [sure]))).toMatch(/middle was not compared/);
+    expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
   });
 });
@@ -62,7 +66,8 @@ describe('a match that may be the demo itself', () => {
     expect(backupTotals([doubt])).toMatchObject({ backedUp: 0, inDoubt: 1 });
     expect(STRINGS.BACKUPS.footer(backupTotals([doubt]))).toBe('Demos checked: 1 | Backed up: 0 | Not sure: 1 | Not backed up: 0');
     // Another copy settles it.
-    expect(demoState(demo('a', [itself, sure]))).toBe('contents');
+    expect(demoState(demo('a', [itself, whole]))).toBe('whole');
+    expect(demoState(demo('a', [itself, ends]))).toBe('ends');
     expect(demoState(demo('a', [itself, bySize]))).toBe('size');
   });
 });
@@ -133,6 +138,43 @@ describe('the progress lines', () => {
   });
 });
 
+describe('Compare in Full', () => {
+  const other = { path: 'E:\\b\\y.dem', likeness: 'ends' };
+
+  it('compares the demos that only look backed up, with the files they were matched with', () => {
+    const itself = { ...ends, path: 'E:\\b\\self.dem', may_be_demo: true };
+    const demos = [demo('a', [ends, other, bySize, itself]), demo('b', [whole, ends]), demo('c', [bySize]), demo('d')];
+    expect(demosToCompare(demos)).toEqual([{ demo: 'a', copies: [ends.path, other.path] }]);
+  });
+
+  it('turns a demo to backed up only for a copy that was the same', () => {
+    const report = {
+      compared: [
+        { demo: 'a', copy: ends.path, same: false }, { demo: 'a', copy: other.path, same: true },
+        { demo: 'b', copy: ends.path, same: false },
+      ],
+      failed: [{ path: 'c', why: 'c changed' }],
+      cancelled: false,
+    };
+    const [a, b, c, d] = afterCompare([demo('a', [ends, other]), demo('b', [ends]), demo('c', [ends]), demo('d', [ends])], report, 7999);
+    expect(a.copies).toEqual([{ ...other, likeness: 'whole', read_whole_at: 7 }]);
+    expect([demoState(a), a.different]).toEqual(['whole', [ends.path]]);
+    // A damaged copy is no backup, and is copied again.
+    expect([demoState(b), b.different]).toEqual(['missing', [ends.path]]);
+    expect(demosToCopy([b])).toEqual([b]);
+    expect([demoState(c), c.failed]).toEqual(['ends', 'Not compared: c changed']);
+    expect(demoState(d)).toBe('ends');
+    expect(compareResultLine(report, '2.1 s')).toBe('Compared in full in 2.1 s: 1 demo is backed up, 2 copies are not the same (see the list), 1 demo not compared (see the list).');
+    expect(compareResultLine({ ...report, cancelled: true }, '2.1 s')).toBe('Cancelled. The demos compared by then stay compared.');
+  });
+
+  it('says how far it is', () => {
+    expect(compareProgressView({ file: 'a.dem', demo: 2, demos: 3, done_bytes: 50 * MB, total_bytes: 200 * MB }))
+      .toEqual({ pct: 25, text: 'Comparing 2 of 3 in full: 50.0 MB of 200.0 MB' });
+    expect(compareProgressView(null).pct).toBe(0);
+  });
+});
+
 describe('after a copy', () => {
   const report = {
     copied: [{ from: 'a', to: 'E:\\b\\a.dem', made: true }, { from: 'b', to: 'E:\\b\\a.dem', made: false }],
@@ -145,8 +187,8 @@ describe('after a copy', () => {
     const [a, b, c, d] = afterCopy([demo('a', [], { failed: 'before', in_cloud: true }), demo('b'), demo('c'), demo('d')], report, 7999);
     expect(a.copies).toEqual([{ path: 'E:\\b\\a.dem', likeness: 'whole', read_whole_at: 7, may_be_demo: false }]);
     expect([a.failed, a.in_cloud]).toEqual(['', false]);
-    expect(demoState(b)).toBe('contents');
-    expect([c.failed, demoState(c)]).toEqual(['c could not be read: gone', 'missing']);
+    expect(demoState(b)).toBe('whole');
+    expect([c.failed, demoState(c)]).toEqual(['Not copied: c could not be read: gone', 'missing']);
     expect(d).toEqual(demo('d'));
   });
 
