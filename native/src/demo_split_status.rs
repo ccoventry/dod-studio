@@ -17,10 +17,11 @@ use std::path::Path;
 use hl_demo_auditor::repair::repairs_beside;
 
 use crate::demo_maps_scan::{split_files, whole_split_files};
-use crate::demo_split::{MapSegment, keep_at_least, segments_in};
+use crate::demo_split::{MapSegment, segments_in};
 use crate::demo_split_check::PIECE_OVERHEAD_BYTES;
 use crate::demo_split_pieces::whole_piece_of;
 use crate::demo_split_quick::{Stretch, quick_lengths};
+use crate::demo_split_run::keep_at_least;
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -395,7 +396,7 @@ mod tests {
     /// when one had to take a number.
     #[test]
     fn other_recordings_with_the_pieces_names_do_not_make_a_demo_split() {
-        use crate::demo_split::{Keep, split_file_with_progress};
+        use crate::demo_split_run::{Keep, split_file_with_progress};
         use crate::test_support::{demo_in_own_folder, two_map_demo};
         let split = |demo: &Path, keep: &[usize]| {
             split_file_with_progress(demo, Keep::These(keep), &[], &mut |_| {}).unwrap()

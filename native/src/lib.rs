@@ -54,6 +54,8 @@ pub mod demo_split;
 mod demo_split_check;
 mod demo_split_pieces;
 mod demo_split_quick;
+/// Running a split: writing and checking each map, with its progress (#876).
+pub mod demo_split_run;
 /// Whether a demo's maps were already split next to it.
 pub mod demo_split_status;
 

@@ -169,6 +169,21 @@ pub(crate) fn ci_fixture() -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// `ci_fixture.dem` with its directory count zeroed and every frame whole
+/// (#2148).
+pub(crate) fn ci_fixture_with_an_empty_directory() -> Vec<u8> {
+    let mut bytes = ci_fixture();
+    let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
+    bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
+    bytes
+}
+
+/// A split's error for the demo in `bytes`: where it breaks, and to repair it.
+pub(crate) fn asks_for_repair(bytes: &[u8]) -> String {
+    let hole = analysis::repair::find_first_hole(bytes).expect("a break to repair");
+    crate::messages::repair::split_needs_repair(&analysis::integrity::clock(hole.after_secs))
+}
+
 /// The CI fixture recorded as a demo of two maps: its whole playback, then
 /// its signon again, as a level change re-sends it, and the first `second`
 /// seconds of its playback as the next map, on the clock after the first's.

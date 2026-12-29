@@ -1,15 +1,21 @@
-//! The files of a split (`demo_split.rs`) next to its demo: which pieces an
-//! earlier split left there whole, which it left cut short, and how a piece is
-//! written so that a file under its name is always a whole one (#2368).
+//! The files of a split (`demo_split_run.rs`) next to its demo: which pieces
+//! an earlier split left there whole, which it left cut short, and how a piece
+//! is written so that a file under its name is always a whole one (#2368).
 
 use std::path::{Path, PathBuf};
 
 use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
 
-use crate::demo_split::{MapSegment, Written, segments_in, split_name};
+use crate::demo_split::{MapSegment, segments_in, split_name};
 use crate::demo_split_check::{is_piece_length, piece_label};
 use crate::demo_split_quick::Stretch;
+use crate::demo_split_run::Written;
 use crate::messages::demo_split as messages;
+use crate::patch::protocol47::new_part_file;
+use crate::patch::protocol47_files::recover::sweep_part_files_named;
+use crate::patch::protocol47_files::swap::ASIDE_SUFFIX;
+use crate::sys::file_in_use::retry_while_in_use;
+use crate::sys::file_move::move_no_replace;
 
 /// A file under a piece's name that an earlier split didn't finish: it does
 /// not read as a whole demo, so its map was written again (#2368).
@@ -216,15 +222,11 @@ pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
     outcome.pop().flatten().map_or(Ok(()), Err)
 }
 
-/// The temporary file a piece named `name` is written to.
-pub(crate) fn part_path(dir: &Path, name: &str) -> PathBuf {
-    dir.join(format!("{name}.dem.part"))
-}
-
-/// Writes `out` as the piece `name` in `dir` by way of [`part_path`], renamed
-/// into place once whole and removed on any error, so a file under a piece's
-/// name is always a whole piece, which [`already_split`] can take as it is
-/// (#2368). One an unfinished split left is written over.
+/// Saves `out` as the piece `name` in `dir`, by way of a part file
+/// ([`write_part`]) that takes the name once it is whole ([`place_part`]), so
+/// a file under a piece's name is always a whole piece, which
+/// [`already_split`] can take as it is (#2368), and a Studio closed midway
+/// leaves no cut-off demo there. The part is removed on any error.
 ///
 /// `there`, the file under the piece's name now, goes to `recycle` when it is
 /// cut short, and only once the new piece is on the disk; anything else stays
@@ -239,13 +241,7 @@ pub(crate) fn write_piece(
     there: Option<&InTheWay>,
     recycle: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<(PathBuf, Option<CutShort>), String> {
-    let part = part_path(dir, name);
-    let failed = |target: &Path, e: std::io::Error| {
-        // Nothing to keep: the piece is written again on the next split.
-        let _ = std::fs::remove_file(&part);
-        crate::messages::could_not_write(target.display(), e)
-    };
-    std::fs::write(&part, out).map_err(|e| failed(&dir.join(format!("{name}.dem")), e))?;
+    let part = write_part(&dir.join(format!("{name}.dem")), out)?;
     let cut_short = match there {
         Some(file) if file.cut_short => {
             let kept = recycle(&file.path).err();
@@ -264,26 +260,47 @@ pub(crate) fn write_piece(
         }
         None => None,
     };
-    let target = free_path(dir, name);
-    std::fs::rename(&part, &target).map_err(|e| failed(&target, e))?;
-    Ok((target, cut_short))
+    Ok((place_part(&part, dir, name)?, cut_short))
 }
 
-/// A path next to `dir/name.dem` that doesn't exist yet: `name.dem`, then
-/// `name (2).dem`, and so on.
-#[expect(
-    clippy::expect_used,
-    reason = "an unbounded range always yields a free name"
-)]
-pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(format!("{name}.dem"));
-    if !first.exists() {
-        return first;
+/// Writes `bytes` to a part file of its own beside `target` and returns its
+/// path. Named by [`new_part_file`], so two splits of one demo never share
+/// one; one a closed Studio left is cleared by [`sweep_left_parts`]. A failed
+/// one is removed.
+pub(crate) fn write_part(target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write as _;
+    let failed = |e| crate::messages::could_not_write(target.display(), e);
+    let (part, mut file) = new_part_file(target).map_err(failed)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&part);
+        return Err(failed(e));
     }
-    (2..)
-        .map(|n| dir.join(numbered_name(name, n)))
-        .find(|p| !p.exists())
-        .expect("an unused name")
+    Ok(part)
+}
+
+/// Moves `part` to `dir/name.dem`, or to the first of `name (2).dem` and so
+/// on that is free. The move itself claims the name, so two maps saved at
+/// once can never take the same one. When it can't be moved, it is removed.
+pub(crate) fn place_part(part: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    for n in 1.. {
+        let path = if n == 1 {
+            dir.join(format!("{name}.dem"))
+        } else {
+            dir.join(numbered_name(name, n))
+        };
+        // A virus scan can hold the file just written for a moment (#2013).
+        match retry_while_in_use(|| move_no_replace(part, &path)) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                let _ = std::fs::remove_file(part);
+                return Err(crate::messages::could_not_write(path.display(), e));
+            }
+        }
+    }
+    unreachable!("an unused name")
 }
 
 /// The file name of the `n`th piece `name`, counting from 2, beside a first
@@ -291,3 +308,38 @@ pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
 fn numbered_name(name: &str, n: usize) -> String {
     format!("{name} ({n}).dem")
 }
+
+/// Whether `name`, a part file's, is of a map a split writes: the name it was
+/// for has `_split<N>_` in it ([`split_name`]). Undo's moved-aside demos
+/// (`.undo.part`) are not.
+fn is_split_part(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some((stem, rest)) = lower.rsplit_once(".dem.") else {
+        return false;
+    };
+    let is_split_name = stem.match_indices("_split").any(|(at, tag)| {
+        let after = &stem[at + tag.len()..];
+        after
+            .split_once('_')
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    });
+    is_split_name && !rest.ends_with(ASIDE_SUFFIX)
+}
+
+/// Removes, in the folder of `demo`, the part files that splits cut off (a
+/// closed Studio, a crash) left: before a new split writes there, since each
+/// can be as large as a map's demo. Only by the rules of
+/// `protocol47_files::recover::sweep_part_files`: Studio's own part naming,
+/// its process gone, not written just now, in no program and not in `named`
+/// (the ones a convert record names). Returns the removed ones.
+pub fn sweep_left_parts(
+    demo: &Path,
+    named: &std::collections::HashSet<String>,
+    now: std::time::SystemTime,
+) -> Vec<PathBuf> {
+    sweep_part_files_named(demo.parent(), &is_split_part, named, now).removed
+}
+
+#[cfg(test)]
+#[path = "demo_split_pieces_tests.rs"]
+mod tests;

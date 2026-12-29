@@ -88,4 +88,4 @@ describe('multiMapNotice when the first map has no kills', () => {
   });
 });
 
-// Which maps a split keeps is native::demo_split::keep_at_least, tested there.
+// Which maps a split keeps is native::demo_split_run::keep_at_least, tested there.

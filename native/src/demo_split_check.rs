@@ -1,5 +1,5 @@
 //! What a split checks and stamps on each piece beyond the one map it reads
-//! back as (`demo_split.rs`): that it holds every frame the demo has of that
+//! back as (`demo_split_run.rs`): that it holds every frame the demo has of that
 //! map, how long it is to be, and when it was recorded.
 
 use std::path::Path;

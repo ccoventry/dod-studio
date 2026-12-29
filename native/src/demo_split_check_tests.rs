@@ -1,5 +1,6 @@
 use super::*;
-use crate::demo_split::{Keep, SplitDone, demo_segments, split_file_cancellable, split_name};
+use crate::demo_split::{demo_segments, split_name};
+use crate::demo_split_run::{Keep, SplitDone, split_file_cancellable, split_file_report};
 use crate::test_support::{ci_fixture, demo_in_own_folder, two_map_demo};
 
 fn split(demo: &Path, keep: Keep) -> Result<SplitDone, String> {
@@ -81,6 +82,12 @@ fn a_map_recorded_in_two_parts_is_not_saved_in_half() {
     let files = std::fs::read_dir(dir.path()).unwrap().count();
     assert_eq!(files, 1, "only the demo");
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    // Its row says so, and the other map is written all the same (#876).
+    let all: Vec<usize> = (0..maps).collect();
+    let done = split_file_report(&path, Keep::These(&all), &[], &mut |_| {}, &|| false).unwrap();
+    let failed: Vec<usize> = done.failed.iter().map(|f| f.index).collect();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!((written, failed), (vec![0], vec![maps - 1]), "{done:?}");
 }
 
 /// A whole recording of the same map under the second map's name isn't its
