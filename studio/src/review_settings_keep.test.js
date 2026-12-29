@@ -26,4 +26,13 @@ describe('Review controls keep a newer build\'s value (#1580)', () => {
     expect(read.review_covers).toBe('future_covers');
     expect(read.review_order).toBe('score');
   });
+
+  it('saves Likely Keeps\' ticks back as loaded, a kind only a newer build knows too', () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    const ticks = { review_likely_kinds: ['melee', 'a_newer_kind'], review_likely_min_kills: 4, review_likely_weapon: 'Garand' };
+    applyReviewSettings(ticks);
+    expect(readReviewSettings()).toMatchObject(ticks);
+    applyReviewSettings({});
+    expect(readReviewSettings()).toMatchObject({ review_likely_kinds: ['kills', 'melee', 'noscope'], review_likely_min_kills: 3 });
+  });
 });

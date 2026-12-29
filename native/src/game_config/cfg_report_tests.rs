@@ -1251,8 +1251,10 @@ fn a_writable_config_cfg_is_reported_and_a_read_only_one_is_not() {
     std::fs::set_permissions(&cfg, perms.clone()).unwrap();
     assert!(!config_cfg_is_writable(dir.path()));
 
-    // Put it back so the scratch folder can be removed.
-    #[allow(clippy::permissions_set_readonly_false)]
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "writable again, so the test's folder can be removed"
+    )]
     perms.set_readonly(false);
     std::fs::set_permissions(&cfg, perms).unwrap();
 }

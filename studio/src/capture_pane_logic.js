@@ -3,6 +3,23 @@ import { STRINGS } from './strings.js';
 /** How many not-yet-created folders the launch banner names before "...and N more". */
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
 
+/** Lists kept: a cancelled batch's takes are checked while its game closes, and each press
+ *  of Start meanwhile adds a list too, whether or not its batch then starts. */
+const DISPATCHES_KEPT = 20;
+
+/**
+ * The batches this window sent, so a report about one is read against its own list of
+ * highlights: its indexes mean other highlights in another batch's.
+ */
+export function createDispatches() {
+  let sent = [];
+  return {
+    add(dispatch) { sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT); },
+    /** The batch `sessionId`, or null when this window didn't send it. */
+    of: (sessionId) => sent.find((dispatch) => dispatch.sessionId === sessionId) ?? null,
+  };
+}
+
 /**
  * The end-of-batch toast's " 1 highlight marked Captured." / " N highlights
  * marked Captured." suffix, or ''.

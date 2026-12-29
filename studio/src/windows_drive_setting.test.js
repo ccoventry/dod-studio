@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   MAX_KEEP_FREE_GB, DEFAULT_KEEP_FREE_GB, keepFreeGbFrom, readWindowsDriveKeepFree, applyWindowsDriveKeepFree,
-  usableCaptureBytes, windowsDriveShortWarning,
+  captureSpace, windowsDriveShortWarning,
 } from './windows_drive_setting.js';
 
 describe('Keep free on the Windows drive (#1430)', () => {
@@ -32,11 +32,24 @@ describe('Keep free on the Windows drive (#1430)', () => {
 describe("Start Capture Batch's check (#1430 live test)", () => {
   const GIB = 1024 ** 3;
 
-  it('counts the usable space, or the free space when that is unknown', () => {
-    expect(usableCaptureBytes(2 * GIB, { free_bytes: 2 * GIB, usable_bytes: 0 })).toBe(0);
-    expect(usableCaptureBytes(70 * GIB, { free_bytes: 70 * GIB, usable_bytes: 40 * GIB })).toBe(40 * GIB);
-    expect(usableCaptureBytes(5 * GIB, undefined)).toBe(5 * GIB);
-    expect(usableCaptureBytes(5 * GIB, null)).toBe(5 * GIB);
+  const room = (free, usable) => ({ free_bytes: free * GIB, usable_bytes: usable * GIB });
+
+  it('takes the free and the usable space from one read, or the free space for both when that failed', () => {
+    expect(captureSpace(70 * GIB, room(70, 40))).toEqual({ freeBytes: 70 * GIB, usableBytes: 40 * GIB });
+    for (const unknown of [undefined, null, { usable_bytes: 3 * GIB }, { free_bytes: 3 * GIB }]) {
+      expect(captureSpace(5 * GIB, unknown)).toEqual({ freeBytes: 5 * GIB, usableBytes: 5 * GIB });
+    }
+  });
+
+  it('a drive that changed between the two reads is not one the setting holds back', () => {
+    const warning = (poolFree, read) => windowsDriveShortWarning({ requiredBytes: 900 * GIB, keepFreeGb: 50, ...captureSpace(poolFree, read) });
+    const other = 108 * GIB;
+    for (const now of [other - 4096, other + 4096, 0]) {
+      expect(warning(other, { free_bytes: now, usable_bytes: now })).toBe(null);
+    }
+    // Another drive's room counts, however much the Windows drive gained or whether it answered at first.
+    expect(captureSpace(15 * GIB, room(45, 5)).usableBytes).toBe(5 * GIB);
+    expect(captureSpace(10 * GIB, room(80, 30)).usableBytes).toBe(30 * GIB);
   });
 
   it('a Windows drive below the setting is short of room, not "no free space", and the banner says why', () => {

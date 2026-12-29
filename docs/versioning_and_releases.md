@@ -132,7 +132,7 @@ Not automatic on either channel — deliberately a human decision. Edit `studio/
 
 They changed once, from `DoD Tools Studio` / `com.dodtools.studio` / `desktop-studio.exe` (#258). The NSIS hook `studio/src-tauri/windows/installer_hooks.nsh` handles that move: after installing, it copies the old profile's `Local Storage` into the new one and runs the old install's uninstaller silently. It is NSIS only: an MSI install of the old name has to be uninstalled by hand. Rename again only with a hook like it. The app's own data in `%APPDATA%\dod-studio` (`native::shared::paths::APPDATA_DIR_NAME`) does not depend on any of the three.
 
-A push to `main` also runs `.github/workflows/sync_wiki.yml`, which publishes `docs/wiki/` and the generated Commands page to the GitHub wiki (#493); that is separate from the releases.
+A push to `main` also runs `.github/workflows/sync_wiki.yml`, which publishes `docs/wiki/`, with its page per console command, to the GitHub wiki (#493); that is separate from the releases.
 
 ## Settled questions
 

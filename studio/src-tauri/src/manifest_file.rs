@@ -11,7 +11,8 @@
 // again as `"planned"` each time Render While Capturing sends a clip to
 // another capture drive (#1489) or the batch turns out to run on patched
 // demos (`patched_route`), and once more when it ends (`"complete"`,
-// `"cancelled"`, `"stopped"` (the app stopped it for lack of room), or `"error"`,
+// `"cancelled"`, `"stopped"` (the app stopped it for lack of room, or the user after a
+// clip), or `"error"`,
 // with each block's verification verdict once the game ran). A batch that
 // ends before its game starts rewrites it as `"cancelled"` or `"error"` with
 // no verdicts (#1888). One that dies in between leaves the planned file,
@@ -47,6 +48,7 @@ struct ManifestFile<'a> {
     /// watching can be caught up on after a restart (#545).
     streak_uids: &'a [String],
     streak_sources: &'a [String],
+    one_alone: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     project_path: Option<&'a str>,
     /// What the batch captured with (part of #1085), so a batch caught up
@@ -133,6 +135,7 @@ pub(crate) fn write_in(
         blocks: &manifest.blocks,
         streak_uids: &manifest.streak_uids,
         streak_sources: &manifest.streak_sources,
+        one_alone: manifest.one_alone,
         project_path: manifest.project_path.as_deref(),
         settings: manifest.settings.as_ref(),
         verified,
@@ -221,6 +224,7 @@ mod tests {
             agr_fps: 0,
             streak_uids: Vec::new(),
             streak_sources: Vec::new(),
+            one_alone: false,
             project_path: None,
             settings: None,
         }
@@ -232,6 +236,7 @@ mod tests {
         let mut open = manifest("session_open");
         open.streak_uids = vec!["a.dem#1#10#20".to_string()];
         open.streak_sources = vec!["a.dem".to_string()];
+        open.one_alone = true;
         open.project_path = Some("p.json".to_string());
         open.capture_mode = "agr".to_string();
         open.agr_fps = 60;
@@ -245,6 +250,7 @@ mod tests {
         assert_eq!(m.session_id, "session_open");
         assert_eq!(m.streak_uids, open.streak_uids);
         assert_eq!(m.streak_sources, open.streak_sources);
+        assert!(m.one_alone);
         assert_eq!(m.project_path.as_deref(), Some("p.json"));
         assert_eq!(
             (m.capture_mode.as_str(), m.agr_fps, m.capture_fps),

@@ -23,6 +23,7 @@ export const SETUP_STRINGS = {
     },
     // Short labels for the window's progress strip.
     STEP_TABS: {
+      use: 'What for',
       hl: 'Half-Life',
       hlae: 'HLAE',
       ffmpeg: 'FFmpeg',
