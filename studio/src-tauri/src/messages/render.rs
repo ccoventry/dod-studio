@@ -296,6 +296,12 @@ pub fn resumable_turned(on: bool) -> String {
     )
 }
 
+/// Configuration › Render's "Max Concurrent Renders" changed; a running batch
+/// follows it.
+pub fn renders_at_once_changed(renders: usize) -> String {
+    format!("[settings] Max Concurrent Renders now {renders}")
+}
+
 /// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
 /// it. Whether the file is there is not looked at here (a slow drive would
 /// hold up every save): a missing pick is said when a batch starts.

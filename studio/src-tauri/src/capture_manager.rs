@@ -341,9 +341,10 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The shot behind each kill (#621): zoomed or not, how long the gun was
-    /// quiet around it, and how far. `None` for a kill the demo's recorder
-    /// didn't make. Empty on a demo scanned before it existed:
-    /// `scanIsCurrent` rescans it.
+    /// quiet around it, how the view turned into it, and how far. `None` for a
+    /// kill the demo's recorder didn't make. Empty on a demo scanned before it
+    /// existed, and without `turn` on one scanned before that was added:
+    /// `scanIsCurrent` rescans both.
     #[serde(default)]
     pub shots: Vec<Option<native::clip_facts::KillShot>>,
     /// What each kill's bullet went through first (#621): `wall`, `corner` or
@@ -710,10 +711,10 @@ impl CutBy {
 /// clean-up leave it alone. Takes with nothing on disk, or whose lengths
 /// can't be read cheaply (OBS, AGR), are left as they are.
 ///
-/// With `settle`, a take that looks short is looked at once more after it:
-/// the game is killed the moment the batch ends, and HLAE's FFmpeg may still
-/// be writing the last take's AVI header, which reads as 0 frames until it
-/// is finalised.
+/// With `settle`, a take that looks short is looked at again every `settle`
+/// until its files stop growing (`take_length::still_short`): the game is
+/// killed the moment the batch ends, and HLAE's FFmpeg may still be writing
+/// the last take.
 fn mark_short_takes(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
@@ -739,14 +740,10 @@ fn mark_short_takes(
         // history doesn't say who asked for the render.
         .filter(|(i, _)| !rendered_while_capturing(&manifest.blocks[*i].take_folder))
         .collect();
-    if let Some(settle) = settle
-        && !short.is_empty()
-    {
-        std::thread::sleep(settle);
-        short = short
-            .into_iter()
-            .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-            .collect();
+    if let Some(settle) = settle {
+        let bytes = |i: usize| folder_bytes(&manifest.blocks[i].take_folder);
+        let limit = crate::capture_room_manager::SETTLE_LIMIT;
+        short = native::hlcr::take_length::still_short(short, judge, bytes, settle, limit);
     }
     for (i, s) in short {
         let v = &mut verified[i];

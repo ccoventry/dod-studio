@@ -69,10 +69,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
     // and `through` fields a highlight carries to the page.
     ("studio/src-tauri/src/capture_manager.rs", 2341),
-    // The batch's poll loop and nothing else. Over the prompt with "Stop after
-    // this clip": which marker starts and ends a clip, and the end of a hold
-    // the hook could not report (the ask itself is in stop.rs).
-    ("native/src/capture_engine/watch.rs", 1048),
+    // The batch's poll loop and nothing else. Lowered from 1048 to its size
+    // plus 3% once the stall check moved to stall.rs.
+    ("native/src/capture_engine/watch.rs", 998),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -85,7 +84,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // reading is `native::obs::take_state::partial_take`'s). Lowered to 2064
     // by #2116, its size (2004) plus 3%, once the Render tab's row view
     // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
-    ("studio/src-tauri/src/render_manager.rs", 2064),
+    // Raised to 2089 for #2362, #2535 and #2536 together, each within the old
+    // number by itself: when the crash-recovery file is written, where a video
+    // stops short of its take, and a lowered limit on renders at once.
+    ("studio/src-tauri/src/render_manager.rs", 2089),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -121,7 +123,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
+    // Raised to 1260: a take that never settles is told to the page.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1260),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -192,7 +195,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1229 by #1680: the job carries its picture's filter (which one
     // is decided in renderer/chroma_siting.rs), and stops there when it was
     // cancelled, or Studio closed, while FFmpeg was asked about it.
-    ("native/src/hlcr/renderer.rs", 1229),
+    // Raised to 1233 for the update that
+    // says a video stops short of its take (the count is in stops_short.rs).
+    // Raised again: what renders have claimed on a drive is read beside the
+    // ledger's own key.
+    ("native/src/hlcr/renderer.rs", 1242),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

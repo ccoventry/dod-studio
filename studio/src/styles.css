@@ -1845,6 +1845,13 @@ button.danger-btn {
   gap: 8px;
 }
 
+/* Toasts are drawn over every dialog's scrim. While Render Batch Interrupted
+   waits for its answer, their buttons can't be pressed, so none starts work
+   behind it (render_recovery_prompt.js). */
+body.render-recovery-open #toast-container {
+  pointer-events: none;
+}
+
 .toast-fade-out {
   animation: toastFadeOut 0.5s ease-in-out forwards;
 }
@@ -4883,10 +4890,11 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
-/* A partial OBS take (#2110), or a take with no sound (#2300): the mark
-   beside its name. */
+/* A partial OBS take (#2110), a take with no sound (#2300), or a video that
+   ends before its take: the mark beside its name. */
 .rj-partial,
-.rj-no-sound {
+.rj-no-sound,
+.rj-stops-short {
   color: var(--warn-amber);
   font-size: 0.8em;
   font-weight: 600;
