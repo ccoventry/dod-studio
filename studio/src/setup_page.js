@@ -2,12 +2,13 @@
 // The new look's Setup page: the Setup window (setup_window.js) as a page of the frame,
 // its steps in a list with what each one found. The window's own box is moved here while
 // the look is on, so its steps, buttons and checks are today's. Opening the window, from
-// Help, the queue's checklist or a first start, opens the page; going to another page
-// closes the window, and unlike Skip setup leaves it to open again at the next start.
+// Help, the line on Demos or a first start, opens the page; going to another page closes
+// the window, and like Skip setup leaves it to be opened from then on.
 
 import { STRINGS } from './strings.js';
 import { borrow, button, el, find } from './shell_nodes.js';
 import { follow } from './follow.js';
+import { SETUP_LEFT } from './setup_window.js';
 
 const S = STRINGS.SETUP_PAGE;
 const TICK = '✓';
@@ -29,6 +30,7 @@ export function createSetupPage({ openOwn, closeOwn }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
 
+  /** One line of the list: `{ item, fill(step) }`. */
   function addStep(list, index) {
     const item = el('li');
     const line = button('setup-page-step', undefined, { onClick: () => find(`#setup-steps li[data-index="${index}"]`).click() });
@@ -41,7 +43,7 @@ export function createSetupPage({ openOwn, closeOwn }) {
     line.append(mark, text);
     item.append(line);
     list.append(item);
-    return (step) => {
+    const fill = (step) => {
       line.title = step.title;
       line.classList.toggle('is-done', step.done);
       if (step.now) line.setAttribute('aria-current', 'step');
@@ -50,6 +52,7 @@ export function createSetupPage({ openOwn, closeOwn }) {
       name.textContent = step.name;
       note.textContent = step.note;
     };
+    return { item, fill };
   }
 
   function show() {
@@ -72,17 +75,24 @@ export function createSetupPage({ openOwn, closeOwn }) {
 
     // The steps are drawn again at every change, so the lines here are kept and
     // refilled: the one the keyboard is on stays.
-    const draw = [];
+    // The answer to the first one decides how many there are.
+    const lines = [];
     undo.push(follow(['#setup-steps'], { childList: true }, () => {
       const now = [...find('#setup-steps').children].map(stepOf);
-      while (draw.length < now.length) draw.push(addStep(list, draw.length));
-      now.forEach((step, i) => draw[i](step));
+      while (lines.length < now.length) lines.push(addStep(list, lines.length));
+      lines.splice(now.length).forEach(({ item }) => item.remove());
+      now.forEach((step, i) => lines[i].fill(step));
     }));
     const modal = find('#setup-modal');
     undo.push(follow(['#setup-modal'], { attributeFilter: ['style'] }, () => {
       if (modal.style.display === 'none') closeOwn('setup');
-      else openOwn('setup', () => { modal.style.display = 'none'; });
+      else openOwn('setup', () => modal.dispatchEvent(new Event(SETUP_LEFT)));
     }));
+    // Today's speaks of its window and the checklist.
+    const skip = find('#setup-skip-btn');
+    const title = skip.title;
+    skip.title = S.SKIP_TITLE;
+    undo.push(() => { skip.title = title; });
   }
 
   function hide() {

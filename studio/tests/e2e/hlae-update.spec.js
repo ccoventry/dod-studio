@@ -17,6 +17,7 @@ async function boot(page, { settings = {}, known = false, finds = false } = {}) 
       diagnose_executable_paths: ({ paths }) => paths.map((p) => (p ? 'ok' : 'empty')),
       list_game_folders: () => ['dod'],
       game_folder_language_file: () => null,
+      hook_dll_override_allowed: () => true, // a build that can show the new look
       look_for_newer_hlae: () => { if (found) answer = newer; return found; },
       newer_hlae: () => answer,
     };
@@ -48,6 +49,16 @@ test("a look at start puts the note on Setup's HLAE step, and its button opens t
   await page.locator('#setup-hlae-newer-open').click();
   await expect.poll(async () => JSON.stringify(await calls(page, 'plugin:opener|open_url'))).toContain(URL);
   expect(await calls(page, 'look_for_newer_hlae')).toHaveLength(1);
+});
+
+test('the new look looks at start too, with Setup finished, and its list of steps says it', async ({ page }) => {
+  await boot(page, { settings: { new_ui: true, setup_use: 'editing', target_drives: ['D:/captures'] }, finds: true });
+  await expect.poll(async () => (await calls(page, 'look_for_newer_hlae')).length).toBe(1);
+  await page.evaluate(() => document.querySelector('#setup-menu-btn').click());
+  const step = page.locator('.setup-page-step').filter({ has: page.getByText('HLAE', { exact: true }) });
+  await expect(step.locator('.setup-page-step-note')).toHaveText('2.195.0 is out · C:/HLAE/HLAE.exe');
+  await step.click();
+  await expect(page.locator('#setup-hlae-newer')).toBeVisible();
 });
 
 test('no newer HLAE, no note', async ({ page }) => {
