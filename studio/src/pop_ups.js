@@ -6,9 +6,6 @@
 
 import { STRINGS } from './strings.js';
 
-/** Whether the new look is what the window shows now, not only what is saved. */
-export const isNewUiShown = () => document.documentElement.classList.contains('new-ui');
-
 /** `catalog`'s text for a `data-str` key ("AREA.NAME"), or undefined. */
 export function wordsFor(key, catalog) {
   const [area, name] = key.split('.');
