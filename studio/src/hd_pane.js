@@ -15,6 +15,7 @@ import {
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { durationText } from './time_format.js';
 import {
   mostPerType, styleGaps, gapsSentence, mapCoverage, coverageSentence, uncoveredChosen, mapListWarning,
@@ -485,7 +486,7 @@ export function initHdPane() {
     try {
       status = await hdStatus(gamePath());
     } catch (err) {
-      statusText.textContent = String(err);
+      statusText.textContent = placesNow(String(err));
       statusHead.replaceChildren();
       statusBody.innerHTML = '';
       return;
@@ -869,7 +870,7 @@ export function initHdPane() {
     mapsAvailable.classList.toggle('hd-map-list-off', mapMode === 'every');
     if (!shown.length) {
       const none = document.createElement('li');
-      none.textContent = mapFile.maps.length ? STRINGS.HD.MAPS_NO_MATCH : STRINGS.HD.MAPS_NONE_FOUND;
+      none.textContent = mapFile.maps.length ? STRINGS.HD.MAPS_NO_MATCH : placesNow(STRINGS.HD.MAPS_NONE_FOUND);
       mapsAvailable.appendChild(none);
     }
     for (const map of shown) {
