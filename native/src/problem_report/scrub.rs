@@ -111,7 +111,7 @@ fn match_profile(text: &str, parts: &[&str]) -> Option<usize> {
 
 /// The byte length of `parts` one after another at the start of `text`, any
 /// case, with any run of separators between them, or `None`.
-fn match_folders(text: &str, parts: &[&str]) -> Option<usize> {
+fn match_folders(text: &str, parts: &[impl AsRef<str>]) -> Option<usize> {
     let mut pos = 0;
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
@@ -121,7 +121,7 @@ fn match_folders(text: &str, parts: &[&str]) -> Option<usize> {
             }
             pos += seps;
         }
-        pos += match_word(&text[pos..], part)?;
+        pos += match_word(&text[pos..], part.as_ref())?;
     }
     Some(pos)
 }
@@ -333,7 +333,7 @@ fn starts_with_shared_profile(name: &str) -> bool {
 /// `rest`: up to the next separator, or, when no separator follows (the
 /// path ends in a sentence), up to the first space or punctuation. `None`
 /// for a shared profile folder (`Public`), a variable (`%USERNAME%`), a
-/// placeholder or nothing.
+/// placeholder, `.`, `..` or nothing.
 fn other_user_len(rest: &str) -> Option<usize> {
     let mut end = rest.len();
     let mut ends_at_separator = false;
@@ -361,6 +361,7 @@ fn other_user_len(rest: &str) -> Option<usize> {
     let shared = SHARED_PROFILES.iter().any(|s| s.eq_ignore_ascii_case(name));
     let skip = name.is_empty()
         || shared
+        || matches!(name, "." | "..")
         || name.starts_with(['%', '<'])
         || name.starts_with(char::is_whitespace);
     (!skip).then_some(name.len())
@@ -414,60 +415,84 @@ enum ProfilesRoot {
 
 /// The folder that holds the profile, by the whole way to it: another folder
 /// in it is taken for another account's (#1693).
-struct ProfilesFolder<'a> {
+struct ProfilesFolder {
     root: ProfilesRoot,
-    folders: Vec<&'a str>,
-    /// The same, with the last folder's 8.3 short name.
-    short_folders: Option<Vec<&'a str>>,
+    /// The folders from the root on, in each form a log can write them: as
+    /// they are, with the last one's 8.3 short name, and URL-encoded.
+    ways: Vec<Vec<String>>,
 }
 
-impl<'a> ProfilesFolder<'a> {
+impl ProfilesFolder {
     /// `None` for a profile right on a drive or a PC, where the folders beside
     /// it are any program's.
-    fn new(parts: &[&'a str], home_short: Option<&'a str>) -> Option<Self> {
+    fn new(parts: &[&str], home_short: Option<&str>) -> Option<Self> {
+        // `\\?\E:\...` is the same place as `E:\...`.
+        let parts = parts.strip_prefix(&["?"]).unwrap_or(parts);
         let (_, above) = parts.split_last()?;
-        let (first, on_drive) = above.split_first()?;
-        let last_of = |folders: &[&'a str]| (!folders.is_empty()).then(|| folders.to_vec());
+        let (first, after_first) = above.split_first()?;
+        let last = after_first.last()?;
         let (root, folders) = match first.strip_suffix(':') {
-            Some(letter) => (
-                ProfilesRoot::Drive(letter.chars().next()?),
-                last_of(on_drive)?,
-            ),
-            None if on_drive.is_empty() => return None,
-            None => (ProfilesRoot::Network, above.to_vec()),
+            Some(letter) => (ProfilesRoot::Drive(letter.chars().next()?), after_first),
+            None => (ProfilesRoot::Network, above),
         };
-        let short_folders = home_short.map(|short| {
-            let mut folders = folders.clone();
-            folders.pop();
-            folders.push(short);
-            folders
-        });
-        Some(Self {
-            root,
-            folders,
-            short_folders,
-        })
+        let way = |last: &str| -> Vec<String> {
+            let before_last = &folders[..folders.len() - 1];
+            before_last
+                .iter()
+                .copied()
+                .chain([last])
+                .map(str::to_string)
+                .collect()
+        };
+        let mut ways = vec![way(last)];
+        ways.extend(home_short.map(way));
+        let encoded: Vec<String> = folders
+            .iter()
+            .map(|f| percent_encoded(f).unwrap_or_else(|| f.to_string()))
+            .collect();
+        if encoded != ways[0] {
+            ways.push(encoded);
+        }
+        Some(Self { root, ways })
     }
 
     /// The byte length of the way to this folder at `at` in `text` and the
     /// separators after it, or `None`.
     fn len_at(&self, text: &str, at: usize) -> Option<usize> {
         let (before, rest) = text.split_at(at);
-        let starts_here = match self.root {
-            ProfilesRoot::Drive(letter) => {
-                drive_before(before).is_some_and(|d| d.eq_ignore_ascii_case(&letter))
-            }
-            ProfilesRoot::Network => before.len() - trim_trailing_separators(before).len() >= 2,
-        };
-        if !starts_here {
-            return None;
-        }
-        let end = std::iter::once(&self.folders)
-            .chain(&self.short_folders)
-            .find_map(|folders| match_folders(rest, folders))?;
+        let end = self.ways.iter().find_map(|way| match_folders(rest, way))?;
         let separators = separators_len(&rest[end..]);
-        (separators > 0).then_some(end + separators)
+        // The way back last: over a long run of separators it is a long one.
+        let is_whole_way = separators > 0
+            && match self.root {
+                ProfilesRoot::Drive(letter) => {
+                    drive_before(before).is_some_and(|d| d.eq_ignore_ascii_case(&letter))
+                }
+                ProfilesRoot::Network => follows_a_network_root(before),
+            };
+        is_whole_way.then_some(end + separators)
     }
+}
+
+/// Whether `before` ends with the separators a network path starts with, so a
+/// PC's name comes next: `\\`, `smb://`, `file:////` or `\\?\UNC\`. A doubled
+/// separator inside a path (`C:\\server`) is not one.
+fn follows_a_network_root(before: &str) -> bool {
+    let head = trim_trailing_separators(before);
+    let separators = before.len() - head.len();
+    if separators >= 2 && (starts_a_path(head) || ends_with_scheme_or_host(head)) {
+        return true;
+    }
+    let long_path = head
+        .len()
+        .checked_sub("UNC".len())
+        .and_then(|at| head.split_at_checked(at))
+        .filter(|(_, unc)| unc.eq_ignore_ascii_case("UNC"));
+    separators > 0
+        && long_path.is_some_and(|(lead, _)| {
+            let root = trim_trailing_separators(lead);
+            root.len() < lead.len() && root.ends_with('?')
+        })
 }
 
 /// What the scrub looks for: the profile's parts and every name its folder
@@ -489,7 +514,7 @@ struct Targets<'a> {
     home_folders: Vec<String>,
     /// A profile right on a drive as a flattened path starts it (`e--`).
     flat_drive: Option<String>,
-    profiles_folder: Option<ProfilesFolder<'a>>,
+    profiles_folder: Option<ProfilesFolder>,
 }
 
 impl<'a> Targets<'a> {
@@ -634,9 +659,11 @@ fn replacement_at(text: &str, at: usize, targets: &Targets<'_>) -> Option<Replac
     if !starts_a_segment(text, at) {
         return None;
     }
-    replace_users_path(text, at, targets)
+    // Beside the profile first: `Users` can be higher up on the way there
+    // (`D:\Users\Corp\<other>`), where the folder after it is no account.
+    replace_folder_beside_profile(text, at, targets)
+        .or_else(|| replace_users_path(text, at, targets))
         .or_else(|| replace_home_folder_path(text, at, targets))
-        .or_else(|| replace_folder_beside_profile(text, at, targets))
 }
 
 /// `text` with every path to the user's profile folder replaced by

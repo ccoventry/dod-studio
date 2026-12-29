@@ -315,6 +315,31 @@ fn another_account_beside_a_profile_outside_users_becomes_user() {
             r"D:\Corp\Users\Other\x",
             r"D:\Corp\Users\<user>\x",
         ),
+        (
+            r"D:\Users\Corp\Jane",
+            r"D:\Users\Corp\Other\x, D:\Users\Other\x",
+            r"D:\Users\Corp\<user>\x, D:\Users\<user>\x",
+        ),
+        (
+            r"\\server\home\jane",
+            r"\\?\UNC\server\home\other\x",
+            r"\\?\UNC\server\home\<user>\x",
+        ),
+        (
+            r"\\server\home\jane",
+            r#"{"p":"\\\\server\\home\\other"} smb://server/home/other/x"#,
+            r#"{"p":"\\\\server\\home\\<user>"} smb://server/home/<user>/x"#,
+        ),
+        (
+            r"E:\User Profiles\Jane",
+            "file:///E:/User%20Profiles/Other/x",
+            "file:///E:/User%20Profiles/<user>/x",
+        ),
+        (
+            r"\\?\E:\Profiles\Jane",
+            r"E:\Profiles\Other\x",
+            r"E:\Profiles\<user>\x",
+        ),
     ] {
         let identity = Identity::from_profile(profile);
         assert_eq!(scrub_text(text, &identity), want, "{text}");
@@ -331,14 +356,24 @@ fn a_folder_that_is_no_account_beside_a_profile_outside_users_stays() {
                 // Nothing says that this is the profiles folder.
                 r"/profiles/other/x dod\profiles\other\x",
                 r"F:\Profiles\Other\x E:\Games\Profiles\Other\x",
-                r"E:\Profiles E:\Profiles\ E:\Profiles2\Other\x",
+                r"E:\Profiles E:\Profiles\ E:\Profiles2\Other\x E:\Profiles\..\x",
+            ],
+        ),
+        // The same folders in the middle of a path.
+        (
+            r"\\server\home\jane",
+            [
+                r#"{"p":"D:\\Games\\server\\home\\maps"}"#,
+                r"C:\\server\\home\\maps\\x",
+                r"C:\server\home\x",
+                r"x\UNC\server\home\maps",
             ],
         ),
         // Right on a drive or a share, any program's folder is beside it.
         (
             r"E:\Jane",
             [
-                r"E:\Games\x",
+                r"E:\Games\x E:\\Games\\x",
                 r"E:\Users.old\x",
                 "/e/Games/x",
                 r"\\BOX7\e$\Games",
@@ -511,4 +546,18 @@ fn an_upper_cased_url_encoded_non_ascii_name_is_replaced() {
 fn a_variable_or_a_bare_users_folder_is_kept() {
     let text = r"D:\Users\%USERNAME%\x and D:\Users\ and the users said hi";
     assert_eq!(scrub(text), text);
+}
+
+#[test]
+fn a_long_run_of_separators_takes_no_longer_by_its_length() {
+    // It took minutes when each of them looked back over all before it.
+    let runs = ["/".repeat(1 << 20), "%5C".repeat(1 << 18)];
+    let started = std::time::Instant::now();
+    for profile in [r"D:\Users\Name", r"E:\Profiles\Jane", r"\\server\home\jane"] {
+        for run in &runs {
+            assert!(scrub_text(run, &Identity::from_profile(profile)) == *run);
+        }
+    }
+    let secs = started.elapsed().as_secs_f64();
+    assert!(secs < 30.0, "{secs}");
 }

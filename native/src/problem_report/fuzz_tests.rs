@@ -73,6 +73,10 @@ fn identities() -> Vec<Identity> {
             ..Identity::from_profile(r"E:\Profiles\Jane Someone")
         },
         Identity::from_profile(r"E:\Jane"),
+        Identity {
+            home_short: Some("PROFIL~1".to_string()),
+            ..Identity::from_profile(r"\\server\Profiles\Jane")
+        },
         // A non-ASCII drive letter, and empty names where a name is set.
         Identity::from_profile(r"É:\Jane"),
         Identity {
