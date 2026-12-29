@@ -605,14 +605,14 @@ fn log_left_alone(live: &View, recorded: &View, mode: Option<i32>) {
 }
 
 /// `ds_debug_log_view_bob`'s line for a frame inside a shake: the recorded
-/// time, body and eye (`seen`), exact enough to find the frame in the demo file
-/// (`analysis/examples/shake_step_probe.rs --log`), the eye's height over
+/// time, body and eye (`seen`), exact enough to find the frame in the demo
+/// file (`analysis/examples/shake_step_probe.rs --log`), the eye's height over
 /// `simorg + viewheight` as recorded (shaken), as the live view has it (a
 /// frame off the recorded body, #1745), the recorder's stair smoothing and
 /// where it came from (`recorded` frames, the same by the `body` alone, or
-/// `rendered` ones), and the rebuilt
-/// height (`none` when the frame was left alone). `eye` is whose it is, and
-/// `across` how far the live eye is from the live body sideways.
+/// `rendered` ones), and the rebuilt height (`none` when the frame was left
+/// alone). `eye` is whose it is, and `across` how far the live eye is from the
+/// live body sideways.
 fn log_frame(
     live: &View,
     recorded: &View,

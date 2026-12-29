@@ -64,8 +64,8 @@
 //! than 0.02 s plus one rendered frame (36.7 ms at 60 a second, 28.3 at 120).
 //! That is from measuring, not read in the code that keeps the views: on both
 //! builds, in `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders
-//! of a moving body were at most 32.8 ms behind at 60 frames a second and 23.1-24.5 ms at
-//! 120. The gaps between that demo's frames around 5:16, played through this
+//! of a moving body were at most 32.8 ms behind at 60 frames a second and
+//! 23.1-24.5 ms at 120. The gaps between that demo's frames around 5:16, played through this
 //! rule, give 33.6 and 24.7; by the views' own times it would be 19.5 at both.
 //!
 //! Either way a body that stands doesn't tell where on its path it is, and
@@ -76,10 +76,10 @@
 //! shake itself, so the two are looked up together ([`RecordedFrames::at`]).
 //! That is read in the code for `playdemo` and taken to hold for `viewdemo`; a
 //! render whose eye fits no line goes by the body alone, and
-//! `ds_debug_log_view_bob 1` marks it `(body)`. Over `test-fixtures/`' two whole demos, each
-//! counted as one shake (`shake_step_probe --hook`, with and without
-//! `--playdemo`, `ALWAYS=1`), that leaves no render more than 0.02 units off
-//! at 30, 60, 120 or 300 frames a second.
+//! `ds_debug_log_view_bob 1` marks it `(body)`. Over `test-fixtures/`' two
+//! whole demos, each counted as one shake (`shake_step_probe --hook`, with and
+//! without `--playdemo`, `ALWAYS=1`), that leaves no render more than 0.02
+//! units off at 30, 60, 120 or 300 frames a second.
 //!
 //! Checked over 38 POV demos from 25 players (the 36 `solifotw-*` demos,
 //! `ktps9w9-m00cat-clinic-m2-harr-allies` and `wsod25_grp2_h1_stealth`,
@@ -92,8 +92,8 @@
 //!   body than the last recorded one);
 //! - as the hook draws it (`--hook`, rendered frames inside shake windows at
 //!   30, 60, 120 and 300 a second, the body blended as the demo player
-//!   blends it), against this same code run on the recorded frames: 0
-//!   misses of more than 4 units at any rate from [`RecordedFrames`], which
+//!   blends it under `viewdemo`), against this same code run on the recorded
+//!   frames: 0 misses of more than 4 units at any rate from [`RecordedFrames`], which
 //!   shows the lookup and the blend are right (the bullet above is what
 //!   shows the code matches the recorder). [`carry`] on the rendered frames
 //!   missed 66, 18, 19 and 23 times (in 9-12 demos), 1, 3, 6 and 7 respawns
@@ -118,7 +118,7 @@ const OFF_THE_LINE: f32 = 1.0;
 /// still tell the place, in units. Both are blended by one factor, so what is
 /// left is rounding.
 const TOGETHER: f32 = 0.05;
-/// Two recorded bodies closer than this tell no blend.
+/// Two recorded views closer than this, body and eye, tell no blend.
 const STILL: f32 = 1e-3;
 /// How far `playdemo` draws behind its clock, in seconds (pre-Anniversary
 /// `hw.dll+0xd43a`, 25th Anniversary `+0x199025`). The body is up to one
@@ -134,13 +134,17 @@ const PLAYDEMO_KEEPS: usize = 31;
 /// Two places whose distances from the body are this close, in units, are
 /// told apart by their time instead.
 const AS_NEAR: f32 = 0.02;
-/// The most recorded frames [`RecordedFrames`] keeps: 1.5 million is 54 MB
-/// at 36 bytes a frame, over 4 hours of demo at the 88 frames a second the 38
-/// demos below average (they keep 107,893 to 149,791 each). Past it the
+/// [`AS_NEAR`] for the body and the eye together: rounding leaves about 0.001,
+/// and a shaken eye's path can pass this close to itself.
+const AS_NEAR_SEEN: f32 = 0.005;
+/// The most recorded frames [`RecordedFrames`] keeps: 1,048,576 is 38 MB at
+/// 36 bytes a frame, over 3 hours of demo at the 88 frames a second the 38
+/// demos above average (they keep 107,893 to 149,791 each). A power of two,
+/// so the doubling room of the list ends right there. Past it the
 /// later frames are not kept and their lookups draw [`carry`]'s answer, so
 /// a demo of days at 250 frames a second can't ask the 32-bit game for one
 /// block of hundreds of MB.
-const MAX_FRAMES: usize = 1_500_000;
+const MAX_FRAMES: usize = 1 << 20;
 
 /// One recorded view, as the smoothing reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -502,30 +506,19 @@ impl RecordedFrames {
                 .take_while(|i| self.time_of(**i) == time)
                 .filter_map(|i| usize::try_from(*i).ok())
         };
-        let first_nearest = |places: &mut dyn Iterator<Item = Place>| {
-            let nearer = |best: Place, place: Place| {
-                if place.off + AS_NEAR < best.off {
-                    place
-                } else {
-                    best
-                }
-            };
-            places.reduce(nearer).map(|place| place.stair)
-        };
-        let seen = &mut same_time().filter_map(|i| self.seen(i, body, eye, player));
-        if let Some(stair) = first_nearest(seen) {
+        let seen = same_time().filter_map(|i| self.seen(i, body, eye, player));
+        if let Some(place) = first_nearest(seen, AS_NEAR_SEEN) {
             return Some(Found {
-                stair,
+                stair: place.stair,
                 by_eye: true,
             });
         }
-        let stood = &mut same_time().filter_map(|i| match player {
+        let stood = same_time().filter_map(|i| match player {
             Player::Viewdemo => self.beside(i, body),
             Player::Playdemo => self.behind(i, body),
         });
-        let stair = first_nearest(stood)?;
         Some(Found {
-            stair,
+            stair: first_nearest(stood, AS_NEAR)?.stair,
             by_eye: false,
         })
     }
@@ -534,7 +527,7 @@ impl RecordedFrames {
     /// eye both are.
     fn seen(&self, i: usize, body: [f32; 3], eye: [f32; 3], player: Player) -> Option<Place> {
         let (lines, expected) = match player {
-            Player::Viewdemo => (i.saturating_sub(1)..i + 1, self.frames.get(i)?.time),
+            Player::Viewdemo => (i.saturating_sub(1)..i, self.frames.get(i)?.time),
             Player::Playdemo => (
                 i.saturating_sub(PLAYDEMO_KEEPS - 1)..i,
                 self.playdemo_draws_at(i)?,
@@ -547,7 +540,7 @@ impl RecordedFrames {
                 .map(|(a, b)| blend_at(a, b, body, Some(eye), expected))
                 .filter(|place| place.off <= TOGETHER)
         };
-        nearest_in_time(places)
+        nearest_in_time(places, AS_NEAR_SEEN)
     }
 
     /// `body`'s place on the line to frame `i` or from it.
@@ -573,7 +566,7 @@ impl RecordedFrames {
                 .map(|(a, b)| blend_at(a, b, body, None, drawn_at))
                 .filter(|place| place.off <= OFF_THE_LINE)
         };
-        nearest_in_time(places)
+        nearest_in_time(places, AS_NEAR)
     }
 
     /// The client time `playdemo` draws at while frame `i` is the newest it
@@ -604,7 +597,8 @@ impl RecordedFrames {
 /// A place on the recorded path a rendered body may be at.
 #[derive(Clone, Copy, Debug)]
 struct Place {
-    /// How far the body sits off the path there, in units.
+    /// How far the body, with the eye where it is asked about, sits off the
+    /// path there, in units.
     off: f32,
     /// How far its time is from the one asked for, in seconds.
     away: f32,
@@ -648,12 +642,27 @@ fn blend_at(a: &Drawn, b: &Drawn, body: [f32; 3], eye: Option<[f32; 3]>, time: f
     }
 }
 
-/// Of the places the body is as near to, the one nearest the time asked for.
-fn nearest_in_time<I: Iterator<Item = Place>>(places: impl Fn() -> I) -> Option<Place> {
+/// Of the places as near as the nearest, give or take `as_near`, the one
+/// nearest the time asked for.
+fn nearest_in_time<I: Iterator<Item = Place>>(
+    places: impl Fn() -> I,
+    as_near: f32,
+) -> Option<Place> {
     let nearest = places().map(|place| place.off).min_by(f32::total_cmp)?;
     places()
-        .filter(|place| place.off <= nearest + AS_NEAR)
+        .filter(|place| place.off <= nearest + as_near)
         .min_by(|x, y| x.away.total_cmp(&y.away))
+}
+
+/// The first of the places as near as the nearest, give or take `as_near`.
+fn first_nearest(places: impl Iterator<Item = Place>, as_near: f32) -> Option<Place> {
+    places.reduce(|best, place| {
+        if place.off + as_near < best.off {
+            place
+        } else {
+            best
+        }
+    })
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {

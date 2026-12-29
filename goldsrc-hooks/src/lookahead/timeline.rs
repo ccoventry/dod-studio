@@ -7,7 +7,7 @@
 //! 1 MB of the file and the result, not the file or the whole parsed demo.
 //! The result is 111-192 KB for an HLTV demo (35 measured; 155 KB for a
 //! 33-minute half) and about 4-6 MB for a POV demo, nearly all of it the
-//! recorder's frames (38 measured; capped at 54 MB by
+//! recorder's frames (38 measured; capped at 38 MB by
 //! `crate::stair_smoothing`).
 //!
 //! Times are `svc_time`, the server clock every network frame opens with,

@@ -330,7 +330,7 @@ fn the_readers_first_living_view_draws_its_own_recorded_eye() {
 #[test]
 fn a_stair_frame_of_the_fixture_is_found_and_blended() {
     let (t, kept) = kept_frames();
-    // Looked up at its own time and body, a frame inside a stair glide
+    // Looked up at its own time, body and eye, a frame inside a stair glide
     // gives its own offset; half way from the frame before, the blend.
     let (i, (time, body, stair)) = kept
         .iter()
@@ -338,20 +338,24 @@ fn a_stair_frame_of_the_fixture_is_found_and_blended() {
         .skip(1)
         .find(|(i, (_, body, stair))| *stair < -1.0 && (body[2] - kept[i - 1].1[2]).abs() > 1.0)
         .expect("a stair step in the fixture");
-    let found = t
-        .recorder
-        .at(*time, *body, [f32::NAN; 3], Player::Viewdemo)
-        .expect("its own frame")
-        .stair;
-    assert!((found - stair).abs() < 1e-4, "{found} {stair}");
+    let eyes: Vec<[f32; 3]> = recorded_views_by_entry()
+        .iter()
+        .flatten()
+        .skip_while(|v| !v.own_eye)
+        .map(|v| v.eye)
+        .collect();
+    let at = |body, eye| {
+        let found = t.recorder.at(*time, body, eye, Player::Viewdemo);
+        let found = found.expect("on the recorded path");
+        assert!(found.by_eye, "the eye read with the body");
+        found.stair
+    };
+    let found = at(*body, eyes[i]);
+    assert!((found - stair).abs() < 1e-3, "{found} {stair}");
     let (_, before, before_stair) = kept[i - 1];
-    let half = [0, 1, 2].map(|k| (before[k] + body[k]) / 2.0);
-    let blended = t
-        .recorder
-        .at(*time, half, [f32::NAN; 3], Player::Viewdemo)
-        .expect("half way")
-        .stair;
-    let want = (before_stair + stair) / 2.0;
+    let half = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| f32::midpoint(a[k], b[k]));
+    let blended = at(half(before, *body), half(eyes[i - 1], eyes[i]));
+    let want = f32::midpoint(before_stair, *stair);
     assert!((blended - want).abs() < 1e-3, "{blended} {want}");
 }
 
@@ -619,6 +623,7 @@ fn the_recorders_view_is_read_for_the_stair_smoothing() {
     let view = recorded_view(&ref_params(0, 100));
     assert_eq!(view.time, 12.5);
     assert_eq!(view.body, [1.0, 2.0, 100.0]);
+    assert_eq!(view.eye, [1.0, 2.0, 115.0 + crate::pov_live_bob::NUDGE]);
     assert!((view.eye_below + 7.0).abs() < 1e-4, "{view:?}");
     assert!(view.onground && view.own_eye && !view.smoothing);
     assert!(!recorded_view(&ref_params(0, -20)).own_eye);

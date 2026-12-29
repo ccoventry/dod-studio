@@ -537,6 +537,73 @@ fn an_eye_on_no_line_leaves_the_place_to_the_body() {
     let found = frames.at(time, body, elsewhere, Player::Viewdemo).unwrap();
     let by_body = frames.at_body(time, body, Player::Viewdemo).unwrap();
     assert_eq!((found.by_eye, found.stair), (false, by_body));
+    // Nor does one a little off its line, or a body off it with the eye on.
+    let right = frames.frames[30].eye;
+    let seen = |body, eye| {
+        let found = frames.at(time, body, eye, Player::Viewdemo).unwrap();
+        found.by_eye
+    };
+    assert!(seen(body, right));
+    let from = frames.frames[29].eye;
+    let (x, y) = (right[0] - from[0], right[1] - from[1]);
+    let a_fifth = 0.2 / x.hypot(y);
+    let aside = [right[0] - y * a_fifth, right[1] + x * a_fifth, right[2]];
+    assert!(!seen(body, aside));
+    let beside = [body[0], body[1] + 0.5, body[2]];
+    assert!(!seen(beside, right));
+}
+
+/// Frames from (time, body height, eye).
+fn seen_frames(all: &[(f32, f32, [f32; 3])]) -> RecordedFrames {
+    let mut frames = RecordedFrames::default();
+    for (time, z, eye) in all {
+        frames.push(&Sample {
+            eye: *eye,
+            ..at(*z, 0.0, *time)
+        });
+    }
+    frames.finish();
+    frames
+}
+
+/// The offset between frames `a` and `a + 1`, `f` of the way on.
+fn between(frames: &RecordedFrames, a: usize, f: f32) -> f32 {
+    let (a, b) = frames.pair(a).unwrap();
+    a.stair + (b.stair - a.stair) * f
+}
+
+#[test]
+fn an_eye_that_comes_back_is_not_put_on_the_line_after_the_named_frame() {
+    let up = |z: f32| [0.0, 0.0, z];
+    let frames = seen_frames(&[
+        (1.0, 0.0, up(28.0)),
+        (1.01, 12.0, up(28.0)),
+        (1.02, 12.0, up(34.0)),
+        (1.03, 12.0, up(27.0)),
+    ]);
+    // On the way to the named frame, and on the way from it.
+    let found = frames.at(1.02, up(12.0), up(28.3), Player::Viewdemo);
+    close(found.unwrap().stair, between(&frames, 1, 0.05), 0.02);
+}
+
+#[test]
+fn an_eye_that_comes_back_beside_its_way_out_is_put_on_the_right_one() {
+    let eye = |i: u8| match i {
+        6 => [0.0, 0.0, 40.0],
+        7 => [5.0, 0.0, 40.0],
+        8 => [0.0, 0.02, 40.0],
+        _ => [100.0 + f32::from(i) * 10.0, 0.0, 40.0],
+    };
+    let all: Vec<_> = (0..12_u8)
+        .map(|i| {
+            let z = if i < 3 { 0.0 } else { 16.0 };
+            (1.0 + f32::from(i) * 0.01, z, eye(i))
+        })
+        .collect();
+    let frames = seen_frames(&all);
+    let time = frames.frames[9].time;
+    let found = frames.at(time, [0.0, 0.0, 16.0], [2.0, 0.0, 40.0], Player::Playdemo);
+    close(found.unwrap().stair, between(&frames, 6, 0.4), 0.02);
 }
 
 #[test]
@@ -710,7 +777,9 @@ fn a_table_past_its_ceiling_keeps_no_more_frames() {
     );
     // The default ceiling is the one the module documents.
     assert_eq!(RecordedFrames::default().ceiling, MAX_FRAMES);
-    assert_eq!(MAX_FRAMES, 1_500_000);
+    assert_eq!(MAX_FRAMES, 1_048_576);
+    let frame = std::mem::size_of::<Drawn>() + std::mem::size_of::<u32>();
+    assert_eq!(MAX_FRAMES * frame / 1_000_000, 37);
 }
 
 #[test]

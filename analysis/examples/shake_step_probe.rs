@@ -375,12 +375,14 @@ fn model(path: &str, rows: &[Row]) {
 }
 
 /// The misses of one way of getting the smoothing: runs of rendered frames
-/// off by more than [`MISS`], frames off, respawns missed.
+/// off by more than [`MISS`], frames off, respawns missed, the largest error.
 #[derive(Default, Clone, Copy)]
 struct Misses {
     events: usize,
     frames: usize,
     respawns: usize,
+    /// The largest error, in units.
+    worst: f32,
     in_run: bool,
     respawn_counted: bool,
 }
@@ -390,6 +392,7 @@ impl Misses {
         if respawn_start {
             self.respawn_counted = false;
         }
+        self.worst = self.worst.max(error);
         let miss = !(error <= MISS);
         if miss {
             self.frames += 1;
@@ -408,6 +411,7 @@ impl Misses {
         self.events += other.events;
         self.frames += other.frames;
         self.respawns += other.respawns;
+        self.worst = self.worst.max(other.worst);
     }
 }
 
@@ -633,8 +637,8 @@ fn hook_survey(paths: &[&String], fps_list: &[f32], player: Player) {
             .zip(total.misses.iter().zip(demos_hit))
         {
             println!(
-                "  {name:<9} misses over {MISS} units: {} events in {hit} demos ({} frames), respawns missed {}",
-                m.events, m.frames, m.respawns
+                "  {name:<9} misses over {MISS} units: {} events in {hit} demos ({} frames), respawns missed {}, at most {:.2} units off",
+                m.events, m.frames, m.respawns, m.worst
             );
         }
     }
