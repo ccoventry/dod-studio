@@ -102,10 +102,12 @@ fn a_folder_that_goes_while_it_is_read_is_not_an_empty_take() {
 fn a_take_behind_a_link_that_leads_nowhere_is_unread() {
     let root = Scratch::new("listing_dead_link");
     std::os::unix::fs::symlink(root.join("unplugged"), root.join("captures")).unwrap();
-    assert_eq!(
-        look(&root.join("captures/session/block"), true),
-        BlockFolder::Unreadable(crate::messages::take_verdict::DEAD_LINK.to_string())
-    );
+    for block in ["captures/session/block", "captures"] {
+        assert_eq!(
+            look(&root.join(block), true),
+            BlockFolder::Unreadable(crate::messages::take_verdict::DEAD_LINK.to_string())
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -117,12 +119,10 @@ fn a_take_behind_a_junction_that_leads_nowhere_is_unread() {
     let link = root.join("captures");
     crate::sys::junction::create(&link, &target).unwrap();
     std::fs::remove_dir(&target).unwrap();
-    let looked = look(&link.join("session").join("block"), true);
+    let looked = [link.join("session").join("block"), link.clone()].map(|b| look(&b, true));
     crate::sys::junction::remove(&link).unwrap();
-    assert_eq!(
-        looked,
-        BlockFolder::Unreadable(crate::messages::take_verdict::DEAD_LINK.to_string())
-    );
+    let dead = BlockFolder::Unreadable(crate::messages::take_verdict::DEAD_LINK.to_string());
+    assert_eq!(looked, [dead.clone(), dead]);
 }
 
 #[cfg(unix)]
@@ -162,6 +162,8 @@ fn a_stream_folder_is_known_by_what_it_holds() {
     write(&take.join("d_tga/00000.tga"));
     std::fs::create_dir_all(take.join("e_empty")).unwrap();
     write(&take.join("f_notes/notes.txt"));
+    std::fs::create_dir_all(take.join("hudalpha")).unwrap();
+    write(&take.join("HudColor/Thumbs.db"));
     let holds: Vec<StreamHolds> = listing(take.path())
         .streams(take.path())
         .into_iter()
@@ -174,10 +176,49 @@ fn a_stream_folder_is_known_by_what_it_holds() {
             StreamHolds::Frames(3),
             StreamHolds::NoVideo,
             StreamHolds::NoVideo,
+            StreamHolds::NotAStream,
+            StreamHolds::NotAStream,
             StreamHolds::NoVideo,
-            StreamHolds::OtherFiles,
+            StreamHolds::NoVideo,
         ]
     );
+}
+
+/// `video.avi` first, then the rest in the scan's order, in any case.
+#[test]
+fn a_streams_video_is_the_one_the_scan_picks() {
+    let names = |files: &[&str]| {
+        let files: Vec<&Path> = files.iter().map(Path::new).collect();
+        stream_video(&files).map(name_of)
+    };
+    assert_eq!(names(&["video.mkv", "Video.AVI"]).unwrap(), "Video.AVI");
+    assert_eq!(names(&["video.mov", "video.mp4"]).unwrap(), "video.mp4");
+    assert_eq!(names(&["other.avi", "video.flv"]), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_stream_is_one_without_a_video() {
+    let take = Scratch::new("listing_stream_link");
+    write(&take.join("all/video.avi"));
+    std::os::unix::fs::symlink("elsewhere", take.join("hudcolor")).unwrap();
+    std::os::unix::fs::symlink("elsewhere", take.join("other")).unwrap();
+    let streams = listing(take.path()).streams(take.path());
+    assert_eq!(streams.len(), 2);
+    assert_eq!(streams[1].name, "hudcolor");
+    assert_eq!(streams[1].holds, StreamHolds::NoVideo);
+}
+
+/// Streams right in the block folder, beside a `take*` folder with nothing in
+/// it, which is no stream.
+#[test]
+fn an_empty_take_folder_is_not_a_stream_of_the_block() {
+    let block = Scratch::new("listing_block_streams");
+    write(&block.join("all/video.avi"));
+    std::fs::create_dir_all(block.join("take0000")).unwrap();
+    let listing = listing(block.path());
+    assert_eq!(listing.newest_take(), block.path());
+    assert_eq!(listing.streams(block.path()).len(), 1);
 }
 
 #[test]
@@ -187,6 +228,9 @@ fn a_take_holds_only_sound_when_no_other_file_is_in_it() {
     write(&take.join("sound.WAV"));
     std::fs::create_dir_all(take.join("all")).unwrap();
     assert!(listing(block.path()).holds_only_sound(&take));
-    write(&take.join("all/00000.tga"));
-    assert!(!listing(block.path()).holds_only_sound(&take));
+    for other in ["all/00000.tga", "all/sound.wav"] {
+        write(&take.join(other));
+        assert!(!listing(block.path()).holds_only_sound(&take), "{other}");
+        std::fs::remove_file(take.join(other)).unwrap();
+    }
 }

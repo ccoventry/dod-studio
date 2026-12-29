@@ -151,8 +151,8 @@ pub enum Unread {
     /// `dodstudio_obs_take.json` is there and can't be read, so whether OBS
     /// started late or was stopped isn't known.
     ObsState,
-    /// The stream of this name, beside others that read, holds nothing, or
-    /// frames that are no sequence HLAE writes.
+    /// The stream of this name, beside others that read, holds no video or
+    /// frame sequence Studio can read, or nothing at all.
     Stream(String),
     /// The video of this stream is there and its length can't be read.
     Video { stream: String, why: String },
@@ -178,7 +178,10 @@ impl Unread {
 pub enum Gathered {
     Take(Box<TakeOnDisk>),
     /// Rendered while its batch ran and deleted after (#861): nothing is left
-    /// to read, and the verdict it had then stands.
+    /// to read, and the verdict it had then stands. With the capture drive
+    /// gone this goes by the record Studio keeps just before it deletes a
+    /// take, so the delete itself may have failed: never save it over a
+    /// verdict read from the files.
     RenderedAndDeleted,
 }
 
@@ -264,8 +267,8 @@ fn gather_from(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gat
             }
         },
         BlockFolder::DriveGone => {
-            // Kept once Studio removed the folder itself (#1527), so it needs
-            // no drive.
+            // Kept in app data as Studio sets out to remove the whole folder
+            // (#1527), so it needs no drive.
             if take_record::read(take.block_folder).is_some_and(|record| was_rendered(&record)) {
                 return Gathered::RenderedAndDeleted;
             }
@@ -277,7 +280,7 @@ fn gather_from(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gat
             Found::Unknown
         }
     };
-    if matches!(found, Found::Unknown) && take.heard.never_reached() {
+    if !folder_was_read && take.heard.never_reached() {
         // Nobody can look, and nobody needs to: the batch ended before it.
         unread.clear();
         found = Found::Nothing;
@@ -331,7 +334,10 @@ struct TakeRecordUnread;
 fn rendered_from_here(block: &Path) -> Result<bool, TakeRecordUnread> {
     match take_meta::with_file_lock(|| take_meta::read_exact(&[block])) {
         Ok(Some(record)) => Ok(was_rendered(&record)),
-        Ok(None) => Ok(take_record::read(block).is_some_and(|record| was_rendered(&record))),
+        Ok(None) => match take_record::read_checked(block) {
+            Ok(record) => Ok(record.is_some_and(|record| was_rendered(&record))),
+            Err(_) => Err(TakeRecordUnread),
+        },
         Err(_) => Err(TakeRecordUnread),
     }
 }
@@ -391,7 +397,7 @@ fn read_streams(listing: &TakeListing, folder: &Path, unread: &mut Vec<Unread>) 
                 unread.push(Unread::Stream(stream.name));
                 continue;
             }
-            StreamHolds::OtherFiles => continue,
+            StreamHolds::NotAStream => continue,
         };
         match frames {
             Ok(frames) => shortest = Some(shortest.map_or(frames, |least| least.min(frames))),
@@ -413,11 +419,14 @@ fn avi_frames(video: &Path) -> Result<u64, String> {
     if !has_extension(video, "avi") {
         return Err(crate::messages::take_verdict::NOT_AN_AVI.to_string());
     }
+    if let Some(frames) = scanner::avi_video_frames(video).filter(|&frames| frames > 0) {
+        return Ok(frames as u64);
+    }
     // The count itself says nothing of a read that failed.
     std::fs::File::open(video)
         .and_then(|mut file| file.read(&mut [0; 1]))
         .map_err(|e| e.to_string())?;
-    Ok(scanner::avi_video_frames(video).unwrap_or(0) as u64)
+    Ok(0)
 }
 
 /// The sound HLAE wrote in `folder`, if any.
@@ -532,13 +541,10 @@ fn read_agr(found: &Found, unread: &mut Vec<Unread>) -> AgrFiles {
         unread.push(Unread::UnknownFiles);
         return unknown;
     }
-    AgrFiles {
-        agr,
-        // Its length isn't judged, so one that can't be read is nothing to say.
-        sound: sound_folder.map_or(Sound::Off, |folder| {
-            read_sound(listing, folder, &mut Vec::new())
-        }),
-    }
+    // Its length isn't judged, but a sound that can't be read may be an
+    // unfinished one.
+    let sound = sound_folder.map_or(Sound::Off, |folder| read_sound(listing, folder, unread));
+    AgrFiles { agr, sound }
 }
 
 /// The block's `.agr`: one with frames, if any has them.

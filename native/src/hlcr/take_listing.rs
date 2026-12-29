@@ -32,6 +32,11 @@ pub(super) enum EntryKind {
     File,
 }
 
+/// The streams HLAE records, by the folder it writes each to; OBS mode writes
+/// to `all` too. One of these without a video is a part of the take that is
+/// missing. A folder of any other name is a stream only when it holds one.
+const STREAM_NAMES: [&str; 3] = ["all", "hudcolor", "hudalpha"];
+
 /// How a folder is listed and a drive asked: the disk's own answers
 /// ([`Disk::real`]), or a test's.
 pub(super) struct Disk<'a> {
@@ -99,10 +104,10 @@ pub(super) fn look_at(block: &Path, disk: &Disk) -> BlockFolder {
     }
 }
 
-/// Whether a folder above `path` is a link that leads nowhere: its drive may
-/// be unplugged while the link's own drive answers.
+/// Whether `path`, or a folder above it, is a link that leads nowhere: its
+/// drive may be unplugged while the link's own drive answers.
 fn is_behind_a_dead_link(path: &Path) -> bool {
-    path.ancestors().skip(1).any(|folder| {
+    path.ancestors().any(|folder| {
         std::fs::symlink_metadata(folder).is_ok_and(|m| m.file_type().is_symlink())
             && std::fs::metadata(folder).is_err()
     })
@@ -129,11 +134,11 @@ pub(super) enum StreamHolds {
     Video(PathBuf),
     /// A frame sequence of this many frames, its first one there.
     Frames(u64),
-    /// Nothing, or frames that are no sequence HLAE writes: a stream whose
-    /// recording can't be read.
+    /// No video or sequence Studio can read: frames without their first one,
+    /// or, in a folder with a stream's name, nothing or any other file.
     NoVideo,
-    /// Only files that have nothing to do with a stream: not one.
-    OtherFiles,
+    /// None, and nothing says it is a stream.
+    NotAStream,
 }
 
 impl TakeListing {
@@ -171,7 +176,8 @@ impl TakeListing {
             .unwrap_or(&self.block)
     }
 
-    /// The stream folders of the take in `take`, by name.
+    /// The stream folders of the take in `take`, by name. A link in place of a
+    /// stream's folder is one without a video: nothing here follows it.
     pub fn streams(&self, take: &Path) -> Vec<Stream> {
         let mut streams: Vec<Stream> = self
             .folders_in(take)
@@ -181,23 +187,28 @@ impl TakeListing {
                 holds: self.stream_holds(folder),
             })
             .collect();
-        streams.sort_by(|a, b| a.name.cmp(&b.name));
+        let links = self.files_in(take).filter(|file| has_a_streams_name(file));
+        streams.extend(links.map(|link| Stream {
+            name: name_of(link),
+            holds: StreamHolds::NoVideo,
+        }));
+        streams.sort_by_key(|stream| stream.name.to_lowercase());
         streams
     }
 
     fn stream_holds(&self, stream: &Path) -> StreamHolds {
-        if let Some(video) = scanner::stream_video_path(stream) {
-            return StreamHolds::Video(video);
-        }
         let files: Vec<&Path> = self.files_in(stream).collect();
+        if let Some(video) = stream_video(&files) {
+            return StreamHolds::Video(video.to_path_buf());
+        }
         let is_first = |file: &&Path| name_of(file).eq_ignore_ascii_case(FIRST_FRAME);
         if files.iter().any(is_first) {
             let frames = files.iter().filter(|file| is_numbered_bmp(file)).count();
             StreamHolds::Frames(frames as u64)
-        } else if files.is_empty() || files.iter().any(|file| is_frame_file(file)) {
+        } else if has_a_streams_name(stream) || files.iter().any(|file| is_frame_file(file)) {
             StreamHolds::NoVideo
         } else {
-            StreamHolds::OtherFiles
+            StreamHolds::NotAStream
         }
     }
 
@@ -248,6 +259,24 @@ impl TakeListing {
             .map(PathBuf::as_path)
             .filter(move |file| file.starts_with(folder))
     }
+}
+
+/// The video among a stream folder's files, as `scanner::stream_video_path`
+/// picks it, but from the listing, so one that has gone since isn't passed
+/// over.
+fn stream_video<'a>(files: &[&'a Path]) -> Option<&'a Path> {
+    scanner::VIDEO_EXTENSIONS.iter().find_map(|ext| {
+        let video = format!("video.{ext}");
+        let named = |file: &&&Path| name_of(file).eq_ignore_ascii_case(&video);
+        files.iter().find(named).copied()
+    })
+}
+
+fn has_a_streams_name(path: &Path) -> bool {
+    let name = name_of(path);
+    STREAM_NAMES
+        .iter()
+        .any(|stream| name.eq_ignore_ascii_case(stream))
 }
 
 fn entries_in<'a>(paths: &'a [PathBuf], folder: &Path) -> impl Iterator<Item = &'a Path> {

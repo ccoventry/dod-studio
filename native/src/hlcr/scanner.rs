@@ -199,7 +199,7 @@ fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
 /// output keeps the extension it was written with rather than being renamed,
 /// since a file that lies about its own container breaks every tool that reads
 /// it afterwards.
-const VIDEO_EXTENSIONS: &[&str] = &["avi", "mp4", "mkv", "mov"];
+pub(super) const VIDEO_EXTENSIONS: &[&str] = &["avi", "mp4", "mkv", "mov"];
 
 /// The video inside a stream folder, whatever container it is in.
 pub(crate) fn stream_video_path(folder: &Path) -> Option<PathBuf> {

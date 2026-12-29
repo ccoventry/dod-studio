@@ -465,8 +465,11 @@ pub(super) async fn report_with_length(
     ];
     // `ffmpeg -i` with no output exits 1 after printing the report.
     let run = run_ffmpeg(ffmpeg, &args, cancel, FFMPEG_TIMEOUT).await?;
-    let info = combine::parse_report(&video.to_string_lossy(), &run.stderr);
-    Ok(info.filter(|i| i.duration_secs > 0.0))
+    Ok(video_with_length(&video.to_string_lossy(), &run.stderr))
+}
+
+fn video_with_length(video: &str, report: &str) -> Option<ClipInfo> {
+    combine::parse_report(video, report).filter(|info| info.duration_secs > 0.0)
 }
 
 /// A frame rate as FFmpeg prints it: a number, or a whole thousand with a
@@ -723,6 +726,19 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_video_with_no_length_is_no_report() {
+        let report = |clock: &str| {
+            format!(
+                "  Duration: {clock}, start: 0.000000, bitrate: 9 kb/s\n    \
+                 Stream #0:0: Video: mjpeg, yuvj420p, 64x48, 30 fps"
+            )
+        };
+        let secs = |clock| video_with_length("a.mp4", &report(clock)).map(|i| i.duration_secs);
+        assert_eq!(secs("00:00:02.50"), Some(2.5));
+        assert_eq!(secs("00:00:00.00"), None);
     }
 
     #[test]

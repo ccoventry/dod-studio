@@ -421,6 +421,31 @@ fn a_clip_never_reached_on_a_drive_that_went_away_was_never_reached() {
 }
 
 #[test]
+fn a_clip_cut_or_failed_on_a_gone_drive_was_reached_whatever_else_is_said() {
+    let block = Scratch::new("evidence_gone_reached");
+    let mut obs = take(block.path(), CaptureMode::Obs);
+    let answer = |take: &TakeToRead| {
+        gather_from(take, BlockFolder::DriveGone, &mut |_| unreachable!()).answer()
+    };
+    obs.heard = Heard {
+        reach: Reach::NotReached,
+        cut_short: Some(CutShortBy::DriveGone),
+        ..Heard::default()
+    };
+    let cut = Refusal::CutShort(CutShortBy::DriveGone);
+    assert_eq!(refusal(answer(&obs)), cut);
+    obs.heard = Heard {
+        reach: Reach::NotReached,
+        obs: ObsHeard {
+            stopped: true,
+            ..ObsHeard::default()
+        },
+        ..Heard::default()
+    };
+    assert_eq!(answer(&obs), Answer::CantTell(vec![Unread::DriveGone]));
+}
+
+#[test]
 fn files_in_a_shape_studio_does_not_know_are_not_nothing_recorded() {
     let block = Scratch::new("evidence_unknown");
     write(&block.join("take0000/all/2026-12-29 01-02-03.flv"), b"flv");
@@ -482,6 +507,23 @@ fn a_video_whose_frames_nothing_counts_is_untold() {
         gathered.answer(),
         Answer::CantTell(vec![not_an_avi("all"), not_an_avi("hudcolor")])
     );
+}
+
+/// Listed, and gone by the time it is read: neither passed over nor empty.
+#[test]
+fn a_video_that_went_after_the_listing_is_untold() {
+    let block = Scratch::new("evidence_went");
+    write_video_take(block.path());
+    write(&block.join("take0000/hudcolor/video.avi"), &avi(FRAMES));
+    let folder = look_at(block.path(), &Disk::real());
+    std::fs::remove_file(block.join("take0000/hudcolor/video.avi")).unwrap();
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    let gathered = gather_from(&direct, folder, &mut |_| unreachable!());
+    assert!(matches!(
+        gathered.answer(),
+        Answer::CantTell(unread)
+            if matches!(&unread[..], [Unread::Video { stream, .. }] if stream == "hudcolor")
+    ));
 }
 
 /// HLAE's FFmpeg, or a virus scan, can hold the file.
@@ -599,6 +641,28 @@ fn a_rendered_take_whose_folder_studio_removed_needs_no_drive() {
     }
 }
 
+#[test]
+fn a_kept_record_that_cannot_be_read_is_untold() {
+    let root = Scratch::new("evidence_kept_bad");
+    let store = root.join("store");
+    take_record::use_store_for_test(&store);
+    let block = root.join("session/block");
+    let direct = take(&block, CaptureMode::DirectToVideo);
+    assert_eq!(
+        refusal(gather_unprobed(&direct).answer()),
+        Refusal::NothingOnDisk,
+        "no record at all"
+    );
+    take_record::keep(&block, &SessionMeta::new("s", FPS)).unwrap();
+    let kept = crate::sys::folder_walk::Walker::new().files(&store);
+    assert_eq!(kept.len(), 1);
+    std::fs::write(&kept[0], b"{").unwrap();
+    assert_eq!(
+        gather_unprobed(&direct).answer(),
+        Answer::CantTell(vec![Unread::TakeRecord])
+    );
+}
+
 /// A crash mid-write leaves it cut off, and it is all a rendered and deleted
 /// take left.
 #[test]
@@ -612,6 +676,18 @@ fn an_empty_block_with_an_unreadable_record_is_untold() {
             Answer::CantTell(vec![Unread::TakeRecord])
         );
     }
+    // Not even for a clip the batch says it never reached: its state file may
+    // say otherwise.
+    take_state::note_cut_by_batch_end(block.path());
+    let mut unreached = take(block.path(), CaptureMode::Obs);
+    unreached.heard = Heard {
+        reach: Reach::NotReached,
+        ..Heard::default()
+    };
+    assert_eq!(
+        refusal(gather_unprobed(&unreached).answer()),
+        Refusal::CutShort(CutShortBy::Stopped)
+    );
     // Beside a take that reads, the record isn't asked.
     write_video_take(block.path());
     let direct = take(block.path(), CaptureMode::DirectToVideo);
@@ -980,6 +1056,18 @@ fn an_agr_file_with_frames_counts_beside_an_empty_one() {
     assert_eq!(
         notes(gather_unprobed(&agr_take).answer()),
         vec![Note::NoSound]
+    );
+}
+
+#[test]
+fn an_agr_sound_that_cannot_be_read_is_untold() {
+    let block = Scratch::new("evidence_agr_bad_sound");
+    write(&block.join("chain_01_b0.agr"), &[1; 40]);
+    write(&block.join("take0000/sound.wav"), b"not a wav");
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::Agr));
+    assert_eq!(
+        gathered.answer(),
+        Answer::CantTell(vec![Unread::SoundLength])
     );
 }
 
