@@ -51,10 +51,14 @@
 //! 1` wrote while the demo played, and says for each render where on the
 //! recorded path its body was: how many recorded frames from the one whose
 //! time it carries, how far off the line there, across and up, and how far the
-//! smoothing it drew is from what the lookup gives. Add `--playdemo` for a
-//! demo played that way (#1765). Renders drawn from the recorded frames
-//! (`recorded`) and from the fallback (`rendered`) are summed up apart.
-//! `SHOW=1` prints every render.
+//! smoothing it drew is from what the lookup gives (which shows an old hook,
+//! an unread demo or the wrong player, but not a wrong lookup: both use the
+//! same one). Where the body moves its place is known without the lookup: for
+//! those renders it also counts the ones off the client's smoothing there, and
+//! says how long the body is behind its frame. Add `--playdemo` for a demo
+//! played that way (#1765): that is then 20 ms, less up to the gap to the next
+//! frame. Renders drawn from the recorded frames (`recorded`) and from the
+//! fallback (`rendered`) are summed up apart. `SHOW=1` prints every render.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -637,6 +641,9 @@ const REACH: usize = 24;
 /// A drawn smoothing further than this from the recorder's, in units, is
 /// counted in a log: the log's own rounding is far below it.
 const LOG_MISS: f32 = 0.5;
+/// A body that moves less than this between two recorded frames, in units,
+/// doesn't tell where on the path it is.
+const MOVES: f32 = 1.0;
 
 /// A place on the recorded path.
 struct Place {
@@ -645,6 +652,18 @@ struct Place {
     /// How far the body is off the path there, across and up.
     across: f32,
     up: f32,
+    /// How far the body moves there from one recorded frame to the next.
+    moves: f32,
+    /// The recorded frame before it, and how far on to the next it is.
+    after: (usize, f32),
+}
+
+impl Place {
+    /// A value of the two recorded frames around it, blended at it.
+    fn blend(&self, of: impl Fn(usize) -> f32) -> f32 {
+        let (a, f) = self.after;
+        of(a) + (of(a + 1) - of(a)) * f
+    }
 }
 
 /// The place on the line from frame `a` to the next nearest to `body`.
@@ -663,6 +682,8 @@ fn place_on(rows: &[Row], a: usize, at: usize, body: [f32; 3]) -> Place {
         frames: a as f32 + f - at as f32,
         across: off[0].hypot(off[1]),
         up: off[2],
+        moves: length.sqrt(),
+        after: (a, f),
     }
 }
 
@@ -688,11 +709,16 @@ struct Placed {
     /// How far the drawn smoothing is from the recorder's there, by the
     /// lookup itself; `None` when the lookup finds no place.
     error: Option<f32>,
+    /// Where the body moves: how far the drawn smoothing is from the client's
+    /// at that place, and how long the body is behind its own frame, in ms of
+    /// the demo's clock.
+    moving: Option<(f32, f32)>,
 }
 
 fn log_places(demo: &str, log: &str, player: Player) {
     let rows = rows(demo).0;
     let frames = recorded_frames(&rows);
+    let each = client_offsets(&rows);
     let text = String::from_utf8_lossy(&std::fs::read(log).expect("read log")).into_owned();
     let mut groups: std::collections::BTreeMap<String, Vec<Placed>> =
         std::collections::BTreeMap::new();
@@ -714,23 +740,32 @@ fn log_places(demo: &str, log: &str, player: Player) {
             continue;
         };
         let stair = frames.at(rows[at].rtime, render.body, player);
+        let moving = (place.moves >= MOVES).then(|| {
+            let behind = rows[at].time - place.blend(|i| rows[i].time);
+            let error = (render.drawn - place.blend(|i| each[i])).abs();
+            (error, behind * 1000.0)
+        });
         if std::env::var_os("SHOW").is_some() {
             println!(
-                "{:.6} {:<8} drawn {:+.2}, the recorder's {} | {:+.2} frames from its own, off the path {:.2} across {:+.2} up",
+                "{:.6} {:<8} drawn {:+.2}, the lookup's {} | {:+.2} frames from its own{}, off the path {:.2} across {:+.2} up",
                 render.time,
                 render.source,
                 render.drawn,
                 stair.map_or("none".to_string(), |s| format!("{s:+.2}")),
                 place.frames,
+                moving.map_or(String::new(), |(error, ms)| {
+                    format!(" ({ms:.1} ms behind, {error:.2} off the client's there)")
+                }),
                 place.across,
                 place.up,
             );
         }
         let error = stair.map(|s| (render.drawn - s).abs());
-        groups
-            .entry(render.source)
-            .or_default()
-            .push(Placed { place, error });
+        groups.entry(render.source).or_default().push(Placed {
+            place,
+            error,
+            moving,
+        });
     }
     println!("{unknown} renders carry a time no recorded frame has");
     for (source, places) in &groups {
@@ -748,8 +783,29 @@ fn log_places(demo: &str, log: &str, player: Player) {
             .count();
         println!(
             "{source}: {} renders; {frames:.2} frames from their own (p95 {frames95:.2}), off the path {off:.2} \
-             (p95 {off95:.2}); {lost} the lookup can't place, {wrong} drawn more than {LOG_MISS} units off the recorder's",
+             (p95 {off95:.2}); {lost} the lookup can't place, {wrong} drawn more than {LOG_MISS} units off the lookup's",
             places.len()
+        );
+        let mut behind: Vec<f32> = places
+            .iter()
+            .filter_map(|p| p.moving)
+            .map(|m| m.1)
+            .collect();
+        if behind.is_empty() {
+            continue;
+        }
+        behind.sort_by(f32::total_cmp);
+        let at = |percent: usize| behind[(behind.len() - 1) * percent / 100];
+        let off_there = places
+            .iter()
+            .filter(|p| p.moving.is_some_and(|m| m.0 > LOG_MISS))
+            .count();
+        println!(
+            "  {} with the body moving: {:.1} ms behind their frame (p5 {:.1}, p95 {:.1}), {off_there} drawn more than {LOG_MISS} units off the client's there",
+            behind.len(),
+            at(50),
+            at(5),
+            at(95)
         );
     }
 }

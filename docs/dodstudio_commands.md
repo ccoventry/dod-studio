@@ -446,8 +446,8 @@ build the fast-load patch does not fit, says fast loading isn't available); the 
 stops the load, unlike a review, since a longer wait would run into Studio's
 own watchdogs, which end the whole batch.
 With `ds_view_hide_screen_shake 1`, a POV demo's timed lines wait until its
-recorded frames are read (about a second, 10 s at most), so a shake in the
-first clip is drawn the same way in every capture of it (#1765).
+recorded frames are read (about a second, 10 s at most), the demo paused on
+one frame meanwhile, so a shake in the first clip is drawn the same way in every capture of it (#1765).
 `hold` makes the batch stop at the next clip boundary (a seek to the next
 clip, or the move to the next demo, both after the clip's recording stopped)
 with the demo paused and a `BATCH_HELD` line on the events pipe; `go` lets it

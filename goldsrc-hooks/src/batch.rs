@@ -10,7 +10,7 @@
 //! the batch loads it with `viewdemo`, waits for the whole file to be read,
 //! runs the demo's init commands, waits for its recorded frames when the
 //! picture needs them ([`recorded_frames`]), goes back if the demo played
-//! past its first timed line meanwhile ([`late_load`]), then runs its timed
+//! past its first timed line as it loaded ([`late_load`]), then runs its timed
 //! commands on the demo player's clock. Where the patched demo would fast-forward to the next clip,
 //! the batch seeks there (`ds_demo_seek_to`'s stepped seek, #601). At the
 //! demo's `next` time it moves on to the next demo, and after the last one it

@@ -210,14 +210,15 @@ fn the_blend_into_a_respawn_is_not_smoothed() {
     close(drawn, -16.0 + 0.01 * SPEED, 1e-3);
 }
 
-#[test]
-fn the_playdemo_blend_into_a_respawn_is_not_smoothed() {
-    // Dead at -44, then the spawn at 116, 88 frames a second, a shake all
-    // through. The renders name the newest frame and draw 0.02 s behind.
+/// Every offset drawn under `playdemo` through a shake that holds a respawn:
+/// dead at -44, then the spawn at 116, `recorded` frames a second. `late` is
+/// how much later than the demo's clock the client's is on the frame after
+/// the spawn.
+fn playdemo_respawn(recorded: f32, late: f32, fps: f32, start: f32) -> Vec<f32> {
     let mut frames = RecordedFrames::default();
     frames.push(&at(-44.0, 0.0, 9.9));
-    for i in 0..120 {
-        let time = 10.0 + i as f32 / 88.0;
+    for i in 0..(1.4 * recorded) as usize {
+        let time = 10.0 + i as f32 / recorded;
         let sample = if i < 40 {
             dead(-44.0, time)
         } else {
@@ -225,32 +226,45 @@ fn the_playdemo_blend_into_a_respawn_is_not_smoothed() {
         };
         frames.push(&sample);
     }
-    let spawn = 10.0 + 40.0 / 88.0;
-    for fps in [60.0, 120.0, 300.0] {
-        for phase in 0..5 {
-            let mut state = Carried::new(read(&at(-44.0, 0.0, 9.9)));
-            let start = 10.1 + phase as f32 / (5.0 * fps);
-            for render in 0..(0.9 * fps) as usize {
-                let (time, body, _) = playdemo_view(&frames, start + render as f32 / fps);
-                let sample = Sample {
-                    body,
-                    ..if time < spawn {
-                        dead(0.0, time)
-                    } else {
-                        at(0.0, 0.0, time)
-                    }
-                };
-                let (next, drawn) = carry(
-                    state,
-                    &sample,
-                    Render {
-                        player: Player::Playdemo,
-                        same_demo: true,
-                        shaking: true,
-                    },
+    let (spawn, after) = (10.0 + 40.0 / recorded, 10.0 + 41.0 / recorded);
+    let mut state = Carried::new(read(&at(-44.0, 0.0, 9.9)));
+    (0..(1.1 * fps) as usize)
+        .map(|render| {
+            let (time, body, _) = playdemo_view(&frames, start + render as f32 / fps);
+            let client = if time == after { time + late } else { time };
+            let sample = Sample {
+                body,
+                ..if time < spawn {
+                    dead(0.0, client)
+                } else {
+                    at(0.0, 0.0, client)
+                }
+            };
+            let render = Render {
+                player: Player::Playdemo,
+                same_demo: true,
+                shaking: true,
+            };
+            let (next, drawn) = carry(state, &sample, render);
+            state = next;
+            drawn
+        })
+        .collect()
+}
+
+#[test]
+fn the_playdemo_blend_into_a_respawn_is_not_smoothed() {
+    // The renders name the newest frame and draw 0.02 s behind it; the last
+    // set's client clock runs 4 ms ahead after the spawn.
+    for (recorded, late) in [(88.0, 0.0), (60.0, 0.0), (60.0, 0.004)] {
+        for fps in [60.0, 120.0, 300.0] {
+            for phase in 0..5 {
+                let start = 10.1 + phase as f32 / (5.0 * fps);
+                let drawn = playdemo_respawn(recorded, late, fps, start);
+                assert!(
+                    drawn.iter().all(|d| *d == 0.0),
+                    "{recorded} recorded, {late} late, {fps} fps, phase {phase}: {drawn:?}"
                 );
-                assert_eq!(drawn, 0.0, "{fps} fps, phase {phase}, {time}");
-                state = next;
             }
         }
     }

@@ -99,6 +99,10 @@ const STILL: f32 = 1e-3;
 /// How far `playdemo` draws behind its clock, in seconds (pre-Anniversary
 /// `hw.dll+0xd43a`, 25th Anniversary `+0x199025`).
 const PLAYDEMO_TRAILS_BY: f32 = 0.02;
+/// How far the client time between two recorded frames may be from the demo's
+/// own, in seconds. `playdemo` blends on the demo's clock and names the
+/// client's; at seven recorded respawns the two were up to 3 ms apart.
+const CLOCKS_APART: f32 = 0.008;
 /// How many of the views it has read `playdemo` keeps to blend between
 /// (`hw.dll+0xd45c`, `+0x199059`).
 const PLAYDEMO_KEEPS: usize = 31;
@@ -173,11 +177,12 @@ pub(crate) fn step(state: Stair, sample: &Sample) -> (Stair, f32) {
 /// Where a rendered frame stands against the recorder's last respawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Life {
-    /// Alive, and at least two recorded frames past the respawn.
+    /// Alive, with the way into the respawn over.
     Settled,
     /// Not the recorder's own living eye.
     Away,
-    /// On the first living recorded frame, whose client time this is.
+    /// On the way into the first living recorded frame, whose client time
+    /// this is ([`on_the_way`]).
     Spawning(f32),
 }
 
@@ -219,7 +224,7 @@ impl Life {
 fn on_the_way(spawn: f32, time: f32, player: Player) -> bool {
     match player {
         Player::Viewdemo => time == spawn,
-        Player::Playdemo => time - spawn < PLAYDEMO_TRAILS_BY,
+        Player::Playdemo => time - spawn < PLAYDEMO_TRAILS_BY + CLOCKS_APART,
     }
 }
 
