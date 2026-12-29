@@ -11,10 +11,10 @@
 // remembers which ones were shown). Keyboard and focus follow the newer
 // windows (queue_attention.js): Escape closes, focus starts on the first
 // control that can take it, stays in the window after Install and Send to
-// Recycle Bin, and goes back to the button on close. The rules are
-// vegas_scripts_logic.js's;
-// the copies, the reads and the activity-log lines are the backend's
-// (`vegas_manager.rs`).
+// Recycle Bin, and goes back to the button on close, or to what opened the
+// window where the button is out of sight (the new look's Export menu). The
+// rules are vegas_scripts_logic.js's; the copies, the reads and the
+// activity-log lines are the backend's (`vegas_manager.rs`).
 
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { vegasScriptsStatus, vegasInstallScripts, vegasRemoveOldCopy } from './ipc_bridge.js';
@@ -68,6 +68,8 @@ export function startVegasScriptInstall({
   let busy = false;
   /** Each drawn row's tick box, by script id, for where focus goes. */
   let boxes = new Map();
+  /** What had the focus when the window opened. */
+  let opener = null;
   const known = createVegasKnownScripts(storage);
   /** The ids marked New, on the rows and by the button's own New. */
   let newIds = new Set();
@@ -241,11 +243,14 @@ export function startVegasScriptInstall({
       known.remember(scripts);
       updateMarks();
     }
-    button?.focus?.();
+    // The new look presses the button from a menu, itself out of sight, where
+    // it can't take the focus.
+    (button?.getClientRects().length ? button : opener)?.focus?.();
   }
 
   async function open() {
     if (busy) return;
+    opener = doc.activeElement;
     show(true);
     setStatus(S.READING);
     scripts = [];
