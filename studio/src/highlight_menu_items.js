@@ -18,6 +18,8 @@ export function highlightMenuItems({ demo, streak, clip, offer, tickTitle, time 
   const S = STRINGS.HIGHLIGHTS_SIDE;
   const M = STRINGS.CONTEXT_MENU;
   const gone = demo.missing ? M.DEMO_MISSING : false;
+  const kills = (streak.kills || []).length;
+  const oneRange = (kills === 0 && S.KILLS_UNKNOWN) || (kills === 1 && S.ONE_KILL);
   const noClip = isSkipped(streak) ? STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE : S.NOT_IN_CLIPS;
   return [
     { label: S.OPEN_IN_CLIPS, title: S.OPEN_IN_CLIPS_TITLE, disabled: !clip && noClip, onSelect: run.openInClips },
@@ -27,7 +29,7 @@ export function highlightMenuItems({ demo, streak, clip, offer, tickTitle, time 
     offer === 'tick' && { label: S.TICK_FOR_CAPTURE, title: tickTitle, onSelect: () => run.setTick(true) },
     offer === 'untick' && { label: S.UNTICK_FOR_CAPTURE, onSelect: () => run.setTick(false) },
     { label: String(streak.notes || '').trim() ? S.EDIT_NOTE : S.ADD_NOTE, onSelect: run.openNote },
-    { label: S.EDIT_RANGE, title: S.EDIT_RANGE_TITLE, disabled: (streak.kills || []).length < 2 && S.ONE_KILL, onSelect: run.openRange },
+    { label: S.EDIT_RANGE, title: S.EDIT_RANGE_TITLE, disabled: oneRange, onSelect: run.openRange },
     { separator: true },
     { label: S.copyTime(time), title: S.COPY_TIME_TITLE, onSelect: run.copyTime },
   ];

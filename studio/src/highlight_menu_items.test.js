@@ -37,7 +37,8 @@ describe('highlightMenuItems', () => {
     expect(labels(items()).filter((label) => /tick/i.test(label))).toEqual([]);
   });
 
-  it('dims Edit kill range on a highlight with one kill, which has none to leave out', () => {
+  it('dims Edit kill range on a highlight with one kill, or with none listed, and says which', () => {
+    expect(find(items({ streak: { kill_count: 4 } }), S.EDIT_RANGE).disabled).toBe(S.KILLS_UNKNOWN);
     expect(find(items({ streak: { kills: [[0, 0, 'K98']] } }), S.EDIT_RANGE).disabled).toBe(S.ONE_KILL);
     expect(find(items({ streak: { kills: [[0, 0, 'K98'], [0, 1, 'K98']] } }), S.EDIT_RANGE).disabled).toBe(false);
   });
