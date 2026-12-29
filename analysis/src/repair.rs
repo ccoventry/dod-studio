@@ -32,6 +32,7 @@ mod entity_count;
 mod frame_walk;
 mod join_state;
 mod joins;
+mod old_blocks;
 mod old_names;
 mod snapshot;
 mod view_range;
@@ -146,8 +147,9 @@ pub enum Refusal {
         /// How many counts.
         count: usize,
     },
-    /// The demo holds more than one recording (`appenddemo`), of which a
-    /// repair could keep only one.
+    /// The demo holds more than one recording (`appenddemo`): its directory
+    /// lists two, or its clock starts over. A repair has one playback entry,
+    /// where the second would play all at once.
     SeveralRecordings,
     /// `viewdemo` would still stop at a connection stall.
     StillStalls {
@@ -330,7 +332,7 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
             is_cancelled,
         },
     )?;
-    if bridged.cuts.is_empty() && bridged.bytes.is_empty() {
+    if bridged.bytes.is_empty() && !bridged.other_recording {
         drop(bridged);
         return repair_stall(bytes, &mut report_step, is_cancelled);
     }

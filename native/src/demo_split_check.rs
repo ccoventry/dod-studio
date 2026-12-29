@@ -117,8 +117,14 @@ pub(crate) fn refuse_damage_taken_for_the_end(demo: &Demo, bytes: &[u8]) -> Resu
         .ok()
         .and_then(|(_, damage)| damage)
         .filter(|d| (d.byte_offset as u64) < hole.byte_offset);
-    // With a wrong address the parser reads the directory as frames.
-    if damage.is_none() && hole.cut_at_hole && !hole.wrong_address {
+    // What is left of a directory behind the recording is read as frames, which
+    // the split would take for the end of the last map.
+    let rest = bytes.get(hole.byte_offset as usize..).unwrap_or_default();
+    let is_directory = hole.wrong_address
+        || (hole.all_there
+            && rest.len() >= crate::patch::FRAME_HEADER_SIZE
+            && rest.iter().any(|b| *b != 0));
+    if damage.is_none() && hole.cut_at_hole && !is_directory {
         return Ok(());
     }
     let last = demo.directory.entries.iter().rev().find_map(|e| {

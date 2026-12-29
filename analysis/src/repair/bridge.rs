@@ -16,6 +16,7 @@ use super::frame_walk::{
     only_zeros_from, walk,
 };
 use super::joins::JOIN_SEQUENCE_JUMP;
+use super::old_blocks::leave_out_old_blocks;
 
 /// A walk that stops this close to the end of the frames has reached it, in a
 /// demo whose directory reads: a few stray bytes before the directory are not
@@ -37,14 +38,9 @@ const MIN_FRAMES_BEFORE_JOIN: usize = 2;
 /// Frames at each side of a hole whose times are checked against the
 /// recording around them ([`drop_misplaced_edge_frames`]).
 const EDGE_FRAMES: usize = 8;
-/// Frames whose median says what the recording's clock reads at a place.
-const CLOCK_FRAMES: usize = EDGE_FRAMES * 3;
 /// The most that is left of a damaged directory behind a recording's end: more
 /// can hold recording. The game writes one of two entries, 188 bytes.
 const MAX_DIRECTORY_REST: usize = 4096;
-/// The longest stretch taken for an old block of the recording written over a
-/// later part of it ([`leave_out_old_blocks`]).
-const MAX_OLD_BLOCK: usize = 4 * 1024 * 1024;
 /// How far an edge frame's time may stray from its side of the hole.
 const EDGE_TIME_SLACK_SECS: f32 = 1.0;
 
@@ -157,6 +153,14 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
         }
+        // Known without the search, which finds nothing of the second one
+        // behind the first one's signon and tries every place in it.
+        if hole == 0 && entries(bytes).iter().filter(|e| e.is_playback()).count() > 1 {
+            return Ok(Bridged {
+                other_recording: true,
+                ..Bridged::default()
+            });
+        }
         let cut = if reached_end {
             break_at
         } else {
@@ -217,7 +221,8 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
     {
         return Err(BridgeError::NothingParses);
     }
-    let other_recording = leave_out_old_blocks(bytes, e0, &mut segments, &mut trims);
+    let clock = leave_out_old_blocks(bytes, e0, &mut segments, &mut trims);
+    stopped_early |= clock.end_left_out;
     make_room_for_joins(bytes, e0, &mut segments, &trims)?;
     let (frames, edge_frames_dropped) = drop_misplaced_edge_frames(bytes, e0, &segments);
     let cuts = cuts_between(bytes, &segments, &frames);
@@ -233,17 +238,15 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             false => end - e0,
         },
         stopped_early,
-        other_recording: entries(bytes).iter().filter(|e| e.is_playback()).count() > 1
-            || other_recording
-            || clock_starts_over(bytes, e0, &frames),
+        other_recording: clock.starts_over,
     })
 }
 
 /// The frames of a demo that lost its directory from `start` up to where they
 /// stop, as [`frame_starts`] has them, less a directory at their end that
 /// doesn't read: its entry count, 1 to a few, passes for a frame's type, with
-/// the zeros after it for a time of 0 s, right behind the frame that ends the
-/// playback.
+/// the zeros after it (or damaged ones of them) for a time of about 0 s, right
+/// behind the frame that ends the playback.
 pub(super) fn frames_before_directory(
     bytes: &[u8],
     e0: usize,
@@ -252,7 +255,9 @@ pub(super) fn frames_before_directory(
 ) -> (Vec<usize>, usize) {
     let (mut starts, stop) = frame_starts(bytes, start, end);
     let is_directory = |&at: &usize| {
-        at >= e0 && follows_a_section_end(bytes, at) && frame_time(bytes, at) == Some(0.0)
+        at >= e0
+            && follows_a_section_end(bytes, at)
+            && frame_time(bytes, at).is_some_and(|t| t == 0.0 || is_no_time(t))
     };
     match starts.pop_if(|at| is_directory(at)) {
         Some(directory) => (starts, directory),
@@ -291,84 +296,6 @@ pub(super) fn is_all_there(
     starts.last().is_some_and(|&last| is_section_end(last))
         && end.saturating_sub(stop) <= MAX_DIRECTORY_REST
         && !(stop..end).any(goes_on)
-}
-
-/// Leaves out the segments where the clock steps back over a hole and a later
-/// one brings it past where it was: an old block of the recording, written over
-/// a part of it. Answers whether the clock stepped back for good, which only
-/// another recording's does. Told by the frames on both sides of a hole, so no
-/// damaged time decides it.
-fn leave_out_old_blocks(
-    bytes: &[u8],
-    e0: usize,
-    segments: &mut Vec<Segment>,
-    trims: &mut Vec<Option<Trim>>,
-) -> bool {
-    let clocks = |seg: &Segment| {
-        let frames = timed_frames(bytes, after_signon(e0, seg));
-        let first: Vec<&TimedFrame> = frames.iter().take(CLOCK_FRAMES).collect();
-        let last: Vec<&TimedFrame> = frames.iter().rev().take(CLOCK_FRAMES).collect();
-        (median_time(&first).zip(median_time(&last))).filter(|_| frames.len() >= EDGE_FRAMES)
-    };
-    // Where each segment's clock starts and ends.
-    let mut times: Vec<Option<(f32, f32)>> = segments.iter().map(clocks).collect();
-    let mut reached: Option<f32> = None;
-    let mut i = 0;
-    while i < segments.len() {
-        let Some((first, last)) = times[i] else {
-            i += 1;
-            continue;
-        };
-        if let Some(reached) = reached
-            && first < reached - EDGE_TIME_SLACK_SECS
-        {
-            let goes_on = |t: &Option<(f32, f32)>| {
-                t.is_some_and(|(first, _)| first >= reached - EDGE_TIME_SLACK_SECS)
-            };
-            let Some(after) = times[i..].iter().position(goes_on).map(|n| i + n) else {
-                return true;
-            };
-            let block: usize = segments[i..after].iter().map(|s| s.stop - s.start).sum();
-            if block > MAX_OLD_BLOCK {
-                return true;
-            }
-            segments.drain(i..after);
-            trims.drain(i..after);
-            times.drain(i..after);
-            continue;
-        }
-        reached = Some(last);
-        i += 1;
-    }
-    false
-}
-
-/// `seg` without what of it is in the signon, which ends at `e0`.
-fn after_signon(e0: usize, seg: &Segment) -> Segment {
-    Segment {
-        start: seg.start.max(e0),
-        stop: seg.stop.max(e0),
-    }
-}
-
-/// Whether the clock starts over behind a section end past the signon in the
-/// kept `pieces`, where only another recording's can. Told as
-/// [`leave_out_old_blocks`] tells it.
-fn clock_starts_over(bytes: &[u8], e0: usize, pieces: &[Segment]) -> bool {
-    let frames: Vec<TimedFrame> = (pieces.iter())
-        .flat_map(|piece| timed_frames(bytes, after_signon(e0, piece)))
-        .collect();
-    let mut section_ends = (pieces.iter())
-        .flat_map(|piece| stray_section_ends(bytes, &[], e0, after_signon(e0, piece)));
-    section_ends.any(|at| {
-        let (before, after) = frames.split_at(frames.partition_point(|f| f.start < at));
-        let before: Vec<&TimedFrame> = before.iter().rev().take(CLOCK_FRAMES).collect();
-        let after: Vec<&TimedFrame> = after.iter().take(CLOCK_FRAMES).collect();
-        before.len() >= EDGE_FRAMES
-            && after.len() == CLOCK_FRAMES
-            && (median_time(&before).zip(median_time(&after)))
-                .is_some_and(|(before, after)| after < before - EDGE_TIME_SLACK_SECS)
-    })
 }
 
 /// Where the whole recording ended: past `end`, where the file's frames do,
@@ -802,21 +729,21 @@ pub(crate) fn time_at_end(bytes: &[u8], start: usize, stop: usize) -> Option<f32
 
 /// The median of the frames' times: what a side of a hole reads, whatever a
 /// few damaged frames among them say.
-fn median_time(frames: &[&TimedFrame]) -> Option<f32> {
+pub(super) fn median_time(frames: &[&TimedFrame]) -> Option<f32> {
     let mut times: Vec<f32> = frames.iter().map(|f| f.time).collect();
     times.sort_by(f32::total_cmp);
     times.get(times.len() / 2).copied()
 }
 
 /// One frame's place and time, from its header.
-struct TimedFrame {
-    start: usize,
-    stop: usize,
-    time: f32,
+pub(super) struct TimedFrame {
+    pub start: usize,
+    pub stop: usize,
+    pub time: f32,
 }
 
 /// The frames of `seg` that carry a time (not section ends).
-fn timed_frames(bytes: &[u8], seg: Segment) -> Vec<TimedFrame> {
+pub(super) fn timed_frames(bytes: &[u8], seg: Segment) -> Vec<TimedFrame> {
     let mut frames = Vec::new();
     let mut pos = seg.start;
     while let Some(next) = frame_end(bytes, pos, seg.stop) {

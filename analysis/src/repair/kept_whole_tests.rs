@@ -245,6 +245,13 @@ fn a_demo_that_lost_only_its_directory_ends_where_it_ended() {
                 b[end + 180..end + 184].fill(0xEE);
             }),
         ),
+        (
+            "its count and its address",
+            with(&|b| {
+                b[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
+                b[end + 2] = 0x77;
+            }),
+        ),
     ] {
         assert!(lost_directory(&bytes), "{case}");
         let hole = find_first_hole(&bytes).unwrap();
@@ -400,4 +407,96 @@ fn a_gap_over_the_join_of_two_recordings_is_refused() {
     cut[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
     cut[join - 100_000..join + 3_000_000].fill(0xEE);
     assert_eq!(refused_for(&cut), [Refusal::SeveralRecordings]);
+}
+
+/// The repair of one recording with a block of it written over another part:
+/// how much it kept, and that its clock runs on.
+fn kept_of_one_recording(bytes: &[u8]) -> f32 {
+    let RepairOutcome::Repaired { bytes, report } = repair(bytes).unwrap() else {
+        panic!("not repaired");
+    };
+    let back = steps_back(&playback_frames(&bytes));
+    assert!(back <= 1.0, "{back} s back: {report:?}");
+    report.percent_kept()
+}
+
+/// One recording is never called two: an old block up to its end, one from
+/// later on over an earlier part, one that holds the signon and its load times,
+/// and blocks whose edge lines up with the frames, which left no gap to see.
+#[test]
+fn a_block_of_the_recording_is_never_taken_for_a_second_one() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
+    let frame_past = |at: usize| starts[starts.partition_point(|start| *start < at)];
+    let block = |from: usize, to: usize, length: usize| {
+        let mut bytes = whole.clone();
+        bytes.copy_within(from..from + length, to);
+        kept_of_one_recording(&bytes)
+    };
+    let length = 1_000_000;
+    let to_the_end = block(end / 4, end - 9 - length, length);
+    assert!((88.0..93.0).contains(&to_the_end), "{to_the_end}");
+    let later = block(end * 3 / 4, end / 4, length);
+    assert!(later > 85.0, "{later}");
+    let signon = block(DEMO_HEADER_SIZE, end / 2, length);
+    assert!((88.0..93.0).contains(&signon), "{signon}");
+    // Aligned at its start, and at its end.
+    let (from, to) = (frame_past(end / 8), frame_past(end * 11 / 16));
+    let start = block(from, to, length);
+    assert!((88.0..93.0).contains(&start), "{start}");
+    let stop = frame_past(from + length);
+    let far = frame_past(to + length);
+    let far_edge = block(from, far - (stop - from), stop - from);
+    assert!((88.0..93.0).contains(&far_edge), "{far_edge}");
+}
+
+/// Two recordings without a directory and with two gaps: the start of the
+/// second one is no old block of the first, whose frames it doesn't hold.
+#[test]
+fn a_second_recording_with_two_gaps_is_no_old_block() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
+    // The same moments a little later: another recording's.
+    let mut second = whole[..end].to_vec();
+    for &at in &starts {
+        let time = frame_walk::frame_time(&second, at).unwrap() + 0.01;
+        second[at + 1..at + 5].copy_from_slice(&time.to_le_bytes());
+    }
+    let tenth = starts[starts.len() / 10];
+    let mut bytes = whole[..tenth].to_vec();
+    bytes.extend_from_slice(&second[e0..]);
+    bytes[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
+    bytes[tenth - 4000..tenth + 4000].fill(0xEE);
+    let past_the_first = tenth + (tenth - e0) + 500_000;
+    bytes[past_the_first..past_the_first + 8192].fill(0xEE);
+    assert_eq!(refused_for(&bytes), [Refusal::SeveralRecordings]);
+}
+
+/// The directory lists both recordings, so nothing is searched: the second
+/// one's frames never parse behind the first one's signon, and trying each
+/// took minutes.
+#[test]
+fn a_joined_demo_with_a_gap_is_refused_at_once() {
+    let mut bytes = joined(|entries| entries.push(entries[1].clone()));
+    let at = bytes.len() * 3 / 4;
+    bytes[at..at + 8192].fill(0xEE);
+    let checks = std::cell::Cell::new(0);
+    let outcome = repair_demo(
+        &bytes,
+        RepairHooks {
+            progress: &mut |_| {},
+            is_cancelled: &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 20
+            },
+        },
+    );
+    let Ok(RepairOutcome::Refused { reasons, .. }) = outcome else {
+        panic!("not refused: {outcome:?}");
+    };
+    assert_eq!(reasons, [Refusal::SeveralRecordings]);
 }

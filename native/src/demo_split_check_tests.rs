@@ -461,6 +461,16 @@ fn a_damaged_demo_without_a_directory_is_repaired_first() {
         let demo = dem::open_demo_from_bytes(crashed).unwrap();
         assert_eq!(refuse_damage_taken_for_the_end(&demo, crashed), Ok(()));
     }
+    // Part of a directory behind it reads as a frame at 0 s, which made the
+    // last map 0:00 long.
+    let mut damaged_entry = two_map_demo(200.0, false);
+    damaged_entry[crate::patch::DIRECTORY_OFFSET_POS..][..4].fill(0);
+    damaged_entry[directory as usize + 92..][..8].fill(0xEE);
+    let cut = &damaged_entry[..directory as usize + 100];
+    for rest in [&damaged_entry[..], cut, &cut[..directory as usize + 9]] {
+        let demo = dem::open_demo_from_bytes(rest).unwrap();
+        assert!(refuse_damage_taken_for_the_end(&demo, rest).is_err());
+    }
     // Undamaged, it splits as far as it was recorded.
     std::fs::write(&path, &whole).unwrap();
     assert_eq!(split(&path, Keep::AtLeast(60.0)).unwrap().written.len(), 2);

@@ -162,9 +162,9 @@ pub(crate) fn only_zeros_from(bytes: &[u8], at: usize) -> bool {
 }
 
 /// Whether the frame at `at` is one the file's end at `end` cut short: what
-/// is left is less than a frame header or only zeros, or the header has a frame's type and
-/// time and its body runs past `end`. A gap's rubble is not (#1983): its
-/// header does not read, or its body ends before `end`.
+/// is left is less than a frame header or only zeros, or the header has a
+/// frame's type and time and its body runs past `end`. A gap's rubble is not
+/// (#1983): its header does not read, or its body ends before `end`.
 pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
     if end.saturating_sub(at) < FRAME_HEADER_SIZE || only_zeros_from(bytes, at) {
         return true;
@@ -256,10 +256,10 @@ fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
 /// place in the recording, so where no directory reads at the address the one
 /// at the end of the file counts, and without that the address is believed
 /// only right behind the frame that closes a recording. The frames of a copy
-/// that stopped at full size end where its zeros start ([`stopped_copy_end`]), as if the file had
-/// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
-/// the frame the copy stopped in keeps its header and reads with a body of
-/// zeros, which the repair took for a join (#2059).
+/// that stopped at full size end where its zeros start ([`stopped_copy_end`]),
+/// as if the file had been cut off there, as the analyzer's tolerant parse
+/// reads it. Otherwise the frame the copy stopped in keeps its header and reads
+/// with a body of zeros, which the repair took for a join (#2059).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
     let named = || directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len());
     stopped_copy_end(bytes)
