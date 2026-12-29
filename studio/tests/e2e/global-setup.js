@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { counted } from '../../src/plural.js';
 
 export const CHECKED_PLAYWRIGHT = '1.62.1';
 const PREFIXES = ['playwright-artifacts-', 'playwright_chromiumdev_profile-'];
@@ -101,5 +102,5 @@ export default function globalSetup() {
       // Still in use or locked: the next run tries again.
     }
   }
-  if (stale.length > 0) console.log(`[e2e] removed ${stale.length} folder(s) a stopped Playwright run left in ${dir}`);
+  if (stale.length > 0) console.log(`[e2e] removed ${counted(stale.length, 'folder', 'folders')} a stopped Playwright run left in ${dir}`);
 }
