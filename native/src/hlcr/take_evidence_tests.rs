@@ -559,18 +559,16 @@ fn an_unknown_capture_rate_matters_only_without_the_games_frames() {
 
 // --- rendered while capturing ---------------------------------------------
 
+/// From JSON, not a literal, so a field added to it later needs no change here.
 fn finished_render() -> RenderAttempt {
-    RenderAttempt {
-        started_unix_ms: 1,
-        stream: "all".to_string(),
-        codec: "x264".to_string(),
-        custom_codec_args: String::new(),
-        fps: 60,
-        outcome: RenderOutcome::Finished,
-        output_path: String::new(),
-        output_size_bytes: None,
-        error: None,
-    }
+    serde_json::from_value(serde_json::json!({
+        "started_unix_ms": 1,
+        "stream": "all",
+        "codec": "x264",
+        "fps": 60,
+        "outcome": "finished",
+    }))
+    .expect("a render")
 }
 
 #[test]
