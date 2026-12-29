@@ -132,8 +132,9 @@ export function createLaunchFiles({
         sayNotOpened(O.projectsNotOpenedToast(nameOf(project), otherProjects.map(nameOf)), otherProjects.length);
       }
     } else {
-      // Cancelled at the unsaved-changes prompt, or Load Session's dialog
-      // was up: none of them opened.
+      // Cancelled at the unsaved-changes prompt, Load Session's dialog was
+      // up, or a batch or a demo's Split or Repair holds the project: none
+      // of them opened.
       const names = [project, ...otherProjects].map(nameOf);
       sayNotOpened(O.noProjectOpenedToast(names), names.length);
     }
