@@ -59,6 +59,54 @@ fn rgb_custom_and_skip_are_left_alone_but_their_hud_pass_is_not() {
     }
 }
 
+/// An HLAE take's AVI is marked when the choice made it BT.709; an OBS take
+/// is BT.709 to begin with; RGB never is.
+#[test]
+fn an_avi_is_marked_when_its_numbers_are_bt709() {
+    let hlae = ClipData {
+        clip_name: None,
+        take_folder: String::new(),
+        clip_type: ClipType::Single,
+        img_folder: "all".to_string(),
+        wav_file: Some("sound.wav".to_string()),
+        base_name: "t".to_string(),
+        frame_count: 10,
+        width: 0,
+        height: 0,
+        date: "-".to_string(),
+        video_file: Some("video.avi".to_string()),
+        alpha_folder: None,
+        partial: None,
+        has_no_sound: false,
+    };
+    let silent = ClipData {
+        wav_file: None,
+        has_no_sound: true,
+        ..hlae.clone()
+    };
+    let obs = ClipData {
+        wav_file: None,
+        ..hlae.clone()
+    };
+    let marked = |clip: &ClipData, target_codec, colours| {
+        let config = RenderConfig {
+            target_codec,
+            colours,
+            ..RenderConfig::default()
+        };
+        avi_mark(clip, &config).is_some()
+    };
+    for (clip, with_old_choice) in [(&hlae, false), (&silent, false), (&obs, true)] {
+        for codec in [RenderCodec::HuffYuv, RenderCodec::Uncompressed] {
+            assert!(marked(clip, codec, RenderColours::Bt709));
+            let old = marked(clip, codec, RenderColours::Untagged);
+            assert_eq!(old, with_old_choice);
+        }
+        let rgb = RenderCodec::UncompressedRgb;
+        assert!(!marked(clip, rgb, RenderColours::Bt709));
+    }
+}
+
 // ── With a real FFmpeg ───────────────────────────────────────────────────────
 
 /// Pure red in 8-bit limited-range YUV: by the BT.709 matrix, and by the

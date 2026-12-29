@@ -7,6 +7,7 @@
 //! BT.709 matrix instead and tags the frames, which players read.
 
 use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
+use crate::hlcr::scanner::{ClipData, ClipType, clip_is_skip_eligible};
 
 /// The conversion and its four tags. `scale` does the conversion itself, into
 /// the encoder's pixel format, where FFmpeg would otherwise add one of its
@@ -28,10 +29,14 @@ pub(super) fn filter_for(is_hud: bool, config: &RenderConfig) -> Option<&'static
         .then_some(BT709)
 }
 
-/// The comment for a render that goes into an AVI, `None` for one whose
-/// picture isn't BT.709 YUV.
-pub(super) fn avi_mark(is_hud: bool, config: &RenderConfig) -> Option<&'static str> {
-    filter_for(is_hud, config).map(|_| AVI_MARK)
+/// The comment for a render of `clip` that goes into an AVI, `None` for one
+/// whose picture isn't BT.709 YUV. An OBS take's (its own sound in its video)
+/// is with either choice: Studio has OBS record BT.709, and FFmpeg changes no
+/// numbers from YUV to YUV.
+pub(super) fn avi_mark(clip: &ClipData, config: &RenderConfig) -> Option<&'static str> {
+    let is_hud = clip.clip_type == ClipType::HudOnly;
+    let bt709 = config.colours == RenderColours::Bt709 || clip_is_skip_eligible(clip);
+    (applies_to(is_hud, config.target_codec) && bt709).then_some(AVI_MARK)
 }
 
 /// Whether the Colours choice changes what this render writes: not for RGB,

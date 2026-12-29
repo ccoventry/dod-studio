@@ -18,7 +18,9 @@ pub enum ClipColours {
     /// Tagged with another matrix, which FFmpeg converts from by itself.
     OtherTagged,
     /// Written by FFmpeg with no tags: converted from RGB with its default,
-    /// the BT.601 matrix, as every Studio render in the old colours is.
+    /// the BT.601 matrix, as Studio's renders in the old colours are. An OBS
+    /// take's AVI from before [`AVI_MARK`] reads as this too, though it holds
+    /// the take's own BT.709: nothing in the file tells the two apart.
     FfmpegDefault,
     /// Another program's, with no tags. Players show such an HD video as
     /// BT.709, so its numbers are left as they are.
@@ -58,10 +60,16 @@ impl ClipColours {
     }
 
     /// Whether clips of these two colours may be copied into one file, which
-    /// says one thing about all of them. Two that say nothing may.
+    /// says one thing about all of them. Two that say nothing may, since the
+    /// joined file says nothing either; FFmpeg writes that file, so another
+    /// program's clips joined this way read as `FfmpegDefault` from then on.
+    /// Two tagged with other matrices may not: they can be different ones.
     pub(super) fn copies_with(self, other: Self) -> bool {
         let silent = |c| matches!(c, Self::FfmpegDefault | Self::NotSaid);
-        self == other || (silent(self) && silent(other))
+        match self {
+            Self::OtherTagged => false,
+            _ => self == other || (silent(self) && silent(other)),
+        }
     }
 }
 
@@ -69,11 +77,13 @@ impl ClipColours {
 const MATRICES: [&str; 4] = ["bt709", "bt470bg", "smpte170m", "smpte240m"];
 
 /// The values the report gives for `key`, of the file or of a stream
-/// ("encoder         : Lavf61.7.100").
+/// ("encoder         : Lavf61.7.100"). An MKV's keys are in capitals.
 fn value_of<'a>(report: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
     report.lines().filter_map(move |line| {
         let (name, value) = line.split_once(':')?;
-        (name.trim() == key).then_some(value.trim())
+        name.trim()
+            .eq_ignore_ascii_case(key)
+            .then_some(value.trim())
     })
 }
 
@@ -134,6 +144,12 @@ mod tests {
                 BY_FFMPEG,
                 FfmpegDefault,
             ),
+            (
+                "h264",
+                "yuv420p(progressive)",
+                "    ENCODER         : Lavf61.7.100",
+                FfmpegDefault,
+            ),
             ("huffyuv", "yuv422p", &marked, Bt709),
             ("huffyuv", "yuv422p", AVI_BY_FFMPEG, FfmpegDefault),
             ("prores", "yuv422p10le(progressive)", "", NotSaid),
@@ -158,6 +174,7 @@ mod tests {
         assert!(!Bt709.copies_with(FfmpegDefault));
         assert!(!NotSaid.copies_with(Bt709));
         assert!(!OtherTagged.copies_with(NotSaid));
+        assert!(!OtherTagged.copies_with(OtherTagged));
     }
 
     #[test]

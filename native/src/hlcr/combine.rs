@@ -770,6 +770,9 @@ mod tests {
         // Another program's file, which says neither its colours nor FFmpeg.
         let silent = [&huff[..], &["-fflags", "+bitexact"]].concat();
         let other = make("other.avi", BT709, &silent);
+        // A Custom render, which is always an MKV.
+        let x264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p"];
+        let old_mkv = make("old.mkv", "null", &x264);
         let rgb = make(
             "rgb.avi",
             "null",
@@ -783,6 +786,7 @@ mod tests {
             (&old_huff, &new_huff, false),
             (&new_huff, &new_prores, false),
             (&other, &new_prores, false),
+            (&old_mkv, &new_prores, false),
             (&old_huff, &rgb, false),
             (&new_huff, &new_huff, true),
         ] {

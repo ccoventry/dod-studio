@@ -454,7 +454,7 @@ impl<'a> FileTags<'a> {
         Self {
             clip: job.config.clip_tag.as_deref(),
             kills: job.kill_times.as_deref().ok(),
-            colours: colour_matrix::avi_mark(job.is_hud, &job.config),
+            colours: colour_matrix::avi_mark(&job.clip, &job.config),
         }
     }
 }

@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use super::*;
 use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
-use crate::hlcr::renderer::colour_matrix;
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::segment_runners::Runners;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
+use crate::hlcr::renderer::{bottom_up_rows, colour_matrix};
 use crate::hlcr::scanner::{ClipData, ClipType};
 use crate::test_support::Scratch;
 
@@ -71,8 +71,15 @@ fn job_for(clip: ClipData, config: RenderConfig) -> RenderJob {
         Arc::new(AtomicBool::new(false)),
     );
     // As `run_render_job` sets it: part of the segment key.
-    job.picture_filter = colour_matrix::filter_for(job.is_hud, &job.config).map(str::to_string);
+    job.picture_filter = picture_filter(job.is_hud, &job.config).map(str::to_string);
     job
+}
+
+/// The one step a render's picture goes through with `config`: its colours, or
+/// for raw RGB, which has none, its rows turned over.
+fn picture_filter(is_hud: bool, config: &RenderConfig) -> Option<&'static str> {
+    colour_matrix::filter_for(is_hud, config)
+        .or_else(|| bottom_up_rows::filter_for(is_hud, config.target_codec))
 }
 
 /// A take folder whose wav is long enough for its frames, with no frames:
@@ -727,7 +734,7 @@ fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
     let mut args = FfmpegArgs {
         clip,
         fps: config.fps,
-        picture_filter: colour_matrix::filter_for(is_hud, config),
+        picture_filter: picture_filter(is_hud, config),
         encode: &encode,
         threads: 2,
         out_file: out,
