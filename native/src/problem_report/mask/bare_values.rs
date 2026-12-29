@@ -12,7 +12,8 @@
 //! - one of a value that none of those has;
 //! - one of a value not worth looking for ([`is_worth_finding`]): a short or
 //!   very long one, a folder path, a file's name, and, when no environment
-//!   block has it, plain words and text of several lines;
+//!   block has it, plain words, text of several lines and a long value that
+//!   is a part of another and holds a `=` itself;
 //! - a password of six or seven characters right next to a letter, a digit,
 //!   `-` or `_`;
 //! - a part that the program copied by itself, but for the password in a web
@@ -98,10 +99,15 @@ impl BareValues {
     /// Adds `value`, found after `name`, when it is worth looking for, and the
     /// password in it when it is a web address with one.
     pub(super) fn add(&mut self, name: &str, value: &str, source: Source) {
+        self.add_password_in_address(value);
+        self.add_one(name, value, source);
+    }
+
+    /// Adds the password in `value` when it is a web address with one.
+    pub(super) fn add_password_in_address(&mut self, value: &str) {
         if let Some(password) = password_in_address(value) {
             self.add_one("", password, Source::PasswordSetting);
         }
-        self.add_one(name, value, source);
     }
 
     fn add_one(&mut self, name: &str, value: &str, source: Source) {

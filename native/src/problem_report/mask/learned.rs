@@ -17,7 +17,8 @@ const MAX_NAME_UNITS: usize = 128;
 const WORD_ENDS: &[u8] = b"\"'`&;,|<>()[]{}";
 
 /// The most units read of a value that is a part of another one read before it
-/// (`a=1&b=2`), but for a secret's: text can have a `=` in every other unit.
+/// (`a=1&b=2`) and holds a `=` itself, but for a secret's: text can have one in
+/// every other unit.
 const MAX_INNER_UNITS: usize = 256;
 
 /// Where runs of units end, by what belongs to one. Each is read once, however
@@ -55,14 +56,24 @@ impl<'u, 'b> RunEnds<'u, 'b> {
 pub(super) fn learn_texts(units: &Units<'_>, values: &mut BareValues, ticker: &mut Ticker<'_>) {
     let step = units.width.bytes();
     let mut learn = |name: &str, value: Range<usize>, max_units: usize| {
-        if value.len() / step <= max_units
-            && let Some(text) = text_of(units, &value)
-        {
+        let cut = value.start..value.end.min(value.start + max_units * step);
+        let Some(text) = text_of(units, &cut) else {
+            return;
+        };
+        if cut == value {
             values.add(name, &text, Source::Text);
+        } else {
+            values.add_password_in_address(&text);
         }
     };
     let mut texts = RunEnds::new(units, can_be_in_text);
     let mut ascii_texts = RunEnds::new(units, |unit, _| (0x20..0x7F).contains(&unit));
+    let mut up_to_equals = RunEnds::new(units, |unit, width| {
+        can_be_in_text(unit, width) && unit != u16::from(b'=')
+    });
+    let mut words = RunEnds::new(units, |unit, width| {
+        can_be_in_text(unit, width) && !ends_a_word(unit)
+    });
     let mut read_to = 0;
     for at in 0..units.bytes.len() {
         ticker.at(at);
@@ -72,7 +83,9 @@ pub(super) fn learn_texts(units: &Units<'_>, values: &mut BareValues, ticker: &m
         let name = text_of(units, &name_before(units, at)).unwrap_or_default();
         let from = at + step;
         let (whole, ascii) = (texts.run(from), ascii_texts.run(from));
-        let max_units = if from < read_to {
+        // But for the `=`s that end a value in Base64.
+        let holds_another = whole.end - up_to_equals.run(from).end > 2 * step;
+        let max_units = if from < read_to && holds_another {
             MAX_INNER_UNITS
         } else {
             MAX_CHARS
@@ -81,16 +94,17 @@ pub(super) fn learn_texts(units: &Units<'_>, values: &mut BareValues, ticker: &m
         if ascii != whole {
             learn(&name, ascii, max_units);
         }
-        if whole.len() / step <= max_units && !is_binary(units, &whole) {
+        let first = whole.start..whole.end.min(whole.start + max_units * step);
+        if !is_binary(units, &first) {
             learn(&name, whole, max_units);
         }
         if names_a_secret(&name) {
             let is_quoted = unit_is(units, from, b'"') || unit_is(units, from, b'\'');
             let from = if is_quoted { from + step } else { from };
-            let end = run_end(units, from, MAX_CHARS + 1, |u| {
-                can_be_in_text(u, units.width) && !ends_a_word(u)
-            });
-            learn(&name, from..end, MAX_CHARS);
+            let word = words.run(from);
+            if word.len() / step <= MAX_CHARS {
+                learn(&name, word, MAX_CHARS);
+            }
         }
     }
 }

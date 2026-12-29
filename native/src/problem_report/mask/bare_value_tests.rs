@@ -381,6 +381,58 @@ fn a_module_keeps_its_name_whatever_a_variable_holds() {
 }
 
 #[test]
+fn a_long_value_inside_a_longer_text_goes_everywhere() {
+    let long = "q7Rt2mZx9LbW4vKp".repeat(55);
+    let padded = format!("{long}==");
+    let padding = "a/".repeat(150);
+    let password = "h7Rt2mZx9";
+    let database = format!("postgres://app:{password}@db.example/{padding}");
+    for (text, value) in [
+        (format!("?state=ab12&code={long}"), long.as_str()),
+        (format!("a=1&data={long}=="), &padded),
+        (
+            "a=1&next=q7Rt2mZx9LbW4vKp=rest/ofIt88-and-more".to_string(),
+            "q7Rt2mZx9LbW4vKp=rest/ofIt88-and-more",
+        ),
+        (format!("?state=ab12&token={long}"), &long),
+        (format!("?state=ab12&token={long}&map=dod_anzio"), &long),
+        (format!("--site=x --db={database}&n=1"), password),
+        (format!("db={database}{}", "a/".repeat(2_000)), password),
+    ] {
+        for (named, copy) in [
+            (text.clone().into_bytes(), wide(value)),
+            (wide(&text), value.as_bytes().to_vec()),
+        ] {
+            let [named, copy] = [named, copy].map(|b| [b"\x01\0", b.as_slice(), b"\0\0"].concat());
+            let left = masked_pieces(&[&named, &copy], &identity_with(&[]));
+            assert!(!holds(&left[0], value), "{text:.60}");
+            assert_all_masked(&left[1][2..copy.len() - 2]);
+        }
+    }
+}
+
+#[test]
+fn text_with_an_equals_sign_in_every_other_unit_is_read_once() {
+    // The best of a few, since other tests run meanwhile.
+    let secs = |text: &str| {
+        let bytes = text.repeat(200 * 1024 / text.len()).into_bytes();
+        (0..4)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                masked_piece(&bytes);
+                started.elapsed().as_secs_f64()
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let plain = secs("a1-");
+    for text in ["a1=", "=", "key="] {
+        // Two to three times as long; read again for each, sixteen times.
+        let times = secs(text) / plain;
+        assert!(times < 9.0, "{text} takes {times:.1} times as long");
+    }
+}
+
+#[test]
 fn a_dump_of_values_takes_no_longer_by_its_size() {
     let strings: Vec<u8> = (0..60_000)
         .flat_map(|i| format!("id{i}=q7Rt{i:012}\0q7Rt{i:012}\0").into_bytes())
@@ -389,12 +441,9 @@ fn a_dump_of_values_takes_no_longer_by_its_size() {
     let nested: Vec<u8> = (1..1_500)
         .flat_map(|i| format!("id{i}=bcd1{}\0", "a".repeat(i)).into_bytes())
         .collect();
-    // A `=` every few bytes, and nothing that ends the text.
-    let equals = "a1=".repeat(80 * 1024).into_bytes();
-    let only_equals = "=".repeat(240 * 1024).into_bytes();
     let repeated = format!("NOTE={0}\0MODE=1\0\0{0}{0}{0}", "abc1".repeat(1_000));
     let started = std::time::Instant::now();
-    for bytes in [strings, nested, equals, only_equals, repeated.into_bytes()] {
+    for bytes in [strings, nested, repeated.into_bytes()] {
         masked_piece(&bytes);
     }
     let secs = started.elapsed().as_secs_f64();
