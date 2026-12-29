@@ -640,12 +640,12 @@ export async function takePovOwnSprayNotice() {
 }
 
 /** The settings values this version couldn't read, as paths into the
- *  settings file: the list once after the load, then empty (#1623). */
-export async function takeUnreadSettingsNotice() {
-  return invoke('take_unread_settings_notice')
+ *  settings file (#1623), or null when it couldn't be asked. */
+export async function unreadSettingsPaths() {
+  return invoke('unread_settings_paths')
     .catch((err) => {
-      console.error("IPC Execution Error (take_unread_settings_notice):", err);
-      return [];
+      console.error("IPC Execution Error (unread_settings_paths):", err);
+      return null;
     });
 }
 
