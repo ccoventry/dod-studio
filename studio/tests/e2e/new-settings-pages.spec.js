@@ -46,8 +46,8 @@ test('Settings holds every control of today\'s Configuration but Players', async
     .filter((node) => !node.closest('.settings-page')).map((node) => node.id));
   expect(left).toEqual(['obs-settings-group']);
   expect(await page.locator('#update-modal :is(input, select)').count()).toBe(0);
-  // The three update settings came from the update window, two items from the Help menu.
-  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#update-check-btn', '#view-logs-btn']) {
+  // The four update settings came from the update window, two items from the Help menu.
+  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#config-auto-check-hlae', '#update-check-btn', '#view-logs-btn']) {
     await expect(section(page, 'app').locator(id)).toHaveCount(1);
   }
 });
@@ -319,9 +319,9 @@ test('Help is a page: what the Help menu holds, by its line or Alt + H', async (
   await expect(line(page, 'help')).toHaveAttribute('aria-current', 'page');
   // A menu item added later needs a row here, or a place on Settings.
   const items = await page.evaluate(() => [...document.querySelectorAll('.menu-dropdown[data-menu="help"] .menu-dropdown-item')].map((item) => item.id));
-  expect(items.sort()).toEqual(['about-menu-btn', 'report-menu-btn', 'setup-menu-btn', 'whats-new-menu-btn']);
+  expect(items.sort()).toEqual(['about-menu-btn', 'commands-menu-btn', 'guide-menu-btn', 'report-menu-btn', 'setup-menu-btn', 'whats-new-menu-btn']);
   await expect(page.locator('.help-page .page-row-label')).toHaveText([
-    'Set up DoD Studio', "What's new", 'Report a problem or suggest something', 'About DoD Studio',
+    'Set up DoD Studio', 'Guide', 'Console commands', "What's new", 'Report a problem or suggest something', 'About DoD Studio',
   ]);
   for (const [id, modal] of [['whats-new', '#whats-new-modal'], ['report', '#report-modal'], ['about', '#about-modal']]) {
     await page.locator(`.help-page .page-row[data-row="${id}"] button`).click();
@@ -329,6 +329,11 @@ test('Help is a page: what the Help menu holds, by its line or Alt + H', async (
     await page.locator(`${modal} button:text-is("Close")`).click();
     await expect(page.locator(modal)).toBeHidden();
   }
+  // The online pages open in the browser (help-links.spec.js has the rest).
+  await page.locator('.help-page .page-row[data-row="guide"] button').click();
+  await page.locator('.help-page .page-row[data-row="commands"] button').click();
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'plugin:opener|open_url').map((c) => c.args.url)))
+    .toEqual(['https://github.com/ccoventry/dod-studio/wiki/Guide', 'https://github.com/ccoventry/dod-studio/wiki/Commands']);
   // Another page, the one beneath too, takes its place.
   await line(page, 'demos').click();
   await expect(title(page)).not.toHaveText('Help');

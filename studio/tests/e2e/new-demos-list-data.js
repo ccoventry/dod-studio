@@ -47,13 +47,13 @@ export const makeHalf = () => [
 
 /** Boots the real shell with the new look on and `demos` queued; `half` offers
  *  them as one half in parts, and `free` is the capture folders' free bytes. */
-export async function bootList(page, { demos = makeList(), half = false, free = 512_000_000_000, gameRuns = false } = {}) {
-  await page.addInitScript(([list, oneHalf, freeBytes, waits]) => {
+export async function bootList(page, { demos = makeList(), half = false, free = 512_000_000_000, gameRuns = false, settings = {} } = {}) {
+  await page.addInitScript(([list, oneHalf, freeBytes, waits, more]) => {
     window.__mockInvokeHandlers = {
       // Set up, so no setup card takes the list's room.
       get_settings: () => ({
         pinned_folders: [], setup_dismissed: true, target_drives: ['D:/captures'], render_export_dirs: [],
-        hl_path: 'C:/Games/Half-Life/hl.exe', hlae_path: 'C:/HLAE/hlae.exe', new_ui: true,
+        hl_path: 'C:/Games/Half-Life/hl.exe', hlae_path: 'C:/HLAE/hlae.exe', new_ui: true, ...more,
       }),
       diagnose_executable_paths: ({ paths }) => paths.map(() => 'ok'),
       hook_dll_override_allowed: () => true,
@@ -74,7 +74,7 @@ export async function bootList(page, { demos = makeList(), half = false, free = 
         demo_name: path, map: 'dod_donner', cause: 'Too many models.', build: 'pre-Anniversary', count: 2, last_unix_secs: 1_790_000_000,
       })),
     };
-  }, [demos, half, free, gameRuns]);
+  }, [demos, half, free, gameRuns, settings]);
   await page.goto('/index.html');
   await waitForBoot(page);
   if (!demos.length) return;

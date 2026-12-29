@@ -67,6 +67,9 @@
                 <button class="menu-dropdown-item" id="update-check-btn" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates"><span class="menu-label" data-str="FOOTER.CHECK_UPDATES_BUTTON">Check for Updates</span></button>
                 <!-- #1013: whats_new.js. -->
                 <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str-title="WHATS_NEW.MENU_ITEM_TITLE"><span class="menu-label" data-str="WHATS_NEW.MENU_ITEM">What's New</span></button>
+                <!-- #1014: help_links.js. -->
+                <button class="menu-dropdown-item" id="guide-menu-btn" data-str-title="HELP_LINKS.GUIDE_TITLE"><span class="menu-label" data-str="HELP_LINKS.GUIDE_ITEM">Guide (Online)</span></button>
+                <button class="menu-dropdown-item" id="commands-menu-btn" data-str-title="HELP_LINKS.COMMANDS_TITLE"><span class="menu-label" data-str="HELP_LINKS.COMMANDS_ITEM">In-Game Console Commands (Online)</span></button>
                 <button class="menu-dropdown-item" id="report-menu-btn" data-str-title="REPORT.MENU_ITEM_TITLE"><span class="menu-label" data-str="REPORT.MENU_ITEM">Report a problem / Suggest something…</span></button>
                 <button class="menu-dropdown-item" id="view-logs-btn" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer"><span class="menu-label" data-str="FOOTER.VIEW_LOGS_BUTTON">View Logs</span></button>
                 <button class="menu-dropdown-item" id="setup-menu-btn" data-str-title="SETUP.MENU_ITEM_TITLE"><span class="menu-label" data-str="SETUP.MENU_ITEM">Setup…</span></button>
@@ -2488,6 +2491,14 @@
               <span class="setting-switch-slider"></span>
             </label>
           </div>
+          <div class="setting-toggle">
+            <span class="setting-label"><span data-str="UPDATE_MODAL.HLAE_CHECK_LABEL">Look for a Newer HLAE</span><span class="info-icon" data-str-title="UPDATE_MODAL.HLAE_CHECK_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
+            <label class="setting-switch">
+              <!-- Not ticked here, unlike the two above: settings that can't be read must not turn the look on (hlae_update.js). -->
+              <input type="checkbox" id="config-auto-check-hlae" />
+              <span class="setting-switch-slider"></span>
+            </label>
+          </div>
         </div>
         <div class="input-row" style="margin-top: 12px; align-items: center; gap: 10px;">
           <button id="check-updates-now-btn" data-str="UPDATE_MODAL.CHECK_NOW_BUTTON">Check for Updates Now</button>
@@ -2587,6 +2598,7 @@
               <p data-str="REPORT.PRIVACY_EXACT_FOLDERS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_STEAM_NAMES"></p>
               <p data-str="REPORT.PRIVACY_EXACT_PASSWORDS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_EMAILS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_DUMPS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_LEFT"></p>
             </details>
