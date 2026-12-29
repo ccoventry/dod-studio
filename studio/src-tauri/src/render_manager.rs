@@ -831,7 +831,6 @@ fn apply_render_update(
             let mut just_finished = None;
             let mut just_failed = None;
             let mut attempt_ended = None;
-            let mut stops_short = None;
             // The finished attempt as the take's history now holds it, sent
             // with `render_take_finished` so the project records the video
             // (#1264).
@@ -878,24 +877,16 @@ fn apply_render_update(
                             .find(|h| h.attempt.started_unix_ms == started)
                         {
                             entry.attempt.outcome = outcome;
-                            entry.attempt.output_path = path.clone();
+                            entry.attempt.output_path = path;
                             entry.attempt.output_size_bytes = size;
-                            entry.attempt.error = error.clone();
+                            entry.attempt.error = error;
                             entry.output_exists = success;
                             if success {
-                                stops_short = entry.attempt.stops_short;
                                 finished_attempt = Some(entry.attempt.clone());
                             }
+                            attempt_ended =
+                                Some((job.clip.take_folder.clone(), entry.attempt.clone()));
                         }
-                        attempt_ended = Some((
-                            job.clip.take_folder.clone(),
-                            started,
-                            attempt_stream(&job.clip),
-                            outcome,
-                            path,
-                            size,
-                            error,
-                        ));
                     }
                     if job.status == "Rendering" {
                         job.status = if err_log.is_some() {
@@ -923,17 +914,11 @@ fn apply_render_update(
             if let Some(outcome) = outcome_seen {
                 totals.add(outcome, &stats);
             }
-            if let Some((take_folder, started, stream, outcome, path, size, error)) = attempt_ended
-                && let folder = std::path::Path::new(&take_folder)
-                && let Err(e) = stops_short
-                    .map_or(Ok(()), |short| {
-                        native::hlcr::take_meta::record_stops_short(folder, started, &stream, short)
-                    })
-                    .and_then(|()| {
-                        native::hlcr::take_meta::record_render_end(
-                            folder, started, &stream, outcome, &path, size, error,
-                        )
-                    })
+            if let Some((take_folder, ended)) = attempt_ended
+                && let Err(e) = native::hlcr::take_meta::record_render_end(
+                    std::path::Path::new(&take_folder),
+                    &ended,
+                )
             {
                 log_markdown(&crate::messages::render::history_end_not_recorded(
                     &take_folder,

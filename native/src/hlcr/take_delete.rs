@@ -691,22 +691,18 @@ mod tests {
         take_meta::write(
             &block,
             &take_meta::SessionMeta {
-                renders: vec![attempt],
+                renders: vec![attempt.clone()],
                 ..take_meta::SessionMeta::new("s", 120)
             },
         )
         .unwrap();
         let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
-        take_meta::record_render_end(
-            &take,
-            7,
-            "all",
-            take_meta::RenderOutcome::Finished,
-            "D:/out.mp4",
-            None,
-            None,
-        )
-        .unwrap();
+        let ended = take_meta::RenderAttempt {
+            outcome: take_meta::RenderOutcome::Finished,
+            output_path: "D:/out.mp4".to_string(),
+            ..attempt
+        };
+        take_meta::record_render_end(&take, &ended).unwrap();
         keep_record(&plan).unwrap();
         let kept = take_record::read(&block).unwrap();
         assert_eq!(kept.renders[0].outcome, take_meta::RenderOutcome::Finished);

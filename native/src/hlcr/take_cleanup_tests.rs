@@ -161,21 +161,16 @@ fn a_take_whose_video_stops_short_is_never_cleaned_up() {
     std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
     let started = attempt("all", 100, RenderOutcome::Started, "");
     take_meta::record_render_start(&take, &started).unwrap();
-    let short = StopsShort {
-        frames: 70,
-        of: 120,
-    };
-    take_meta::record_stops_short(&take, 100, "all", short).unwrap();
     let is_file = |p: &str| Path::new(p).is_file();
     let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
     // Its end not written: kept as a render that never finished.
     assert!(to_make_room().is_empty());
 
-    let ended = RenderOutcome::Finished;
-    take_meta::record_render_end(&take, 100, "all", ended, &video, None, None).unwrap();
+    let ended = stops_short("all", 100, &video);
+    take_meta::record_render_end(&take, &ended).unwrap();
     assert_eq!(
         kept_after_finish(&take, is_file),
-        Some(KeptAfterFinish::StopsShort(short))
+        ended.stops_short.map(KeptAfterFinish::StopsShort)
     );
     assert!(to_make_room().is_empty());
 

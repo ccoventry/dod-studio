@@ -29,9 +29,10 @@ export function wasRendered(job) {
  * HUD pair) has a last render attempt, by start time, that finished with a
  * video of the whole take, and that clip file is still on disk. A row waiting
  * or rendering (a Retry queues a finished take again) keeps the take
- * unfinished. The time is the latest of those attempts' start times. #716 reads the streams from the take folder;
- * here they are the take's rows, since this only picks rows to tick and
- * Delete Take still asks before anything goes.
+ * unfinished. The time is the latest of those attempts' start times. #716
+ * reads the streams from the take folder; here they are the take's rows,
+ * since this only picks rows to tick and Delete Take still asks before
+ * anything goes.
  */
 export function takeFinishedAt(takeJobs) {
   if (!takeJobs?.length) return null;

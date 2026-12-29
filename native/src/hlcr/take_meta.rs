@@ -396,48 +396,16 @@ pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::
     update_history(take_folder, |renders| renders.push(attempt.clone()))
 }
 
-/// Records that the video of the attempt that started at `started_unix_ms`
-/// on `stream` stops short. Call it before [`record_render_end`], and leave
-/// that one out when this fails: a take whose file doesn't say its render
-/// finished is kept, one that says only that would be cleaned up.
-pub fn record_stops_short(
-    take_folder: &Path,
-    started_unix_ms: u64,
-    stream: &str,
-    short: StopsShort,
-) -> std::io::Result<()> {
+/// Records how an attempt ended: `ended` takes the place of the one
+/// [`record_render_start`] wrote (same start, same stream).
+pub fn record_render_end(take_folder: &Path, ended: &RenderAttempt) -> std::io::Result<()> {
     update_history(take_folder, |renders| {
         if let Some(attempt) = renders
             .iter_mut()
             .rev()
-            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
+            .find(|a| a.started_unix_ms == ended.started_unix_ms && a.stream == ended.stream)
         {
-            attempt.stops_short = Some(short);
-        }
-    })
-}
-
-/// Records how the attempt that started at `started_unix_ms` on `stream`
-/// ended.
-pub fn record_render_end(
-    take_folder: &Path,
-    started_unix_ms: u64,
-    stream: &str,
-    outcome: RenderOutcome,
-    output_path: &str,
-    output_size_bytes: Option<u64>,
-    error: Option<String>,
-) -> std::io::Result<()> {
-    update_history(take_folder, |renders| {
-        if let Some(attempt) = renders
-            .iter_mut()
-            .rev()
-            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
-        {
-            attempt.outcome = outcome;
-            attempt.output_path = output_path.to_string();
-            attempt.output_size_bytes = output_size_bytes;
-            attempt.error = error;
+            *attempt = ended.clone();
         }
     })
 }
@@ -635,33 +603,26 @@ mod tests {
         record_render_start(&take, &attempt_at(10, "hudcolor")).expect("start hud");
         assert_eq!(read_history(&take)[0].outcome, RenderOutcome::Started);
 
-        record_render_end(
-            &take,
-            10,
-            "all",
-            RenderOutcome::Finished,
-            "D:/out/a.mov",
-            Some(42),
-            None,
-        )
-        .expect("end all");
-        record_render_end(
-            &take,
-            10,
-            "hudcolor",
-            RenderOutcome::Failed,
-            "",
-            None,
-            Some("ffmpeg exited 1".to_string()),
-        )
-        .expect("end hud");
+        let ended = RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: "D:/out/a.mov".to_string(),
+            output_size_bytes: Some(42),
+            stops_short: Some(StopsShort {
+                frames: 70,
+                of: 120,
+            }),
+            ..attempt_at(10, "all")
+        };
+        record_render_end(&take, &ended).expect("end all");
+        let failed = RenderAttempt {
+            outcome: RenderOutcome::Failed,
+            error: Some("ffmpeg exited 1".to_string()),
+            ..attempt_at(10, "hudcolor")
+        };
+        record_render_end(&take, &failed).expect("end hud");
 
         let history = read_history(&take);
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].outcome, RenderOutcome::Finished);
-        assert_eq!(history[0].output_size_bytes, Some(42));
-        assert_eq!(history[1].outcome, RenderOutcome::Failed);
-        assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
+        assert_eq!(history, [ended, failed]);
         let meta = read_for_take(&take).expect("meta");
         assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
     }

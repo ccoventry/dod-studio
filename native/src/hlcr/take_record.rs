@@ -398,21 +398,18 @@ mod tests {
         keep(
             &block,
             &SessionMeta {
-                renders: vec![attempt],
+                renders: vec![attempt.clone()],
                 ..meta()
             },
         )
         .unwrap();
-        super::super::take_meta::record_render_end(
-            &take,
-            5,
-            "all",
-            RenderOutcome::Finished,
-            "D:/out.mp4",
-            Some(9),
-            None,
-        )
-        .unwrap();
+        let ended = RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: "D:/out.mp4".to_string(),
+            output_size_bytes: Some(9),
+            ..attempt
+        };
+        super::super::take_meta::record_render_end(&take, &ended).unwrap();
         let history = super::super::take_meta::read_history(&take);
         assert_eq!(history[0].outcome, RenderOutcome::Finished);
         assert!(!block.exists(), "no folder made for it");
