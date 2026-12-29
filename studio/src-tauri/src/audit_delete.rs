@@ -256,7 +256,7 @@ pub fn delete_audit_files_impl(
     };
     let checking = copies.len();
     let cache_file = key_cache_file();
-    let mut cache = KeyCache::load(&cache_file);
+    let mut cache = native::shared::audit_keys::load(&cache_file);
     let mut folders = KnownFolders::default();
     let compare = |copy: &Path, keep: &Path| check_same_contents(copy, keep, &mut folders);
     let (deletable, refused) = check_copies(&copies, &mut cache, compare, |done| {

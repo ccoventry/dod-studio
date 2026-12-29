@@ -14,7 +14,7 @@
 //! A backup folder inside a scanned folder is fine: its files count as backups,
 //! not as demos to back up. A scanned folder inside a backup folder is
 //! refused, since its demos would be their own backups, by whatever paths the
-//! two were picked (`sys::file_identity`).
+//! two were picked (`sys::file_identity`, `own_folder.rs`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,23 +22,27 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use hl_demo_auditor::{
-    AuditProgress, BackupSearch, KeyCache, Likeness, find_folder_backups, scan_roots_and_left_out,
+    AuditProgress, BackupSearch, DemoStatus, Likeness, find_folder_backups, scan_roots_and_left_out,
 };
 use serde::Serialize;
 
 use crate::log_markdown;
 use crate::messages::demo_backup as messages;
+use crate::shared::audit_keys;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_identity::is_same_file;
+use crate::sys::one_folder::Folders;
 
 mod copy;
 mod layout;
+mod own_folder;
 
 pub use copy::{
     CopiedDemo, CopyProgress, CopyReport, CopyRequest, CopyStep, FailedDemo, copy_demos,
 };
 use layout::{Root, outermost_roots};
+use own_folder::{Drives, OwnFolders, Pair};
 
 /// Why a scan or a copy can't start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,9 @@ pub enum BackupError {
     NoBackupFolder(Vec<String>),
     /// `folder`'s demos are in the backup folder `backup` themselves.
     InsideBackup { folder: PathBuf, backup: PathBuf },
+    /// `folder`, among the demos, and `backup`, among the backups, are one
+    /// folder that a server shows in two ways.
+    OneFolder { folder: PathBuf, backup: PathBuf },
 }
 
 impl std::fmt::Display for BackupError {
@@ -58,6 +65,9 @@ impl std::fmt::Display for BackupError {
             Self::NoBackupFolder(folders) => messages::no_backup_folder(folders),
             Self::InsideBackup { folder, backup } => {
                 messages::inside_backup(folder.display(), backup.display())
+            }
+            Self::OneFolder { folder, backup } => {
+                messages::one_folder(folder.display(), backup.display())
             }
         };
         f.write_str(&text)
@@ -111,6 +121,11 @@ pub struct ScanRequest {
 pub struct BackupCopy {
     pub path: String,
     pub likeness: Likeness,
+    /// When all of it was last read, in seconds since 1970, if it was.
+    pub read_whole_at: Option<u64>,
+    /// It may be the demo itself, in a folder that a server shows in two ways:
+    /// the drives don't tell.
+    pub may_be_demo: bool,
 }
 
 /// One demo in the scanned folders, backed up when `copies` isn't empty.
@@ -137,6 +152,12 @@ pub struct Scan {
     /// Folders inside the others whose demos were not looked at: links to a
     /// folder elsewhere, and ones that can't be opened.
     pub left_out: Vec<String>,
+    /// Files in the backup folders that may be a copy of a demo, by their size,
+    /// and can't be read, so they count as none.
+    pub unread_backups: Vec<String>,
+    /// The backup folders on a drive that has demos in the listed folders: it
+    /// takes both along when it fails.
+    pub same_drive: Vec<String>,
     /// Cancelled: `demos` is empty, since half an answer would call demos not
     /// backed up whose copies it never reached.
     pub cancelled: bool,
@@ -153,44 +174,60 @@ pub fn scan(
     progress: Option<Sender<AuditProgress>>,
 ) -> Result<Scan, BackupError> {
     let mut cloud = CloudCheck::new();
-    let mut in_cloud = |path: &Path| cloud.is_online_only(path);
-    let scan = scan_with(request, cache_file, &mut in_cloud, cancel, progress)?;
+    let mut drives = Drives::new();
+    let mut tools = ScanTools {
+        in_cloud: &mut |path| cloud.is_online_only(path),
+        ask_drives: &mut |pair| drives.ask(pair),
+        cancel,
+        progress,
+    };
+    let scan = scan_with(request, cache_file, &mut tools)?;
     if !scan.cancelled {
         cloud.log_drives_met();
     }
     Ok(scan)
 }
 
-/// [`scan`] with the files that are only in the cloud told by `in_cloud`.
+/// What a scan works with.
+struct ScanTools<'a> {
+    /// Whether a file's data is only in the cloud.
+    in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// Whether a folder of demos and one of backups are one.
+    ask_drives: &'a mut dyn FnMut(&Pair<'_>) -> Folders,
+    cancel: &'a AtomicBool,
+    progress: Option<Sender<AuditProgress>>,
+}
+
+/// [`scan`] with its tools given.
 fn scan_with(
     request: &ScanRequest,
     cache_file: &Path,
-    in_cloud: &mut dyn FnMut(&Path) -> bool,
-    cancel: &AtomicBool,
-    progress: Option<Sender<AuditProgress>>,
+    tools: &mut ScanTools<'_>,
 ) -> Result<Scan, BackupError> {
     let started = Instant::now();
-    let (roots, backups) = check_folders(&request.folders, &request.backups)
-        .inspect_err(|e| log_markdown(&messages::scan_failed(e)))?;
+    let refused = |e: &BackupError| log_markdown(&messages::scan_failed(e));
+    let mut own = OwnFolders::new(&mut *tools.ask_drives);
+    let (roots, backups) =
+        check_folders(&request.folders, &request.backups, &mut own).inspect_err(refused)?;
     log_markdown(&messages::scan_started(roots.len(), backups.len()));
+    let (cancel, progress) = (tools.cancel, &tools.progress);
 
-    let listed = list_files(&roots, &backups, cancel, &progress);
-    let mut cache = KeyCache::load(cache_file);
+    let listed = list_files(&roots, &backups, cancel, progress);
+    let mut cache = audit_keys::load(cache_file);
     let mut search = BackupSearch {
-        in_cloud: &mut *in_cloud,
+        in_cloud: &mut *tools.in_cloud,
         cache: &mut cache,
         cancel,
-        progress: &progress,
+        progress,
     };
     let found = find_folder_backups(&listed.demos, &listed.copies, &mut search);
-    // What is in a folder left out was not found, and is not gone.
-    if found.is_some() && listed.left_out.is_empty() {
+    if found.is_some() {
         let walked: Vec<PathBuf> = roots
             .iter()
             .chain(&backups)
             .map(|r| r.given.clone())
             .collect();
-        cache.prune_unseen_under(&walked, false);
+        cache.prune_unseen_under(&walked, &listed.left_out, false);
     }
     // Only a memory: a failed save costs the next scan time, nothing else.
     let _ = cache.save(cache_file);
@@ -215,47 +252,107 @@ fn scan_with(
     let left_out = listed.left_out.iter().filter(|f| !went_away(f));
     let left_out = left_out.map(|f| text(f)).collect();
     scan.left_out = left_out;
-    let links_possible = share_a_drive(&roots, &backups);
-    for demo in found.demos {
-        // Each pair can be two questions to a slow drive.
-        if cancel.load(Ordering::Relaxed) {
-            scan.demos.clear();
-            scan.cancelled = true;
-            log_markdown(&messages::scan_cancelled(started.elapsed().as_secs_f64()));
-            return Ok(scan);
-        }
-        // A hard link to the demo is the demo, not a second copy.
-        let copies: Vec<BackupCopy> = demo
-            .copies
-            .into_iter()
-            .filter(|copy| !links_possible || !is_same_file(&copy.path, &demo.path))
-            .map(|copy| BackupCopy {
-                path: text(&copy.path),
-                likeness: copy.likeness,
-            })
-            .collect();
-        let surely = copies.iter().any(|c| c.likeness != Likeness::SizeOnly);
-        scan.demos.push(ScannedDemo {
-            in_cloud: !surely && !demo.unreadable && in_cloud(&demo.path),
-            path: text(&demo.path),
-            size_bytes: demo.size,
-            copies,
-            unreadable: demo.unreadable,
-        });
-    }
+    scan.same_drive = beside_the_demos(&roots, &backups);
+    scan.unread_backups = found.unread_backups.iter().map(|f| text(f)).collect();
+    let judged = judge_copies(
+        found.demos,
+        (&roots, &backups),
+        &mut own,
+        &mut *tools.in_cloud,
+        cancel,
+    );
+    let Some(demos) = judged.inspect_err(refused)? else {
+        scan.cancelled = true;
+        log_markdown(&messages::scan_cancelled(started.elapsed().as_secs_f64()));
+        return Ok(scan);
+    };
+    scan.demos = demos;
     log_markdown(&messages::scan_ended(&scan, found.reads, secs));
     Ok(scan)
 }
 
-/// Whether a file in `roots` can be one in `backups` by another name: only
-/// files on one drive can, and only then is each pair worth asking about.
-fn share_a_drive(roots: &[Root], backups: &[Root]) -> bool {
-    let drives = |roots: &[Root]| -> Vec<u64> {
-        let known = roots.iter().filter_map(|r| r.identity);
-        known.map(|id| id.volume()).collect()
-    };
-    let of_backups = drives(backups);
-    drives(roots).iter().any(|drive| of_backups.contains(drive))
+/// The demos with the files that match them, without those that are the demo
+/// itself by another path. `None` when cancelled.
+fn judge_copies(
+    demos: Vec<DemoStatus>,
+    (roots, backups): (&[Root], &[Root]),
+    own: &mut OwnFolders<'_>,
+    in_cloud: &mut dyn FnMut(&Path) -> bool,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<ScannedDemo>>, BackupError> {
+    // Each question can wait on a slow drive.
+    let is_cancelled = || cancel.load(Ordering::Relaxed);
+    // Only a file on the same drive can be a demo by another name, and only
+    // then is each pair worth asking about.
+    let links_possible = !beside_the_demos(roots, backups).is_empty();
+    // The folders with backups that may be the demos' own.
+    let mut in_doubt: Vec<PathBuf> = Vec::new();
+    let mut judged = Vec::new();
+    for demo in demos {
+        if is_cancelled() {
+            return Ok(None);
+        }
+        let mut copies: Vec<BackupCopy> = Vec::new();
+        for copy in demo.copies {
+            // A hard link to the demo is the demo, not a second copy.
+            if links_possible && is_same_file(&copy.path, &demo.path) {
+                continue;
+            }
+            let found_in = (root_of(&demo.path, roots), root_of(&copy.path, backups));
+            if let (Some(root), Some(backup)) = found_in {
+                match own.tell((&demo.path, root), (&copy.path, backup), in_cloud) {
+                    (Folders::Apart, ..) => {}
+                    (Folders::One, folder, backup) => {
+                        return Err(BackupError::OneFolder { folder, backup });
+                    }
+                    (Folders::CantTell, _, backup) => in_doubt.push(backup),
+                }
+            }
+            copies.push(BackupCopy {
+                path: text(&copy.path),
+                likeness: copy.likeness,
+                read_whole_at: copy.read_whole_at,
+                may_be_demo: false,
+            });
+        }
+        judged.push(ScannedDemo {
+            path: text(&demo.path),
+            size_bytes: demo.size,
+            copies,
+            in_cloud: false,
+            unreadable: demo.unreadable,
+        });
+    }
+    in_doubt.sort();
+    in_doubt.dedup();
+    for demo in &mut judged {
+        if is_cancelled() {
+            return Ok(None);
+        }
+        for copy in &mut demo.copies {
+            let is_in = |folder: &PathBuf| Path::new(&copy.path).starts_with(folder);
+            copy.may_be_demo = in_doubt.iter().any(is_in);
+        }
+        let is_sure = |c: &BackupCopy| c.likeness != Likeness::SizeOnly && !c.may_be_demo;
+        demo.in_cloud =
+            !demo.copies.iter().any(is_sure) && !demo.unreadable && in_cloud(Path::new(&demo.path));
+    }
+    Ok((!is_cancelled()).then_some(judged))
+}
+
+/// The listed folder that `path` was found in.
+fn root_of<'r>(path: &Path, roots: &'r [Root]) -> Option<&'r Path> {
+    let mut folders = roots.iter().map(|root| root.given.as_path());
+    folders.find(|folder| path.starts_with(folder))
+}
+
+/// The `backups` on a drive that one of `roots` is on.
+fn beside_the_demos(roots: &[Root], backups: &[Root]) -> Vec<String> {
+    let drive_of = |root: &Root| root.identity.map(|id| id.volume());
+    let of_demos: Vec<u64> = roots.iter().filter_map(drive_of).collect();
+    let is_beside = |b: &&Root| drive_of(b).is_some_and(|drive| of_demos.contains(&drive));
+    let beside = backups.iter().filter(is_beside);
+    beside.map(|b| text(&b.given)).collect()
 }
 
 /// The folders with demos and the backup folders that are there, once it is
@@ -263,6 +360,7 @@ fn share_a_drive(roots: &[Root], backups: &[Root]) -> bool {
 fn check_folders(
     folders: &[String],
     backups: &[String],
+    own: &mut OwnFolders<'_>,
 ) -> Result<(Vec<Root>, Vec<Root>), BackupError> {
     let roots = outermost_roots(folders);
     if roots.is_empty() {
@@ -282,6 +380,12 @@ fn check_folders(
                 backup: backup.given.clone(),
             });
         }
+    }
+    if let Some((root, backup)) = own.one_of_both(&roots, &backup_roots) {
+        return Err(BackupError::OneFolder {
+            folder: root.given.clone(),
+            backup: backup.given.clone(),
+        });
     }
     Ok((roots, backup_roots))
 }

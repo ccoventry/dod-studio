@@ -16,7 +16,7 @@
 //! the three: they are the wire and settings names zip support shipped with.
 
 use hl_demo_auditor::{
-    AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
+    AuditProgress, Backup, DuplicateGroup, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
 };
 use native::sys::two_files::repeated_files;
@@ -521,7 +521,7 @@ pub async fn run_demo_audit_impl(
         let loose_demos = files.len();
         let key_started = Instant::now();
         let cache_file = key_cache_file();
-        let mut cache = KeyCache::load(&cache_file);
+        let mut cache = native::shared::audit_keys::load(&cache_file);
         let audit = find_duplicates_in(files, zips, &cancel_token, &Some(tx), &mut cache);
         let archive_demos = audit.zip_demos;
         let demos = loose_demos + archive_demos;
@@ -536,7 +536,7 @@ pub async fn run_demo_audit_impl(
         }
         let duplicate_groups = audit.groups;
         if !cancelled {
-            cache.prune_unseen_under(&walked, look_in_zips);
+            cache.prune_unseen_under(&walked, &[], look_in_zips);
         }
         // A cancelled pass still saves the keys it read. Only a cache: a
         // failed save costs the next scan time, nothing else.

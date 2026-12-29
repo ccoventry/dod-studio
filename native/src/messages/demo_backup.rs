@@ -53,6 +53,20 @@ pub fn inside_backup(folder: impl Display, backup: impl Display) -> String {
     )
 }
 
+/// One folder is among the demos and among the backups, under two names.
+pub fn one_folder(folder: impl Display, backup: impl Display) -> String {
+    format!(
+        "{folder} and {backup} are one folder with two names, so its demos would count as their own backups. Pick another backup folder, or this one by the name the demos' folder has."
+    )
+}
+
+/// A file in the way of a copy may be the demo.
+pub fn may_be_the_demo(path: impl Display) -> String {
+    format!(
+        "{path} may be the demo itself under another name, and the drive doesn't tell, so it isn't taken for a backup"
+    )
+}
+
 pub fn not_from_scan(path: impl Display) -> String {
     format!("{path} is not a demo in one of the scanned folders")
 }
@@ -160,8 +174,19 @@ pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
             listed(&scan.missing_backups)
         )
     };
+    let unread = match scan.unread_backups.len() {
+        0 => String::new(),
+        count => format!(
+            "; {} in the backup folders couldn't be read",
+            counted(count, "file", "files")
+        ),
+    };
+    let in_doubt = match count(|d| d.copies.iter().any(|c| c.may_be_demo)) {
+        0 => String::new(),
+        count => format!(", {count} with a match that may be the demo itself"),
+    };
     format!(
-        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable; opened {}, the rest remembered{not_there}{}",
+        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable{in_doubt}; opened {}, the rest remembered{not_there}{unread}{}",
         duration_text(secs),
         demos(scan.demos.len()),
         scan.demos.len() - backed_up - unreadable,
@@ -251,6 +276,8 @@ mod tests {
                 .map(|&likeness| BackupCopy {
                     path: "E:/a.dem".into(),
                     likeness,
+                    read_whole_at: None,
+                    may_be_demo: false,
                 })
                 .collect(),
             in_cloud: false,
@@ -268,6 +295,12 @@ mod tests {
             scan_ended(&scan, 4, 2.1),
             "[demo backup] compared in 2.1 s: 3 demos, 2 backed up (1 by size only), 1 not, 0 unreadable; opened 4 files, the rest remembered"
         );
+        scan.unread_backups = vec!["E:/x.dem".into()];
+        scan.demos[0].copies[0].may_be_demo = true;
+        let line = scan_ended(&scan, 4, 2.1);
+        assert!(line.contains("0 unreadable, 1 with a match that may be the demo itself;"));
+        assert!(line.ends_with("; 1 file in the backup folders couldn't be read"));
+        scan.unread_backups.clear();
         scan.missing_backups = vec!["E:/backup".into()];
         assert!(scan_ended(&scan, 4, 2.1).ends_with("not looked in: E:/backup"));
         scan.left_out = (1..8).map(|i| format!("D:/{i}")).collect();

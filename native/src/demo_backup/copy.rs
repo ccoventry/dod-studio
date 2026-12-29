@@ -21,9 +21,11 @@ use hl_demo_auditor::{ContentHasher, ContentHashes, KeyCache, canonical_unopened
 use serde::Serialize;
 
 use super::layout::{Layout, Root, outermost_listed};
+use super::own_folder::{Drives, OwnFolders, Pair};
 use super::{BackupError, check_folders, text};
 use crate::log_markdown;
 use crate::messages::demo_backup as messages;
+use crate::shared::audit_keys;
 use crate::shared::drive_read::{AlignedBuffer, DriveFile};
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::{
@@ -33,6 +35,7 @@ use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_identity::is_same_file;
 use crate::sys::file_in_use::{is_in_use, retry_while_in_use};
 use crate::sys::file_move::move_no_replace;
+use crate::sys::one_folder::Folders;
 
 /// The names tried for one copy before giving up on its folder.
 const MAX_NAMES: usize = 1000;
@@ -114,6 +117,8 @@ enum CopyError {
     FolderGone(PathBuf),
     /// The folder it goes to is one of the scanned folders by another path.
     LeadsBack(PathBuf),
+    /// A file there may be the demo itself, in a folder with two names.
+    MayBeDemo(PathBuf),
     /// Another program has it open to write: a demo being recorded.
     InUse(PathBuf),
     Read {
@@ -148,6 +153,7 @@ impl std::fmt::Display for CopyError {
             Self::NotFromScan(path) => messages::not_from_scan(path.display()),
             Self::FolderGone(path) => messages::folder_gone(path.display()),
             Self::LeadsBack(path) => messages::leads_back(path.display()),
+            Self::MayBeDemo(path) => messages::may_be_the_demo(path.display()),
             Self::InUse(path) => messages::being_written(path.display()),
             Self::Read { path, source } => messages::could_not_read(path.display(), source),
             Self::Write { path, source } => messages::could_not_write(path.display(), source),
@@ -191,7 +197,10 @@ pub fn copy_demos(
 ) -> Result<CopyReport, BackupError> {
     let started = Instant::now();
     let backups = std::slice::from_ref(&request.backup);
-    let (roots, backup_roots) = check_folders(&request.folders, backups)
+    let mut drives = Drives::new();
+    let mut ask = |pair: &Pair<'_>| drives.ask(pair);
+    let mut own = OwnFolders::new(&mut ask);
+    let (roots, backup_roots) = check_folders(&request.folders, backups, &mut own)
         .inspect_err(|e| log_markdown(&messages::copy_not_started(e)))?;
     let bytes = request.demos.iter().map(|d| size_of(Path::new(d))).sum();
     log_markdown(&messages::copy_started(
@@ -203,11 +212,12 @@ pub fn copy_demos(
         crate::sys::disk::forget_free_space();
         crate::sys::disk::get_available_bytes(folder)
     };
-    let mut cache = KeyCache::load(cache_file);
+    let mut cache = audit_keys::load(cache_file);
     let mut cloud = CloudCheck::new();
     let mut tools = CopyTools {
         free: &free,
         in_cloud: &mut |path| cloud.is_online_only(path),
+        own,
         cache: &mut cache,
         cache_file,
         cancel,
@@ -230,6 +240,8 @@ pub(super) struct CopyTools<'a> {
     pub(super) free: &'a dyn Fn(&Path) -> Option<u64>,
     /// Whether opening a file would download it.
     pub(super) in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// Whether a file in the way of a copy is the demo.
+    pub(super) own: OwnFolders<'a>,
     pub(super) cache: &'a mut KeyCache,
     pub(super) cache_file: &'a Path,
     pub(super) cancel: &'a AtomicBool,
@@ -396,13 +408,16 @@ impl CopyJob<'_, '_> {
                     && !(self.tools.in_cloud)(&to)
                     && !is_same_file(source, &to)
                 {
+                    self.check_not_the_demo(source, &to)?;
                     let hashes = match known {
                         Some(hashes) => hashes,
                         None => *known.insert(self.compare_hashes(source)?),
                     };
                     // A file that can't be read is no copy to use.
-                    match self.compare_hashes(&to) {
+                    match self.compare_from_drive(&to) {
                         Ok(there) if there == hashes => {
+                            self.remember(source, hashes);
+                            self.remember(&to, hashes);
                             self.made.push((hashes, to.clone()));
                             return Ok(copied(source, &to, false));
                         }
@@ -564,6 +579,23 @@ impl CopyJob<'_, '_> {
         Ok(())
     }
 
+    /// Refuses `to`, a file of `source`'s size and name, when it is or may be
+    /// that demo by another path.
+    fn check_not_the_demo(&mut self, source: &Path, to: &Path) -> Result<(), CopyError> {
+        let Some(root) = self.layout.folder_of(source) else {
+            return Ok(());
+        };
+        let CopyTools { own, in_cloud, .. } = &mut *self.tools;
+        let (told, ..) = own.tell((source, root), (to, self.backup), *in_cloud);
+        match told {
+            Folders::Apart => Ok(()),
+            Folders::One => Err(CopyError::LeadsBack(
+                to.parent().unwrap_or(self.backup).to_path_buf(),
+            )),
+            Folders::CantTell => Err(CopyError::MayBeDemo(to.to_path_buf())),
+        }
+    }
+
     /// Makes `folder` and, the first time, clears it of partial copies that a
     /// Studio that ended mid-copy left there.
     fn make_folder(&mut self, folder: &Path) -> Result<(), CopyError> {
@@ -593,6 +625,18 @@ impl CopyJob<'_, '_> {
         let done = self.at.done_bytes;
         let file = open_unwritten(path)?;
         let size = file.metadata().map_err(read_error(path))?.len();
+        self.hash_file(file, size, path, |_| done)
+    }
+
+    /// [`Self::compare_hashes`] of a file already in the backup folder, read
+    /// from its drive: Windows can still hold what an earlier job wrote there.
+    fn compare_from_drive(&mut self, path: &Path) -> Result<ContentHashes, CopyError> {
+        self.step(CopyStep::Comparing);
+        let done = self.at.done_bytes;
+        // Keeps writers out while the other handle reads.
+        let _unwritten = open_unwritten(path)?;
+        let file = DriveFile::open(path, CHUNK_BYTES).map_err(read_error(path))?;
+        let size = file.len().map_err(read_error(path))?;
         self.hash_file(file, size, path, |_| done)
     }
 

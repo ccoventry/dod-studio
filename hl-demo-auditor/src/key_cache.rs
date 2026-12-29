@@ -9,15 +9,24 @@
 //! archive's path, size and modified time, so an unchanged one is not
 //! opened again.
 //!
-//! Studio keeps it in `audit_keys.json` in the app data folder. It is only a
-//! cache: a file that is missing, unreadable or from another version starts
-//! it empty, and a failed save loses nothing but time.
+//! Studio keeps it in `audit_keys.json` in the app data folder. A file that is
+//! missing or from another version starts it empty, and that costs the next
+//! scan time. For a backup that is only in the cloud by now it is the only
+//! proof there is (#1331), so what is remembered of a whole file stays until
+//! that file is known to be gone, and a file of this cache that can't be read
+//! is never written over.
 
-use crate::{ContentHashes, Stamp, ZipDemoEntry};
+use crate::volumes::Volumes;
+use crate::{ContentHashes, Stamp, ZipDemoEntry, canonical_unopened};
 use lock_recover::lock_or_recover;
 use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Where a file that can't be made out is kept, beside the new one.
+const BROKEN_NAME: &str = "audit_keys.broken.json";
 
 /// Bumped when [`KeyEntry`] changes meaning; an older file is dropped.
 const VERSION: u32 = 1;
@@ -35,6 +44,12 @@ pub struct KeyEntry {
     /// FNV-1a over the whole file, once something read all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<u64>,
+    /// When all of it was read, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_at: Option<u64>,
+    /// The serial number of the drive it was on ([`KeyCache::by_drive`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u32>,
 }
 
 impl KeyEntry {
@@ -91,37 +106,72 @@ pub struct KeyCache {
     archives: HashMap<String, ArchiveEntry>,
     archive_changes: HashMap<String, Option<ArchiveEntry>>,
     seen: HashSet<String>,
+    volumes: Volumes,
 }
 
 /// One save at a time in this process; the file is replaced whole.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Whether nothing can be remembered of `path`: the system gives it no
+/// modified time, or its name is no text, and would be kept under the name
+/// another such file gets.
+fn is_unnameable(path: &Path, stamp: Stamp) -> bool {
+    stamp.modified_ns == 0 || path.to_str().is_none()
+}
+
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn read_file(file: &Path) -> CacheFile {
-    std::fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
-        .filter(|cache| cache.version == VERSION)
-        .map(|mut cache| {
-            if cache.archive_names != ARCHIVE_NAMES {
-                cache.archives.clear();
-            }
-            cache
-        })
-        .unwrap_or_default()
+/// What `file` holds. Empty when it isn't there or is another version's; an
+/// error of the kind `InvalidData` when it can't be made out.
+fn read_file(file: &Path) -> io::Result<CacheFile> {
+    let bytes = match std::fs::read(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(CacheFile::default()),
+        read => read?,
+    };
+    let mut cache: CacheFile = serde_json::from_slice(&bytes)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if cache.version != VERSION {
+        return Ok(CacheFile::default());
+    }
+    if cache.archive_names != ARCHIVE_NAMES {
+        cache.archives.clear();
+    }
+    Ok(cache)
+}
+
+/// [`read_file`] before `file` is written again. One that can't be made out is
+/// set aside first; one that can't be read just now is an error, since it may
+/// be fine a moment later.
+fn read_to_replace(file: &Path) -> io::Result<CacheFile> {
+    match read_file(file) {
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            std::fs::rename(file, file.with_file_name(BROKEN_NAME))?;
+            Ok(CacheFile::default())
+        }
+        read => read,
+    }
 }
 
 impl KeyCache {
     /// The cache saved at `file`, or an empty one.
     pub fn load(file: &Path) -> Self {
-        let saved = read_file(file);
+        let saved = read_file(file).unwrap_or_default();
         Self {
             entries: saved.entries,
             archives: saved.archives,
             ..Self::default()
+        }
+    }
+
+    /// Ties each demo to the drive it is on, by the serial number `serial_of`
+    /// gives for a folder: what is remembered of the stick that was at `E:`
+    /// says nothing of the one there now.
+    pub fn by_drive(self, serial_of: fn(&Path) -> Option<u32>) -> Self {
+        Self {
+            volumes: Volumes::asked_by(serial_of),
+            ..self
         }
     }
 
@@ -204,8 +254,15 @@ impl KeyCache {
     pub fn entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
         self.entries
             .get(&text(path))
-            .filter(|e| e.holds_for(stamp))
+            .filter(|e| e.holds_for(stamp) && self.volumes.may_be_on(path, e.volume))
             .copied()
+    }
+
+    /// [`Self::entry`] when it was surely remembered on the drive that is there
+    /// now, where that can be told.
+    pub fn sure_entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
+        self.entry(path, stamp)
+            .filter(|e| e.volume.is_some() || self.volumes.of(path).is_none())
     }
 
     fn set(&mut self, key: String, entry: KeyEntry) {
@@ -217,7 +274,7 @@ impl KeyCache {
 
     /// A fresh key for `path`: what was remembered under an older stamp goes.
     pub fn put(&mut self, path: &Path, stamp: Stamp, head: u64) {
-        if stamp.modified_ns == 0 {
+        if is_unnameable(path, stamp) {
             return;
         }
         self.set(
@@ -228,6 +285,8 @@ impl KeyCache {
                 head,
                 tail: None,
                 full: None,
+                full_at: None,
+                volume: self.volumes.of(path),
             },
         );
     }
@@ -248,7 +307,7 @@ impl KeyCache {
     /// Everything a read of all of `path` found, stamped as it was read.
     /// `path` is its canonical form, as the key pass names files.
     pub fn remember_contents(&mut self, path: &Path, stamp: Stamp, hashes: ContentHashes) {
-        if stamp.modified_ns == 0 || stamp.size != hashes.size {
+        if is_unnameable(path, stamp) || stamp.size != hashes.size {
             return;
         }
         self.set(
@@ -259,6 +318,11 @@ impl KeyCache {
                 head: hashes.head,
                 tail: Some(hashes.tail),
                 full: Some(hashes.full),
+                full_at: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .map(|now| now.as_secs()),
+                volume: self.volumes.of(path),
             },
         );
     }
@@ -275,23 +339,42 @@ impl KeyCache {
         self.seen.insert(text(path));
     }
 
-    /// Drops every entry under one of `roots` that this run's walk did not
-    /// find: it was deleted, moved or renamed. Call only after a walk that
-    /// finished. Zips are dropped only when the walk `listed_zips` (#929):
-    /// a scan without "Show demos backed up in archives" keeps what the last one with
-    /// it learned.
-    pub fn prune_unseen_under(&mut self, roots: &[PathBuf], listed_zips: bool) {
+    /// Drops the entries under `roots` that this run's walk did not find: they
+    /// were deleted, moved or renamed. Call only after a walk that finished.
+    /// Kept all the same are those under a folder the walk `left_out`, or under
+    /// a root where it found nothing at all (a cloud drive still starting), and
+    /// what is remembered of a whole file: a drive that lists half its files
+    /// must not cost a backup its only proof. Zips are dropped only when the
+    /// walk `listed_zips` (#929): a scan without "Show demos backed up in
+    /// archives" keeps what the last one with it learned.
+    pub fn prune_unseen_under(
+        &mut self,
+        roots: &[PathBuf],
+        left_out: &[PathBuf],
+        listed_zips: bool,
+    ) {
+        let seen_in = |root: &PathBuf| self.seen.iter().any(|k| Path::new(k).starts_with(root));
         let roots: Vec<PathBuf> = roots
             .iter()
             .filter_map(|r| std::fs::canonicalize(r).ok())
+            .filter(seen_in)
             .collect();
+        let left_out: Vec<PathBuf> = left_out.iter().map(|f| canonical_unopened(f)).collect();
         let gone = |keys: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+            let is_in = |folders: &[PathBuf], key: &str| {
+                folders.iter().any(|f| Path::new(key).starts_with(f))
+            };
             keys.filter(|k| !self.seen.contains(*k))
-                .filter(|k| roots.iter().any(|r| Path::new(k).starts_with(r)))
+                .filter(|k| is_in(&roots, k) && !is_in(&left_out, k))
                 .cloned()
                 .collect()
         };
-        let gone_demos = gone(&mut self.entries.keys());
+        let mut only_ends = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.full.is_none() || e.volume.is_none())
+            .map(|(key, _)| key);
+        let gone_demos = gone(&mut only_ends);
         let gone_zips = if listed_zips {
             gone(&mut self.archives.keys())
         } else {
@@ -313,13 +396,13 @@ impl KeyCache {
 
     /// Writes this run's changes over `file` as it is now. A hash someone
     /// else saved for the same unchanged file is kept when this run did not
-    /// learn it.
-    pub fn save(&mut self, file: &Path) -> std::io::Result<()> {
+    /// learn it. An error leaves `file` as it was.
+    pub fn save(&mut self, file: &Path) -> io::Result<()> {
         if !self.has_changes() {
             return Ok(());
         }
         let _one_at_a_time = lock_or_recover(&SAVE_LOCK);
-        let saved = read_file(file);
+        let saved = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
         for (key, change) in self.archive_changes.drain() {
@@ -353,9 +436,12 @@ impl KeyCache {
                     if let Some(old) = entries.get(&key)
                         && old.size == entry.size
                         && old.modified_ns == entry.modified_ns
+                        && old.volume == entry.volume
                     {
                         entry.tail = entry.tail.or(old.tail);
-                        entry.full = entry.full.or(old.full);
+                        if entry.full.is_none() {
+                            (entry.full, entry.full_at) = (old.full, old.full_at);
+                        }
                     }
                     entries.insert(key, entry);
                 }
@@ -370,12 +456,17 @@ impl KeyCache {
             archives,
             archive_names: ARCHIVE_NAMES,
         })
-        .map_err(std::io::Error::other)?;
+        .map_err(io::Error::other)?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = file.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
+        // On the disk before it takes the old one's place: a PC that lost power
+        // in between would be left with a cut-off file.
+        let mut written = std::fs::File::create(&tmp)?;
+        written.write_all(&json)?;
+        written.sync_all()?;
+        drop(written);
         std::fs::rename(&tmp, file)
     }
 }
@@ -598,14 +689,140 @@ mod tests {
         cache.put_archive(&gone_zip, STAMP, Ok(zip_listing()));
         cache.mark_seen(&here);
         // A walk that didn't list zips keeps them.
-        cache.prune_unseen_under(std::slice::from_ref(&dir), false);
+        cache.prune_unseen_under(std::slice::from_ref(&dir), &[], false);
         assert!(cache.archive(&gone_zip, STAMP).is_some());
         assert!(cache.entry(&gone, STAMP).is_none());
-        cache.prune_unseen_under(std::slice::from_ref(&dir), true);
+        cache.prune_unseen_under(std::slice::from_ref(&dir), &[], true);
         assert!(cache.archive(&gone_zip, STAMP).is_none());
         assert!(cache.entry(&here, STAMP).is_some());
         assert!(cache.entry(&gone, STAMP).is_none());
         assert!(cache.entry(&elsewhere, STAMP).is_some(), "not walked");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drive that is there and lists nothing yet: Google Drive starting.
+    #[test]
+    fn nothing_under_a_folder_that_listed_no_file_is_dropped() {
+        let dir = std::fs::canonicalize(scratch("prune_empty")).unwrap();
+        let (full, empty) = (dir.join("full"), dir.join("empty"));
+        for folder in [&full, &empty] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let (here, gone) = (full.join("here.dem"), full.join("gone.dem"));
+        let not_listed = empty.join("a.dem");
+        let mut cache = KeyCache::default();
+        for p in [&here, &gone, &not_listed] {
+            cache.put(p, STAMP, 1);
+        }
+        cache.mark_seen(&here);
+        cache.prune_unseen_under(&[full, empty], &[], false);
+        assert!(cache.entry(&gone, STAMP).is_none());
+        assert!(cache.entry(&not_listed, STAMP).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_off_file_is_set_aside_not_overwritten() {
+        let dir = scratch("cut_off");
+        let file = dir.join("audit_keys.json");
+        let mut cache = KeyCache::default();
+        cache.put(Path::new("a.dem"), STAMP, 7);
+        cache.save(&file).unwrap();
+        let whole = std::fs::read(&file).unwrap();
+        let cut_off = &whole[..whole.len() / 2];
+        std::fs::write(&file, cut_off).unwrap();
+        let mut later = KeyCache::load(&file);
+        later.put(Path::new("b.dem"), STAMP, 8);
+        later.save(&file).unwrap();
+        assert_eq!(std::fs::read(dir.join(BROKEN_NAME)).unwrap(), cut_off);
+        assert!(
+            KeyCache::load(&file)
+                .entry(Path::new("b.dem"), STAMP)
+                .is_some()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_may_still_be_there_is_not_dropped() {
+        let dir = std::fs::canonicalize(scratch("prune_kept")).unwrap();
+        let hashes = ContentHashes {
+            size: 10,
+            head: 1,
+            tail: 2,
+            full: 3,
+        };
+        let closed = dir.join("closed");
+        std::fs::create_dir_all(&closed).unwrap();
+        let (here, in_closed) = (dir.join("here.dem"), closed.join("a.dem"));
+        let (whole, ends) = (dir.join("whole.dem"), dir.join("ends.dem"));
+        let mut cache = KeyCache::default().by_drive(|_| Some(7));
+        cache.remember_contents(&whole, STAMP, hashes);
+        for p in [&here, &in_closed, &ends] {
+            cache.put(p, STAMP, 1);
+        }
+        cache.mark_seen(&here);
+        cache.prune_unseen_under(std::slice::from_ref(&dir), &[closed], false);
+        let is_kept = [&here, &in_closed, &whole, &ends].map(|p| cache.entry(p, STAMP).is_some());
+        assert_eq!(is_kept, [true, true, true, false]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_another_drive_at_the_same_letter_held_is_not_this_ones() {
+        let dir = scratch("two_sticks");
+        let file = dir.join("audit_keys.json");
+        let demo = Path::new(r"E:\demos\a.dem");
+        let hashes = ContentHashes {
+            size: 10,
+            head: 1,
+            tail: 2,
+            full: 3,
+        };
+        // A Studio before #1331 names no drive.
+        let mut older = KeyCache::load(&file);
+        older.remember_contents(demo, STAMP, hashes);
+        older.save(&file).unwrap();
+        let mut one = KeyCache::load(&file).by_drive(|_| Some(1));
+        assert!(one.entry(demo, STAMP).is_some());
+        assert_eq!(one.sure_entry(demo, STAMP), None);
+        // Read again, it is this drive's, without what nobody read of it.
+        one.put(demo, STAMP, 9);
+        one.save(&file).unwrap();
+        let one = KeyCache::load(&file).by_drive(|_| Some(1));
+        let entry = one.sure_entry(demo, STAMP).unwrap();
+        assert_eq!((entry.head, entry.tail, entry.full), (9, None, None));
+        let other = KeyCache::load(&file).by_drive(|_| Some(2));
+        assert_eq!(other.entry(demo, STAMP), None);
+        // The drive says nothing now, as a server can.
+        let silent = KeyCache::load(&file).by_drive(|_| None);
+        assert_eq!(silent.entry(demo, STAMP), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A virus scan or a sync program can hold it for a moment.
+    #[test]
+    fn a_file_that_can_not_be_read_now_is_left_as_it_is() {
+        let dir = scratch("unreadable");
+        // A folder in its place can't be read on any system.
+        let file = dir.join("audit_keys.json");
+        std::fs::create_dir_all(&file).unwrap();
+        let mut cache = KeyCache::load(&file);
+        cache.put(Path::new("a.dem"), STAMP, 7);
+        assert!(cache.save(&file).is_err());
+        assert!(cache.has_changes(), "for a later save");
+        assert!(file.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows allows such a name too; only here can the test write one.
+    #[cfg(unix)]
+    #[test]
+    fn two_names_that_are_no_text_are_not_one() {
+        use std::os::unix::ffi::OsStrExt;
+        let named = |bytes: &'static [u8]| Path::new(std::ffi::OsStr::from_bytes(bytes));
+        let mut cache = KeyCache::default();
+        cache.put(named(b"a\xff.dem"), STAMP, 7);
+        assert_eq!(cache.entry(named(b"a\xfe.dem"), STAMP), None);
     }
 }

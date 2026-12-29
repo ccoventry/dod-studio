@@ -1,4 +1,5 @@
 use super::*;
+use hl_demo_auditor::KeyCache;
 
 #[test]
 fn the_audit_log_lines_say_what_ran_how_long_and_what_was_read() {

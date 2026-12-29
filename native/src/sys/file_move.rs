@@ -33,14 +33,14 @@ pub fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// `path` in the `\\?\` form Win32 calls take past `MAX_PATH` (260
 /// characters), which std's own file calls add for themselves but a direct
-/// `MoveFileExW` does not: a demo deep in a folder tree would otherwise fail
+/// call (`MoveFileExW` here) does not: a demo deep in a folder tree would otherwise fail
 /// to move while std reads it fine. Only an absolute drive or UNC path is
 /// changed. The prefix turns off Windows' own clean-up of the path, which
 /// then rejects a doubled separator or a `.` part, so that clean-up is done
 /// here first: separators made backslashes, doubled ones made one, `.` parts
 /// dropped. A path with a `..` part, and anything else, is left as given.
 #[cfg(windows)]
-fn long_path_form(path: &Path) -> std::path::PathBuf {
+pub(crate) fn long_path_form(path: &Path) -> std::path::PathBuf {
     let text = path.to_string_lossy().replace('/', "\\");
     if text.starts_with(r"\\?\") {
         return path.to_path_buf();

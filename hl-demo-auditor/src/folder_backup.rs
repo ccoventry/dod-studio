@@ -18,14 +18,16 @@ use std::sync::mpsc::Sender;
 
 use crate::keys::head_hash;
 use crate::lanes::{Readers, drive_of};
-use crate::{AuditProgress, KeyCache, Stamp, canonical_unopened, stamp_unopened, tail_hash};
+use crate::{
+    AuditProgress, KEY_BYTES, KeyCache, Stamp, canonical_unopened, stamp_unopened, tail_hash,
+};
 
 /// How a backup file was matched with a demo, the surest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Likeness {
     /// Every byte: both whole-file hashes are remembered, as for the copies
-    /// Studio makes.
+    /// Studio makes, or the files are short enough to be read whole.
     Whole,
     /// The same size, first 64 KiB and last 64 KiB. What is between them was
     /// not compared.
@@ -39,6 +41,9 @@ pub enum Likeness {
 pub struct FolderCopy {
     pub path: PathBuf,
     pub likeness: Likeness,
+    /// When all of the backup file was last read, in seconds since 1970. `None`
+    /// when it wasn't, or was just now.
+    pub read_whole_at: Option<u64>,
 }
 
 /// One demo and where it is backed up: nowhere when `copies` is empty.
@@ -56,9 +61,19 @@ pub struct DemoStatus {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FolderBackups {
     pub demos: Vec<DemoStatus>,
+    /// The files in the backup folders that may be a copy, by their size, and
+    /// can't be read. One whose size can't be told either is among them.
+    pub unread_backups: Vec<PathBuf>,
     /// Files opened; the rest were remembered, in the cloud, or have a size
     /// nothing on the other side has.
     pub reads: usize,
+}
+
+/// What an earlier read of all of a file left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WholeFile {
+    hash: u64,
+    read_at: Option<u64>,
 }
 
 /// What is known of a file's contents.
@@ -67,7 +82,7 @@ enum Contents {
     Known {
         head: u64,
         tail: u64,
-        full: Option<u64>,
+        full: Option<WholeFile>,
     },
     /// Only in the cloud, and never read before.
     InCloud,
@@ -77,8 +92,7 @@ enum Contents {
 }
 
 impl Contents {
-    /// The whole file's hash, when an earlier read left it.
-    fn whole_file(&self) -> Option<u64> {
+    fn whole_file(&self) -> Option<WholeFile> {
         match self {
             Self::Known { full, .. } => *full,
             _ => None,
@@ -147,6 +161,11 @@ pub fn find_folder_backups(
             by_size.entry(size).or_default().push(file);
         }
     }
+    let unread_backups = backups
+        .iter()
+        .filter(|file| file.stamp.is_none() || file.contents == Contents::Unreadable)
+        .map(|file| file.path.clone())
+        .collect();
     let crowded = sizes_of_different_demos(&demos);
     let demos = demos
         .iter()
@@ -161,7 +180,11 @@ pub fn find_folder_backups(
             }
         })
         .collect();
-    Some(FolderBackups { demos, reads })
+    Some(FolderBackups {
+        demos,
+        unread_backups,
+        reads,
+    })
 }
 
 fn send(progress: &Option<Sender<AuditProgress>>, msg: AuditProgress) {
@@ -212,12 +235,16 @@ fn learn_contents(
             hashing(&file.path);
             continue;
         };
-        let remembered = cache.entry(&file.canonical, stamp);
+        // Another stick at this letter must not pass for the one it was.
+        let remembered = cache.sure_entry(&file.canonical, stamp);
         if let Some((entry, tail)) = remembered.and_then(|e| Some((e, e.tail?))) {
             file.contents = Contents::Known {
                 head: entry.head,
                 tail,
-                full: entry.full,
+                full: entry.full.map(|hash| WholeFile {
+                    hash,
+                    read_at: entry.full_at,
+                }),
             };
             hashing(&file.path);
         } else if (search.in_cloud)(&file.path) {
@@ -250,7 +277,7 @@ fn learn_contents(
             Some((head, tail)) => {
                 // An entry without its tail keeps its place and what else it
                 // holds.
-                if cache.entry(&file.canonical, stamp).is_none() {
+                if cache.sure_entry(&file.canonical, stamp).is_none() {
                     cache.put(&file.canonical, stamp, head);
                 }
                 cache.set_tail(&file.canonical, stamp, tail);
@@ -301,7 +328,7 @@ fn surely_same(a: &Contents, b: &Contents) -> bool {
     else {
         return false;
     };
-    let whole_files_differ = matches!((full, other_full), (Some(a), Some(b)) if a != b);
+    let whole_files_differ = matches!((full, other_full), (Some(a), Some(b)) if a.hash != b.hash);
     head == other_head && tail == other_tail && !whole_files_differ
 }
 
@@ -319,9 +346,15 @@ fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCo
         // A link in a scanned folder to the backup itself is no second copy.
         .filter(|file| file.canonical != demo.canonical)
         .filter_map(|file| {
+            let mut read_whole_at = None;
             let likeness = match (&demo.contents, &file.contents) {
                 (a, b) if surely_same(a, b) => match (a.whole_file(), b.whole_file()) {
-                    (Some(_), Some(_)) => Likeness::Whole,
+                    (Some(_), Some(copy)) => {
+                        read_whole_at = copy.read_at;
+                        Likeness::Whole
+                    }
+                    // Its start and end are all of it.
+                    _ if demo.size().is_some_and(|size| size <= 2 * KEY_BYTES) => Likeness::Whole,
                     _ => Likeness::Ends,
                 },
                 (Contents::InCloud, Contents::InCloud | Contents::Known { .. })
@@ -335,6 +368,7 @@ fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCo
             Some(FolderCopy {
                 path: file.path.clone(),
                 likeness,
+                read_whole_at,
             })
         })
         .collect();

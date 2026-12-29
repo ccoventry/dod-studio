@@ -1,3 +1,4 @@
+pub mod audit_keys;
 pub(crate) mod drive_read;
 pub mod hlae_ffmpeg;
 pub mod hlae_ffmpeg_report;

@@ -46,7 +46,7 @@ async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states
 
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
 const finish = (page, name, answer) => page.evaluate(([n, a]) => window[`__finish${n}`](a), [name, answer]);
-const found = (demos, more = {}) => ({ demos, missing_folders: [], missing_backups: [], left_out: [], cancelled: false, ...more });
+const found = (demos, more = {}) => ({ demos, missing_folders: [], missing_backups: [], left_out: [], unread_backups: [], same_drive: [], cancelled: false, ...more });
 const status = (page) => page.locator('#backup-status');
 const rows = (page) => page.locator('#backup-body tr');
 
@@ -231,6 +231,34 @@ test('folders the check left out are named', async ({ page }) => {
   await openTab(page);
   await check(page, found(FOUND, { left_out: ['a', 'b', 'c', 'd', 'e'].map((n) => `${DEMOS}\\${n}`) }));
   await expect(status(page)).toContainText('Not looked in (links, or folders Studio can\'t open): D:\\Demos\\a, D:\\Demos\\b, D:\\Demos\\c and 2 more.');
+});
+
+test('what the check could not look at stays named after a backup', async ({ page }) => {
+  await openTab(page);
+  await check(page, found(FOUND, { left_out: [`${DEMOS}\\shut`], unread_backups: [`${USB}\\bad.dem`], same_drive: [USB] }));
+  const warnings = `Not looked in (links, or folders Studio can't open): ${DEMOS}\\shut. Couldn't be read, so not counted as backups: ${USB}\\bad.dem.`;
+  await expect(status(page)).toContainText(`${warnings} ${USB} is on the same drive as the demos, so a drive that fails takes both.`);
+  await page.click('#backup-copy-btn');
+  await finish(page, 'Copy', { copied: [{ from: FOUND[1].path, to: `${USB}\\Demos\\flash.dem`, made: true }], failed: [], cancelled: false, stopped: null });
+  await expect(status(page)).toContainText('1 demo copied and checked');
+  await expect(status(page)).toContainText(warnings);
+});
+
+test('a match that may be the demo itself is no backup', async ({ page }) => {
+  await openTab(page);
+  const itself = { path: `${USB}\\league\\flash.dem`, likeness: 'whole', read_whole_at: null, may_be_demo: true };
+  await check(page, found([demo('flash.dem', [itself])]));
+  await expect(rows(page).locator('.backup-state')).toHaveText('Not sure');
+  await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 1 Demo');
+  await expect(status(page)).toContainText('1 demo: 0 backed up, 0 not backed up, 1 not sure.');
+});
+
+test('a drive unplugged after the check is named', async ({ page }) => {
+  await openTab(page, { backups: [USB] });
+  await check(page);
+  await page.evaluate((path) => { window.__mockInvokeHandlers.demo_backup_folders = () => [{ path, exists: false, free_bytes: null }]; }, USB);
+  for (const tab of ['split', 'backups']) await page.locator(`[data-auditor-tab="${tab}"]`).click();
+  await expect(status(page)).toContainText(`Not connected any more: ${USB}.`);
 });
 
 // The folder is connected by the time Back Up is pressed: it was still never

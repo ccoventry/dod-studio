@@ -4,6 +4,7 @@
 import { counted, plural } from '../plural.js';
 
 const demos = (n) => counted(n, 'demo', 'demos');
+const shownAndMore = (shown, more) => `${shown.join(', ')}${more ? ` and ${more} more` : ''}`;
 
 export const BACKUPS_STRINGS = {
   BACKUPS: {
@@ -38,7 +39,7 @@ export const BACKUPS_STRINGS = {
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
     copyNothing: (sizeOnly) => (sizeOnly
-      ? `Every demo that could be read has a copy, but ${counted(sizeOnly, 'is', 'are')} matched by size only. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`
+      ? `Every demo that could be read has a match, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`
       : 'Every demo that could be read has a backup.'),
     SIZE_TOO: 'Also copy size matches',
     SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
@@ -56,16 +57,21 @@ export const BACKUPS_STRINGS = {
     STATE: {
       missing: 'Not backed up',
       unreadable: "Couldn't be read",
+      doubt: 'Not sure',
       size: 'Size match',
       contents: 'Backed up',
     },
     STATE_TITLE: {
-      missing: 'None of the connected backup folders has this demo.',
+      missing: 'No .dem file in the backup folders Studio could look in is this demo. A copy inside a .zip is not looked for.',
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
+      doubt: "The file found may be this demo itself: its folder can be the demo's own under another name, and the drive doesn't say. Back Up makes a copy.",
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       contents: 'Matched by size and by how the file starts and ends, so a renamed copy counts. The middle was not compared.',
-      whole: 'Compared whole: every byte of the copy was the same.',
     },
+    // `on` is the day the copy was last read, or '' for just now.
+    comparedWhole: (on) => (on
+      ? `Compared whole on ${on}: every byte of the copy was the same.`
+      : 'Compared whole: every byte of the copy is the same.'),
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
 
@@ -81,9 +87,10 @@ export const BACKUPS_STRINGS = {
     CHECK_CANCELLED: 'Cancelled. Nothing was listed.',
 
     // The status line after a check.
-    checked: ({ total, backedUp, sizeOnly, missing, unreadable }) => {
+    checked: ({ total, backedUp, sizeOnly, inDoubt, missing, unreadable }) => {
       const parts = [`${backedUp} backed up`, `${missing} not backed up`];
       if (sizeOnly) parts.push(counted(sizeOnly, 'size match', 'size matches'));
+      if (inDoubt) parts.push(`${inDoubt} not sure`);
       if (unreadable) parts.push(`${unreadable} couldn't be read`);
       return `${demos(total)}: ${parts.join(', ')}.`;
     },
@@ -91,7 +98,10 @@ export const BACKUPS_STRINGS = {
     noRoomForAll: (size, free, kept) => `${size} to copy, and only ${free} free: Studio copies what fits and leaves ${kept} free.`,
     notConnected: (folders) => `Not connected, so not checked: ${folders.join(', ')}.`,
     // Folders inside the listed ones: the first `shown`, and how many more.
-    leftOut: (shown, more) => `Not looked in (links, or folders Studio can't open): ${shown.join(', ')}${more ? ` and ${more} more` : ''}.`,
+    leftOut: (shown, more) => `Not looked in (links, or folders Studio can't open): ${shownAndMore(shown, more)}.`,
+    unreadBackups: (shown, more) => `Couldn't be read, so not counted as backups: ${shownAndMore(shown, more)}.`,
+    sameDrive: (folders) => `${folders.join(', ')} ${plural(folders.length, 'is', 'are')} on the same drive as the demos, so a drive that fails takes both.`,
+    goneSince: (folders) => `Not connected any more: ${folders.join(', ')}.`,
 
     // The status line after a copy.
     copied: ({ made, already, failed, elapsed }) => {
@@ -110,7 +120,14 @@ export const BACKUPS_STRINGS = {
     confirmNotLookedIn: (folders) => `The check didn't look in ${folders.join(', ')}, which ${plural(folders.length, 'wasn\'t', 'weren\'t')} connected, so demos that are only backed up there get another copy.`,
     CONFIRM_QUESTION: 'Back up anyway?',
 
-    footer: ({ total, backedUp, sizeOnly, missing }) => `Demos checked: ${total} | Backed up: ${backedUp}${sizeOnly ? ` | Size match: ${sizeOnly}` : ''} | Not backed up: ${missing}`,
+    footer: ({ total, backedUp, sizeOnly, inDoubt, missing, unreadable }) => [
+      `Demos checked: ${total}`,
+      `Backed up: ${backedUp}`,
+      sizeOnly && `Size match: ${sizeOnly}`,
+      inDoubt && `Not sure: ${inDoubt}`,
+      `Not backed up: ${missing}`,
+      unreadable && `Couldn't be read: ${unreadable}`,
+    ].filter(Boolean).join(' | '),
 
     // Closing Studio while a backup runs (backup_close_prompt.js).
     CLOSE_TITLE: 'Backup running',

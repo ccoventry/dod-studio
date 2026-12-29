@@ -183,6 +183,9 @@ mod win {
     const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
 
     pub fn attributes(path: &Path) -> Option<u32> {
+        // A file whose attributes can't be asked for would be read, and so
+        // downloaded.
+        let path = crate::sys::file_move::long_path_form(path);
         let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: `name` is NUL-terminated and outlives the call.
         let attributes = unsafe { GetFileAttributesW(name.as_ptr()) };
@@ -228,6 +231,19 @@ mod tests {
         // Both share a folder: its drive was asked about once.
         assert_eq!(check.streaming_folders.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows takes no longer path than 260 characters in its plain form.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_with_a_long_path_has_its_attributes_too() {
+        let dir = crate::test_support::Scratch::new("cloud_file_long");
+        let folder = (0..6).fold(dir.join(""), |p, _| p.join("a".repeat(60)));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("x.dem");
+        std::fs::write(&file, b"demo").unwrap();
+        assert!(file.as_os_str().len() > 260);
+        assert!(win::attributes(&file).is_some());
     }
 
     /// A file on a streaming drive has the attributes of any local file.

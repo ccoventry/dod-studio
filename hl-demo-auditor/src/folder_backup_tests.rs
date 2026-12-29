@@ -239,6 +239,49 @@ fn a_copy_is_whole_only_when_every_byte_of_both_was_read() {
         cache.remember_contents(&canonical, stamp, crate::content_hashes(path).unwrap());
     }
     assert_eq!(likeness(&mut cache), Likeness::Whole);
+    let found = find(&demo, &copy, &[], &mut cache);
+    assert!(found.demos[0].copies[0].read_whole_at.is_some());
+}
+
+/// Two USB sticks take turns at one letter: the same path, size and date.
+#[test]
+fn a_backup_on_another_stick_at_the_same_letter_is_read_anew() {
+    let f = Folders::new("two_sticks");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default().by_drive(|_| Some(1));
+    for path in [&demo[0], &copy[0]] {
+        let (canonical, stamp) = (canonical_unopened(path), stamp_unopened(path).unwrap());
+        cache.remember_contents(&canonical, stamp, crate::content_hashes(path).unwrap());
+    }
+    let first = find(&demo, &copy, &[], &mut cache);
+    assert_eq!(copies(&first.demos[0]), [(&*copy[0], Likeness::Whole)]);
+    let date = fs::metadata(&copy[0]).unwrap().modified().unwrap();
+    fs::write(&copy[0], demo_of(2)).unwrap();
+    let file = fs::File::options().write(true).open(&copy[0]).unwrap();
+    file.set_modified(date).unwrap();
+    drop(file);
+    let mut cache = cache.by_drive(|_| Some(2));
+    assert_eq!(find(&demo, &copy, &[], &mut cache).demos[0].copies, []);
+}
+
+#[test]
+fn a_demo_no_longer_than_its_start_and_end_is_compared_whole() {
+    let f = Folders::new("short");
+    let demo = [f.write("demos/a.dem", &[1; 128 * 1024])];
+    let copy = [f.write("backup/a.dem", &[1; 128 * 1024])];
+    let found = find(&demo, &copy, &[], &mut KeyCache::default());
+    assert_eq!(copies(&found.demos[0]), [(&*copy[0], Likeness::Whole)]);
+}
+
+#[test]
+fn a_backup_file_that_can_not_be_read_is_named() {
+    let f = Folders::new("unread");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let gone = [f.0.join("backup/a.dem")];
+    let found = find(&demo, &gone, &[], &mut KeyCache::default());
+    assert_eq!(found.demos[0].copies, []);
+    assert_eq!(found.unread_backups, gone);
 }
 
 #[test]

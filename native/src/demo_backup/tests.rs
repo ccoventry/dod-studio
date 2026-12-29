@@ -1,10 +1,14 @@
 use std::fs;
 use std::time::{Duration, SystemTime};
 
+use hl_demo_auditor::KeyCache;
+
 use super::copy::{CopyTools, copy_demos_with};
+use super::own_folder::OwnFolders;
 use super::*;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::PARTIAL_SUFFIX;
+use crate::sys::one_folder::Folders as Told;
 use crate::test_support::Scratch;
 
 /// A folder of demos, a backup folder and a key cache file.
@@ -43,6 +47,32 @@ impl Folders {
             backups: texts(backups),
         };
         scan(&request, &self.cache_file(), &AtomicBool::new(false), None)
+    }
+
+    fn scan_with(
+        &self,
+        request: &ScanRequest,
+        in_cloud: &mut dyn FnMut(&Path) -> bool,
+        ask_drives: &mut dyn FnMut(&Pair<'_>) -> Told,
+        cancel: &AtomicBool,
+    ) -> Result<Scan, BackupError> {
+        let mut tools = ScanTools {
+            in_cloud,
+            ask_drives,
+            cancel,
+            progress: None,
+        };
+        super::scan_with(request, &self.cache_file(), &mut tools)
+    }
+
+    /// [`Self::scan`] on drives that say `told` of any two folders.
+    fn scan_told(&self, told: impl Fn(&Pair<'_>) -> Told) -> Result<Scan, BackupError> {
+        let request = ScanRequest {
+            folders: vec![text(&self.path("demos"))],
+            backups: vec![text(&self.path("backup"))],
+        };
+        let cancel = AtomicBool::new(false);
+        self.scan_with(&request, &mut |_| false, &mut |pair| told(pair), &cancel)
     }
 
     fn scan(&self) -> Scan {
@@ -98,9 +128,11 @@ impl Folders {
     ) -> CopyReport {
         let roots = outermost_roots(&request.folders);
         let backup = outermost_roots(std::slice::from_ref(&request.backup));
+        let mut apart = |_: &Pair<'_>| Told::Apart;
         let mut tools = CopyTools {
             free: &|_| free,
             in_cloud,
+            own: OwnFolders::new(&mut apart),
             cache: &mut KeyCache::default(),
             cache_file: &self.cache_file(),
             cancel,
@@ -160,7 +192,10 @@ fn a_scan_says_which_demos_are_backed_up_and_where() {
         scan.demos[1].copies,
         [BackupCopy {
             path: text(&copy),
-            likeness: Likeness::Ends
+            // Shorter than the start and the end that are compared.
+            likeness: Likeness::Whole,
+            read_whole_at: None,
+            may_be_demo: false,
         }]
     );
     assert_eq!(scan.demos[1].size_bytes, 10);
@@ -612,9 +647,11 @@ fn a_place_that_is_the_demos_folder_in_another_share_is_refused() {
         folders: vec![text(&f.path("share"))],
         backup: text(&f.path("media")),
     };
+    let mut apart = |_: &Pair<'_>| Told::Apart;
     let mut tools = CopyTools {
         free: &|_| None,
         in_cloud: &mut |_| false,
+        own: OwnFolders::new(&mut apart),
         cache: &mut KeyCache::default(),
         cache_file: &f.cache_file(),
         cancel: &AtomicBool::new(false),
@@ -644,7 +681,9 @@ fn a_cancel_is_heard_to_the_end_of_a_scan() {
         cancel.store(true, Ordering::Relaxed);
         false
     };
-    let scan = scan_with(&request, &f.cache_file(), &mut in_cloud, &cancel, None).unwrap();
+    let scan = f
+        .scan_with(&request, &mut in_cloud, &mut |_| Told::Apart, &cancel)
+        .unwrap();
     assert!(scan.cancelled);
     assert_eq!(scan.demos, []);
 }
@@ -688,7 +727,9 @@ fn demos_and_copies_only_in_the_cloud_are_told_apart() {
     };
     let mut in_cloud = |path: &Path| path == copy || path.ends_with("far.dem");
     let no_cancel = AtomicBool::new(false);
-    let scan = scan_with(&request, &f.cache_file(), &mut in_cloud, &no_cancel, None).unwrap();
+    let scan = f
+        .scan_with(&request, &mut in_cloud, &mut |_| Told::Apart, &no_cancel)
+        .unwrap();
     let [far, here] = &scan.demos[..] else {
         panic!("two demos, not {scan:?}");
     };
@@ -740,4 +781,93 @@ fn a_demo_still_being_recorded_is_not_backed_up() {
     assert_eq!(f.backup_files(), Vec::<String>::new());
     drop(recording);
     assert!(f.copy(&[&demo]).copied[0].made);
+}
+
+/// The next scan says it was compared whole, as it was.
+#[test]
+fn a_file_found_already_there_is_remembered_as_compared_whole() {
+    let f = Folders::new("already_remembered");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.write("backup/demos/a.dem", &long_demo(1));
+    let report = f.copy(&[&demo]);
+    assert!(!report.copied[0].made, "{report:?}");
+    assert_eq!(f.scan().demos[0].copies[0].likeness, Likeness::Whole);
+}
+
+/// `\\nas\demos` and `\\nas\media\demos` can be one folder whose files have
+/// other numbers in each share.
+#[test]
+fn a_demo_seen_through_a_second_share_is_not_its_own_backup() {
+    let f = Folders::new("second_share");
+    f.write("demos/league/a.dem", &long_demo(1));
+    f.write("backup/media/league/a.dem", &long_demo(1));
+    let one = |pair: &Pair<'_>| match pair.files {
+        Some(_) => Told::One,
+        None => Told::Apart,
+    };
+    assert_eq!(
+        f.scan_told(one),
+        Err(BackupError::OneFolder {
+            folder: f.path("demos"),
+            backup: f.path("backup/media"),
+        })
+    );
+    // An empty backup folder that is the demos' own is refused as well.
+    fs::remove_dir_all(f.path("backup/media")).unwrap();
+    assert!(matches!(
+        f.scan_told(|_| Told::One),
+        Err(BackupError::OneFolder { .. })
+    ));
+}
+
+#[test]
+fn where_the_drives_do_not_tell_a_match_may_be_the_demo() {
+    let f = Folders::new("own_doubt");
+    f.write("demos/a.dem", &long_demo(1));
+    f.write("backup/a.dem", &long_demo(1));
+    // Under another name, but in the folder that may be the demos' own.
+    f.write("backup/copy.dem", &long_demo(1));
+    let copies = |told| {
+        let scan = f.scan_told(move |_| told).unwrap();
+        let copies = scan.demos[0].copies.iter();
+        copies.map(|c| c.may_be_demo).collect::<Vec<_>>()
+    };
+    assert_eq!(copies(Told::Apart), [false, false]);
+    assert_eq!(copies(Told::CantTell), [true, true]);
+}
+
+#[test]
+fn a_file_in_the_way_that_is_or_may_be_the_demo_is_no_copy() {
+    let f = Folders::new("own_in_the_way");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.write("backup/demos/a.dem", &long_demo(1));
+    let request = f.request(&[&demo]);
+    for (told, why) in [
+        (Told::One, "another path"),
+        (Told::CantTell, "may be the demo itself"),
+    ] {
+        let mut ask = |_: &Pair<'_>| told;
+        let mut tools = CopyTools {
+            free: &|_| None,
+            in_cloud: &mut |_| false,
+            own: OwnFolders::new(&mut ask),
+            cache: &mut KeyCache::default(),
+            cache_file: &f.cache_file(),
+            cancel: &AtomicBool::new(false),
+            progress: &mut |_| {},
+        };
+        let roots = outermost_roots(&request.folders);
+        let backup = outermost_roots(std::slice::from_ref(&request.backup));
+        let report = copy_demos_with(&request, &roots, &backup, &mut tools);
+        assert_eq!(report.copied, []);
+        assert!(report.failed[0].why.contains(why), "{report:?}");
+    }
+    assert_eq!(f.backup_files(), ["backup/demos/a.dem"]);
+}
+
+#[test]
+fn a_backup_folder_on_the_drive_of_the_demos_is_named() {
+    let f = Folders::new("same_drive");
+    f.write("demos/a.dem", b"HLDEMO one");
+    assert_eq!(f.scan().same_drive, [text(&f.path("backup"))]);
 }

@@ -18,7 +18,7 @@ import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
   afterCopy, backupTotals, copyProgressView, copyQuestion, copyResultLine, demoState, demosToCopy,
-  listedDemos, roomLine, scanProgressView, stateTitle, targetFolder,
+  goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
 import { createFolderList } from './folder_list.js';
@@ -30,9 +30,6 @@ import { durationTextMs } from './time_format.js';
 import { showToast } from './toast.js';
 
 const S = STRINGS.BACKUPS;
-
-/** The most left-out folders the status line names. */
-const LEFT_OUT_NAMED = 3;
 
 // The copy job under way, settled when it ends.
 let copying = null;
@@ -65,12 +62,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   const body = $('body');
   if (!checkBtn || !body) return null;
 
-  // The last check's demos and the backup folders it couldn't reach; `demos`
-  // is null until a check has run on the folders as they are.
+  // The last check's answer (`native::demo_backup::Scan`), and its demos as
+  // they are after the copies since; null until a check has run on the folders
+  // as they are.
+  let scan = null;
   let demos = null;
-  let notConnected = [];
-  let notLookedIn = []; // the backup folders among them
-  let leftOut = [];
   // Each backup folder's last answer, `{ state, question }`, by its path.
   const answers = new Map();
   let asked = 0; // counts askFolders' questions: an older answer is dropped
@@ -121,10 +117,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   }
 
   function forgetCheck() {
+    scan = null;
     demos = null;
-    notConnected = [];
-    notLookedIn = [];
-    leftOut = [];
     say('');
     render();
   }
@@ -310,12 +304,13 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   function checkedLine() {
-    const named = leftOut.slice(0, LEFT_OUT_NAMED).map(shownPath);
+    const gone = goneSince(scan, folderStates());
     return [
       S.checked(backupTotals(demos)),
       roomLine(toCopy(), target()),
-      notConnected.length ? S.notConnected(notConnected) : '',
-      named.length ? S.leftOut(named, leftOut.length - named.length) : '',
+      notCheckedLine(scan),
+      gone.length ? S.goneSince(gone) : '',
+      scan.same_drive.length ? S.sameDrive(scan.same_drive) : '',
     ].filter(Boolean).join(' ');
   }
 
@@ -328,10 +323,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
       say(S.CHECK_CANCELLED);
       return;
     }
-    demos = done.answer.demos;
-    notLookedIn = done.answer.missing_backups;
-    notConnected = [...done.answer.missing_folders, ...notLookedIn];
-    leftOut = done.answer.left_out ?? [];
+    scan = done.answer;
+    demos = scan.demos;
     render();
     sayChecked();
   });
@@ -340,7 +333,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     const to = target();
     const wanted = toCopy();
     if (!to || !wanted.length) return;
-    const question = copyQuestion(wanted, notLookedIn);
+    const question = copyQuestion(wanted, scan.missing_backups);
     if (question && !(await themedConfirm(question, { title: S.TITLE, confirmLabel: S.CONFIRM_OK }))) return;
     demos = demos.map((d) => ({ ...d, failed: '' }));
     const running = run('copy', copyProgressView(null), () => copyDemoBackups({
@@ -351,7 +344,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     copying = null;
     if (done) demos = afterCopy(demos, done.answer);
     render();
-    if (done) say(copyResultLine(done.answer, done.elapsed));
+    // What the check couldn't look at stands: a copy of it was never looked for.
+    if (done) say([copyResultLine(done.answer, done.elapsed), notCheckedLine(scan)].filter(Boolean).join(' '));
   });
 
   cancelBtn.addEventListener('click', async () => {

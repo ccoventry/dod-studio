@@ -4786,7 +4786,7 @@ button.setup-skip:hover:not(:disabled) {
 
 .backup-state-contents { color: var(--ok-update); }
 .backup-state-size { color: var(--info); }
-.backup-state-missing { color: var(--warn-note); }
+.backup-state-missing, .backup-state-doubt { color: var(--warn-note); }
 .backup-state-unreadable { color: var(--danger-pale); }
 
 /* A copy's path, which opens its folder. */
