@@ -2,6 +2,8 @@
 // and what its Setup page (setup_page.js) adds to the Setup window's own text.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { namesOf } from './capture_needs.js';
+
 export const HELP_SETUP_PAGES_STRINGS = {
   // Help's items that open the online wiki, and what opening one says (help_links.js).
   HELP_LINKS: {
@@ -87,10 +89,6 @@ export const HELP_SETUP_PAGES_STRINGS = {
     usedForLog: (answer) => `Setup: Studio is used for "${answer}".`,
     clipSettingsLog: (codec, fps) => `Setup: render codec set to ${codec}, capture frame rate to ${fps}.`,
     // The one line on Demos while a step the answer needs is missing (setup_line.js).
-    MISSING: { hl: 'Half-Life', hlae: 'HLAE', captures: 'a capture folder' },
-    unfinished: (names) => {
-      const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-      return `Setup isn't finished: ${list} ${names.length > 1 ? 'are' : 'is'} missing.`;
-    },
+    unfinished: (keys) => `Setup isn't finished: ${namesOf(keys)} ${keys.length > 1 ? 'are' : 'is'} missing.`,
   },
 };

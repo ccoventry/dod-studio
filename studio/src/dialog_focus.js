@@ -5,8 +5,9 @@
 // walks the page. themed_confirm.js's box, the unsaved-changes prompt, the
 // Clear All / Remove Tracked Demo question (queue_actions.js), the
 // moved-demos list (moved_demos_dialog.js), the local copies question
-// (local_copies_dialog.js) and the Needs attention window (queue_attention.js)
-// use takeDialogFocus and returnDialogFocus;
+// (local_copies_dialog.js), the Needs attention window (queue_attention.js)
+// and Clips' question for what is missing (capture_needs.js) use
+// takeDialogFocus and returnDialogFocus;
 // keepTabInside is for any dialog that handles its own keys
 // (analyzer_demo_choice_dialog.js).
 
