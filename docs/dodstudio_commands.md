@@ -432,11 +432,11 @@ than it, which plays every demo unchecked. Each demo is loaded with
 runs once on the first frame at or past its time, and where the patched demo
 fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs while a
 seek is on its way. A demo that ends with only its last clip's end still
-waiting (its stop, due up to 2 s past the demo's end, and the hand-over) runs
+waiting (its stop, however late it is due, and the hand-over) runs
 those lines as it ends, and one that stops after its last clip goes on to the
 next demo: neither is a skip. A demo that doesn't load in three minutes, stops
-while it loads or before its last clip has ended, ends earlier than that, or
-is another file than Studio checked is skipped with a
+while it loads or before its last clip has ended, ends with a clip still to
+come, or is another file than Studio checked is skipped with a
 `BATCH_PROBLEM` line on the events pipe, which Studio writes to the activity
 log and shows under the Capture page's
 status line and on each of the demo's clips in Last Batch (#2025; while

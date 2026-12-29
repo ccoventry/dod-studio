@@ -1,10 +1,14 @@
 //! A demo that runs out, or stops, with timed lines still waiting. Studio
 //! keeps a clip near the end of a demo inside it by a few of the file's
 //! frames, which in a POV demo is some 10 ms, and places lines by the demo's
-//! average frame rate, up to about a second off. So the last clip's stop and
-//! hand-over can be due as the demo ends, or a little after.
+//! average frame rate, no later than its end (`viewdemo_clock.rs`). So the last
+//! clip's stop and hand-over can be due as the demo ends, or a second or two
+//! after in the batch file of an older Studio, which didn't stop at the end.
 
-use super::{Action, Entry};
+use std::time::{Duration, Instant};
+
+use super::finish::says_batch_complete;
+use super::{Action, Batch, Cursor, Entry, go_to, run, skip, trace};
 use crate::demo_seek::Clock;
 
 /// The lines a clip starts and stops recording on, and the one that ends the
@@ -16,11 +20,6 @@ const NORMAL_SPEED_LINE: &str = "sys_normal_speed";
 /// How close to its end a demo counts as over, in seconds: a few game
 /// frames, as the demo player may not be asked again before it stops.
 const END_MARGIN: f64 = 0.05;
-
-/// How far past the demo's end a clip's end may be due and the clip still be
-/// whole: twice the most a line was seen off by. Further out, the demo is
-/// shorter than the one the clip was planned from.
-const LATE_CLIP_END: f64 = 2.0;
 
 /// Whether the demo at `clock` has run out.
 pub(super) fn reached(clock: &Clock) -> bool {
@@ -48,37 +47,67 @@ fn ends_a_clip(entry: &Entry, records: bool) -> bool {
     }
 }
 
-fn records(entries: &[Entry]) -> bool {
-    entries.iter().any(|e| runs(e, RECORD_START_LINE))
-}
-
 /// Up to when lines are due with the demo at `clock` and `entries[next..]`
 /// waiting: its clock, or once it has run out, all that is left of its pass
-/// when that finishes the pass, as those lines run now or never.
+/// when no clip is still to come in it, as those lines run now or never. The
+/// clip under way is then whole, however late its stop is due: it was planned
+/// from this demo, which holds no more. Should the demo be shorter than that,
+/// Studio marks a clip with a kill left out (`clip_verdict`).
 pub(super) fn due_until(entries: &[Entry], next: usize, clock: &Clock) -> f64 {
-    if reached(clock) && can_finish(entries, next, clock.end) {
+    let clip_to_come = entries[next..]
+        .iter()
+        .take_while(|e| !matches!(e.action, Action::Back(_)))
+        .any(leads_to_a_clip);
+    if reached(clock) && !clip_to_come {
         f64::INFINITY
     } else {
         clock.now
     }
 }
 
-/// Whether a demo that ran out at `end` with `entries[next..]` waiting has
-/// finished its pass once those lines have run: no clip is still to come in
-/// it, and the one under way ends about where the demo does.
-fn can_finish(entries: &[Entry], next: usize, end: f64) -> bool {
-    let records = records(entries);
-    entries[next..]
-        .iter()
-        .take_while(|e| !matches!(e.action, Action::Back(_)))
-        .all(|e| !leads_to_a_clip(e) && (!ends_a_clip(e, records) || e.at <= end + LATE_CLIP_END))
+/// When a demo at `clock` reaches its end at normal speed, the speed a clip's
+/// end plays at.
+pub(super) fn runs_out_at(clock: &Clock) -> Option<Instant> {
+    let left = Duration::try_from_secs_f64((clock.end - END_MARGIN - clock.now).max(0.0)).ok()?;
+    Instant::now().checked_add(left)
 }
 
-/// Whether nothing in `entries[next..]` is part of a clip, so a demo that
-/// stops there has lost none.
-pub(super) fn every_clip_ended(entries: &[Entry], next: usize) -> bool {
-    let records = records(entries);
+/// Whether a demo that is gone with `entries[next..]` waiting has lost no
+/// clip: they were all stopped, or it had `run_out` with only the last one's
+/// end to come.
+fn lost_no_clip(entries: &[Entry], next: usize, run_out: bool) -> bool {
+    let records = entries.iter().any(|e| runs(e, RECORD_START_LINE));
     !entries[next..]
         .iter()
-        .any(|e| leads_to_a_clip(e) || ends_a_clip(e, records))
+        .any(|e| leads_to_a_clip(e) || (!run_out && ends_a_clip(e, records)))
+}
+
+/// The demo player holds no demo any more. One that has lost no clip runs
+/// its last lines and the batch goes on, with no word of a skip: it stopped
+/// after its last clip, or ran out with only that one's end to come, between
+/// two looks at it. Any other is skipped.
+pub(super) fn gone(guard: &mut Option<Batch>, mut cursor: Cursor) {
+    let Some(batch) = guard.as_mut() else { return };
+    let entries = &batch.plan.demos[batch.at].entries;
+    let run_out = batch.runs_out_at.is_some_and(|at| Instant::now() >= at);
+    if !lost_no_clip(entries, cursor.next, run_out) {
+        skip(guard, "the demo stopped playing".into());
+        return;
+    }
+    trace(&format!(
+        "demo {}: gone {}, running its last {} timed line(s)",
+        batch.at + 1,
+        if run_out {
+            "at its end"
+        } else {
+            "after its last clip"
+        },
+        entries.len() - cursor.next
+    ));
+    for line in cursor.due(entries, f64::INFINITY).0 {
+        batch.said_complete |= says_batch_complete(&line);
+        run(&line);
+    }
+    let next = batch.at + 1;
+    go_to(guard, next);
 }

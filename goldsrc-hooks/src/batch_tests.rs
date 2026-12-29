@@ -88,6 +88,7 @@ fn a_batch_skips_a_changed_demo_and_goes_on() {
             started: Instant::now(),
             skipped: Vec::new(),
             said_complete: false,
+            runs_out_at: None,
         })
     };
 
@@ -141,6 +142,7 @@ fn batch_in_its_last_demo(texts: &[&[&str]]) -> Option<Batch> {
         started: Instant::now(),
         skipped: Vec::new(),
         said_complete: false,
+        runs_out_at: None,
     })
 }
 
@@ -240,18 +242,27 @@ fn a_clip_that_stops_as_its_demo_ends_gets_its_stop() {
     // Not before the demo is at its end.
     let (lines, then, _) = frame_near_the_end(&e, 109.90, 110.0);
     assert_eq!((lines, then), (vec![], Then::Play));
-    // Placed by the demo's average frame rate, the stop can be due a little
-    // past the end.
-    let (lines, then, _) = frame_near_the_end(&e, 109.1, 109.1);
-    assert_eq!((lines.len(), then), (3, Then::Next));
+}
+
+/// Placed by the demo's average frame rate, the stop can be due past the end,
+/// further the longer its Stop Trail: skipped, such a clip failed on every
+/// try.
+#[test]
+fn a_demos_last_clip_gets_its_stop_however_late_it_is_due() {
+    let e = entries(LAST_DEMO);
+    for end in [109.1, 107.6, 105.0] {
+        let (lines, then, left) = frame_near_the_end(&e, end, end);
+        assert_eq!(lines.first().map(String::as_str), Some("sys_record_stop"));
+        assert_eq!((then, left), (Then::Next, 0), "{end}");
+    }
 }
 
 #[test]
-fn a_demo_that_ends_with_a_clip_missing_or_cut_runs_nothing_early() {
-    // Seconds before the clip's stop: the clip is not whole.
+fn a_demo_that_ends_with_a_clip_still_to_come_runs_nothing_early() {
+    // The clip's recording has not started.
     let e = entries(LAST_DEMO);
-    let (lines, then, left) = frame_near_the_end(&e, 105.0, 105.0);
-    assert_eq!((lines, then, left), (vec![], Then::Play, 4));
+    let (lines, then, left) = frame_near_the_end(&e, 97.0, 97.0);
+    assert_eq!((lines, then, left), (vec![], Then::Play, 6));
     // Another clip still to come, even with the first one's stop due.
     let mut two = vec![
         "at\t90\tsys_record_start",
@@ -298,7 +309,6 @@ fn a_pass_that_ends_with_the_demo_goes_back_for_the_next_one() {
 fn a_watch_that_ends_with_its_demo_is_done_not_skipped() {
     let e = entries(&["at\t95\tsys_normal_speed", "next\t109.99"]);
     assert_eq!(frame_near_the_end(&e, 109.96, 110.0).1, Then::Next);
-    assert_eq!(frame_near_the_end(&e, 105.0, 105.0).1, Then::Play);
 }
 
 #[test]
@@ -306,14 +316,80 @@ fn a_demo_that_stops_playing_is_skipped_only_when_a_clip_is_lost() {
     // Gone between the clip's stop and the hand-over: nothing is lost.
     let all = entries(LAST_DEMO).len();
     let mut guard = batch_in_its_last_demo(&[LAST_DEMO]);
-    demo_gone(&mut guard, Cursor { next: all - 2 });
+    demo_end::gone(&mut guard, Cursor { next: all - 2 });
     assert!(guard.is_none());
     assert_eq!(taken(), [COMPLETE, "the end"]);
 
     // Gone in the middle of the clip: skipped.
     let mut guard = batch_in_its_last_demo(&[LAST_DEMO]);
-    demo_gone(&mut guard, Cursor { next: 3 });
+    demo_end::gone(&mut guard, Cursor { next: 3 });
     assert_eq!(taken()[0], "mirv_recordmovie_stop");
+}
+
+/// The frame at 109.96 s of 110 is the one that ends the clip: its stop runs,
+/// the batch says it is complete once, and ends.
+#[test]
+fn a_frame_at_the_demos_end_stops_the_clip_and_ends_the_batch_once() {
+    let mut guard = batch_in_its_last_demo(&[LAST_DEMO]);
+    step_playing(&mut guard, Some(playing_at(109.0, 110.0)));
+    assert_eq!(taken().len(), 3);
+    step_playing(&mut guard, Some(playing_at(109.96, 110.0)));
+    assert!(guard.is_none());
+    let ran = taken();
+    assert_eq!(ran[0], "sys_record_stop");
+    assert_eq!(ran[2..], [COMPLETE, "the end"], "{ran:?}");
+}
+
+#[test]
+fn a_frame_with_no_demo_after_its_last_clip_is_no_skip() {
+    let late = &[
+        "at\t100\tsys_record_start",
+        "at\t105\tsys_record_stop",
+        "at\t108\techo \"[dod-studio] BATCH_COMPLETE\"",
+        "next\t108",
+    ];
+    let mut guard = batch_in_its_last_demo(&[late]);
+    step_playing(&mut guard, Some(playing_at(106.0, 110.0)));
+    taken();
+    step_playing(&mut guard, None);
+    assert!(guard.is_none());
+    assert_eq!(taken(), [COMPLETE, "the end"]);
+}
+
+/// A pause of a few frames just before the end (OBS mode plays at real time)
+/// can pass over the demo's last ones.
+#[test]
+fn a_demo_that_ends_between_two_looks_still_stops_its_clip() {
+    let gone = playing_at(109.9, 110.0);
+    let gone = crate::demo_seek::Clock {
+        active: false,
+        ..gone
+    };
+    let mut guard = batch_in_its_last_demo(&[LAST_DEMO]);
+    step_playing(&mut guard, Some(playing_at(109.9, 110.0)));
+    taken();
+    std::thread::sleep(Duration::from_millis(100));
+    step_playing(&mut guard, Some(gone));
+    assert!(guard.is_none());
+    let ran = taken();
+    assert_eq!(ran[0], "sys_record_stop");
+    assert_eq!(ran[2..], [COMPLETE, "the end"], "{ran:?}");
+
+    // Gone well before its end: skipped.
+    let mut guard = batch_in_its_last_demo(&[LAST_DEMO]);
+    step_playing(&mut guard, Some(playing_at(104.0, 110.0)));
+    taken();
+    step_playing(&mut guard, Some(gone));
+    assert_eq!(taken()[0], "mirv_recordmovie_stop");
+}
+
+/// With no `BATCH_COMPLETE` a game whose Studio has gone never quits.
+#[test]
+fn a_batch_ended_without_studio_says_it_is_complete() {
+    let mut guard = batch_in_its_last_demo(&[LAST_DEMO]);
+    end_without_studio(&mut guard, "Studio is gone");
+    assert!(guard.is_none());
+    assert_eq!(taken(), [COMPLETE, "the end"]);
 }
 
 /// A load that has ended is not a slow one: the batch goes on at once, and
