@@ -2,7 +2,7 @@
 // Identical copies of a demo under another name (#21). Two rows for one
 // demo would capture every highlight twice, so a scan adds only the first.
 
-import { endsDiffer } from './demo_identity.js';
+import { filesDiffer } from './demo_identity.js';
 import { directoryUnknown, isDamagedDemo, scannedCutOff } from './repair_view.js';
 
 /** Whether `demo` is a fuller copy than `original`, which has its key and no
@@ -15,10 +15,11 @@ const isFuller = (demo, original) => (scannedCutOff(original)
 /** The one of `twins`, demos with `demo`'s key, that it is an identical copy
  *  of: one that ends the same, else one whose end isn't known and may, a whole
  *  one before one that was cut off. */
-function originalOf(demo, twins) {
+function originalOf(demo, allTwins) {
+  const twins = allTwins.filter((d) => !filesDiffer(d, demo));
   const sameEnd = demo.file_tail && twins.find((d) => d.file_tail === demo.file_tail);
   if (sameEnd) return sameEnd;
-  const maybe = twins.filter((d) => !endsDiffer(d, demo) && !isFuller(demo, d));
+  const maybe = twins.filter((d) => !isFuller(demo, d));
   return maybe.find((d) => !scannedCutOff(d) && !directoryUnknown(d)) ?? maybe[0];
 }
 
@@ -26,7 +27,8 @@ function originalOf(demo, twins) {
  * Splits freshly scanned demos into the ones to add to the queue and the
  * identical copies to skip. A copy is a demo whose file key (size + first
  * 64 KB) matches a queued demo at another path, or one earlier in this scan,
- * unless the two are known to end differently (#1972).
+ * unless the two are known to end differently (#1972), or the scan read both
+ * whole and they differ (`file_full`, #1584).
  * A rescan of a queued path is never a copy, and a demo with no key can't be
  * checked, so it's kept. So is a demo with its end beside one cut off before it:
  * an interrupted copy can have the whole one's key (#2059).

@@ -30,7 +30,7 @@ export const COPY_UNUSED = Object.freeze({ LEFT: 'left', FILE_MISSING: 'file-mis
  * Scans `paths`, the demos written from `original`, into the queue and puts
  * them in its place. `app`: `getDemos()` the queue, `removeDemo(demo)` take
  * one row out of it, `scan(paths, opts)` queue_scan.js's scanFor, resolving
- * its whole result (`opts` is passed on, with `onAdded` and `inPlaceOf`).
+ * its whole result (`opts` is passed on, with `onAdded` and `besides`).
  *
  * The swap is done only when the scan ended (not cancelled, not failed) and
  * every one of `paths` has a row in the queue afterwards: its own, or the
@@ -128,7 +128,7 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     let finished;
     try {
       const { beforeSwap, ...scanOpts } = opts;
-      result = await scan(paths, { ...scanOpts, beforeGrouping, inPlaceOf: original, onAdded });
+      result = await scan(paths, { ...scanOpts, beforeGrouping, besides: original, onAdded });
       holdCopies(result?.copies);
       finished = Boolean(result?.ok && !result.cancelled && paths.length > 0);
       while (finished && beforeSwap && look()) {

@@ -65,6 +65,7 @@ describe('captureDemosReady', () => {
     const { captureDemosReady } = queueSplit([
       demo('two.dem', ['dod_armory', 'dod_anzio'], true),
       demo('three.dem', ['dod_flash', 'dod_flash', 'dod_avalanche'], true),
+      demo('again.dem', ['dod_flash', 'dod_flash', 'dod_flash'], true),
       demo('unpicked.dem', ['dod_armory', 'dod_anzio'], false),
       demo('one.dem', ['dod_anzio'], true),
     ]);
@@ -72,6 +73,7 @@ describe('captureDemosReady', () => {
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toEqual([
       '[capture] two.dem recorded 2 maps: capturing dod_armory only; dod_anzio is left out (split the demo to capture it)',
       '[capture] three.dem recorded 3 maps: capturing dod_flash only; dod_flash, dod_avalanche are left out (split the demo to capture them)',
+      '[capture] again.dem recorded dod_flash 3 times: capturing the first only (split the demo to capture the rest)',
     ]);
   });
 

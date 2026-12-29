@@ -28,17 +28,41 @@ use std::path::{Path, PathBuf};
 /// app's init commands, is worth telling the user about.
 pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 
-/// Configs the engine executes on its own at start-up. Everything else is only
-/// reached by being `exec`'d from one of these.
-const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg", "userconfig.cfg"];
+/// The configs that run at start-up without an `exec` from another config,
+/// in the order the game runs them; everything else is only reached by being
+/// `exec`'d from one of these. Order matters: the last value for a cvar wins.
+///
+/// `valve.rc` first: it is the engine's own first `exec` (`Host_Init`), and
+/// the stock one execs `autoexec.cfg` at boot. `autoexec.cfg` is listed too,
+/// for a mod folder with no `valve.rc` of its own (the `valve` fallback
+/// folder is not modelled), and is read as an entry point only when no
+/// `valve.rc` has run it already. `config.cfg` last: it runs once the command
+/// line is done (`ForceReloadProfile`), after `autoexec.cfg`
+/// (`docs/goldsrc_dod_quirks.md`, "Command Precedence"), and runs again there
+/// even when a `valve.rc` exec'd it. `userconfig.cfg` is
+/// not one of them: the game runs it only through an `exec` line, so it is
+/// followed like any other `exec`. The usual one is the `exec userconfig.cfg`
+/// the engine writes as the last line of each `config.cfg` it saves
+/// (`Host_WriteConfiguration` in ReHLDS, a rebuild of the engine). With no
+/// such line the game leaves it unrun: the #2214 test run saw it not run by
+/// itself on both builds (#2273).
+const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
-/// folder of hundreds — cannot turn a scan into a hang.
+/// folder of hundreds — cannot turn a scan into a hang. `MAX_FILES` bounds
+/// the different files reached; `MAX_READS` bounds every read, a config
+/// exec'd again included, so many tiny reads stop there and not at
+/// `MAX_FILES`. `MAX_PARSED_BYTES` bounds the text parsed in one scan, so a
+/// large config exec'd over and over stops there: a read that would go past
+/// it is not made. It is the most text the file bound alone lets in.
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 64;
+const MAX_READS: usize = 512;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_PARSED_BYTES: u64 = MAX_FILES as u64 * MAX_FILE_BYTES;
 /// A full `config.cfg` is a couple of hundred assignments. This is a ceiling on
-/// something pathological, not a working limit.
+/// something pathological, not a working limit. It counts different lines, so
+/// a config read again never fills it.
 const MAX_SETTINGS: usize = 4096;
 
 use super::console_line::{
@@ -76,7 +100,10 @@ fn display_name(path: &Path) -> String {
 pub struct CfgScan {
     /// Every watched cvar assignment found, in the order the engine would reach
     /// them — so the last entry for a cvar is the one that wins.
+    /// A config the game runs twice keeps only its last copy of each line, as
+    /// that is the one that counts and a line listed twice reads like a fault.
     pub settings: Vec<CvarSetting>,
+    /// Different config files read; one exec'd twice counts once.
     pub files_read: usize,
     /// Configs present in the folder that nothing execs. Reported separately:
     /// they set nothing today, but a `movie.cfg` is one `exec` away from doing
@@ -1017,14 +1044,17 @@ pub fn scan(game_dir: &Path) -> CfgScan {
         return out;
     }
 
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut walk = Walk::default();
     let dirs = [game_dir.to_path_buf()];
     for entry in ENTRY_POINTS {
         let path = game_dir.join(entry);
-        if path.is_file() {
-            read_config(&path, &dirs, 0, &mut visited, &mut out, true);
+        // The game runs autoexec.cfg once, inside a valve.rc that execs it.
+        let run_already = *entry == "autoexec.cfg" && walk.visited.contains(&normalise(&path));
+        if path.is_file() && !run_already {
+            read_config(&path, &dirs, &mut walk, &mut out, true);
         }
     }
+    walk.keep_last_copies(&mut out);
 
     // Configs sitting in the folder that nothing reached.
     if let Ok(dir) = std::fs::read_dir(game_dir) {
@@ -1033,7 +1063,7 @@ pub fn scan(game_dir: &Path) -> CfgScan {
             .filter(|p| {
                 p.is_file()
                     && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg"))
-                    && !visited.contains(&normalise(p))
+                    && !walk.visited.contains(&normalise(p))
             })
             .collect();
         loose.sort();
@@ -1122,7 +1152,8 @@ pub struct InitialExec {
     pub file: Option<PathBuf>,
     /// Every assignment in it, and in the files it execs in turn, in the
     /// order the game runs them. Bounded like the start-up scan: depth, file
-    /// count and size, and each file read once, so an exec loop ends.
+    /// count and size, and no `exec` of a file already open up the chain, so
+    /// an exec loop ends.
     pub settings: Vec<CvarSetting>,
     /// Every renamed console name in those files, as the start-up scan
     /// lists them (#1819: a project's own cfg is often exec'd only here).
@@ -1137,7 +1168,9 @@ pub fn follow_initial_exec(game_dir: &Path, command: &str) -> Option<InitialExec
     let file = resolve_exec(&dirs, &target);
     let mut out = CfgScan::default();
     if let Some(path) = &file {
-        read_config(path, &dirs, 0, &mut HashSet::new(), &mut out, true);
+        let mut walk = Walk::default();
+        read_config(path, &dirs, &mut walk, &mut out, true);
+        walk.keep_last_copies(&mut out);
     }
     Some(InitialExec {
         command: command.trim().to_string(),
@@ -1179,31 +1212,81 @@ fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
     })
 }
 
-/// `dirs` are the folders an `exec` inside the file is looked for in.
+/// One scan's way through the `exec` lines.
+#[derive(Default)]
+struct Walk {
+    /// The files open above the current one: an `exec` of one of them is a
+    /// loop and is not followed.
+    chain: Vec<PathBuf>,
+    /// Every file reached, read or not, for the configs nothing runs.
+    visited: HashSet<PathBuf>,
+    /// Every read, a repeat and a file that would not read included.
+    reads: usize,
+    /// Bytes of text parsed, a repeat included, against `MAX_PARSED_BYTES`.
+    parsed: u64,
+    /// Where each of the scan's `settings` is written: file, line and the
+    /// command's place on the line.
+    origins: Vec<(PathBuf, usize, usize)>,
+    /// The different `origins`, which `MAX_SETTINGS` counts.
+    lines: HashSet<(PathBuf, usize, usize)>,
+}
+
+impl Walk {
+    /// Keeps only the last copy of each line a config read twice set, so it
+    /// is listed once, at the place it counts. The last setting of every
+    /// cvar is a last copy, so the value that applies does not change. It
+    /// also runs mid-walk, so copies never pile up: running it early keeps
+    /// the same rows.
+    fn keep_last_copies(&mut self, out: &mut CfgScan) {
+        let mut seen = HashSet::new();
+        let mut kept: Vec<(CvarSetting, (PathBuf, usize, usize))> =
+            std::mem::take(&mut out.settings)
+                .into_iter()
+                .zip(std::mem::take(&mut self.origins))
+                .rev()
+                .filter(|(_, origin)| seen.insert(origin.clone()))
+                .collect();
+        kept.reverse();
+        (out.settings, self.origins) = kept.into_iter().unzip();
+    }
+}
+
+/// `dirs` are the folders an `exec` inside the file is looked for in. A file
+/// exec'd from two places is read at each, as the game runs it at each, and
+/// a renamed name is listed on a file's first read.
 fn read_config(
     path: &Path,
     dirs: &[PathBuf],
-    depth: usize,
-    visited: &mut HashSet<PathBuf>,
+    walk: &mut Walk,
     out: &mut CfgScan,
     auto_executed: bool,
 ) {
-    if depth > MAX_DEPTH || out.files_read >= MAX_FILES {
+    let key = normalise(path);
+    let new_file = !walk.visited.contains(&key);
+    if walk.chain.len() > MAX_DEPTH
+        || walk.chain.contains(&key)
+        || walk.reads >= MAX_READS
+        || (new_file && walk.visited.len() >= MAX_FILES)
+    {
         return;
     }
-    if !visited.insert(normalise(path)) {
-        return;
-    }
-    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
+    walk.visited.insert(key.clone());
+    walk.reads += 1;
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > MAX_FILE_BYTES || walk.parsed + size > MAX_PARSED_BYTES {
         return;
     }
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
-    out.files_read += 1;
+    walk.parsed += text.len() as u64;
+    if new_file {
+        out.files_read += 1;
+    }
+    walk.chain.push(key.clone());
 
     for (index, raw) in text.lines().enumerate() {
-        for command in commands_in(raw) {
+        for (place, command) in commands_in(raw).into_iter().enumerate() {
             let words = console_words(&command);
             let Some(head) = words.first() else { continue };
             let head_lower = head.to_lowercase();
@@ -1211,7 +1294,7 @@ fn read_config(
             // Ahead of the bind/alias skip: an old name in a bind matters
             // just the same, only later, when the key is pressed.
             for (old, new) in super::console_prefix::old_names_in(&command) {
-                if out.renamed.len() < MAX_SETTINGS {
+                if new_file && out.renamed.len() < MAX_SETTINGS {
                     out.renamed.push(RenamedConsoleName {
                         old,
                         new,
@@ -1227,7 +1310,7 @@ fn read_config(
 
             if head_lower == "exec" {
                 if let Some(next) = words.get(1).and_then(|t| resolve_exec(dirs, t)) {
-                    read_config(&next, dirs, depth + 1, visited, out, auto_executed);
+                    read_config(&next, dirs, walk, out, auto_executed);
                 }
                 continue;
             }
@@ -1237,9 +1320,7 @@ fn read_config(
             // user actually has — most people's configs do not mention
             // `r_decals` at all, and the ones that surprise you are the ones
             // nobody thought to watch for.
-            if out.settings.len() >= MAX_SETTINGS {
-                continue;
-            }
+            //
             // Exactly a name and one argument, split as the console splits
             // (a quoted `con_color "255 155 50"` is one value). No argument
             // is a command (`+mlook`, `stopsound`), and more than one is a
@@ -1249,6 +1330,14 @@ fn read_config(
             let Some((cvar, value)) = assignment(&command) else {
                 continue;
             };
+            // A line read again always counts, at its new place.
+            let origin = (key.clone(), index + 1, place);
+            if !walk.lines.contains(&origin) {
+                if walk.lines.len() >= MAX_SETTINGS {
+                    continue;
+                }
+                walk.lines.insert(origin.clone());
+            }
             out.settings.push(CvarSetting {
                 cvar,
                 value,
@@ -1256,8 +1345,13 @@ fn read_config(
                 line: index + 1,
                 auto_executed,
             });
+            walk.origins.push(origin);
+            if walk.origins.len() >= 2 * MAX_SETTINGS {
+                walk.keep_last_copies(out);
+            }
         }
     }
+    walk.chain.pop();
 }
 
 /// Split one config line into the commands the engine would run, in the

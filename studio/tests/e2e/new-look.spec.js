@@ -71,9 +71,14 @@ test('each line opens its page, is the one marked and names the page on top', as
     await expect(sidebar(page).locator('[aria-current="page"]')).toHaveCount(1);
     await expect(line(page, id)).toHaveAttribute('aria-current', 'page');
   }
-  // The one page with nothing to open yet says so.
-  await expect(line(page, 'map-lighting')).toBeDisabled();
-  await expect(line(page, 'map-lighting')).toHaveAttribute('title', /isn't built yet/);
+  // All listed, under two names, and none that can't be opened.
+  await expect(sidebar(page).locator('.shell-group')).toHaveText(['Studio', 'Tools']);
+  // A top tab that no group names comes after these.
+  const labels = await sidebar(page).locator('.shell-nav .shell-item-label').allTextContents();
+  expect(labels.slice(0, 8)).toEqual([
+    'Demos', 'Clips', 'Blender', 'Players and sprays', 'HD textures', 'Analyzer', 'Auditor', 'Overviews',
+  ]);
+  for (const item of await sidebar(page).locator('.shell-nav .shell-item').all()) await expect(item).toBeEnabled();
 });
 
 test('the sidebar follows a page something else opened', async ({ page }) => {
@@ -180,14 +185,12 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
 });
 
-test('at the smallest window every part of Demos scrolls into view, and the Analyzer shows every tab', async ({ page }) => {
+test('at the smallest window both sides of Demos fit, and the Analyzer shows every tab', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await boot(page, { on: true });
   await page.locator('#master-demo-table-body tr').first().click();
-  const launch = page.locator('#btn-launch-standalone-game');
-  await page.locator('#main-content-split').hover({ position: { x: 10, y: 10 } });
-  await page.mouse.wheel(400, 0);
-  await expect(launch).toBeInViewport({ ratio: 1 });
+  const detail = await page.locator('#detail-pane').boundingBox();
+  expect(detail.x + detail.width).toBeLessThanOrEqual(800);
   await line(page, 'analyzer').click();
   for (const tab of await page.locator('#pane-demo-analyzer .analyzer-subtab-btn').all()) {
     if (await tab.isVisible()) await expect(tab).toBeInViewport({ ratio: 1 });

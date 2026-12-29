@@ -85,7 +85,7 @@ describe('swapInScanned', () => {
     const q = queueWith([original], { adds: [piece1, piece2], original });
     expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toEqual({ from: original, queued: [], rows: [piece1, piece2] });
     expect(q.heldDuringScan).toBe(true);
-    expect(q.scan).toHaveBeenCalledWith(paths, expect.objectContaining({ pickedFiles: true, inPlaceOf: original }));
+    expect(q.scan).toHaveBeenCalledWith(paths, expect.objectContaining({ pickedFiles: true, besides: original }));
     expect(q.demos).toEqual([piece1, piece2]);
   });
 

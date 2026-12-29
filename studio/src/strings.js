@@ -21,6 +21,7 @@ import { LOCAL_COPIES_STRINGS } from './strings/local_copies.js';
 import { MISSING_DEMOS_STRINGS } from './strings/missing_demos.js';
 import { HIGHLIGHT_TAGS_STRINGS } from './strings/highlight_tags.js';
 import { HIGHLIGHTS_STRINGS } from './strings/highlights.js';
+import { BETTER_COPY_STRINGS } from './strings/better_copy.js';
 import { COVERED_DEMOS_STRINGS } from './strings/covered_demos.js';
 import { CAPTURE_CONFIG_STRINGS } from './strings/capture_config.js';
 import { CAPTURE_STRINGS } from './strings/capture.js';
@@ -37,13 +38,17 @@ import { NEW_UI_STRINGS } from './strings/new_ui.js';
 import { DEMOS_PAGE_STRINGS } from './strings/demos_page.js';
 import { LIKELY_KEEPS_STRINGS } from './strings/likely_keeps.js';
 import { CLIPS_BATCH_STRINGS } from './strings/clips_batch.js';
+import { CAPTURE_NEEDS_STRINGS } from './strings/capture_needs.js';
 import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
+import { HIGHLIGHTS_SIDE_STRINGS } from './strings/highlights_side.js';
+import { MATCH_LINE_STRINGS } from './strings/match_line.js';
 import { SETTINGS_PAGE_STRINGS } from './strings/settings_page.js';
 import { HELP_SETUP_PAGES_STRINGS } from './strings/help_setup_pages.js';
 import { POP_UPS_STRINGS } from './strings/pop_ups.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
 import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
 import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
+import { AFTER_DAMAGE_STRINGS } from './strings/after_damage.js';
 import { FINISH_NEEDS_STRINGS } from './strings/finish_needs.js';
 
 // One area per file under strings/, so a feature PR edits its own area's file and
@@ -57,10 +62,12 @@ export const STRINGS = {
   ...MISSING_DEMOS_STRINGS,
   ...HIGHLIGHT_TAGS_STRINGS,
   ...HIGHLIGHTS_STRINGS,
+  ...BETTER_COPY_STRINGS,
   ...COVERED_DEMOS_STRINGS,
   ...CAPTURE_CONFIG_STRINGS,
   ...CAPTURE_STRINGS,
   ...RENDER_STRINGS,
+  ...AFTER_DAMAGE_STRINGS,
   ...REPAIR_STRINGS,
   ...AUDITOR_STRINGS,
   ...ANALYZER_STRINGS,
@@ -73,7 +80,10 @@ export const STRINGS = {
   ...DEMOS_PAGE_STRINGS,
   ...LIKELY_KEEPS_STRINGS,
   ...CLIPS_BATCH_STRINGS,
+  ...CAPTURE_NEEDS_STRINGS,
   ...CLIPS_PAGE_STRINGS,
+  ...HIGHLIGHTS_SIDE_STRINGS,
+  ...MATCH_LINE_STRINGS,
   ...SETTINGS_PAGE_STRINGS,
   ...HELP_SETUP_PAGES_STRINGS,
   ...POP_UPS_STRINGS,

@@ -2,7 +2,8 @@
 //! `svc_serverinfo` carries a 21-byte block after the VAC byte that today's
 //! client does not read (`dem-patch`'s `server_info.rs`, #1456). Ignored
 //! because no such demo is in the repo: community demos are not ours to
-//! commit. Point `DOD_OLD_BUILD_DEMOS` at a folder of them:
+//! commit, and no install's `dod` folder has one to fall back to. Point
+//! `DOD_OLD_BUILD_DEMOS` at a folder of them:
 //!
 //!     DOD_OLD_BUILD_DEMOS=<folder> cargo test -p analysis -- --ignored old_server_build
 
@@ -15,7 +16,11 @@ use std::fs;
 fn old_build_demos() -> Vec<std::path::PathBuf> {
     let folder = std::env::var_os("DOD_OLD_BUILD_DEMOS")
         .map(std::path::PathBuf::from)
-        .expect("set DOD_OLD_BUILD_DEMOS to a folder of old-server-build demos");
+        .expect(
+            "not run: set DOD_OLD_BUILD_DEMOS to a folder of demos whose sign-on says \
+             \"BUILD 2693 SERVER\", such as the two dod_avalanche recordings of #1456, \
+             which a player sent in and which are not published",
+        );
     let mut demos: Vec<_> = fs::read_dir(&folder)
         .unwrap_or_else(|e| panic!("{}: {e} (set DOD_OLD_BUILD_DEMOS)", folder.display()))
         .filter_map(Result::ok)
