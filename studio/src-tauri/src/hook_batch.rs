@@ -177,16 +177,16 @@ fn prepare_as(
     }
     // Last, so a copy made just now is there to look at (#1978).
     let text = native::patch::handed_demos::batch_with_checks(&text);
-    let clip_lengths = native::patch::runtime_batch::clip_lengths(&text);
-    if let Err(e) = std::fs::write(&path, text) {
+    let batch = RuntimeBatch::new(path, &text);
+    if let Err(e) = std::fs::write(&batch.file, text) {
         native::patch::source_copies::remove_all(copies.iter().map(|c| c.copy.as_path()));
         return Err(crate::messages::preview::could_not_write_batch_file(
-            path.display(),
+            batch.file.display(),
             e,
         ));
     }
     native::log_markdown(&crate::messages::preview::seek_between_clips_batch(
-        path.display(),
+        batch.file.display(),
     ));
     for demo in &in_place {
         native::log_markdown(&crate::messages::preview::demo_played_in_place(
@@ -194,11 +194,10 @@ fn prepare_as(
         ));
     }
     Ok(RuntimeBatch {
-        file: path,
         source_copies: copies.into_iter().map(|c| c.copy).collect(),
         other_drives_in_place: !in_place.is_empty(),
-        // Set by the caller for a batch in the open game (#725).
-        reuse_game: None,
-        clip_lengths,
+        // `reuse_game` is the caller's to set, for a batch in the open game
+        // (#725).
+        ..batch
     })
 }

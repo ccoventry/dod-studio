@@ -736,9 +736,10 @@ long.
 
 A seeking batch has no breadcrumbs: the hook echoes nothing between a clip's `START_RECORD` and its
 `STOP_RECORD`. So while a clip records, its planned length (read from the batch file, in the demo's
-own seconds) comes on top of that deadline, and doesn't widen it afterwards. The hook's news about
-the game (`GAME_FROZEN`, `DEMO_DAMAGED`, `DEMO_ENTITY_LIMIT`, `KILLFEED_LAYOUT`) is not counted as a
-marker here, in any mode.
+own seconds) comes on top of that deadline, and doesn't widen it afterwards. A demo the hook skips
+mid-clip ends that allowance too. The hook's news about the game or a review (`GAME_FROZEN`,
+`DEMO_DAMAGED`, `DEMO_ENTITY_LIMIT`, `KILLFEED_LAYOUT`, `REVIEW_*`) is not counted as a marker here,
+in any mode.
 
 **The last two rows cannot be fixed on the way out.** Release builds set `panic = "abort"`, so a
 panic runs no destructor, and a force-quit or a power cut runs nothing at all. From outside the

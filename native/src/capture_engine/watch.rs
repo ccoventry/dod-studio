@@ -284,11 +284,8 @@ pub(super) struct BatchWatch<'a> {
     start_time: Instant,
     launcher_exit_logged: bool,
     hl_seen_alive: bool,
-    /// Armed from hl.exe coming up, not from the first marker. A batch
-    /// where markers never start at all — a demo that fails to load, a
-    /// game sitting at the menu — would otherwise never be watched,
-    /// because the deadline had nothing to count from. Seen in a real
-    /// run: 398s with hl.exe alive and not one marker.
+    /// When hl.exe came up. The stall check counts from it when the launch
+    /// line starts the batch ([`BatchWatch::start_in_game`]).
     hl_first_seen: Option<Instant>,
     /// Whether hl.exe is up on this pass.
     hl_alive: bool,
@@ -447,12 +444,12 @@ impl<'a> BatchWatch<'a> {
                 continue;
             }
             // The hook's word that the game froze or came back (#2388), that
-            // a demo is damaged or how the kill feed draws is not the batch's
-            // progress: counted by the clock, one before the first marker
-            // would turn off the check for a demo that never starts (#1214),
-            // and in OBS mode it would start the stall deadline again. Only
-            // its warning goes on; the OBS session and the end checks have
-            // nothing to do with it.
+            // a demo is damaged, how the kill feed draws or that a review
+            // ended is not the batch's progress: counted by the clock, one
+            // before the first marker would turn off the check for a demo
+            // that never starts (#1214), and in OBS mode it would start the
+            // stall deadline again. Only its warning goes on; the OBS session
+            // and the end checks have nothing to do with it.
             if is_side_news(&marker.label) {
                 if let Some(event) = marker_event(&marker) {
                     let _ = self.io.tx.send(event);
@@ -846,12 +843,26 @@ impl<'a> BatchWatch<'a> {
         ControlFlow::Break(())
     }
 
+    /// When the batch began in the game, for a batch with no marker yet. One
+    /// where markers never start at all (a demo that fails to load, a game
+    /// sitting at the menu) would otherwise never be watched, because the
+    /// deadline had nothing to count from; seen in a real run: 398s with
+    /// hl.exe alive and not one marker. A batch sent to the game counts from
+    /// the send, so a slow start-up takes nothing off its first load, and
+    /// until then the handoff's own limit watches it.
+    fn start_in_game(&self) -> Option<Instant> {
+        match &self.handoff {
+            Some(handoff) => handoff.sent_at(),
+            None => self.hl_first_seen,
+        }
+    }
+
     fn end_on_stall(&mut self) -> ControlFlow<()> {
         let Some(stall) = stalled(
             self.io.obs_mode,
             self.hold_sent,
             &self.clock,
-            self.hl_first_seen,
+            self.start_in_game(),
             self.hl_alive,
         ) else {
             return ControlFlow::Continue(());

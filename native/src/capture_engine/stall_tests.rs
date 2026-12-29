@@ -94,10 +94,10 @@ fn a_stall_mid_batch_is_only_called_in_obs_mode_with_the_game_up_and_not_held() 
     assert_eq!(stalled(true, false, &slow_demo, Some(ago(500)), true), None);
 }
 
-/// No marker at all counts from hl.exe coming up, and says the demo
-/// never started; before hl.exe is seen there is nothing to count from.
+/// No marker at all counts from the batch's start in the game, and says the
+/// demo never started; before that there is nothing to count from.
 #[test]
-fn a_batch_with_no_markers_counts_from_the_game_coming_up() {
+fn a_batch_with_no_markers_counts_from_its_start() {
     let none = MarkerClock::default();
     let stall = stalled(true, false, &none, Some(ago(301)), true).expect("stalled");
     assert!(stall.never_started);
@@ -106,7 +106,7 @@ fn a_batch_with_no_markers_counts_from_the_game_coming_up() {
 }
 
 /// Outside OBS mode only a batch with no marker at all is called
-/// stalled, once the game has been up for `FIRST_MARKER_DEADLINE`
+/// stalled, `FIRST_MARKER_DEADLINE` after its start in the game
 /// (#1214); not while held, nor with the game gone.
 #[test]
 fn outside_obs_mode_only_a_demo_that_never_started_is_a_stall() {

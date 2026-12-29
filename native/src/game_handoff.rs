@@ -496,6 +496,11 @@ impl GameHandoff {
         }
     }
 
+    /// When the start lines went, once they have.
+    pub fn sent_at(&self) -> Option<Instant> {
+        self.sent
+    }
+
     /// Whether the start lines had gone when `marker` was read: one read
     /// earlier can't be the game's answer to them, only an earlier batch's
     /// line that a source without the echo let go ([`Self::sort`]).
@@ -565,6 +570,9 @@ impl GameHandoff {
             if !self.ready_since(at) {
                 return Handoff::Waiting;
             }
+            // Taken before the send: the game can answer before it returns,
+            // and an answer read "before" the start would pass for an earlier
+            // batch's ([`Self::read_after_start`]).
             let sending = Instant::now();
             return match send_console_commands(pid, &self.lines) {
                 Ok(Sent::Delivered) => {

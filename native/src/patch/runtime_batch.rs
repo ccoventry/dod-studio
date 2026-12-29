@@ -55,6 +55,18 @@ pub struct RuntimeBatch {
     pub clip_lengths: ClipLengths,
 }
 
+impl RuntimeBatch {
+    /// The batch whose file, at `file`, holds `text`: its clip lengths are
+    /// read from the very lines the hook runs.
+    pub fn new(file: PathBuf, text: &str) -> Self {
+        Self {
+            file,
+            clip_lengths: clip_lengths(text),
+            ..Self::default()
+        }
+    }
+}
+
 /// How long each clip of a batch records, by the tick its `START_RECORD`
 /// names.
 pub type ClipLengths = HashMap<i64, Duration>;
@@ -63,7 +75,7 @@ pub type ClipLengths = HashMap<i64, Duration>;
 /// `START_RECORD` to its `STOP_RECORD`, in the demo's own seconds, which is
 /// how long the clip takes in OBS mode, played in real time. Two demos' clips
 /// can start on one tick; the longer one stands.
-pub fn clip_lengths(text: &str) -> ClipLengths {
+fn clip_lengths(text: &str) -> ClipLengths {
     use crate::obs::MarkerKind;
     let mut lengths = ClipLengths::new();
     let mut recording: Option<(i64, f64)> = None;
@@ -372,7 +384,7 @@ mod tests {
         let text = batch_file(&jobs, &[long], false).unwrap();
         assert!(!text.contains("BREADCRUMB"), "{text}");
         assert_eq!(
-            clip_lengths(&text),
+            RuntimeBatch::new("batch.txt".into(), &text).clip_lengths,
             ClipLengths::from([(2500, Duration::from_secs(390))])
         );
     }

@@ -2,6 +2,7 @@
 //! without one, and what is said when it goes longer. The poll loop
 //! (`watch.rs`) feeds it each of the batch's markers and ends the batch.
 
+use super::markers::is_skipped_demo;
 use crate::messages;
 use crate::obs::{Marker, MarkerKind};
 use crate::patch::runtime_batch::ClipLengths;
@@ -34,9 +35,11 @@ use std::time::{Duration, Instant};
 /// biased towards waiting too long over firing on a slow one.
 const MARKER_STALL_FLOOR: Duration = Duration::from_secs(300);
 
-/// How long the game may be up without a single marker before a batch
-/// outside OBS mode is called never started (#1214): an old hook DLL, or a
-/// demo the game can't open, leaves it at its menu with nothing to show.
+/// How long a batch outside OBS mode may go without a single marker, from
+/// when it was sent to the game, before it is called never started (#1214):
+/// an old hook DLL, or a demo the game can't open, leaves the game at its
+/// menu with nothing to show. It has to clear the three minutes the hook
+/// gives a load itself.
 ///
 /// The first marker (`DEMO_START`) comes once the first demo has loaded.
 /// Measured over 46 batches in the hook DLL's and Studio's logs, 8 days of
@@ -93,7 +96,8 @@ impl MarkerClock {
 
     /// Whether `marker` starts or ends a clip's recording, for the silence it
     /// is allowed; `lengths` are the batch's planned ones. An echo inside the
-    /// clip (a Scheduled Command's, a breadcrumb) changes nothing.
+    /// clip (a Scheduled Command's, a breadcrumb) changes nothing. A demo the
+    /// hook skips ends its clip too: it stopped, and no `STOP_RECORD` came.
     pub(super) fn on_clip(&mut self, marker: &Marker, lengths: Option<&ClipLengths>) {
         match marker.kind {
             MarkerKind::StartRecord => {
@@ -102,7 +106,8 @@ impl MarkerClock {
                     .and_then(|(lengths, tick)| lengths.get(&tick).copied())
                     .unwrap_or_default();
             }
-            MarkerKind::Other | MarkerKind::Breadcrumb => {}
+            MarkerKind::Breadcrumb => {}
+            MarkerKind::Other if !is_skipped_demo(&marker.label) => {}
             _ => self.clip = Duration::ZERO,
         }
     }
@@ -119,17 +124,18 @@ pub(super) struct Stall {
 /// Whether the batch has stalled: the game is alive and the batch is not
 /// advancing. A batch held for renders (#861) sends no markers on purpose.
 ///
-/// OBS mode counts from the last marker, or from hl.exe first appearing when
-/// none has arrived yet, a demo that never started playing, and lets a clip
-/// that records take its planned length first. Every other mode
-/// checks only that second case, against [`FIRST_MARKER_DEADLINE`] (#1214):
-/// there a stall mid-batch wastes time but fills no drive, while a demo that
-/// never starts leaves the game at its menu until someone presses Cancel.
+/// OBS mode counts from the last marker, or from `start` (when the batch
+/// began in the game) when none has arrived yet, a demo that never started
+/// playing, and lets a clip that records take its planned length first. Every
+/// other mode checks only that second case, against
+/// [`FIRST_MARKER_DEADLINE`] (#1214): there a stall mid-batch wastes time but
+/// fills no drive, while a demo that never starts leaves the game at its menu
+/// until someone presses Cancel.
 pub(super) fn stalled(
     obs_mode: bool,
     holding: bool,
     clock: &MarkerClock,
-    hl_first_seen: Option<Instant>,
+    start: Option<Instant>,
     hl_alive: bool,
 ) -> Option<Stall> {
     if holding || !hl_alive {
@@ -137,10 +143,10 @@ pub(super) fn stalled(
     }
     let (since, deadline) = match (obs_mode, clock.last_marker_at) {
         (true, last) => (
-            last.or(hl_first_seen)?,
+            last.or(start)?,
             marker_stall_deadline(clock.longest_gap) + clock.clip,
         ),
-        (false, None) => (hl_first_seen?, FIRST_MARKER_DEADLINE),
+        (false, None) => (start?, FIRST_MARKER_DEADLINE),
         (false, Some(_)) => return None,
     };
     (since.elapsed() > deadline).then_some(Stall {

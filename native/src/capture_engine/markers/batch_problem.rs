@@ -62,6 +62,11 @@ impl BatchProblem {
     }
 }
 
+/// Whether `label` says that the hook skipped a demo and goes on.
+pub(super) fn is_skipped_demo(label: &str) -> bool {
+    parse(label).is_some_and(|p| p.demo.is_some())
+}
+
 /// Why the hook refused to start a batch, if `label` says so: the problem
 /// names no demo, since none is started. Nothing else follows it, and a batch
 /// that already runs in the game goes on (`goldsrc-hooks`' `batch.rs`,
