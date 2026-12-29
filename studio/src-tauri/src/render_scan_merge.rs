@@ -22,6 +22,7 @@ use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::log_markdown;
 use native::shared::paths::take_key;
 use native::sys::cloud_file::CloudCheck;
+use native::sys::file_presence::{FilePresence, FolderLook};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -52,15 +53,16 @@ pub(super) fn take_rate(recorded: Option<u32>, batch: Option<u32>) -> Option<u32
 }
 
 /// What the walk found, read off the jobs lock: each take's history and
-/// surviving output, and which listed folders (`known_folders`, the rows'
-/// take folders when the scan started) are gone. The merge then only moves
-/// rows around under the lock.
+/// surviving output, which listed folders (`known_folders`, the rows' take
+/// folders when the scan started) are gone, and how many of them only can't be
+/// reached now, their drive unplugged say: those takes may well be there, so
+/// their rows stay. The merge then only moves rows around under the lock.
 pub(super) fn read_scanned(
     clips: Vec<ClipData>,
     known_folders: Vec<String>,
     clip_names: &HashMap<String, String>,
     batch_capture_fps: Option<u32>,
-) -> (Vec<ScannedTake>, HashSet<String>) {
+) -> (Vec<ScannedTake>, HashSet<String>, usize) {
     let listed: HashSet<&str> = known_folders.iter().map(String::as_str).collect();
     let mut cloud = CloudCheck::new();
     let scanned: Vec<ScannedTake> = clips
@@ -90,20 +92,28 @@ pub(super) fn read_scanned(
             }
         })
         .collect();
-    let mut gone: HashSet<String> = known_folders
-        .iter()
-        .filter(|f| !Path::new(f).is_dir())
-        .cloned()
-        .collect();
+    let mut presence = FilePresence::new();
+    let mut gone: HashSet<String> = HashSet::new();
+    let mut out_of_reach = 0;
+    for folder in &known_folders {
+        match presence.look_at_folder(Path::new(folder)) {
+            FolderLook::There => {}
+            FolderLook::Gone => {
+                gone.insert(folder.clone());
+            }
+            FolderLook::OutOfReach => out_of_reach += 1,
+        }
+    }
     let scanned = still_on_disk(scanned, &known_folders, &mut gone);
-    (scanned, gone)
+    (scanned, gone, out_of_reach)
 }
 
 /// The takes whose folder is still there once the histories are read.
 /// Reading them takes a while, and a take the walk found can be deleted
 /// outside the app meanwhile; its row would point at a folder that is gone
 /// (#2022). A listed take dropped here goes into `gone` too, so the merge
-/// drops its row: one answer per folder, whichever check saw it go first. A
+/// drops its row: one answer per folder, whichever check saw it go first (not
+/// one whose drive went: its row stays as it was). A
 /// take deleted by the app is left out by the scan's [`ScanWindow`] instead,
 /// whatever is on disk.
 fn still_on_disk(
@@ -114,8 +124,11 @@ fn still_on_disk(
     let (kept, dropped): (Vec<ScannedTake>, Vec<ScannedTake>) = scanned
         .into_iter()
         .partition(|take| Path::new(&take.clip.take_folder).is_dir());
+    let mut presence = FilePresence::new();
     for take in dropped {
-        if known_folders.contains(&take.clip.take_folder) {
+        if known_folders.contains(&take.clip.take_folder)
+            && presence.look_at_folder(Path::new(&take.clip.take_folder)) == FolderLook::Gone
+        {
             gone.insert(take.clip.take_folder);
         }
     }
@@ -140,7 +153,7 @@ pub struct ScanMergeSummary {
     /// Finished, failed or cancelled rows re-read from their take.
     pub refreshed: usize,
     /// Rows left exactly as they were: Queued or Rendering, or not found by
-    /// this scan while their folder is still there.
+    /// this scan while their folder is still there or out of reach.
     pub kept: usize,
     /// Rows dropped because their take folder is gone.
     pub gone: usize,
@@ -154,6 +167,9 @@ pub struct ScanMergeSummary {
     /// (`takes_recording`); a HUD pair counts once. Set by the scan, which
     /// takes them out before the merge.
     pub recording: usize,
+    /// Listed takes whose drive isn't connected now, so their rows were kept;
+    /// a HUD pair counts once. Set by the scan, like `recording`.
+    pub out_of_reach: usize,
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
     pub clears: usize,
@@ -935,7 +951,7 @@ mod tests {
         std::fs::create_dir_all(&kept).expect("make take");
         let kept = kept.to_string_lossy().into_owned();
         let went = dir.path().join("take0001").to_string_lossy().into_owned();
-        let (scanned, gone) = read_scanned(
+        let (scanned, gone, out_of_reach) = read_scanned(
             vec![clip(&kept, "all"), clip(&went, "all")],
             vec![went.clone()],
             &HashMap::new(),
@@ -947,6 +963,51 @@ mod tests {
             .collect();
         assert_eq!(folders, [kept.as_str()]);
         assert_eq!(gone, [went].into_iter().collect());
+        assert_eq!(out_of_reach, 0);
+    }
+
+    /// A scan while the take's drive is unplugged keeps its row as it is; one
+    /// with the drive back fills that row in, with no second one beside it.
+    /// The drive is a junction's target, so the test can take it away.
+    #[test]
+    fn a_queued_row_outlives_its_drive_being_unplugged() {
+        let dir = crate::test_support::Scratch::new("scan_drive_unplugged");
+        let (drive, unplugged) = (dir.path().join("drive"), dir.path().join("unplugged"));
+        let captures = dir.path().join("captures");
+        std::fs::create_dir_all(drive.join("take0000")).expect("make take");
+        native::sys::junction::create(&captures, &drive).expect("make link");
+        let folder = captures.join("take0000").to_string_lossy().into_owned();
+        let mut queued = row("5", &folder, "Queued");
+        queued.codec = RenderCodec::DnxHr;
+        let scan = |rows: Vec<RenderJobRuntime>, clips: Vec<ClipData>| {
+            let (found, gone, out_of_reach) =
+                read_scanned(clips, vec![folder.clone()], &HashMap::new(), None);
+            let mut next_id = 6;
+            let (rows, summary) =
+                merge_scan(rows, found, &gone, &|_| false, &defaults(), &mut next_id);
+            (rows, summary, out_of_reach)
+        };
+
+        std::fs::rename(&drive, &unplugged).expect("unplug");
+        // Unplugged before the walk, then between the walk and the look.
+        let (rows, summary, out_of_reach) = scan(vec![queued], Vec::new());
+        assert_eq!((summary.kept, summary.gone, out_of_reach), (1, 0, 1));
+        let (rows, summary, _) = scan(rows, vec![clip(&folder, "all")]);
+        assert_eq!((rows.len(), summary.kept, summary.gone), (1, 1, 0));
+
+        std::fs::rename(&unplugged, &drive).expect("plug back in");
+        let mut whole = clip(&folder, "all");
+        whole.frame_count = 9000;
+        let (rows, summary, out_of_reach) = scan(rows, vec![whole]);
+        assert_eq!((rows.len(), summary.added, out_of_reach), (1, 0, 0));
+        assert_eq!(
+            (rows[0].id.as_str(), rows[0].status.as_str()),
+            ("5", "Queued")
+        );
+        assert_eq!(
+            (rows[0].clip.frame_count, rows[0].codec),
+            (9000, RenderCodec::DnxHr)
+        );
     }
 
     /// #2365: a new recording at the path of a take that was rendered reads
@@ -986,7 +1047,7 @@ mod tests {
             };
             take_meta::write(&folder, &meta).expect("write history");
             let folder = take.to_string_lossy().into_owned();
-            let (scanned, _) = read_scanned(
+            let (scanned, _, _) = read_scanned(
                 vec![clip(&folder, "all")],
                 vec![folder.clone()],
                 &HashMap::new(),

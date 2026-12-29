@@ -288,6 +288,14 @@ pub fn scan_left_out_leaving(count: usize) -> String {
     )
 }
 
+/// Listed takes whose drive wasn't there during a scan, so their rows stayed.
+pub fn scan_kept_out_of_reach(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} kept in the list, their drive isn't connected (not deleted)",
+        counted(count, "take", "takes")
+    )
+}
+
 /// A scan found takes a capture is still writing and left them out of the
 /// list.
 pub fn scan_left_out_recording(count: usize) -> String {

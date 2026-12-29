@@ -402,6 +402,8 @@ export const RENDER_STRINGS = {
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
     scanGone: (n, queued) => (queued > 0 ? `${n} gone (${queued} ${queued === 1 ? 'was' : 'were'} queued)` : `${n} gone`),
+    // Listed takes the scan couldn't look at, so their rows stay.
+    scanOutOfReach: (n) => (n === 1 ? "1 kept (its drive isn't connected)" : `${n} kept (their drive isn't connected)`),
     // Clips a running capture hasn't finished, left out of the list.
     scanStillRecording: (n) => (n === 1
       ? "1 clip is still recording. Scan again when it's done."

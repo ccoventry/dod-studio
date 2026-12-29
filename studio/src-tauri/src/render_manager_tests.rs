@@ -8,11 +8,13 @@ const HANDOFF: StartBy = StartBy::Handoff {
     ends_seen: None,
     cancels_seen: None,
 };
+use super::scan_merge::ScannedTake;
 use super::*;
 use native::hlcr::autosave::{
     EndedRow, RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus,
 };
 use native::hlcr::scanner::ClipType;
+use std::collections::HashSet;
 
 /// A hand-off's refusal as the user reads it (#2011).
 fn handoff_refusal(manager: &RenderManager, error: String, clears_seen: Option<usize>) -> String {
