@@ -97,7 +97,7 @@ fn the_studio_window_saved_before_grows_by_what_its_default_did() {
     let [_, now] = STUDIO_SIZES;
     let restored = |saved, design| restored_size(studio_saved(saved, design), design);
     assert_eq!(restored(line(560, 320), Some(now)), Some(now));
-    assert_eq!(restored(line(1446, 1040), Some(now)), Some((1446, 1056)));
+    assert_eq!(restored(line(1446, 1040), Some(now)), Some((1446, 1280)));
     let own = Some((700, 500));
     assert_eq!(restored(line(800, 600), own), Some((800, 600)));
     // Saved since, the line says.
@@ -108,13 +108,13 @@ fn the_studio_window_saved_before_grows_by_what_its_default_did() {
     assert_eq!(restored(since, Some(now)), Some((600, 400)));
     // Not past the bottom of the screen, unless it was already.
     let rect = |y, h| Rect { x: 0, y, w: 560, h };
-    assert_eq!(above_the_bottom(now, rect(9, 320), 1080), now);
-    assert_eq!(above_the_bottom((560, 1096), rect(0, 1080), 1080).1, 1080);
-    assert_eq!(above_the_bottom((560, 336), rect(760, 320), 1080).1, 320);
-    assert_eq!(above_the_bottom((560, 336), rect(900, 320), 1080).1, 320);
+    assert_eq!(above_the_bottom(560, rect(9, 320), 1080), (9, 560));
+    assert_eq!(above_the_bottom(1320, rect(0, 1080), 1080), (0, 1080));
+    assert_eq!(above_the_bottom(560, rect(760, 320), 1080), (520, 560));
+    assert_eq!(above_the_bottom(560, rect(900, 320), 1080), (900, 560));
     let res = include_str!("../ui/DodStudio.res");
     assert!(
-        res.contains("\"tall\"\t\t\"336\""),
+        res.contains("\"tall\"\t\t\"560\""),
         "STUDIO_SIZES is the layout's"
     );
 }

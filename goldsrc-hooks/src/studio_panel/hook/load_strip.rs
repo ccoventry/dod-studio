@@ -69,7 +69,9 @@ pub(super) unsafe fn update(vgui: &Vgui, frame_vp: Vpanel) {
         let text = load_strip_text(demo, highlights, crate::demo_damage::tell::strip_line());
         let page = PAGE_OBJECTS
             .iter()
-            .map(|p| vpanel_of(p.load(Ordering::Acquire) as *mut c_void))
+            .enumerate()
+            .filter(|&(index, _)| is_tab(index))
+            .map(|(_, p)| vpanel_of(p.load(Ordering::Acquire) as *mut c_void))
             .find(|&vp| vp != 0 && vgui.visible(vp));
         let Some(strip) = find(vgui, frame_vp, page) else {
             // A layout edited before the strip existed: no room to make.

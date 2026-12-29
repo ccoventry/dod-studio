@@ -282,13 +282,15 @@ is the complete list):
   `Frame::SetSizeable`/`IsSizeable` are per-build addresses. See
   `src/window_layout.rs`.
 - **DoD Studio window** (`ds_ui_panel`): our own window in the game, a
-  GameUI `Frame` with a `PropertySheet` of tabs, like the Options window; its
-  Playback buttons drive the demo player like the VCR bar's, and the tab
-  borrows the bar's own time slider and label. By default
-  (`ds_ui_viewdemo_in_panel 1`), `viewdemo` opens it on Playback and parks
-  the bar off screen. A Console tab holds the real console's history and
-  input line, and the console key opens it (`ds_ui_console_in_panel 1`,
-  also on by default; `0` brings back the stock console). On a GameUI.dll
+  GameUI `Frame` with a `PropertySheet` of tabs, like the Options window.
+  Over the tabs, always in view, are the playback controls: the VCR bar's own
+  buttons, time slider and time label, borrowed, under the playing demo's
+  name. By default (`ds_ui_viewdemo_in_panel 1`), `viewdemo` opens the window
+  and parks the bar off screen. Under the tabs, also always in view, is the
+  console: the real one's history and input line, and a grip to give it more
+  or less of the window. The console key opens the window
+  (`ds_ui_console_in_panel 1`, also on by default; `0` brings back the stock
+  console). On a GameUI.dll
   build the window wasn't checked against it can't open, so the console key
   and `viewdemo` leave the stock console and VCR bar in use and say why once
   a session, with the DLL's timestamp and size

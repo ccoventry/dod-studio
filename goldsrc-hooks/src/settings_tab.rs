@@ -521,12 +521,12 @@ pub const AREAS: &[Area] = &[
             check(
                 console_name!("ui_viewdemo_in_panel"),
                 "viewdemo opens this window",
-                "viewdemo opens this window on Playback instead of the VCR bar.",
+                "viewdemo opens this window instead of the VCR bar.",
             ),
             check(
                 console_name!("ui_console_in_panel"),
                 "The console key opens this window",
-                "the console key opens this window on the Console tab.",
+                "the console key opens this window, with its console.",
             ),
             check(
                 console_name!("ui_resizable_windows"),

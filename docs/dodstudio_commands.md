@@ -143,9 +143,9 @@ for a diagnosis, whatever the cvar says; the cvar is the player's switch.
 | `ds_ui_demo_list_count_subfolders` | `0` | a folder row's demo count on the Demos tab includes its subfolders (the Settings tab's "Counts include subfolders"); `0` counts only the demos directly in it, and a folder with none there but some deeper reads "0 here, 12 inside" (Hide empty folders keeps it, since empty means none at any depth). Counted off the game thread, with a progress bar on the Demos tab; the hook log says how long each count took (`folder_counts:`) | same |
 | `ds_ui_demo_list_show_counts` | `0` (counting every folder slows the window on a big library) | folders are counted in the background, and folder rows on the Demos tab end in "(N demos)" (the game's own Load Demo window shows no counts either way). `0` counts nothing at all, so a folder opens with no progress bar and no second fill; `ds_ui_demo_list_hide_empty` and `_count_subfolders` need the counts, so they do nothing then and their Settings boxes hide | same, #787 |
 | `ds_demo_other_drives` | `1` | `viewdemo` and `playdemo` open a demo on another drive by its full path, as in `viewdemo "D:/folder/demo"`. The first time a drive is named its root (`D:\`) is added as a search path, last and under the hook's own path ID, and the rest of the path is opened under it; the game's own files are never looked for there. `0` leaves such a name to the game, which does not find it (the Anniversary file system asserts on the `:` and closes the game) | `goldsrc-hooks/src/demo_other_drives.rs`, #776 |
-| `ds_demo_show_load_progress` | `1` | while `viewdemo` is still reading a demo, the stock VCR bar shows a percent and a progress bar where its time label sits (the buffered span over the demo's own playback length, the Playback tab's number), hidden again once the console says "Demo file completely loaded.". Only on the bar layout DoD Studio's launch writes to `dod_addon\resource\DemoPlayerDialog.res` (`native/src/demo_bar_res.rs`, from the user's own `dod\resource` one or the stock `valve` one, never written back), so a game started without `-addons` or without Studio shows nothing; does nothing while `ds_ui_viewdemo_in_panel` is on, since the Playback tab shows it then | `goldsrc-hooks/src/demo_bar_progress.rs`, #465 |
-| `ds_ui_viewdemo_in_panel` | `1` | `viewdemo` opens the DoD Studio window (`ds_ui_panel`) on its Playback tab, which takes the VCR bar's time slider and time label; the stock bar stays off screen while this is on, with the window open or closed (ESC → DoD Studio opens the window again); `0` brings the stock bar back | `goldsrc-hooks/src/studio_panel/panel_toggles.rs`, #408 |
-| `ds_ui_console_in_panel` | `1` | the console key (`toggleconsole`) opens the DoD Studio window on its Console tab, which holds the real console's history, input line and Submit button; the key again goes back to the game and leaves the window open for the next ESC | `goldsrc-hooks/src/studio_panel/panel_toggles.rs`, #408 |
+| `ds_demo_show_load_progress` | `1` | while `viewdemo` is still reading a demo, the stock VCR bar shows a percent and a progress bar where its time label sits (the buffered span over the demo's own playback length, the DoD Studio window's number), hidden again once the console says "Demo file completely loaded.". Only on the bar layout DoD Studio's launch writes to `dod_addon\resource\DemoPlayerDialog.res` (`native/src/demo_bar_res.rs`, from the user's own `dod\resource` one or the stock `valve` one, never written back), so a game started without `-addons` or without Studio shows nothing; does nothing while `ds_ui_viewdemo_in_panel` is on, since that window shows it then | `goldsrc-hooks/src/demo_bar_progress.rs`, #465 |
+| `ds_ui_viewdemo_in_panel` | `1` | `viewdemo` opens the DoD Studio window (`ds_ui_panel`), whose playback controls take the VCR bar's buttons, time slider and time label; the stock bar stays off screen while this is on, with the window open or closed (ESC → DoD Studio opens the window again); `0` brings the stock bar back | `goldsrc-hooks/src/studio_panel/panel_toggles.rs`, #408 |
+| `ds_ui_console_in_panel` | `1` | the console key (`toggleconsole`) opens the DoD Studio window, whose console is the real one's history, input line and Submit button; the key with the window on screen, whatever tab it is on, goes back to the game and leaves the window open for the next ESC | `goldsrc-hooks/src/studio_panel/panel_toggles.rs`, #408 |
 | `ds_ui_resizable_windows` | `1` | every GameUI window (VCR bar, events list, Load Demo, Options...) can be resized by its edges, like the console; its controls stretch as far as their `.res` `autoResize`/`pinCorner` allow. `0` puts back the ones it changed | `goldsrc-hooks/src/window_layout.rs`, #408 |
 | `ds_ui_remember_layout` | `1` | each GameUI window comes back where it was left, and at its size when resizable, after the game restarts; kept in `%APPDATA%\dod-studio\goldsrc_hooks_windows.txt` | same |
 | `ds_ui_review_keys` | `1` | Review highlights answers on the game screen: while a highlight plays and at its end, where the review pauses, a box lists Y Yes, M Maybe, N No, R Replay, B Back, Space Next (on without answering), S Stop: one key for each of the Review tab's buttons, in their order. An answer while the highlight plays ends it and moves on (#1141). For 1 s after each highlight starts playing Y, M, N, R, B, Space, PgUp and PgDn are greyed and do nothing, so a double press can't answer the next one unseen; X, Up/Down, S and E work through it (#1744). E opens a small form over the demo for the kill range and note (#1139; Tab between boxes, Enter saves, Esc cancels; the answer keys do nothing while it shows), X turns X-ray (`ds_spec_xray_show`) off, or back on at the value it last had, and the box says which, Up and Down play the highlight one step faster or slower through the VCR bar's speeds (0.25x, 0.5x, 1x, 2x, 4x, #1437; the box says the speed when it isn't 1x; a speed chosen this way wins over the fast-forward over gaps until the highlight ends, and every highlight starts at 1x; `ds_demo_review faster` and `slower` do the same from any bind), PgDn and PgUp go to the first highlight of the next or previous demo, leaving the ones skipped unanswered and counted as left to answer (#1601; greyed in a review of one demo and, like Back and Next, for the first second; `ds_demo_review next demo` and `back demo` from any bind), and ESC still opens the DoD Studio window's Review tab. The keys work only during a review highlight and while keys go to the game: never while typing in the console, chat or a window's box, and at any other time each key does what it always does. They take no bind, so `config.cfg` is untouched. `0` opens the Review tab at each highlight's end instead (#660) | `goldsrc-hooks/src/review_keys.rs` |
@@ -837,20 +837,24 @@ matched anything this session, so a typo no longer fails silently. See
 ### `ds_ui_panel`
 
 Opens DoD Studio's own window in the game, or closes it if it's open. It sits
-with GameUI's windows, so press ESC for the menu to see it. Real tabs, like the
-Options and Find Servers windows (Playback, Demos, Highlights, Console,
-Settings, Commands, Review), and never narrower than its tabs. In a bigger
-window the lists, the console and the long boxes grow, and everything else
-stays beside its label. On the 25th Anniversary build, whose text grows with
+with GameUI's windows, so press ESC for the menu to see it. The playback
+controls are along the top and the console along the bottom, both always in
+view, with real tabs between them, like the Options and Find Servers windows
+(Demos, Highlights, Settings, Commands, Review); the window is never smaller
+than they need (#899). In a bigger window the lists, the console and the long
+boxes grow, and everything else stays beside its label. The grip between the
+tabs and the console, dragged up or down, shares the height between them, and
+stays where it was left after a restart (with `ds_ui_remember_layout 1`); in
+the smallest window the console is its input line alone. On the 25th Anniversary build, whose text grows with
 the screen above 720 lines, the whole layout grows with the text as far as the
-window has room for it (#899). The Playback buttons do what the VCR bar's do,
-so a demo has to be playing under `viewdemo`; the tab also shows the bar's own
-time slider and time label, and while the demo player is still reading the
-demo, how far it has got (#465). The Console tab holds the real console's
-history, input line and Submit button (Enter submits), and a **Hook status**
-button that runs `ds_debug_status` (on a Studio tab of its own until #899).
-The slider, the time label and the console's controls are the original ones,
-lent by their windows while ours is open and handed back when it closes.
+window has room for it (#899). The playback controls start with the name of
+the demo playing. Their buttons do what the VCR bar's do, so a demo has to be
+playing under `viewdemo`. The console has the real console's history, input
+line and Submit button (Enter submits), and a **Hook status** button that runs
+`ds_debug_status`. The slider, the time label, the VCR bar's buttons from Start
+to Stop, with the icons they have there, and the console's controls are the
+original ones, lent by their windows while ours is open and handed back when it
+closes; with no VCR bar to lend its buttons, ones with text stand in for them.
 The Demos tab lists the demos, with each one's map and date, and loads one
 with no demo playing. Click a column heading to sort by it; the boxes above
 filter by name or map (Search), map, HLTV or POV, and age in days.
@@ -914,8 +918,10 @@ new setting is one row there, and a test fails while `Commands.txt` has a
 setting the tab neither lists nor leaves out on purpose.
 `ds_ui_panel [1|0|reset|<tab>]`: bare opens or closes it, `1` opens, `0`
 closes, `reset` writes the default layouts back and rebuilds the window, and a
-tab's name (`ds_ui_panel highlights`) opens it on that tab. With
-`ds_ui_viewdemo_in_panel 1`, a bare `viewdemo` opens the Playback tab.
+tab's name (`ds_ui_panel highlights`) opens it on that tab; `playback` and
+`console`, tabs until #899, open it on the tab it was on, `console` with the
+keyboard on its input line. With `ds_ui_viewdemo_in_panel 1`, a bare `viewdemo`
+opens the window.
 
 The hook also writes DoD Studio's main menu to `dod_addon\resource\GameMenu.res`
 (DoD Studio, Resume/Disconnect in a demo, Options, Quit), shown when the game
@@ -923,13 +929,13 @@ is launched with `-addons` (#412); `dod\resource`'s menu is never written, and a
 `dod_addon` menu without the "DoD Studio" mark is left alone.
 
 The layouts are in `dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` when the game has no `-addons`, or while only that one exists, as before #415): `DodStudio.res` for the window and
-one per tab (`Playback.res`, `Demos.res`, `Highlights.res`, `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and `ReviewForm.res` for the review's kill range and note form (#1139), written
+one each for the playback controls, the console and the tabs (`Playback.res`, `Console.res`, `Demos.res`, `Highlights.res`, `Settings.res`, `Commands.res`, `Review.res`), and `ReviewForm.res` for the review's kill range and note form (#1139), written
 the first time and never overwritten. The empty `...Slot` controls in
-`Playback.res` and `Console.res` mark where the lent controls go. Edit a tab in-game with Ctrl+Shift+Alt+B on it, then
+`Playback.res` and `Console.res`, and `Playback.res`'s own buttons from Start to Stop, mark where the lent controls go. Edit a tab in-game with Ctrl+Shift+Alt+B on it, then
 Save; give the window its default size first, since Save writes the places the
 controls have at the window's size now. A button's `Command` can be a VCR command (`play`, `pause`, `faster`,
 `slower`, `stepf`, `stepb`, `start`, `end`, `stop`, `load`, `events`, `save`)
-or `engine <console command>`. See `src/studio_panel.rs` (#408).
+or `engine <console command>`; on a button of ours in the place of a lent one, a VCR command has `vcr ` in front (`vcr play`), which tells it from the lent one's. See `src/studio_panel.rs` (#408).
 
 ## Stock settings the hook extends
 

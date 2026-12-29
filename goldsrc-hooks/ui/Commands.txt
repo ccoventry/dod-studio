@@ -199,9 +199,9 @@ DOD STUDIO WINDOW
   ds_ui_panel [1|0|reset|<tab>]
       Open (1) or close (0) this window; bare toggles it; reset restores the default layouts; a tab's name (highlights) opens that tab.
   ds_ui_viewdemo_in_panel 0/1
-      viewdemo opens this window on Playback instead of the VCR bar.
+      viewdemo opens this window, whose playback controls replace the VCR bar.
   ds_ui_console_in_panel 0/1
-      The console key opens this window on the Console tab.
+      The console key opens this window, whose console replaces the game's.
   ds_ui_resizable_windows 0/1
       Every game window can be resized by its edges.
   ds_ui_remember_layout 0/1

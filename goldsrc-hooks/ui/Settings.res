@@ -1158,7 +1158,7 @@
 		"enabled"		"1"
 		"labelText"		"viewdemo opens this window"
 		"textAlignment"		"west"
-		"helptext"		"ds_ui_viewdemo_in_panel: viewdemo opens this window on Playback instead of the VCR bar."
+		"helptext"		"ds_ui_viewdemo_in_panel: viewdemo opens this window instead of the VCR bar."
 	}
 	"cvar_ds_ui_console_in_panel"
 	{
@@ -1172,7 +1172,7 @@
 		"enabled"		"1"
 		"labelText"		"The console key opens this window"
 		"textAlignment"		"west"
-		"helptext"		"ds_ui_console_in_panel: the console key opens this window on the Console tab."
+		"helptext"		"ds_ui_console_in_panel: the console key opens this window, with its console."
 	}
 	"cvar_ds_ui_resizable_windows"
 	{

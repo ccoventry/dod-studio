@@ -11,12 +11,12 @@
 //! (`studio_panel/hook/demo_bar_progress.rs`) writes `n%` into the label,
 //! sets the bar and shows both; once loaded they hide again and the time
 //! label shows through. The percent is the one the DoD Studio window's
-//! Playback tab shows: the buffered span over the demo's own playback length.
+//! playback strip shows: the buffered span over the demo's own playback length.
 //!
 //! On by default like `ds_ui_viewdemo_in_panel`: without the layout
 //! Studio ships there is nothing to show, so it costs nothing elsewhere.
 //! With `ds_ui_viewdemo_in_panel 1` the bar is parked off screen and the
-//! Playback tab shows the progress instead, so this does nothing then.
+//! playback strip shows the progress instead, so this does nothing then.
 
 #![cfg_attr(
     not(target_arch = "x86"),

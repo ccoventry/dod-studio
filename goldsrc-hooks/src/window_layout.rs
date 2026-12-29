@@ -255,7 +255,7 @@ struct Saved {
 
 /// The default size of DoD Studio's window until #899, and
 /// since.
-const STUDIO_SIZES: [(i32, i32); 2] = [(560, 320), (560, 336)];
+const STUDIO_SIZES: [(i32, i32); 2] = [(560, 320), (560, 560)];
 
 /// `saved` for DoD Studio's window, which had no design in its line before
 /// #899: it was saved from the default size of then, or from the player's own
@@ -289,11 +289,15 @@ fn restored_size(saved: Saved, design: Option<(i32, i32)>) -> Option<(i32, i32)>
     }
 }
 
-/// `size` for a window put back at `saved` on a screen `screen_tall` tall: no
-/// taller than it was saved when it would pass the bottom.
-fn above_the_bottom(size: (i32, i32), saved: Rect, screen_tall: i32) -> (i32, i32) {
-    let room = (screen_tall - saved.y).max(saved.h);
-    (size.0, size.1.min(room))
+/// The top and the height of a window put back `tall` pixels tall at `saved`,
+/// on a screen `screen_tall` tall: one that would pass the bottom, and didn't
+/// when it was saved, moves up, and is no taller than the screen.
+fn above_the_bottom(tall: i32, saved: Rect, screen_tall: i32) -> (i32, i32) {
+    if saved.y + tall <= screen_tall || saved.y + saved.h > screen_tall {
+        return (saved.y, tall);
+    }
+    let tall = tall.min(screen_tall);
+    (screen_tall - tall, tall)
 }
 
 /// `module/name<TAB>x y w h [design_w design_h]`, one window per line.
@@ -716,14 +720,19 @@ mod hook {
                     if let Some(&want) = saved.get(&window.key) {
                         let (mut sw, mut sh) = (0, 0);
                         screen(api.surface, &mut sw, &mut sh);
-                        let at = on_screen(want.at, sw, sh);
-                        let size = if ours.is_some() {
-                            restored_size(studio_saved(want, ours), designed)
-                                .map(|size| above_the_bottom(size, at, sh))
+                        let mut at = on_screen(want.at, sw, sh);
+                        let want = if ours.is_some() {
+                            studio_saved(want, ours)
                         } else {
-                            restored_size(want, designed)
+                            want
                         };
-                        let size = size.filter(|_| api.sizeable(frame));
+                        let mut size =
+                            restored_size(want, designed).filter(|_| api.sizeable(frame));
+                        if ours.is_some()
+                            && let Some((_, tall)) = &mut size
+                        {
+                            (at.y, *tall) = above_the_bottom(*tall, at, sh);
+                        }
                         if let Some((w, h)) = size {
                             set_size(api.panel, vp, w, h);
                             if let Some(design) = &window.design {
@@ -772,6 +781,31 @@ mod hook {
         }
     }
 
+    pub(super) fn remembered_number(key: &str) -> Option<i32> {
+        STATE.with(|cell| {
+            let state = cell.try_borrow().ok()?;
+            state.saved.as_ref()?.get(key).and_then(number)
+        })
+    }
+
+    pub(super) fn remember_number(key: &str, n: i32) {
+        STATE.with(|cell| {
+            let Ok(mut state) = cell.try_borrow_mut() else {
+                return;
+            };
+            let frame = state.frame;
+            // Nothing read yet, or `ds_ui_remember_layout 0`.
+            if !remember() {
+                return;
+            }
+            let Some(saved) = state.saved.as_mut() else {
+                return;
+            };
+            saved.insert(key.to_string(), number_line(n));
+            state.changed_at = Some(frame);
+        });
+    }
+
     pub(super) fn poll() {
         STATE.with(|cell| {
             let Ok(mut state) = cell.try_borrow_mut() else {
@@ -809,6 +843,39 @@ mod hook {
             state.install = install;
         });
     }
+}
+
+/// A number kept beside the windows' places, under a name that is no window's,
+/// as a line of the same shape: an older hook then keeps it in the file.
+fn number_line(n: i32) -> Saved {
+    let at = Rect {
+        x: n,
+        y: 0,
+        w: 1,
+        h: 1,
+    };
+    Saved { at, design: None }
+}
+
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window remembers a number")
+)]
+fn number(saved: &Saved) -> Option<i32> {
+    (saved.design.is_none() && (saved.at.w, saved.at.h) == (1, 1)).then_some(saved.at.x)
+}
+
+/// The number [`remember_number`] kept under `key`.
+#[cfg(target_arch = "x86")]
+pub(crate) fn remembered_number(key: &str) -> Option<i32> {
+    hook::remembered_number(key)
+}
+
+/// Keeps `n` under `key` for the next session, while `ds_ui_remember_layout`
+/// is on.
+#[cfg(target_arch = "x86")]
+pub(crate) fn remember_number(key: &str, n: i32) {
+    hook::remember_number(key, n);
 }
 
 /// Walks GameUI's windows every few frames, from `commands::poll`. Waits for
