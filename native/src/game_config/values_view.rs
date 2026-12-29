@@ -47,8 +47,10 @@ pub struct SettingValueRow {
     pub batch_sets: Option<ValueSourceRow>,
     /// Live only, in place of [`Self::batch_sets`] when no batch command
     /// states it: what a newly started game sets this to, when that is not
-    /// [`Self::applies`]. A batch in a game already open doesn't run the
-    /// configs again, so it is not what a batch sets.
+    /// [`Self::applies`]. Not counted as what a batch sets: a Seek Between
+    /// Clips batch runs the configs again before each demo, but not when one
+    /// has a line that shouldn't run twice (`patch::configs_again`), and a
+    /// patched batch never does.
     pub start_sets: Option<ValueSourceRow>,
     /// Live only: the configs or the in-game settings state this setting, and
     /// the game has neither the value they ended on nor one of a batch's

@@ -188,6 +188,11 @@ fn pause_at_clip_end(lines: &[&str], end: &ClipEnd) -> Vec<String> {
     out
 }
 
+/// The window setting a watch sends: the game stays in front.
+pub fn window_lines() -> Vec<String> {
+    vec![format!("{STAY_BEHIND} 0")]
+}
+
 /// What is sent to the game for a watch, open or just started: stop what it
 /// is doing and load the helper cfg (`batch_reuse::REUSE_LINES`, as a batch in
 /// the open game does), stay in front, the Players' box (#428), then the
@@ -200,7 +205,7 @@ pub fn watch_lines(
     let early: Vec<String> = crate::patch::batch_reuse::REUSE_LINES
         .iter()
         .map(|l| l.to_string())
-        .chain(std::iter::once(format!("{STAY_BEHIND} 0")))
+        .chain(window_lines())
         .collect();
     let mut lines = crate::game_handoff::with_player_overrides(early, player_overrides, hook_dll);
     lines.extend(crate::patch::runtime_batch::start_lines(batch));

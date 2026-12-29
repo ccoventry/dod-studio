@@ -96,6 +96,7 @@ pub use panel_toggles::{
 };
 #[cfg(test)]
 pub(crate) use saved_settings::READ_AT_START;
+pub(crate) use saved_settings::send_saved_settings_again;
 pub(crate) use saved_settings::start_value;
 use saved_settings::*;
 

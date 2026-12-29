@@ -1159,7 +1159,7 @@ fn normalise(path: &Path) -> PathBuf {
 /// with `/` ("invalid path"), one with more than one `.` ("invalid
 /// filename"), and one not ending in `.cfg` or `.rc` ("not a .cfg or .rc
 /// file"); it adds no extension.
-fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
+pub(super) fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
     let name = unquote(target);
     if name.is_empty()
         || ['\\', ':', '~'].iter().any(|c| name.contains(*c))

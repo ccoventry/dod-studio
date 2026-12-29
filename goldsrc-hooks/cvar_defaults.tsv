@@ -2,6 +2,7 @@
 # commands/registration_tests.rs holds it to commands/install.rs, and prints the lines it should have.
 # Studio's Show Setting Values reads it (native/src/game_config/cvar_defaults.rs).
 # ds_hd_enabled is left out: it starts on only in an install with HD textures.
+ds_capture_rerun_configs	=1
 ds_capture_run_in_background	=0
 ds_capture_stay_behind	=0
 ds_debug_cloak_instead	=0

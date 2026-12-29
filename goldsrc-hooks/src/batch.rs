@@ -62,6 +62,7 @@
 //!
 //! Commands and [`poll`] run on the game's main thread.
 
+pub(crate) mod configs_again;
 mod late_load;
 
 use lock_recover::lock_or_recover;
@@ -130,6 +131,9 @@ pub(crate) struct DemoPlan {
 pub(crate) struct Plan {
     pub demos: Vec<DemoPlan>,
     pub end: Vec<String>,
+    /// The lines to run after the game's own configs, which then run again
+    /// before each demo; `None` when Studio didn't ask for that.
+    pub after_configs: Option<Vec<String>>,
 }
 
 fn time(raw: &str, number: usize) -> Result<f64, String> {
@@ -182,6 +186,9 @@ pub(crate) fn parse(text: &str) -> Result<Plan, String> {
             if let Some(demo) = plan.demos.last_mut() {
                 demo.handed = DemoStamp::parse(stamp);
             }
+            continue;
+        }
+        if configs_again::read_line(trimmed, &mut plan.after_configs) {
             continue;
         }
         if trimmed.is_empty() || trimmed.starts_with("//") {
@@ -370,6 +377,9 @@ impl Cursor {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
+    /// The game's own configs sent; waiting `frames` frames for them to run
+    /// before the demo loads (`configs_again`).
+    Configs { frames: u32 },
     /// `viewdemo` sent; waiting for the demo to be read.
     Loading {
         since: Instant,
@@ -538,8 +548,9 @@ fn refused_line(line: &str) -> String {
     format!("the engine refused: {}", crate::command_mask::masked(line))
 }
 
-/// Loads demo `at`, or ends the batch after the last. One that isn't the
-/// file Studio checked any more is skipped (#1978).
+/// Goes to demo `at`, or ends the batch after the last. One that isn't the
+/// file Studio checked any more is skipped (#1978). A batch that asks for it
+/// gets the game's own configs first (`configs_again`).
 fn go_to(guard: &mut Option<Batch>, at: usize) {
     let Some(batch) = guard.as_mut() else { return };
     if at >= batch.plan.demos.len() {
@@ -552,6 +563,16 @@ fn go_to(guard: &mut Option<Batch>, at: usize) {
         skip(guard, demo_check::CHANGED.into());
         return;
     }
+    if !configs_again::send(batch) {
+        load(guard);
+    }
+}
+
+/// Sends the current demo's `viewdemo`.
+fn load(guard: &mut Option<Batch>) {
+    let Some(batch) = guard.as_mut() else { return };
+    let at = batch.at;
+    let demo = batch.plan.demos[at].demo.clone();
     let dod = crate::texture_hires::game_dir();
     match crate::review_load::viewdemo_line(&dod.to_string_lossy(), &demo) {
         Ok(line) if run(line.trim_end()) => {
@@ -657,6 +678,7 @@ pub fn poll() {
     };
     let Some(batch) = guard.as_mut() else { return };
     match batch.phase.clone() {
+        Phase::Configs { frames } => configs_again::poll(&mut guard, frames + 1),
         Phase::Loading {
             since,
             frames,
@@ -1044,6 +1066,7 @@ pub unsafe extern "C" fn command() {
         None => match lock().as_ref() {
             Some(b) => {
                 let what = match &b.phase {
+                    Phase::Configs { .. } => "running the configs again".to_string(),
                     Phase::Loading { .. } => "loading".to_string(),
                     Phase::Held { .. } => "held between clips".to_string(),
                     Phase::WaitingForRecording { since, .. } => format!(

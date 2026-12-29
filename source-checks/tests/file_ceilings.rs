@@ -124,7 +124,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
     // helper, so what a batch says on its own is tagged [DoD Studio] and a
     // reply to its command is not (9 lines, on top of #1955's 1105).
-    ("goldsrc-hooks/src/batch.rs", 1114),
+    // Raised from 1114 to 1137 by the configs' rerun: its phase, its lines in
+    // the batch file and the load split from `go_to`, so the configs can run
+    // in between. The rest is in batch/configs_again.rs.
+    ("goldsrc-hooks/src/batch.rs", 1137),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),

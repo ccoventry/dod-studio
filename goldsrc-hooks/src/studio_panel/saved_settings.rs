@@ -176,6 +176,20 @@ pub(super) fn apply_saved_settings() {
     }
 }
 
+/// Sends the saved settings again, after a capture batch has run the game's
+/// own configs again (`batch::configs_again`): the game got them after its
+/// configs the first time too. What Reset puts back stays as first noted.
+pub(crate) fn send_saved_settings_again() {
+    let Ok(text) = std::fs::read_to_string(settings_path()) else {
+        return;
+    };
+    for (name, value) in text.lines().filter_map(settings_line) {
+        if let Ok(line) = std::ffi::CString::new(format!("{name} {value}\n")) {
+            crate::engine::client_cmd(&line);
+        }
+    }
+}
+
 /// A cvar's value as text (an HD style is a word, not a number), or `None`
 /// while it doesn't exist or isn't one [`settings_line`] would keep.
 pub(super) fn cvar_text(name: &CStr) -> Option<String> {

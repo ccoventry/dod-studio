@@ -190,6 +190,8 @@ CAPTURE
       Run a DoD Studio capture batch on the original demos, seeking between clips (Studio sends this).
   ds_capture_schedule load "<file>"|clear
       Run the commands in a schedule file at their demo times, from the hook (#434, R&D).
+  ds_capture_rerun_configs 0/1
+      Run your autoexec.cfg and config.cfg again before each demo of a capture batch, so every demo starts from the same settings.
   ds_capture_run_in_background 0/1
       Run at full speed while another window is in front, so a capture batch doesn't need the screen.
   ds_capture_stay_behind 0/1

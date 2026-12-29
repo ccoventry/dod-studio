@@ -79,6 +79,8 @@
 //!   speaker icon off the players' overview map icons (#677).
 //! - `demo_scope`: `ds_hud_show_scope`, which draws the sniper scope
 //!   while a demo plays, in-eye with the watched player's rifle (#307).
+//! - `batch::configs_again`: `ds_capture_rerun_configs`, the game's own
+//!   start-up configs again before each demo of a capture batch.
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind

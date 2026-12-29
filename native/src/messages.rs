@@ -19,6 +19,7 @@ pub mod batch_problems;
 pub mod bsp;
 pub mod capture_folders;
 pub mod cloud;
+pub mod configs_again;
 pub mod decal_probe;
 pub mod demo_bar_res;
 pub mod demo_files;

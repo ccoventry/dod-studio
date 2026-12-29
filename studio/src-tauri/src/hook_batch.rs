@@ -72,9 +72,12 @@ pub fn prepare(
     config: &PatcherConfig,
     trimmed: &HashMap<String, PathBuf>,
 ) -> Result<RuntimeBatch, String> {
-    prepare_as(jobs, streaks, config, trimmed, batch_file_path(), |text| {
-        text
-    })
+    let kind = BatchKind {
+        path: batch_file_path(),
+        window: native::patch::runtime_batch::window_lines(config.keep_game_behind),
+        shape: |text| text,
+    };
+    prepare_as(jobs, streaks, config, trimmed, kind)
 }
 
 /// [`prepare`] for Watch in Game (#2113): the same batch without its
@@ -86,21 +89,35 @@ pub fn prepare_watch(
     config: &PatcherConfig,
     trimmed: &HashMap<String, PathBuf>,
 ) -> Result<RuntimeBatch, String> {
-    let path = native::shared::paths::get_appdata_dir().join(native::patch::watch_batch::FILE_NAME);
-    prepare_as(jobs, streaks, config, trimmed, path, |text| {
-        native::patch::watch_batch::watch_file(&text)
-    })
+    let kind = BatchKind {
+        path: native::shared::paths::get_appdata_dir().join(native::patch::watch_batch::FILE_NAME),
+        window: native::patch::watch_batch::window_lines(),
+        shape: |text: String| native::patch::watch_batch::watch_file(&text),
+    };
+    prepare_as(jobs, streaks, config, trimmed, kind)
 }
 
-/// [`prepare`], writing to `path` the batch file `shape` makes of a
-/// capture's.
+/// What a capture's batch and a watch's differ by.
+struct BatchKind<Shape> {
+    /// Where the batch file is written.
+    path: PathBuf,
+    /// The lines that say where the game's window goes.
+    window: Vec<String>,
+    /// Makes the batch file of a capture's.
+    shape: Shape,
+}
+
+/// [`prepare`], for either kind of batch.
 fn prepare_as(
     jobs: &[PatchJob],
     streaks: &[CaptureStreak],
     config: &PatcherConfig,
     trimmed: &HashMap<String, PathBuf>,
-    path: PathBuf,
-    shape: impl FnOnce(String) -> String,
+    BatchKind {
+        path,
+        window,
+        shape,
+    }: BatchKind<impl FnOnce(String) -> String>,
 ) -> Result<RuntimeBatch, String> {
     let Some(dll) = config.goldsrc_hooks_dll() else {
         return Err(crate::messages::preview::HOOK_DLL_NOT_INSTALLED_FOR_BATCH.into());
@@ -177,6 +194,13 @@ fn prepare_as(
     }
     // Last, so a copy made just now is there to look at (#1978).
     let text = native::patch::handed_demos::batch_with_checks(&text);
+    let after_configs = native::patch::configs_again::lines_after(
+        window,
+        config.player_overrides,
+        !in_place.is_empty(),
+    );
+    let text =
+        native::patch::configs_again::batch_with_configs(text, &dll, &dod_dir, &after_configs);
     if let Err(e) = std::fs::write(&path, text) {
         native::patch::source_copies::remove_all(copies.iter().map(|c| c.copy.as_path()));
         return Err(crate::messages::preview::could_not_write_batch_file(

@@ -111,6 +111,9 @@ pub fn game_to_reuse(facts: &ReuseFacts) -> Result<u32, String> {
     Ok(pid)
 }
 
+/// The line that loads the batch's helper cfg in a game that is open.
+pub const HELPER_CFG_LINE: &str = "exec dodstudio_helper.cfg";
+
 /// Sent to a reused game ahead of the batch's own early lines: stop whatever
 /// it is doing (a review, an earlier batch, a demo), and load the helper cfg
 /// with the batch's aliases, which a launch gets from `+exec` on its command
@@ -121,7 +124,7 @@ pub const REUSE_LINES: &[&str] = &[
     "ds_demo_review stop",
     "ds_capture_batch stop",
     "disconnect",
-    "exec dodstudio_helper.cfg",
+    HELPER_CFG_LINE,
 ];
 
 /// Sent to a reused game when its batch ends or is cancelled: the batch's

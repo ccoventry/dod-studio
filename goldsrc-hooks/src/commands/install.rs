@@ -272,6 +272,11 @@ pub fn install() {
     if let Some(background) = register(crate::run_in_background::NAME, "0") {
         crate::run_in_background::CVAR.set(background);
     }
+    // On by default: it only runs files a fresh game runs anyway, in a batch
+    // whose file asks for it.
+    if let Some(configs) = register(crate::batch::configs_again::NAME, "1") {
+        crate::batch::configs_again::SETTING.set_cvar(configs);
+    }
     if let Some(times) = register(crate::frame_times::NAME, "0") {
         crate::frame_times::CVAR.set(times);
     }

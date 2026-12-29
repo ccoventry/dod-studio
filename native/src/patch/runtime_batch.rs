@@ -215,15 +215,21 @@ pub fn batch_file_playing(
 /// off the game stays in front, and the setting goes to 0 in case a game left
 /// from an earlier batch (#666) still has it on.
 pub fn early_lines(keep_game_behind: bool) -> Vec<String> {
-    use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND};
-    let mut lines = vec![
-        format!("{RUN_IN_BACKGROUND} 1"),
-        format!("{STAY_BEHIND} {}", u8::from(keep_game_behind)),
-    ];
+    let mut lines = window_lines(keep_game_behind);
     if keep_game_behind {
         lines.push(format!("{BATCH_COMMAND} away"));
     }
     lines
+}
+
+/// The two settings of [`early_lines`], which `patch::configs_again` sends
+/// again after the game's configs.
+pub fn window_lines(keep_game_behind: bool) -> Vec<String> {
+    use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND};
+    vec![
+        format!("{RUN_IN_BACKGROUND} 1"),
+        format!("{STAY_BEHIND} {}", u8::from(keep_game_behind)),
+    ]
 }
 
 /// The console line that starts `batch`'s file: sent once a launched game has

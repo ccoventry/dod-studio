@@ -78,6 +78,7 @@ fn a_batch_skips_a_changed_demo_and_goes_on() {
             plan: Plan {
                 demos,
                 end: vec!["the end".to_string()],
+                after_configs: None,
             },
             at: 0,
             phase: Phase::Playing {
@@ -136,6 +137,71 @@ fn a_demos_check_line_gives_its_file_as_studio_saw_it() {
     assert!(first.is_some());
     assert_eq!(handed, [first, None, None]);
     assert!(demo_check::BATCH_LINE.starts_with("//"));
+}
+
+/// A hook DLL older than these lines skips them with the other comments.
+#[test]
+fn a_batch_asks_for_the_configs_with_the_lines_to_run_after_them() {
+    let plan = parse(&file(&[
+        "//configs",
+        "//after_configs\texec dodstudio_helper.cfg",
+        "//after_configs\tds_capture_stay_behind 1",
+        "demo\tC:/demos/a.dem",
+        "next\t10",
+    ]))
+    .unwrap();
+    assert_eq!(
+        plan.after_configs.as_deref(),
+        Some(
+            [
+                "exec dodstudio_helper.cfg".to_string(),
+                "ds_capture_stay_behind 1".to_string()
+            ]
+            .as_slice()
+        )
+    );
+    assert_eq!(plan.demos.len(), 1);
+    for line in [configs_again::ASK_LINE, configs_again::AFTER_LINE] {
+        assert!(line.starts_with("//"));
+    }
+
+    let not_asked = parse(&file(&["demo\tC:/demos/a.dem", "next\t10"])).unwrap();
+    assert_eq!(not_asked.after_configs, None);
+}
+
+/// Once the configs have run, Studio's lines go out and then the demo loads.
+#[test]
+fn the_demo_loads_after_the_configs_and_studios_lines() {
+    let dod = crate::texture_hires::game_dir();
+    let mut guard = Some(Batch {
+        plan: Plan {
+            demos: vec![DemoPlan {
+                demo: dod.join("a.dem").to_string_lossy().into_owned(),
+                ..DemoPlan::default()
+            }],
+            after_configs: Some(vec!["ds_capture_stay_behind 1".to_string()]),
+            ..Plan::default()
+        },
+        at: 0,
+        phase: Phase::Configs { frames: 0 },
+        started: Instant::now(),
+        skipped: Vec::new(),
+    });
+    RAN.with(|ran| ran.borrow_mut().clear());
+    // The configs get a whole frame to run in first.
+    configs_again::poll(&mut guard, 1);
+    assert_eq!(
+        guard.as_ref().map(|b| b.phase.clone()),
+        Some(Phase::Configs { frames: 1 })
+    );
+    assert!(RAN.with(|ran| ran.borrow().is_empty()));
+    configs_again::poll(&mut guard, 2);
+    let ran = RAN.with(|ran| std::mem::take(&mut *ran.borrow_mut()));
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    assert_eq!(ran[0], "ds_capture_stay_behind 1");
+    assert!(ran[1].contains("viewdemo"), "{ran:?}");
+    let batch = guard.expect("the batch goes on");
+    assert!(matches!(batch.phase, Phase::Loading { .. }));
 }
 
 #[test]
