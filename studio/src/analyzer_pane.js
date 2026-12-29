@@ -19,6 +19,7 @@ import { STRINGS } from './strings.js';
 import { analyzerLoadingView, analyzerLoadingHtml } from './analyzer_loading.js';
 import { escapeHtml as esc } from './html.js';
 import { startAnalyzerReport, showReport, initReportTabs } from './analyzer_report.js';
+import { startAnalyzerCopyMenu } from './analyzer_copy_menu.js';
 import { fileNameOf } from './path_display.js';
 import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
@@ -94,6 +95,7 @@ export function initAnalyzerPane(explorer = {}) {
   }
 
   initReportTabs();
+  startAnalyzerCopyMenu(document.querySelector('#analyzer-tab-content'));
 
   startAnalyzerBrowser({ ...explorer, openDemo: loadAnalyzerDemo });
 }

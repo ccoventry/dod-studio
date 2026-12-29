@@ -341,7 +341,7 @@ function renderScoreboardRow(p, color) {
   const preDemoBadge = p.has_pre_demo_activity ? ` <span title="${STRINGS.ANALYZER.PRE_DEMO_ACTIVITY_TITLE}" style="color:#ffb74d;">*</span>` : '';
   const rowColor = isSelected ? '#ffffff' : color;
   return `
-    <tr class="scoreboard-player-row" data-player-id="${esc(p.id)}" style="color:${rowColor};cursor:pointer;${isSelected ? 'background:rgba(255,255,255,0.08);' : ''}">
+    <tr class="scoreboard-player-row" data-player-id="${esc(p.id)}" data-player-name="${esc(p.name)}" style="color:${rowColor};cursor:pointer;${isSelected ? 'background:rgba(255,255,255,0.08);' : ''}">
       <td>${esc(p.name)}${povBadge}${reconnBadge}${preDemoBadge}</td>
       <td>${esc(p.class || STRINGS.ANALYZER.UNKNOWN_CLASS)}</td>
       <td style="text-align:right;">${p.stats[0]}</td>
