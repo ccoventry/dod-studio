@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { recordCapture } from './take_record.js';
 import { recordRender } from './take_renders.js';
-import { capturesOf, folderList, describeCapture, renderEntriesOf, videoPathList, capturedWithText } from './capture_history_logic.js';
+import { capturesOf, folderList, describeCapture, renderEntriesOf, videosToLocate, capturedWithText } from './capture_history_logic.js';
 
 const ME = 'd.dem#1#10#20';
 const OTHER = 'd.dem#2#12#30';
@@ -105,11 +105,30 @@ describe('the renders the project recorded (#1264)', () => {
   });
 
   it('a video still there gets Show video; one moved is shown where it was found; one not found is missing', () => {
-    const located = new Map([['D:/out/1700000100000.mov', 'E:/sorted/1700000100000.mov'], ['D:/out/1700000200000.mov', null]]);
+    const located = new Map([['1700000100000|all', 'E:/sorted/1700000100000.mov'], ['1700000200000|all', null]]);
     const { renders } = describeCapture(capture, ME, { exists: false, renders: [] }, { ...context, located });
     expect(renders[0]).toMatchObject({ videoPath: null, missing: true });
     expect(renders[0].text).toContain('was moved or deleted');
     expect(renders[1]).toMatchObject({ videoPath: 'E:/sorted/1700000100000.mov', missing: false });
+  });
+
+  it("two renders with one file name are asked for and shown apart, once the take folder is gone too", () => {
+    const again = { 'del/chain_00_b0': [ME] };
+    recordCapture(again, 'del/chain_00_b0', { captured_at: 1_700_000_000_000, take_folder: 'D:/caps/del/chain_00_b0' });
+    const path = 'D:/out/clip.mov';
+    recordRender(again, 'del/chain_00_b0', recorded(1, { output_path: path, output_size_bytes: 10 }));
+    recordRender(again, 'del/chain_00_b0', recorded(2, { output_path: path, output_size_bytes: 20 }));
+    const captures = capturesOf(again, ME);
+    const gone = { exists: false, renders: [] };
+    const asked = videosToLocate(captures, [gone]);
+    expect([...asked.values()]).toEqual([
+      { path, started_unix_ms: 1, stream: 'all', size_bytes: 10, name_taken: false },
+      { path, started_unix_ms: 2, stream: 'all', size_bytes: 20, name_taken: false },
+    ]);
+    const answer = [null, path];
+    const located = new Map([...asked.keys()].map((key, i) => [key, answer[i]]));
+    const { renders } = describeCapture(captures[0], ME, gone, { ...context, located });
+    expect(renders).toMatchObject([{ videoPath: path, missing: false }, { videoPath: null, missing: true }]);
   });
 
   it('before the lookup answers, a recorded video has no button and is not called missing', () => {
@@ -121,7 +140,7 @@ describe('the renders the project recorded (#1264)', () => {
     const state = { exists: true, renders: [recorded(1_700_000_100_000, { output_exists: true, output_size_bytes: 10 }), recorded(1_700_000_300_000, { outcome: 'failed', output_path: '' })] };
     const entries = renderEntriesOf(capture, state);
     expect(entries.map((e) => e.started_unix_ms)).toEqual([1_700_000_100_000, 1_700_000_200_000, 1_700_000_300_000]);
-    expect(videoPathList([capture], [state])).toEqual(['D:/out/1700000100000.mov', 'D:/out/1700000200000.mov']);
+    expect([...videosToLocate([capture], [state]).values()].map((v) => v.path)).toEqual(['D:/out/1700000100000.mov', 'D:/out/1700000200000.mov']);
   });
 });
 

@@ -4,6 +4,7 @@
 
 import { countsTitle } from './queue_counts.js';
 import { withCommas } from './number_text.js';
+import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
@@ -40,4 +41,14 @@ export function workTitle({ totals, reasons }) {
     totals.selected && S.ticksForCapture(totals.selected),
     reasons.length && S.workTitle(reasons),
   ].filter(Boolean).join('\n');
+}
+
+/** What a card says of the better copy there is of its demo, `found` being betterOf's
+ *  answer (copy_switch.js): `{ text, title }`. */
+export function betterCopyText({ outside, better }) {
+  const B = STRINGS.BETTER_COPY;
+  const scanned = !outside || !!better.scan;
+  const onThisPc = scanned ? B.CARD_OUTSIDE : B.CARD_UNSCANNED;
+  const where = better.driveGone ? B.CARD_DRIVE_GONE : onThisPc;
+  return { text: outside ? where : B.CARD, title: B.cardTitle(fileNameOf(better.path), scanned) };
 }

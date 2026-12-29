@@ -22,7 +22,7 @@ export function renderSetupLine(container, checklist, open) {
     container.replaceChildren();
     return;
   }
-  const text = S.unfinished(missing.map((key) => S.MISSING[key]));
+  const text = S.unfinished(missing);
   if (container.querySelector('.setup-line-text')?.textContent === text) return;
   container.replaceChildren(
     el('span', 'setup-line-text', text),

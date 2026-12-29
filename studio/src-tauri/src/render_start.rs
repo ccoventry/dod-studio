@@ -10,7 +10,7 @@ use super::autosave::{
     autosave_path, is_stub_clip, settle_unwanted_in_autosave_to, stub_needs_scan,
     sync_idle_autosave_to, write_autosave_to,
 };
-use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state_to};
+use super::{RenderJobRuntime, RenderManager, is_terminal, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
 use native::hlcr::config::RenderConfig;
 use native::log_markdown;
@@ -438,9 +438,10 @@ impl RenderManager {
     /// slip in between, as it takes the same lock. With no batch running, a
     /// held file that has rows left to render follows too, or an Error row put
     /// back here would come back from it as Error (#1730). One with none left
-    /// (a scan of takes all rendered before) is offered to nobody and stays
-    /// so until Start. A row saved without its take can't render before a scan
-    /// fills it in, so Start asks for one, as after a recovery with such a row.
+    /// (a scan into a recovered batch whose takes were all rendered before) is
+    /// offered to nobody and stays so until Start. A row saved without its take
+    /// can't render before a scan fills it in, so Start asks for one, as after
+    /// a recovery with such a row.
     ///
     /// Refused, with nothing changed, while Clear Queue stops the batch: the
     /// row would only be cancelled again and cleared with the rest, as a scan
@@ -487,14 +488,27 @@ impl RenderManager {
         Ok(previous)
     }
 
+    /// [`Self::requeue_rows`] for the rows `wanted` picks whose run ended,
+    /// which is what a reset may start over. A second click can come after
+    /// the scheduler started the row the first one reset: put back too, its
+    /// FFmpeg would run on with nothing able to cancel it, beside a new one.
+    pub(super) fn reset_ended_rows(
+        &self,
+        autosave: &Path,
+        wanted: impl Fn(&RenderJobRuntime) -> bool,
+    ) -> Result<Vec<String>, String> {
+        self.requeue_rows(autosave, |j| wanted(j) && is_terminal(j))
+    }
+
     /// After rows were cancelled or removed: with no batch running, the file
     /// follows the list (a cancelled row's entry reads Cancelled, a removed
-    /// row has none), and goes when nothing is left to render, so a
-    /// batch the user trimmed or cancelled is not offered back at the next
-    /// start. While a batch runs, the cancelled rows' entries read Cancelled
-    /// and the removed rows' leave the file, so a close or crash before the
-    /// batch ends does not queue them again (#1916, #1730, #2248), and the
-    /// scheduler's own end removes the file.
+    /// row has none), and goes when nothing is left to render (for a batch
+    /// Studio holds; with none, an earlier run's file is left as it is,
+    /// #2356), so a batch the user trimmed or cancelled is not offered back
+    /// at the next start. While a batch runs, the cancelled rows' entries read
+    /// Cancelled and the removed rows' leave the file, so a close or crash
+    /// before the batch ends does not queue them again (#1916, #1730, #2248),
+    /// and the scheduler's own end removes the file.
     pub(super) fn sync_idle_autosave_to(&self, path: &Path) {
         let jobs = lock_or_recover(&self.jobs);
         self.sync_autosave_of(path, &jobs);
@@ -506,8 +520,7 @@ impl RenderManager {
             settle_unwanted_in_autosave_to(path, &self.render_session, jobs);
             return;
         }
-        let config = lock_or_recover(&self.last_config).clone();
-        sync_idle_autosave_to(path, &self.render_session, jobs, config.as_ref());
+        sync_idle_autosave_to(path, &self.render_session, jobs);
     }
 
     /// Cancels the rows `pick` picks (`cancel_row`: a Queued one becomes

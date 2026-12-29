@@ -94,7 +94,7 @@ const promptAt = (el) => (el.classList?.contains('over-question') ? '1110' : '10
 globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : promptAt(el)) });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
-const { takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
+const { focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
 initThemedConfirm();
 const session = createProjectSession({ getDemos: () => [] });
 
@@ -322,6 +322,19 @@ describe('Tab in a dialog with tick boxes (the moved-demos list, part of #2273)'
   list.querySelectorAll = (sel) => [tick, use].filter((c) => sel.includes(c.tag));
   list.zIndex = '999';
 
+  it('stops at a dropdown and a text box too', () => {
+    const kind = Object.assign(fakeElement(), { tag: 'select' });
+    const note = Object.assign(fakeElement(), { tag: 'textarea' });
+    const form = fakeElement({ box: fakeElement({ focusable: false }), controls: [kind, use, note] });
+    form.querySelectorAll = (sel) => [kind, use, note].filter((c) => sel.includes(c.tag));
+    takeDialogFocus(form, note);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(kind);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(note);
+    returnDialogFocus(form);
+  });
+
   it('goes round to the first tick box, and back from it to the last button', () => {
     takeDialogFocus(list, use);
     expect(tab()).toBe(true);
@@ -463,9 +476,99 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
 describe('Tab with a dialog drawn over these that keeps its own', () => {
   it.each([['1200', false], ['1000', true]])('at z-index %s: taken by this one is %s', (zIndex, taken) => {
     themedConfirm('Delete 3 takes?');
-    const over = Object.assign(fakeElement(), { zIndex });
+    const over = Object.assign(fakeElement(), { zIndex, hasAttribute: (name) => name === 'data-keeps-tab' });
     document.activeElement = Object.assign(fakeElement(), { closest: () => over });
     expect(key('keydown', 'Tab')).toBe(taken);
+  });
+});
+
+// Report a problem and What's new never take the focus from code, and lie in
+// the same layer as Needs attention, over it.
+describe('Tab with a plain window opened over a dialog (#2273)', () => {
+  const tab = (shiftKey = false) => key('keydown', 'Tab', { shiftKey });
+  const inDialog = fakeElement();
+  const dialog = Object.assign(fakeElement({ box: fakeElement({ focusable: false }), controls: [inDialog] }), { zIndex: '1000' });
+  const [first, last] = [fakeElement(), fakeElement()];
+  const plain = Object.assign(fakeElement({ controls: [first, last] }), { zIndex: '1000' });
+  first.closest = () => plain;
+  last.closest = () => plain;
+  afterEach(() => returnDialogFocus(dialog));
+
+  it('goes round in the window, not behind it', () => {
+    dialog.compareDocumentPosition = () => 4; // the window follows the dialog
+    takeDialogFocus(dialog, inDialog);
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('comes into the window from the page, where opening it left the focus', () => {
+    dialog.compareDocumentPosition = () => 4;
+    document.querySelectorAll = () => [dialog, plain];
+    try {
+      takeDialogFocus(dialog, inDialog);
+      pageButton.focus();
+      expect(tab()).toBe(true);
+      expect(document.activeElement).toBe(first);
+    } finally {
+      delete document.querySelectorAll;
+    }
+  });
+
+  it('comes into it over a dialog in a lower layer too (the moved-demos list)', () => {
+    dialog.zIndex = '999';
+    takeDialogFocus(dialog, inDialog);
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    dialog.zIndex = '1000';
+  });
+
+  it('counts a radio group as one stop, its picked one', () => {
+    const radio = (checked) => Object.assign(fakeElement(), { type: 'radio', name: 'kind', checked, closest: () => plain });
+    const [bug, idea] = [radio(false), radio(true)];
+    plain.querySelectorAll = () => [bug, idea, last];
+    dialog.compareDocumentPosition = () => 4;
+    takeDialogFocus(dialog, inDialog);
+    idea.focus();
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(idea);
+    plain.querySelectorAll = () => [first, last];
+  });
+
+  it('comes to the dialog from a window that lies beneath it', () => {
+    dialog.compareDocumentPosition = () => 2;
+    takeDialogFocus(dialog, inDialog);
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(inDialog);
+  });
+});
+
+describe('something made focusable from code only', () => {
+  const table = () => Object.assign(fakeElement(), {
+    removeAttribute: vi.fn(function remove() { this.tabIndex = undefined; }), removeEventListener: vi.fn(),
+  });
+
+  it('stays so while the app itself is left, and not once the focus goes elsewhere', () => {
+    const el = focusableFromCode(table());
+    el.focus();
+    el.fire('blur'); // Alt+Tab: the page still has it as its focused element.
+    expect(el.tabIndex).toBe(-1);
+    pageButton.focus();
+    el.fire('blur');
+    expect(el.tabIndex).toBeUndefined();
+  });
+
+  it('is left as it is while hidden, which takes no focus', () => {
+    const el = table();
+    el.style.display = 'none';
+    expect(focusableFromCode(el)).toBe(el);
+    expect(el.tabIndex).toBeUndefined();
   });
 });
 
