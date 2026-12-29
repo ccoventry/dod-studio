@@ -4,7 +4,7 @@
 //! button of ours with the same command, which shows while there is no bar to
 //! lend its own, or the bar's layout has none to show.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use super::*;
 
@@ -12,6 +12,23 @@ use super::*;
 /// that was ever put on it, so from then on the playback strip gets a copy of
 /// each press of the bar's own buttons, back on the bar included.
 static EVER_LENT: AtomicBool = AtomicBool::new(false);
+
+/// Frames after the mouse's button came up for which a command still counts as
+/// a click's: it is sent as the button comes up, and heard a frame later at
+/// most.
+const CLICK_FRAMES: u32 = 3;
+/// How many of those are left.
+static CLICKED: AtomicU32 = AtomicU32::new(0);
+
+/// Follows the mouse's button. Runs every frame.
+pub(super) fn follow_mouse() {
+    let left = if mouse_down() {
+        CLICK_FRAMES
+    } else {
+        CLICKED.load(Ordering::Relaxed).saturating_sub(1)
+    };
+    CLICKED.store(left, Ordering::Relaxed);
+}
 
 /// Shows our own button in each slot the bar's isn't in. Runs every frame
 /// while the window shows, after the loans.
@@ -47,9 +64,12 @@ pub(super) unsafe fn is_echo(command: &str) -> bool {
     ever_lent && is_copy(command, ever_lent, unsafe { pressed() })
 }
 
-/// Whose control the mouse is on, in the window that is in front there: a
-/// button sends its command as the mouse lets go of it.
+/// Whose control was just clicked, in the window that is in front there. A
+/// press from the keyboard says nothing about the mouse.
 unsafe fn pressed() -> Pressed {
+    if CLICKED.load(Ordering::Relaxed) == 0 {
+        return Pressed::Unknown;
+    }
     let Ok(vgui) = Vgui::get() else {
         return Pressed::Unknown;
     };

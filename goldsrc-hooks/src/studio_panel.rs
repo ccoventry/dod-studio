@@ -2755,6 +2755,7 @@ mod hook {
                 return;
             };
             log_state_changes(&vgui, vp);
+            vcr_buttons::follow_mouse();
             LENT.with(|cell| {
                 let Ok(mut lent) = cell.try_borrow_mut() else {
                     return;
