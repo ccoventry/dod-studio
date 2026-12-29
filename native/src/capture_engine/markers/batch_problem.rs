@@ -34,25 +34,27 @@ pub(super) fn parse(label: &str) -> Option<BatchProblem> {
         return None;
     }
     let line = line.trim().to_string();
-    let skipped = line
-        .strip_prefix("demo ")
-        .and_then(|rest| rest.split_once(" skipped: "))
-        .and_then(|(place, why)| {
-            let (n, _of) = place.split_once(" of ")?;
-            Some((n.trim().parse::<u32>().ok()?, why.trim()))
-        });
-    Some(match skipped {
-        Some((n, why)) => BatchProblem {
-            demo: Some(n),
-            why: why.to_string(),
-            line,
+    Some(
+        match skipped(&line).map(|(n, _, why)| (n, why.to_string())) {
+            Some((n, why)) => BatchProblem {
+                demo: Some(n),
+                why,
+                line,
+            },
+            None => BatchProblem {
+                demo: None,
+                why: line.clone(),
+                line,
+            },
         },
-        None => BatchProblem {
-            demo: None,
-            why: line.clone(),
-            line,
-        },
-    })
+    )
+}
+
+/// The demo a problem's line says was skipped, of how many, and why.
+pub(super) fn skipped(line: &str) -> Option<(u32, u32, &str)> {
+    let (place, why) = line.strip_prefix("demo ")?.split_once(" skipped: ")?;
+    let (n, of) = place.split_once(" of ")?;
+    Some((n.trim().parse().ok()?, of.trim().parse().ok()?, why.trim()))
 }
 
 impl BatchProblem {
