@@ -26,7 +26,7 @@ const LED_IN: Duration = Duration::from_secs(15);
 /// A kill by someone other than the last flag's cappers counts only when the
 /// victim fell this near it, in world units: there such kills nearly double in
 /// the last 15 s (67 a second, 38 in the 15 s before that); further off they
-/// hardly change.
+/// rise by only about a fifth.
 const LED_IN_UNITS: f32 = 1000.0;
 
 /// How near the last flag an enemy has to fall for the kill to have saved it:
@@ -377,6 +377,11 @@ mod tests {
         // The demo doesn't say which flag, but the enemy won with it.
         let mut state = taken(55.0, 0, Axis);
         state.objectives.captures[1].area_index = None;
+        assert_eq!(tags(&mut state), saved);
+        // Before the kill, long after it, or their own.
+        win(&mut state, 49.0, Axis);
+        win(&mut state, 71.0, Axis);
+        win(&mut state, 60.0, Allies);
         assert_eq!(tags(&mut state), saved);
         win(&mut state, 55.3, Axis);
         assert_eq!(tags(&mut state), [vec![]]);

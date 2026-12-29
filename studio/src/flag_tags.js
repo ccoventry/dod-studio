@@ -3,9 +3,10 @@
 // keeps a list of tags per kill in `streak.flag_tags` (beside `kills`), from
 // the killer's side: 'cap_out' (it led into the killer's team taking the last
 // flag it needed), 'saved_last_flag' (it kept the enemy from the one flag the
-// enemy still needed) and 'cleared_flag' (it stopped a timed capture). The rules are in analysis/src/flag_moments.rs. A tag this list
-// doesn't have, from a scan by another version, is left out.
-// highlight_tags.js draws them on the card.
+// enemy still needed) and 'cleared_flag' (it stopped a timed capture). The
+// rules are in analysis/src/flag_moments.rs. A tag this list doesn't have,
+// from a scan by another version, is left out. highlight_tags.js draws them
+// on the card.
 
 /** The order the tags show in. */
 const FLAG_TAGS = ['cap_out', 'saved_last_flag', 'cleared_flag'];
