@@ -141,7 +141,7 @@ const COMMANDS = {
   ds_player_change_name: { title: 'Rename a player', what: 'Changes a name everywhere it shows: the kill feed, the scoreboard and the chat.', lines: ['The recorder of a POV demo', 'A player by SteamID, in every demo', 'List the renames, in the console', 'Drop every rename'] },
   ds_player_hide_hand_signals: { title: 'Hide hand signals', what: "Players keep their ordinary pose instead of nodding, pointing or waving." },
   ds_player_fix_model_flicker: { title: 'Stop models flickering', what: 'Strafing players no longer flicker round for a frame.' },
-  ds_player_overrides: { title: "Use Studio's sprays and crosshairs", what: "Sprays and crosshairs in demos follow Studio's Players table (Configuration > Players).", note: 'Studio sets this itself when it starts the game, from "Use in the game" there.' },
+  ds_player_overrides: { title: "Use Studio's sprays and crosshairs", what: "Sprays and crosshairs in demos follow Studio's Players table (Configuration > Players).", note: 'Studio sets this itself when it starts the game, from "Use in the game" by that table.' },
   ds_player_spray: { title: 'Pick your spray', what: "Makes a PNG from the game's logos folder your own spray for live play, from the next connect.", lines: ['Use logos\\myspray.png', 'List the PNGs, in the console', 'List what each player in the demo gets, in the console'] },
 
   // Map
