@@ -24,6 +24,11 @@ pub const TESTED_VERSION: &str = "2.194.0";
 /// How long after a look, one that failed included, the next one may be.
 const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Held while the last look's file is read or written for a look, so two at
+/// once (the start's and the setting's) make one, and neither reads the
+/// other's half-written file. Never held while GitHub is asked.
+static LAST_LOOK: Mutex<()> = Mutex::new(());
+
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The last look's file name in the app's data folder.
@@ -137,6 +142,7 @@ pub fn look_if_due(url: &str, dir: &Path, now: SystemTime) -> Result<Option<Stri
     };
     let (tag, version) = fetch_latest(url)?;
     look.latest_tag = Some(tag);
+    let _one_at_a_time = lock_or_recover(&LAST_LOOK);
     save_last_look(dir, &look)
         .map_err(|e| LookError::NotKept(msg::answer_not_kept(version, file(dir).display(), e)))?;
     Ok(Some(version.to_string()))
@@ -144,11 +150,9 @@ pub fn look_if_due(url: &str, dir: &Path, now: SystemTime) -> Result<Option<Stri
 
 /// Saves that a look starts `now`, before anyone is asked, so one that ends
 /// with Studio counts too. Gives that look, with the last answer in it, or
-/// `None` when the last one was less than a day ago. One caller at a time, so
-/// two at once (the start's and the setting's) make one look.
+/// `None` when the last one was less than a day ago.
 fn claim_look(dir: &Path, now: u64) -> Result<Option<LastLook>, LookError> {
-    static CLAIMING: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = lock_or_recover(&CLAIMING);
+    let _one_at_a_time = lock_or_recover(&LAST_LOOK);
     let not_asked = |e: std::io::Error| LookError::NotAsked(msg::not_asked(file(dir).display(), e));
     let last = read_last_look(dir).map_err(not_asked)?;
     if !is_due(&last, now) {

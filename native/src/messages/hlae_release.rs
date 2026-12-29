@@ -12,7 +12,7 @@ pub fn newest(version: &str, tested: &str) -> String {
 
 /// A look that failed. The user is told nowhere else.
 pub fn check_failed(err: impl Display) -> String {
-    format!("[HLAE] Could not look for a newer HLAE: {err}")
+    format!("[HLAE] The look for a newer HLAE failed: {err}")
 }
 
 /// GitHub's reply is not a release.

@@ -202,15 +202,22 @@ fn an_answer_that_cannot_be_saved_is_named_and_not_called_unasked() {
 }
 
 #[test]
-fn two_looks_at_once_ask_github_once() {
-    let dir = Scratch::new("hlae-release-two");
+fn looks_at_once_ask_github_once() {
     let (url, asked) = github(r#"{"tag_name": "v2.195.0"}"#);
-    std::thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| look_if_due(&url, dir.path(), at(NOW)).unwrap());
-        }
-    });
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    // Several folders: one round alone can pass by luck.
+    for round in 1..=5 {
+        let dir = Scratch::new(format!("hlae-release-at-once-{round}"));
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    look_if_due(&url, dir.path(), at(NOW)).unwrap()
+                });
+            }
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), round);
+    }
 }
 
 #[test]
