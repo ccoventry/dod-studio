@@ -415,7 +415,7 @@ test('a half\'s menu has what a demo\'s has, for all its parts', async ({ page }
   await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(cards(page)).toHaveCount(1);
-  await (await cardMenu(page)).click();
+  await pressMenuButton(await cardMenu(page));
   await expect(page.locator('.context-menu-item')).toHaveText([
     'Review this half', 'Open Folder in Explorer', 'Copy Demo Name', 'Ungroup this half', /^Remove all parts from /,
   ]);
