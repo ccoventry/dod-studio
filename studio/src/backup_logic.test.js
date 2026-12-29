@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 
 const MB = 1024 * 1024;
@@ -48,7 +48,7 @@ describe('a demo\'s state (#1331)', () => {
   it('says which copies were compared whole', () => {
     expect(stateTitle(demo('a', [bySize, whole]))).toBe('Compared in full: every byte of the copy was the same.');
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
-    const day = new Date(at * 1000).toLocaleDateString();
+    const day = new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
     expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared in full on ${day}: every byte of the copy was the same.`);
     expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
@@ -208,6 +208,37 @@ describe('Compare in Full', () => {
     expect(compareProgressView({ file: 'a.dem', demo: 2, demos: 3, done_bytes: 50 * MB, total_bytes: 200 * MB }))
       .toEqual({ pct: 25, text: 'Comparing 2 of 3 in full: 50.0 MB of 200.0 MB' });
     expect(compareProgressView(null).pct).toBe(0);
+  });
+});
+
+describe('Read Backups Again', () => {
+  const day = (at) => new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const early = { ...whole, read_whole_at: 86400 * 400 };
+  const late = { path: 'G:\\b\\w.dem', likeness: 'whole', read_whole_at: 86400 * 700 };
+
+  it('takes each whole copy of each backed up demo, and no other', () => {
+    const doubt = { ...late, may_be_demo: true };
+    expect(demosToReadAgain([demo('a', [early, late, ends]), demo('b', [ends, bySize]), demo('c', [doubt]), demo('d', [early, doubt])]))
+      .toEqual([{ demo: 'a', copies: [early.path, late.path] }, { demo: 'd', copies: [early.path] }]);
+    expect(STRINGS.BACKUPS.againButton(1)).toBe('Read 1 Backup Again');
+    expect(STRINGS.BACKUPS.againButton(3)).toBe('Read 3 Backups Again');
+  });
+
+  it('gives the latest day that a copy which counts was read', () => {
+    expect(lastReadOn(demo('a', [early, late]))).toBe(day(late.read_whole_at));
+    expect(lastReadOn(demo('a', [early, { ...late, may_be_demo: true }]))).toBe(day(early.read_whole_at));
+    expect([lastReadOn(demo('a', [whole])), lastReadOn(demo('a', [{ ...ends, read_whole_at: 9 }])), lastReadOn(demo('a'))]).toEqual(['', '', '']);
+  });
+
+  it('says what came of it, however it ended, and how far it is', () => {
+    const of = (found) => ({ demo: 'a', copy: 'x', found });
+    const report = { compared: [of('same'), of('same'), of('different')], failed: [], in_cloud: [], cancelled: false, stopped: null };
+    expect(compareResultLine(report, '8.7 s', true)).toBe('Read again in 8.7 s: 2 backups are still good, 1 copy is no longer a backup (see the list).');
+    expect(compareResultLine({ ...report, compared: [of('same')], failed: [{ path: 'b', why: 'x' }] }, '1.0 s', true))
+      .toBe('Read again in 1.0 s: 1 backup is still good, 1 demo not read (see the list).');
+    expect(compareResultLine({ ...report, cancelled: true }, '1.0 s', true)).toBe('Cancelled. What was read by then counts.');
+    expect(compareProgressView({ file: 'a.dem', demo: 2, demos: 3, done_bytes: 50 * MB, total_bytes: 200 * MB }, true).text)
+      .toBe('Reading the backups of 2 of 3 again: 50.0 MB of 200.0 MB');
   });
 });
 

@@ -291,6 +291,27 @@ pub fn differs_since_the_check(copy: impl Display) -> String {
     )
 }
 
+/// Read again, a copy isn't what it was, and its demo is.
+pub fn copy_went_bad(copy: impl Display) -> String {
+    format!(
+        "{copy} is not what it was when Studio last read it, and this demo still is: the copy was damaged on its drive, or changed. Keep the demo, and back it up again."
+    )
+}
+
+/// Read again, a demo isn't what it was, and its copy is.
+pub fn demo_went_bad(copy: impl Display) -> String {
+    format!(
+        "This demo is not what it was when Studio last read it, and {copy} still is: the demo was damaged on its drive, or changed. Keep that copy."
+    )
+}
+
+pub fn read_again_started(copies: usize) -> String {
+    format!(
+        "[demo backup] reading {} and their demos again",
+        counted(copies, "backup", "backups")
+    )
+}
+
 pub fn compare_started(count: usize) -> String {
     format!(
         "[demo backup] comparing {} with {} copies in full",

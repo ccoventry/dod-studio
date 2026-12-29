@@ -277,7 +277,34 @@ test('a copy that only looks right is backed up once it was compared in full', a
   await expect(page.locator('#backup-compare-btn')).toBeHidden();
   await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 1 Demo');
   expect(await calls(page, 'compare_demo_backups')).toEqual([{
-    demos: [flash, kalt].map((d) => ({ demo: d.path, copies: [d.copies[0].path] })), folders: [DEMOS], backups: [USB, CLOUD],
+    demos: [flash, kalt].map((d) => ({ demo: d.path, copies: [d.copies[0].path] })), folders: [DEMOS], backups: [USB, CLOUD], again: false,
+  }]);
+});
+
+test('a backed up demo gives the day, and its backups can be read again', async ({ page }) => {
+  await openTab(page);
+  const copy = (folder, name, at) => ({ path: `${folder}\\${name}`, likeness: 'whole', read_whole_at: at });
+  const flash = demo('flash.dem', [copy(USB, 'flash.dem', 86400 * 400), copy(CLOUD, 'flash.dem', 86400 * 700)]);
+  const kalt = demo('kalt.dem', [copy(USB, 'kalt.dem', 86400 * 400)]);
+  const day = (at) => page.evaluate((s) => `read in full ${new Date(s * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`, at);
+  await check(page, found([flash, kalt, demo('looks.dem', [{ path: `${USB}\\looks.dem`, likeness: 'ends' }])]));
+  await expect(rows(page).locator('.backup-read-on')).toHaveText([await day(86400 * 700), await day(86400 * 400)]);
+  await page.getByRole('button', { name: 'Read 3 Backups Again' }).click();
+  await expect(page.locator('#backup-again-btn')).toBeDisabled();
+  await page.evaluate((mb) => window.__mockEmit('demo_backup_compare_progress', { file: 'flash.dem', demo: 1, demos: 2, done_bytes: 40 * mb, total_bytes: 160 * mb }), MB);
+  await expect(status(page)).toContainText('Reading the backups of 1 of 2 again: 40.0 MB of 160.0 MB');
+  const same = (d, i) => ({ demo: d.path, copy: d.copies[i].path, found: 'same', read_whole_at: 86400 * 900, why: null });
+  await finish(page, 'Compare', {
+    compared: [same(flash, 0), same(flash, 1), { ...same(kalt, 0), found: 'different', why: 'The copy was damaged on its drive.' }],
+    failed: [], in_cloud: [], cancelled: false, stopped: null,
+  });
+  await expect(status(page)).toHaveText(/^Read again in \d+\.\d s: 2 backups are still good, 1 copy is no longer a backup \(see the list\)\.$/);
+  await expect(rows(page).locator('.backup-state')).toHaveText(['Not backed up', 'Looks backed up', 'Backed up']);
+  await expect(rows(page).nth(0).locator('.backup-failed')).toHaveText('The copy was damaged on its drive.');
+  await expect(rows(page).locator('.backup-read-on')).toHaveText([await day(86400 * 900)]);
+  await expect(page.locator('#backup-again-btn')).toHaveText('Read 2 Backups Again');
+  expect(await calls(page, 'compare_demo_backups')).toEqual([{
+    demos: [flash, kalt].map((d) => ({ demo: d.path, copies: d.copies.map((c) => c.path) })), folders: [DEMOS], backups: [USB, CLOUD], again: true,
   }]);
 });
 

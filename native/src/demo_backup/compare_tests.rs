@@ -28,6 +28,18 @@ fn compare_with(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&CompareProgress),
 ) -> CompareReport {
+    compare_job(f, demos, (told, false), in_cloud, cancel, progress)
+}
+
+/// [`compare_with`], or with `again` the job that reads all backups again.
+fn compare_job(
+    f: &Folders,
+    demos: &[DemoAndCopies],
+    (told, again): (Answer, bool),
+    in_cloud: &mut dyn FnMut(&Path) -> bool,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&CompareProgress),
+) -> CompareReport {
     let roots = outermost_roots(&[text(&f.path("demos"))]);
     let backups = outermost_roots(&[text(&f.path("backup"))]);
     let mut ask = |_: &Pair<'_>| of_trees(told);
@@ -38,6 +50,7 @@ fn compare_with(
         cache_file: &f.cache_file(),
         cancel,
         progress,
+        again,
     };
     compare_demos_with(demos, (&roots, &backups), &mut tools)
 }
@@ -88,6 +101,7 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
         ],
         folders: vec![text(&f.path("demos"))],
         backups: vec![text(&f.path("backup"))],
+        again: false,
     };
     let cancel = AtomicBool::new(false);
     let report = compare_demos(&request, &f.cache_file(), &cancel, &mut |_| {}).unwrap();
@@ -645,4 +659,112 @@ fn a_cancel_keeps_what_was_compared_and_the_next_job_reads_only_the_rest() {
     assert_eq!(seen[..2], [0, size], "the first is remembered");
     assert!(seen.is_sorted(), "{seen:?}");
     assert_eq!(seen.last(), Some(&(2 * size)));
+}
+
+/// Reads all backups of `demos` again, on two disks.
+fn read_again(f: &Folders, demos: &[DemoAndCopies]) -> CompareReport {
+    let cancel = AtomicBool::new(false);
+    compare_job(
+        f,
+        demos,
+        (Answer::Apart, true),
+        &mut |_| false,
+        &cancel,
+        &mut |_| {},
+    )
+}
+
+/// Writes `contents` over `file` and leaves its date, as a failing drive does.
+fn spoil(file: &Path, contents: &[u8]) {
+    let date = fs::metadata(file).unwrap().modified().unwrap();
+    fs::write(file, contents).unwrap();
+    touch(file, date);
+}
+
+#[test]
+fn a_backup_that_went_bad_since_is_found_when_it_is_read_again() {
+    let f = Folders::new("again_bad_copy");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copies = [
+        f.write("backup/a.dem", &long_demo(1)),
+        f.write("backup/b.dem", &long_demo(1)),
+    ];
+    let pair = [with_copies(&demo, &[&copies[0], &copies[1]])];
+    // Each copy is read, not just one.
+    assert_eq!(found(&read_again(&f, &pair)), [Found::Same; 2]);
+    spoil(&copies[0], &damaged());
+    // Neither a check nor a plain compare can know.
+    let whole = |scan: &Scan| scan.demos[0].copies.iter().map(|c| c.likeness).collect();
+    let before: Vec<_> = whole(&f.scan());
+    assert_eq!(before, [Likeness::Whole; 2]);
+    assert_eq!(found(&compare(&f, &pair)), [Found::Same]);
+
+    let report = read_again(&f, &pair);
+    assert_eq!(found(&report), [Found::Different, Found::Same]);
+    let why = report.compared[0].why.as_deref().unwrap();
+    assert!(why.contains("the copy was damaged"), "{why}");
+    let scan = f.scan();
+    let after: Vec<_> = whole(&scan);
+    assert_eq!(
+        (after, scan.demos[0].no_backup.len()),
+        (vec![Likeness::Whole], 1)
+    );
+}
+
+#[test]
+fn a_demo_that_went_bad_since_is_told_from_its_good_backup() {
+    let f = Folders::new("again_bad_demo");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    let why = |report: CompareReport| report.compared[0].why.clone().unwrap();
+    compare(&f, &pair);
+    spoil(&demo, &damaged());
+    let told = why(read_again(&f, &pair));
+    assert!(told.contains("Keep that copy"), "{told}");
+    // Once both were read so, nothing says which one was good.
+    let told = why(read_again(&f, &pair));
+    assert!(told.contains("Keep both"), "{told}");
+}
+
+#[test]
+fn reading_again_does_not_download_a_backup() {
+    let f = Folders::new("again_cloud");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    compare(&f, &pair);
+    let report = compare_job(
+        &f,
+        &pair,
+        (Answer::Apart, true),
+        &mut |path| path == copy,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("only in the cloud"));
+    // Still a backup by its last read.
+    assert_eq!(f.scan().demos[0].copies[0].likeness, Likeness::Whole);
+}
+
+#[test]
+fn the_bar_shares_a_demo_out_over_all_that_is_read_again() {
+    let f = Folders::new("again_bar");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copies = ["1", "2", "3"].map(|n| f.write(&format!("backup/{n}.dem"), &long_demo(1)));
+    let copies = copies.each_ref().map(|c| c.as_path());
+    let mut seen = Vec::new();
+    compare_job(
+        &f,
+        &[with_copies(&demo, &copies)],
+        (Answer::Apart, true),
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| seen.push(p.done_bytes * 100 / p.total_bytes),
+    );
+    assert!(seen.is_sorted());
+    for quarter in [25, 50, 75, 100] {
+        assert!(seen.iter().any(|at| at.abs_diff(quarter) <= 1), "{seen:?}");
+    }
 }

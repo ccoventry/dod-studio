@@ -4763,14 +4763,14 @@ button.setup-skip:hover:not(:disabled) {
 }
 
 .backup-table th:nth-child(2) { width: 80px; }
-.backup-table th:nth-child(3) { width: 120px; }
+.backup-table th:nth-child(3) { width: 160px; }
 .backup-table th:nth-child(4) { width: 45%; }
 
 .backup-demo-name {
   overflow-wrap: anywhere;
 }
 
-.backup-demo-folder {
+.backup-demo-folder, .backup-read-on {
   font-size: 0.85em;
   color: var(--text-muted);
   overflow-wrap: anywhere;

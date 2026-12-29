@@ -12,7 +12,7 @@ export const BACKUPS_STRINGS = {
     TITLE: 'Back Up Demos',
     HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder, where Studio checks the copy on this PC and the sync program does the upload. '
       + 'Demos are only copied, never moved, replaced or deleted, and only when you press Back Up.',
-    HINT_MATCHING: 'Backed up means every byte was compared, as Studio does with each copy it makes. Looks backed up means a file\'s size, start and end are the demo\'s, under any name: damage in its middle would not show until you compare it in full. '
+    HINT_MATCHING: 'Backed up means every byte was compared on the day shown, as Studio does with each copy it makes. A drive can spoil a file later: Read Backups Again finds that. Looks backed up means a file\'s size, start and end are the demo\'s, under any name: damage in its middle would not show until you compare it in full. '
       + 'A folder that a sync program keeps the same as the demos\' own is no backup: a demo deleted in one goes in both. '
       + 'The Duplicates tab lists backups as duplicates: leave the backup folders out of its check.',
 
@@ -48,6 +48,9 @@ export const BACKUPS_STRINGS = {
     COMPARE_BUTTON: 'Compare in Full',
     compareButton: (n) => `Compare ${counted(n, 'Demo', 'Demos')} in Full`,
     COMPARE_TITLE: 'Reads the demos that look backed up and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    AGAIN_BUTTON: 'Read Backups Again',
+    againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
+    AGAIN_TITLE: 'Reads every backed up demo and its copies again from start to end, to find a file that went bad since. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     SIZE_TOO: 'Also copy size matches',
     SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
     COPY_ASKING: 'Still looking for the backup folders…',
@@ -78,6 +81,8 @@ export const BACKUPS_STRINGS = {
     },
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
+    // Under "Backed up".
+    readOn: (on) => `read in full ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
     notCompared: (why) => `Not compared: ${why}`,
@@ -97,6 +102,7 @@ export const BACKUPS_STRINGS = {
     comparingOne: (demo, of) => `Comparing ${demo} of ${of} with a file that is already there`,
     STARTING_COMPARE: 'Starting…',
     comparingWhole: (demo, of, done, total) => `Comparing ${demo} of ${of} in full: ${done} of ${total}`,
+    readingAgain: (demo, of, done, total) => `Reading the backups of ${demo} of ${of} again: ${done} of ${total}`,
     CANCELLING: 'Cancelling…',
     CANCEL_FAILED: "Couldn't cancel. Press Cancel again.",
     CHECK_CANCELLED: 'Cancelled. Nothing was listed.',
@@ -128,6 +134,14 @@ export const BACKUPS_STRINGS = {
       if (failed) parts.push(`${demos(failed)} not compared (see the list)`);
       return `Compared in full in ${elapsed}: ${parts.join(', ')}.`;
     },
+    readAgainAll: ({ same, noBackup, inDoubt, failed, elapsed }) => {
+      const parts = [`${counted(same, 'backup is', 'backups are')} still good`];
+      if (noBackup) parts.push(`${counted(noBackup, 'copy is', 'copies are')} no longer a backup (see the list)`);
+      if (inDoubt) parts.push(`${inDoubt} not sure`);
+      if (failed) parts.push(`${demos(failed)} not read (see the list)`);
+      return `Read again in ${elapsed}: ${parts.join(', ')}.`;
+    },
+    AGAIN_CANCELLED: 'Cancelled. What was read by then counts.',
     COMPARE_CANCELLED: 'Cancelled. The demos compared by then stay compared.',
     compareStopped: (why) => `${why} The demos compared by then stay compared.`,
 

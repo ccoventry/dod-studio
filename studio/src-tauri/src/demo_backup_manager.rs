@@ -138,6 +138,7 @@ pub async fn compare_demo_backups(
     demos: Vec<DemoAndCopies>,
     folders: Vec<String>,
     backups: Vec<String>,
+    again: bool,
 ) -> Result<CompareReport, String> {
     let running = state.start(|why| messages::compare_not_started(why))?;
     let cancel = Arc::clone(&state.cancel);
@@ -145,6 +146,7 @@ pub async fn compare_demo_backups(
         demos,
         folders,
         backups,
+        again,
     };
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let _running = running;

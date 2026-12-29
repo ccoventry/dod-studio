@@ -4,7 +4,8 @@
 // compares; nothing is copied until Back Up is pressed, and nothing is ever
 // moved, replaced or deleted (native::demo_backup). A row says Backed up only
 // once every byte of a copy was compared: as Studio makes one, or by Compare in
-// Full for a file that only looks like a copy. A job's result shows as
+// Full for a file that only looks like a copy. It gives the day of that, since
+// a drive can spoil a copy later, and Read Backups Again finds that. A job's result shows as
 // soon as it is known: asking the backup folders' drives again can take a
 // while when one is a network drive that is off, so nothing waits for that.
 //
@@ -19,7 +20,7 @@ import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, goneSince, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
 import { createFolderList } from './folder_list.js';
@@ -53,6 +54,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   const checkBtn = $('check-btn');
   const copyBtn = $('copy-btn');
   const compareBtn = $('compare-btn');
+  const againBtn = $('again-btn');
   const cancelBtn = $('cancel-btn');
   const targetWrap = $('target-wrap');
   const targetSelect = $('target');
@@ -74,7 +76,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   let asked = 0; // counts askFolders' questions: an older answer is dropped
   let opened = false; // the drives are asked only once the tab is shown
   let pickedTarget = '';
-  let job = ''; // 'check', 'compare' or 'copy' while one runs
+  let job = ''; // 'check', 'compare', 'again' (a compare too) or 'copy' while one runs
   let cancelling = false;
   let aboutCheck = false; // the status line is checkedLine()'s
   let view = null;
@@ -180,6 +182,10 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     compareBtn.hidden = looks === 0;
     compareBtn.disabled = !!job;
     compareBtn.textContent = S.compareButton(looks);
+    const again = demosToReadAgain(demos ?? []).reduce((sum, d) => sum + d.copies.length, 0);
+    againBtn.hidden = again === 0;
+    againBtn.disabled = !!job;
+    againBtn.textContent = S.againButton(again);
     const missing = toCopy().length;
     copyBtn.textContent = missing ? S.copyButton(missing) : S.COPY_BUTTON;
     copyBtn.title = whyNoCopy(missing);
@@ -239,6 +245,13 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     stateText.textContent = S.STATE[state];
     stateText.title = stateTitle(demo);
     stateCell.append(stateText);
+    const readOn = lastReadOn(demo);
+    if (readOn) {
+      const day = document.createElement('div');
+      day.className = 'backup-read-on';
+      day.textContent = S.readOn(readOn);
+      stateCell.append(day);
+    }
 
     const where = document.createElement('td');
     where.append(...demo.copies.map((copy) => copyLine(demo, copy)));
@@ -319,7 +332,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   listen('demo_backup_compare_progress', ({ payload }) => {
-    if (job === 'compare') draw({ ...compareProgressView(payload), current: payload?.file ?? '' });
+    if (job === 'compare' || job === 'again') draw({ ...compareProgressView(payload, job === 'again'), current: payload?.file ?? '' });
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   /** The status line about a job that ended; what the check couldn't look at
@@ -374,18 +387,20 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     if (done) sayEnded(copyResultLine(done.answer, done.elapsed));
   });
 
-  compareBtn.addEventListener('click', async () => {
-    const wanted = demosToCompare(demos ?? []);
+  async function compare(wanted, again) {
     if (!wanted.length) return;
     demos = demos.map((d) => ({ ...d, failed: '' }));
     const { demoFolders, backupFolders } = getBackupFolders();
-    const done = await run('compare', compareProgressView(null), () => compareDemoBackups({
-      demos: wanted, folders: demoFolders, backups: backupFolders,
+    const done = await run(again ? 'again' : 'compare', compareProgressView(null), () => compareDemoBackups({
+      demos: wanted, folders: demoFolders, backups: backupFolders, again,
     }));
     if (done) demos = afterCompare(demos, done.answer);
     render();
-    if (done) sayEnded(compareResultLine(done.answer, done.elapsed));
-  });
+    if (done) sayEnded(compareResultLine(done.answer, done.elapsed, again));
+  }
+
+  compareBtn.addEventListener('click', () => compare(demosToCompare(demos ?? []), false));
+  againBtn.addEventListener('click', () => compare(demosToReadAgain(demos ?? []), true));
 
   cancelBtn.addEventListener('click', async () => {
     cancelling = true;

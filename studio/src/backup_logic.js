@@ -28,12 +28,20 @@ export function demoState(demo) {
   return demo.unreadable ? 'unreadable' : 'missing';
 }
 
+/** The copies that make a demo backed up. */
+const sureCopies = (demo) => demo.copies.filter((c) => c.likeness === 'whole' && !c.may_be_demo);
+
+/// The day a backed up demo's copy was last read in full, the latest one's of
+/// several; '' when that isn't known, or it isn't backed up.
+export function lastReadOn(demo) {
+  const at = Math.max(0, ...sureCopies(demo).map((c) => c.read_whole_at ?? 0));
+  return at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
+}
+
 /// What a row's state means, for its tooltip.
 export function stateTitle(demo) {
   const state = demoState(demo);
-  if (state !== 'whole') return S.STATE_TITLE[state];
-  const at = demo.copies.find((c) => c.likeness === 'whole' && !c.may_be_demo).read_whole_at;
-  return S.comparedWhole(at ? new Date(at * 1000).toLocaleDateString() : '');
+  return state === 'whole' ? S.comparedWhole(lastReadOn(demo)) : S.STATE_TITLE[state];
 }
 
 /// The demos Back Up copies, in the order they were found: the ones with no
@@ -49,6 +57,11 @@ export function demosToCompare(demos) {
     demo: d.path,
     copies: d.copies.filter((c) => c.likeness === 'ends' && !c.may_be_demo).map((c) => c.path),
   }));
+}
+
+/// The backed up demos, each with all the copies that Read Backups Again reads.
+export function demosToReadAgain(demos) {
+  return demos.map((d) => ({ demo: d.path, copies: sureCopies(d).map((c) => c.path) })).filter((d) => d.copies.length);
 }
 
 /// The demos as the table lists them: by state, then as they were found.
@@ -144,11 +157,12 @@ export function copyProgressView(p) {
   return { pct, text: line(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
 }
 
-/// `demo_backup_compare_progress` → the bar and its line.
-export function compareProgressView(p) {
+/// `demo_backup_compare_progress` → the bar and its line, as compareResultLine.
+export function compareProgressView(p, again = false) {
   if (!p) return { pct: 0, text: S.STARTING_COMPARE };
   const pct = p.total_bytes ? (p.done_bytes / p.total_bytes) * 100 : 0;
-  return { pct, text: S.comparingWhole(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
+  const line = again ? S.readingAgain : S.comparingWhole;
+  return { pct, text: line(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
 }
 
 /** What was `found` of a copy that is no backup of its demo. */
@@ -182,12 +196,14 @@ function compareResult(copy, result) {
   return result.found === 'may_be_demo' ? { ...copy, may_be_demo: true } : copy;
 }
 
-/// The status line of a finished compare job.
-export function compareResultLine(report, elapsed) {
+/// The status line of a finished compare job, or with `again` of one that read
+/// the backups again.
+export function compareResultLine(report, elapsed, again = false) {
   if (report.stopped) return S.compareStopped(report.stopped);
-  if (report.cancelled) return S.COMPARE_CANCELLED;
+  if (report.cancelled) return again ? S.AGAIN_CANCELLED : S.COMPARE_CANCELLED;
   const count = (found) => report.compared.filter((c) => found.includes(c.found)).length;
-  return S.comparedAll({
+  const line = again ? S.readAgainAll : S.comparedAll;
+  return line({
     same: count(['same']), noBackup: count(NO_BACKUP), inDoubt: count(['may_be_demo']), failed: report.failed.length, elapsed,
   });
 }
