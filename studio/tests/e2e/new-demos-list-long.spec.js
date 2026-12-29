@@ -56,25 +56,25 @@ for (const [width, height] of [[1440, 900], [960, 640], [800, 600]]) {
     expect(await sideways(page)).toEqual([0, 0]);
   });
 
-  test(`Recorded by a player with many names is a chip of one line, ${width}px wide`, async ({ page }) => {
+  test(`Recorded by a player with many names is one line, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await bootList(page, { demos: longList() });
     await pane(page).locator('.demos-filters-btn').click();
     await box(page, '#master-player-filter').selectOption('76561198000000009');
     await inside(page, pane(page).getByRole('group', { name: 'Filters', exact: true }), '#master-player-filter');
     await pane(page).getByRole('button', { name: 'Done' }).click();
-    const chip = pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
-    await expect(chip).toHaveAttribute('title', /^Recorded by an old name of theirs 1 .*theirs 24/);
-    const [at, bar] = [await chip.boundingBox(), await pane(page).locator('.demos-tick-bar').boundingBox()];
+    const word = pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
+    await expect(word).toHaveAttribute('title', /^Recorded by an old name of theirs 1 .*theirs 24/);
+    const [at, bar] = [await word.boundingBox(), await pane(page).locator('.demos-tick-bar').boundingBox()];
     expect(at.height).toBeLessThan(30);
     expect(at.y + at.height).toBeLessThanOrEqual(bar.y);
     // Its words stay in it, and its cross in sight.
-    expect(await chip.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
-    const cross = await chip.locator('.demos-chip-x').boundingBox();
+    expect(await word.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+    const cross = await word.locator('.demos-filter-x').boundingBox();
     expect(cross.x + cross.width).toBeLessThanOrEqual(at.x + at.width);
     expect(await sideways(page)).toEqual([0, 0]);
-    await chip.click();
-    await expect(chip).toHaveCount(0);
+    await word.click();
+    await expect(word).toHaveCount(0);
   });
 }
 
@@ -118,7 +118,7 @@ for (const width of [800, 960, 1152, 1440]) {
     await side(page).evaluate((el) => { el.style.paddingRight = '15px'; });
     await filters.click();
     const panel = pane(page).getByRole('group', { name: 'Filters', exact: true });
-    for (const chip of await panel.locator('.demos-chip').all()) if (await chip.isEnabled()) await chip.click();
+    for (const tick of await panel.getByRole('checkbox').all()) if (await tick.isEnabled()) await tick.check();
     await panel.getByRole('button', { name: 'Done' }).click();
     await expect(filters).toHaveText(/[3-9]/);
     expect(await apart()).toBeLessThan(4);
@@ -140,23 +140,11 @@ for (const [width, height, scroller] of [[1000, 700, 'pane-workspace'], [800, 60
   test(`one thing scrolls on the left, ${width} by ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const demos = longList();
-    // Enough in the totals for a second line of them in the low windows.
-    demos[1].streaks = Array.from({ length: 1204 }, () => ({ ...demos[1].streaks[0], status: 'Pending', selected: true }));
     await bootList(page, { demos });
     const scrolls = await side(page).evaluate((el) => [el, ...el.querySelectorAll('*')]
       .filter((n) => ['auto', 'scroll'].includes(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight)
       .map((n) => n.id || n.className));
     expect(scrolls).toEqual([scroller]);
-    // The totals stay in sight, over the last card or under it.
-    const foot = await pane(page).locator('.demos-foot').boundingBox();
-    const area = await side(page).boundingBox();
-    expect(Math.abs(foot.y + foot.height - (area.y + area.height))).toBeLessThan(2);
-    if (scroller === 'pane-workspace') expect(foot.height).toBeGreaterThan(41);
-    // A card brought into view, as the arrow keys do, stops above them.
-    const card = cards(page).nth(12);
-    await card.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
-    const at = await card.boundingBox();
-    expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
   });
 }
 
@@ -170,9 +158,6 @@ for (const [width, height, look] of [[1440, 900, true], [1000, 700, true], [1440
       for (let i = 0; i < 20; i++) await page.keyboard.press(key);
       await expect(open).toContainText(name);
       await expect(open).toBeInViewport({ ratio: 0.98 });
-      if (!look) return;
-      const at = await open.boundingBox();
-      expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
     };
     await page.evaluate(() => document.activeElement?.blur());
     await page.locator('#master-demo-table-body tr').first().click();
@@ -190,7 +175,6 @@ test('a short list in a low window still fills its side, which takes a drop', as
   };
   const end = await bottom(side(page));
   expect(Math.abs(await bottom(pane(page)) - end)).toBeLessThan(2);
-  expect(Math.abs(await bottom(pane(page).locator('.demos-foot')) - end)).toBeLessThan(2);
 });
 
 test('a picked player whose demo is gone keeps the tooltip that says so', async ({ page }) => {
@@ -224,7 +208,7 @@ test('Enter on Clear all keeps the focus in the panel', async ({ page }) => {
   await bootList(page);
   await pane(page).locator('.demos-filters-btn').click();
   const filters = pane(page).getByRole('group', { name: 'Filters', exact: true });
-  await filters.getByRole('button', { name: 'Multi-kill' }).click();
+  await filters.getByRole('checkbox', { name: 'Multi-kill' }).check();
   await filters.getByRole('button', { name: 'Clear all' }).press('Enter');
   await expect(filters.getByRole('button', { name: 'Clear all' })).toBeDisabled();
   await expect(filters.getByRole('button', { name: 'Done' })).toBeFocused();
@@ -286,11 +270,10 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
     start_highlight_review: ({ highlights }) => ({ count: highlights.length, launched: false, pid: 1 }),
   }));
   const card = cards(page).filter({ hasText: NAMES.LONG });
-  await expect(card.locator('.demo-card-word').first()).toHaveText('1,204 highlights');
-  await expect(card.locator('.demo-card-ticked')).toHaveText('1,100 ticked');
+  await expect(card.locator('.demo-card-highlights')).toHaveText('1,204 highlights');
+  await expect(card.locator('.demo-card-highlights')).toHaveAttribute('title', /^1,100 ticked for capture\./);
   await expect(card.getByRole('img', { name: 'Review: 1,204 not reviewed, 0 Keep, 0 Maybe, 0 Skip', exact: true })).toHaveText('1,204 / 0 / 0 / 0');
-  await expect(pane(page).locator('.demos-key')).toHaveText('Review– 1,206 / K 2 / M 0 / S 1');
-  await expect(pane(page).locator('.demos-foot')).toContainText('2 demos · 1,209 highlights · 1,100 ticked for capture');
+  await expect(pane(page).locator('.demos-tick-bar')).toHaveText('2 demos · 1,209 highlights– 1,206 / K 2 / M 0 / S 1');
   await box(page, '#master-group-by-select').selectOption('map');
   await expect(page.locator('#master-demo-table .queue-heading-text').last()).toHaveText('dod_donner · 1 demo, 1,204 highlights');
   // The capture bar's sizes too, and bare again with today's look.
@@ -304,7 +287,7 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   await sizes(/ \d,\d{3}\.\d\d GB$/, '12,345.6');
   await page.locator('#review-highlights-btn').click();
-  await expect(page.locator('#review-highlights-btn')).toHaveText('Review 1,209 highlights');
+  await expect(page.locator('#review-highlights-btn')).toHaveText('Review 1,209 highlights in the game');
   await expect(page.locator('.toast').last()).toContainText('Reviewing 1,209 highlights in Day of Defeat.');
 });
 

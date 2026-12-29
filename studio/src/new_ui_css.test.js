@@ -39,6 +39,7 @@ describe('the new look’s stylesheets touch nothing while it is off', () => {
   });
 
   it.each([
+    ['highlights_side.css', /^\.highlights-/],
     ['page_cards.css', /^\.page-(card|row|link)/],
     ['settings_page.css', /^\.settings-(page|nav|body)/],
     ['setup_page.css', /^\.setup-page/],
