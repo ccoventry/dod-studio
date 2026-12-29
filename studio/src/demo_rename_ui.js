@@ -20,7 +20,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { onUseAsChange } from './player_alias.js';
 import { setAuditorFooter } from './auditor_footer.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, pathKey } from './path_display.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -113,7 +113,7 @@ async function runRenames(kind, count, run, toast) {
   try {
     const outcome = await run();
     doneLine = renameDoneLine(kind, outcome, durationTextMs(Date.now() - started));
-    failures = new Map(outcome.failed.map((f) => [f.from, { error: f.error, to: fileNameOf(f.to), asked }]));
+    failures = new Map(outcome.failed.map((f) => [pathKey(f.from), { error: f.error, to: fileNameOf(f.to), asked }]));
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
     if (outcome.without_undo) showToast(STRINGS.DEMO_RENAME.noUndo(outcome.without_undo, outcome.renamed.length), 'warning', 10000);
@@ -219,7 +219,7 @@ function templateKeys() {
  *  for; '' for none. Not told by the name itself: the rest of the batch can
  *  free a better one for the demo. */
 function failureNote(row) {
-  const failed = failures.get(row.path);
+  const failed = failures.get(pathKey(row.path));
   if (!failed) return '';
   if (failed.asked === null) return STRINGS.DEMO_RENAME.notPutBack(failed.error);
   if (failed.asked[row.demoType] !== templateKeys()[row.demoType]) return '';
@@ -392,9 +392,9 @@ function showListed() {
 /** Points each listed demo at its new path, so the preview stays right
  *  without reading the folder again. */
 function followRenames(renamed) {
-  const byOld = new Map(renamed.map((r) => [r.from, r.to]));
+  const byOld = new Map(renamed.map((r) => [pathKey(r.from), r.to]));
   facts = facts.map((f) => {
-    const to = byOld.get(f.path);
+    const to = byOld.get(pathKey(f.path));
     if (!to) return f;
     const fileName = fileNameOf(to);
     if (selected.delete(f.path)) selected.add(to);

@@ -233,8 +233,11 @@ pub async fn find_damaged_demos_cmd(
     let cancel = Arc::clone(&state.scan_cancel);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let folder = PathBuf::from(&folder);
-        crate::auditor_folder::check(&folder)?;
+        let folder = crate::auditor_folder::as_typed(&folder);
+        if let Err(why) = crate::auditor_folder::check(&folder) {
+            native::log_markdown(&crate::messages::repair::damaged_scan_failed(&why));
+            return Err(why);
+        }
         let started = Instant::now();
         native::log_markdown(&crate::messages::repair::damaged_scan_started(
             &folder.display().to_string(),

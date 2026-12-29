@@ -134,15 +134,21 @@ pub async fn demo_rename_list(
         let (mut facts, analyses): (Vec<DemoFacts>, Vec<Option<analysis::Analysis>>) =
             facts.into_iter().map(|(_, pair)| pair).unzip();
         demo_rename::apply_grouping(&mut facts, &analyses);
-        log_list(&facts, total, cached, started.elapsed().as_secs_f64());
+        log_list(
+            &facts,
+            total,
+            cached,
+            started.elapsed().as_secs_f64(),
+            cancel.load(Ordering::Relaxed),
+        );
         Ok(facts)
     }))
     .await
 }
 
 /// List Demos' lines in the activity log: each demo it couldn't read, then its
-/// end. `found` demos are in the folder; fewer listed means it was cancelled.
-fn log_list(facts: &[DemoFacts], found: usize, cached: usize, secs: f64) {
+/// end. `found` demos are in the folder.
+fn log_list(facts: &[DemoFacts], found: usize, cached: usize, secs: f64, cancelled: bool) {
     let mut unread = 0;
     for demo in facts {
         let Some(error) = &demo.error else {
@@ -160,7 +166,7 @@ fn log_list(facts: &[DemoFacts], found: usize, cached: usize, secs: f64) {
         cached,
         unread,
     };
-    native::log_markdown(&messages::list_ended(&counts, secs, facts.len() < found));
+    native::log_markdown(&messages::list_ended(&counts, secs, cancelled));
 }
 
 #[tauri::command]

@@ -327,3 +327,19 @@ test('a demo an Undo could not put back says why, and names the file in the way'
   await page.click('#rename-undo-btn');
   await expect(newNames(page).nth(0)).toContainText('not put back: a file named old.dem is there now');
 });
+
+test('an Undo of an older batch, logged with the other slashes, still reaches its row', async ({ page }) => {
+  await loadHarness(page, { undoable: { log: 'l', count: 2, created_unix_secs: 1 } });
+  await page.evaluate((list) => {
+    window.__mockInvokeHandlers.demo_rename_list = () => list;
+    window.__mockInvokeHandlers.demo_rename_undo = () => ({
+      renamed: [{ from: 'C:/demos\\a_new.dem', to: 'C:/demos\\a_old.dem' }],
+      failed: [{ from: 'C:/demos\\b_new.dem', to: 'C:/demos\\b_old.dem', error: 'in use' }],
+      log: 'l', without_undo: 0, given_up: [],
+    });
+  }, [facts('a_new.dem'), facts('b_new.dem', { name: 'other' })]);
+  await page.click('#rename-list-btn');
+  await page.click('#rename-undo-btn');
+  await expect(page.locator('#rename-body tr td:nth-child(2)')).toHaveText(['a_old.dem', 'b_new.dem']);
+  await expect(newNames(page).nth(1)).toContainText('not put back: in use');
+});

@@ -1377,13 +1377,13 @@ fn a_log_without_sizes_still_undoes() {
     let line = br#"{"from":"C:/d/a.dem","to":"C:/d/b.dem"}"#;
     let logged: LoggedRename = serde_json::from_slice(line).unwrap();
     assert_eq!(logged.size_bytes, None);
-    assert_eq!(logged.volume, None);
+    assert_eq!(logged.drive, logged::DriveSigns::default());
     assert_eq!(serde_json::to_vec(&logged).unwrap(), line);
     let dir = Scratch::new("rename_undo_no_size");
     std::fs::write(dir.join("b.dem"), b"mine").unwrap();
     let old = LoggedRename {
         size_bytes: None,
-        volume: None,
+        drive: logged::DriveSigns::default(),
         ..LoggedRename::of(pair(&dir, "a.dem", "b.dem"))
     };
     let (logs, records) = (dir.join("logs"), dir.join("records"));
@@ -1400,54 +1400,114 @@ fn a_log_without_sizes_still_undoes() {
     assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("mine"));
 }
 
+/// The drive a test says a demo is on: its number, and the folder behind it on
+/// a `subst` drive.
+fn drive(volume: Option<u32>, folder_behind: Option<&str>) -> logged::DriveSigns {
+    logged::DriveSigns {
+        volume,
+        folder_behind: folder_behind.map(str::to_string),
+    }
+}
+
+/// Why the Undo of `l` is refused on `now`, and whether it waits.
+fn refused_on(l: &LoggedRename, now: Option<logged::DriveSigns>) -> Option<(String, bool)> {
+    let refusal = l.refusal_on(now.as_ref(), Retry::WhenItEnds);
+    refusal.map(|n| (n.why, n.retry == Retry::WhenItEnds))
+}
+
 /// The drive out, or another stick at its letter: the rename waits for the
 /// right one, however often Undo is pressed. A folder deleted for good is
 /// given up after one more try.
 #[test]
 fn an_undo_waits_for_the_drive_the_demo_is_on() {
+    use crate::messages::rename_undo as m;
     let dir = Scratch::new("rename_undo_volumes");
     std::fs::write(dir.join("b.dem"), b"mine").unwrap();
     let on_stick = LoggedRename {
-        volume: Some(7),
+        drive: drive(Some(7), None),
         ..logged(&dir, "a.dem", "b.dem")
     };
-    let refused = |l: &LoggedRename, there, volume| {
-        let refusal = l.refusal_on(there, volume, Retry::WhenItEnds);
-        refusal.map(|n| n.retry)
-    };
-    assert_eq!(refused(&on_stick, true, Some(7)), None);
-    assert_eq!(refused(&on_stick, false, None), Some(Retry::WhenItEnds));
-    assert_eq!(refused(&on_stick, true, Some(8)), Some(Retry::WhenItEnds));
+    let waits = |why: &str| Some((why.to_string(), true));
+    assert_eq!(refused_on(&on_stick, Some(drive(Some(7), None))), None);
+    assert_eq!(refused_on(&on_stick, None), waits(m::FOLDER_GONE));
+    let other_stick = refused_on(&on_stick, Some(drive(Some(8), None)));
+    assert_eq!(other_stick, waits(m::OTHER_DRIVE));
     let gone = logged(&dir.join("gone"), "a.dem", "b.dem");
-    assert_eq!(refused(&gone, true, None), Some(Retry::Unknown));
+    let given_up = Some((m::FOLDER_GONE.to_string(), false));
+    assert_eq!(refused_on(&gone, Some(gone.drive.clone())), given_up);
 }
 
 /// A drive that has a number only now, or only had one then, may be another
-/// one with a demo of the same name and size on it.
+/// one, whatever is in the demo's folder there.
 #[test]
-fn an_undo_leaves_a_demo_on_a_drive_it_cannot_tell() {
+fn an_undo_waits_on_a_drive_it_cannot_tell() {
     let dir = Scratch::new("rename_undo_untold_drive");
     std::fs::write(dir.join("b.dem"), b"mine").unwrap();
-    let on = |volume| LoggedRename {
-        volume,
-        ..logged(&dir, "a.dem", "b.dem")
+    let on = |folder: &Path, volume| LoggedRename {
+        drive: drive(volume, None),
+        ..logged(folder, "a.dem", "b.dem")
     };
-    let why = |l: &LoggedRename, now| {
-        let refusal = l.refusal_on(true, now, Retry::WhenItEnds);
-        refusal.map(|n| (n.why, n.retry == Retry::WhenItEnds))
+    let another_size = LoggedRename {
+        size_bytes: Some(1),
+        ..on(&dir, Some(7))
     };
     let untold = Some((
         crate::messages::rename_undo::DRIVE_NOT_TOLD.to_string(),
         true,
     ));
-    assert_eq!(why(&on(Some(7)), None), untold);
-    assert_eq!(why(&on(None), Some(7)), untold);
-    assert_eq!(why(&on(None), None), None, "a drive that never has one");
+    let none = || Some(drive(None, None));
+    assert_eq!(refused_on(&on(&dir, Some(7)), none()), untold);
+    assert_eq!(refused_on(&on(&dir.join("gone"), Some(7)), none()), untold);
+    assert_eq!(refused_on(&another_size, none()), untold);
+    let no_size = LoggedRename {
+        size_bytes: None,
+        ..on(&dir, Some(7))
+    };
+    assert_eq!(refused_on(&no_size, none()), untold);
+    let now_told = || Some(drive(Some(7), None));
+    assert_eq!(refused_on(&on(&dir, None), now_told()), untold);
+    assert_eq!(
+        refused_on(&on(&dir, None), none()),
+        None,
+        "it never has one"
+    );
     let old_log = LoggedRename {
         size_bytes: None,
-        ..on(None)
+        ..on(&dir, None)
     };
-    assert_eq!(why(&old_log, Some(7)), None, "a log from before either");
+    assert_eq!(refused_on(&old_log, now_told()), None, "from before either");
+}
+
+/// A `subst` letter given to another folder of the same disk: the number is
+/// the disk's, so only the folder tells them apart.
+#[test]
+fn an_undo_waits_for_the_folder_behind_a_subst_letter() {
+    let dir = Scratch::new("rename_undo_subst_moved");
+    std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+    let on_a = LoggedRename {
+        drive: drive(Some(7), Some("d:/a")),
+        ..logged(&dir, "a.dem", "b.dem")
+    };
+    let other = Some((crate::messages::rename_undo::OTHER_DRIVE.to_string(), true));
+    assert_eq!(refused_on(&on_a, Some(drive(Some(7), Some("d:/a")))), None);
+    assert_eq!(refused_on(&on_a, Some(drive(Some(7), Some("d:/b")))), other);
+    assert_eq!(refused_on(&on_a, Some(drive(Some(7), None))), other);
+}
+
+/// A demo on a `subst` drive is logged with the number of the disk behind it,
+/// and with the folder.
+#[cfg(windows)]
+#[test]
+fn a_rename_on_a_subst_drive_logs_the_disk_and_folder_behind_it() {
+    let dir = Scratch::new("rename_on_subst");
+    std::fs::create_dir(dir.join("Demos")).unwrap();
+    std::fs::write(dir.join("Demos").join("b.dem"), b"mine").unwrap();
+    let letter = crate::sys::subst_drive::test_drive::TestDrive::over(dir.path());
+    let on_it = logged(&letter.root().join("Demos"), "a.dem", "b.dem").drive;
+    assert!(on_it.volume.is_some());
+    assert_eq!(on_it.volume, crate::sys::volume::serial_of(dir.path()));
+    let behind = dir.join("Demos").to_string_lossy().to_lowercase();
+    assert_eq!(on_it.folder_behind, Some(behind));
 }
 
 /// A stick that is out for a month may be lost: it no longer holds back the
@@ -1472,7 +1532,7 @@ fn a_rename_logs_the_volume_it_is_on() {
     std::fs::write(dir.join("b.dem"), b"mine").unwrap();
     let volume = crate::sys::volume::serial_of(dir.path());
     assert!(volume.is_some());
-    assert_eq!(logged(&dir, "a.dem", "b.dem").volume, volume);
+    assert_eq!(logged(&dir, "a.dem", "b.dem").drive, drive(volume, None));
 }
 
 /// A batch of one demo renamed at `created` on a drive that is out.

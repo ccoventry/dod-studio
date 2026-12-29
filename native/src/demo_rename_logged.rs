@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::sys::file_presence::FilePresence;
+use crate::sys::subst_drive::path_behind;
 use crate::sys::volume::serial_of;
 
 use super::{NotDone, RenameOutcome, RenamePair, Retry, file_name};
@@ -63,6 +64,42 @@ pub(super) fn say_given_up(outcome: &mut RenameOutcome) {
     }
 }
 
+/// What tells the drive a folder is on from another one at its letter.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct DriveSigns {
+    /// The volume's serial number: another USB stick can have the same letter
+    /// and folders. `None` where the drive tells none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u32>,
+    /// On a `subst` drive, the folder behind the demo's: another one on the
+    /// same disk has its volume's number too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_behind: Option<String>,
+}
+
+impl DriveSigns {
+    /// Those of the folder `demo` is in, there or not.
+    fn of(demo: &Path) -> Self {
+        let Some(folder) = demo.parent() else {
+            return Self::default();
+        };
+        Self {
+            volume: serial_of(folder),
+            folder_behind: path_behind(folder).map(|f| f.to_string_lossy().to_lowercase()),
+        }
+    }
+
+    /// Why a demo logged on the drive `self` may not be on `now`, or `None`.
+    fn differs_from(&self, now: &Self) -> Option<&'static str> {
+        use crate::messages::rename_undo as m;
+        match (self.volume, now.volume) {
+            (Some(then), Some(now)) if then != now => Some(m::OTHER_DRIVE),
+            (Some(_), None) | (None, Some(_)) => Some(m::DRIVE_NOT_TOLD),
+            _ => (self.folder_behind != now.folder_behind).then_some(m::OTHER_DRIVE),
+        }
+    }
+}
+
 /// A rename as the log and its journal hold it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct LoggedRename {
@@ -73,11 +110,9 @@ pub(super) struct LoggedRename {
     /// time: a FAT stick's moves by an hour with the clocks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
-    /// The serial number of the volume it is on: another USB stick can have
-    /// the same letter and folders. `None` as for `size_bytes`, and where the
-    /// drive tells none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub volume: Option<u32>,
+    /// The drive it is on. Empty in a log from before it was kept.
+    #[serde(flatten)]
+    pub drive: DriveSigns,
     /// An Undo of it was refused for a cause not known to clear: the next one
     /// that puts nothing back gives it up.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -85,15 +120,15 @@ pub(super) struct LoggedRename {
 }
 
 impl LoggedRename {
-    /// `pair`, just done, with its demo's size and volume read from its new
+    /// `pair`, just done, with its demo's size and drive read from its new
     /// name.
     pub fn of(pair: RenamePair) -> Self {
         let size_bytes = std::fs::metadata(&pair.to).ok().map(|m| m.len());
-        let volume = serial_of(Path::new(&pair.to));
+        let drive = DriveSigns::of(Path::new(&pair.to));
         Self {
             pair,
             size_bytes,
-            volume,
+            drive,
             tried: false,
         }
     }
@@ -102,20 +137,18 @@ impl LoggedRename {
     /// the whole Undo, and `missing_drive` its [`missing_drive_retry`].
     pub fn undo_refusal(&self, drives: &mut FilePresence, missing_drive: Retry) -> Option<NotDone> {
         let now = Path::new(&self.pair.to);
-        let drive_answers = drives.drive_answers(now);
-        let volume = now.parent().filter(|_| drive_answers).and_then(serial_of);
-        self.refusal_on(drive_answers, volume, missing_drive)
+        let drive = drives.drive_answers(now).then(|| DriveSigns::of(now));
+        self.refusal_on(drive.as_ref(), missing_drive)
     }
 
-    /// [`undo_refusal`](Self::undo_refusal), given whether the demo's drive is
-    /// there and the serial number of the volume that has its letter. A folder
-    /// gone from a drive that is there, or another demo in its place, may be
-    /// for good: the next Undo tries once more, so it can't hold back the
-    /// batches before it for ever.
+    /// [`undo_refusal`](Self::undo_refusal), given what the drive with the
+    /// demo's letter tells of itself, `None` when none is there. A folder gone
+    /// from the demo's own drive, or another demo in its place, may be for
+    /// good: the next Undo tries once more, so it can't hold back the batches
+    /// before it for ever.
     pub(super) fn refusal_on(
         &self,
-        drive_answers: bool,
-        volume: Option<u32>,
+        drive: Option<&DriveSigns>,
         missing_drive: Retry,
     ) -> Option<NotDone> {
         use crate::messages::rename_undo as m;
@@ -126,25 +159,18 @@ impl LoggedRename {
                 retry,
             })
         };
-        if !drive_answers {
+        let Some(drive) = drive else {
             return not_done(m::FOLDER_GONE, missing_drive);
-        }
-        if self
-            .volume
-            .zip(volume)
-            .is_some_and(|(then, now)| then != now)
-        {
-            return not_done(m::OTHER_DRIVE, missing_drive);
+        };
+        // A log from before the size and the drive were kept says nothing of
+        // its drive. One that never has a number is told by the demo's size
+        // alone, or no rename on it could ever be undone.
+        let logs_its_drive = self.size_bytes.is_some() || self.drive != DriveSigns::default();
+        if logs_its_drive && let Some(why) = self.drive.differs_from(drive) {
+            return not_done(why, missing_drive);
         }
         if now.parent().is_some_and(|folder| !folder.is_dir()) {
             return not_done(m::FOLDER_GONE, Retry::Unknown);
-        }
-        // A log from before both were kept says nothing of its drive. One that
-        // never had a number is told by the demo's size alone, or no rename on
-        // it could ever be undone.
-        let logs_its_drive = self.size_bytes.is_some() || self.volume.is_some();
-        if logs_its_drive && self.volume != volume {
-            return not_done(m::DRIVE_NOT_TOLD, missing_drive);
         }
         let size = std::fs::metadata(now).ok()?.len();
         if self.size_bytes.is_some_and(|logged| logged != size) {

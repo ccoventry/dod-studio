@@ -14,7 +14,7 @@ pub fn list_started(folder: impl Display) -> String {
 /// What List Demos came to, for its end line.
 pub struct ListCounts {
     pub listed: usize,
-    /// Demos in the folder, more than `listed` when it was cancelled.
+    /// Demos in the folder; a cancelled list can hold fewer.
     pub found: usize,
     /// Of the found ones, those the analyzer cache had.
     pub cached: usize,

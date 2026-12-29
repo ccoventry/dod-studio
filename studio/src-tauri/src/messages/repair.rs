@@ -12,6 +12,11 @@ pub fn damaged_scan_started(folder: &str, recursive: bool) -> String {
     format!("[repair] looking for damaged demos in {folder}{sub}")
 }
 
+/// A damaged-demo search could not start.
+pub fn damaged_scan_failed(why: &str) -> String {
+    format!("[repair] damaged-demo search failed: {why}")
+}
+
 /// What a damaged-demo search came to, for its end line.
 pub struct ScanCounts {
     pub damaged: usize,

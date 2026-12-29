@@ -48,7 +48,7 @@ pub async fn find_multi_map_demos_cmd(
     let cancel = Arc::clone(&state.cancel);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let folder = PathBuf::from(&folder);
+        let folder = crate::auditor_folder::as_typed(&folder);
         if let Err(why) = crate::auditor_folder::check(&folder) {
             native::log_markdown(&crate::messages::split::scan_failed(&why));
             return Err(why);
