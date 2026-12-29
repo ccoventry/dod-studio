@@ -10,8 +10,9 @@
 //! playback time between the two frames (the demo's average frame rate where
 //! `frame_times` don't reach), and never past the demo's end: its last
 //! seconds may be recorded at another rate than its average, which would
-//! place a clip's stop where the demo has none left. The take plan (#1084) reads its seconds here
-//! too, so a plan says what the batch actually scheduled.
+//! place a clip's stop where the demo has none left. The take plan (#1084)
+//! reads its seconds here too, so a plan says what the batch actually
+//! scheduled.
 
 use std::path::Path;
 
