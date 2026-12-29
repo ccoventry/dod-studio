@@ -24,6 +24,10 @@ describe('the new look’s stylesheets touch nothing while it is off', () => {
     expect(loose).toEqual(['#new-ui-row .setting-switch']);
   });
 
+  it('pop_ups.css', () => {
+    expect(selectors(read('pop_ups.css')).filter((s) => !/^html\.new-ui /.test(s))).toEqual([]);
+  });
+
   it('demos_page.css', () => {
     const loose = selectors(read('demos_page.css')).filter((s) => !/^html\.new-ui\b/.test(s) && !/^\.(demos-|demo-card)/.test(s));
     expect(loose).toEqual([]);
