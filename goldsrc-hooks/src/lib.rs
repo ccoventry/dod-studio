@@ -85,8 +85,9 @@
 //!   and stop commands, for `capturing`.
 //! - `capturing`: whether anything is being captured, by a batch, by hand or
 //!   at a set `host_framerate`, for whatever would draw over the game.
-//! - `notice`: `ds_ui_show_problems`, which shows a problem on the screen as
-//!   well as in the console, never while something is captured (#1602).
+//! - `notice`: what the DoD Studio window's Problems tab lists, and
+//!   `ds_ui_show_problems`, which shows it on the screen too, never while
+//!   something is captured (#1602).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
 //! - `other_desktop`: a game started on a Windows desktop of its own never

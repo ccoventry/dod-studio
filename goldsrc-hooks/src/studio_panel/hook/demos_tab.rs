@@ -110,10 +110,10 @@ pub(super) unsafe extern "thiscall" fn demo_list_on_command(this: *mut c_void, r
                 let line = match crate::studio_panel::demos_tab::viewdemo_row_line(&row) {
                     Ok(line) => line,
                     Err(why) => {
-                        crate::notice::press_failed(NAME, &why);
+                        crate::notice::press_failed_on(NAME, row.trim_matches('"'), &why);
                         unsafe {
                             crate::debug::report(&format!(
-                                "studio_panel: Demos tab did not load a row: {why}"
+                                "studio_panel: Demos tab did not load {row}: {why}"
                             ))
                         };
                         return;

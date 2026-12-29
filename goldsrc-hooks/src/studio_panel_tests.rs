@@ -349,7 +349,7 @@ fn six_tabs_fit_the_window_with_a_count_on_the_last() {
     let tabs = (0..PAGES.len()).filter(|&i| is_tab(i));
     let wide: i32 = tabs
         .map(|i| match i {
-            PROBLEMS_PAGE => tab_wide(&problems_title(100), (1, 1)),
+            PROBLEMS_PAGE => tab_wide(&problems_title(crate::notice::PROBLEMS_KEPT), (1, 1)),
             i => tab_wide(PAGES[i].title.to_str().unwrap(), (1, 1)),
         })
         .sum();

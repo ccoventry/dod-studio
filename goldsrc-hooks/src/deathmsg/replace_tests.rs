@@ -325,3 +325,14 @@ fn clock_text_round_trips_through_parse_time() {
         assert_eq!(parse_time(&clock_text(t)), Some(t), "{t}");
     }
 }
+
+/// The line names the demo, so said for the first alone it would read as if
+/// only that one had the problem.
+#[test]
+fn a_rule_with_no_such_player_says_so_once_in_each_demo() {
+    let (said, of) = (AtomicU64::new(0), AtomicU64::new(0));
+    let first = |n, play| first_in_play(&said, &of, n, play);
+    assert!(first(0, 1) && first(3, 1));
+    assert!(!first(0, 1) && !first(3, 1));
+    assert!(first(0, 2) && !first(0, 2));
+}

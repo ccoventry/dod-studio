@@ -363,8 +363,8 @@ fn switch_note(plan: &Plan) -> String {
     )
 }
 
-/// A switch that didn't happen, or not as asked: [`say`], and on the screen
-/// (#1602).
+/// A switch that didn't happen, or not as asked: [`say`], and on the Problems
+/// tab (#1602).
 fn say_problem(line: &str) {
     say(line);
     let demo = crate::demo_reload::current_demo();

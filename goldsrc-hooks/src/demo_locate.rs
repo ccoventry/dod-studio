@@ -134,11 +134,8 @@ fn located(name: &str) -> Located {
 }
 
 /// The file `name` would open, found now and not logged: for lists of
-/// demos (the Demos tab's rows) rather than the one playing.
-#[cfg_attr(
-    not(target_arch = "x86"),
-    allow(dead_code, reason = "only the 32-bit Demos tab calls it")
-)]
+/// demos (the Demos tab's rows) and a problem's demo rather than the one
+/// playing.
 pub(crate) fn file_for(name: &str) -> PathBuf {
     locate(name).unwrap_or_else(|_| in_game_folder(name))
 }

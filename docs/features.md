@@ -239,6 +239,7 @@ Nothing in your original demo changes. The app writes:
   - a director text label per highlight, `echo` markers the app reads back from `qconsole.log`, and a breadcrumb every 5000 frames;
   - at the end, `playdemo` of the next chain file, or the exit trigger on the last one.
 - `dod/dodstudio_helper.cfg`: the aliases those commands call.
+- `dod/dodstudio_chain_sources.txt`: which demo each copy is of, so a problem in the game names the demo, not the copy (#1602).
 
 Injected commands are standalone `ConsoleCommand` frames, written after `DemoStart` and never inside an existing network message. Each is limited to 63 bytes by the demo file format.
 
@@ -342,7 +343,7 @@ At load the DLL hooks two imports of `hw.dll` (`GetProcAddress`, `LoadLibraryA`)
 
 It logs to `%APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_YYYYMMDD.log`, and a crash handler records any crash as `module+offset` with a stack trail.
 
-**Refuses to join a server, except an HLTV proxy.** While the DLL is loaded, `connect` and `listen` first ask the address what it is, and the game only joins an HLTV proxy that says VAC is off. Anything else is refused, with a console message, a line on the game screen (below) and a hook-log line (issue #451): joining a VAC-secured server with it loaded is a ban risk. `connect local` (what `map` runs) still works. `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off. See `docs/vac_safety.md`.
+**Refuses to join a server, except an HLTV proxy.** While the DLL is loaded, `connect` and `listen` first ask the address what it is, and the game only joins an HLTV proxy that says VAC is off. Anything else is refused, with a console message, a line on the in-game window's Problems tab (below) and a hook-log line (issue #451): joining a VAC-secured server with it loaded is a ban risk. `connect local` (what `map` runs) still works. `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off. See `docs/vac_safety.md`.
 
 **Problems in the game (#1602).** A problem that would otherwise only land in the console (a refused command, a setting that can't work on this build, a spray that can't be used, a damaged demo, a demo a batch skipped) is listed on the **Problems** tab of the in-game window: one line each with its time, and the demo's name when it is about one, the newest on top, a repeat counted (`(x3)`), the last 100 until the game closes, with a Clear button. The tab's name says how many are new since it was last open. Nothing pops up. `ds_ui_show_problems 1`, also a tick on the Settings tab, shows each on the game screen too for 8 s, three at most; none of those is ever in an HLAE or batch capture: nothing is drawn while a capture batch or Watch in Game runs or HLAE records, and what came up meanwhile shows afterwards. A recording the player starts in OBS or the NVIDIA app by its own hotkey can't be seen from the game, so it stays off for those. During a batch Studio lists the problems under the capture status line and in the activity log. How the lines are kept out of clips: `goldsrc-hooks/README.md`, "Console lines".
 

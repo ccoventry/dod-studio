@@ -143,8 +143,8 @@ pub fn install() {
     if let Some(cvar) = register(crate::review_keys::INFO.name, "1") {
         crate::review_keys::INFO.set_cvar(cvar);
     }
-    // On by default: a problem said only in the closed console goes unseen,
-    // and none is ever drawn into a capture (#1602).
+    // Off by default: the Problems tab lists them, and a recorder the player
+    // starts by its own hotkey can't be seen from the game (#1602).
     if let Some(cvar) = register(crate::notice::SETTING.name, "0") {
         crate::notice::SETTING.set_cvar(cvar);
     }

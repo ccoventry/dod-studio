@@ -590,7 +590,7 @@ fn event_label(damage: &Damage, path: Option<&str>) -> String {
 /// search path, #1474) with `..` worked out without the disk
 /// (`review_ask::demo_path`), so a network share stays `\\server\...`
 /// (`std::fs::canonicalize` gives `\\?\UNC\server\...`).
-pub(crate) fn demo_file_path(name: &str) -> String {
+fn demo_file_path(name: &str) -> String {
     crate::review_ask::demo_path(&crate::demo_locate::playing(name))
         .display()
         .to_string()

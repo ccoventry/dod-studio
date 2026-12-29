@@ -1,9 +1,9 @@
 // game_problems_line.js
 // What went wrong in the batch's game (#1602): a setting that can't work in
 // it, a spray that couldn't be read, a demo with too many entities for it.
-// The hook DLL shows a problem on the game's screen, but never while a batch
-// runs, where it would end up in a clip, so a batch's problems are listed
-// under the capture status line instead. The lines stay after the batch ends,
+// The hook DLL lists a problem on the in-game window's Problems tab, which
+// nobody sees while a batch runs, so a batch's problems are listed under the
+// capture status line too. The lines stay after the batch ends,
 // for someone back from an overnight batch, and go at the next batch's start.
 //
 // Fed by `capture_game_problem` (capture_manager.rs: the hook's line, each once

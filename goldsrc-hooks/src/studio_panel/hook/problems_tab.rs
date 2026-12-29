@@ -2,8 +2,8 @@
 //! `notice.rs`, one line each, and how many are new in the tab's own name.
 //!
 //! Nothing here opens the window: the tab waits to be looked at. While it is
-//! open its problems are seen, so the count goes; one that comes later
-//! counts again once another tab is open.
+//! on the screen its problems are seen, so the count goes; one that comes
+//! with another tab open, or the menu closed, counts again.
 
 use lock_recover::lock_or_recover;
 use std::ffi::CString;
@@ -58,7 +58,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
         if page == 0 {
             return;
         }
-        if vgui.visible(page) {
+        if vgui.shown(page) {
             crate::notice::tab_seen();
             fill(vgui, page);
         }
@@ -91,9 +91,9 @@ unsafe fn fill(vgui: &Vgui, page: Vpanel) {
     }
 }
 
-/// Names the tab, and keeps it wide enough: the strip sizes a tab to its name
-/// only as it is made, and cuts a longer one off. It is the last one, so none
-/// moves for it.
+/// Names the tab, and makes it wide enough for the longest name it can have:
+/// the strip sizes a tab to its name only as it is made, and cuts a longer
+/// one off. One width, so nothing moves as the count changes.
 unsafe fn name_tab(vgui: &Vgui, title: &str) {
     unsafe {
         let tab = TAB.load(Ordering::Acquire);
@@ -113,7 +113,8 @@ unsafe fn name_tab(vgui: &Vgui, title: &str) {
             *named = (tab, title.to_string());
         }
         let (x, y, wide, tall) = vgui.rect(tab);
-        let needed = tab_wide(title, text_scale::text_scale(vgui));
+        let longest = problems_title(crate::notice::PROBLEMS_KEPT);
+        let needed = tab_wide(&longest, text_scale::text_scale(vgui));
         if wide < needed {
             vgui.place(tab, (x, y, needed, tall));
         }

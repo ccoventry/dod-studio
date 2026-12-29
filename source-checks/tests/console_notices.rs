@@ -4,9 +4,8 @@
 //! in one place, `commands::console_notice`, so it can't be forgotten in a
 //! line, only in a call: in the files below every console line is a notice,
 //! so their shipped code may print only through `console_notice`, or
-//! `notice::warn`, which calls it and shows the line on the screen too
-//! (#1602). Files that
-//! print both notices and replies (`batch.rs`, `review.rs`, a setting's
+//! `notice::warn`, which calls it and lists the line on the Problems tab too
+//! (#1602). Files that print both notices and replies (`batch.rs`, `review.rs`, a setting's
 //! "not applied" next to its usage) keep a named helper for each and are left
 //! to review: telling which a line is needs a reader. Every print goes
 //! through `commands.rs` either way, which alone calls the engine's

@@ -230,6 +230,13 @@ pub const PRIMER_DEMO_STEM: &str = "dodstudio_primer";
 /// why the `dodstudio_` part is there.
 pub const CHAIN_DEMO_PREFIX: &str = "dodstudio_chain_";
 
+/// The list, beside the chain demos, of the demo each was made from: one
+/// `dodstudio_chain_01<tab><path>` line each. The hook names a problem's demo
+/// by it (`goldsrc-hooks/src/notice/said.rs`, #1602). A file of its own, not
+/// a comment in the helper cfg: the game runs what follows a `;` there, and a
+/// demo's name may have one.
+pub const CHAIN_SOURCES_FILE: &str = "dodstudio_chain_sources.txt";
+
 /// True for exactly the filenames `build_batch_queue` gives patched chain
 /// demos (`dodstudio_chain_01.dem`, `dodstudio_chain_9999.dem`, ...). No cap on
 /// digit count -- a batch of over a hundred thousand demos is implausible, but
@@ -545,6 +552,7 @@ pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
     }
 
     if auto_clear_temp_demos && !save_local_patched_copy {
+        remove_scratch_file(&dod_dir.join(CHAIN_SOURCES_FILE), "Auto-clear Temp Demos");
         // Retried, and logged loudly on final failure -- unlike the best-effort
         // removals above, the last demo in a batch can still have hl.exe's file
         // handle attached here (see #198's investigation), and a leftover chain

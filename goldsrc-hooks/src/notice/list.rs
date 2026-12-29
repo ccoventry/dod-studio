@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use super::Said;
 
 /// How many it keeps. Past that the oldest goes: the console has them all.
-const KEPT_MAX: usize = 100;
+pub(crate) const KEPT_MAX: usize = 100;
 /// What the tab says while it has none.
 const NONE_YET: &str = "No problems.";
 

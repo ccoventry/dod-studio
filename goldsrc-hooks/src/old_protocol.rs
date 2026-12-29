@@ -289,7 +289,8 @@ pub fn poll() {
     }
 }
 
-/// Starts `copy` of the demo `name` with `viewdemo`, as Review starts a demo by its full path.
+/// Starts `copy` of the demo `name` with `viewdemo`, as Review starts a demo
+/// by its full path.
 fn play_copy(name: &str, copy: &Path) {
     let dod = crate::texture_hires::game_dir();
     let line =
@@ -313,9 +314,9 @@ fn play_copy(name: &str, copy: &Path) {
     ));
 }
 
-/// Says why the demo `name` didn't play: the console line, the Problems tab and the
-/// centre print, or, when that can't show now (something is being captured),
-/// a notice for when it can.
+/// Says why the demo `name` didn't play: the console line, the Problems tab
+/// and the centre print, or, when that can't show now (something is being
+/// captured), a notice as any other problem's.
 fn cannot_play(name: &str, why: &str) {
     let said = crate::notice::Said::of_demo(Some(name), why);
     match crate::demo_damage::tell::center_print(CENTRE_CANNOT_PLAY) {

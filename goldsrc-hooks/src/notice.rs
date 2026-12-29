@@ -1,5 +1,5 @@
 //! A problem the player should know of (#1602) goes on the Problems tab of
-//! the DoD Studio window, not only by in the console among everything else.
+//! the DoD Studio window, not only in the console among everything else.
 //! `ds_ui_show_problems 1` also shows it on the screen for a few seconds.
 //!
 //! ## What is a problem
@@ -35,12 +35,12 @@
 //!
 //! ## Never in a clip
 //!
-//! The notices on the screen are drawn by this module in each frame's `HUD_Redraw`, never
-//! posted to a text of the engine's or the client's that would keep them up
-//! by itself. So a frame with no call to draw has no notice in it, whatever
-//! its age or fade, and [`draw`] makes none unless `capturing::clear` says
-//! that nothing is being captured, nor could be unseen. What a capture holds
-//! back is shown after it, for its whole time.
+//! The notices on the screen are drawn by this module in each frame's
+//! `HUD_Redraw`, never posted to a text of the engine's or the client's that
+//! would keep them up by itself. So a frame with no call to draw has no
+//! notice in it, whatever its age or fade, and [`draw`] makes none unless
+//! `capturing::clear` says that nothing is being captured, nor could be
+//! unseen. What a capture holds back is shown after it, for its whole time.
 //!
 //! ## Studio
 //!
@@ -60,6 +60,8 @@ mod list;
 mod queue;
 mod said;
 
+#[cfg(any(test, target_arch = "x86"))]
+pub(crate) use list::KEPT_MAX as PROBLEMS_KEPT;
 pub(crate) use said::Said;
 
 use std::sync::Mutex;
@@ -193,7 +195,8 @@ impl Told {
             return None;
         }
         self.sent.push(said.clone());
-        Some(format!("{LABEL}\t{}", said.text))
+        let text = &said.text;
+        Some(format!("{LABEL}\t{text}"))
     }
 
     /// Each frame: the lines for a reader that has come, of what has waited
@@ -218,6 +221,13 @@ impl Told {
 pub(crate) fn press_failed(name: &str, why: &str) {
     crate::commands::console_print(&format!("{name}: {why}\n"));
     note(why);
+}
+
+/// [`press_failed`] for one about the demo a list has as `demo`.
+#[cfg(target_arch = "x86")]
+pub(crate) fn press_failed_on(name: &str, demo: &str, why: &str) {
+    crate::commands::console_print(&format!("{name}: {demo}: {why}\n"));
+    note(Said::of_demo(Some(demo), why));
 }
 
 /// Every frame, on the engine's thread.
@@ -337,6 +347,33 @@ mod tests {
             "[dod-studio] BATCH_PROBLEM\tdemo 1 of 1 skipped: x"
         ));
         assert!(!is_problem_line("[dod-studio] GAME_FROZEN\t20.0"));
+    }
+
+    /// Each file with a problem about a demo hands it over with the demo.
+    #[test]
+    fn a_line_about_a_demo_names_it() {
+        for (file, source) in [
+            ("batch.rs", include_str!("batch.rs")),
+            ("deathmsg.rs", include_str!("deathmsg.rs")),
+            ("deathmsg/replace.rs", include_str!("deathmsg/replace.rs")),
+            ("demo_damage.rs", include_str!("demo_damage.rs")),
+            ("demo_list_folders.rs", include_str!("demo_list_folders.rs")),
+            ("forcehltv_now.rs", include_str!("forcehltv_now.rs")),
+            ("old_protocol.rs", include_str!("old_protocol.rs")),
+        ] {
+            assert_eq!(source.matches("Said::of_demo(").count(), 1, "{file}");
+        }
+        let demos_tab = include_str!("studio_panel/hook/demos_tab.rs");
+        assert_eq!(demos_tab.matches("press_failed_on(").count(), 1);
+    }
+
+    /// The tab's count stands for what the player hasn't seen, and ESC hides
+    /// the menu around the window with the window's own flag left set.
+    #[test]
+    fn a_problem_is_seen_only_while_the_tab_can_be() {
+        let tab = include_str!("studio_panel/hook/problems_tab.rs");
+        let (before, _) = tab.split_once("crate::notice::tab_seen();").unwrap();
+        assert!(before.trim_end().ends_with("if vgui.shown(page) {"));
     }
 
     /// With no such check first, a notice would be in every clip that is

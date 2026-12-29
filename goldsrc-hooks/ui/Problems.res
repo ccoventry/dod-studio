@@ -10,7 +10,7 @@
 		"tall"		"168"
 		"visible"		"1"
 		"enabled"		"1"
-		"helptext"		"What went wrong in this game: refused commands, settings and files that can't be used, damaged demos. A repeat is counted on its line. Kept until you close the game."
+		"helptext"		"What went wrong in this game. A repeat is counted. Kept until you close the game."
 	}
 	"ClearProblemsButton"
 	{
@@ -39,6 +39,6 @@
 		"enabled"		"1"
 		"labelText"		"Newest on top. The console has them too."
 		"textAlignment"		"west"
-		"helptext"		"ds_ui_show_problems 1, on the Settings tab, also shows each one over the game for a few seconds, never in an HLAE or batch capture."
+		"helptext"		"ds_ui_show_problems 1 (Settings tab) also shows each one over the game for a few seconds."
 	}
 }

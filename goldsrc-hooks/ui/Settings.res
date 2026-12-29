@@ -1298,7 +1298,7 @@
 		"enabled"		"1"
 		"labelText"		"Show problems on the game screen too"
 		"textAlignment"		"west"
-		"helptext"		"ds_ui_show_problems: what the Problems tab lists shows for a few seconds, never in an HLAE or batch capture. Keep it off to record with your own OBS or the NVIDIA app."
+		"helptext"		"ds_ui_show_problems: what the Problems tab lists. Keep it off to record with OBS or NVIDIA."
 	}
 	"HeadingHd"
 	{

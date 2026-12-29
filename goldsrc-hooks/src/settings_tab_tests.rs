@@ -43,6 +43,23 @@ fn the_other_controls_help_fits_the_help_line() {
     }
 }
 
+/// The same for the Problems tab and its setting (#1602).
+#[test]
+fn the_problems_help_fits_the_help_line() {
+    let setting = row(console_name!("ui_show_problems")).unwrap();
+    let mut lines = vec![format!("{}: {}", setting.cvar, setting.help)];
+    lines.extend(
+        include_str!("../ui/Problems.res")
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("\"helptext\""))
+            .map(|l| l.trim().trim_matches('"').to_string()),
+    );
+    assert_eq!(lines.len(), 4);
+    for line in lines {
+        assert!(line.chars().count() <= 92, "{line}");
+    }
+}
+
 /// The game writes `hud_draw` to `config.cfg` itself, so the note's "nothing
 /// is saved" needs the exception where the player meets it.
 #[test]

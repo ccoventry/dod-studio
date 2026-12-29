@@ -10,9 +10,9 @@
 //!   its own. That pipe is served while Studio runs, whatever it is doing; the
 //!   events pipe has a reader only during a batch or a review.
 //! - **On screen**: the engine's own centre print (`pfnCenterPrint`), unless
-//!   something is being captured ([`crate::capturing`]); then the notice
-//!   waits with the others for the capture's end (`notice.rs`, #1602). A
-//!   capture that begins while the print may be up takes it down
+//!   something is being captured ([`crate::capturing`]). The Problems tab
+//!   has the notice either way, and with `ds_ui_show_problems 1` it shows
+//!   once the capture is over (`notice.rs`, #1602). A capture that begins while the print may be up takes it down
 //!   ([`take_down`]).
 
 use std::sync::Mutex;

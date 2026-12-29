@@ -3270,6 +3270,23 @@ fn the_previous_batchs_cfg_files_are_removed_and_nothing_else() {
     assert!(dod.join("dodstudio_helper.cfg").exists());
 }
 
+/// The hook names a problem's demo by it (#1602).
+#[test]
+fn each_patched_copys_own_demo_is_listed_beside_it() {
+    let config = mock_config();
+    let dod = config.primary_media_dir.clone().unwrap().join("dod");
+    let (jobs, _) = build_batch_queue(
+        vec![streak_with_kills(1000, 1200, &[1000, 1200])],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let list = std::fs::read_to_string(dod.join("dodstudio_chain_sources.txt")).unwrap();
+    let last = jobs.last().unwrap();
+    assert_eq!(list.lines().count(), jobs.len());
+    assert!(list.contains(&format!("dodstudio_chain_01\t{}\n", last.source_demo)));
+}
+
 #[test]
 fn block_routes_carry_each_blocks_highlight_bounds_and_drive() {
     let config = mock_config();

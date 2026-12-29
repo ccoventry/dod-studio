@@ -4,6 +4,7 @@
 //! the 64-byte ConsoleCommand limit does not apply to what is defined here.
 
 use super::*;
+use crate::shared::paths::CHAIN_SOURCES_FILE;
 
 /// The helper cfg's file name, in the game's mod folder.
 const HELPER_CFG: &str = "dodstudio_helper.cfg";
@@ -33,6 +34,22 @@ pub(super) fn write_helper_cfg(dod_dir: &std::path::Path, content: &str) -> std:
         std::fs::create_dir_all(dod_dir)?;
     }
     std::fs::write(dod_dir.join(HELPER_CFG), content)
+}
+
+/// Writes [`CHAIN_SOURCES_FILE`] into `dod_dir`: which demo each of `jobs`'
+/// patched copies was made from.
+pub(super) fn write_chain_sources(
+    dod_dir: &std::path::Path,
+    jobs: &[PatchJob],
+) -> std::io::Result<()> {
+    let lines: String = jobs
+        .iter()
+        .filter_map(|job| {
+            let copy = job.output_demo.file_stem()?.to_string_lossy();
+            Some(format!("{copy}\t{}\n", job.source_demo))
+        })
+        .collect();
+    std::fs::write(dod_dir.join(CHAIN_SOURCES_FILE), lines)
 }
 
 /// The helper cfg's start, ahead of any job's own lines: its header, the
