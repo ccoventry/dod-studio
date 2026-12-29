@@ -2,6 +2,7 @@
 // queue_heading_menu.js), in the real shell: the new look's ⋯, the keyboard,
 // and Remove, which always asks first.
 import { test, expect } from './fixtures.js';
+import { pressMenuButton } from './menu_press.js';
 import { NAMES, bootList, makeHalf } from './new-demos-list-data.js';
 
 const headings = (page) => page.locator('#master-demo-table .queue-match-header');
@@ -45,8 +46,7 @@ test('Remove asks first, a No keeps the group, and a Yes removes only its demos'
 test('the ⋯ opens the menu, and the Menu key does from the group\'s tick box', async ({ page }) => {
   await byMap(page);
   const heading = headings(page).first();
-  await still(page, heading);
-  await heading.locator('.demo-card-menu').click();
+  await pressMenuButton(heading.locator('.demo-card-menu'));
   await expect(page.locator('.context-menu-item')).toHaveText([/^Review th/, /^Remove th.* from (Queue|List)\.\.\.$/]);
   await page.keyboard.press('Escape');
   await heading.getByRole('checkbox').focus();
