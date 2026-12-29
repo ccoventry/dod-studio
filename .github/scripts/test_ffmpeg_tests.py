@@ -18,7 +18,7 @@ from ffmpeg_tests import (  # noqa: E402
 LEFT_OUT = (
     "needs FFmpeg (DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH) and an NVIDIA GPU",
     "needs an NVIDIA GPU and an FFmpeg with h264_nvenc and hevc_nvenc: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH",
-    "needs real takes: set DS_TAKE_CHECKS_TAKES and DODSTUDIO_TEST_FFMPEG",
+    "needs real takes and FFmpeg: set DS_TAKE_CHECKS_TAKES, and DODSTUDIO_TEST_FFMPEG unless ffmpeg is on PATH",
 )
 SKIPS = re.compile(r"let Some\(ffmpeg\) = (?:crate::test_support::)?test_ffmpeg\(\) else")
 

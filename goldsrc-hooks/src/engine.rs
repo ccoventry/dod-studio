@@ -70,7 +70,7 @@ mod sdk;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 pub(crate) use client_cmd::{client_cmd, client_gengfuncs, patch_gengfuncs_slot};
-pub use client_exports::{client_shut_down, set_on_engine_ready};
+pub use client_exports::{client_life, set_on_engine_ready};
 pub(crate) use frame::on_engine_thread;
 pub use frame::{client_time, engine_client_time, set_per_frame_callback, set_per_frame_prologue};
 #[cfg_attr(
@@ -80,7 +80,7 @@ pub use frame::{client_time, engine_client_time, set_per_frame_callback, set_per
 pub use loader::create_interface;
 #[cfg(test)]
 pub(crate) use loader::set_client_module_for_test;
-pub use loader::{client_module_base, engine_module_base, install};
+pub use loader::{client_module_base, engine_loaded_again, engine_module_base, install};
 pub use sdk::*;
 
 static ENGFUNCS: AtomicPtr<ClEngineFuncsPartial> = AtomicPtr::new(std::ptr::null_mut());

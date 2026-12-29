@@ -142,6 +142,16 @@ describe('the end of a batch', () => {
     expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
   });
 
+  it('says a stop after a clip as the user\'s own, not as a cancel or a fault', () => {
+    const p = { running: false, status: 'Stopped after a clip', stopped_for: 'after_clip', clips_captured: 3, clips_total: 9 };
+    expect(endKind(p)).toBe('clip_stop');
+    expect(endLine(p, 1000)).toBe('Stopped after a clip');
+    const toast = stopToast('clip_stop', p);
+    expect(toast.type).toBe('info');
+    expect(toast.text).toContain('as you asked');
+    expect(toast.notifyTitle).toBe(undefined);
+  });
+
   // Windows cuts a closed notification after a few words (#1704).
   it('starts a room stop with the clip and what it is short', () => {
     const text = (stopped_why) => stopToast('room_stop', { stopped_clip: 13, stopped_why }).text;

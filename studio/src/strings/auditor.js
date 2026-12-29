@@ -158,8 +158,8 @@ export const AUDITOR_STRINGS = {
     // Rename Demos' own meaning of a placeholder, where it isn't the one in
     // PLACEHOLDERS.DESCRIPTIONS.
     DESCRIPTIONS: {
-      name: "The recording player's name without their team's tag, or their Use as name from the Players tab",
-      full_name: "The recording player's name as it is, tag included, or their Use as name from the Players tab",
+      name: "The recording player's name without their team's tag, or their Use as name from Players",
+      full_name: "The recording player's name as it is, tag included, or their Use as name from Players",
       kills: "The recording player's kills in the whole demo (a clip name's {kills} is the highlight's kills instead)",
       deaths: "The recording player's deaths",
       faction: "The recording player's side: Allies, British or Axis",
