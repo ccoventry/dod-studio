@@ -1165,6 +1165,23 @@ fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
     );
 }
 
+/// "Stop after this clip" is neither a Cancel nor a stop for room: its takes
+/// are whole, and the clips it left out say so.
+#[test]
+fn a_batch_stopped_after_a_clip_says_so() {
+    let end = BatchEnd::stopped_after_clip(Records::default());
+    assert_eq!((end.outcome, end.error), ("stopped", false));
+    assert_eq!(end.ended_by(), Some(CutBy::AfterClip));
+    let status = end.status_event(Some(3), Some(9), Some(0));
+    assert_eq!(status["stopped_for"], "after_clip");
+    assert!(status.get("cancelled").is_none());
+    assert!(status.get("stopped_clip").is_none());
+    assert_eq!(
+        serde_json::to_value(CutBy::AfterClip).unwrap(),
+        "after_clip"
+    );
+}
+
 /// #1685: the keys the frontend reads to tell a stop for room from a Cancel,
 /// and the `ended_by` word its strings are keyed on.
 #[test]

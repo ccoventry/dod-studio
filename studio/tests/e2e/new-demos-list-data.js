@@ -47,8 +47,8 @@ export const makeHalf = () => [
 
 /** Boots the real shell with the new look on and `demos` queued; `half` offers
  *  them as one half in parts, and `free` is the capture folders' free bytes. */
-export async function bootList(page, { demos = makeList(), half = false, free = 512_000_000_000 } = {}) {
-  await page.addInitScript(([list, oneHalf, freeBytes]) => {
+export async function bootList(page, { demos = makeList(), half = false, free = 512_000_000_000, gameRuns = false } = {}) {
+  await page.addInitScript(([list, oneHalf, freeBytes, waits]) => {
     window.__mockInvokeHandlers = {
       // Set up, so no setup card takes the list's room.
       get_settings: () => ({
@@ -69,11 +69,12 @@ export async function bootList(page, { demos = makeList(), half = false, free = 
         }] : [],
       }),
       scan_demo_folders: () => [],
+      catch_up_unwatched_batches: () => ({ batches: [], waiting_for_game: waits }),
       crash_map_warnings: ({ demoPaths }) => demoPaths.filter((path) => path.includes('donner')).map((path) => ({
         demo_name: path, map: 'dod_donner', cause: 'Too many models.', build: 'pre-Anniversary', count: 2, last_unix_secs: 1_790_000_000,
       })),
     };
-  }, [demos, half, free]);
+  }, [demos, half, free, gameRuns]);
   await page.goto('/index.html');
   await waitForBoot(page);
   if (!demos.length) return;

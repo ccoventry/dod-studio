@@ -31,8 +31,9 @@ function describe(clip, projectTeams) {
   });
 }
 
-/** @param {object} app  getDemos(), getTakeIndex(), getProjectTeams() */
-export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams }) {
+/** @param {object} app  getDemos(), getTakeIndex(), getProjectTeams(), and batch
+ *   (clips_batch.js) for where a clip is in the running batch and what the last says of it. */
+export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch }) {
   let clips = [];
   let byTake = new Map();
   // The render list's rows in the page by job id, and what each clip's row says: both
@@ -54,6 +55,7 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams }) {
     if (!views.has(clip)) {
       views.set(clip, clipView(clip, {
         takeIndex: getTakeIndex(), byTake, warningOf, running: isRenderBatchRunning(), isStarting: isTakeStarting,
+        spot: batch.spotOf(clip.uid), trouble: batch.troubleOf(clip.uid),
       }));
     }
     return views.get(clip);

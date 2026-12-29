@@ -3,6 +3,7 @@
 // open its details, its demo, time, kills and status, then the one thing to do next
 // and the ⋯ for the rest.
 
+import { SPOT } from './clip_batch.js';
 import { button, el } from './shell_nodes.js';
 import { statusColor } from './status_colors.js';
 import { STRINGS } from './strings.js';
@@ -39,8 +40,9 @@ function nameButton(view, open, onOpen) {
 
 function statusCell(view) {
   const cell = el('div', 'clip-status');
-  const word = el('span', 'clip-first clip-status-word', view.status);
-  word.style.setProperty('--clip-status', statusColor(view.status));
+  const word = el('span', 'clip-first clip-status-word', view.place?.word ?? view.status);
+  if (view.place) word.classList.add(`clip-place-${view.place.kind}`);
+  else word.style.setProperty('--clip-status', statusColor(view.status));
   if (view.byHand) {
     const mark = el('span', 'status-by-hand-mark', STRINGS.HIGHLIGHTS.STATUS_BY_HAND_MARK);
     mark.title = STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE;
@@ -52,8 +54,8 @@ function statusCell(view) {
     if (view.line.title) line.title = view.line.title;
     cell.append(line);
   }
-  view.problems.forEach(({ label, title }) => {
-    const problem = el('span', 'clip-second clip-problem', label);
+  view.problems.forEach(({ label, title, muted }) => {
+    const problem = el('span', muted ? 'clip-second' : 'clip-second clip-problem', label);
     problem.title = title;
     cell.append(problem);
   });
@@ -67,6 +69,7 @@ function statusCell(view) {
 export function clipRow(view, { open, on }) {
   const row = el('div', 'clip-row');
   row.classList.toggle('clip-dimmed', view.dimmed);
+  row.classList.toggle('clip-now', view.place?.kind === SPOT.NOW);
   const tick = el('input', 'clip-tick');
   tick.type = 'checkbox';
   tick.disabled = view.locked;

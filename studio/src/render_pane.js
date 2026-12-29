@@ -53,7 +53,7 @@ import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
 import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
-import { finishClipsOwnsJobs, finishCodecsInUse, splitWaitingTakes } from './finish_clips.js';
+import { finishClipsOwnsJobs, finishCodecsInUse, finishPayload, splitWaitingTakes } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
@@ -89,6 +89,7 @@ let lastJobsFingerprint = null;
 // clock redraws the line every second (`redrawBatchLine`, set by
 // initRenderUI).
 let redrawBatchLine = () => {};
+let lastRenderEnd = null;
 const renderBatch = createRenderBatch({ redraw: () => redrawBatchLine(), log: logFrontendEvent });
 // Delete Take (#644), set up by initRenderUI.
 let takeDelete = null;
@@ -103,7 +104,13 @@ let takeRenders = null;
 // What the Clips page needs of the list: its rows, a render of some takes, and Delete Take.
 export const renderJobs = () => jobs;
 export const isRenderBatchRunning = () => renderBatch.running() || isRenderStarting();
-export const renderTakes = (takes, onChange) => takeRenders?.render(takes, onChange);
+export const renderTakes = (takes, onChange, capture) => takeRenders?.render(takes, onChange, capture);
+/** The running batch's rows and the seconds they have left (null: not known yet), and how
+ *  the last one ended (`finish()`'s result), until the next starts. */
+export function renderBatchNow() {
+  const rows = rowsOf(jobs, renderBatch.ids());
+  return { rows, left: secondsLeft(batchFrames(rows), renderBatch.ms()), ended: renderBatch.running() ? null : lastRenderEnd };
+}
 export const isTakeStarting = (key) => !!takeRenders?.isStarting(key);
 export const deleteTakes = (folders, notes) => takeDelete?.deleteTakes(folders, notes);
 
@@ -779,10 +786,10 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     projectTeams: getProjectTeams(),
   });
   takeRenders = createTakeRenders({
-    payloadsFor: (folders) => {
+    payloadsFor: (folders, capture) => {
       const { payloads, rest } = splitWaitingTakes(folders);
       if (!rest.length) return payloads;
-      const mine = payloadFor(rest);
+      const mine = capture ? finishPayload(rest, capture) : payloadFor(rest);
       return mine && [...payloads, mine];
     },
     confirm: themedConfirm,
@@ -951,6 +958,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     // of cancelling the takes you did not want and letting the rest run, where
     // it read as though nothing had rendered at all.
     const ended = renderBatch.finish(jobs);
+    lastRenderEnd = ended;
     const { rows: batch, finished, failed, cancelled } = ended;
     updateBatchProgress();
 
