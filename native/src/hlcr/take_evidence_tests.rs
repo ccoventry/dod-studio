@@ -1,0 +1,835 @@
+use super::*;
+use crate::hlcr::take_meta::{RenderAttempt, SessionMeta};
+use crate::hlcr::take_verdict::{Note, Outcome, Refusal};
+use crate::obs::take_state;
+use crate::test_support::{Scratch, test_ffmpeg};
+
+/// Every take here is planned, and recorded by the game, as 1 s at 100 fps.
+const FPS: i32 = 100;
+const FRAMES: u32 = 100;
+/// A test wav's byte rate, small so a second of sound is a small file.
+const WAV_BYTES_PER_SEC: u32 = 1000;
+
+fn summary() -> ClipSummary {
+    ClipSummary {
+        start: Some(5.0),
+        stop: Some(6.0),
+        frames: Some(FRAMES),
+        markers: vec!["START_RECORD".to_string(), "STOP_RECORD".to_string()],
+        ..ClipSummary::default()
+    }
+}
+
+fn heard() -> Heard {
+    Heard {
+        game: Some(summary()),
+        ..Heard::default()
+    }
+}
+
+fn take(block: &Path, mode: CaptureMode) -> TakeToRead<'_> {
+    TakeToRead {
+        block_folder: block,
+        mode,
+        capture_fps: FPS,
+        plan: None,
+        settings: None,
+        heard: heard(),
+    }
+}
+
+/// [`gather`] for a take whose video must not be probed: every mode but OBS.
+fn gather_unprobed(take: &TakeToRead) -> Gathered {
+    gather(take, &mut |video| {
+        panic!("{} was probed", video.display());
+    })
+}
+
+/// [`gather`] for an OBS take whose video runs `secs` with sound.
+fn gather_obs(take: &TakeToRead, secs: f64) -> Gathered {
+    gather(take, &mut |_| {
+        Ok(VideoReport {
+            secs,
+            has_audio: true,
+        })
+    })
+}
+
+fn parts(gathered: &Gathered) -> (&TakeEvidence, &[Unread]) {
+    match gathered {
+        Gathered::Take(take) => (&take.evidence, &take.unread),
+        Gathered::RenderedAndDeleted => panic!("the take was taken for a rendered one"),
+    }
+}
+
+fn movie(gathered: &Gathered) -> MovieFiles {
+    match parts(gathered).0.files {
+        TakeFiles::FrameSequence(files) | TakeFiles::DirectToVideo(files) => files,
+        ref other => panic!("not a movie: {other:?}"),
+    }
+}
+
+fn obs(gathered: &Gathered) -> ObsFiles {
+    match parts(gathered).0.files {
+        TakeFiles::Obs(files) => files,
+        ref other => panic!("not an OBS take: {other:?}"),
+    }
+}
+
+fn notes(answer: Answer) -> Vec<Note> {
+    match answer {
+        Answer::Judged(TakeVerdict {
+            outcome: Outcome::Captured(notes),
+            ..
+        }) => notes,
+        other => panic!("not captured: {other:?}"),
+    }
+}
+
+fn refusal(answer: Answer) -> Refusal {
+    match answer {
+        Answer::Judged(TakeVerdict {
+            outcome: Outcome::NotCaptured(refusal),
+            ..
+        }) => refusal,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// A wav whose header says `said_bytes` of sound over `bytes` of it.
+fn wav(said_bytes: u32, bytes: u32) -> Vec<u8> {
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&[1, 0, 1, 0]); // PCM, mono
+    wav.extend_from_slice(&WAV_BYTES_PER_SEC.to_le_bytes());
+    wav.extend_from_slice(&WAV_BYTES_PER_SEC.to_le_bytes()); // byte rate
+    wav.extend_from_slice(&[1, 0, 8, 0]);
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&said_bytes.to_le_bytes());
+    wav.resize(wav.len() + bytes as usize, 0);
+    wav
+}
+
+fn whole_wav() -> Vec<u8> {
+    wav(WAV_BYTES_PER_SEC, WAV_BYTES_PER_SEC)
+}
+
+/// An AVI's header with a video stream of `frames`.
+fn avi(frames: u32) -> Vec<u8> {
+    let mut strh = b"vids".to_vec();
+    strh.resize(56, 0);
+    strh[32..36].copy_from_slice(&frames.to_le_bytes());
+    let mut avi = b"RIFF\0\0\0\0AVI LIST\0\0\0\0hdrlstrh".to_vec();
+    avi.extend_from_slice(&(strh.len() as u32).to_le_bytes());
+    avi.extend_from_slice(&strh);
+    avi
+}
+
+fn write_frames(stream: &Path, frames: u32) {
+    for frame in 0..frames {
+        write(&stream.join(format!("{frame:05}.bmp")), b"BM");
+    }
+}
+
+/// A whole direct-to-video take in `block`'s `take0000`.
+fn write_video_take(block: &Path) {
+    write(&block.join("take0000/all/video.avi"), &avi(FRAMES));
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+}
+
+fn write_obs_take(block: &Path) {
+    write(&block.join("take0000/all/video.mp4"), b"an mp4");
+}
+
+/// Every path under `folder` with its bytes, to show that reading a take
+/// leaves it as it was.
+fn snapshot(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files: Vec<_> = crate::sys::folder_walk::Walker::new()
+        .files(folder)
+        .into_iter()
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+// --- movies ---------------------------------------------------------------
+
+#[test]
+fn a_whole_frame_sequence_is_read_and_captured() {
+    let block = Scratch::new("evidence_sequence");
+    write_frames(&block.join("take0000/all"), FRAMES);
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::FrameSequence));
+    assert_eq!(
+        movie(&gathered),
+        MovieFiles {
+            video: Measure::Known(u64::from(FRAMES)),
+            sound: Sound::Finished(Some(1.0)),
+            capture_fps: 100,
+        }
+    );
+    assert!(matches!(
+        parts(&gathered).0.files,
+        TakeFiles::FrameSequence(_)
+    ));
+    assert_eq!(notes(gathered.answer()), vec![]);
+}
+
+#[test]
+fn a_whole_direct_to_video_take_is_read_and_captured() {
+    let block = Scratch::new("evidence_video");
+    write_video_take(block.path());
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(
+        movie(&gathered).video,
+        Measure::Known(u64::from(FRAMES)),
+        "from the AVI's header"
+    );
+    assert!(matches!(
+        parts(&gathered).0.files,
+        TakeFiles::DirectToVideo(_)
+    ));
+    assert_eq!(notes(gathered.answer()), vec![]);
+}
+
+#[test]
+fn reading_a_take_changes_nothing_in_its_folder() {
+    let block = Scratch::new("evidence_read_only");
+    write_video_take(block.path());
+    write_obs_take(&block.join("obs"));
+    take_state::save(
+        &block.join("obs"),
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    write(&block.join("agr/a.agr"), &[1; 40]);
+    write(&block.join("agr/take0000/sound.wav"), &whole_wav());
+    let before = snapshot(block.path());
+    gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    gather_unprobed(&take(block.path(), CaptureMode::FrameSequence));
+    gather_obs(&take(&block.join("obs"), CaptureMode::Obs), 1.0);
+    gather_unprobed(&take(&block.join("agr"), CaptureMode::Agr));
+    assert_eq!(snapshot(block.path()), before);
+}
+
+/// HLAE writes each stream with an FFmpeg of its own, so one can stop alone.
+#[test]
+fn a_hud_stream_that_stopped_alone_makes_the_take_short() {
+    let block = Scratch::new("evidence_short_hud");
+    write_video_take(block.path());
+    write(&block.join("take0000/hudcolor/video.avi"), &avi(FRAMES));
+    write(&block.join("take0000/hudalpha/video.avi"), &avi(40));
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(
+        refusal(gathered.answer()),
+        Refusal::FewerFrames {
+            file_frames: 40,
+            game_frames: FRAMES
+        }
+    );
+}
+
+#[test]
+fn an_avi_never_finished_holds_no_frames() {
+    let block = Scratch::new("evidence_unfinished_avi");
+    write_video_take(block.path());
+    for unfinished in [avi(0), Vec::new()] {
+        write(&block.join("take0000/all/video.avi"), &unfinished);
+        let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+        assert_eq!(movie(&gathered).video, Measure::Known(0));
+        assert!(matches!(
+            refusal(gathered.answer()),
+            Refusal::FewerFrames { file_frames: 0, .. }
+        ));
+    }
+}
+
+#[test]
+fn a_sound_never_finished_refuses_the_take() {
+    let block = Scratch::new("evidence_unfinished_wav");
+    write_video_take(block.path());
+    write(
+        &block.join("take0000/sound.wav"),
+        &wav(0, WAV_BYTES_PER_SEC),
+    );
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(refusal(gathered.answer()), Refusal::SoundUnfinished);
+}
+
+#[test]
+fn sound_with_no_picture_anywhere_is_no_video() {
+    let block = Scratch::new("evidence_no_video");
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    std::fs::create_dir_all(block.join("take0000/all")).unwrap();
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(parts(&gathered).1, []);
+    assert_eq!(refusal(gathered.answer()), Refusal::NoVideo);
+}
+
+#[test]
+fn a_take_with_its_sound_export_off_is_captured_with_the_note() {
+    let block = Scratch::new("evidence_no_sound");
+    write(&block.join("take0000/all/video.avi"), &avi(FRAMES));
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(notes(gathered.answer()), vec![Note::NoSound]);
+}
+
+#[test]
+fn the_newest_take_folder_that_holds_anything_is_the_take() {
+    let block = Scratch::new("evidence_newest");
+    write(&block.join("take9999/all/video.avi"), &avi(10));
+    write(&block.join("take9999/sound.wav"), &whole_wav());
+    write(&block.join("take10000/all/video.avi"), &avi(FRAMES));
+    write(&block.join("take10000/sound.wav"), &whole_wav());
+    std::fs::create_dir_all(block.join("take10001/all")).unwrap();
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(movie(&gathered).video, Measure::Known(u64::from(FRAMES)));
+}
+
+#[test]
+fn a_take_nobody_recorded_is_nothing_on_disk() {
+    let block = Scratch::new("evidence_empty");
+    // What a batch leaves for a clip that never recorded: folders and
+    // Studio's own file.
+    std::fs::create_dir_all(block.join("take0000/all")).unwrap();
+    take_meta::write(block.path(), &SessionMeta::new("s", FPS)).unwrap();
+    for folder in [block.path().to_path_buf(), block.join("not_made")] {
+        for mode in [
+            CaptureMode::FrameSequence,
+            CaptureMode::DirectToVideo,
+            CaptureMode::Obs,
+            CaptureMode::Agr,
+        ] {
+            let gathered = gather_unprobed(&take(&folder, mode));
+            assert_eq!(parts(&gathered).1, []);
+            assert_eq!(refusal(gathered.answer()), Refusal::NothingOnDisk);
+        }
+    }
+}
+
+// --- what can't be read ---------------------------------------------------
+
+/// The evidence kept for a take that couldn't be looked at must never refuse
+/// it by itself: that would be a guess about files nobody read.
+#[test]
+fn a_take_that_cannot_be_looked_at_is_never_judged_by_its_files() {
+    let block = Scratch::new("evidence_gone");
+    for (folder, unread) in [
+        (BlockFolder::DriveGone, Unread::DriveGone),
+        (
+            BlockFolder::Unreadable("Access is denied.".to_string()),
+            Unread::Folder("Access is denied.".to_string()),
+        ),
+    ] {
+        for mode in [
+            CaptureMode::FrameSequence,
+            CaptureMode::DirectToVideo,
+            CaptureMode::Obs,
+            CaptureMode::Agr,
+        ] {
+            let gathered = gather_in(&take(block.path(), mode), folder.clone(), &mut |_| {
+                panic!("nothing to probe")
+            });
+            assert_eq!(gathered.answer(), Answer::CantTell(vec![unread.clone()]));
+        }
+    }
+}
+
+/// What the batch heard still refuses a take nobody can look at.
+#[test]
+fn a_clip_cut_short_on_a_drive_that_went_away_is_cut_short() {
+    let block = Scratch::new("evidence_gone_cut");
+    let mut take = take(block.path(), CaptureMode::DirectToVideo);
+    take.heard.cut_short = Some(CutShortBy::DriveGone);
+    let gathered = gather_in(&take, BlockFolder::DriveGone, &mut |_| unreachable!());
+    assert_eq!(
+        refusal(gathered.answer()),
+        Refusal::CutShort(CutShortBy::DriveGone)
+    );
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_missing_only_when_its_drive_is() {
+    let root = Scratch::new("evidence_look");
+    let gone = root.join("gone");
+    assert_eq!(look_at(&gone, |_| true), BlockFolder::Empty);
+    assert_eq!(look_at(&gone, |_| false), BlockFolder::DriveGone);
+    // A file where the folder should be can't be listed.
+    write(&gone, b"a file");
+    assert!(matches!(
+        look_at(&gone, |_| true),
+        BlockFolder::Unreadable(_)
+    ));
+    assert_eq!(look_at(&gone, |_| false), BlockFolder::DriveGone);
+    assert_eq!(look_at(root.path(), |_| true), BlockFolder::HoldsFiles);
+}
+
+#[test]
+fn files_in_a_shape_studio_does_not_know_are_not_nothing_recorded() {
+    let block = Scratch::new("evidence_unknown");
+    write(&block.join("take0000/all/2026-12-29 01-02-03.flv"), b"flv");
+    for mode in [CaptureMode::DirectToVideo, CaptureMode::Obs] {
+        let gathered = gather_unprobed(&take(block.path(), mode));
+        assert_eq!(
+            gathered.answer(),
+            Answer::CantTell(vec![Unread::UnknownFiles])
+        );
+    }
+}
+
+/// Frames beside the sound but not where the scan looks: not a take whose
+/// FFmpeg never started.
+#[test]
+fn a_picture_where_the_scan_does_not_look_is_not_no_video() {
+    let block = Scratch::new("evidence_odd_picture");
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    write(&block.join("take0000/all/00001.bmp"), b"BM");
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::FrameSequence));
+    assert_eq!(
+        gathered.answer(),
+        Answer::CantTell(vec![Unread::UnknownFiles])
+    );
+}
+
+#[test]
+fn a_sound_with_no_readable_header_leaves_a_whole_video_untold() {
+    let block = Scratch::new("evidence_odd_wav");
+    write_video_take(block.path());
+    write(&block.join("take0000/sound.wav"), b"not a wav");
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    assert_eq!(
+        gather_unprobed(&direct).answer(),
+        Answer::CantTell(vec![Unread::SoundLength])
+    );
+    // A video short of the game's frames is refused all the same.
+    write(&block.join("take0000/all/video.avi"), &avi(50));
+    assert!(matches!(
+        refusal(gather_unprobed(&direct).answer()),
+        Refusal::FewerFrames { .. }
+    ));
+}
+
+#[test]
+fn a_video_whose_frames_nothing_counts_is_untold() {
+    let block = Scratch::new("evidence_not_avi");
+    write(&block.join("take0000/all/video.mkv"), b"mkv");
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert!(matches!(
+        gathered.answer(),
+        Answer::CantTell(unread) if matches!(unread[..], [Unread::VideoLength(_)])
+    ));
+}
+
+/// HLAE's FFmpeg, or a virus scan, can hold the file.
+#[cfg(windows)]
+#[test]
+fn a_video_another_program_holds_is_untold_not_empty() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let block = Scratch::new("evidence_held");
+    write_video_take(block.path());
+    let _held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(block.join("take0000/all/video.avi"))
+        .unwrap();
+    let gathered = gather_unprobed(&take(block.path(), CaptureMode::DirectToVideo));
+    assert_eq!(movie(&gathered).video, Measure::Unread);
+    assert!(matches!(gathered.answer(), Answer::CantTell(_)));
+}
+
+#[test]
+fn an_unknown_capture_rate_matters_only_without_the_games_frames() {
+    let block = Scratch::new("evidence_no_rate");
+    write_video_take(block.path());
+    let mut take = take(block.path(), CaptureMode::DirectToVideo);
+    take.capture_fps = 0;
+    assert_eq!(notes(gather_unprobed(&take).answer()), vec![]);
+    take.heard.game = None;
+    assert_eq!(
+        gather_unprobed(&take).answer(),
+        Answer::CantTell(vec![Unread::CaptureRate])
+    );
+}
+
+// --- rendered while capturing ---------------------------------------------
+
+fn finished_render() -> RenderAttempt {
+    RenderAttempt {
+        started_unix_ms: 1,
+        stream: "all".to_string(),
+        codec: "x264".to_string(),
+        custom_codec_args: String::new(),
+        fps: 60,
+        outcome: RenderOutcome::Finished,
+        output_path: String::new(),
+        output_size_bytes: None,
+        error: None,
+    }
+}
+
+#[test]
+fn a_take_rendered_and_deleted_is_not_a_missing_one() {
+    let block = Scratch::new("evidence_rendered");
+    let meta = |outcome| SessionMeta {
+        renders: vec![RenderAttempt {
+            outcome,
+            ..finished_render()
+        }],
+        ..SessionMeta::new("s", FPS)
+    };
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    take_meta::write(block.path(), &meta(RenderOutcome::Finished)).unwrap();
+    assert_eq!(
+        gather_unprobed(&direct).answer(),
+        Answer::RenderedAndDeleted
+    );
+    // A render that didn't finish deletes nothing: the take is missing.
+    take_meta::write(block.path(), &meta(RenderOutcome::Failed)).unwrap();
+    assert_eq!(
+        refusal(gather_unprobed(&direct).answer()),
+        Refusal::NothingOnDisk
+    );
+    // A rendered take still there is judged like any other.
+    take_meta::write(block.path(), &meta(RenderOutcome::Finished)).unwrap();
+    write_video_take(block.path());
+    assert_eq!(notes(gather_unprobed(&direct).answer()), vec![]);
+}
+
+// --- OBS ------------------------------------------------------------------
+
+#[test]
+fn a_whole_obs_take_is_read_and_captured() {
+    let block = Scratch::new("evidence_obs");
+    write_obs_take(block.path());
+    let mut probed = Vec::new();
+    let gathered = gather(&take(block.path(), CaptureMode::Obs), &mut |video| {
+        probed.push(video.to_path_buf());
+        Ok(VideoReport {
+            secs: 1.0,
+            has_audio: true,
+        })
+    });
+    assert_eq!(probed, [block.join("take0000/all").join("video.mp4")]);
+    assert_eq!(
+        obs(&gathered),
+        ObsFiles {
+            start: ObsStart::OnTime,
+            salvaged: false,
+            stopped: true,
+            video: Measure::Known(1.0),
+            has_audio: true,
+            lead_ms: None,
+            lead_prompt: false,
+        }
+    );
+    assert_eq!(notes(gathered.answer()), vec![]);
+}
+
+#[test]
+fn an_obs_take_is_refused_for_what_its_state_file_says() {
+    let whole = ObsTakeState::default();
+    let block = Scratch::new("evidence_obs_state");
+    write_obs_take(block.path());
+    for (state, expected) in [
+        (
+            ObsTakeState {
+                not_recorded: true,
+                ..whole
+            },
+            Refusal::ObsNotRecorded,
+        ),
+        (
+            ObsTakeState {
+                started_late_ms: Some(605),
+                ..whole
+            },
+            Refusal::ObsStartedLate { ms: 605 },
+        ),
+        (
+            ObsTakeState {
+                salvaged: true,
+                ..whole
+            },
+            Refusal::ObsSalvaged,
+        ),
+        (
+            ObsTakeState {
+                recording: true,
+                ..whole
+            },
+            Refusal::ObsNotStopped,
+        ),
+        (
+            ObsTakeState {
+                cut_by_batch_end: true,
+                ..whole
+            },
+            Refusal::CutShort(CutShortBy::Stopped),
+        ),
+    ] {
+        take_state::save(block.path(), state);
+        let gathered = gather_obs(&take(block.path(), CaptureMode::Obs), 1.0);
+        assert_eq!(refusal(gathered.answer()), expected);
+    }
+}
+
+/// The fault that failed OBS can fail the state file's write too.
+#[test]
+fn what_the_batch_heard_of_obs_counts_without_the_state_file() {
+    let block = Scratch::new("evidence_obs_heard");
+    write_obs_take(block.path());
+    let quiet = ObsHeard::default();
+    for (heard, expected) in [
+        (
+            ObsHeard {
+                not_recorded: true,
+                ..quiet
+            },
+            Refusal::ObsNotRecorded,
+        ),
+        (
+            ObsHeard {
+                started_late_ms: Some(40),
+                ..quiet
+            },
+            Refusal::ObsStartedLate { ms: 40 },
+        ),
+        (
+            ObsHeard {
+                salvaged: true,
+                ..quiet
+            },
+            Refusal::ObsSalvaged,
+        ),
+    ] {
+        let mut take = take(block.path(), CaptureMode::Obs);
+        take.heard.obs = heard;
+        assert_eq!(refusal(gather_obs(&take, 1.0).answer()), expected);
+    }
+}
+
+#[test]
+fn what_ended_the_batch_is_named_over_the_state_files_word() {
+    let block = Scratch::new("evidence_obs_cancel");
+    write_obs_take(block.path());
+    take_state::note_cut_by_batch_end(block.path());
+    let mut take = take(block.path(), CaptureMode::Obs);
+    take.heard.cut_short = Some(CutShortBy::Cancel);
+    assert_eq!(
+        refusal(gather_obs(&take, 1.0).answer()),
+        Refusal::CutShort(CutShortBy::Cancel)
+    );
+}
+
+/// A failed write can leave an earlier recording's lead-in in the file.
+#[test]
+fn the_lead_in_on_file_counts_only_for_a_recording_that_ended_as_planned() {
+    let block = Scratch::new("evidence_obs_lead");
+    write_obs_take(block.path());
+    let led = ObsTakeState {
+        lead_ms: Some(400),
+        lead_prompt: true,
+        ..ObsTakeState::default()
+    };
+    let lead_read = |state: ObsTakeState, heard: ObsHeard| {
+        take_state::save(block.path(), state);
+        let mut take = take(block.path(), CaptureMode::Obs);
+        take.heard.obs = heard;
+        let files = obs(&gather_obs(&take, 1.0));
+        (files.lead_ms, files.lead_prompt)
+    };
+    let quiet = ObsHeard::default();
+    assert_eq!(lead_read(led, quiet), (Some(400), true));
+    let not_prompt = ObsTakeState {
+        lead_prompt: false,
+        ..led
+    };
+    assert_eq!(lead_read(not_prompt, quiet), (Some(400), false));
+    for state in [
+        ObsTakeState {
+            recording: true,
+            ..led
+        },
+        ObsTakeState {
+            salvaged: true,
+            ..led
+        },
+        ObsTakeState {
+            started_late_ms: Some(300),
+            ..led
+        },
+    ] {
+        assert_eq!(lead_read(state, quiet), (None, false), "{state:?}");
+    }
+    let salvaged = ObsHeard {
+        salvaged: true,
+        ..quiet
+    };
+    assert_eq!(lead_read(led, salvaged), (None, false));
+}
+
+#[test]
+fn an_obs_state_file_that_does_not_read_leaves_the_take_untold() {
+    let block = Scratch::new("evidence_obs_bad_state");
+    write_obs_take(block.path());
+    write(&block.join(take_state::FILE), b"{\"recording\":");
+    // Far too short, and still not refused: how much lead-in the file should
+    // hold isn't known.
+    let gathered = gather_obs(&take(block.path(), CaptureMode::Obs), 0.1);
+    assert_eq!(gathered.answer(), Answer::CantTell(vec![Unread::ObsState]));
+}
+
+#[test]
+fn an_obs_video_whose_length_cannot_be_read_is_untold() {
+    let block = Scratch::new("evidence_obs_unprobed");
+    write_obs_take(block.path());
+    let obs_take = take(block.path(), CaptureMode::Obs);
+    let gathered = gather(&obs_take, &mut |_| Err("no FFmpeg".to_string()));
+    assert_eq!(
+        gathered.answer(),
+        Answer::CantTell(vec![Unread::VideoLength("no FFmpeg".to_string())])
+    );
+}
+
+/// A plan from before #2357 holds no lead-in, so a good take would read as a
+/// second too long.
+#[test]
+fn an_old_obs_plan_gets_the_lead_in_its_capture_used() {
+    let block = Scratch::new("evidence_obs_old_plan");
+    write_obs_take(block.path());
+    let plan: TakePlan =
+        serde_json::from_str(r#"{"length_secs":1.0,"kill_offsets_secs":[]}"#).unwrap();
+    let settings = CaptureSettings {
+        mode: CaptureMode::Obs.to_str_id().to_string(),
+        before: 5.0,
+        ..CaptureSettings::default()
+    };
+    let mut take = take(block.path(), CaptureMode::Obs);
+    take.plan = Some(&plan);
+    let lead = |take: &TakeToRead| {
+        let gathered = gather_obs(take, 2.0);
+        let plan = parts(&gathered).0.plan.clone();
+        plan.unwrap().lead_secs
+    };
+    assert_eq!(lead(&take), None, "with nothing to say how it was captured");
+    take.settings = Some(&settings);
+    assert_eq!(lead(&take), Some(1.0));
+    // 1 s of clip and 1 s of lead-in: 1.4 s is short of it, not of the clip.
+    assert!(matches!(
+        refusal(gather_obs(&take, 1.4).answer()),
+        Refusal::ObsVideoShort { .. }
+    ));
+}
+
+/// Skipped (passes) where no FFmpeg runs.
+#[tokio::test]
+async fn ffmpeg_reads_an_obs_videos_length_and_sound() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let folder = Scratch::new("evidence_obs_probe");
+    let make = |name: &str, sound: bool| {
+        let mut args = vec!["-y", "-loglevel", "error", "-f", "lavfi", "-i"];
+        args.push("testsrc2=size=64x48:rate=30:duration=2");
+        if sound {
+            args.extend(["-f", "lavfi", "-i", "sine=duration=2", "-c:a", "pcm_s16le"]);
+        }
+        args.extend(["-c:v", "mjpeg", name]);
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(folder.path())
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        folder.join(name)
+    };
+    let cancel = AtomicBool::new(false);
+    let with_sound = make("with_sound.mkv", true);
+    let report = probe_obs_video(&ffmpeg, &with_sound, &cancel)
+        .await
+        .unwrap();
+    assert!((report.secs - 2.0).abs() < 0.1, "{} s", report.secs);
+    assert!(report.has_audio);
+    let silent = make("silent.mkv", false);
+    let report = probe_obs_video(&ffmpeg, &silent, &cancel).await.unwrap();
+    assert!(!report.has_audio);
+    // A file cut off before it says anything.
+    let cut = folder.join("cut.mp4");
+    std::fs::write(&cut, b"\0\0\0\x18ftypisom").unwrap();
+    assert_eq!(
+        probe_obs_video(&ffmpeg, &cut, &cancel).await,
+        Err(crate::messages::take_verdict::NO_VIDEO_LENGTH.to_string())
+    );
+}
+
+// --- AGR ------------------------------------------------------------------
+
+#[test]
+fn an_agr_take_is_read_with_its_sound_moved_or_not() {
+    let block = Scratch::new("evidence_agr");
+    write(&block.join("chain_01_b0.agr"), &[1; 40]);
+    let agr_take = take(block.path(), CaptureMode::Agr);
+    assert_eq!(
+        notes(gather_unprobed(&agr_take).answer()),
+        vec![Note::NoSound]
+    );
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    let files = TakeFiles::Agr(AgrFiles {
+        agr: AgrFile::HasFrames,
+        sound: Sound::Finished(Some(1.0)),
+    });
+    assert_eq!(parts(&gather_unprobed(&agr_take)).0.files, files);
+    // As `agr_take::place_take_sound` leaves it.
+    std::fs::rename(
+        block.join("take0000/sound.wav"),
+        block.join("chain_01_b0.wav"),
+    )
+    .unwrap();
+    assert_eq!(parts(&gather_unprobed(&agr_take)).0.files, files);
+    write(&block.join("chain_01_b0.wav"), &wav(0, 500));
+    assert_eq!(
+        refusal(gather_unprobed(&agr_take).answer()),
+        Refusal::SoundUnfinished
+    );
+}
+
+#[test]
+fn an_agr_file_with_only_its_header_recorded_nothing() {
+    let block = Scratch::new("evidence_agr_empty");
+    let header = [1; agr_take::AGR_HEADER_BYTES as usize];
+    write(&block.join("chain_01_b0.agr"), &header);
+    let agr_take = take(block.path(), CaptureMode::Agr);
+    assert_eq!(
+        refusal(gather_unprobed(&agr_take).answer()),
+        Refusal::AgrEmpty
+    );
+}
+
+// --- reach ----------------------------------------------------------------
+
+#[test]
+fn a_clip_the_batch_never_reached_says_so() {
+    let block = Scratch::new("evidence_not_reached");
+    let mut take = take(block.path(), CaptureMode::DirectToVideo);
+    take.heard = Heard {
+        reach: Reach::NotReached,
+        ..Heard::default()
+    };
+    assert_eq!(
+        refusal(gather_unprobed(&take).answer()),
+        Refusal::NotReached
+    );
+}

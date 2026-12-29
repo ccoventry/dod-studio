@@ -36,9 +36,9 @@
 //! seconds (frames over the capture rate, or the plan's `video_secs` of the
 //! game's span), never against the demo clock the span runs on.
 //!
-//! This is the judge alone: evidence in, verdict out, no disk reads. Reading
-//! the evidence for a take and keeping the verdict are the plan's later
-//! steps. Each refusal carries the numbers it was refused on, and
+//! This is the judge alone: evidence in, verdict out, no disk reads.
+//! `take_evidence` reads the evidence off a take's files; keeping the verdict
+//! is one of the plan's later steps. Each refusal carries the numbers it was refused on, and
 //! [`TakeVerdict::not_captured_reason`] turns it into the plain line that
 //! says why (`messages::take_verdict`): the owner's condition (Dec 25) is
 //! that a clip never shows as not Captured without it.

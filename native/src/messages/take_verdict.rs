@@ -2,11 +2,13 @@
 // Why a take is not Captured (`hlcr/take_verdict.rs`, #1674): one plain line
 // per refusal, with the numbers it was refused on, for wherever a clip's
 // status shows (the owner's condition, Dec 25: a clip never shows as not
-// Captured without its reason). Worded like the Capture tab's take statuses
+// Captured without its reason). And what couldn't be read of a take Studio
+// can't tell about (`hlcr/take_evidence.rs`), a line each too. Worded like the Capture tab's take statuses
 // (`studio/src/strings/capture.js`, `STATUS` and its neighbours). Each line
 // has no closing full stop, so a caller can put it in a cell or a sentence.
 
 use crate::capture_engine::clip_verdict::{ClipFailure, ShortClip};
+use crate::hlcr::take_evidence::Unread;
 use crate::hlcr::take_length::{MeasuredAgainst, ShortTake};
 use crate::hlcr::take_verdict::{CutShortBy, Longer, Refusal};
 
@@ -61,6 +63,33 @@ pub fn not_captured(refusal: Refusal) -> String {
         Refusal::ShorterThanPlanned(short) => shorter_than_planned(short),
         Refusal::NoSound => "The take has no sound: the game's sound export was off".to_string(),
         Refusal::LongerThanGame(longer) => longer_than_game(longer),
+    }
+}
+
+/// Why an OBS video's length can't be read when FFmpeg ran and found none.
+pub const NO_VIDEO_LENGTH: &str = "FFmpeg found no video with a length in it";
+
+/// Why a take HLAE recorded can't have its frames counted: HLAE writes AVIs.
+pub const NOT_AN_AVI: &str = "it isn't an AVI, the only video whose frames Studio counts";
+
+/// The line that says what couldn't be read of a take.
+pub fn unread(what: &Unread) -> String {
+    match what {
+        Unread::DriveGone => "The drive this take was captured to isn't there".to_string(),
+        Unread::Folder(why) => format!("The take's folder can't be read: {why}"),
+        Unread::UnknownFiles => {
+            "The take's folder holds files, but none that Studio knows as a take".to_string()
+        }
+        Unread::ObsState => {
+            "Studio's own note of how OBS recorded this clip can't be read".to_string()
+        }
+        Unread::VideoLength(why) => format!("The video's length can't be read: {why}"),
+        Unread::SoundLength => "The sound file's length can't be read".to_string(),
+        Unread::Agr(why) => format!("The .agr file can't be read: {why}"),
+        Unread::CaptureRate => {
+            "The rate this take was captured at isn't known, so its length can't be checked"
+                .to_string()
+        }
     }
 }
 
@@ -498,6 +527,37 @@ mod tests {
                 game_frames: 4
             }),
             "The video has 1 frame, 3 fewer than the 4 the game recorded"
+        );
+    }
+
+    #[test]
+    fn everything_that_can_go_unread_has_its_own_line() {
+        let why = || "Access is denied.".to_string();
+        let lines: Vec<String> = [
+            Unread::DriveGone,
+            Unread::Folder(why()),
+            Unread::UnknownFiles,
+            Unread::ObsState,
+            Unread::VideoLength(why()),
+            Unread::SoundLength,
+            Unread::Agr(why()),
+            Unread::CaptureRate,
+        ]
+        .iter()
+        .map(unread)
+        .collect();
+        assert_eq!(
+            lines,
+            [
+                "The drive this take was captured to isn't there",
+                "The take's folder can't be read: Access is denied.",
+                "The take's folder holds files, but none that Studio knows as a take",
+                "Studio's own note of how OBS recorded this clip can't be read",
+                "The video's length can't be read: Access is denied.",
+                "The sound file's length can't be read",
+                "The .agr file can't be read: Access is denied.",
+                "The rate this take was captured at isn't known, so its length can't be checked",
+            ]
         );
     }
 }
