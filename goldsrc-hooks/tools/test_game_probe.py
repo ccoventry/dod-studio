@@ -191,6 +191,19 @@ class VolumePutBackTests(unittest.TestCase):
             self.assertIn("put back", game_probe.put_volumes_back(config, b""))
             self.assertEqual(config.read_bytes(), b'zoom "1"\n')
 
+    def test_a_linked_config_stays_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = game_probe.Path(tmp) / "shared.cfg"
+            shared.write_bytes(b'volume "0"\n')
+            link = game_probe.Path(tmp) / "config.cfg"
+            try:
+                link.symlink_to(shared)
+            except OSError as why:
+                self.skipTest(f"no links here: {why}")
+            game_probe.put_volumes_back(link, b'volume "0.5"\n')
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(shared.read_bytes(), b'volume "0.5"\n')
+
     def test_a_failed_write_leaves_the_file_whole(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = game_probe.Path(tmp) / "config.cfg"
@@ -318,6 +331,55 @@ class RunLaunchTests(unittest.TestCase):
             self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(data))
             self.assertEqual(env["SteamAppId"], "30")
             self.assertIn(data / "logs", [call.args[0].parent for call in tail.call_args_list])
+
+
+class QuietRunTests(unittest.TestCase):
+    """run() with --quiet, on a made-up install whose game saves its volume as it quits."""
+
+    def run_quiet(self, silence_error=None, config=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = game_probe.Path(tmp).resolve()
+            (root / "dod").mkdir()
+            path = root / "dod" / "config.cfg"
+            if config is not None:
+                path.write_bytes(config)
+            args = SimpleNamespace(out=str(root / "run1"), owner_data=False, fullscreen=False, game="dod",
+                                   width=1280, height=720, addons=False, demoedit=False, launch_args="",
+                                   demo=None, at_launch=False, quiet=True, install="pre", account_label="test",
+                                   step=[])
+            paths = (root, root / "hl.exe", root / "hlae" / "HLAE.exe", root / "afx.dll", root / "hooks.dll")
+
+            def silence(_pid, _console):
+                path.write_bytes(b'volume "0"\nMP3Volume "0"\n')
+                return silence_error
+
+            with mock.patch.object(game_probe, "preflight", return_value=paths), \
+                    mock.patch.object(game_probe, "check_account"), \
+                    mock.patch.object(game_probe, "pids_named", return_value=set()), \
+                    mock.patch.object(game_probe, "find_new_hl", return_value=7), \
+                    mock.patch.object(game_probe, "alive", return_value=False), \
+                    mock.patch.object(game_probe, "silence", side_effect=silence), \
+                    mock.patch.object(game_probe.time, "sleep"), \
+                    mock.patch.object(game_probe.subprocess, "Popen"):
+                report, out = game_probe.run(args)
+            return report, path.read_bytes(), (out / game_probe.CONFIG_COPY).read_bytes()
+
+    def test_the_volume_comes_back_and_the_run_keeps_the_file_from_before(self):
+        before = b'volume "0.5"\nMP3Volume "0.8"\n'
+        report, after, copy = self.run_quiet(config=before)
+        self.assertEqual((after, copy), (before, before))
+        self.assertTrue(report["quiet"])
+        self.assertIn(game_probe.CONFIG_COPY, report["volume_put_back"])
+
+    def test_an_install_without_a_config_does_not_stay_muted(self):
+        report, after, _ = self.run_quiet()
+        self.assertEqual(after, b"")
+        self.assertIn("put back", report["volume_put_back"])
+
+    def test_a_game_that_never_confirmed_it_is_not_reported_as_quiet(self):
+        report, _, _ = self.run_quiet(silence_error="its console never confirmed it")
+        self.assertFalse(report.get("quiet"))
+        self.assertIn("never confirmed", report["error"])
 
 
 class MissingHookLogTests(unittest.TestCase):

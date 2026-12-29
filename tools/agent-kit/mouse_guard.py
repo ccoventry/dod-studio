@@ -20,6 +20,9 @@ What counts as the test's:
 - any other lock is the user's (a game they play, a knob they drag), and so is one of that shape
   while the window in front of them has the same place and size as the test's, or had a second
   ago. It is logged and left alone, and the last line counts them.
+- one case can't be told apart: a full-screen game of the user's that holds the mouse in a tiny
+  box at its centre, over a hidden window with the same centre. The guard frees the mouse then,
+  since a stuck one is worse.
 
 `--strict` is for a test run while nobody is at the PC: every lock counts as the test's, of all
 its games when none fits, and so does a change of Windows' mouse acceleration or speed, which is
@@ -468,13 +471,30 @@ def guarded(args):
     system = Windows(args.desktop)
     start(system, args.desktop, args.strict)
     args.log.parent.mkdir(parents=True, exist_ok=True)
-    with open(args.log, "a", encoding="utf-8", buffering=1) as out:
-        def log(line):
-            out.write(f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {line}\n")
-
-        code, line = report(system, log, args)
-        log(line)
+    log = log_to(args.log)
+    log("start")
+    code, line = report(system, never_failing(log), args)
+    never_failing(log)(line)
     return code, line
+
+
+def log_to(path):
+    """A log that adds each line to the file at `path`, stamped with the time."""
+    def log(line):
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {line}\n")
+    return log
+
+
+def never_failing(log):
+    """`log`, but a line it can't write (a full disk) is printed instead: the mouse has to be
+    freed all the same."""
+    def careful(line):
+        try:
+            log(line)
+        except OSError as why:
+            print(f"not logged ({why}): {line}", flush=True)
+    return careful
 
 
 def report(system, log, args):

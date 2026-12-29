@@ -339,16 +339,32 @@ class WatchTests(GuardCase):
         self.assertEqual(code, mg.CANNOT_TELL)
         self.assertIn("ZeroDivisionError", line)
 
-    def test_a_guard_that_cannot_be_set_up_or_logged_is_no_verdict(self):
-        for broken in ({"side_effect": OSError("no user32")}, {"return_value": FakeSystem()}):
-            with tempfile.TemporaryDirectory() as folder, \
-                    mock.patch.object(mg.os, "name", "nt"), \
-                    mock.patch.object(mg, "Windows", create=True, **broken), \
-                    contextlib.redirect_stdout(io.StringIO()) as said:
-                # A folder is no log file, so opening it fails.
-                code = mg.main(["--desktop", "dod-r2", "--log", folder])
-            self.assertEqual(code, mg.CANNOT_TELL)
-            self.assertIn("BROKE OFF", said.getvalue())
+    def test_a_guard_that_cannot_be_set_up_is_no_verdict(self):
+        with mock.patch.object(mg, "guarded", side_effect=OSError("no user32")), \
+                mock.patch.object(mg.os, "name", "nt"), \
+                mock.patch.object(mg, "Path", str), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            code = mg.main(["--desktop", "dod-r2", "--log", "mouse.log"])
+        self.assertEqual(code, mg.CANNOT_TELL)
+        self.assertIn("BROKE OFF: OSError: no user32", said.getvalue())
+
+    def test_a_guard_whose_log_cannot_be_opened_does_not_start(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(mg, "Windows", return_value=FakeSystem()), \
+                self.assertRaises(OSError):
+            # A folder is no log file.
+            mg.guarded(SimpleNamespace(desktop="dod-r2", strict=False, log=mg.Path(folder)))
+
+    def test_a_full_disk_does_not_keep_the_mouse_locked(self):
+        system = FakeSystem(games=[WINDOW])
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            guard = mg.Guard(system, mg.never_failing(mock.Mock(side_effect=OSError("disk full"))))
+            guard.look_for_games()
+            system.area = GAME_AREA
+            guard.sample()
+        self.assertEqual(system.done, ["free", "end 42"])
+        self.assertEqual(guard.verdict()[0], mg.TOOK_THE_MOUSE)
+        self.assertIn("disk full", said.getvalue())
 
     def test_a_watch_that_breaks_after_a_lock_still_says_so(self):
         system = FakeSystem(games=[WINDOW], clip=GAME_AREA)

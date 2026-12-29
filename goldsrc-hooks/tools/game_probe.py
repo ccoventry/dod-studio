@@ -346,6 +346,8 @@ def is_quiet(console_text):
     return True
 
 
+# The run folder's copy of config.cfg from before a quiet run.
+CONFIG_COPY = "config-before.cfg"
 VOLUME_LINE = re.compile(rb"^[ \t]*(volume|mp3volume)[ \t][^\r\n]*(?:\r?\n|\Z)", re.IGNORECASE | re.MULTILINE)
 
 
@@ -369,6 +371,8 @@ def put_volumes_back(config, before):
     """Undoes what a quiet game that quit by itself saved in `config`, whose bytes were
     `before` (none when there was no file). Written beside it first, so the file is never
     half there. Returns a line for the report, or None when there was nothing to undo."""
+    # The file itself where config.cfg is a link: a link must stay one.
+    config = config.resolve()
     beside = config.with_name(config.name + ".probe")
     try:
         after = config.read_bytes() if config.is_file() else before
@@ -381,8 +385,8 @@ def put_volumes_back(config, before):
         finally:
             beside.unlink(missing_ok=True)
     except OSError as why:
-        return f"the game's volume is off in {config.name} and could not be put back: {why}"
-    return f"the game saved its volume as off; put back in {config.name}"
+        return f"the game's volume is off in {config.name} and could not be put back: {why}; the run's folder has the file from before as {CONFIG_COPY}"
+    return f"the game saved its volume as off; put back in {config.name} (the file from before: {CONFIG_COPY} in the run's folder)"
 
 
 def silence(pid, console, timeout=60, clock=time.time, sleep=time.sleep):
@@ -936,7 +940,7 @@ def run(args):
     config_before = None
     if args.quiet:
         config_before = config.read_bytes() if config.is_file() else b""
-        (out / "config-before.cfg").write_bytes(config_before)
+        (out / CONFIG_COPY).write_bytes(config_before)
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()
