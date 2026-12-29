@@ -40,6 +40,7 @@ it shares merge_train.py's lock, so the two never merge at once; between clones 
 import argparse
 import json
 import re
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -148,7 +149,7 @@ def pr_body(members, by_hand=(), note="", waived=()):
     if by_hand:
         lines += ["", "Changed by hand on this branch (a clash between two of them or with dev, or a commit of its"
                   " own):", ""]
-        lines += [f"- {h.what if h.what.startswith('#') else as_code(h.what)} in {h.commit[:9]}: "
+        lines += [f"- {h.what if re.fullmatch('#[0-9]+', h.what) else as_code(h.what)} in {h.commit[:9]}: "
                   + (", ".join(as_code(f) for f in h.files) or "no files") for h in by_hand]
     if note:
         lines += ["", "<!-- note -->", note, "<!-- /note -->"]
@@ -230,9 +231,10 @@ class Git:
         gh_util.git(["fetch", "--quiet", "origin", *refs, *(f"refs/pull/{n}/head" for n in prs)])
 
     def is_worktree(self):
-        """Whether the folder is a worktree of this clone, and not only a folder of that name."""
+        """Whether the folder is a worktree of this clone, and not only a folder of that name. Git
+        lists one whose own `.git` file is gone too; commands in it would reach the repo around it."""
         listed = gh_util.git(["worktree", "list", "--porcelain"]).splitlines()
-        return any(Path(line[len("worktree "):]).resolve() == self.tree.resolve()
+        return (self.tree / ".git").is_file() and any(Path(line[len("worktree "):]).resolve() == self.tree.resolve()
                    for line in listed if line.startswith("worktree "))
 
     def open_tree(self):
@@ -274,7 +276,8 @@ class Git:
             self._in_tree("switch", "--quiet", "--no-track", "-c", branch, pushed or f"origin/{BASE}")
         if pushed and not self.holds(pushed):
             if not self.holds("HEAD", pushed):
-                raise Stop(f"{branch} here and on GitHub have gone apart: look at both, or start again with --rebuild")
+                raise Stop(f"{branch} here and on GitHub have gone apart: look at both, or start again with --rebuild"
+                           " --drop-joins")
             self._in_tree("merge", "--quiet", "--ff-only", pushed)
 
     def drop_branch(self, branch):
@@ -303,6 +306,16 @@ class Git:
             return files
         return []
 
+    def clashed(self, commit):
+        """The files git can't join by itself when it makes the merge `commit` again. A binary file, or
+        one deleted on one side, that was kept as git left it shows in no diff."""
+        cmd = ["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", f"{commit}^1", f"{commit}^2"]
+        done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=self.tree)
+        if done.returncode not in (0, 1):
+            raise ToolError(f"{' '.join(cmd)} failed ({done.returncode}; it needs git 2.38 or later):"
+                            f" {done.stderr.strip()[:400]}")
+        return done.stdout.splitlines()[1:]  # the first line is the tree
+
     def by_hand(self, heads):
         """Every ByHand of the branch, oldest first. `heads` is {PR number: head} of the group; a
         merge of anything else but dev stops the run, as it would land unchecked."""
@@ -312,7 +325,7 @@ class Git:
             commit, parents, subject = line.split("\t", 2)
             match, merged = SUBJECT.match(subject), parents.split()[1:]
             if not merged:
-                what, show = subject, []
+                what, show = subject, ["--no-renames"]  # both names of a moved file
             elif match and merged == [heads.get(int(match.group(1)))]:
                 what, show = f"#{match.group(1)}", ["--remerge-diff"]
             elif len(merged) == 1 and self.holds(merged[0], f"origin/{BASE}"):
@@ -320,7 +333,8 @@ class Git:
             else:
                 raise Stop(f"the branch holds a merge of something that is not in the group ({commit[:9]}, {subject}):"
                            " take it out, or start again with --rebuild --drop-joins")
-            files = tuple(self._in_tree("show", *show, "--format=", "--name-only", commit).splitlines())
+            files = self._in_tree("show", *show, "--format=", "--name-only", commit).splitlines()
+            files = tuple(dict.fromkeys(files + (self.clashed(commit) if merged else [])))
             if files or not merged:
                 found.append(ByHand(commit, what, files))
         return found
@@ -347,6 +361,7 @@ class Git:
                 if self._in_tree("status", "--porcelain"):
                     return f"{self.tree} holds files that aren't committed: kept, with {branch}"
                 gh_util.git(["worktree", "remove", str(self.tree)])
+            gh_util.git(["worktree", "prune"])  # a folder deleted by hand still holds the branch
             gh_util.git(["branch", "--quiet", "-D", branch])
         except ToolError as e:
             return str(e)
@@ -553,6 +568,9 @@ def parse(argv):
     args.prs = list(dict.fromkeys(args.prs))
     if len(groups(args.prs)) > 1 and (args.note or args.joins_reviewed or args.rebuild):
         ap.error("--note, --joins-reviewed and --rebuild are for one group: give at most five PRs")
+    # A name like HEAD would cover whatever is newest, read or not.
+    if args.joins_reviewed and not re.fullmatch("[0-9a-f]{7,40}", args.joins_reviewed):
+        ap.error("--joins-reviewed takes the commit's hash, 7 to 40 characters")
     if args.drop_joins and not args.rebuild:
         ap.error("--drop-joins goes with --rebuild")
     return args

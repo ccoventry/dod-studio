@@ -1,5 +1,6 @@
 import contextlib
 import io
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -262,6 +263,12 @@ class GroupTests(Quiet):
         self.batch(FakeGitHub(pull(1)), git).run([1])
         self.assertIn("not cleaned up, the group is in all the same: wt holds files", self.said)
 
+    def test_the_open_pr_names_the_waived_ones(self):
+        github = FakeGitHub(pull(1), pull(2))
+        github.unfinished = {2}
+        self.batch(github, waived=frozenset({2})).run([1, 2])
+        self.assertIn("except #2, which the owner let through", github.group["body"])
+
     def test_a_pr_github_does_not_mark_as_merged_is_reported(self):
         github, git = FakeGitHub(pull(1), pull(2)), FakeGit()
         merge = github.merge
@@ -301,6 +308,7 @@ class TextTests(unittest.TestCase):
 
     def test_a_title_that_says_fixes_closes_nothing_from_the_group_pr(self):
         body = mb.pr_body([mb.Member(7, "Fixes #12, the `crash`", "a" * 40, "o/a")])
+        body += mb.pr_body([], [mb.ByHand("a" * 40, "#5 follow-up: fixes #12", ("a.rs",))])
         self.assertEqual(list(closing_keywords.closed_issues(body, closing_keywords.THIS_REPO)), [])
 
     def test_the_issue_workflow_leaves_a_groups_commit_titles_alone(self):
@@ -403,9 +411,20 @@ class CommandTests(unittest.TestCase):
         self.assertIn("not queued (ignored, not saved): #99", said)
 
     def test_options_for_one_group_are_refused_with_two(self):
-        for extra in (["--note", "x"], ["--rebuild"], ["--joins-reviewed", "abc"]):
+        for extra in (["--note", "x"], ["--rebuild"], ["--joins-reviewed", "abcdef0"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 mb.parse(["1", "2", "3", "4", "5", "6", *extra])
+
+    def test_joins_reviewed_takes_only_a_commit_hash(self):
+        self.assertEqual(mb.parse(["1", "--joins-reviewed", "abcdef0"]).joins_reviewed, "abcdef0")
+        for name in ("HEAD", "batch/1", "abc", "origin/dev"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                mb.parse(["1", "--joins-reviewed", name])
+
+    def test_the_lock_names_this_tool(self):
+        store = self.store()
+        self.run_main(["1"], FakeGitHub(pull(1)), store)
+        store.acquire.assert_called_once_with([], tool="merge_batch.py")
 
     def test_a_title_outside_cp1252_is_printed(self):
         raw = io.BytesIO()
@@ -508,6 +527,62 @@ class GitTests(unittest.TestCase):
         self.assertFalse(self.batch.holds(found[1].commit, found[0].commit))
         self.assertTrue(self.batch.holds(found[0].commit, found[1].commit))
 
+    def solved(self, *files):
+        """Commits an open clash as it stands in the folder."""
+        self.git("add", *files, cwd=self.batch.tree)
+        self.git("commit", "--quiet", "--no-edit", cwd=self.batch.tree)
+        return [(h.what, h.files) for h in self.batch.by_hand(self.heads)]
+
+    def test_a_clash_solved_by_keeping_one_side_is_listed(self):
+        self.join(1)
+        self.assertEqual(self.join(3), ["a.txt"])
+        self.git("checkout", "--quiet", "--ours", "a.txt", cwd=self.batch.tree)
+        self.assertEqual(self.solved("a.txt"), [("#3", ("a.txt",))])
+
+    def test_a_binary_clash_kept_as_ours_is_listed(self):
+        for number in (4, 5):
+            self.head(number, lambda n=number: (self.repo / "x.bin").write_bytes(b"\0" + bytes([n])))
+        self.join(4)
+        self.assertEqual(self.join(5), ["x.bin"])
+        self.assertEqual(self.solved("x.bin"), [("#5", ("x.bin",))])
+
+    def test_a_file_deleted_by_one_and_changed_by_the_other_is_listed(self):
+        self.head(4, lambda: (self.repo / "a.txt").unlink())
+        self.join(1)
+        self.assertEqual(self.join(4), ["a.txt"])
+        self.assertEqual(self.solved("a.txt"), [("#4", ("a.txt",))])
+
+    def head(self, number, change):
+        """A PR of its own, from dev, with what `change` does to the folder."""
+        self.git("switch", "--quiet", "--detach", "origin/dev")
+        change()
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", f"PR {number}")
+        self.heads[number] = self.git("rev-parse", "HEAD")
+
+    def test_a_code_file_moved_to_markdown_is_not_docs(self):
+        self.git("mv", "a.txt", "a.md", cwd=self.batch.tree)
+        self.git("commit", "--quiet", "-m", "move", cwd=self.batch.tree)
+        self.assertEqual([(h.files, h.is_docs()) for h in self.batch.by_hand({})], [(("a.md", "a.txt"), False)])
+
+    def test_a_change_made_after_the_reviewed_commit_stops(self):
+        self.commit_here("x.rs", "1\n", "one")
+        read = self.batch.head()
+        batch = mb.Batch(None, self.batch, mb.Options(joins_reviewed=read[:9]))
+        batch.stop_unreviewed(9, self.batch.by_hand({}))
+        self.commit_here("x.rs", "2\n", "two")
+        with self.assertRaisesRegex(mb.Stop, r"in code \(two\)"):
+            batch.stop_unreviewed(9, self.batch.by_hand({}))
+
+    def test_rebuild_keeps_hand_work_that_is_only_on_github(self):
+        self.commit_here("x.rs", "1\n", "by hand")
+        self.batch.push("batch/1-2-3")
+        self.git("switch", "--quiet", "--detach", "origin/dev", cwd=self.batch.tree)
+        self.git("branch", "--quiet", "-D", "batch/1-2-3")
+        with self.assertRaisesRegex(mb.Stop, "holds changes made by hand"):
+            mb.Batch(None, self.batch, mb.Options(rebuild=True)).start_again([], "batch/1-2-3")
+        self.assertNotEqual(self.git("ls-remote", "origin", "refs/heads/batch/*"), "")
+
     def test_a_merge_of_a_pr_outside_the_group_stops(self):
         self.join(1)
         self.join(2)
@@ -533,8 +608,10 @@ class GitTests(unittest.TestCase):
         # The two went apart.
         self.git("reset", "--quiet", "--hard", first, cwd=self.batch.tree)
         self.commit_here("c.txt", "x\n", "mine")
-        with self.assertRaisesRegex(mb.Stop, "gone apart"):
-            self.batch.open_branch("batch/1-2-3")
+        for start in (self.batch.open_branch,
+                      lambda b: mb.Batch(None, self.batch, mb.Options(rebuild=True)).start_again([], b)):
+            with self.assertRaisesRegex(mb.Stop, "gone apart.*--rebuild --drop-joins"):
+                start("batch/1-2-3")
         self.batch.drop_branch("batch/1-2-3")
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/batch/*"), "")
         self.batch.open_branch("batch/1-2-3")
@@ -546,6 +623,25 @@ class GitTests(unittest.TestCase):
         with self.assertRaisesRegex(mb.Stop, "is in the way"):
             self.batch.open_branch("batch/1-2-3")
         self.assertTrue(self.batch.tree.exists())
+
+    def test_a_worktree_folder_without_its_git_file_is_named(self):
+        (self.batch.tree / ".git").unlink()
+        with self.assertRaisesRegex(mb.Stop, "is in the way"):
+            self.batch.open_branch("batch/1-2-3")
+
+    def test_a_deleted_folder_does_not_keep_the_branch(self):
+        self.join(1)
+        self.land()
+        shutil.rmtree(self.batch.tree)
+        self.assertIsNone(self.batch.clean_up("batch/1-2-3"))
+        self.assertFalse(self.batch.known("batch/1-2-3"))
+
+    def test_a_folder_git_cannot_remove_is_reported(self):
+        self.join(1)
+        self.land()
+        self.git("worktree", "lock", str(self.batch.tree))
+        self.assertIn("lock", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue(self.batch.known("batch/1-2-3"))
 
     def test_files_and_commits_made_during_the_run_are_kept(self):
         self.join(1)
