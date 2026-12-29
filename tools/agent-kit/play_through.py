@@ -87,7 +87,7 @@ def demo_arg(demo_file, install, game="dod"):
     try:
         rel = os.path.relpath(Path(demo_file).with_suffix(""), game_dir)
     except ValueError:
-        raise ValueError(f"{demo_file} is on another drive than {game_dir}; copy it into dod_addon") from None
+        raise ValueError(f"{demo_file} is on another drive than {game_dir}; copy it to dstest\\dstest_<name>.dem there") from None
     return rel.replace("\\", "/")
 
 

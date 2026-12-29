@@ -554,7 +554,10 @@ fn list_scan_demos(
                     folders += 1;
                 }
                 Kind::File if found.is_demo() && test_filter.hides(&found.path) => {
-                    test_demos += 1;
+                    // One also picked as a file is in the list already.
+                    if !list.contains(&found.path) {
+                        test_demos += 1;
+                    }
                     return Step::Enter;
                 }
                 Kind::File if found.is_demo() => {

@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./analyzer_pane.js', () => ({
   initAnalyzerPane: vi.fn(),
+  refreshAnalyzerFolders: vi.fn(),
   refreshAnalyzerQuickLinks: vi.fn(),
 }));
+vi.mock('./test_demos_setting.js', () => ({ startShowTestDemos: vi.fn() }));
 
 import { initAnalyzerPane, refreshAnalyzerQuickLinks } from './analyzer_pane.js';
 import { createDemoFolders } from './demo_folders.js';

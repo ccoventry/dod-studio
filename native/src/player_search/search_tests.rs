@@ -89,6 +89,22 @@ fn a_test_made_copy_is_left_out_and_counted() {
 }
 
 #[test]
+fn a_picked_test_folder_is_searched_beside_the_folder_around_it() {
+    let dir = library("player_search_test_folder");
+    let tests = dir.path().join("dstest");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(tests.join("a.dem"), crate::test_support::ci_fixture()).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+    let mut both = request(dir.path(), recorder_query(), &ALL_KINDS);
+    both.folders.push(tests);
+
+    let outcome = run(&both, &cache);
+
+    assert_eq!(outcome.test_demos, 0);
+    assert_eq!(outcome.demos_found, 4);
+}
+
+#[test]
 fn a_second_search_reads_no_demo() {
     let dir = library("player_search_warm");
     let cache = dir.path().join("cache").join("player_search.json");

@@ -96,11 +96,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`). Raised to 1225 by #2135: the folder walk leaves
+    // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
     // test-made demos out and its count goes to the page and the log (which
     // demos those are is `hl_demo_auditor::test_demos`').
-    ("studio/src-tauri/src/scan_manager.rs", 1225),
-    ("studio/src-tauri/src/audit_manager.rs", 850),
+    ("studio/src-tauri/src/scan_manager.rs", 1230),
+    // Raised from 850 by #2135: the audit takes test-made demos out of what it
+    // walked and counts them (which those are is `test_demos.rs`').
+    ("studio/src-tauri/src/audit_manager.rs", 860),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.

@@ -37,7 +37,7 @@ struct Args {
     demo_path: PathBuf,
 
     /// Output path for the probe demo
-    #[arg(long, default_value = "probe_out.dem")]
+    #[arg(long, default_value = "dstest_probe_out.dem")]
     out: PathBuf,
 
     /// Offsets from the surface to test, ascending, e.g. --offsets 2,4,8,16,32

@@ -359,6 +359,27 @@ test('"Keep free on the Windows drive" loads into Destinations and saves a chang
   })).toBe(30);
 });
 
+test('"Show Test Demos" loads into Pipeline and saves a change (#2135)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    window.__mockInvokeHandlers.get_settings = () => ({ ...loaded, show_test_demos: true });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const box = page.locator('#tab-pipeline #config-show-test-demos');
+  await expect(box).toBeChecked();
+  // The Demo Analyzer lists its folders again only once the setting is saved.
+  await box.evaluate((el) => {
+    window.__mockInvocations.length = 0;
+    el.checked = false;
+    el.dispatchEvent(new Event('change'));
+  });
+  await expect.poll(() => page.evaluate(() => {
+    const calls = window.__mockInvocations.filter((c) => c.cmd === 'save_settings' || c.cmd === 'scan_demo_folders');
+    return calls.map((c) => (c.cmd === 'save_settings' ? c.args.settings.show_test_demos : 'listed again'));
+  })).toEqual([false, 'listed again']);
+});
+
 test('a Windows drive below "Keep free on the Windows drive" shows its real free space and names the setting (#1430)', async ({ page }) => {
   await page.addInitScript((gib) => {
     const loaded = window.__mockInvokeHandlers.get_settings();

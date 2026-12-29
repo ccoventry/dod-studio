@@ -276,7 +276,7 @@ impl SearchRun<'_> {
         let mut seen = HashSet::new();
         let mut demos = Vec::new();
         let test_filter = TestDemoFilter::saved(&listed_roots);
-        let mut test_demos = 0;
+        let mut test_demos = HashSet::new();
         let (cancel, reporter) = (self.cancel, &self.reporter);
         let walk = Walker::new()
             .skip_system_folders()
@@ -284,13 +284,15 @@ impl SearchRun<'_> {
                 if cancel.load(Ordering::Acquire) {
                     return Step::Stop;
                 }
-                if found.is_demo() && seen.insert(hl_demo_auditor::comparable_path(&found.path)) {
-                    if test_filter.hides(&found.path) {
-                        test_demos += 1;
-                    } else {
-                        demos.push(found.path.clone());
-                        reporter.update(|s| s.demos_found += 1);
-                    }
+                if !found.is_demo() {
+                    return Step::Enter;
+                }
+                let key = hl_demo_auditor::comparable_path(&found.path);
+                if test_filter.hides(&found.path) {
+                    test_demos.insert(key);
+                } else if seen.insert(key) {
+                    demos.push(found.path.clone());
+                    reporter.update(|s| s.demos_found += 1);
                 }
                 Step::Enter
             });
@@ -299,7 +301,8 @@ impl SearchRun<'_> {
         // recording under the converted name (#1553).
         let (demos, _kept) = crate::patch::protocol47_files::kept::without_kept_originals(demos);
         self.outcome.demos_found = demos.len();
-        self.outcome.test_demos = test_demos;
+        // Not one listed after all, through a test folder that was picked.
+        self.outcome.test_demos = test_demos.difference(&seen).count();
         self.reporter.end_step();
         Listing {
             demos,

@@ -233,9 +233,16 @@ fn a_test_made_demo_picked_by_hand_is_not_left_out() {
     let scratch = Scratch::new("list_picked_test_demo");
     let root = drive_like(&scratch);
     let picked = root.join("dstest_a.dem");
+    std::fs::write(&picked, b"").unwrap();
     let mut list = vec![picked.clone()];
     let listing = list_scan_demos(&[], true, &mut list, &|| false, &mut |_, _| {});
-    assert_eq!(list, [picked]);
+    assert_eq!(list, [picked.clone()]);
+    assert_eq!(listing.test_demos, 0);
+
+    // Dropped together with its folder: added, so not counted as left out.
+    let folder = std::slice::from_ref(&root);
+    let listing = list_scan_demos(folder, true, &mut list, &|| false, &mut |_, _| {});
+    assert!(list.contains(&picked));
     assert_eq!(listing.test_demos, 0);
 }
 

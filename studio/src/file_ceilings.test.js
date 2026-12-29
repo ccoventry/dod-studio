@@ -35,6 +35,7 @@ const CEILINGS = {
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,
+  'strings/workspace.js': 618, // its size (602) plus 3%: past 600 with the line on test-made demos a scan left out (#2135), still one area's texts
   'overview_draw.js': 908,
   'master_pane.js': 914, // +22: the new look's hooks (the queue's rows as cards, its kills chips), their logic in demo_card.js, demos_page.js and demos_filters.js (the UI facelift)
   'project_session.js': 686,

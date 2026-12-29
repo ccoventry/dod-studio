@@ -145,7 +145,7 @@ pub struct AuditOutcome {
     /// Demos inside archives, counted apart so the done line doesn't add
     /// them to the loose ones.
     pub archive_demos: usize,
-    /// Test-made demos (and archives in a test folder) left out (#2135).
+    /// Test-made demos left out (#2135).
     pub test_demos: usize,
     /// Cancelled before the key pass ended: `groups` is empty, since a
     /// partial pass would list originals whose copies it never reached.
@@ -482,9 +482,10 @@ pub async fn run_demo_audit_impl(
             )
         };
         let walk_secs = walk_started.elapsed().as_secs_f64();
-        // Archives too: one in a test folder is no backup of a player's demo.
+        // Archives too, uncounted: a test's is no backup of a player's demo.
         let test_filter = TestDemoFilter::saved(&walked);
-        let test_demos = test_filter.take_out(&mut files) + test_filter.take_out(&mut zips);
+        test_filter.take_out(&mut zips);
+        let test_demos = test_filter.take_out(&mut files);
         if test_demos > 0 {
             native::log_markdown(&native::messages::test_demos::left_out(
                 test_demos,

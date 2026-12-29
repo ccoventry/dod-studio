@@ -50,7 +50,8 @@ pub struct DirListing {
     pub parent: Option<String>,
     pub subdirs: Vec<DirEntryLite>,
     pub demos: Vec<DemoFileEntry>,
-    /// Test-made demos directly in this folder that `demos` leaves out (#2135).
+    /// Test-made demos left out (#2135): this folder's own, and those in a
+    /// `dstest` folder that `subdirs` leaves out.
     pub test_demos: usize,
 }
 
@@ -211,10 +212,11 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
         let name = entry.file_name().to_string_lossy().into_owned();
 
         if entry_path.is_dir() {
-            if name.starts_with('.')
-                || name.starts_with('$')
-                || test_filter.hides_folder(&entry_path)
-            {
+            if name.starts_with('.') || name.starts_with('$') {
+                continue;
+            }
+            if test_filter.hides_folder(&entry_path) {
+                test_demos += count_demo_files(&entry_path);
                 continue;
             }
             let demo_count = count_demo_files(&entry_path);
@@ -335,7 +337,7 @@ mod tests {
         };
         let listing = list_directory(Some(dir.to_string_lossy().into_owned())).unwrap();
         assert_eq!(names(&listing), ["match_split1_anzio.dem"]);
-        assert_eq!(listing.test_demos, 1);
+        assert_eq!(listing.test_demos, 2);
         assert!(listing.subdirs.is_empty(), "the test folder isn't listed");
         assert_eq!(count_demo_files(dir), 1);
         let hits = demo_folders_under(dir);

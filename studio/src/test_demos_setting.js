@@ -21,11 +21,15 @@ export function applyShowTestDemos(value) {
   if (box) box.checked = saved;
 }
 
-/** Saves a change of the box: `persist()` saves the settings file. */
-export function startShowTestDemos({ persist }) {
+/**
+ * Saves a change of the box. `persist()` saves the settings file (a promise);
+ * `onSaved()` runs once it has, when the backend lists folders by the new value.
+ */
+export function startShowTestDemos({ persist, onSaved }) {
   const box = document.querySelector(BOX);
-  box?.addEventListener('change', () => {
+  box?.addEventListener('change', async () => {
     saved = box.checked;
-    persist();
+    await persist();
+    onSaved?.();
   });
 }

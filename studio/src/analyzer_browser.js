@@ -569,7 +569,7 @@ function renderDemoTable() {
   }
   const list = sortedFilteredDemos();
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_MATCH_FILTERS}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_MATCH_FILTERS}</td></tr>${testDemosRow}`;
     return;
   }
 
@@ -654,14 +654,7 @@ function initAnalyzerBrowserKeyboardNav() {
 function initAnalyzerBrowser() {
   const refreshBtn = document.querySelector('#analyzer-tree-refresh-btn');
   if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => {
-      dirCache.clear();
-      driveRoots = [];
-      quickLinkCountCache.clear();
-      triggerLocalFoldersScan(true);
-      renderExplorerTree();
-      if (currentDir) setCurrentDir(currentDir);
-    });
+    refreshBtn.addEventListener('click', refreshAnalyzerFolders);
   }
 
   // Focus-scoping: click into either list and arrow keys apply to it. #99.
@@ -823,6 +816,17 @@ export function browserFolder() {
 // pane, such as the start-up pinned-folders review unpinning folders (#533).
 export function refreshAnalyzerQuickLinks() {
   renderQuickLinksSection();
+}
+
+/** Reads every folder the Explorer shows again: its Refresh, and after a
+ *  setting changed what a folder lists. */
+export function refreshAnalyzerFolders() {
+  dirCache.clear();
+  driveRoots = [];
+  quickLinkCountCache.clear();
+  triggerLocalFoldersScan(true);
+  renderExplorerTree();
+  if (currentDir) setCurrentDir(currentDir);
 }
 
 /** Points the Explorer at `path`'s folder and marks `path` in its Demos

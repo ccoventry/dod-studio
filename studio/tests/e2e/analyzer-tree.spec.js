@@ -131,4 +131,11 @@ test('the Demos list says how many test demos it left out', async ({ page }) => 
   await expect(row(page, 'D:\\Users\\name\\a.dem')).toBeVisible();
   await expect(page.locator('#analyzer-demo-tbody tr').last())
     .toHaveText('2 test demos left out (Configuration → Pipeline → Show Test Demos).');
+
+  // With a filter nothing matches, the line stays.
+  await page.locator('#analyzer-filter-search').fill('dstest');
+  await expect(page.locator('#analyzer-demo-tbody tr')).toHaveText([
+    'No demos match the current filters.',
+    '2 test demos left out (Configuration → Pipeline → Show Test Demos).',
+  ]);
 });

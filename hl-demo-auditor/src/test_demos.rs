@@ -10,6 +10,8 @@
 //! The rule lives here because `native` depends on this crate and both walk
 //! folders for demos.
 
+use crate::walk::comparable_path;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -105,11 +107,24 @@ impl TestDemoFilter {
         in_test_folder(folder) && !self.lists_everything_at(folder)
     }
 
-    /// Takes the left-out ones out of `files` and returns how many they were.
+    /// Takes the left-out ones out of `files` and returns how many files they
+    /// were. Overlapping roots find a file twice: it counts once, and not at
+    /// all when it stays in `files` through a test folder the user picked.
     pub fn take_out(&self, files: &mut Vec<PathBuf>) -> usize {
-        let before = files.len();
-        files.retain(|file| !self.hides(file));
-        before - files.len()
+        let mut hidden = HashSet::new();
+        files.retain(|file| {
+            let hides = self.hides(file);
+            if hides {
+                hidden.insert(comparable_path(file));
+            }
+            !hides
+        });
+        if !hidden.is_empty() {
+            for file in files.iter() {
+                hidden.remove(&comparable_path(file));
+            }
+        }
+        hidden.len()
     }
 }
 
@@ -191,6 +206,20 @@ mod tests {
         assert_eq!(filter.take_out(&mut files), 2);
         assert_eq!(files, [at("a.dem")]);
         assert_eq!(filter.take_out(&mut files), 0);
+    }
+
+    #[test]
+    fn a_demo_found_through_two_roots_counts_once_and_not_when_it_stays() {
+        let filter = TestDemoFilter::new(false, &[at(""), at("old")]);
+        let mut files = vec![at("old/dstest_a.dem"), at("old/dstest_a.dem")];
+        assert_eq!(filter.take_out(&mut files), 1);
+
+        // The test folder picked in another letter case, beside a folder
+        // around it: the walk finds the demo once by each spelling.
+        let filter = TestDemoFilter::new(false, &[at(""), at("DSTEST")]);
+        let mut files = vec![at("dstest/a.dem"), at("DSTEST/a.dem")];
+        assert_eq!(filter.take_out(&mut files), 0);
+        assert_eq!(files, [at("DSTEST/a.dem")]);
     }
 
     #[test]

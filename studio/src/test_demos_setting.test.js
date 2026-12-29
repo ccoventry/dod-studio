@@ -25,14 +25,16 @@ describe('Show Test Demos (#2135)', () => {
     expect(box.checked).toBe(false);
   });
 
-  it('shows the loaded value and saves the settings when the box changes', () => {
+  it('shows the loaded value and saves the settings when the box changes, then says so', async () => {
     const box = stubBox(false);
     applyShowTestDemos(true);
     expect(box.checked).toBe(true);
-    const persist = vi.fn();
-    startShowTestDemos({ persist });
+    const steps = [];
+    const persist = vi.fn(async () => { steps.push('saved'); });
+    startShowTestDemos({ persist, onSaved: () => steps.push('told') });
     box.checked = false;
     box.change();
+    await vi.waitFor(() => expect(steps).toEqual(['saved', 'told']));
     expect(persist).toHaveBeenCalledTimes(1);
     expect(readShowTestDemos()).toBe(false);
   });
