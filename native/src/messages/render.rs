@@ -3,7 +3,7 @@
 // frame-rate choice, stopping on Studio's way out and segmented renders
 // (`hlcr/renderer.rs`) (#237, #1439, #1451).
 
-use std::fmt::{Debug, Display};
+use std::fmt::Display;
 
 use crate::hlcr::kill_times::NoKillTimes;
 use crate::hlcr::take_meta::StopsShort;
@@ -15,11 +15,11 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 pub fn reservation_released(
     job_id: impl Display,
     amount: u64,
-    dir: impl Debug,
+    dir: impl Display,
     remaining: u64,
 ) -> String {
     format!(
-        "[render-reservation] job {job_id} released {:.2} GB on {dir:?} ({:.2} GB still reserved by other jobs)",
+        "[render-reservation] job {job_id} released {:.2} GB on {dir} ({:.2} GB still reserved by other jobs)",
         amount as f64 / GB,
         remaining as f64 / GB,
     )
@@ -29,12 +29,12 @@ pub fn reservation_released(
 pub fn reservation_made(
     job_id: impl Display,
     estimate: u64,
-    dir: impl Debug,
+    dir: impl Display,
     already_reserved: u64,
     live_free_text: impl Display,
 ) -> String {
     format!(
-        "[render-reservation] job {job_id} reserved {:.2} GB on {dir:?} (already had {:.2} GB reserved by other jobs, {live_free_text} live free)",
+        "[render-reservation] job {job_id} reserved {:.2} GB on {dir} (already had {:.2} GB reserved by other jobs, {live_free_text} live free)",
         estimate as f64 / GB,
         already_reserved as f64 / GB,
     )
@@ -608,11 +608,11 @@ mod tests {
         let gb = 1024 * 1024 * 1024;
         assert_eq!(
             reservation_released("j1", gb, "D:/x", 2 * gb),
-            "[render-reservation] job j1 released 1.00 GB on \"D:/x\" (2.00 GB still reserved by other jobs)"
+            "[render-reservation] job j1 released 1.00 GB on D:/x (2.00 GB still reserved by other jobs)"
         );
         assert_eq!(
             reservation_made("j1", gb, "D:/x", 0, "unknown"),
-            "[render-reservation] job j1 reserved 1.00 GB on \"D:/x\" (already had 0.00 GB reserved by other jobs, unknown live free)"
+            "[render-reservation] job j1 reserved 1.00 GB on D:/x (already had 0.00 GB reserved by other jobs, unknown live free)"
         );
         assert_eq!(
             render_fps("j1", 60, FPS_FROM_TAKE),

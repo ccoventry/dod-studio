@@ -280,7 +280,7 @@ export const RENDER_STRINGS = {
       ? `No take folder holds only dodstudio_take.json (${checked} folder${checked === 1 ? '' : 's'} looked in).`
       : `No take folder can be tidied (${checked} folder${checked === 1 ? '' : 's'} looked in). ${leftAlone} left alone: ${firstReason}`),
     tidyTakesConfirmTitle: (n) => (n === 1 ? 'Tidy 1 Take Folder' : `Tidy ${n} Take Folders`),
-    tidyTakesConfirmMessage: (n, root, recordsFolder) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} hold only dodstudio_take.json. Each one's record (render history, capture rate) is kept in Studio's app data${recordsFolder ? ` (${recordsFolder})` : ''}, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
+    tidyTakesConfirmMessage: (n, root, recordsFolder) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} ${plural(n, 'holds', 'hold')} only dodstudio_take.json. ${plural(n, 'Its', "Each one's")} record (render history, capture rate) is kept in Studio's app data${recordsFolder ? ` (${recordsFolder})` : ''}, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
     TIDY_TAKES_CONFIRM_FOOTER: 'Folders holding anything else are never touched.',
     tidyTakesLeftAloneFooter: (n) => `${n} more ${n === 1 ? 'folder is' : 'folders are'} left alone; the list says why.`,
     TIDY_TAKES_LEFT_ALONE: 'Left alone',

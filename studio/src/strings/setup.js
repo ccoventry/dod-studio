@@ -149,7 +149,9 @@ export const SETUP_STRINGS = {
     REMOVE: 'Remove',
     NO_FOLDERS_YET: 'No folder yet.',
     freeOn: (free, drive) => (drive ? `${free} free on ${drive}` : `${free} free`),
-    NO_SPACE_FOUND: 'Drive not found',
+    // Nothing known of the drive's free space: it isn't connected, or it's a network
+    // drive. The captures step says OUTPUT_ROW_DRIVE_UNUSABLE, as Capture Output does.
+    FREE_SPACE_UNKNOWN: "Drive not connected, or its free space can't be read",
     sameDrive: (path, drive, first) =>
       `${path} is on ${drive}, like ${first} above it. Both share ${drive}'s free space, so this folder adds no room. Pick a folder on another drive, or remove it.`,
 

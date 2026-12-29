@@ -499,7 +499,8 @@ pub fn stated_values(
 /// anything records into it. `mirv_agr` is AGR capture mode's recorder: the
 /// route aliases start it into each block's own file and `sys_record_stop`
 /// ends it, so a scheduled one would end a take early or start one into a file
-/// nobody planned.
+/// nobody planned. `mirv_movie_export_sound` decides whether a take gets a
+/// `sound.wav`, so after a scheduled `0` HLAE's clips record without sound.
 ///
 /// `mirv_movie_separate_hud` deliberately is NOT here. It used to be, but the
 /// only reason was that the pipeline always re-appended its own value to
@@ -533,6 +534,7 @@ pub const MID_DEMO_HAZARDS: &[&str] = &[
     "host_framerate",
     "r_norefresh",
     "mirv_agr",
+    "mirv_movie_export_sound",
 ];
 
 /// The cvars `sys_fast_forward` sets to run uncapped between clips and
@@ -1020,12 +1022,13 @@ pub fn scheduled_banned_commands(commands: &[String]) -> Vec<(String, String)> {
     commands_matching(SCHEDULED_BANNED_COMMANDS, commands)
 }
 
-/// What a list of commands leaves a cvar set to, last one winning.
-pub fn effective_in(commands: &[String], cvar: &str) -> Option<String> {
-    commands.iter().rev().find_map(|raw| {
-        let (name, value) = name_and_value(raw)?;
-        name.eq_ignore_ascii_case(cvar).then_some(value)
-    })
+/// What a list of command lines leaves a cvar set to, last one winning.
+pub fn effective_in(lines: &[String], cvar: &str) -> Option<String> {
+    let commands = lines.iter().flat_map(|line| commands_in(line));
+    commands
+        .filter_map(|command| name_and_value(&command))
+        .rfind(|(name, _)| name.eq_ignore_ascii_case(cvar))
+        .map(|(_, value)| value)
 }
 
 /// The cvar a command assigns to, if it assigns to one at all: a quoted

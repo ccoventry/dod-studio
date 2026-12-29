@@ -23,6 +23,11 @@ pub fn recorded(clip: &ClipSummary) -> String {
     }
     let mut parts = Vec::new();
     match (clip.start, clip.stop) {
+        // The demo's clock didn't run, so it measures nothing: the clip's
+        // verdict goes by the frames instead (`clip_verdict`, #2227).
+        (Some(start), Some(stop)) if stop <= start => {
+            parts.push(format!("no usable demo time ({start:.2} to {stop:.2} s)"));
+        }
         (Some(start), Some(stop)) => parts.push(format!(
             "demo time {start:.2}–{stop:.2} s ({:.2} s)",
             stop - start

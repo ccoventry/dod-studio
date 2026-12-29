@@ -103,6 +103,21 @@ mod tests {
         );
     }
 
+    /// A patched demo's clip can read 0.00 at both ends (#2227).
+    #[test]
+    fn a_demo_clock_that_did_not_run_is_not_logged_as_a_length() {
+        let clip = parse(
+            "CLIP_SUMMARY\tclip=1\tstart=0.000\tstop=0.000\tframes=1200\t\
+             markers=START_RECORD,STOP_RECORD",
+        )
+        .unwrap();
+        assert_eq!(
+            clip.log_line(),
+            "[HLAE] Clip 1 recorded: no usable demo time (0.00 to 0.00 s); 1200 frames; \
+             markers START_RECORD, STOP_RECORD"
+        );
+    }
+
     /// Either side may add a field: unknown keys and bad values are skipped.
     #[test]
     fn unknown_keys_and_bad_values_are_skipped() {

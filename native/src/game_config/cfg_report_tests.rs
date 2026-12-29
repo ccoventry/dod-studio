@@ -381,20 +381,39 @@ fn report_mode(
 
 #[test]
 fn a_cvar_only_a_config_sets_is_reported_as_unseen() {
-    // r_decals is only ever named in effective_commands when Flush
-    // Decals is on — with it off, nothing pins the cvar at all, so a
-    // config setting it really is invisible to the pipeline. That is
-    // the genuinely silent case this category exists for.
-    let (_dir, game) = fake_game("unseen");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    // Initial Commands state one fov cvar and the config the other: the
+    // pipeline goes by Initial Commands, and nothing says the config's
+    // value is there too. That is the genuinely silent case this category
+    // exists for.
+    let r = report("unseen", &["default_fov 90"], &[], 120);
 
     assert!(
         r.unseen
             .iter()
-            .any(|u| u.cvar == "r_decals" && u.value == "0"),
+            .any(|u| u.cvar == "mirv_fov" && u.value == "105"),
         "{:?}",
         r.unseen
     );
+}
+
+#[test]
+fn a_configs_r_decals_is_not_listed_with_flush_decals_off() {
+    // The pipeline reads r_decals only for the flush, and loading a demo
+    // resets a start-up config's value to mp_decals.
+    let (_dir, game) = fake_game("unseen_flush_off");
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    assert!(unseen_cvars(&r).is_empty(), "{:?}", r.unseen);
+}
+
+#[test]
+fn a_cvar_an_initial_command_names_after_a_semicolon_is_seen() {
+    let r = report(
+        "unseen_semicolon",
+        &["echo x; mirv_fov 100; default_fov 90"],
+        &[],
+        120,
+    );
+    assert!(unseen_cvars(&r).is_empty(), "{:?}", r.unseen);
 }
 
 #[test]
@@ -1068,6 +1087,24 @@ fn an_unreadable_initial_commands_r_decals_leaves_the_configs_re_sent_value_in_e
 }
 
 #[test]
+fn an_unreadable_r_decals_is_a_conflict_with_studios_and_not_no_value_at_all() {
+    // The panel said no r_decals was set anywhere beside a row naming the
+    // config's or Initial Commands' own `-1`.
+    let (_dir, game) = fake_game_with_r_decals("decal_unread_config", "-1");
+    let from_config = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let (_dir, game) = fake_game_without_r_decals("decal_unread_init");
+    let init = vec!["r_decals -1".to_string()];
+    let from_init = report_for(game, init, Vec::new(), Some(120), Some(true), None);
+
+    for (r, kind) in [(from_config, "config"), (from_init, "initial")] {
+        assert_eq!(r.decal_default_ring, None, "{kind}");
+        let row = conflict(&r, "r_decals").expect("-1 beside Studio's own");
+        assert_eq!(values_of(row), [("-1", kind), ("256", "app")]);
+        assert_eq!(row.effective.value, "256");
+    }
+}
+
+#[test]
 fn an_unreadable_r_decals_in_a_file_initial_commands_exec_leaves_the_re_sent_value_in_effect() {
     // The Seek Between Clips form: an Initial `exec` runs a file stating
     // `r_decals -1`, and the 300 Studio sends again after it is what counts.
@@ -1245,26 +1282,28 @@ fn a_bound_key_in_a_config_is_never_treated_as_a_setting() {
 
 #[test]
 fn unseen_rows_name_each_config_setting_with_its_file_and_line() {
-    // Flush off: nothing pins r_decals. mirv_fov is read from the config
-    // directly, mirv_movie_fps is pinned by the app, and the pipeline
-    // never reads hud_deathnotice_time, so it is not "unseen" either.
-    let (_dir, game) = fake_game("unseen_rows");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    // Initial Commands name the other fov cvar, so the config's mirv_fov is
+    // unseen. r_decals and mirv_movie_fps are pinned by the app, and the
+    // pipeline never reads hud_deathnotice_time, so it is not "unseen" either.
+    let r = report("unseen_rows", &["default_fov 90"], &[], 120);
 
     let rows: Vec<(&str, &str, &str, usize)> = r
         .unseen
         .iter()
         .map(|u| (u.cvar.as_str(), u.value.as_str(), u.file.as_str(), u.line))
         .collect();
-    assert_eq!(rows, [("r_decals", "0", "movie.cfg", 1)]);
+    assert_eq!(rows, [("mirv_fov", "105", "movie.cfg", 4)]);
 }
 
 #[test]
 fn an_initial_command_the_demo_filter_drops_names_nothing() {
     // `kill` anywhere on the line makes the engine drop it, so its
-    // r_decals never lands and the config's value is still unseen.
+    // mirv_fov never lands and the config's value is still unseen.
     let (_dir, game) = fake_game("unseen_filtered");
-    let init = vec!["r_decals 500 ; kill".to_string()];
+    let init = vec![
+        "default_fov 90".to_string(),
+        "mirv_fov 100 ; kill".to_string(),
+    ];
     let patched = report_for(
         game.clone(),
         init.clone(),
@@ -1279,7 +1318,7 @@ fn an_initial_command_the_demo_filter_drops_names_nothing() {
             .iter()
             .map(|u| u.cvar.as_str())
             .collect::<Vec<_>>(),
-        ["r_decals"]
+        ["mirv_fov"]
     );
     // With Seek Between Clips on, nothing is filtered and it counts.
     let hooked = report_for(game, init, Vec::new(), Some(120), Some(false), Some(true));
@@ -1289,10 +1328,10 @@ fn an_initial_command_the_demo_filter_drops_names_nothing() {
 #[test]
 fn unseen_rows_follow_the_watched_cvars_order_not_the_configs() {
     // An Initial Command stating the fov makes a config's other fov cvar
-    // unseen. The config states default_fov first; the rows still list
-    // r_decals first (`cfg_scan::WATCHED_CVARS`). Flush off, so nothing
-    // pins r_decals.
-    let root = Scratch::new("cfgrep_unseen_order_off");
+    // unseen, and one that runs a file stating r_decals does the same to the
+    // config's. The config states default_fov first; the rows still list
+    // r_decals first (`cfg_scan::WATCHED_CVARS`).
+    let root = Scratch::new("cfgrep_unseen_order");
     let dod = root.join("dod");
     std::fs::create_dir_all(&dod).unwrap();
     std::fs::write(dod.join("config.cfg"), "exec movie.cfg\n").unwrap();
@@ -1301,15 +1340,16 @@ fn unseen_rows_follow_the_watched_cvars_order_not_the_configs() {
         "default_fov \"90\"\nr_decals \"0\"\n",
     )
     .unwrap();
+    std::fs::write(dod.join("dice.cfg"), "r_decals 512\n").unwrap();
     let exe = root.join("hl.exe");
     std::fs::write(&exe, b"").unwrap();
     let r = report_for(
         exe.to_string_lossy().to_string(),
-        vec!["mirv_fov 100".to_string()],
+        vec!["mirv_fov 100".to_string(), "exec dice.cfg".to_string()],
         Vec::new(),
         Some(120),
-        Some(false),
-        None,
+        Some(true),
+        Some(true),
     );
 
     let rows: Vec<(&str, &str, usize)> = r

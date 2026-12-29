@@ -7,6 +7,7 @@
 // kills inside a clip (#831), on the hook's batch only.
 
 use crate::game_config::cfg_scan::{self, CfgScan};
+use crate::game_config::init_commands::delivered_commands;
 use crate::patch::types::PatcherConfig;
 
 /// What `sys_fast_forward` sets each of [`FAST_FORWARD_CVARS`] to (#724). With
@@ -115,15 +116,19 @@ pub fn ramp_alias_lines(config: &PatcherConfig) -> String {
     )
 }
 
-/// The two alias lines the helper cfg carries.
+/// The two alias lines the helper cfg carries. Of `init_commands`, only the
+/// lines this batch delivers count: a clip never had what a dropped one sets.
+/// That is as planned: a batch that can't seek and falls back to patching keeps
+/// the lines a seeking one delivers.
 pub fn speed_alias_lines(
     config: &PatcherConfig,
     init_commands: &[String],
     scan: Option<&CfgScan>,
 ) -> String {
+    let delivered = delivered_commands(init_commands, config.hook_runs_batch);
     format!(
         "alias sys_normal_speed \"{}\"\nalias sys_fast_forward \"{}\"\n",
-        normal_speed_alias_body(init_commands, scan),
+        normal_speed_alias_body(&delivered, scan),
         fast_forward_alias_body(config)
     )
 }
@@ -253,5 +258,18 @@ mod tests {
             "alias sys_normal_speed \"sys_autodir; clear; r_norefresh 0; host_framerate 0; fps_override 0; fps_max 100; gl_vsync 1\"\n\
              alias sys_fast_forward \"host_framerate 0.1; fps_override 1; fps_max 1000; gl_vsync 0; r_norefresh 1\"\n"
         );
+    }
+
+    #[test]
+    fn a_line_the_game_drops_from_a_patched_demo_is_not_put_back() {
+        // The filter drops the whole line for its `exec`, its fps_max too.
+        let init = vec!["exec movie.cfg; fps_max 60".to_string()];
+        let mut config = PatcherConfig::default();
+        config.hook_runs_batch = false;
+        let patched = speed_alias_lines(&config, &init, None);
+        assert!(patched.contains("fps_max 100; gl_vsync 1"), "{patched}");
+        config.hook_runs_batch = true;
+        let seeking = speed_alias_lines(&config, &init, None);
+        assert!(seeking.contains("fps_max 60; gl_vsync 1"), "{seeking}");
     }
 }

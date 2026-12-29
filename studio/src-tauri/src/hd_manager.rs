@@ -66,11 +66,11 @@ pub async fn hd_status(app: AppHandle, game_path: String) -> Result<HdStatus, St
     let root = hd::hd_root(&exe).ok_or_else(|| crate::messages::HD_NEEDS_GAME_PATH.to_string())?;
     let scripts = scripts_dir(&app);
     // Initial Commands run after every config, so they have the last word on
-    // gl_max_size (#680).
-    let init_commands = {
+    // gl_max_size (#680): the lines a batch delivers.
+    let (init_commands, hook_runs_batch) = {
         let settings = app.state::<crate::settings_manager::SettingsManager>();
         let guard = lock_or_recover(&settings.inner);
-        guard.init_commands.clone()
+        (guard.init_commands.clone(), guard.hook_runs_batch)
     };
     // A big HD folder is tens of thousands of files, and finding Python runs
     // a few processes: neither belongs on the async runtime's own threads.
@@ -92,7 +92,11 @@ pub async fn hd_status(app: AppHandle, game_path: String) -> Result<HdStatus, St
         if let Some(game) = exe.parent() {
             let configs =
                 native::game_config::cfg_scan::scan(&native::shared::paths::mod_dir(game));
-            status.gl_max_size = Some(hd::gl_max_size::effective(&configs, &init_commands));
+            status.gl_max_size = Some(hd::gl_max_size::effective(
+                &configs,
+                &init_commands,
+                hook_runs_batch,
+            ));
         }
         status
     }))

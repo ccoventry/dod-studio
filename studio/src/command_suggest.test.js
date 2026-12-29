@@ -81,6 +81,13 @@ describe('suggestions (#215)', () => {
     }
   });
 
+  it('warns about the sound export only as a Scheduled Command: no setting stands behind it', () => {
+    const note = tierNote('mirv_movie_export_sound', { scheduled: true });
+    expect(note.level).toBe('warned');
+    expect(note.text).toContain('without sound');
+    expect(tierNote('mirv_movie_export_sound', { scheduled: false })).toBeNull();
+  });
+
   it("says when the game drops a name from a demo (#679), in either list, with Seek Between Clips off", () => {
     for (const scheduled of [false, true]) {
       const note = tierNote('mirv_matte_setcolor', { scheduled, seeks: false });

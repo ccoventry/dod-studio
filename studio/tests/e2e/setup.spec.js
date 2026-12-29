@@ -45,6 +45,21 @@ test('the captures step names the drive behind a junction', async ({ page }) => 
   await expect(page.locator('#setup-step-content')).not.toContainText('free on G:');
 });
 
+// A folder on a network drive is there, but its free space can't be read (0):
+// captures leave it out, and whether clips can go there isn't checked.
+test('a folder whose free space is unknown is not said to be on a missing drive', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__snapshot.targetDrives = [{ path: 'N:\\Captures', freeBytes: 0 }];
+    window.__snapshot.renderExportDirs = [{ path: 'N:\\Clips', freeBytes: 0 }];
+    window.__draw();
+    window.__win.open('captures');
+  });
+  await expect(page.locator('#setup-step-content .setup-free')).toHaveText("Drive can't be used");
+  await page.evaluate(() => window.__win.open('renders'));
+  await expect(page.locator('#setup-step-content .setup-free')).toHaveText("Drive not connected, or its free space can't be read");
+});
+
 test('the card hides once every required step is set', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {

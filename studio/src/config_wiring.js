@@ -6,7 +6,7 @@
 
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { pickPath } from './pick_path.js';
-import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
+import { hlaeFfmpegStatus, overrideIsSet, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import {
   checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan,
 } from './ipc_bridge.js';
@@ -89,7 +89,10 @@ export async function refreshPathWarnings() {
     let message = "";
     const expected = expectedExe[row.input.id];
     const wrong = expected && wrongExeName(row.input.value, expected);
-    if (states[i] === 'not_found') message = STRINGS.CAPTURE_CONFIG.PATH_NOT_FOUND;
+    // A bare `ffmpeg` means the one on PATH, not a file, so it is no typo.
+    const usesPathFfmpeg = row.input.id === 'ffmpeg-override-path-input' && !overrideIsSet(row.input.value);
+    if (usesPathFfmpeg) message = '';
+    else if (states[i] === 'not_found') message = STRINGS.CAPTURE_CONFIG.PATH_NOT_FOUND;
     else if (states[i] === 'not_a_file') message = STRINGS.CAPTURE_CONFIG.PATH_IS_A_FOLDER;
     else if (wrong) message = STRINGS.CAPTURE_CONFIG.wrongExe(wrong, expected);
     else if (row.input.id === 'hl-path-input' && usesPlayFolder(row.input.value, getGameFolder())) {

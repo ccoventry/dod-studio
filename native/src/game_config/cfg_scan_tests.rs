@@ -994,6 +994,20 @@ fn every_pipeline_owned_recording_mechanic_is_flagged() {
     );
 }
 
+/// A scheduled one changes which clips record sound. In Initial Commands it is
+/// honoured, so only this list has it.
+#[test]
+fn scheduling_the_sound_export_is_flagged_and_not_refused() {
+    let commands = vec!["echo hi; mirv_movie_export_sound 0".to_string()];
+    let flagged: Vec<String> = mid_demo_hazards(&commands)
+        .into_iter()
+        .map(|(cvar, _)| cvar)
+        .collect();
+    assert_eq!(flagged, ["mirv_movie_export_sound"]);
+    assert!(banned_commands(&commands).is_empty());
+    assert!(scheduled_banned_commands(&commands).is_empty());
+}
+
 #[test]
 fn mirv_movie_separate_hud_is_untracked_everywhere() {
     // No setting exists behind it any more (#214), and
@@ -1495,6 +1509,21 @@ fn the_last_assignment_in_a_list_is_the_one_that_holds() {
         Some(("mirv_movie_fps".to_string(), "500".to_string()))
     );
     assert_eq!(assigned_cvar("sys_autodir"), None);
+}
+
+#[test]
+fn an_assignment_after_a_semicolon_counts_and_a_quoted_one_does_not() {
+    let commands = vec![
+        "echo x; gl_max_size 1024".to_string(),
+        "gl_max_size 2048; fps_max 300 // cap".to_string(),
+        "echo \"y; gl_max_size 64\"".to_string(),
+    ];
+
+    assert_eq!(
+        effective_in(&commands, "gl_max_size").as_deref(),
+        Some("2048")
+    );
+    assert_eq!(effective_in(&commands, "fps_max").as_deref(), Some("300"));
 }
 
 #[test]

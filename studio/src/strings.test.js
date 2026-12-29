@@ -4,6 +4,47 @@ import { STRINGS } from './strings.js';
 // The toast formatters: plural and count wording that is easy to break and
 // only ever seen at the end of a long scan or before a capture.
 
+describe('a sentence that ends in a clock time (#2416)', () => {
+  it('gets one full stop, also after a time that brings its own', () => {
+    for (const [time, end] of [['8:27:00 p.m.', '8:27:00 p.m.'], ['20:27:00', '20:27:00.']]) {
+      expect(STRINGS.HD.checkedAt(time)).toBe(`Checked at ${end}`);
+      expect(STRINGS.DEMO_RENAME.undoTitle(1, `2026-12-25, ${time}`)).toBe(`Put back the 1 demo renamed 2026-12-25, ${end}`);
+    }
+  });
+});
+
+describe('the Flush Decals notice', () => {
+  it('names the value it sets and what a demo uses without it, not how the clean-up works', () => {
+    const text = STRINGS.CFG.decalDefaultAdvice(256);
+    expect(text).toContain('sets r_decals to 256');
+    expect(text).toContain('mp_decals');
+    expect(text).not.toMatch(/\bring\b|sweep/);
+  });
+});
+
+describe('the Scheduled Commands warning', () => {
+  const advice = STRINGS.CFG.HAZARD_ADVICE;
+  const about = (from, to) => advice.slice(advice.indexOf(from), to ? advice.indexOf(to) : undefined);
+
+  it('sends mirv_movie_fps to Capture FPS and calls nothing harmless', () => {
+    const fps = about('mirv_movie_fps', 'fps_max,');
+    expect(fps).toContain('Capture FPS (AGR FPS in AGR mode): change it there');
+    expect(fps).not.toContain('Initial Commands');
+    expect(advice).not.toMatch(/not dangerous|short-lived/);
+  });
+
+  it('gives Initial Commands for the sound export and the fast-forward settings', () => {
+    expect(about('mirv_movie_export_sound', 'mirv_movie_fps')).toContain('Set it in Initial Commands');
+    expect(about('fps_max,')).toContain('Set those three in Initial Commands instead (OBS mode always uses its own)');
+  });
+
+  it('says OBS captures keep their sound, and so does the type-ahead', () => {
+    for (const text of [advice, STRINGS.COMMAND_SUGGEST.SOUND_EXPORT_SCHEDULED]) {
+      expect(text).toContain('OBS captures keep theirs');
+    }
+  });
+});
+
 describe('scanCompleteToast', () => {
   it('says how many demos were found', () => {
     expect(STRINGS.MAIN.scanCompleteToast(12)).toBe('Scan complete (12 demos found)');

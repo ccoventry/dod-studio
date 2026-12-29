@@ -119,6 +119,8 @@ describe('an FFmpeg Override Path that is empty is not blamed', () => {
   it('says neither has one when HLAE has none either', () => {
     const out = hlaeFfmpegStatus(missing, { ...off, override: 'ffmpeg' });
     expect(out.text).toBe(`${C.HLAE_FFMPEG_MISSING} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`);
+    // Also shown with the bare default ffmpeg in the box: something is set there.
+    expect(out.text).not.toMatch(/no FFmpeg Override Path/i);
     expect(out.text).not.toContain("isn't FFmpeg");
   });
 
@@ -129,6 +131,14 @@ describe('an FFmpeg Override Path that is empty is not blamed', () => {
       .toBe(C.HLAE_FFMPEG_BAD_OVERRIDE(why));
     expect(hlaeFfmpegStatus({ ...missing, app_ffmpeg_problem: why }, { ...off, override: 'ffmpeg.exe' }).text)
       .toBe(C.HLAE_FFMPEG_BAD_OVERRIDE(why));
+  });
+
+  it('says to pick ffmpeg.exe once when the reason already ends with it', () => {
+    // messages.rs, not_named_ffmpeg.
+    const why = "HLAE.exe isn't ffmpeg.exe, so it wasn't started to check it. Pick ffmpeg.exe";
+    const { text } = hlaeFfmpegStatus({ ...missing, app_ffmpeg_problem: why }, { ...off, override: 'C:\\HLAE\\HLAE.exe' });
+    expect(text.match(/Pick ffmpeg\.exe/g)).toHaveLength(1);
+    expect(text).toContain('HLAE can only record with ffmpeg.exe.');
   });
 
   // Part of #2273: HLAE's own binary hid that Render Studio has none.

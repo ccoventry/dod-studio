@@ -211,13 +211,15 @@ export const CAPTURE_CONFIG_STRINGS = {
     // an unusual install layout should not stop someone who knows it works.
     HLAE_FFMPEG_NO_HOOK_DLL: (dll) =>
         `AfxHookGoldSrc.dll isn't beside the HLAE Executable above (expected ${dll}). Capture needs that file — either the path isn't HLAE, or the DLL is missing or quarantined by antivirus.`,
+    // `why` can end with "Pick ffmpeg.exe" itself (messages.rs, not_named_ffmpeg),
+    // so the sentence after it doesn't ask for that again.
     HLAE_FFMPEG_BAD_OVERRIDE: (why) =>
-        `The FFmpeg Override Path above isn't FFmpeg: ${why}. Pick ffmpeg.exe — HLAE can't record with anything else.`,
+        `The FFmpeg Override Path above isn't FFmpeg: ${why}. HLAE can only record with ffmpeg.exe.`,
     // With no override set (the field empty, or the bare default ffmpeg) there
     // is nothing "above" to blame: HLAE's own FFmpeg may be fine (Setup says
     // so), and only Render Studio, which looks on PATH, has none.
     HLAE_FFMPEG_NO_APP_FFMPEG:
-        "Render Studio has no FFmpeg: none was found on PATH, and no FFmpeg Override Path is set above. Pick ffmpeg.exe there to render clips.",
+        "Render Studio has no FFmpeg: none was found on PATH, and the FFmpeg Override Path above doesn't point to one. Pick ffmpeg.exe there to render clips.",
     // Also no override set, but PATH has a file called ffmpeg that fails the
     // check (doesn't answer -version, can't start, says it's something else):
     // "none was found" would be false, and the reason is the useful part.
@@ -310,8 +312,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_ROW_OK: 'Found',
     OUTPUT_ROW_WILL_BE_CREATED: 'Will be created',
     OUTPUT_ROW_WILL_BE_CREATED_TITLE: 'This folder does not exist yet, but its drive does, so it is created when a capture first writes to it. Check the spelling if you meant an existing folder.',
-    OUTPUT_ROW_DRIVE_MISSING: 'Drive not found',
-    OUTPUT_ROW_DRIVE_MISSING_TITLE: 'This folder is on a drive that is not connected, so captures cannot be written here.',
+    // Nothing answers there: an unplugged drive and a folder not made yet on a
+    // connected network drive read the same (capture_folders.rs, DRIVE_NOT_FOUND),
+    // so the text names both.
+    OUTPUT_ROW_DRIVE_UNUSABLE: "Drive can't be used",
+    OUTPUT_ROW_DRIVE_MISSING_TITLE: 'This folder is on a drive that is not connected, or on a network drive, so captures cannot be written here.',
+    OUTPUT_ROW_NO_FREE_SPACE_TITLE: 'This folder exists, but how much space its drive has free cannot be read, so captures cannot be written here.',
     OUTPUT_ROW_NOT_FULL_PATH: 'Needs a full path',
     OUTPUT_ROW_NOT_FULL_PATH_TITLE: 'Start the path with a drive letter, for example D:/captures.',
     OUTPUT_ROW_MALFORMED: 'Not a valid path',
@@ -319,7 +325,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_ROW_NOT_A_FOLDER: 'That is a file',
     OUTPUT_ROW_NOT_A_FOLDER_TITLE: 'This path points at a file, not a folder.',
     // The line under a row that cannot be used (#25): what is wrong with that path.
-    OUTPUT_ROW_DRIVE_MISSING_DETAIL: "This drive isn't connected, so nothing can be captured here. Connect it, or remove this folder.",
+    OUTPUT_ROW_DRIVE_MISSING_DETAIL: "This drive isn't connected, or it's a network drive, which captures can't be written to. Connect it, or use a folder on another drive.",
+    OUTPUT_ROW_NO_FREE_SPACE_DETAIL: "How much space this drive has free can't be read (a network drive, for example), so nothing can be captured here. Use a folder on another drive.",
     OUTPUT_ROW_NOT_FULL_PATH_DETAIL: 'Start with a drive letter, for example D:/captures.',
     OUTPUT_ROW_MALFORMED_DETAIL: "This has characters Windows doesn't allow in a folder name.",
     OUTPUT_ROW_NOT_A_FOLDER_DETAIL: 'This is a file, not a folder. Pick the folder to write captures into.',
@@ -614,14 +621,15 @@ export const CAPTURE_CONFIG_STRINGS = {
       'Each command must be under 64 bytes — split it into shorter ones. Start Capture Batch stays disabled while any are present.',
     tooLongRow: (command, bytes) => `${command} — ${bytes} bytes`,
     bannedRowDetailed: (command, reason) => (reason ? `${command} — not allowed: ${reason}` : `${command} — not allowed`),
-    HAZARD_TITLE: 'These Scheduled Commands fight a value DoD Studio sets itself:',
+    HAZARD_TITLE: 'These Scheduled Commands are better set elsewhere:',
     HAZARD_ADVICE:
-      "mirv_movie_fps is already pinned every capture from Output Format's own Capture FPS setting, so a scheduled one just fights it. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Not dangerous, just short-lived — set them in Initial Commands instead.",
+      "mirv_movie_export_sound decides whether HLAE records a clip's sound: after a scheduled 0, its clips record without any (OBS captures keep theirs). Set it in Initial Commands instead. mirv_movie_fps comes from Output Format's own Capture FPS (AGR FPS in AGR mode): change it there. DoD Studio sets it once per demo, so a scheduled one changes the frame rate HLAE records that demo's later clips at. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Set those three in Initial Commands instead (OBS mode always uses its own).",
     hazardRow: (command) => `${command} — runs during playback`,
     DECAL_DEFAULT_TITLE: 'No r_decals value is set anywhere:',
-    // `ring` is what the flush sets (`decal_default_ring`); 4096 is the game's own default (docs/goldsrc_dod_quirks.md).
+    // `ring` is what the flush sets (`decal_default_ring`). Without it a demo runs at
+    // mp_decals, which the game copies into r_decals as the demo loads (docs/goldsrc_dod_quirks.md).
     decalDefaultAdvice: (ring) =>
-      `Flush Decals Between Clips sets the decal ring to ${ring} for each demo, so its sweep stays short (the game's own default is 4096). That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.`,
+      `Flush Decals Between Clips sets r_decals to ${ring} for each demo: at most ${ring} decals (bullet holes, blood) are on the walls at once, so clearing them between clips stays quick. With Flush Decals off, demos use the game's mp_decals value instead. ${ring} is a safe value on most maps. Set r_decals in Initial Commands if you want a different one.`,
     decalDefaultRow: (ring) => `r_decals — defaulting to ${ring}`,
     DECAL_NOOP_TITLE: 'Flush Decals Between Clips has nothing to clear:',
     DECAL_NOOP_ADVICE:
@@ -746,6 +754,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     droppedFromDemo: (pattern) => `Does nothing while Seek Between Clips is off: the game drops any command from a demo with '${pattern}' in it.`,
     NOOP_IN_INIT: 'Does nothing here: DoD Studio sets it before anything reads it.',
     HAS_A_SETTING: 'DoD Studio has a setting for this; typing it here is flagged.',
+    SOUND_EXPORT_SCHEDULED: "Set this in Initial Commands: after a scheduled 0, HLAE's clips record without sound (OBS captures keep theirs).",
     FAST_FORWARD_RESTORED: "Lasts until the next clip: the fast-forward between clips sets this, and every clip's pre-roll puts your Initial Commands value back.",
     describe: (source, kind, builds) => {
       const what = source === 'hlae' ? 'HLAE' : source === 'dodstudio' ? 'DoD Studio' : kind === 'cvar' ? 'setting' : 'command';

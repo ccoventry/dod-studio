@@ -391,7 +391,7 @@ impl Drop for ReservationGuard {
         crate::log_markdown(&crate::messages::render::reservation_released(
             &self.job_id,
             self.amount,
-            &self.dir,
+            self.dir.display(),
             remaining,
         ));
     }
@@ -900,7 +900,7 @@ fn reserve_export_dir(
     crate::log_markdown(&crate::messages::render::reservation_made(
         &job.job_id,
         reservation_estimate,
-        &dir,
+        dir.display(),
         already_reserved,
         live_free_text,
     ));

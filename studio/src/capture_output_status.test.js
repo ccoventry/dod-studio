@@ -9,12 +9,27 @@ describe('rowStatusFor', () => {
   it('maps each status to a tone', () => {
     expect(rowStatusFor({ status: 'ok', usable: true }).tone).toBe('ok');
     expect(rowStatusFor({ status: 'not_found', usable: true })).toMatchObject({ tone: 'note', text: 'Will be created' });
-    expect(rowStatusFor({ status: 'not_found', usable: false })).toMatchObject({ tone: 'bad', text: 'Drive not found' });
+    expect(rowStatusFor({ status: 'not_found', usable: false })).toMatchObject({ tone: 'bad', text: "Drive can't be used" });
     expect(rowStatusFor({ status: 'not_absolute', usable: false }).tone).toBe('bad');
     expect(rowStatusFor({ status: 'not_a_directory', usable: false }).text).toBe('That is a file');
     expect(rowStatusFor({ status: 'malformed', usable: false }).text).toBe('Not a valid path');
     expect(rowStatusFor({ status: 'not_found', usable: false }).detail).toContain('drive');
     expect(rowStatusFor({ status: 'ok', usable: true }).detail).toBeUndefined();
+  });
+});
+
+describe('a folder on a network drive', () => {
+  it('is not said to be only on an unplugged drive while the folder is still to be made', () => {
+    const { title, detail } = rowStatusFor({ status: 'not_found', usable: false });
+    expect(title).toContain('network drive');
+    expect(detail).toContain('network drive');
+  });
+
+  it('is marked as one captures cannot use when the folder is there, as the batch leaves it out', () => {
+    const row = rowStatusFor({ status: 'ok', usable: false });
+    expect(row.tone).toBe('bad');
+    expect(row.detail).toContain('network drive');
+    expect(row.detail).not.toContain("isn't connected");
   });
 });
 

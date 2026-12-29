@@ -244,10 +244,11 @@ export function createSetupWindow(deps) {
 
   function folderStep(kind, snap) {
     const list = (kind === 'captures' ? snap.targetDrives : snap.renderExportDirs) || [];
+    const noFree = kind === 'captures' ? STRINGS.CAPTURE_CONFIG.OUTPUT_ROW_DRIVE_UNUSABLE : S.FREE_SPACE_UNKNOWN;
     const rows = list.map((f) => {
       let free = '';
       if (typeof f.freeBytes === 'number') {
-        free = f.freeBytes > 0 ? S.freeOn(formatBytes(f.freeBytes), folderDrive(f)) : S.NO_SPACE_FOUND;
+        free = f.freeBytes > 0 ? S.freeOn(formatBytes(f.freeBytes), folderDrive(f)) : noFree;
       }
       return `<div class="setup-path-row"><span class="setup-path">${pathHtml(f.path)}<span class="setup-free">${escapeHtml(free)}</span></span>
         <button type="button" class="setup-folder-remove" data-path="${escapeHtml(f.path)}">${escapeHtml(S.REMOVE)}</button></div>`;
