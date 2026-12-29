@@ -12,7 +12,6 @@
 // or lands first and that end empties the list; it never leaves the flag
 // behind for the next batch (#1885).
 
-use super::autosave::remove_autosave_at;
 use super::{RenderJobRuntime, RenderManager, SchedulerHandles};
 use lock_recover::lock_or_recover;
 use native::log_markdown;
@@ -86,7 +85,7 @@ impl RenderManager {
     /// is returned for the caller to log.
     pub(super) fn drop_recovery_file(&self, autosave: &Path) -> std::io::Result<()> {
         *lock_or_recover(&self.render_session) = None;
-        remove_autosave_at(autosave)
+        native::hlcr::autosave_lock::remove(autosave)
     }
 
     /// Whether a Start's make-room cleanup (#644) runs: the setting makes

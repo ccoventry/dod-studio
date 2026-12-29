@@ -2823,7 +2823,6 @@ fn a_batch_another_open_studio_has_is_not_offered_or_recovered_here() {
         Some(crate::messages::render::RECOVERED_ELSEWHERE)
     );
     assert!(!second.holds_batch());
-    remove_autosave_at(&path).expect("a Discard leaves it alone");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
 
     drop(other); // That Studio closed or crashed mid-batch.
@@ -2831,30 +2830,83 @@ fn a_batch_another_open_studio_has_is_not_offered_or_recovered_here() {
     assert_eq!((offer.completed_count, offer.pending_count), (1, 1));
 }
 
-/// The second Studio's own batch, start to end, leaves the first one's file
-/// as it is; once the first is gone, a write takes the file over.
+/// Two windows with the dialog up for one old batch: the other one's Discard,
+/// or its Recover and a finished batch, removed the file.
 #[test]
-fn a_batch_here_never_touches_another_open_studios_recovery_file() {
-    let (_dir, theirs, saved) = another_studios_batch("rm_two_studios_batch");
-    let other = another_studio_has(&theirs);
-    let (manager, _own_dir, _) = recovered_manager("rm_two_studios_second");
-    start(&manager, &theirs).expect("starts");
-    set_status(&manager, 'b', "Finished");
-    end_batch(&manager, &theirs);
-    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), saved);
-    manager.clear_or_defer(&theirs);
-    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), saved);
+fn a_recover_after_another_studio_was_done_with_the_batch_says_so() {
+    let (_dir, path, _) = another_studios_batch("rm_two_studios_gone");
+    std::fs::remove_file(&path).unwrap();
+    let refused = RenderManager::new().recover_from(&path, &settings());
+    assert_eq!(
+        refused.err().as_deref(),
+        Some(crate::messages::render::RECOVERY_GONE)
+    );
+    drop(another_studio_has(&path)); // The refusal let go of the file.
+}
 
+/// Every step of this Studio's own batch that writes or removes the recovery
+/// file, against another Studio's at `theirs`.
+fn a_whole_batch_and_an_idle_list(theirs: &Path, tag: &str) {
+    let unchanged = std::fs::read_to_string(theirs).unwrap();
+    let still = |step: &str| {
+        assert_eq!(
+            std::fs::read_to_string(theirs).unwrap(),
+            unchanged,
+            "{step}"
+        );
+    };
+    let (manager, _own_dir, _) = recovered_manager(&format!("{tag}_batch"));
+    start(&manager, theirs).expect("starts");
+    still("Start");
+    let b = id_of(&manager, 'b');
+    set_status(&manager, 'b', "Finished");
+    mark_finished_in_autosave_to(theirs, &manager.jobs, &manager.render_session, &b);
+    still("a finished row");
+    end_batch(&manager, theirs);
+    still("the batch's end");
+    manager.clear_or_defer(theirs);
+    still("Clear Queue");
+
+    let (manager, _own_dir, _) = recovered_manager(&format!("{tag}_cancel"));
+    manager.cancel_rows_to(theirs, |j| j.status == "Queued");
+    still("the last queued row cancelled");
+    lock_or_recover(&manager.jobs).clear();
+    settle_batch_state_to(&manager, theirs);
+    still("an emptied list");
+}
+
+/// The other Studio's batch stays its own while it runs, and after it closed
+/// or crashed until someone recovers or discards it.
+#[test]
+fn a_batch_here_never_touches_another_studios_recovery_file() {
+    let (_dir, theirs, _) = another_studios_batch("rm_two_studios_batch");
+    let other = another_studio_has(&theirs);
+    a_whole_batch_and_an_idle_list(&theirs, "rm_two_studios_open");
     drop(other);
-    let (manager, _own_dir, _) = recovered_manager("rm_two_studios_after");
-    start(&manager, &theirs).expect("starts");
-    assert_ne!(std::fs::read_to_string(&theirs).unwrap(), saved);
+    a_whole_batch_and_an_idle_list(&theirs, "rm_two_studios_crashed");
+    let offer = next_start_offer(&theirs).expect("still offered");
+    assert_eq!((offer.completed_count, offer.pending_count), (1, 1));
+}
+
+/// Once the other Studio's batch has ended, this one's next write is saved.
+#[test]
+fn a_batch_here_is_saved_again_once_the_other_studios_has_ended() {
+    let (_dir, path, _) = another_studios_batch("rm_two_studios_after");
+    let other = another_studio_has(&path);
+    let (manager, _own_dir, _) = recovered_manager("rm_two_studios_after_own");
+    start(&manager, &path).expect("starts");
+    std::fs::remove_file(&path).unwrap(); // Its batch's end.
+    drop(other);
+    set_status(&manager, 'b', "Finished");
+    let b = id_of(&manager, 'b');
+    mark_finished_in_autosave_to(&path, &manager.jobs, &manager.render_session, &b);
+    assert!(path.exists());
 }
 
 /// The Studio with the batch keeps the file locked from Start until the
-/// batch ends, and lets go of it then.
+/// batch ends, or an idle list has nothing left to render.
 #[test]
-fn a_running_batch_holds_the_recovery_file_until_it_ends() {
+fn a_batch_holds_the_recovery_file_until_it_ends() {
     let (manager, _dir, path) = recovered_manager("rm_two_studios_hold");
     start(&manager, &path).expect("starts");
     let look = lock_file_of(&path);
@@ -2862,4 +2914,10 @@ fn a_running_batch_holds_the_recovery_file_until_it_ends() {
     set_status(&manager, 'b', "Finished");
     end_batch(&manager, &path);
     look.try_lock().expect("free once the batch has ended");
+
+    let (manager, _dir, path) = recovered_manager("rm_two_studios_hold_idle");
+    let look = lock_file_of(&path);
+    assert!(look.try_lock().is_err(), "held by the recovered batch");
+    manager.cancel_rows_to(&path, |j| j.status == "Queued");
+    look.try_lock().expect("free with nothing left to render");
 }
