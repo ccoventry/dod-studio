@@ -72,7 +72,9 @@ test('each line opens its page, is the one marked and names the page on top', as
   }
   // All listed, under two names, and none that can't be opened.
   await expect(sidebar(page).locator('.shell-group')).toHaveText(['Studio', 'Tools']);
-  await expect(sidebar(page).locator('.shell-nav .shell-item-label')).toHaveText([
+  // A top tab that no group names comes after these.
+  const labels = await sidebar(page).locator('.shell-nav .shell-item-label').allTextContents();
+  expect(labels.slice(0, 8)).toEqual([
     'Demos', 'Clips', 'Blender', 'Players and sprays', 'HD textures', 'Analyzer', 'Auditor', 'Overviews',
   ]);
   for (const item of await sidebar(page).locator('.shell-nav .shell-item').all()) await expect(item).toBeEnabled();

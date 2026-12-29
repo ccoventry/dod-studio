@@ -21,9 +21,9 @@ const SETTINGS_PAGE = {
 };
 
 /**
- * The sidebar's groups in order: choosing highlights and what becomes of them, then
- * every other page, all listed. `opens` is where a page is today, and `count` names
- * the number beside it (a key of page_shell.js's getProject()).
+ * The sidebar's groups in order: Studio holds the project's demos and clips, Tools
+ * every other page but those at the foot. `opens` is where a page is today, and
+ * `count` names the number beside it (a key of page_shell.js's getProject()).
  */
 const PAGE_GROUPS = [
   {
