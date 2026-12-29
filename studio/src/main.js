@@ -7,6 +7,7 @@ import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './ma
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
+import { startAfterDamage } from './after_damage_rows.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
@@ -323,7 +324,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    pickedDemosPresent,
+    pickedDemosPresent, replaceInGroup: demoGroups.replacePart,
   });
 
   // Demos damaged partway (#15): queue_repair.js; the row's buttons run it.
@@ -340,7 +341,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
   };
   setRepairDemoHandlers(repairHandlers);
-  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)
+  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected(), tries: startAfterDamage({ getRepair: () => repairHandlers.repair, getGamePath: readHlPath, isBusy: () => batchGuard.isHeld() || isScanning() }) })); // Highlight Details' warning (#1668) and the highlights after the damage (#2299)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.
   initConfigWiring({ persistAppSettings });

@@ -23,10 +23,12 @@ import { getTakeCleanupSetting, setTakeCleanupSetting } from './take_cleanup.js'
 import { getRenderWhileCapturing, setRenderWhileCapturing } from './render_while_capturing.js';
 import { readWindowsDriveKeepFree, applyWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { readResumableRenders, applyResumableRenders } from './resumable_renders_setting.js';
+import { readShowTestDemos, applyShowTestDemos } from './test_demos_setting.js';
 import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
 import { readNewUi, applyNewUi } from './new_ui_switch.js';
+import { setupUseSettings, applySetupUseSettings } from './setup_use.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
 import { getLocalCopyFolder, setLocalCopyFolder } from './local_copies.js';
@@ -119,6 +121,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const notifyUpdates = document.querySelector('#config-notify-updates')?.checked ?? true;
     const updateChannel = selectValueKeeping(document.querySelector('#config-update-channel'), 'stable');
     const autoCheckUpdates = document.querySelector('#config-auto-check-updates')?.checked ?? true;
+    const autoCheckHlae = document.querySelector('#config-auto-check-hlae')?.checked ?? null;
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
     const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
@@ -189,6 +192,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       notify_updates: notifyUpdates,
       update_channel: updateChannel,
       auto_check_updates: autoCheckUpdates,
+      auto_check_hlae: autoCheckHlae,
       clip_name_template: getClipNameTemplate(),
       demo_rename_pov_template: getDemoRenameTemplates().pov,
       demo_rename_hltv_template: getDemoRenameTemplates().hltv,
@@ -222,6 +226,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       finish_codec_video: finishCodecVideo,
       finish_codec_frames: finishCodecFrames,
       setup_dismissed: !!state.setupDismissed,
+      ...setupUseSettings(),
       pinned_folders_reviewed: getPinnedReviewed(),
       players: getPlayers(),
       hidden_installs: getHiddenInstalls(),
@@ -236,6 +241,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       // "Keep free on the Windows drive" (#1430).
       windows_drive_keep_free_gb: readWindowsDriveKeepFree(),
       render_resumable: readResumableRenders(),
+      show_test_demos: readShowTestDemos(),
       new_ui: readNewUi(),
       ...rescanOfferSettings(),
     };
@@ -398,6 +404,10 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setSelectKeeping(document.querySelector('#config-update-channel'), settings.update_channel || 'stable', 'stable');
   const autoCheckUpdatesEl = document.querySelector('#config-auto-check-updates');
   if (autoCheckUpdatesEl) autoCheckUpdatesEl.checked = settings.auto_check_updates !== false;
+  // A settings file from before this box follows the one above, so someone
+  // who turned Studio's own checks off isn't given a new one (#1492).
+  const autoCheckHlaeEl = document.querySelector('#config-auto-check-hlae');
+  if (autoCheckHlaeEl) autoCheckHlaeEl.checked = settings.auto_check_hlae ?? settings.auto_check_updates !== false;
   applyDemOpenTarget(settings.dem_open_target);
   setKeptJsonProjects(settings.kept_json_projects);
   setClipNameTemplate(settings.clip_name_template);
@@ -467,5 +477,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
+  applyShowTestDemos(settings.show_test_demos);
   applyNewUi(settings.new_ui);
+  applySetupUseSettings(settings);
 }

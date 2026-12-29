@@ -22,6 +22,10 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
   return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
 }));
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
+// Kept from before the swap: asked for later, `MISSING_DEMOS.result` is the look's own
+// below, which would call itself. The bar's text is the same.
+const missingResult = MISSING_DEMOS.result;
+const attentionText = QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION.barText;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
   'result', 'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'othersSkipped', 'movedMessage', 'useLabel',
@@ -75,22 +79,22 @@ export const DEMOS_PAGE_STRINGS = {
     removeFilter: (label) => `Remove filter ${label}`,
 
     // The tick bar
-    TICK_BAR_LABEL: 'Ticked demos',
-    TICK_HINT: 'None ticked',
+    TICK_BAR_LABEL: 'The demos shown',
     TICK_ALL_TITLE: 'Tick or untick every demo shown',
     ticked: (ticked, total, hidden) => `${withCommas(ticked)} of ${withCommas(total)} ticked${hidden ? `, ${withCommas(hidden)} hidden` : ''}`,
-    reviewButton: (highlights) => `Review ${counted(highlights, 'highlight', 'highlights')}`,
+    reviewButton: (highlights) => `Review ${counted(highlights, 'highlight', 'highlights')} in the game`,
     REVIEW_OPTIONS_LABEL: 'Review options',
     REVIEW_OPTIONS_TITLE: 'What a review in the game plays, and how',
     REVIEW_PLAYS: 'Plays',
-    // Beside the ticks while a review leaves highlights out by their mark.
+    // Under it while a review leaves highlights out by their mark.
     reviewPlays: (marks) => `Review plays: ${marks}`,
 
     // A demo's card
     HLTV_DEMO: 'HLTV demo',
     highlights: (count) => counted(count, 'highlight', 'highlights'),
-    ticksForCapture: (count) => `${withCommas(count)} ticked`,
-    TICKS_FOR_CAPTURE_TITLE: 'Highlights ticked for the next capture batch',
+    // The number of highlights, pointed at.
+    statusTitle: (counts) => `On the Clips page: ${counts}.`,
+    ticksForCapture: (count) => `${withCommas(count)} ticked for capture.`,
     workTitle: (reasons) => `This demo has ${reasons.join(', ')}. "Clear demos with no work" keeps it.`,
     PARTS_TICK_TITLE: 'Tick every part of this half',
     LENGTH_TITLE: 'How long the demo is',
@@ -98,15 +102,11 @@ export const DEMOS_PAGE_STRINGS = {
     CRASHED_MAP: 'Map crashed before',
     crashedMapTitle: (map, cause, seen) => `The game crashed on ${map} before. ${cause} ${seen}`,
 
-    // Over the cards: what their four Review numbers are, with the totals
+    // Over the cards: the demos shown, or the ticked ones, and their Review marks added up.
     KEY_LABEL: 'Review, all the demos shown',
-    KEY_TITLE: 'The demos shown, added up: highlights with no Review mark yet / Keep / Maybe / Skip (– / K / M / S). Each card has its own four numbers under these, in the same order.',
-
-    // Under the list
     shownDemos: (shown, total) => (shown === total ? counted(total, 'demo', 'demos') : `${withCommas(shown)} of ${counted(total, 'demo', 'demos')}`),
-    // "for capture", since the demos have ticks of their own.
-    totals: (demos, highlights, ticked) => `${demos} · ${counted(highlights, 'highlight', 'highlights')} · ${withCommas(ticked)} ticked for capture`,
-    totalsTitle: (status, review, ticked) => `The demos shown, added up\nStatus: ${status}\nReview: ${review}\nTicked for capture: ${withCommas(ticked)}`,
+    // The line for demos that need something, in place of Review & fix.
+    FIX: 'Fix…',
     DROP_HERE: 'Drop demos or folders to add them',
     READING: 'Reading demos…',
     // Today's texts that say "select" for a tick, or a big number bare, by where they are
@@ -120,7 +120,7 @@ export const DEMOS_PAGE_STRINGS = {
       },
       MAIN: {
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
-          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
+          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'testDemosStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
           'clearSummaryTracked', 'clearSummaryUntracked', 'filterScopeNote', 'removedUntrackedToast', 'keptWithTrackedWork',
           'exportPoolFree',
@@ -142,13 +142,19 @@ export const DEMOS_PAGE_STRINGS = {
         ...withBigNumbers(CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT, ['badgeTitle']),
         ANNIVERSARY_HINT: CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT.ANNIVERSARY_HINT.replace(/\d{4,}/g, withCommas),
       },
-      REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast']),
+      REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast', 'noLikelyLeft']),
       MISSING_DEMOS: {
         ...missingCounts,
         // One row's own look says its demo's name and no count.
-        result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
+        result: (found) => (found.name ? missingResult(found) : missingCounts.result(found)),
       },
-      QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
+      QUEUE_ATTENTION: {
+        ...withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['removeAllConfirm']),
+        // Damage alone in plain words; the rest as today, without its sign.
+        barText: (demos, counts) => (counts.repair === demos && Object.values(counts).filter(Boolean).length === 1
+          ? `${counted(demos, 'demo is', 'demos are')} damaged`
+          : attentionText(demos, counts).replace(/^⚠ /, '').replace(/\d{4,}/g, withCommas)),
+      },
     },
 
     EMPTY: 'No demos yet. Add some with + Add demos, or drop demos or folders here.',

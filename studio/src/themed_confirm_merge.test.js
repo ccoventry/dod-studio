@@ -8,23 +8,25 @@ import { themedConfirm, dismissThemedConfirm, isThemedConfirmOpen } from './them
 // A run of splits each asking about identical copies (#2130): no question
 // may be lost to the one after it.
 
-/** A question over the real themed dialog, recording each list it drew
- *  and each activity-log line. */
+/** A question over the real themed dialog, recording each list it drew,
+ *  whether it drew an open question again and each activity-log line. */
 function question(more = {}) {
   const drawn = [];
+  const redrawn = [];
   const logs = [];
   const onAnswer = vi.fn();
   const add = createMergedQuestion({
     name: 'Copies',
-    ask: (items, replacedAnswer) => {
+    ask: (items, replacedAnswer, redraw) => {
       drawn.push(items);
-      return themedConfirm('copies?', { replacedAnswer });
+      redrawn.push(redraw);
+      return themedConfirm('copies?', { replacedAnswer, redraw });
     },
     onAnswer,
     log: (line) => logs.push(line),
     ...more,
   });
-  return { add, drawn, logs, onAnswer };
+  return { add, drawn, redrawn, logs, onAnswer };
 }
 
 const nextTick = () => new Promise((resolve) => { setTimeout(resolve, 0); });
@@ -32,12 +34,14 @@ const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resol
 
 describe('a question more callers add to while it is open (#2130)', () => {
   it('takes a second caller\'s items into the open dialog, drawn again with both lists', async () => {
-    const { add, drawn } = question();
+    const { add, drawn, redrawn } = question();
     const first = add(['a.dem']);
     await settle();
     const second = add(['b.dem']);
     await settle();
     expect(drawn).toEqual([['a.dem'], ['a.dem', 'b.dem']]);
+    // Only the second is the open question again: a dialog drawn over it stays there.
+    expect(redrawn).toEqual([false, true]);
     dismissThemedConfirm(true);
     expect(await Promise.all([first, second])).toEqual([true, true]);
   });

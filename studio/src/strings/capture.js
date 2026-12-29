@@ -89,6 +89,8 @@ export const CAPTURE_STRINGS = {
     insufficientDiskSpaceToast: (required, available) => `Insufficient disk space. Required: ${required} GB, Available: ${available} GB`,
     INITIALIZING_CAPTURE_BATCH: 'Initializing capture batch...',
     BATCH_IN_OPEN_GAME_TOAST: 'Running the batch in the game that is already open. It stays open afterwards.',
+    // On the message that hl.exe or HLAE isn't at its path (broken_path.js).
+    OPEN_BROKEN_PATH: 'Open the setting',
     startBatchError: (err) => `Error starting batch: ${err}`,
     CANCELLING_BATCH_TOAST: 'Cancelling batch...',
     EMPTY_DASH: '—',

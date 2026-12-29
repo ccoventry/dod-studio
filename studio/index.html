@@ -4,10 +4,17 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/src/icon.png" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/after_damage.css" />
     <link rel="stylesheet" href="/src/tokens.css" />
     <link rel="stylesheet" href="/src/new_ui.css" />
     <link rel="stylesheet" href="/src/demos_page.css" />
     <link rel="stylesheet" href="/src/clips_page.css" />
+    <link rel="stylesheet" href="/src/highlights_side.css" />
+    <link rel="stylesheet" href="/src/page_cards.css" />
+    <link rel="stylesheet" href="/src/settings_page.css" />
+    <link rel="stylesheet" href="/src/setup_page.css" />
+    <link rel="stylesheet" href="/src/help_page.css" />
+    <link rel="stylesheet" href="/src/pop_ups.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-str="NAV.APP_TITLE">DoD Studio</title>
     <!-- Classic, not a module, and first: it notices when the modules never start. -->
@@ -165,6 +172,8 @@
                 <select id="review-covers-select" data-str-title="REVIEW.COVERS_TITLE" style="padding: 3px 6px; font-size: 12px; background: var(--surface-inset); color: var(--text-strong); border: 1px solid var(--border-mid); border-radius: 3px;">
                   <option value="all" data-str="REVIEW.COVERS_ALL">All</option>
                   <option value="unmarked" data-str="REVIEW.COVERS_UNMARKED">Unmarked</option>
+                  <!-- Offered by the new look only (likely_keeps_panel.js), which has its ticks. -->
+                  <option value="likely" data-str="REVIEW.COVERS_LIKELY" hidden>Likely Keeps</option>
                   <option value="keep" data-str="REVIEW.COVERS_KEEP">Keep</option>
                   <option value="maybe" data-str="REVIEW.COVERS_MAYBE">Maybe</option>
                   <option value="skip" data-str="REVIEW.COVERS_SKIP">Skip</option>
@@ -382,6 +391,15 @@
                 <button id="goldsrc-hooks-browse-btn" data-str="CAPTURE_CONFIG.BROWSE_BUTTON">Browse</button>
               </div>
               <div id="goldsrc-hooks-path-warning" class="path-warning" style="display: none;"></div>
+              <!-- Shown only in the new look's Settings, under App (setup_use.js). -->
+              <div class="input-row" id="setup-use-row" hidden>
+                <label for="config-setup-use" data-str="SETUP_PAGE.USE_LABEL">What you use Studio for:</label>
+                <select id="config-setup-use">
+                  <option value="capture" data-str="SETUP_PAGE.USES.capture.label">Capture and render clips for me</option>
+                  <option value="commands" data-str="SETUP_PAGE.USES.commands.label">Just the in-game commands, I record myself</option>
+                  <option value="demos" data-str="SETUP_PAGE.USES.demos.label">Watch and look through demos</option>
+                </select>
+              </div>
               <!-- Shown in local and debug builds (new_ui_switch.js). -->
               <div class="input-row" id="new-ui-row" style="display: none;">
                 <label for="config-new-ui" data-str="NEW_UI.SWITCH_LABEL" data-str-title="NEW_UI.SWITCH_TITLE">New look (unfinished):</label>
@@ -693,6 +711,11 @@
                 <div class="control-group">
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
+                </div>
+                <!-- #2135: test_demos_setting.js. -->
+                <div class="control-group">
+                  <input type="checkbox" id="config-show-test-demos" />
+                  <label for="config-show-test-demos" data-str="CAPTURE_CONFIG.SHOW_TEST_DEMOS_LABEL" data-str-title="CAPTURE_CONFIG.SHOW_TEST_DEMOS_TITLE">Show Test Demos</label>
                 </div>
               </div>
               <div class="input-row">
@@ -2462,6 +2485,14 @@
             <span class="setting-label"><span data-str="UPDATE_MODAL.NOTIFY_LABEL">OS Notification on Found</span><span class="info-icon" data-str-title="UPDATE_MODAL.NOTIFY_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
             <label class="setting-switch">
               <input type="checkbox" id="config-notify-updates" checked />
+              <span class="setting-switch-slider"></span>
+            </label>
+          </div>
+          <div class="setting-toggle">
+            <span class="setting-label"><span data-str="UPDATE_MODAL.HLAE_CHECK_LABEL">Look for a Newer HLAE</span><span class="info-icon" data-str-title="UPDATE_MODAL.HLAE_CHECK_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
+            <label class="setting-switch">
+              <!-- Not ticked here, unlike the two above: settings that can't be read must not turn the look on (hlae_update.js). -->
+              <input type="checkbox" id="config-auto-check-hlae" />
               <span class="setting-switch-slider"></span>
             </label>
           </div>

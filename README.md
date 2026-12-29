@@ -158,6 +158,11 @@ your demos, clips or settings files. It uses the internet for these things only:
   GitHub whether a new version is out. What's new reads the release notes there
   too. To stop both, untick **Automatically Check on Startup** under
   Help › Check for Updates.
+- **HLAE's newest version.** Once a day at most, it asks GitHub which HLAE is
+  the newest, so that Setup can tell you if yours is older. The request says
+  nothing about you, your PC or your HLAE, and DoD Studio never downloads or
+  updates HLAE itself. To stop it, untick **Look for a Newer HLAE** under
+  Help › Check for Updates.
 - **Downloads you ask for.** An update comes from GitHub, a missing map or its
   textures from KTP's map server, and the HD Textures tools from GitHub and
   Python's own sites.
@@ -226,8 +231,8 @@ filled in. It is posted only when you press Submit there.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
-- [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
-  list, and links back here.
+- [Wiki](https://github.com/ccoventry/dod-studio/wiki): a page for each
+  in-game command and setting, in sections, with a line to copy.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in
   each version.
 

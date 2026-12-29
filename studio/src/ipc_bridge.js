@@ -435,11 +435,11 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
   });
 }
 
+/** Rejects with what is wrong; the caller says it. */
 export async function validatePaths(hlaePath, hlPath) {
   return await invoke('validate_paths', { hlaePath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (validate_paths):", err);
-      showToast(STRINGS.IPC.validationError(err), 'error');
       throw err;
     });
 }
@@ -836,6 +836,16 @@ export async function reviewLibraryGet(keys) {
   return invoke("review_library_get", { keys })
     .catch((err) => {
       console.error("IPC Execution Error (review_library_get):", err);
+      showToast(STRINGS.IPC.reviewLibraryFailed(err), 'error', 8000);
+      throw err;
+    });
+}
+
+/** Every mark in the review library, as reviewLibraryGet gives a demo's. */
+export async function reviewLibraryAll() {
+  return invoke("review_library_all")
+    .catch((err) => {
+      console.error("IPC Execution Error (review_library_all):", err);
       showToast(STRINGS.IPC.reviewLibraryFailed(err), 'error', 8000);
       throw err;
     });
@@ -1799,6 +1809,28 @@ export async function checkForUpdate(channel) {
     });
 }
 
+/** Has the backend ask GitHub for the newest HLAE, once a day at most (#1492).
+ *  Resolves to true when it asked and found a version; a failed look is
+ *  false, and the activity log's line is all that says so. */
+export async function lookForNewerHlae() {
+  return invoke("look_for_newer_hlae")
+    .catch((err) => {
+      console.error("IPC Execution Error (look_for_newer_hlae):", err);
+      return false;
+    });
+}
+
+/** The newer HLAE the last look found for the one at `hlaePath`:
+ *  `{ latest, installed, tested, untested, url }`, or null. No network. */
+export async function newerHlae(hlaePath) {
+  return invoke("newer_hlae", { hlaePath })
+    .then((newer) => newer ?? null)
+    .catch((err) => {
+      console.error("IPC Execution Error (newer_hlae):", err);
+      return null;
+    });
+}
+
 /** Downloads and installs whatever update the last checkForUpdate() call
  *  found — throws if none is pending. Progress arrives via the
  *  `update_download_progress`, `update_installing` and `update_ready`
@@ -2180,7 +2212,8 @@ export async function overviewExport(request) {
 }
 
 /** Writes the high-quality copy (`<map>_hd.tga`) DoD Studio's hook tiles from.
- *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON. */
+ *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON.
+ *  Answers `{ written, backed_up, removed }`, as `overviewExport` does. */
 export async function overviewExportHd(meta, rgba) {
   return invoke("overview_export_hd", rgba, {
     headers: { 'x-overview': encodeURIComponent(JSON.stringify(meta)) },
@@ -2290,6 +2323,26 @@ export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
       console.error("IPC Execution Error (demo_repairable):", err);
+      throw err;
+    });
+}
+
+// Tries a repair of the damaged demo at `path` in memory (#2299): resolves
+// `{ tickrate, streaks }`, the highlights with a kill after `damageSecs` (the demo's
+// damage.read_up_to_secs), or null when nothing after it can be read or the try was
+// stopped. Progress arrives as `after_damage_progress` events with its `tryId`.
+export async function highlightsAfterDamage({ tryId, path, damageSecs, gamePath = undefined }) {
+  return invoke("highlights_after_damage", { tryId, path, damageSecs, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (highlights_after_damage):", err);
+      throw err;
+    });
+}
+
+export async function cancelHighlightsAfterDamage(tryId) {
+  return invoke("cancel_highlights_after_damage", { tryId })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_highlights_after_damage):", err);
       throw err;
     });
 }

@@ -1,7 +1,8 @@
 // shell_nodes.js
-// The new look's element helpers (page_shell.js, demos_page.js): making its own
-// elements and panels, and borrowing today's: a control the new look shows somewhere else is
-// today's own, moved, so its listeners, state and tooltip come with it.
+// Element helpers, mostly the new look's (page_shell.js, demos_page.js, settings_page.js):
+// making elements and panels, for which both looks' after_damage_rows.js uses them too, and
+// borrowing today's: a control the new look shows somewhere else is today's own, moved, so its
+// listeners, state and tooltip come with it.
 
 const SVG = 'http://www.w3.org/2000/svg';
 

@@ -53,20 +53,33 @@ html.new-ui #master-pane > .table-wrapper {
   border-radius: 0;
 }
 
-html.new-ui #master-pane > :is(.missing-demos-line, .queue-attention-bar, .map-builds-note, .setup-card) {
+html.new-ui #master-pane > :is(.missing-demos-line, .map-builds-note, .setup-card) {
   margin: 0 16px 10px;
   border-radius: 10px;
 }
 
+/* A demo that needs something: one plain line. */
 html.new-ui #master-pane > .queue-attention-bar {
-  padding: 8px 8px 8px 12px;
+  margin: 0;
+  padding: 8px 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  font-size: 13px;
   font-weight: 500;
 }
 
 html.new-ui #master-pane .queue-attention-review-btn {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .demos-page {
@@ -83,7 +96,7 @@ html.new-ui #master-pane .queue-attention-review-btn {
 /* ── Buttons, boxes and panels ─────────────────────────────────────────────── */
 
 .demos-control,
-.demos-page .demos-panel button:not(.demos-chip, .demos-text-btn, .review-hltv-chip-x) {
+.demos-page .demos-panel button:not(.demos-text-btn, .review-hltv-chip-x) {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -97,7 +110,7 @@ html.new-ui #master-pane .queue-attention-review-btn {
 
 .demos-control:hover,
 .demos-control[aria-expanded="true"],
-.demos-page .demos-panel button:not(.demos-chip, .demos-text-btn, .review-hltv-chip-x):hover {
+.demos-page .demos-panel button:not(.demos-text-btn, .review-hltv-chip-x):hover {
   background: var(--panel-raised);
   border-color: var(--border-accent);
 }
@@ -185,17 +198,6 @@ html.new-ui #master-pane .queue-attention-review-btn {
   color: var(--text-strong);
 }
 
-html.new-ui .demos-header #teams-btn {
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .demos-add {
   position: relative;
 }
@@ -276,84 +278,103 @@ html.new-ui .demos-find #demo-search-input {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 4px 12px;
 }
 
-/* The word and its box as one control, as the design's "Group by: None". */
+/* The word and what is picked, with no box: they are read more often than pressed. */
 .demos-order label {
-  flex: 1 1 auto;
-  height: 30px;
-  padding-left: 6px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted);
   white-space: nowrap;
-}
-
-.demos-order label:focus-within {
-  border-color: var(--accent);
 }
 
 /* As wide as what it says, so both fit beside Filters, with its count of the ones on,
    at the side's narrowest with a scroll bar on it, without a word cut. */
 .demos-page .demos-order select {
-  flex: 1 0 auto;
   field-sizing: content;
   padding: 0 14px 0 2px !important;
   border: 0 !important;
-  background-color: var(--panel) !important;
-}
-
-.demos-filters-btn {
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 8px;
-  font-size: 12px;
-}
-
-.demos-filters-btn.is-on,
-.demos-filters-btn[aria-expanded="true"] {
-  border-color: var(--accent);
-  background: var(--accent-wash);
-}
-
-.demos-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.demos-chip {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
+  background-color: transparent !important;
+  background-position: right 2px center !important;
   font-weight: 600;
 }
 
-.demos-chip:hover:not(:disabled) {
-  background: var(--panel-raised);
+.demos-page .demos-order option {
+  background: var(--panel);
+}
+
+.demos-filters-btn {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: none;
+  font-size: 12px;
+}
+
+.demos-filters-btn.is-on {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.demos-filter-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.demos-filter-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
   color: var(--text-strong);
 }
 
-.demos-chip[aria-pressed="true"],
-.demos-filters-on .demos-chip {
-  border-color: var(--accent);
-  background: var(--accent-wash);
-  color: var(--text-strong);
+.demos-filter-tick:has(> :disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
-.demos-filters-on .demos-chip {
+.demos-filter-tick > :disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The filters that are on: words, each with its ×. */
+.demos-filters-on {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.demos-filter-on {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
   height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.demos-chip-text,
+.demos-filter-on:hover:not(:disabled) {
+  background: none;
+  color: var(--text-strong);
+}
+
+.demos-filter-on:hover .demos-filter-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.demos-filter-text,
 .demos-hltv .review-hltv-chip > span {
   min-width: 0;
   overflow: hidden;
@@ -366,7 +387,7 @@ html.new-ui .demos-find #demo-search-input {
   max-width: 100%;
 }
 
-.demos-chip-x {
+.demos-filter-x {
   flex: none;
   margin-left: 6px;
   color: var(--muted);
@@ -392,44 +413,45 @@ html.new-ui .demos-find #demo-search-input {
   gap: 12px;
 }
 
-/* ── Tick bar ──────────────────────────────────────────────────────────────── */
+/* ── Review ────────────────────────────────────────────────────────────────── */
 
-.demos-tick-bar {
+.demos-review-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 0 -4px;
-  padding: 8px 8px 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  font-size: 13px;
+  gap: 6px 8px;
 }
 
-.demos-tick-words {
+/* The page's one main button. */
+html.new-ui .demos-review-row #review-highlights-btn {
   flex: 1;
-  min-width: 0;
-  color: var(--muted);
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
 }
 
-.demos-tick-words > span {
-  display: block;
+html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled) {
+  filter: brightness(0.94);
 }
 
-.demos-tick-plays {
+.demos-review-row .demos-icon-btn {
+  width: 36px;
+  height: 36px;
+}
+
+.demos-review-plays {
+  flex: 1 1 100%;
   font-size: 12px;
   color: var(--text-strong);
 }
 
-html.new-ui .demos-tick-bar #review-highlights-btn {
-  flex: none;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--accent);
-  border-radius: 9px;
-  background: var(--accent-wash);
-  font-size: 13px;
-  font-weight: 700;
+.demos-review-plays:empty {
+  display: none;
 }
 
 .demos-hltv {
@@ -460,8 +482,103 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
   max-width: none !important;
 }
 
-/* The design's tick box, for the list's own. */
+/* ── Over the cards ────────────────────────────────────────────────────────── */
+
+.demos-tick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.demos-tick-bar[hidden] {
+  display: none;
+}
+
+/* The letters stand over the cards' numbers, at the end of the line. */
+.demos-tick-marks {
+  margin-left: auto;
+}
+
+/* Likely Keeps: what it plays on one line, and its boxes (likely_keeps_panel.js). */
+.demos-likely {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.demos-likely-head,
+.demos-likely-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+
+.demos-likely-head > span,
+.demos-likely-foot > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.demos-likely-toggle {
+  flex: none;
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.demos-likely-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 8px 0;
+  border: solid var(--line);
+  border-width: 1px 0;
+}
+
+.demos-likely-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--text-strong);
+}
+
+.demos-likely-kind input {
+  flex: none;
+  margin: 0;
+}
+
+.demos-page .demos-likely-kind select {
+  height: 24px;
+}
+
+.demos-likely-kept {
+  margin-left: auto;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.demos-likely-kept.is-few {
+  color: var(--muted);
+}
+
+.demos-page .demos-panel .demos-likely-offer {
+  flex: none;
+  height: 28px;
+  font-size: 12px;
+}
+
+/* The design's tick box. */
 .demos-tick-bar > input[type="checkbox"],
+.demos-filter-tick > input[type="checkbox"],
 html.new-ui #master-demo-table-body input[type="checkbox"] {
   appearance: none;
   flex: none;
@@ -475,12 +592,14 @@ html.new-ui #master-demo-table-body input[type="checkbox"] {
 }
 
 .demos-tick-bar > input[type="checkbox"]:is(:checked, :indeterminate),
+.demos-filter-tick > input[type="checkbox"]:checked,
 html.new-ui #master-demo-table-body input[type="checkbox"]:is(:checked, :indeterminate) {
   border-color: var(--accent);
   background: var(--accent);
 }
 
 .demos-tick-bar > input[type="checkbox"]:checked::before,
+.demos-filter-tick > input[type="checkbox"]:checked::before,
 html.new-ui #master-demo-table-body input[type="checkbox"]:checked::before {
   content: "";
   width: 5px;
@@ -596,11 +715,6 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--danger-light);
 }
 
-.demo-card-file .queue-tracked-badge {
-  margin-left: 6px;
-  vertical-align: -1px;
-}
-
 .demo-card-length {
   flex: none;
   font-family: Consolas, monospace;
@@ -626,7 +740,18 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--text-strong);
 }
 
+/* On the open demo and the one pointed at or tabbed to; a right-click opens it anywhere. */
+.demo-card:not(.table-row-selected, .context-target, :hover, :focus-within) .demo-card-menu {
+  opacity: 0;
+}
+
 .demo-card-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  /* The ⋯'s own padding. */
+  padding-right: 6px;
   overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.35;
@@ -637,54 +762,54 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--text);
 }
 
+.demo-card-facts {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* A zero and a slash are dim, and still have to be read at this size on the open demo's card. */
+.demo-card-who > [role="img"],
+.demos-tick-marks {
+  --text-dim: var(--text-faint);
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.demos-tick-marks .count-slash {
+  color: var(--text-dim);
+}
+
+/* What is wrong with it: words in their colour, there only when there are some. */
 .demo-card-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px 12px;
+  gap: 4px 12px;
   font-size: 12px;
 }
 
-/* Wide enough for "999 highlights", so the marks line up down the list and under the key. */
-.demo-card-highlights {
-  min-width: 82px;
-}
-
-/* A zero and a slash are dim, and still have to be read at this size on the open demo's card. */
-.demo-card-word,
-.demos-key,
-.demos-foot {
-  --text-dim: var(--text-faint);
-}
-
-.demo-card-word,
-.demos-key {
-  white-space: nowrap;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.demo-card-ticked {
-  color: var(--info-light);
-}
-
-.demos-key .count-slash,
-.demos-foot .count-slash {
-  color: var(--text-dim);
+.demo-card-line:empty {
+  display: none;
 }
 
 .demo-card-warning,
-.demo-card-line > :not(.demo-card-word, .multimap-hint, .damaged-repair-hint),
+.demo-card-line > :not(.multimap-hint, .damaged-repair-hint),
 .demo-card-line :is(.multimap-split-btn, .damaged-repair-btn) {
-  padding: 0 7px !important;
-  border: 1px solid;
-  border-radius: 999px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
   font-size: 12px !important;
   line-height: 18px;
 }
 
+.demo-card-line button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .demo-card-warning {
-  border-color: var(--status-pending);
   color: var(--status-pending);
 }
 
@@ -699,53 +824,37 @@ html.new-ui #master-demo-table .queue-missing-actions button {
   font-size: 12px !important;
 }
 
-/* ── Over and under the cards ──────────────────────────────────────────────── */
+/* ── An empty list, and a drop on it ───────────────────────────────────────── */
 
-/* Its words start where a card's do: past the tick box. */
-.demos-key {
-  display: flex;
-  gap: 12px;
-  padding: 6px 16px 6px 46px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-}
-
-.demos-key[hidden],
-.demos-foot[hidden] {
-  display: none;
-}
-
+/* The whole list takes a drop; this says so while there is one, or nothing else to see. */
 .demos-drop {
+  display: none;
   margin: 14px;
   padding: 14px;
   border: 2px dashed var(--line);
   border-radius: 12px;
+  background: var(--bg);
   font-size: 13px;
   text-align: center;
   color: var(--muted);
 }
 
-.demos-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--muted);
+html.new-ui :is(.demos-none, .drop-zone-hover) .demos-drop {
+  display: block;
+}
+
+html.new-ui .drop-zone-hover .demos-drop {
+  position: sticky;
+  bottom: 14px;
+  border-color: var(--accent);
+  color: var(--text-strong);
 }
 
 /* ── Small windows ─────────────────────────────────────────────────────────── */
 
 /* A low window has room for the header or the list, not both: the side is one scroll,
-   the header going up with the cards, and the totals stay in view. */
+   the header going up with the cards. */
 @media (max-height: 760px) {
-  /* The foot covers the list's end, on up to three lines: a card brought into view
-     stops above it. */
-  html.new-ui #pane-workspace {
-    scroll-padding-bottom: 72px;
-  }
-
   /* As high as its cards, and never less than the side, which takes a drop of demos. */
   html.new-ui #master-pane {
     flex: 1 0 auto;
@@ -755,12 +864,6 @@ html.new-ui #master-demo-table .queue-missing-actions button {
     flex: 1 0 auto;
     min-height: 0;
     overflow: visible;
-  }
-
-  .demos-foot {
-    position: sticky;
-    bottom: 0;
-    background: var(--bg);
   }
 }
 

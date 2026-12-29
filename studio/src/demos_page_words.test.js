@@ -1,6 +1,6 @@
 // The new look's words for today's texts on its Demos page (strings/demos_page.js,
 // INSTEAD): each stands in for one that is there, and today's come back.
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { sayInstead } from './instead_words.js';
 import { STRINGS } from './strings.js';
 
@@ -26,24 +26,32 @@ describe('the Demos page\'s words in the new look', () => {
     back();
     expect(texts()).toEqual(today);
   });
+});
+
+// From the catalog, where the app says them: a text that asks it for today's gets itself.
+describe('the Demos page\'s words, said from the catalog', () => {
+  let back;
+  beforeEach(() => { back = sayInstead(INSTEAD); });
+  afterEach(() => back());
 
   it('write a big number with commas, and a count of one as one', () => {
-    const { groupHeader } = INSTEAD.WORKSPACE;
-    const { startedToast } = INSTEAD.REVIEW;
+    const { groupHeader } = STRINGS.WORKSPACE;
+    const { startedToast } = STRINGS.REVIEW;
     expect(groupHeader('dod_anzio', 1, 9327)).toBe('dod_anzio · 1 demo, 9,327 highlights');
     expect(startedToast(43053, false, 0)).toBe('Reviewing 43,053 highlights in Day of Defeat.');
     expect(startedToast(1, true, 1)).toBe('Reviewing 1 highlight in Day of Defeat (starting the game). 1 older highlight needs a rescan first.');
-    expect(INSTEAD.MAIN.removeSelectedConfirm(1, '')).toBe('Remove 1 ticked demo from the queue?');
-    expect(INSTEAD.MAIN.hiddenCheckedNote(1)).toBe(' (1 other ticked demo hidden by the search or the filters stays in the list)');
+    expect(STRINGS.MAIN.removeSelectedConfirm(1, '')).toBe('Remove 1 ticked demo from the queue?');
+    expect(STRINGS.MAIN.hiddenCheckedNote(1)).toBe(' (1 other ticked demo hidden by the search or the filters stays in the list)');
   });
 
   it('write every other count of the page with commas too', () => {
-    const { MAIN, REVIEW, MISSING_DEMOS, QUEUE_ATTENTION, CAPTURE, CAPTURE_CONFIG, WINDOWS_DRIVE, ENTITY_LIMIT } = INSTEAD;
+    const { MAIN, REVIEW, MISSING_DEMOS, QUEUE_ATTENTION, CAPTURE, CAPTURE_CONFIG, WINDOWS_DRIVE, ENTITY_LIMIT } = STRINGS;
     const n = 1204;
     const all = {
       done: MAIN.scanDoneLine('4 s', { added: n, rescanned: n, unchanged: n, leftOut: n, replaced: n }),
       cancelled: MAIN.scanCancelledLine('4 s', n),
       skipped: MAIN.skippedStatusSuffix(n),
+      testDemos: MAIN.testDemosStatusSuffix(n),
       opened: MAIN.projectOpenedLine(n),
       looking: MAIN.lookingForMissingDemos(n),
       complete: MAIN.scanCompleteToast(n, n),
@@ -57,6 +65,8 @@ describe('the Demos page\'s words in the new look', () => {
       removedUntracked: MAIN.removedUntrackedToast(n, '', ''),
       kept: MAIN.keptWithTrackedWork(n),
       older: REVIEW.startedToast(5, false, n),
+      noLikely: REVIEW.noLikelyLeft(n),
+      keptTitle: STRINGS.LIKELY_KEEPS.keptTitle(n, n),
       loaded: MAIN.loadedDemosToast(n),
       attention: QUEUE_ATTENTION.barText(n, { damaged: n }),
       removeFromAttention: QUEUE_ATTENTION.removeAllConfirm(n, n),
@@ -81,14 +91,25 @@ describe('the Demos page\'s words in the new look', () => {
     });
     expect(ENTITY_LIMIT.ANNIVERSARY_HINT).toContain('allows 1,024 and');
     // A demo's name keeps its date.
-    expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
+    const oneRow = { name: '2026-09-07_match.dem' };
+    expect(MISSING_DEMOS.result({ ...oneRow, missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
+    expect(MISSING_DEMOS.result({ ...oneRow, back: 1 })).toBe('2026-09-07_match.dem is back.');
+    expect(MISSING_DEMOS.result({ ...oneRow, moved: 1 })).toBe('2026-09-07_match.dem was found in its new place.');
+  });
+
+  it('say damage alone in plain words, and anything more as today without its sign', () => {
+    const { barText } = STRINGS.QUEUE_ATTENTION;
+    expect(barText(1, { repair: 1 })).toBe('1 demo is damaged');
+    expect(barText(1204, { repair: 1204 })).toBe('1,204 demos are damaged');
+    expect(barText(2, { repair: 1, group: 1 })).toBe('2 demos need attention: 1 damaged · 1 to group');
+    expect(barText(1204, { maps: 1204 })).toBe('1,204 demos need attention: 1,204 maps needed');
   });
 
   it('cut a player\'s many names in a heading, never its counts', () => {
-    const heading = INSTEAD.WORKSPACE.groupHeader('an old name / '.repeat(20), 3, 12);
+    const heading = STRINGS.WORKSPACE.groupHeader('an old name / '.repeat(20), 3, 12);
     expect(heading.length).toBeLessThan(115);
     expect(heading).toMatch(/… · 3 demos, 12 highlights$/);
     // Never through the middle of a character.
-    expect(INSTEAD.WORKSPACE.groupHeader(`${'x'.repeat(79)}😀 name`, 1, 1)).toContain('x😀…');
+    expect(STRINGS.WORKSPACE.groupHeader(`${'x'.repeat(79)}😀 name`, 1, 1)).toContain('x😀…');
   });
 });

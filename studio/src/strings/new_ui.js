@@ -13,7 +13,6 @@ export const NEW_UI_STRINGS = {
     SIDEBAR_LABEL: 'Pages',
     GROUPS: {
       STUDIO: 'Studio',
-      STUDIO_TOOLS: 'Studio tools',
       TOOLS: 'Tools',
     },
     PAGES: {
@@ -21,16 +20,16 @@ export const NEW_UI_STRINGS = {
       CLIPS: 'Clips',
       BLENDER: 'Blender',
       PLAYERS: 'Players and sprays',
-      MAP_LIGHTING: 'Map lighting',
       HD_TEXTURES: 'HD textures',
       ANALYZER: 'Analyzer',
       AUDITOR: 'Auditor',
       OVERVIEWS: 'Overviews',
       SETTINGS: 'Settings',
+      HELP: 'Help',
+      SETUP: 'Set up DoD Studio',
     },
     // Beside a page's title while it opens a page of today's under another name.
-    SETTINGS_NOTE: "Today's Configuration, until the Settings page is built",
-    MAP_LIGHTING_NOT_BUILT: 'This page isn\'t built yet. Map light files already work: turn on "Apply map light files" in the game\'s Settings tab.',
+    SETUP_NOTE: 'Studio finds what it can and only asks for the rest.',
     OPEN_GAME: 'Open the game',
     PROJECT_BADGE: 'ds',
     UNTITLED_PROJECT: 'Untitled project',

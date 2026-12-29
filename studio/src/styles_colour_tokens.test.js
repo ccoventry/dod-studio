@@ -16,7 +16,7 @@ function outsideRoot(css) {
   return noComments.replace(/:root(?:\.new-ui)?\s*\{[^}]*\}/g, (c) => c.replace(/[^\n]/g, ' '));
 }
 
-describe.each(['base.css', 'analyzer_report.css', 'styles.css', 'tokens.css', 'new_ui.css', 'demos_page.css', 'clips_page.css'])('%s colours (#49)', (file) => {
+describe.each(['base.css', 'analyzer_report.css', 'styles.css', 'after_damage.css', 'tokens.css', 'new_ui.css', 'demos_page.css', 'highlights_side.css', 'clips_page.css', 'page_cards.css', 'settings_page.css', 'setup_page.css', 'help_page.css', 'pop_ups.css'])('%s colours (#49)', (file) => {
   it('has no raw colour outside :root', () => {
     const css = outsideRoot(readFileSync(new URL(`./${file}`, import.meta.url), 'utf8'));
     const found = [];

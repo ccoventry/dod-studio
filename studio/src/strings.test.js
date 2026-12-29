@@ -204,6 +204,11 @@ describe('AUDITOR.doneStatus', () => {
   it('leaves archives out when none were looked inside', () => {
     expect(STRINGS.AUDITOR.doneStatus(1, 0, '0.4 s')).toBe('Done in 0.4 s: 1 demo checked, 0 with copies.');
   });
+
+  it('counts the test-made demos it left out (#2135)', () => {
+    expect(STRINGS.AUDITOR.doneStatus(5, 1, '0.4 s', 0, 1))
+      .toBe('Done in 0.4 s: 5 demos checked, 1 with copies. 1 test demo left out.');
+  });
 });
 
 describe('networkProtocolValue (#239, #1549)', () => {

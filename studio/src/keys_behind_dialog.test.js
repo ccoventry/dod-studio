@@ -1,5 +1,5 @@
-// The keys two panes listen for on the whole page do nothing while a dialog is
-// open: its box has the focus and is no text field, so Enter for the
+// The keys two panes listen for on the whole page do nothing under a page of the new
+// look (nav.js's isPageCovered), nor while a dialog is open: its box has the focus and is no text field, so Enter for the
 // unsaved-changes prompt loaded the Demo Analyzer's demo again behind it.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -38,16 +38,17 @@ vi.stubGlobal('document', {
 
 const { startAnalyzerBrowser, revealDemo } = await import('./analyzer_browser.js');
 const { initMasterPane } = await import('./master_pane.js');
+const { setPageCovered } = await import('./nav.js');
 const openDemo = vi.fn();
 startAnalyzerBrowser({ openDemo });
 initMasterPane();
 await revealDemo('D:\\d\\a.dem');
 
 /** Presses `key` with the dialog open or not; whether anything took it. */
-function press(key, { dialogOpen }) {
+function press(key, { dialogOpen, target }) {
   dialog.style.display = dialogOpen ? 'flex' : 'none';
   const preventDefault = vi.fn();
-  for (const fn of listeners) fn({ key, preventDefault });
+  for (const fn of listeners) fn({ key, preventDefault, target });
   return preventDefault.mock.calls.length > 0;
 }
 
@@ -78,4 +79,28 @@ describe('keys for the page, with a dialog open', () => {
     press('ArrowDown', { dialogOpen: false });
     expect(queueRows[1].click).toHaveBeenCalledTimes(1);
   });
+});
+
+it("the arrows are a field's own in Configuration and Render, the queue's anywhere else", () => {
+  analyzerShown = false;
+  const fieldIn = (panel) => ({ closest: (sel) => (sel.includes(panel) && sel.includes('select') ? {} : null) });
+  for (const panel of ['#export-config-panel', '#render-studio-panel']) {
+    expect(press('ArrowDown', { dialogOpen: false, target: fieldIn(panel) })).toBe(false);
+  }
+  expect(queueRows[1].click).not.toHaveBeenCalled();
+  expect(press('ArrowDown', { dialogOpen: false, target: fieldIn('#queue-group-by') })).toBe(true);
+});
+
+it('keys stay off a page that another stands over', () => {
+  analyzerShown = true;
+  setPageCovered(true);
+  expect(press('ArrowDown', { dialogOpen: false })).toBe(false);
+  press('Enter', { dialogOpen: false });
+  expect(openDemo).not.toHaveBeenCalled();
+  analyzerShown = false;
+  press('ArrowDown', { dialogOpen: false });
+  expect(queueRows[1].click).not.toHaveBeenCalled();
+  setPageCovered(false);
+  press('ArrowDown', { dialogOpen: false });
+  expect(queueRows[1].click).toHaveBeenCalledTimes(1);
 });

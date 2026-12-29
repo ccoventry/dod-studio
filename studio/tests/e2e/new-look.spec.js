@@ -55,8 +55,9 @@ test('each line opens its page, is the one marked and names the page on top', as
     ['clips', 'Clips', '#render-studio-panel'],
     ['blender', 'Blender', '#pane-blender'],
     ['players', 'Players and sprays', '#tab-players'],
-    // From Players: Settings opens on a tab of its own.
-    ['settings', 'Settings', '#tab-path-routing'],
+    // From Players, one of Configuration's tabs, back to the page that took the others.
+    ['settings', 'Settings', '.settings-page'],
+    ['help', 'Help', '.help-page'],
     ['hd-textures', 'HD textures', '#pane-hd-textures'],
     ['analyzer', 'Analyzer', '#pane-demo-analyzer'],
     ['auditor', 'Auditor', '#pane-demo-auditor'],
@@ -70,9 +71,14 @@ test('each line opens its page, is the one marked and names the page on top', as
     await expect(sidebar(page).locator('[aria-current="page"]')).toHaveCount(1);
     await expect(line(page, id)).toHaveAttribute('aria-current', 'page');
   }
-  // The one page with nothing to open yet says so.
-  await expect(line(page, 'map-lighting')).toBeDisabled();
-  await expect(line(page, 'map-lighting')).toHaveAttribute('title', /isn't built yet/);
+  // All listed, under two names, and none that can't be opened.
+  await expect(sidebar(page).locator('.shell-group')).toHaveText(['Studio', 'Tools']);
+  // A top tab that no group names comes after these.
+  const labels = await sidebar(page).locator('.shell-nav .shell-item-label').allTextContents();
+  expect(labels.slice(0, 8)).toEqual([
+    'Demos', 'Clips', 'Blender', 'Players and sprays', 'HD textures', 'Analyzer', 'Auditor', 'Overviews',
+  ]);
+  for (const item of await sidebar(page).locator('.shell-nav .shell-item').all()) await expect(item).toBeEnabled();
 });
 
 test('the sidebar follows a page something else opened', async ({ page }) => {
@@ -93,12 +99,13 @@ test('the project card names the project, counts it and opens the File menu', as
   await expect(page.locator('#new-session-btn')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#new-session-btn')).toBeHidden();
-  // The menu keys still find both menus where they now are.
+  // The menu keys still find the menu where it now is.
   await page.keyboard.press('Alt+f');
   await expect(page.locator('#new-session-btn')).toBeFocused();
   await page.keyboard.press('Escape');
+  // Help is a page here (new-settings-pages.spec.js).
   await page.keyboard.press('Alt+h');
-  await expect(sidebar(page).locator('.menu-dropdown[data-menu="help"]')).toHaveClass(/open/);
+  await expect(page.locator('.shell-title')).toHaveText('Help');
 });
 
 test('the card says when a newer DoD Studio saved the project', async ({ page }) => {
@@ -121,16 +128,6 @@ test('the card says when a newer DoD Studio saved the project', async ({ page })
   expect(await card.locator('.shell-project-line').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await page.setViewportSize({ width: 1000, height: 800 });
   await expect(card.locator('.shell-badge')).not.toHaveCSS('box-shadow', 'none');
-});
-
-test('Settings comes back to the tab it was on, after Players too', async ({ page }) => {
-  await boot(page, { on: true });
-  await line(page, 'settings').click();
-  await page.locator('.config-tab-btn[data-tab="tab-timing-options"]').click();
-  await line(page, 'players').click();
-  await expect(page.locator('#tab-players')).toBeVisible();
-  await line(page, 'settings').click();
-  await expect(page.locator('#tab-timing-options')).toBeVisible();
 });
 
 test('Open the game starts it from any page and says so until it is up', async ({ page }) => {
@@ -188,14 +185,12 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
 });
 
-test('at the smallest window every part of Demos scrolls into view, and the Analyzer shows every tab', async ({ page }) => {
+test('at the smallest window both sides of Demos fit, and the Analyzer shows every tab', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await boot(page, { on: true });
   await page.locator('#master-demo-table-body tr').first().click();
-  const launch = page.locator('#btn-launch-standalone-game');
-  await page.locator('#main-content-split').hover({ position: { x: 10, y: 10 } });
-  await page.mouse.wheel(400, 0);
-  await expect(launch).toBeInViewport({ ratio: 1 });
+  const detail = await page.locator('#detail-pane').boundingBox();
+  expect(detail.x + detail.width).toBeLessThanOrEqual(800);
   await line(page, 'analyzer').click();
   for (const tab of await page.locator('#pane-demo-analyzer .analyzer-subtab-btn').all()) {
     if (await tab.isVisible()) await expect(tab).toBeInViewport({ ratio: 1 });

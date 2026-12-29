@@ -32,6 +32,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert_eq!(settings.game_folder, "dod");
     // Settings saved before #440 do not start finishing clips on their own.
     assert!(!settings.finish_clips_after_batch);
+    // Unanswered, so the form follows the update check's own box (#1492).
+    assert_eq!(settings.auto_check_hlae, None);
     assert_eq!(settings.finish_codec_obs, "source_copy");
     assert_eq!(settings.finish_codec_video, "render_tab");
     assert_eq!(settings.finish_codec_frames, "render_tab");
@@ -62,6 +64,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert!(!settings.pinned_folders_reviewed);
     // Settings saved before #531 keep walking into subfolders.
     assert!(settings.scan_include_subfolders);
+    // Settings saved before #2135 leave test-made demos out of scans.
+    assert!(!settings.show_test_demos);
 }
 
 #[test]
@@ -376,6 +380,9 @@ fn fresh_install_defaults_and_missing_fields_match() {
         assert!(s.review_tick_yes);
         assert!(s.review_fast_forward);
         assert_eq!(s.review_fast_forward_gap, 8);
+        assert_eq!(s.review_likely_kinds, ["kills", "melee", "noscope"]);
+        assert_eq!(s.review_likely_min_kills, 3);
+        assert_eq!(s.review_likely_weapon, "BAR");
         assert!(s.pick_folders.is_empty());
         assert_eq!(s.local_copy_folder, "");
     }
@@ -466,6 +473,33 @@ fn the_new_look_roundtrips_and_an_older_file_has_it_off() {
     )
     .expect("a settings file");
     assert!(!older.new_ui);
+}
+
+#[test]
+fn only_a_fresh_install_is_asked_what_studio_is_for() {
+    assert_eq!(AppSettings::default().setup_use, "");
+    assert_eq!(
+        crate::settings_load::defaults_for_existing_install().setup_use,
+        "capture"
+    );
+    let older: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6}"#,
+    )
+    .expect("a settings file");
+    assert_eq!(older.setup_use, "capture");
+    // The question still open, or answered, is kept over a restart.
+    for answer in ["", "commands"] {
+        let original = AppSettings {
+            setup_use: answer.into(),
+            setup_closed: true,
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.setup_use, answer);
+        assert!(restored.setup_closed);
+    }
 }
 
 /// A settings file from before migration 3, with this Players table.

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use crate::capture_manager::SerializedStreak;
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use hl_demo_auditor::repair::lost_directory_in;
+use hl_demo_auditor::test_demos::TestDemoFilter;
 use native::log_markdown;
+use native::maps::crossing::WallMap;
 use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
@@ -175,6 +177,9 @@ pub struct ScanOutcome {
     /// (#1737).
     #[serde(default)]
     pub skipped: u32,
+    /// Test-made demos the folder walk left out (#2135).
+    #[serde(default)]
+    pub test_demos: u32,
     /// The folder walk's depth or entry bound stopped it short (#531).
     #[serde(default)]
     pub cap: ScanCap,
@@ -215,6 +220,29 @@ struct FileIdentity {
     tail: Option<String>,
 }
 
+/// A highlight as the queue holds it, with what its clip name and its tags
+/// say beyond the streak. `map` is the demo's own (`WallMaps::of`).
+pub(crate) fn with_facts(
+    streak: CaptureStreak,
+    analysis: &::analysis::Analysis,
+    map: Option<&WallMap>,
+) -> SerializedStreak {
+    let first_kill_tick = streak.kills.first().map_or(streak.start_tick, |k| k.0);
+    let facts =
+        native::clip_facts::streak_facts(analysis, map, streak.player_index, first_kill_tick)
+            .unwrap_or_default();
+    SerializedStreak {
+        faction: Some(facts.faction).filter(|f| !f.is_empty()),
+        victims: facts.victims,
+        victim_factions: facts.victim_factions,
+        headshots: facts.headshots,
+        flag_tags: facts.flag_tags,
+        shots: facts.shots,
+        through: facts.through,
+        ..SerializedStreak::from(streak)
+    }
+}
+
 /// One scanned demo as the queue holds it, stamped with the version of
 /// highlight detection that listed its highlights.
 fn serialized_demo(
@@ -241,27 +269,12 @@ fn serialized_demo(
 
     let map = maps.of(file, analysis);
 
-    let serialized_streaks: Vec<SerializedStreak> = streaks
+    let streaks = streaks
         .into_iter()
         .map(|mut s| {
             s.match_start_tick = match_start_tick;
             s.frame_times = frame_times_arc.clone();
-            let facts = native::clip_facts::streak_facts(
-                analysis,
-                map.as_deref(),
-                s.player_index,
-                s.kills.first().map_or(s.start_tick, |k| k.0),
-            )
-            .unwrap_or_default();
-            let mut serialized = SerializedStreak::from(s);
-            serialized.faction = Some(facts.faction).filter(|f| !f.is_empty());
-            serialized.victims = facts.victims;
-            serialized.victim_factions = facts.victim_factions;
-            serialized.headshots = facts.headshots;
-            serialized.flag_tags = facts.flag_tags;
-            serialized.shots = facts.shots;
-            serialized.through = facts.through;
-            serialized
+            with_facts(s, analysis, map.as_deref())
         })
         .collect();
 
@@ -272,7 +285,7 @@ fn serialized_demo(
         is_pov,
         local_player_index,
         playback_frames,
-        streaks: serialized_streaks,
+        streaks,
         file_key: identity.key,
         file_tail: identity.tail,
         map_name: Some(analysis.demo_info.map_name.clone()).filter(|m| !m.is_empty()),
@@ -347,27 +360,6 @@ fn scan_status_line(done: u32, total: u32, cached: u32, current: Option<&str>) -
         line += &format!(", {name}");
     }
     line
-}
-
-/// The activity log's line when a folder scan hit its bounds (#531).
-fn scan_cap_log_line(cap: &ScanCap) -> String {
-    let mut parts = Vec::new();
-    if cap.depth {
-        parts.push(format!(
-            "folders more than {} levels down were not read",
-            cap.max_depth
-        ));
-    }
-    if cap.entries {
-        parts.push(format!(
-            "the folder walk stopped after {} files and folders",
-            cap.max_entries
-        ));
-    }
-    format!(
-        "Scan: some demos may be missing: {}. Pick a folder further down to scan the rest.",
-        parts.join("; ")
-    )
 }
 
 /// The scan's step line while it lists folders, before any demo is parsed.
@@ -489,6 +481,8 @@ impl VisitedFolders {
 struct Listing {
     /// False when cancelled.
     listed: bool,
+    /// Test-made demos left out ([`TestDemoFilter`]).
+    test_demos: u32,
     cap: ScanCap,
 }
 
@@ -496,7 +490,8 @@ struct Listing {
 /// in file-name order. A picked folder is read through even when it is a
 /// link; links inside it are not, so a junction back up the tree cannot
 /// loop, and no folder is read twice ([`VisitedFolders`]). The Recycle Bin
-/// and System Volume Information are skipped (#843). Without
+/// and System Volume Information are skipped (#843), and test-made demos are
+/// left out and counted (#2135). Without
 /// `include_subfolders` only each folder's own demos are listed (#531);
 /// with it, the walk stops at [`SCAN_MAX_DEPTH`] / [`SCAN_MAX_ENTRIES`] and
 /// says so in the result's `cap`.
@@ -520,6 +515,8 @@ fn list_scan_demos(
         max_entries: SCAN_MAX_ENTRIES as u32,
         ..ScanCap::default()
     };
+    let test_filter = TestDemoFilter::saved(&dirs);
+    let mut test_demos = 0;
     let mut folders = dirs.len() as u32;
     progress(folders, list.len() as u32);
     let outcome = Walker::new()
@@ -544,6 +541,13 @@ fn list_scan_demos(
                     }
                     folders += 1;
                 }
+                Kind::File if found.is_demo() && test_filter.hides(&found.path) => {
+                    // One also picked as a file is in the list already.
+                    if !list.contains(&found.path) {
+                        test_demos += 1;
+                    }
+                    return Step::Enter;
+                }
                 Kind::File if found.is_demo() => {
                     let insert_idx = list
                         .binary_search_by(|p: &PathBuf| {
@@ -563,6 +567,7 @@ fn list_scan_demos(
     cap.entries = !outcome.complete && !was_cancelled;
     Listing {
         listed: outcome.complete || !was_cancelled,
+        test_demos,
         cap,
     }
 }
@@ -760,6 +765,7 @@ fn end_cancelled_before_parse(
         full_reads: 0,
         full_read_bytes: 0,
         skipped: 0,
+        test_demos: 0,
         cap,
     }
 }
@@ -912,7 +918,13 @@ pub async fn scan_directory_impl(
         );
         let cap = listing.cap;
         if cap.hit() {
-            log_markdown(&scan_cap_log_line(&cap));
+            log_markdown(&crate::messages::scan::stopped_short(&cap));
+        }
+        if listing.test_demos > 0 {
+            log_markdown(&native::messages::test_demos::left_out(
+                listing.test_demos as usize,
+                "the scan",
+            ));
         }
         if !listing.listed {
             // Cancelled while listing: nothing is parsed, nothing added.
@@ -1190,6 +1202,7 @@ pub async fn scan_directory_impl(
             full_reads: full_reads.load(std::sync::atomic::Ordering::Relaxed),
             full_read_bytes: full_read_bytes.load(std::sync::atomic::Ordering::Relaxed),
             skipped: skipped_count,
+            test_demos: listing.test_demos,
             cap,
         })
     }))
