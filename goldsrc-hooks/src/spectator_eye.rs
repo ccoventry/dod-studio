@@ -70,6 +70,7 @@
 //! his body is drawn.
 
 pub(crate) mod crouch;
+mod hull_shown;
 pub(crate) mod prone_pitch;
 
 use std::cell::{Cell, RefCell};
@@ -647,20 +648,27 @@ fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
     let player = watched_entity(target)?;
     // Safety: non-null, and the engine keeps it for the frame.
     let player = unsafe { &*player };
-    let snapshot = |state: &engine::EntityStateS| crouch::Snapshot {
-        msg_time: state.msg_time,
-        z: state.origin.z,
-        small_hull: state.usehull == 1,
+    let seen = |state: &engine::EntityStateS| crouch::Seen {
+        snapshot: crouch::Snapshot {
+            msg_time: state.msg_time,
+            z: state.origin.z,
+            small_hull: state.usehull == 1,
+        },
+        entry: hull_shown::Entry {
+            time: state.animtime,
+            origin: [state.origin.x, state.origin.y, state.origin.z],
+        },
     };
     let newest = player.curstate.msg_time;
     let upcoming_down = crate::lookahead::timeline(f64::from(newest))
         .and_then(|t| t.next_crouch_down(target, newest, crouch::LOOK_AHEAD_SECONDS));
     Some(crouch::Frame {
         time,
+        interp: f64::from(ex_interp_seconds()),
         target,
-        drawn_z: player.origin.z,
-        snapshot: snapshot(&player.curstate),
-        previous: snapshot(&player.prevstate),
+        drawn: [player.origin.x, player.origin.y, player.origin.z],
+        newest: seen(&player.curstate),
+        previous: seen(&player.prevstate),
         upcoming_down,
     })
 }

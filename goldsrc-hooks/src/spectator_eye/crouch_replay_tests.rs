@@ -7,7 +7,7 @@
 //! ground crouch coming, or off POV's curve with one coming, going by a read
 //! of each flip that knows what comes after it ([`settles_into_a_crouch`]).
 //! How the replay works and what it found are in
-//! `docs/goldsrc_spectator_camera.md` ("Measuring the reach rule").
+//! `docs/goldsrc_spectator_camera.md` ("Measuring it").
 //!
 //!     cargo test --release -p goldsrc-hooks --lib crouch_replay -- --ignored --nocapture
 //!
@@ -48,19 +48,25 @@ const BAD_UNITS: f32 = 2.0;
 #[derive(Clone, Copy, Debug)]
 struct Snap {
     t: f32,
+    /// `origin[0]` and `origin[1]`.
+    across: [f32; 2],
     z: f32,
     small: bool,
 }
 
 /// One replay setting: the frame rate, the chance of a hitch on each frame
-/// and its length, how late after its `msg_time` a snapshot is seen, and
-/// `ex_interp`.
+/// and its length, how late after its `msg_time` a snapshot is seen,
+/// `ex_interp`, and how far the engine's own timing is from what the ease
+/// takes it to be.
 struct Setting {
     fps: f32,
     hitch_chance: f32,
     hitch: (f32, f32),
     late: f32,
     interp: f32,
+    /// The engine draws this much after the clock less `ex_interp`: up to a
+    /// snapshot either way in game (`prone_pitch`).
+    draws_off: f32,
 }
 
 const fn setting(fps: f32, hitch_chance: f32, late: f32, interp: f32) -> Setting {
@@ -70,10 +76,18 @@ const fn setting(fps: f32, hitch_chance: f32, late: f32, interp: f32) -> Setting
         hitch: (0.03, 0.15),
         late,
         interp,
+        draws_off: 0.0,
     }
 }
 
-const SETTINGS: [Setting; 12] = [
+const fn drawing_off(draws_off: f32, setting: Setting) -> Setting {
+    Setting {
+        draws_off,
+        ..setting
+    }
+}
+
+const SETTINGS: [Setting; 16] = [
     setting(20.0, 0.0, 0.0, 0.1),
     setting(20.0, 0.0, 0.02, 0.1),
     setting(30.0, 0.0, 0.02, 0.1),
@@ -86,6 +100,10 @@ const SETTINGS: [Setting; 12] = [
     setting(20.0, 0.0, 0.02, 0.05),
     setting(60.0, 0.02, 0.02, 0.05),
     setting(144.0, 0.0, 0.02, 0.05),
+    drawing_off(-0.03, setting(144.0, 0.0, 0.02, 0.1)),
+    drawing_off(-0.015, setting(144.0, 0.0, 0.02, 0.1)),
+    drawing_off(0.015, setting(144.0, 0.0, 0.02, 0.1)),
+    drawing_off(0.03, setting(144.0, 0.0, 0.02, 0.1)),
 ];
 
 fn demo_folders() -> Vec<PathBuf> {
@@ -124,7 +142,7 @@ fn raw(delta: &Delta, name: &str) -> Option<u32> {
 fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
     let demo = open_demo_from_bytes(bytes).unwrap();
     let mut names: HashMap<u16, String> = HashMap::new();
-    let mut state: HashMap<u16, (f32, bool)> = HashMap::new();
+    let mut state: HashMap<u16, ([f32; 3], bool)> = HashMap::new();
     let mut streams: HashMap<u16, Vec<Snap>> = HashMap::new();
     let mut svc: Option<(f32, f32)> = None;
     let mut last_frame_time = f32::NEG_INFINITY;
@@ -153,9 +171,14 @@ fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
                     if !(1..=32).contains(&entity) {
                         return;
                     }
-                    let s = state.entry(entity).or_insert((0.0, false));
-                    if let Some(v) = raw(d, "origin[2]") {
-                        s.0 = f32::from_bits(v);
+                    let s = state.entry(entity).or_insert(([0.0; 3], false));
+                    for (axis, name) in ["origin[0]", "origin[1]", "origin[2]"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if let Some(v) = raw(d, name) {
+                            s.0[axis] = f32::from_bits(v);
+                        }
                     }
                     if let Some(v) = raw(d, "usehull") {
                         s.1 = v == 1;
@@ -167,7 +190,8 @@ fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
                     if stream.last().is_none_or(|last| t > last.t) {
                         stream.push(Snap {
                             t,
-                            z: s.0,
+                            across: [s.0[0], s.0[1]],
+                            z: s.0[2],
                             small: s.1,
                         });
                     }
@@ -218,6 +242,21 @@ impl Snap {
             msg_time: self.t,
             z: self.z,
             small_hull: self.small,
+        }
+    }
+
+    fn origin(self) -> [f32; 3] {
+        [self.across[0], self.across[1], self.z]
+    }
+
+    /// As the hook reads it, its history entry at its message's time.
+    fn seen(self) -> Seen {
+        Seen {
+            snapshot: self.snapshot(),
+            entry: Entry {
+                time: self.t,
+                origin: self.origin(),
+            },
         }
     }
 }
@@ -419,31 +458,27 @@ fn replay(s: &[Snap], setting: &Setting, seed: u64, look_ahead: LookAhead) -> Co
         // seen so far; past the newest it carries on along the last two for
         // up to a fifth of their gap, then holds (as the game's does, see
         // the test `Sim::drawn`).
-        let r = (t - f64::from(setting.interp)) as f32;
+        let r = (t - f64::from(setting.interp) + f64::from(setting.draws_off)) as f32;
         lo = lo.min(arrived);
         while lo < arrived && s[lo + 1].t <= r {
             lo += 1;
         }
-        let drawn_z = if lo < arrived {
-            let (a, b) = (s[lo], s[lo + 1]);
-            a.z + (b.z - a.z) * ((r - a.t) / (b.t - a.t)).clamp(0.0, 1.0)
+        let (a, b, most) = if lo < arrived {
+            (s[lo], s[lo + 1], 1.0)
         } else if lo > 0 {
-            let (a, b) = (s[lo - 1], s[lo]);
-            a.z + (b.z - a.z) * ((r - a.t) / (b.t - a.t)).clamp(0.0, 1.2)
+            (s[lo - 1], s[lo], 1.2)
         } else {
-            s[lo].z
+            (s[lo], s[lo + 1], 0.0)
         };
-        let snapshot = |k: usize| Snapshot {
-            msg_time: s[k].t,
-            z: s[k].z,
-            small_hull: s[k].small,
-        };
+        let along = ((r - a.t) / (b.t - a.t)).clamp(0.0, most);
+        let (from, to) = (a.origin(), b.origin());
         let frame = Frame {
             time: t,
+            interp: f64::from(setting.interp),
             target: 3,
-            drawn_z,
-            snapshot: snapshot(arrived),
-            previous: snapshot(arrived.saturating_sub(1)),
+            drawn: std::array::from_fn(|k| from[k] + (to[k] - from[k]) * along),
+            newest: s[arrived].seen(),
+            previous: s[arrived.saturating_sub(1)].seen(),
             upcoming_down: upcoming_down(&downs, s[arrived].t, setting.late),
         };
         if ease.starts_over(&frame) {
@@ -507,7 +542,7 @@ fn crouch_replay_over_real_hltv_demos() {
         seconds / 3600.0
     );
     println!(
-        "fps\thitch chance\tlate (s)\tex_interp\tframes\tbad frames\
+        "fps\thitch chance\tlate (s)\tex_interp\tdraws off (s)\tframes\tbad frames\
          \twith look-ahead: bad frames\tsunk for nothing\toff POV's curve"
     );
     for setting in &SETTINGS {
@@ -518,11 +553,12 @@ fn crouch_replay_over_real_hltv_demos() {
             on += replay(s, setting, seed, LookAhead::On);
         }
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             setting.fps,
             setting.hitch_chance,
             setting.late,
             setting.interp,
+            setting.draws_off,
             off.frames,
             off.bad,
             on.bad,
@@ -541,13 +577,11 @@ const MOTION_SURVEY_EXTRA: [&str; 4] = [
     "philan_day3_hltv-semis-dice_vs_icyhot_armory_half1.dem",
 ];
 
-/// The origin's motion in the snapshot before snapshot `k - 1`, as
-/// [`is_ground_flip`] takes it out of the step: 0 across a gap.
+/// The motion before snapshot `k`'s flip, as [`is_ground_flip`] takes it out
+/// of the step.
 fn motion_before_flip(s: &[Snap], k: usize) -> f32 {
-    match k.checked_sub(2) {
-        Some(o) if s[k - 1].t - s[o].t <= SNAPSHOT_GAP_SECONDS => s[k - 1].z - s[o].z,
-        _ => 0.0,
-    }
+    let older = k.checked_sub(2).map(|o| s[o].snapshot());
+    motion_before(older, s[k - 1].snapshot())
 }
 
 /// [`is_ground_flip`]'s step test without the motion limit: what the ease

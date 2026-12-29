@@ -268,12 +268,8 @@ the ease had got to, so a crouch let go half-way down comes straight back up.
 operands (`+0x50d5b`, `+0x50d65`) read floats in the hook, set each frame
 just before `V_CalcRefdef` to `22 + shown - depth`, where `depth` is the
 eased drop (0 to 22) and `shown` is how much of the 18-unit origin step the
-interpolated origin already shows, read off the origin between the last
-standing snapshot and the first crouched one. So the camera moves only as
-`depth` does, as long as `shown` is read right. That is the hard part: the
-drawn origin has to have reached the step for its height to say anything
-(below), and how often that is misread depends on `ex_interp`, the update
-rate, how late snapshots are seen and the frame rate.
+interpolated origin already shows. So the camera moves only as `depth` does,
+as long as `shown` is read right. That is the hard part, below.
 
 It settles at the game's heights, with no ease, on a seek, a switch of player,
 a teleport, an in-air flip, while prone (#329's height wins), and when the
@@ -284,82 +280,50 @@ demo shows nothing of it (on flat ground it can show as a duck-tap's pop of
 the origin, which the game's camera follows); and POV's eye sometimes sinks from 18 to 0 for
 about 0.2 s on a duck-jump landing, which HLTV has no trace of.
 
-### When the drawn origin has reached the step (#1791)
+### How much of the step is drawn (#1791, #1792)
 
-The interpolated origin can sit between a flip's two snapshot heights while
-it is still in an earlier interval (climbing stairs into a crouch), so a
-step counts only once the drawn origin has reached its start, the last
-snapshot's height before the flip: it is within 1 unit of it now, was within
-1 unit of it on the frame before the flip arrived, or is on the other side
-of it from where it was on that frame. Until then the step shows nothing; a
-step not crossed 0.35 s after its flip arrived is taken as crossed.
+`shown` can't be read off the drawn height alone: on stairs, on a slope or in
+a crouch tapped and let go, the player is drawn at the same height in more
+than one place. So it is worked out the way the engine draws the origin
+(`goldsrc-hooks/src/spectator_eye/hull_shown.rs`). The watched player's
+snapshots are kept as the engine's position history has them
+(`cl_entity_t::ph`, on `curstate.animtime`'s clock), each with how much of
+the step its origin has in it: 0 standing, 18 crouched. A flip in the air has
+no step to cross, so it puts all of them on the new hull's value. The fix finds the two the engine is drawing between and goes
+the same part of the way between their two values.
 
-The frame before the flip arrived is what #1791 added. The frame that first
-sees a flip can already be several units into the step: after a hitch, with
-frames further apart than the snapshots, or when the snapshot is seen late.
-In #1791's trace (POST, `hltv-ktps5-wk5-gold-saints-over-vs-bandits-half1`,
-BAN m00cat, frames 0.05 s apart) the drawn origin was at the step's start on
-the frame before and 2.45 units in on the frame that saw the flip; read as
-not reached, the camera sat 18 units under crouch height (the feet + 18;
-prone is + 12) for 0.35 s. In the per-frame traces on POST and PRE, the frame
-that first saw a new snapshot was from 0.04 s before to 0.06 s after its
-`msg_time`.
+Which two follows from the frame's clock less `ex_interp`, but the time worked
+out that way has been up to a snapshot off in game. So every pair near it is
+looked at, and the one whose line passes nearest the drawn origin, in all
+three dimensions, is taken, with a pair 0.05 s off the clock counting as one
+unit further away. Where two fit equally well both show the same part of the
+step, unless the player was moving straight up or down as well. Past its
+newest entry the engine carries on along the newest two to 1.2 times their
+step, then stops (measured for the crawl's pitch, below), and so does this:
+the camera follows that overshoot, up to 3.6 units, as the game's own does.
 
-A lower `ex_interp` makes it common at any frame rate. The drawn origin then
-runs close behind the newest snapshot, and past it when the next one is
-late: it carries on along the last two snapshots for up to a fifth of their
-gap (3.6 units past an 18-unit step), then holds; the camera follows that
-overshoot as the game's own does. At `ex_interp 0.05` (0.034-0.049 s
-measured behind the clock), about 160 fps:
+Whether a flip is on the ground is judged by the origin's step against the
+motion in the snapshot before it. When the snapshot before is itself a flip on
+the ground (a crouch that lasts one snapshot), the 18 units of that flip are
+the hull's and not motion, and are left out.
 
-| `ex_interp 0.05`, per-frame trace | before #1791's fix | after |
-| --- | --- | --- |
-| POST, the demo above, 20:00-20:12, BAN m00cat | 155 frames 18 under crouch height and 75 frames 18 over standing, 0.30 s at a time | none past the game's own overshoot |
-| PRE, `wsod25_grp4_h1_hltv`, 13:40-13:54, dicE element | 57 frames 18 over standing (stand-ups), 0.30 s at a time | none |
+Before #1792 the fix waited for the drawn origin to come within a unit of the
+step's start, with a give-up after 0.35 s. On stairs and slopes, at a low
+frame rate and with a short `ex_interp` the start was passed between two
+frames, or passed early in another interval, and the camera sat up to 18 units
+off until the give-up.
 
-At the default `ex_interp 0.1` and a normal frame rate it needs a slow frame
-at the flip: in a 160 fps trace on POST, 0 of 861 snapshots arrived with the
-drawn origin over 1 unit into the interval.
+Still wrong: a hitch that hides snapshots. The hook sees a player's
+two newest snapshots each frame, so a frame longer than two snapshots loses
+the ones between. When a flip is among them, the camera is a few units off
+until the frames are past it, and on a frame longer than `ex_interp` the
+drawn origin can already be inside a pair the hook hasn't seen.
 
-Each waiting step keeps the drawn origin from the frame before its own flip
-arrived. A step queued behind another must not take later frames instead:
-when the first step is given up, the queued one would start from wherever
-the drawn origin had got to, often past its start, and wait out its own
-give-up too (a short crouch on a rising ramp: the camera 18 over standing
-height 0.1 s longer).
-
-Still wrong, filed as #1792:
-
-- **A flip seen late on a slope or stairs**, when the drawn origin comes
-  toward the step's start from the side the step goes to (a crouch at the
-  top of a ramp walked up, a stand-up at the bottom of a ramp crouch-walked
-  down): the frame before is more than 1 unit short of the start and the
-  first frame after a hitch is already inside the step, on the same side, so
-  nothing marks it reached: 18 off for 0.35 s. A wider rule (also reached
-  when the drawn origin is past the start and moved further in since the
-  last frame) fixes those but showed a duck-tap's duck, read as a ground
-  step, before the drawn origin got there. #1900's ground test no longer
-  reads that duck as a step; the wider rule hasn't been measured since.
-- **A crouch under 0.35 s whose crouched origin moves off the down step's
-  end** (a tap, or a short crouch on a rising ramp): the down step is never
-  seen fully crossed and waits for its give-up, the camera up to 18 over
-  standing height.
-- **An early reach:** the drawn origin can pass a step's start while still
-  in an earlier interval (a crouched landing just before a stand-up, a
-  crouch-jump onto a ledge), and the step is read as reached early. Over the
-  survey's demos that put the camera at most 7.4 units off for 0.07-0.2 s;
-  the test `a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most`
-  pins it under 8 units and 0.2 s.
-
-#1792's other case, which it called a jump take-off followed by a crouch,
-was a duck-tap's duck read as a ground crouch: #1900's ground test leaves it
-to the game.
-
-### Measuring the reach rule
+### Measuring it
 
 `goldsrc-hooks/src/spectator_eye/crouch_replay_tests.rs` is an ignored test
-that replays the ease over real HLTV demos, so the next change to the rule
-can be measured the same way:
+that replays the ease over real HLTV demos, so the next change to it can be
+measured the same way:
 
     cargo test --release -p goldsrc-hooks --lib crouch_replay -- --ignored --nocapture
 
@@ -376,9 +340,9 @@ knows the render time says exactly how much of each ground step the drawn
 origin shows; a frame whose `shown` is more than 2 units off it is bad. The
 reference reads ground steps with the ease's own test, so a change to that
 test moves it too. Bad frames without the look-ahead, of 5.1 million
-(20 fps) to 70.8 million (300 fps):
+(20 fps) to 70.8 million (300 fps), as the waiting rule had them:
 
-| fps, hitch chance, seen late, `ex_interp` | dev before #1791 | #1793 as first opened | before #1900 | now |
+| fps, hitch chance, seen late, `ex_interp` | dev before #1791 | #1793 as first opened | before #1900 | before #1792 |
 | --- | --- | --- | --- | --- |
 | 20, none, 0, 0.1 | 20,784 | 17,110 | 16,786 | 14,259 |
 | 20, none, 0.02 s, 0.1 | 42,960 | 18,542 | 18,162 | 15,305 |
@@ -393,11 +357,30 @@ test moves it too. Bad frames without the look-ahead, of 5.1 million
 | 60, 2%, 0.02 s, 0.05 | 483,998 | 21,966 | 20,495 | 18,978 |
 | 144, none, 0.02 s, 0.05 | 1,121,339 | 9,022 | 7,106 | 6,857 |
 
-What is left is mostly #1792's cases. Against #1793 as first opened, the
-steps that keep the frame before their flip are better in every setting;
-the 0-27 worse stretches per setting were all a duck-tap's duck read as a
-ground crouch, which #1900's test no longer does. With the look-ahead the
-`shown` counts are the same to within 4 frames.
+Against #1793 as first opened, the steps that keep the frame before their
+flip are better in every setting; the 0-27 worse stretches per setting were
+all a duck-tap's duck read as a ground crouch, which #1900's test no longer
+does. With the look-ahead the `shown` counts are the same to within 4 frames.
+
+#1792's reading, over the players of the two POV demos in `test-fixtures/`
+(17 player-halves, 0.9 hours, 65,000 to 897,000 frames a setting), not yet
+over the 13 demos:
+
+| fps, hitch chance, seen late, `ex_interp` | before #1792 | now |
+| --- | --- | --- |
+| 20, none, 0.02 s, 0.1 | 32 | 4 |
+| 60, none, 0.02 s, 0.1 | 50 | 0 |
+| 60, 2%, 0.02 s, 0.1 | 73 | 5 |
+| 144, none, 0.02 s, 0.1 | 39 | 0 |
+| 144, 1%, 0.02 s, 0.1 | 51 | 31 |
+| 300, 0.3%, 0.02 s, 0.1 | 22 | 44 |
+| 20, none, 0.02 s, 0.05 | 35 | 2 |
+| 60, 2%, 0.02 s, 0.05 | 79 | 0 |
+| 144, none, 0.02 s, 0.05 | 46 | 0 |
+
+With the origin drawn 0.015 and 0.03 s either side of the time worked out for
+it, 144 fps has 0 bad frames too. What is left, and the one setting that is
+worse, is the hitches that hide snapshots (above).
 
 With the look-ahead the replay also checks the frames where the snapshots
 say the player stands (from 0.2 s after their last flip), against its own
@@ -602,70 +585,88 @@ the engine draws them (the clock minus `ex_interp`) and shows the pitch part
 way between their filled-in ones. Where the two were sent with different
 pitches (a crawl's first or last snapshot), how far along is read off the
 engine's own drawn pitch; two sent alike hold a drawn pitch equal to what
-they sent, and go by the draw time on the `msg_time` clock the line is on
-(by the history's clock the camera stepped up to 2.6 times the line's slope
-between frames, its entries being 0.01 s apart where the messages are
-0.033). A zeroed snapshot's own filled-in pitch is its line read at its
-history entry's time, where the engine draws it, so the pairs either side
-of a run pick the line up where the draw time has it: read at its message
-time, the camera stepped by the line's slope times that gap on the one
-frame it passed from one pair to the next (#1895: PRE `wsod25_grp2_h1_hltv`,
-player 3 at 8:18.5, 0.20 degrees in a 6 ms frame where a crawl went on
-after a pause, 3.6 times the line's slope, and a 0.11 degree step back
-against it). With `ex_interp` under about a message interval (the
-engine's floor is 1000 / `cl_updaterate` ms) the draw time passes each
-newest entry before the next arrives, and the engine does not hold that
-entry meanwhile: it carries on along the newest two, to 1.2 times their
-step, then stops. The 1.2 is from one in-game measurement, not from the
-engine's code: one test run on #2313 (PC step 5, PRE and POST, five crawl
-starts, `ex_interp` 0.02 and 0.01) found the drawn pitch on the line up to
-1.2 times the last step and at exactly 1.2 after that, for up to 7 frames in
-a row (at `wsod25_grp2_h1_hltv` player 3 at 8:19:35 the last two pitches
-sent were 0 and -1.19 view degrees, drawn -1.42), and `cvarlist ex_` listed
-only `ex_interp`, so it is no client setting under the name `ex_extrapmax`
-on either install. Mid-crawl the line is read on past it. When the draw time
-has already passed the last pitch sent's history entry as the crawl's first
-zeroed snapshot is seen, and the look-ahead gave an end for it, even one
-already passed, the line starts at the draw time, from the pitch the engine
-drew there, which the camera is showing, and turns that much faster (#1922:
-in the harness the camera otherwise stepped 2.7 times the line's slope in
-one 6 ms frame at `ex_interp 0.02` and 6.0 times at 0 where a crawl
-started). Starting from the pitch sent instead turned the camera back
-against the line for a frame where the pitch was changing just before the
-crawl: 0.237 degrees, 4 times the slope, at 8:19:35 (#2313's PC step 5).
-This happens at the stock 0.1 too where a snapshot comes late enough that
-the draw time is past the last real one: a gap of about 0.06 s or more
-before the crawl's first zeroed snapshot with history entries 0.041 s before
-their messages, or about 0.1 s with them on their messages (a lag spike).
+they sent, and go by the draw time.
+
+The line is on the history's clock from end to end, the one the engine draws
+on. With its ends on the messages' clock the camera had that much less time
+for the last of the line: up to 3.6 times the line's slope over a crawl's last
+snapshot (#1921), and a step of 0.20 degrees in one 6 ms frame where a crawl
+went on after a pause (#1895: PRE `wsod25_grp2_h1_hltv`, player 3 at 8:18.5).
+What the look-ahead gives for a crawl's end is a message time, though, and
+only to within about 0.02 s, so:
+
+- The line first aims to reach its end 0.04 s before that (at most 0.15 of
+  the line's length, so a short crawl isn't turned through at once). Early
+  costs little: the camera holds the end's pitch until it is drawn. Late had
+  it catch up in one snapshot.
+- The snapshot that ends the crawl arrives about `ex_interp` before it is
+  drawn. From then on the rest of the line is turned to that snapshot's own
+  history entry, from the pitch the camera shows, so it ends where and when
+  the engine draws the end.
+
+With `ex_interp` under about a message interval (the engine's floor is
+1000 / `cl_updaterate` ms) the draw time passes each newest entry before the
+next arrives, and the engine does not hold that entry meanwhile: it carries
+on along the newest two, to 1.2 times their step, then stops. The 1.2 is from
+one in-game measurement, not from the engine's code: one test run on #2313
+(PC step 5, PRE and POST, five crawl starts, `ex_interp` 0.02 and 0.01) found
+the drawn pitch on the line up to 1.2 times the last step and at exactly 1.2
+after that, for up to 7 frames in a row (at `wsod25_grp2_h1_hltv` player 3 at
+8:19:35 the last two pitches sent were 0 and -1.19 view degrees, drawn
+-1.42), and `cvarlist ex_` listed only `ex_interp`, so it is no client
+setting under the name `ex_extrapmax` on either install. Three rules follow
+(#1922):
+
+- **Mid-crawl** the line is read on past the newest entry.
+- **Past the snapshot that ended a crawl** its pitch is held until the next
+  one arrives. The engine's carry-on there runs along the step from the
+  crawl's 0, which the camera never showed: it went 0.62 degrees out and back
+  (`wsod25_ply2_m1_h1_hltv`, player 10 at 6:33:05).
+- **At a crawl's start**, when the draw time has already passed the last
+  pitch sent's entry and the look-ahead gave an end, even one already passed,
+  the line starts at the draw time, from the pitch the engine drew there,
+  which the camera is showing, and turns that much faster. Started at the
+  entry, the camera stepped 2.7 times the line's slope in one 6 ms frame at
+  `ex_interp 0.02` and 6.0 times at 0 (in the harness); started from the
+  pitch sent, it turned back against the line for a frame where the pitch was
+  changing just before the crawl (0.237 degrees, 4 times the slope, at
+  8:19:35). This happens at the stock 0.1 too where a snapshot comes late
+  enough: a gap of about 0.06 s or more before the crawl's first zeroed
+  snapshot with history entries 0.041 s before their messages, or about 0.1 s
+  with them on their messages (a lag spike).
+
 The end already passed is the common case of a crawl that goes on after a
 one-snapshot pause: the look-ahead's lookup runs up to a snapshot behind, so
 on that crawl's first zeroed snapshot it can give the pause itself. Such an
 end gives the line no end, so the camera holds where the engine carried the
 view, and the real end, a snapshot later as a rule, starts the line again
 from there with no step. Holding the pitch sent there turned the camera back
-a fifth of the pause's step in one frame, as on dev (0.60 view degrees at
-`wsod25_grp2_h1_hltv` player 3 at 8:19:55, #2313's PC step 5). The
-trade-off: were no end to come after the passed one (the crawl runs past the
-look-ahead), the camera would hold that carry-on, up to a fifth (a fifth at
-`ex_interp` 0.02 and below) of the pause's step past the pitch sent, for the
-crawl. With no end given at all (a crawl longer than the 8 s look-ahead
-until its end comes into view, or a
-look-ahead with nothing for that stretch) the line holds the pitch sent, as
-it always did: the engine's carry-on there is often along the step from the
-crawl before's 0 to a pause's pitch, an artifact, so the camera steps back
-to the pitch sent in one frame, as before #1922, and the line starts again
-from there when the end comes into view. Otherwise, as at the
-stock 0.1 with snapshots at their usual interval, the line starts at the
-message and the camera turns from the last real snapshot's history entry,
-as before. The engine's carry-on past a crawl's last snapshot is left as it
-draws it (#1921). A
-drawn pitch that the clock's pair doesn't hold but the pair before or
+a fifth of the pause's step in one frame (0.60 view degrees at
+`wsod25_grp2_h1_hltv` player 3 at 8:19:55, #2313's PC step 5). The trade-off:
+were no end to come after the passed one (the crawl runs past the
+look-ahead), the camera would hold that carry-on, up to a fifth of the
+pause's step past the pitch sent, for the crawl. With no end given at all (a
+crawl longer than the 8 s look-ahead until its end comes into view, or a
+look-ahead with nothing for that stretch) the line holds the pitch sent: the
+engine's carry-on there is often along the step from the crawl before's 0 to
+a pause's pitch, an artifact, so the camera steps back to the pitch sent in
+one frame, and the line starts again from there when the end comes into view.
+Otherwise, as at the stock 0.1 with snapshots at their usual interval, the
+line starts at the last real snapshot's history entry.
+
+Measured on made-up crawls (400 for each of six lengths from 1 to 60 snapshots,
+the end known to within 0.02 s), the fastest frame against the line's own
+slope: at `ex_interp 0.1` it was up to 5.6 times before #1921 and is at most
+1.4. At 0.02 the median was 3 to 40 times, longer crawls worst, and is 1.03 to
+2; the most is 2.4 from 6 snapshots up. A crawl of 1 to 3 snapshots at 0.02 can
+still be 4 to 6 times, since most of it is drawn before its end has arrived.
+
+A drawn pitch that the clock's pair doesn't hold but the pair before or
 after does is taken as drawn from that pair: the engine's draw time runs
-up to a snapshot from the estimate (by the clock
-alone the camera dipped 0.8 degrees for two frames at a crawl's start on
+up to a snapshot from the estimate (by the clock alone the camera dipped 0.8 degrees for two frames at a crawl's start on
 PRE, and 1.5 degrees for a frame each time a crawl's 0 flickered in at 100
-updates a second on POST). A frame with no zeroed snapshot around it keeps
-exactly the engine's value. A draw time older than anything kept (after a
+updates a second on POST). A frame with no zeroed snapshot around it, and not just
+after a crawl's end (above), keeps exactly the engine's value. A draw time older than anything kept (after a
 seek or a switch of player only the newest is) is left alone, unless that
 snapshot is filled in and the engine already draws what it sent: then it
 gets the filled-in pitch at once. Just after a switch the engine's clock can
@@ -701,6 +702,10 @@ and the one put in its place.
 
 ### Not covered
 
+- **An engine drawing well off its clock.** The made-up crawls above draw
+  exactly at the clock less `ex_interp`. Drawn 0.03 s off it throughout, a
+  crawl's first and last snapshots still step several times the line's slope,
+  as they did before #1921.
 - **The pitch between the two ends.** The straight line is a guess: a
   player who looks down and back up mid-crawl shows neither (the p99 and
   max above; `solifotw-hopper2` crawls looking far down and turns, 12.02
