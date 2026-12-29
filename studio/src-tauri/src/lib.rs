@@ -18,6 +18,7 @@ mod capture_manager;
 mod capture_room_manager;
 mod capture_room_partial;
 mod catch_up_drives;
+mod catch_up_forget;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
@@ -330,6 +331,7 @@ pub fn run() {
             read_cfg_commands,
             check_engine_processes,
             batch_catch_up::catch_up_unwatched_batches,
+            catch_up_forget::forget_waiting_clips,
             batch_project::set_batch_project,
             batch_close::wait_for_batch_start,
             kill_engine_processes,

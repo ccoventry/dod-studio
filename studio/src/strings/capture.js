@@ -147,6 +147,14 @@ export const CAPTURE_STRINGS = {
     noneChecked: (n, folders) => `A capture batch ran while DoD Studio was closed, but its ${plural(n, 'clip', `${n} clips`)} could not be checked: ${clipsOutOfReach(n, folders)}`,
     someNotChecked: (n, folders) => ` ${n} more could not be checked: ${clipsOutOfReach(n, folders)}`,
     OTHERS_CHECKED: ' Its other clips were checked at an earlier start.',
+    // Giving up those clips, from that message (catch_up_forget.js).
+    forgetButton: (n) => `Forget ${plural(n, 'this clip', 'these clips')}`,
+    forgetTitle: (n) => `Forget ${counted(n, 'clip', 'clips')}?`,
+    forgetMessage: (n, folders) => `DoD Studio stops waiting for ${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')} to check ${plural(n, 'this clip', 'these clips')}, and stops saying so at each start. No video is deleted.\n\n`
+      + `If the drive comes back, the highlights in ${plural(n, 'it', 'them')} are not marked Captured: you would set their Status yourself.`,
+    forgotten: (n) => `Forgot ${counted(n, 'clip', 'clips')}: DoD Studio won't look for ${plural(n, 'it', 'them')} again. No video was deleted.`,
+    FORGET_NONE_LEFT: 'Nothing to forget: these clips no longer wait for a drive. Another DoD Studio window has checked or forgotten them.',
+    notForgotten: (err) => `The clips were not forgotten: ${err}`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',

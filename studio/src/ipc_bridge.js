@@ -1777,6 +1777,16 @@ export async function catchUpUnwatchedBatches() {
     });
 }
 
+/** Gives up the clips of the batch `sessionId` that wait for a drive
+ *  (catch_up_forget.js). Resolves to how many did. */
+export async function forgetWaitingClips(sessionId) {
+  return invoke("forget_waiting_clips", { sessionId })
+    .catch((err) => {
+      console.error("IPC Execution Error (forget_waiting_clips):", err);
+      throw err;
+    });
+}
+
 /** Tells the batch running now, if one is, that its project is saved in
  *  `path`, so it is marked there when Studio closes before it ends. The save
  *  itself is done: a failure is only logged. */

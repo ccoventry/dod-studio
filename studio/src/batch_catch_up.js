@@ -20,7 +20,8 @@
 // A batch with clips on a drive that isn't there, its own or the project's,
 // comes back at the next start with those clips alone (`unchecked`,
 // catch_up_drives.rs): the others are dealt with now, once, and nothing is
-// said of the rest but why.
+// said of the rest but why. The message has a button to give those up
+// (catch_up_forget.js), and stays until it is answered or closed.
 //
 // A batch that is caught up on in the open queue also has its captured
 // highlights unticked there (batch_untick.js), as at the end of a watched one.
@@ -41,6 +42,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
 import { createBatchUntick } from './batch_untick.js';
+import { createForgetClips } from './catch_up_forget.js';
 import { batchCaughtUp } from './batch_results.js';
 import { allHighlights } from './set_aside.js';
 
@@ -224,7 +226,7 @@ const defaultIo = {
  *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
  *   the open project when the marks are its only change. `io` swaps the IPC,
  *   the toasts, the activity log (`io.log`) and Last Batch (`io.showResult`) out in
- *   tests, `resume` the offer.
+ *   tests, `resume` the offer, `forgetClips` the button that gives clips up.
  *   `untick`'s own callback must not mark the project: applyBatch marks it once
  *   for the marks and the unticks together, and a second mark stops the save
  *   (#1984).
@@ -238,6 +240,7 @@ export function createBatchCatchUp({
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resumeIo, // the offer's dialog and toasts, for tests
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
+  forgetClips = createForgetClips({ toast: io.toast }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
@@ -276,10 +279,16 @@ export function createBatchCatchUp({
     while (isLoading()) await io.wait(LOADING_POLL_MS);
   }
 
+  /** Toasts what came of `batch`, with `note` after it. */
+  function tell(batch, result, note = '', kind = toastKind(batch, result)) {
+    const text = `${caughtUpText(batch, result)}${note}`;
+    if (batch.unchecked > 0) io.toast(text, kind, 0, { sticky: true, action: forgetClips.actionFor(batch) });
+    else io.toast(text, kind);
+  }
+
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
   function reportFile(batch, { result, note, failed }) {
-    io.toast(`${caughtUpText(batch, result)}${note}`,
-      failed ? 'error' : toastKind(batch, result));
+    tell(batch, result, note, failed ? 'error' : undefined);
     return failed ? null : result;
   }
 
@@ -293,7 +302,7 @@ export function createBatchCatchUp({
     if (!(batch.blocks || []).some((block) => block.captured)) {
       const result = applyCaughtUpBatch(batch, [], {});
       logLine(STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG);
-      io.toast(caughtUpText(batch, result), toastKind(batch, result));
+      tell(batch, result);
       return result;
     }
     const project = batch.project_path;
@@ -324,7 +333,7 @@ export function createBatchCatchUp({
     else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
     else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
     logLine(line);
-    io.toast(`${caughtUpText(batch, result)}${note}`, toastKind(batch, result));
+    tell(batch, result, note);
     return result;
   }
 
