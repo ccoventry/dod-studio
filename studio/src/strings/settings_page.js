@@ -53,6 +53,7 @@ export const SETTINGS_PAGE_STRINGS = {
       updateChecks: { label: 'Look for updates' },
       log: { label: 'Activity log', hint: 'What Studio did today, for when something went wrong' },
       clearLogs: { label: 'Clear old logs automatically' },
+      setupUse: { label: 'What you use Studio for', hint: 'Decides what Setup asks for. Nothing is hidden or switched off.' },
       newLook: { label: 'New look (unfinished)' },
 
       captureMode: { label: 'Capture with' },
