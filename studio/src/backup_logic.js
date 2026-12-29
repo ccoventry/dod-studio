@@ -50,33 +50,41 @@ export function stateTitle(demo) {
 
 /// What to say of a demo that went bad where no line of a copy does, or ''.
 export function wentBadNote(demo) {
-  return demo.went_bad && !demo.told_by_copy ? S.DEMO_WENT_BAD : '';
+  return demo.went_bad && !demo.has_good_copy ? S.DEMO_WENT_BAD : '';
 }
 
+/// A demo's state by its copies alone: one that went bad can be repaired by now.
+const stateOfCopies = (demo) => demoState({ ...demo, went_bad: false });
+
 /// The demos Back Up copies, in the order they were found: the ones with no
-/// backup or none for sure, and with `sizeToo` those with only a size match. One
-/// that went bad would only look backed up by its own damaged copy.
+/// backup or none for sure, and with `sizeToo` those with only a size match. Not
+/// one that went bad and has a good copy, or one to compare it with: beside its
+/// own damaged copy it would look backed up. With none, that is all there is of
+/// it, and copyQuestion asks.
 export function demosToCopy(demos, sizeToo = false) {
   const states = ['missing', 'doubt', ...(sizeToo ? ['size'] : [])];
-  return demos.filter((d) => states.includes(demoState(d)) && !d.went_bad);
+  return demos.filter((d) => states.includes(stateOfCopies(d)) && !(d.went_bad && d.has_good_copy));
 }
 
 /// The demos Compare in Full compares, each with the copies it tries: the ones
 /// that look backed up, and those that went bad and may be repaired by now.
 export function demosToCompare(demos) {
-  return demos.filter((d) => demoState({ ...d, went_bad: false }) === 'ends').map((d) => ({
+  return demos.filter((d) => stateOfCopies(d) === 'ends').map((d) => ({
     demo: d.path,
     copies: d.copies.filter((c) => c.likeness === 'ends' && !c.may_be_demo).map((c) => c.path),
   }));
 }
 
 /// The demos with a sure copy, each with all the copies that Read Backups Again
-/// reads: those, and any that only looks like one, which Compare in Full leaves
-/// alone beside a sure one.
+/// reads: those, any that only looks like one, which Compare in Full leaves alone
+/// beside a sure one, and any that was no good, which may be repaired by now.
 export function demosToReadAgain(demos) {
-  return demos.filter((d) => sureCopies(d).length).map((d) => ({
+  return demos.filter((d) => !d.went_bad && sureCopies(d).length).map((d) => ({
     demo: d.path,
-    copies: d.copies.filter((c) => c.likeness !== 'size_only' && !c.may_be_demo).map((c) => c.path),
+    copies: [
+      ...d.copies.filter((c) => c.likeness !== 'size_only' && !c.may_be_demo),
+      ...(d.no_backup ?? []).filter((c) => c.found !== 'the_demo'),
+    ].map((c) => c.path),
   }));
 }
 
@@ -152,12 +160,14 @@ export function roomLine(toCopy, target) {
 }
 
 /// What to ask before copying `toCopy`, or '' when the click is answer enough:
-/// a download from the cloud, or backup folders the check didn't look in
+/// a download from the cloud, a demo that went bad, or backup folders the check didn't look in
 /// (`notLookedIn`), connected since or not.
 export function copyQuestion(toCopy, notLookedIn) {
   const inCloud = toCopy.filter((d) => d.in_cloud);
   const reasons = [];
   if (inCloud.length) reasons.push(S.confirmCloud(inCloud.length, gbOrMbText(bytesOf(inCloud))));
+  const wentBad = toCopy.filter((d) => d.went_bad).length;
+  if (wentBad) reasons.push(S.confirmWentBad(wentBad));
   if (notLookedIn.length) reasons.push(S.confirmNotLookedIn(notLookedIn));
   return reasons.length ? [...reasons, S.CONFIRM_QUESTION].join(' ') : '';
 }
@@ -214,11 +224,21 @@ export function afterCompare(demos, report) {
     if (!compared.length) return { ...demo, went_bad, failed };
     const found = new Map(compared.map((c) => [c.copy, c]));
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
+    const isNew = (c) => c.found === 'same' && !demo.copies.some((copy) => copy.path === c.copy);
+    copies.push(...compared.filter(isNew).map((c) => wholeCopy(c.copy, c.read_whole_at)));
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
-    const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, told_by_copy: demo.told_by_copy || has(WENT_BAD), failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
+    const no_backup = [
+      ...(demo.no_backup ?? []).filter((c) => !found.has(c.path)),
+      ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found })),
+    ];
+    return {
+      ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, has_good_copy: went_bad && (!!demo.has_good_copy || has(WENT_BAD)), failed, copies, no_backup,
+    };
   });
 }
+
+/** A copy at `path` with every byte the same, all of it read at `read_whole_at`. */
+const wholeCopy = (path, read_whole_at) => ({ path, likeness: 'whole', read_whole_at, may_be_demo: false });
 
 /** `copy` after the compare that `result` is of, or null when it is no backup. */
 function compareResult(copy, result) {
@@ -258,8 +278,9 @@ function againEnd(report, elapsed) {
 }
 
 /// What a row says beside one of its copies: how sure it is, where that isn't
-/// what the row's own state says of it.
+/// what the row's own state says of it. A demo that went bad has its own line.
 export function copyNote(demo, copy) {
+  if (demo.went_bad) return '';
   const own = copyState(copy);
   return own === demoState(demo) ? '' : S.COPY_NOTE[own] ?? '';
 }
@@ -274,8 +295,7 @@ export function afterCopy(demos, report, now = Date.now()) {
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      const copy = { path: to, likeness: 'whole', read_whole_at: Math.floor(now / 1000), may_be_demo: false };
-      return { ...demo, in_cloud: false, failed: '', copies: [copy, ...demo.copies] };
+      return { ...demo, in_cloud: false, failed: '', copies: [wholeCopy(to, Math.floor(now / 1000)), ...demo.copies] };
     }
     return failures.has(demo.path) ? { ...demo, failed: S.notCopied(failures.get(demo.path)) } : demo;
   });

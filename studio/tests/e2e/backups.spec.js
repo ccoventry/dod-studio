@@ -310,9 +310,27 @@ test('a backed up demo gives the day, and its backups can be read again', async 
 
 test('a copy that an earlier compare found different is still named after a new check', async ({ page }) => {
   await openTab(page);
-  await check(page, found([demo('flash.dem', [], { no_backup: [`\\\\?\\${USB}\\flash.dem: keep both until you know which.`] })]));
+  await check(page, found([demo('flash.dem', [], { no_backup: [{ path: `${USB}\\flash.dem`, why: `\\\\?\\${USB}\\flash.dem: keep both until you know which.` }] })]));
   await expect(rows(page).locator('.backup-state')).toHaveText('Not backed up');
   await expect(rows(page).locator('.backup-failed')).toHaveText(`${USB}\\flash.dem: keep both until you know which.`);
+});
+
+test('a demo that went bad is named after a new check, and backed up only when asked', async ({ page }) => {
+  await openTab(page);
+  const copy = { path: `${USB}\\flash.dem`, likeness: 'ends' };
+  const told = { path: copy.path, why: 'Keep that copy.' };
+  await check(page, found([
+    demo('flash.dem', [copy], { went_bad: true, has_good_copy: true, no_backup: [told] }),
+    demo('kalt.dem', [], { went_bad: true }),
+  ]));
+  await expect(status(page)).toContainText('2 demos: 0 backed up, 2 not backed up (2 went bad).');
+  await expect(rows(page).locator('.backup-state')).toHaveText(['Not backed up', 'Not backed up']);
+  await expect(rows(page).nth(0).locator('.backup-failed')).toHaveText('Keep that copy.');
+  await expect(rows(page).nth(1).locator('.backup-failed')).toContainText('This demo is not what it was');
+  await expect(page.locator('#backup-compare-btn')).toHaveText('Compare 1 Demo in Full');
+  await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 1 Demo');
+  await page.click('#backup-copy-btn');
+  await expect(page.locator('#themed-confirm-message')).toContainText('no good copy was found');
 });
 
 test('a place that was not compared in full says so beside one that was', async ({ page }) => {

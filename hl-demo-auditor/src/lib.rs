@@ -24,7 +24,7 @@ pub use analysis::fnv1a::{Fnv1a, fnv1a_hash};
 pub use archive::{ContentHasher, ZipDemoEntry, ZipRef};
 pub use backup::{ArchiveListing, ArchivedCopy, Backup, BackupIndex};
 pub use folder_backup::{
-    BackupSearch, DemoStatus, DifferentFile, FolderBackups, FolderCopy, Likeness,
+    BackupSearch, Damaged, DemoStatus, DifferentFile, FolderBackups, FolderCopy, Likeness,
     find_folder_backups,
 };
 pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry};

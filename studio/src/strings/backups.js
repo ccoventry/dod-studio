@@ -6,6 +6,9 @@ import { counted, plural } from '../plural.js';
 const demos = (n) => counted(n, 'demo', 'demos');
 const shownAndMore = (shown, more) => `${shown.join(', ')}${more ? ` and ${more} more` : ''}`;
 
+// How many of the demos that aren't backed up went bad.
+const wentBadPart = (n) => (n ? ` (${n} went bad)` : '');
+
 // What Read Backups Again found that is no good, for the status line.
 function badParts(wentBad, noBackup) {
   const parts = [];
@@ -56,7 +59,7 @@ export const BACKUPS_STRINGS = {
     },
     COMPARE_BUTTON: 'Compare in Full',
     compareButton: (n) => `Compare ${counted(n, 'Demo', 'Demos')} in Full`,
-    COMPARE_TITLE: 'Reads the demos that look backed up and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    COMPARE_TITLE: 'Reads the demos that look backed up, those that went bad, and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     AGAIN_BUTTON: 'Read Backups Again',
     againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
     AGAIN_TITLE: 'Reads every backed up demo and all its copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
@@ -88,14 +91,14 @@ export const BACKUPS_STRINGS = {
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
-    WENT_BAD_TITLE: 'This demo went bad since its backup was compared, so the backup is no copy of it as it is now. Keep the backup: it is the good one.',
+    WENT_BAD_TITLE: 'This demo is not what it was when Studio read it before, so what was a copy of it is none of it as it is now. The line beside it says what to do.',
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     // Under "Backed up".
     readOn: (on) => `read in full ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
-    DEMO_WENT_BAD: 'This demo is not what it was when Studio compared it before: it was damaged on its drive, or changed. Keep its backups. Once you have copied one over it, compare it in full.',
+    DEMO_WENT_BAD: 'This demo is not what it was when Studio read it before: it was damaged on its drive, or changed. If you have a backup of it from before, keep that and copy it over the demo. Then check the backups again and compare it in full.',
     notCompared: (why) => `Not compared: ${why}`,
     // Under a copy's path, where the row's state doesn't say it.
     COPY_NOTE: {
@@ -119,8 +122,8 @@ export const BACKUPS_STRINGS = {
     CHECK_CANCELLED: 'Cancelled. Nothing was listed.',
 
     // The status line after a check.
-    checked: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable }) => {
-      const parts = [`${backedUp} backed up`, `${missing} not backed up`];
+    checked: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable, wentBad }) => {
+      const parts = [`${backedUp} backed up`, `${missing} not backed up${wentBadPart(wentBad)}`];
       if (looks) parts.push(counted(looks, 'looks backed up', 'look backed up'));
       if (sizeOnly) parts.push(counted(sizeOnly, 'size match', 'size matches'));
       if (inDoubt) parts.push(`${inDoubt} not sure`);
@@ -176,15 +179,16 @@ export const BACKUPS_STRINGS = {
     CONFIRM_OK: 'Back Up',
     confirmCloud: (n, size) => `${demos(n)} (${size}) ${plural(n, 'is', 'are')} only in the cloud, so backing ${plural(n, 'it', 'them')} up downloads ${plural(n, 'it', 'them')} first.`,
     confirmNotLookedIn: (folders) => `The check didn't look in ${folders.join(', ')}, which ${plural(folders.length, 'wasn\'t', 'weren\'t')} connected, so demos that are only backed up there get another copy.`,
+    confirmWentBad: (n) => `${demos(n)} went bad: ${plural(n, 'it isn\'t what it was', 'they aren\'t what they were')} when Studio read ${plural(n, 'it', 'them')} before, and no good copy was found. If there is one on a drive that isn't connected, connect that and check again first.`,
     CONFIRM_QUESTION: 'Back up anyway?',
 
-    footer: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable }) => [
+    footer: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable, wentBad }) => [
       `Demos checked: ${total}`,
       `Backed up: ${backedUp}`,
       looks && `Looks backed up: ${looks}`,
       sizeOnly && `Size match: ${sizeOnly}`,
       inDoubt && `Not sure: ${inDoubt}`,
-      `Not backed up: ${missing}`,
+      `Not backed up: ${missing}${wentBadPart(wentBad)}`,
       unreadable && `Couldn't be read: ${unreadable}`,
     ].filter(Boolean).join(' | '),
 

@@ -76,6 +76,12 @@ fn found(report: &CompareReport) -> Vec<Found> {
 }
 
 /// Changes `demo`'s date, as a tool that touches files does.
+/// What a scan says of the files that are no backup of its first demo.
+fn told(scan: &Scan) -> Vec<&str> {
+    let no_backup = scan.demos[0].no_backup.iter();
+    no_backup.map(|file| file.why.as_str()).collect()
+}
+
 fn touch(demo: &Path, at: SystemTime) {
     let file = fs::File::options().write(true).open(demo).unwrap();
     file.set_modified(at).unwrap();
@@ -116,8 +122,8 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
     assert_eq!(likeness(&scan), [None, Some(Likeness::Whole)]);
     // And the next check still says which file to keep.
     let warned = &scan.demos[0].no_backup;
-    assert!(warned[0].contains("Keep both"), "{warned:?}");
-    assert_eq!(warned, &Vec::from_iter(why));
+    assert!(warned[0].why.contains("Keep both"), "{warned:?}");
+    assert_eq!(told(&scan), Vec::from_iter(why));
     assert_eq!(scan.demos[1].no_backup.len(), 0);
     assert!(scan.demos[1].copies[0].read_whole_at.is_some());
 }
@@ -734,7 +740,7 @@ fn a_backup_that_went_bad_since_is_found_when_it_is_read_again() {
     let scan = f.scan();
     assert_eq!(whole(&scan), [Likeness::Whole]);
     // The next check still knows which of the two it is.
-    assert_eq!(scan.demos[0].no_backup, whys(&report));
+    assert_eq!(told(&scan), whys(&report));
 }
 
 #[test]
@@ -770,7 +776,7 @@ fn a_demo_that_went_bad_since_is_told_from_its_good_backups() {
     assert!(f.scan().demos[0].went_bad);
     // Repaired as the row says, with the same date, it is backed up again.
     spoil(&demo, &long_demo(1));
-    assert_eq!(found(&compare(&f, &pair)), [Found::Same]);
+    assert_eq!(found(&compare(&f, &pair)), [Found::Same; 2]);
     let good = f.scan();
     assert_eq!(good.demos[0].copies[0].likeness, Likeness::Whole);
     assert!(!good.demos[0].went_bad);
@@ -1138,7 +1144,11 @@ fn where_both_went_bad_neither_is_called_the_good_one() {
     let report = read_again(&f, &pair);
     assert_eq!(found(&report), [Found::Different]);
     assert!(whys(&report)[0].contains("Keep both"));
-    assert_eq!(report.went_bad, Vec::<String>::new());
+    assert_eq!(report.went_bad, [text(&demo)]);
+    // Nor by the next check, which offers to compare them once one is repaired.
+    let scan = f.scan();
+    assert!(scan.demos[0].went_bad && !scan.demos[0].has_good_copy);
+    assert_eq!(scan.demos[0].copies[0].likeness, Likeness::Ends);
 }
 
 /// A bad sector that a repair of the drive replaced.
@@ -1212,7 +1222,7 @@ fn a_backup_whose_start_went_bad_is_named_at_the_next_check_too() {
     let report = read_again(&f, &pair);
     let scan = f.scan();
     assert_eq!(scan.demos[0].copies, []);
-    assert_eq!(scan.demos[0].no_backup, whys(&report));
+    assert_eq!(told(&scan), whys(&report));
     assert!(whys(&report)[0].contains("the copy was damaged"));
 }
 
@@ -1257,34 +1267,132 @@ fn a_bad_backup_is_saved_also_when_its_demo_changed_meanwhile() {
     assert!(known.is_some(), "a Studio closed here knows it changed");
 }
 
-/// Another part of Studio read all of it, say to tell two demos apart. Were
-/// that remembered, a repair would never show.
-#[test]
-fn a_demo_that_went_bad_stays_so_when_something_else_reads_it() {
-    let f = Folders::new("again_bad_read_elsewhere");
+/// Has another part of Studio read all of `path`, say to tell two demos apart.
+fn read_elsewhere(f: &Folders, path: &Path) {
+    let canonical = hl_demo_auditor::canonical_unopened(path);
+    let stamp = hl_demo_auditor::stamp_unopened(path).unwrap();
+    let hashes = hl_demo_auditor::content_hashes(path).unwrap();
+    let mut cache = audit_keys::load(&f.cache_file());
+    cache.remember_contents(&canonical, stamp, hashes);
+    assert!(audit_keys::save(&mut cache, &f.cache_file()));
+}
+
+/// A demo with one backup, both read whole and the same.
+fn backed_up_demo(tag: &str) -> (Folders, PathBuf, PathBuf) {
+    let f = Folders::new(tag);
     let demo = f.write("demos/a.dem", &long_demo(1));
     let copy = f.write("backup/a.dem", &long_demo(1));
-    let pair = [with_copies(&demo, &[&copy])];
-    read_again(&f, &pair);
+    let report = read_again(&f, &[with_copies(&demo, &[&copy])]);
+    assert_eq!(found(&report), [Found::Same]);
+    (f, demo, copy)
+}
+
+/// Whether the first demo went bad, has its good copy there, and what is said.
+fn verdict(scan: &Scan) -> (bool, bool, Vec<&str>) {
+    let demo = &scan.demos[0];
+    (demo.went_bad, demo.has_good_copy, told(scan))
+}
+
+#[test]
+fn a_demo_that_something_else_read_damaged_is_named() {
+    let (f, demo, copy) = backed_up_demo("again_bad_read_elsewhere");
     spoil(&demo, &damaged());
-    read_again(&f, &pair);
-    let read_elsewhere = || {
-        let canonical = hl_demo_auditor::canonical_unopened(&demo);
-        let stamp = hl_demo_auditor::stamp_unopened(&demo).unwrap();
-        let hashes = hl_demo_auditor::content_hashes(&demo).unwrap();
-        let mut cache = KeyCache::load(&f.cache_file());
-        cache.remember_contents(&canonical, stamp, hashes);
-        cache.save(&f.cache_file()).unwrap();
-    };
-    read_elsewhere();
+    read_elsewhere(&f, &demo);
     let bad = f.scan();
-    assert!(bad.demos[0].went_bad);
+    let good_copy = messages::demo_went_bad(copy.display());
+    assert_eq!(verdict(&bad), (true, true, vec![good_copy.as_str()]));
     assert_eq!(bad.demos[0].copies[0].likeness, Likeness::Ends);
+    // Remembered as it was read, a repair by hand would never show.
     spoil(&demo, &long_demo(1));
-    read_elsewhere();
+    assert_eq!(
+        found(&compare(&f, &[with_copies(&demo, &[&copy])])),
+        [Found::Same]
+    );
     let good = f.scan();
-    assert!(!good.demos[0].went_bad);
+    assert_eq!(verdict(&good), (false, false, vec![]));
     assert_eq!(good.demos[0].copies[0].likeness, Likeness::Whole);
+    // And the damaged one of the two is the copy, where that was read.
+    spoil(&copy, &damaged());
+    read_elsewhere(&f, &copy);
+    let bad_copy = messages::copy_went_bad(copy.display());
+    assert_eq!(verdict(&f.scan()), (false, false, vec![bad_copy.as_str()]));
+}
+
+/// Its good copy is on a stick that isn't connected.
+#[test]
+fn a_demo_that_went_bad_is_named_also_when_its_backup_is_not_there() {
+    let (f, demo, copy) = backed_up_demo("again_bad_no_backup");
+    spoil(&demo, &damaged());
+    read_again(&f, &[with_copies(&demo, &[&copy])]);
+    let away = f.path("away.dem");
+    fs::rename(&copy, &away).unwrap();
+    let alone = f.scan();
+    assert_eq!(verdict(&alone), (true, false, vec![]));
+    assert_eq!(alone.demos[0].copies, []);
+    // Backed up all the same, it is no less damaged.
+    let damaged_copy = f.write("backup/b.dem", &damaged());
+    read_elsewhere(&f, &damaged_copy);
+    let copied = f.scan();
+    assert_eq!(verdict(&copied), (true, false, vec![]));
+    assert_eq!(copied.demos[0].copies[0].likeness, Likeness::Ends);
+    // With the stick back, comparing it with both finds the good one.
+    fs::rename(&away, &copy).unwrap();
+    let pair = [with_copies(&demo, &[&damaged_copy, &copy])];
+    let report = compare(&f, &pair);
+    assert_eq!(found(&report), [Found::Same, Found::DemoWentBad]);
+    assert_eq!(report.went_bad, [text(&demo)]);
+    let good_copy = messages::demo_went_bad(copy.display());
+    assert_eq!(verdict(&f.scan()), (true, true, vec![good_copy.as_str()]));
+}
+
+/// The first compare read a damaged file, which was then repaired by hand.
+#[test]
+fn a_file_repaired_after_its_first_read_is_known_when_it_goes_bad_again() {
+    for is_demo in [true, false] {
+        let f = Folders::new(&format!("again_bad_first_{is_demo}"));
+        let demo = f.write("demos/a.dem", &long_demo(1));
+        let copy = f.write("backup/a.dem", &long_demo(1));
+        let pair = [with_copies(&demo, &[&copy])];
+        let bad = if is_demo { &demo } else { &copy };
+        spoil(bad, &damaged());
+        assert_eq!(found(&compare(&f, &pair)), [Found::Different]);
+        spoil(bad, &long_demo(1));
+        assert_eq!(found(&read_again(&f, &pair)), [Found::Same]);
+        assert_eq!(verdict(&f.scan()), (false, false, vec![]));
+        spoil(bad, &damaged());
+        let expected = match is_demo {
+            true => (Found::DemoWentBad, messages::demo_went_bad(copy.display())),
+            false => (Found::Different, messages::copy_went_bad(copy.display())),
+        };
+        let report = read_again(&f, &pair);
+        assert_eq!(found(&report), [expected.0]);
+        assert_eq!(whys(&report), [expected.1.as_str()]);
+        assert_eq!(
+            verdict(&f.scan()),
+            (is_demo, is_demo, vec![expected.1.as_str()])
+        );
+    }
+}
+
+/// It is on the disk that the copy is read, but the demo holds it up.
+#[test]
+fn a_damaged_copy_beside_a_good_one_counts_again_once_it_is_repaired() {
+    let (f, demo, copy) = backed_up_demo("again_repaired_beside");
+    let other = f.write("backup/b.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy, &other])];
+    read_again(&f, &pair);
+    spoil(&other, &damaged());
+    assert_eq!(
+        found(&read_again(&f, &pair)),
+        [Found::Same, Found::Different]
+    );
+    assert_eq!(f.scan().demos[0].no_backup[0].path, text(&other));
+    spoil(&other, &long_demo(1));
+    assert_eq!(found(&read_again(&f, &pair)), [Found::Same; 2]);
+    let scan = f.scan();
+    assert_eq!(verdict(&scan), (false, false, vec![]));
+    let likeness = scan.demos[0].copies.iter().map(|c| c.likeness);
+    assert_eq!(Vec::from_iter(likeness), [Likeness::Whole; 2]);
 }
 
 /// A check may read the damaged demo before it is repaired.

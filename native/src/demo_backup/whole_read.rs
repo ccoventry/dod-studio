@@ -137,10 +137,14 @@ impl ReadWhole {
     }
 
     /// What an earlier read of all of `path` left in `cache`, if the file is as
-    /// it was then.
+    /// it was then. Not of one that went bad: repaired, it has the same size and
+    /// time.
     pub(super) fn remembered(path: &Path, cache: &KeyCache) -> Option<Self> {
         let stamp = stamp_unopened(path)?;
         let entry = cache.sure_entry(&canonical_unopened(path), stamp)?;
+        if entry.went_bad {
+            return None;
+        }
         let hashes = ContentHashes {
             size: entry.size,
             head: entry.head,
@@ -157,7 +161,7 @@ impl ReadWhole {
     /// Keeps it in `cache` for the next scan, under the name the scan looks
     /// `path` up by.
     pub(super) fn remember(self, path: &Path, cache: &mut KeyCache) {
-        cache.remember_compared(&canonical_unopened(path), self.stamp, self.hashes);
+        cache.remember_contents(&canonical_unopened(path), self.stamp, self.hashes);
     }
 }
 

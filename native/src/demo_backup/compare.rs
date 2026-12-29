@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use hl_demo_auditor::{ContentHashes, KeyCache, canonical_unopened, stamp_unopened};
+use hl_demo_auditor::{ContentHashes, KeyCache, KeyEntry, canonical_unopened, stamp_unopened};
 use serde::{Deserialize, Serialize};
 
 use super::copy::FailedDemo;
@@ -330,6 +330,13 @@ impl From<CompareError> for NotCompared {
     }
 }
 
+/// A file that a compare job read itself.
+struct ReadNow {
+    whole: ReadWhole,
+    /// The hash it had before ([`KeyEntry::held_before`]).
+    held_before: Option<u64>,
+}
+
 /// One compare job under way.
 struct CompareJob<'a, 't> {
     /// The folders with demos and the backup folders.
@@ -339,8 +346,7 @@ struct CompareJob<'a, 't> {
     at: CompareProgress,
     /// The sizes of the demos before this one.
     finished_bytes: u64,
-    /// The files this job read itself, with what was remembered of each before.
-    read_now: HashMap<PathBuf, Option<u64>>,
+    read_now: HashMap<PathBuf, ReadNow>,
     /// The files of the demo at hand that were or are read again.
     reading: Vec<PathBuf>,
 }
@@ -374,22 +380,39 @@ impl CompareJob<'_, '_> {
         self.reading.clear();
         let ended = self.compare_copies(demo, size);
         let results = &self.report.compared[compared..];
-        let has = |found: Found| results.iter().any(|c| c.found == found);
         let path = Path::new(&demo.demo);
-        let is_unexplained = !has(Found::Same) && !has(Found::Different) && self.has_changed(path);
-        if has(Found::DemoWentBad) || is_unexplained {
+        let same = results.iter().filter(|c| c.found == Found::Same);
+        let same: Vec<PathBuf> = same.map(|c| PathBuf::from(&c.copy)).collect();
+        let has_good_copy = results.iter().any(|c| c.found == Found::DemoWentBad);
+        if has_good_copy || (same.is_empty() && self.has_changed(path)) {
             self.report.went_bad.push(demo.demo.clone());
-            self.tools.cache.demo_went_bad(&canonical_unopened(path));
+        } else if !same.is_empty() {
+            same.iter().for_each(|copy| self.found_good(copy));
+            self.found_good(path);
         }
         ended
     }
 
+    /// Has the next scan take `path` for what it is now.
+    fn found_good(&mut self, path: &Path) {
+        if let Some(stamp) = stamp_unopened(path) {
+            let path = canonical_unopened(path);
+            self.tools.cache.found_good(&path, stamp);
+        }
+    }
+
+    /// Whether `demo` went bad by what an earlier job found: a copy that is the
+    /// same can have gone bad with it.
+    fn is_known_bad(&self, demo: &Path) -> bool {
+        entry_of(demo, self.tools.cache).is_some_and(|entry| entry.went_bad)
+    }
+
     fn compare_copies(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
-        let again = self.tools.again;
+        let all = self.tools.again || self.is_known_bad(Path::new(&demo.demo));
         let mut failures = Vec::new();
         let mut is_backed_up = false;
         // A second copy is read only where the first one isn't the same.
-        let reads = if again { demo.copies.len() } else { 1 };
+        let reads = if all { demo.copies.len() } else { 1 };
         let parts = reads as u64 + 1;
         for (i, copy) in demo.copies.iter().enumerate() {
             check_cancel(self.tools.cancel).map_err(|_| Ended::Cancelled)?;
@@ -435,7 +458,7 @@ impl CompareJob<'_, '_> {
                 why,
             });
             is_backed_up |= found == Found::Same;
-            if is_backed_up && !again {
+            if is_backed_up && !all {
                 return Ok(());
             }
         }
@@ -450,31 +473,24 @@ impl CompareJob<'_, '_> {
         Ok(())
     }
 
-    /// The hash of `path` at a read before this job's own ([`KeyEntry::was`]).
-    ///
-    /// [`KeyEntry::was`]: hl_demo_auditor::KeyEntry::was
+    /// The hash of `path` before this job read it, if it did.
     fn before(&self, path: &Path) -> Option<u64> {
         match self.read_now.get(path) {
-            Some(before) => *before,
-            None => held_before(path, self.tools.cache),
+            Some(read) => read.held_before,
+            None => entry_of(path, self.tools.cache)?.held_before(),
         }
     }
 
     /// Whether this job read other contents in `path` than an earlier one.
     fn has_changed(&self, path: &Path) -> bool {
-        let before = self.read_now.get(path).copied().flatten();
-        let now = ReadWhole::remembered(path, self.tools.cache);
-        before
-            .zip(now)
-            .is_some_and(|(was, now)| was != now.hashes.full)
+        self.read_now.get(path).is_some_and(|read| {
+            let now = read.whole.hashes.full;
+            read.held_before.is_some_and(|before| before != now)
+        })
     }
 
     fn read_whole_at(&self, copy: &Path) -> Option<u64> {
-        let stamp = stamp_unopened(copy)?;
-        let entry = self
-            .tools
-            .cache
-            .sure_entry(&canonical_unopened(copy), stamp)?;
+        let entry = entry_of(copy, self.tools.cache)?;
         entry.full.and(entry.full_at)
     }
 
@@ -534,8 +550,11 @@ impl CompareJob<'_, '_> {
     /// What this job goes by without reading `path`: an earlier read of all of
     /// it, or with `again` only one of its own.
     fn known(&self, path: &Path) -> Option<ReadWhole> {
-        let counts = !self.tools.again || self.read_now.contains_key(path);
-        counts
+        if let Some(read) = self.read_now.get(path) {
+            let is_as_it_was = stamp_unopened(path) == Some(read.whole.stamp);
+            return is_as_it_was.then_some(read.whole);
+        }
+        (!self.tools.again)
             .then(|| ReadWhole::remembered(path, self.tools.cache))
             .flatten()
     }
@@ -599,7 +618,7 @@ impl CompareJob<'_, '_> {
             progress,
             ..
         } = &mut *self.tools;
-        let before = held_before(path, cache);
+        let held_before = entry_of(path, cache).and_then(|entry| entry.held_before());
         let finished = self.finished_bytes;
         let at = &mut self.at;
         let mut on_bytes = |bytes: u64| {
@@ -610,14 +629,18 @@ impl CompareJob<'_, '_> {
         let read = read_file(path, cancel, &mut on_bytes)?;
         self.report.from_memory += usize::from(read.from_memory);
         read.remember(path, cache);
-        self.read_now.insert(path.to_path_buf(), before);
+        let now = ReadNow {
+            whole: read,
+            held_before,
+        };
+        self.read_now.insert(path.to_path_buf(), now);
         Ok(read)
     }
 }
 
-fn held_before(path: &Path, cache: &KeyCache) -> Option<u64> {
-    let entry = cache.sure_entry(&canonical_unopened(path), stamp_unopened(path)?)?;
-    entry.held_before()
+/// What is remembered of the file at `path`, if it is as it was then.
+fn entry_of(path: &Path, cache: &KeyCache) -> Option<KeyEntry> {
+    cache.sure_entry(&canonical_unopened(path), stamp_unopened(path)?)
 }
 
 /// What to say of `copy`, whose contents aren't its demo's (`now`: the demo's

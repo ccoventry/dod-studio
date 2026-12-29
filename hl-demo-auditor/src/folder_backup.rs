@@ -58,8 +58,8 @@ pub struct DemoStatus {
     /// Files that an earlier read of all of both found different from the demo,
     /// though they start and end as it does or were the same once.
     pub different: Vec<DifferentFile>,
-    /// A compare with its backup found the demo damaged, and all of it wasn't
-    /// read since ([`KeyCache::demo_went_bad`]).
+    /// The demo isn't what it was at an earlier read, and wasn't found the same as
+    /// a backup since ([`crate::KeyEntry::went_bad`]).
     pub went_bad: bool,
     /// The demo can't be read, so whether it is backed up can't be told.
     pub unreadable: bool,
@@ -69,9 +69,16 @@ pub struct DemoStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DifferentFile {
     pub path: PathBuf,
-    /// It was the same as the demo at an earlier read, so it is the damaged one.
-    /// Else either of the two can be.
-    pub went_bad: bool,
+    pub damaged: Damaged,
+}
+
+/// Which of a demo and a file isn't what it was when they were the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Damaged {
+    Demo,
+    File,
+    /// They never were, as far as is known: either can be.
+    Either,
 }
 
 /// What [`find_folder_backups`] found, one entry per demo in their order.
@@ -91,8 +98,6 @@ pub struct FolderBackups {
 struct WholeFile {
     hash: u64,
     read_at: Option<u64>,
-    /// [`crate::KeyEntry::was`].
-    was: Option<u64>,
 }
 
 /// What is known of a file's contents.
@@ -127,6 +132,8 @@ struct Side {
     contents: Contents,
     /// The demo Studio made it from.
     copy_of: Option<PathBuf>,
+    /// [`crate::KeyEntry::was`], and [`crate::KeyEntry::went_bad`].
+    was: Option<u64>,
     went_bad: bool,
 }
 
@@ -172,10 +179,24 @@ pub fn find_folder_backups(
 
     let demo_sizes: HashSet<u64> = demos.iter().filter_map(Side::size).collect();
     let backup_sizes: HashSet<u64> = backups.iter().filter_map(Side::size).collect();
-    let mut reads = 0;
-    for (files, other_sizes) in [(&mut demos, &backup_sizes), (&mut backups, &demo_sizes)] {
-        reads += learn_contents(files, other_sizes, &readers, search)?;
+    for file in demos.iter_mut().chain(&mut backups) {
+        let entry = file
+            .stamp
+            .and_then(|stamp| search.cache.sure_entry(&file.canonical, stamp));
+        if let Some(entry) = entry {
+            (file.was, file.went_bad) = (entry.was, entry.went_bad);
+        }
     }
+    let of_demos = Learn {
+        other_sizes: &backup_sizes,
+        reads_bad_anew: true,
+    };
+    let of_backups = Learn {
+        other_sizes: &demo_sizes,
+        reads_bad_anew: false,
+    };
+    let mut reads = learn_contents(&mut demos, &of_demos, &readers, search)?;
+    reads += learn_contents(&mut backups, &of_backups, &readers, search)?;
 
     let mut by_size: HashMap<u64, Vec<&Side>> = HashMap::new();
     for file in &backups {
@@ -195,15 +216,23 @@ pub fn find_folder_backups(
             let size = demo.size().unwrap_or(0);
             let same_size = by_size.get(&size).map(Vec::as_slice).unwrap_or_default();
             let copies = copies_among(demo, same_size, crowded.contains(&size));
+            let is_whole = |path: &Path| {
+                let mut whole = copies.iter().filter(|c| c.likeness == Likeness::Whole);
+                whole.any(|c| c.path == path)
+            };
+            // One so short that its ends are all of it shows its repair.
+            let different: Vec<_> = same_size
+                .iter()
+                .filter(|file| !is_whole(&file.path))
+                .filter_map(|file| different(demo, file))
+                .collect();
+            let has_good_copy = different.iter().any(|d| d.damaged == Damaged::Demo);
+            let is_repaired = copies.iter().any(|c| c.likeness == Likeness::Whole);
             DemoStatus {
                 path: demo.path.clone(),
                 size,
-                different: same_size
-                    .iter()
-                    .filter_map(|file| different(demo, file))
-                    .collect(),
-                // One so short that its ends are all of it shows its repair.
-                went_bad: demo.went_bad && copies.iter().all(|c| c.likeness != Likeness::Whole),
+                went_bad: demo.went_bad && (has_good_copy || !is_repaired),
+                different,
                 copies,
                 unreadable: demo.stamp.is_none() || demo.contents == Contents::Unreadable,
             }
@@ -235,6 +264,7 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
             stamp: stamp_unopened(path),
             contents: Contents::NotNeeded,
             copy_of: None,
+            was: None,
             went_bad: false,
         },
     );
@@ -242,11 +272,20 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
     looked.into_iter().collect()
 }
 
-/// Fills in the contents of the `files` whose size is in `other_sizes`; how
-/// many had to be opened. `None` when cancelled.
+/// Which files' contents a check has to know, and what it goes by.
+struct Learn<'a> {
+    /// A file of no such size is no copy of any on the other side.
+    other_sizes: &'a HashSet<u64>,
+    /// Not what is remembered of a file that went bad: its good backup, put over
+    /// it, gives it the same size and time.
+    reads_bad_anew: bool,
+}
+
+/// Fills in the contents of the `files` that `learn` is of; how many had to be
+/// opened. `None` when cancelled.
 fn learn_contents(
     files: &mut [Side],
-    other_sizes: &HashSet<u64>,
+    learn: &Learn<'_>,
     readers: &Readers,
     search: &mut BackupSearch<'_>,
 ) -> Option<usize> {
@@ -261,16 +300,15 @@ fn learn_contents(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let needed = file.stamp.filter(|s| other_sizes.contains(&s.size));
+        let needed = file.stamp.filter(|s| learn.other_sizes.contains(&s.size));
         let Some(stamp) = needed else {
             hashing(&file.path);
             continue;
         };
         // Another stick at this letter must not pass for the one it was.
-        let remembered = cache.sure_entry(&file.canonical, stamp);
-        file.went_bad = remembered.as_ref().is_some_and(|e| e.went_bad);
-        // Its good backup, put over it, gives it the same size and time.
-        let remembered = remembered.filter(|e| !e.went_bad);
+        let remembered = cache
+            .sure_entry(&file.canonical, stamp)
+            .filter(|_| !(learn.reads_bad_anew && file.went_bad));
         if let Some((entry, tail)) = remembered.and_then(|e| e.tail.map(|tail| (e, tail))) {
             file.contents = Contents::Known {
                 head: entry.head,
@@ -278,7 +316,6 @@ fn learn_contents(
                 full: entry.full.map(|hash| WholeFile {
                     hash,
                     read_at: entry.full_at,
-                    was: entry.was,
                 }),
             };
             file.copy_of = entry.copy_of;
@@ -369,15 +406,27 @@ fn differ_inside(a: &Contents, b: &Contents) -> bool {
     have_the_same_ends(a, b) && whole_files.is_some_and(|(a, b)| a.hash != b.hash)
 }
 
-/// `file`, of `demo`'s size, where it is known to be another one than `demo`
-/// and to say so of.
+/// `file`, of `demo`'s size, where all of it was read and it is known to be
+/// another one than `demo`, and to say so of. The good copy of a demo that went
+/// bad is told also where that one may be repaired by now.
 fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
-    let (of_demo, of_file) = demo.contents.whole_file().zip(file.contents.whole_file())?;
-    let went_bad = of_file.was == Some(of_demo.hash);
-    let is_told = went_bad || have_the_same_ends(&demo.contents, &file.contents);
-    (of_demo.hash != of_file.hash && is_told).then(|| DifferentFile {
+    let held = file.contents.whole_file()?.hash;
+    let of_demo = demo.contents.whole_file().map(|whole| whole.hash);
+    let starts_and_ends_alike = have_the_same_ends(&demo.contents, &file.contents);
+    let damaged = if demo.went_bad && demo.was == Some(held) {
+        Damaged::Demo
+    } else if of_demo.is_none_or(|of_demo| of_demo == held) {
+        return None;
+    } else if file.went_bad && file.was == of_demo {
+        Damaged::File
+    } else if starts_and_ends_alike {
+        Damaged::Either
+    } else {
+        return None;
+    };
+    Some(DifferentFile {
         path: file.path.clone(),
-        went_bad,
+        damaged,
     })
 }
 

@@ -265,7 +265,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
       where.append(el);
     };
     if (wentBadNote(demo)) note(wentBadNote(demo), 'backup-failed');
-    (demo.no_backup ?? []).forEach((why) => note(shownPath(why), 'backup-failed'));
+    (demo.no_backup ?? []).forEach(({ why }) => note(shownPath(why), 'backup-failed'));
     if (demo.failed) note(demo.failed, 'backup-failed');
     else if (copied && demo.in_cloud) note(S.IN_CLOUD_NOTE, 'text-muted');
     const tr = document.createElement('tr');

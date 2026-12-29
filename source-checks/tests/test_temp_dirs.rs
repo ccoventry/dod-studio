@@ -44,7 +44,7 @@ const KNOWN: &[(&str, usize)] = &[
     ("hl-demo-auditor/src/archive/rar.rs", 1),
     ("hl-demo-auditor/src/archive/sevenz.rs", 1),
     ("hl-demo-auditor/src/archive.rs", 1),
-    ("hl-demo-auditor/src/key_cache.rs", 1),
+    ("hl-demo-auditor/src/key_cache_tests.rs", 1),
     ("hl-demo-auditor/src/lib_tests.rs", 7),
     ("hl-demo-auditor/src/repair.rs", 1),
     ("native/src/demo_bar_res.rs", 1),

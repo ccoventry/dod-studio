@@ -294,14 +294,14 @@ pub fn differs_since_the_check(copy: impl Display) -> String {
 /// Read again, a copy isn't what it was, and its demo is.
 pub fn copy_went_bad(copy: impl Display) -> String {
     format!(
-        "{copy} is not what it was when Studio compared it before, and this demo is: the copy was damaged on its drive, or changed. Keep the demo, and back it up again."
+        "{copy} is not what it was when Studio compared it before, and this demo is: the copy was damaged on its drive, or changed. Keep the demo: this copy is no backup of it."
     )
 }
 
 /// Read again, a demo isn't what it was, and its copy is.
 pub fn demo_went_bad(copy: impl Display) -> String {
     format!(
-        "This demo is not what it was when Studio compared it before, and {copy} is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it."
+        "This demo is not what it was when Studio compared it before, and {copy} is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it. Then check the backups again and compare it in full."
     )
 }
 
@@ -426,6 +426,7 @@ mod tests {
                 .collect(),
             no_backup: Vec::new(),
             went_bad: false,
+            has_good_copy: false,
             in_cloud: false,
             unreadable: false,
         };

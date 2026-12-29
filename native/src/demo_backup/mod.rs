@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use hl_demo_auditor::test_demos::TestDemoFilter;
 use hl_demo_auditor::{
-    AuditProgress, BackupSearch, DemoStatus, DifferentFile, Likeness, find_folder_backups,
+    AuditProgress, BackupSearch, Damaged, DemoStatus, DifferentFile, Likeness, find_folder_backups,
     scan_roots_and_left_out,
 };
 use serde::Serialize;
@@ -145,6 +145,28 @@ pub struct BackupCopy {
     pub may_be_demo: bool,
 }
 
+/// A file that is no backup of a demo, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NoBackup {
+    pub path: String,
+    pub why: String,
+}
+
+impl From<DifferentFile> for NoBackup {
+    fn from(file: DifferentFile) -> Self {
+        let path = file.path.display();
+        let why = match file.damaged {
+            Damaged::Demo => messages::demo_went_bad(path),
+            Damaged::File => messages::copy_went_bad(path),
+            Damaged::Either => messages::differs_in_the_middle(path),
+        };
+        Self {
+            path: text(&file.path),
+            why,
+        }
+    }
+}
+
 /// One demo in the scanned folders, backed up when `copies` isn't empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScannedDemo {
@@ -153,9 +175,12 @@ pub struct ScannedDemo {
     pub copies: Vec<BackupCopy>,
     /// Why files that look like a copy, or were one, are no backup of it: a
     /// compare found them different.
-    pub no_backup: Vec<String>,
-    /// A compare found the demo itself damaged, and it wasn't compared since.
+    pub no_backup: Vec<NoBackup>,
+    /// The demo isn't what it was at an earlier read, and wasn't found the same as
+    /// a backup since.
     pub went_bad: bool,
+    /// One of `no_backup` holds what the demo did then.
+    pub has_good_copy: bool,
     /// Not surely backed up, and copying it downloads it from the cloud first.
     pub in_cloud: bool,
     /// It couldn't be read, so it can't be compared.
@@ -353,15 +378,12 @@ fn judge_copies(
                 may_be_demo: false,
             });
         }
-        let no_backup = |file: &DifferentFile| match file.went_bad {
-            true => messages::copy_went_bad(file.path.display()),
-            false => messages::differs_in_the_middle(file.path.display()),
-        };
         judged.push(ScannedDemo {
             path: text(&demo.path),
             size_bytes: demo.size,
             copies,
-            no_backup: demo.different.iter().map(no_backup).collect(),
+            has_good_copy: demo.different.iter().any(|d| d.damaged == Damaged::Demo),
+            no_backup: demo.different.into_iter().map(NoBackup::from).collect(),
             went_bad: demo.went_bad,
             in_cloud: false,
             unreadable: demo.unreadable,
