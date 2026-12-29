@@ -313,8 +313,9 @@ test('Help is a page: what the Help menu holds, by its line or Alt + H', async (
   }
   // The online pages open in the browser (help-links.spec.js has the rest).
   await page.locator('.help-page .page-row[data-row="guide"] button').click();
+  await page.locator('.help-page .page-row[data-row="commands"] button').click();
   await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'plugin:opener|open_url').map((c) => c.args.url)))
-    .toEqual(['https://github.com/ccoventry/dod-studio/wiki/Guide']);
+    .toEqual(['https://github.com/ccoventry/dod-studio/wiki/Guide', 'https://github.com/ccoventry/dod-studio/wiki/Commands']);
   // Another page, the one beneath too, takes its place.
   await line(page, 'demos').click();
   await expect(title(page)).not.toHaveText('Help');

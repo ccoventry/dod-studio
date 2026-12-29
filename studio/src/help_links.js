@@ -24,7 +24,8 @@ export function startHelpLinks() {
         await openUrl(url);
         logFrontendEvent(S.openedLog(url));
       } catch (err) {
-        showToast(S.openFailed(url, err), 'error');
+        // Stays up, so there is time to copy its address by hand.
+        showToast(S.openFailed(url, err), 'error', 0, { sticky: true });
       }
     });
   });

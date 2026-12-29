@@ -26,6 +26,8 @@ test('Guide and the console commands open their wiki pages', async ({ page }) =>
     'https://github.com/ccoventry/dod-studio/wiki/Guide',
     'https://github.com/ccoventry/dod-studio/wiki/Commands',
   ]);
+  const logged = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
+  expect(logged).toContain('Help: opened https://github.com/ccoventry/dod-studio/wiki/Guide in the browser.');
 });
 
 test('a page that does not open says so, with its address', async ({ page }) => {
