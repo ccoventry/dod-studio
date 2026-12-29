@@ -270,6 +270,9 @@
 //! - `hud_sprite_guard`: skip a HUD sprite the game has already unloaded,
 //!   which crashes it when a demo loads while an objective icon shows (issue
 //!   #2480).
+//! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
+//!   the engine would come back in the same process without this DLL and HLAE,
+//!   or crash (issues #2353, #2354).
 //! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
 //!   crashes the game in `client.dll` (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
@@ -474,6 +477,7 @@ mod pov_live_bob;
 mod pov_map_keys;
 mod pov_recorder_shots;
 mod remote;
+mod restart_guard;
 mod review;
 mod review_ask;
 mod review_form;

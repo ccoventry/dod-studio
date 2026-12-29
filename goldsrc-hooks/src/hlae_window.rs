@@ -68,12 +68,11 @@ pub const NAME: &str = console_name!("capture_stay_behind");
 
 pub static CVAR: Cvar = Cvar::new();
 
-/// Whether the setting is on now. Off once the client has shut down: the
-/// engine has freed the cvar by the time SDL's window teardown calls
-/// `behind_imports`' detours with it (#1080).
+/// Whether the setting is on now. Off once the client has shut down, when
+/// SDL's window teardown still calls `behind_imports`' detours: [`Cvar`] reads
+/// nothing from then on (#1080).
 pub fn wanted() -> bool {
-    // The shut-down check comes first, so a freed cvar is never read.
-    !crate::engine::client_shut_down() && CVAR.on()
+    CVAR.on()
 }
 
 /// The start of HLAE's "make the window a popup" function. The exit function
@@ -100,7 +99,8 @@ const FOREGROUND_WAIT_CHECKS: u32 = 4;
 /// Consecutive checks that found the game minimised and still in the
 /// foreground.
 static WAITED: AtomicU32 = AtomicU32::new(0);
-/// The setting's value at the last frame, to notice it going off.
+/// The setting's value at the last frame, to notice it going off, and for the
+/// start-up watch, whose thread must not read a cvar (#2358).
 static WAS_ON: AtomicBool = AtomicBool::new(false);
 
 /// How a minimise was turned into something that still records (#723).
@@ -670,7 +670,7 @@ fn watch_start() {
     let mut seen = false;
     let mut last = cursor();
     let mut put_backs = 0;
-    while started.elapsed() < START_WATCH && !wanted() {
+    while started.elapsed() < START_WATCH && !WAS_ON.load(Ordering::Acquire) {
         std::thread::sleep(START_WATCH_EVERY);
         // The game's modules load as it starts: hook each as it appears.
         if !crate::behind_imports::all_installed() {

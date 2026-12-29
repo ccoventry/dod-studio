@@ -1,5 +1,6 @@
 //! The ways into the window: `viewdemo` (`ds_ui_viewdemo_in_panel`), the
-//! console key (`ds_ui_console_in_panel`) and DoD Studio's main menu.
+//! console key (`ds_ui_console_in_panel`), DoD Studio's main menu, and a
+//! console notice the player has to see ([`show_console`]).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -96,6 +97,75 @@ unsafe extern "C" fn wrapped_toggleconsole() {
         CONSOLE_PENDING.store(VIEWDEMO_WAIT_FRAMES, Ordering::Release);
     }
     unsafe { crate::cmd_list::call_real(&REAL_TOGGLECONSOLE) };
+}
+
+/// Brings the console up, so a player who isn't looking at it sees a notice
+/// just printed there: our Console tab, or the game's own console where that
+/// is the one in use. While the menu is closed nothing shows until the next
+/// ESC, so nothing covers a game that plays or records.
+pub(crate) fn show_console() {
+    #[cfg(target_arch = "x86")]
+    {
+        let shown = bring_up_console(
+            console_in_panel(),
+            hook::lasting_reason(),
+            || hook::open_on(CONSOLE_PAGE, false),
+            hook::stock_console,
+            || {
+                // Safety: the engine's own handler, on the engine's thread.
+                unsafe { crate::cmd_list::call_real(&REAL_TOGGLECONSOLE) };
+                REAL_TOGGLECONSOLE.load(Ordering::Relaxed) != 0
+            },
+        );
+        unsafe { crate::debug::report(&format!("studio_panel: a console notice -- {shown}")) };
+    }
+}
+
+/// The game's own console window, as [`bring_up_console`] finds it.
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window looks for it")
+)]
+pub(super) enum StockConsole {
+    Open,
+    Closed,
+    /// Closed, and so is the menu it opens in.
+    NoMenu,
+}
+
+/// Shows the Console tab when it is the console in use (`in_panel`) and the
+/// window can open. Otherwise the game's own console, if `toggle_stock`, which
+/// says whether it ran, would open it: it closes an open one, and with the
+/// menu closed it brings that up over the game. Returns what it did, for the
+/// log.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window calls it")
+)]
+fn bring_up_console(
+    in_panel: bool,
+    lasting: Option<String>,
+    open_tab: impl FnOnce() -> Result<String, String>,
+    stock: impl FnOnce() -> StockConsole,
+    toggle_stock: impl FnOnce() -> bool,
+) -> String {
+    let why = match (in_panel, lasting) {
+        (false, _) => format!("{CONSOLE_NAME} is 0"),
+        (true, Some(why)) => why,
+        (true, None) => match open_tab() {
+            Ok(state) => return format!("on the Console tab ({state})"),
+            Err(why) => why,
+        },
+    };
+    match stock() {
+        StockConsole::Open => format!("in the game's own console, already open ({why})"),
+        StockConsole::NoMenu => format!("only a console line, the menu is closed ({why})"),
+        StockConsole::Closed if toggle_stock() => format!("in the game's own console ({why})"),
+        StockConsole::Closed => {
+            format!("only a console line, no toggleconsole to open it with ({why})")
+        }
+    }
 }
 
 pub(crate) fn viewdemo_in_panel() -> bool {
@@ -205,6 +275,59 @@ pub fn after_viewdemo() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A notice nobody sees leaves Options > Video doing nothing for no
+    /// reason given (#2354).
+    #[test]
+    fn a_notice_comes_up_in_the_console_that_is_in_use() {
+        let run = |in_panel, lasting: Option<&str>, opens: bool, stock| {
+            let (mut opened, mut toggled) = (false, false);
+            bring_up_console(
+                in_panel,
+                lasting.map(str::to_string),
+                || {
+                    opened = opens;
+                    if opens {
+                        Ok(String::new())
+                    } else {
+                        Err("no".into())
+                    }
+                },
+                || stock,
+                || {
+                    toggled = true;
+                    true
+                },
+            );
+            (opened, toggled)
+        };
+        const TAB: (bool, bool) = (true, false);
+        const STOCK: (bool, bool) = (false, true);
+        const LEFT_ALONE: (bool, bool) = (false, false);
+        use StockConsole::{Closed, NoMenu, Open};
+        assert_eq!(run(true, None, true, Closed), TAB);
+        assert_eq!(run(false, None, true, Closed), STOCK, "the setting is off");
+        assert_eq!(run(true, Some("unknown"), true, Closed), STOCK);
+        assert_eq!(run(true, None, false, Closed), STOCK, "failed to open");
+        for (in_panel, lasting, opens) in [
+            (false, None, true),
+            (true, Some("unknown"), true),
+            (true, None, false),
+        ] {
+            for stock in [Open, NoMenu] {
+                assert_eq!(run(in_panel, lasting, opens, stock), LEFT_ALONE);
+            }
+        }
+    }
+
+    #[test]
+    fn a_console_that_never_opened_is_not_logged_as_shown() {
+        let closed = || StockConsole::Closed;
+        let unused = || Ok(String::new());
+        let line = |ran| bring_up_console(false, None, unused, closed, || ran);
+        assert!(line(true).starts_with("in the game's own console"));
+        assert!(line(false).starts_with("only a console line"));
+    }
 
     #[test]
     fn the_main_menu_is_written_only_over_our_own() {
