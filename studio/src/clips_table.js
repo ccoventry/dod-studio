@@ -113,7 +113,18 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     drawn = next;
   }
 
+  /** Opens `streak`'s details, drawn with the next draw(), which must list it, and
+   *  brings its row into sight then. */
+  function openOn(streak) {
+    openStreak = streak;
+    requestAnimationFrame(() => {
+      const row = drawn.get(streak)?.row;
+      row?.scrollIntoView({ block: 'start' });
+      row?.querySelector('.clip-open').focus({ preventScroll: true });
+    });
+  }
+
   list.setAttribute('role', 'list');
   list.setAttribute('aria-label', S.LIST_LABEL);
-  return { draw, openStreak: () => openStreak, close: () => { openStreak = null; } };
+  return { draw, openStreak: () => openStreak, close: () => { openStreak = null; }, openOn };
 }

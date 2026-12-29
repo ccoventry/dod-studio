@@ -1,7 +1,8 @@
 //! The shot behind each kill the recording player made in a POV demo: whether
-//! they were looking through a scope, and how long the gun was quiet around
-//! it (#621). It is what the noscope and one-bullet tags on a highlight's card
-//! are told from (`studio/src/highlight_tags.js`, which holds the cutoffs).
+//! they were looking through a scope, how long the gun was quiet around it,
+//! and how the view turned into it (#621). It is what the noscope, one-bullet
+//! and flick tags on a highlight's card are told from
+//! (`studio/src/highlight_tags.js`, which holds the cutoffs).
 //!
 //! Only a POV demo has it, and only for its recorder: an HLTV demo carries
 //! nobody's ammo or zoom, and its proxy's slot can be a player's too.
@@ -18,8 +19,14 @@
 //!   [`LOOK_BACK`] before the kill, if that is earlier) to the one after the
 //!   kill was: at the press the server's word is a round trip
 //!   old (a quickscope), and by the kill a bolt rifle may have left its scope.
+//! - **Which turn.** The view is read up to the fire key going down, the frame
+//!   the player's own screen fired on ([`crate::view_turn`]). Without a press
+//!   in time it is read up to the last round before the kill, or the kill. An
+//!   automatic's press starts a burst, so its turn is the first round's, not
+//!   that of the round that killed.
 
 use crate::entity_replay::{ClientDataReplay, EntityFields, field_f32};
+use crate::view_turn::{LONGER_WINDOW, MOST_VIEWS, ViewTrack, ViewTurn};
 use crate::wire_index::wire_slot;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dem::types::{Delta, EngineMessage, FrameData};
@@ -40,6 +47,9 @@ const ROUND_BEFORE_KILL: f32 = 0.05;
 const ROUND_AFTER_KILL: f32 = 0.1;
 /// The longest quiet kept, in seconds: past this, longer says nothing more.
 const QUIET_CAP: f32 = 10.0;
+/// How long a frame's view is kept, in seconds: a kill's press can be
+/// [`PRESS_WINDOW`] back, and the turn is looked for from before that.
+const VIEWS_KEPT: f32 = PRESS_WINDOW + LONGER_WINDOW + 0.05;
 /// A `CurWeapon` clip that is no count (a knife's).
 const NO_CLIP: u8 = 255;
 /// A field of view under this is zoomed: 90 is the game's own.
@@ -58,6 +68,8 @@ pub struct RecorderShot {
     /// Seconds until the next round from it, the same way. The demo's end
     /// counts as quiet.
     pub quiet_after: Option<f32>,
+    /// How the view turned into the shot.
+    pub turn: Option<ViewTurn>,
 }
 
 /// The recorder's field of view, from `svc_clientdata`.
@@ -105,6 +117,7 @@ struct Pending {
     /// Set at the frame after the kill, once the kill's own packet is in.
     zoomed: Option<bool>,
     settled: bool,
+    turn: Option<ViewTurn>,
 }
 
 /// Working state behind `KillPosition::shot`. Never serialized.
@@ -113,6 +126,8 @@ pub(crate) struct ShotTracker {
     fov: ClientDataReplay<Fov>,
     /// What the recorder saw at each recent frame, oldest first.
     zoom: VecDeque<(f32, Option<bool>)>,
+    /// Where their view pointed.
+    views: ViewTrack,
     /// When the fire key last went down, and whether it still is.
     pressed_at: Option<f32>,
     held: bool,
@@ -136,10 +151,11 @@ impl ShotTracker {
         }
         self.zoom.push_back((at, zoomed));
         self.settle();
-        while self
-            .zoom
-            .front()
-            .is_some_and(|(t, _)| at - t > PRESS_WINDOW)
+        while self.zoom.len() > MOST_VIEWS
+            || self
+                .zoom
+                .front()
+                .is_some_and(|(t, _)| at - t > PRESS_WINDOW)
         {
             self.zoom.pop_front();
         }
@@ -150,12 +166,25 @@ impl ShotTracker {
         self.held = held;
     }
 
+    /// The recorder's view pointed at `angles`, a pitch and a yaw.
+    fn look(&mut self, at: f32, angles: [f32; 2]) {
+        let fov = self.fov.current().map_or(0.0, |Fov(fov)| *fov);
+        self.views.push(at, angles, fov, VIEWS_KEPT);
+    }
+
     /// The recorder killed `kill` at `at`.
     fn killed(&mut self, kill: usize, at: f32) {
         let pressed = self
             .pressed_at
             .filter(|pressed| at - pressed <= PRESS_WINDOW);
+        // For a fire key held longer than that: the round reported last.
+        let round = self
+            .rounds
+            .last()
+            .map(|round| round.at)
+            .filter(|fired| (0.0..=PRESS_WINDOW).contains(&(at - fired)));
         self.pending.push(Pending {
+            turn: self.views.turn_into(pressed.or(round).unwrap_or(at)),
             kill,
             at,
             from: pressed.unwrap_or(at).min(at - LOOK_BACK),
@@ -233,6 +262,11 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
                     .fov
                     .begin_frame(bt.1.sequence_info.incoming_sequence);
                 state.shots.frame(now, bt.1.info.usercmd.buttons);
+                let angles = &bt.1.info.refparams.cl_viewangles;
+                state.shots.look(
+                    now,
+                    [0, 1].map(|axis| angles.get(axis).copied().unwrap_or_default()),
+                );
             }
         }
         // A new signon: the snapshots `fov` is a delta against start over.
@@ -271,6 +305,7 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
                     zoomed: pending.zoomed,
                     quiet_before: quiet.map(|(before, _)| to_ms(before)),
                     quiet_after: quiet.map(|(_, after)| to_ms(after)),
+                    turn: pending.turn,
                 });
             }
         }
@@ -379,6 +414,28 @@ mod tests {
     }
 
     #[test]
+    fn the_turn_is_read_up_to_the_press_or_the_round_or_the_kill() {
+        // The view turns 10 degrees every 0.1 s, so the turn's end says when.
+        let turned = |pressed_at, rounds: &[(f32, u8)]| {
+            let mut shots = fired(Weapon::K98, rounds);
+            shots.pressed_at = pressed_at;
+            for frame in 0..=20 {
+                let at = frame as f32 / 10.0;
+                let yaw = if at > 1.75 { 0.0 } else { at * 100.0 };
+                shots.views.push(at, [0.0, yaw], 90.0, VIEWS_KEPT);
+            }
+            shots.killed(0, 2.0);
+            shots.pending[0].turn.unwrap().degrees
+        };
+        // Up to 1.7 the last 0.25 s hold two steps; then the view snaps back.
+        assert_eq!(turned(Some(1.7), &[]), 20.0);
+        assert_eq!(turned(None, &[(0.5, 5), (1.7, 4)]), 20.0);
+        assert!(turned(Some(1.8), &[(0.5, 5), (1.7, 4)]) > 150.0);
+        // A press and a round long past say nothing about this kill.
+        assert_eq!(turned(Some(1.0), &[(0.5, 5), (1.0, 4)]), 0.0);
+    }
+
+    #[test]
     fn a_kill_is_settled_once() {
         let mut shots = ShotTracker::default();
         shots.killed(0, 1.0);
@@ -416,6 +473,24 @@ mod tests {
         let stale = client_data(Some(5), delta(&[("origin[0]", 1.0)]));
         use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&stale));
         assert!(state.shots.fov.current().is_none());
+    }
+
+    #[test]
+    fn a_turn_through_a_scope_is_scaled_by_the_servers_zoom() {
+        use crate::entity_replay::tests::delta;
+        use crate::position::tests::client_data;
+        let turned = |fov| {
+            let mut state = AnalyzerState::default();
+            state.shots.fov.begin_frame(1);
+            let message = client_data(None, delta(&[("fov", fov)]));
+            use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+            state.shots.look(1.0, [0.0, 0.0]);
+            state.shots.look(1.1, [0.0, 6.0]);
+            state.shots.killed(0, 1.1);
+            state.shots.pending[0].turn.unwrap().degrees
+        };
+        assert_eq!(turned(90.0), 6.0);
+        assert_eq!(turned(20.0), 27.0);
     }
 
     #[test]
@@ -473,6 +548,15 @@ mod tests {
         };
         assert!(kill(false).is_some());
         assert!(kill(true).is_none());
+    }
+
+    #[test]
+    fn a_clock_that_stands_still_keeps_no_endless_zoom() {
+        let mut shots = ShotTracker::default();
+        for _ in 0..MOST_VIEWS + 10 {
+            shots.frame(1.0, 0);
+        }
+        assert_eq!(shots.zoom.len(), MOST_VIEWS);
     }
 
     #[test]

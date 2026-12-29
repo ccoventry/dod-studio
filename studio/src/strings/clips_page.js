@@ -25,6 +25,8 @@ export const CLIPS_PAGE_STRINGS = {
     RUN_RENDER_TEXT: 'Renders the ticked clips that are captured and not rendered yet. No game needed.',
     RUN_MENU_LABEL: 'What the button does',
     runLabel: (label, count, again) => `${label}, ${clipCount(count)}${again ? `, ${again} again` : ''}`,
+    /** What starts, on the button of the question that comes first (capture_needs.js). */
+    runNow: (label, count) => `${label} ${clipCount(count)}`,
     runAgain: (n) => `${n} again`,
     capturesAgain: (n, total) => (n === total
       ? `${plural(n, 'The ticked clip was captured already, and is captured again as a new take', `All ${n} ticked clips were captured already, and are captured again as new takes`)}.`

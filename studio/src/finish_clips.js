@@ -16,6 +16,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { getRenderJobs, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
+import { placesNow } from './place_names.js';
 import { saidElsewhere } from './status_line.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
@@ -466,7 +467,7 @@ function setFooter(text, pct, { indeterminate = false } = {}) {
   const statusEl = document.querySelector('#batch-status');
   const container = document.querySelector('#capture-progress-container');
   const bar = document.querySelector('#capture-progress-bar');
-  if (statusEl) statusEl.textContent = text;
+  if (statusEl) statusEl.textContent = placesNow(text);
   // The renders' own numbers.
   if (pct != null) saidElsewhere(statusEl);
   // The sliding block (#954) for the steps that can't be measured: the wait
@@ -670,7 +671,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
     onProgress: (c) => setFooter(STRINGS.FINISH.progressStatus(c.finished, c.total, c.rendering), (c.done / c.total) * 100),
     onRenderedElsewhere: (c) => setFooter(STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled), 100),
     onDone: (c, jobs) => {
-      const summary = STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled);
+      const summary = placesNow(STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled));
       setFooter(summary, 100);
       const firstOutput = (jobs || []).find((j) => j.status === JOB_STATUS.FINISHED && j.output_path)?.output_path;
       const level = c.failed > 0 ? 'error' : (c.finished > 0 ? 'success' : 'info');

@@ -55,9 +55,12 @@ const TAKE_FILE: &str = "take.txt";
 
 /// What `segment_plan::plan` decides from, read off `clip`'s take: the
 /// picture's shape and rate (`fps_used` for a BMP sequence, an AVI's own
-/// header rate) and the wav's length.
+/// header rate), its frames and the wav's length. The frames are the larger of
+/// the row's count and what is on disk now: a scan can stage a take that is
+/// still being written, and a Queued row keeps its count.
 pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> TakeFacts {
     let take_folder = Path::new(&clip.take_folder);
+    let stream = take_folder.join(&clip.img_folder);
     let pictures = match clip.video_file.as_deref() {
         None if fps_used > 0 => Some((
             Pictures::Sequence,
@@ -72,8 +75,7 @@ pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> 
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("avi")) =>
         {
-            let path = take_folder.join(&clip.img_folder).join(video);
-            crate::hlcr::scanner::avi_frame_rate(&path).map(|(rate, scale)| {
+            crate::hlcr::scanner::avi_frame_rate(&stream.join(video)).map(|(rate, scale)| {
                 (
                     Pictures::Video,
                     FrameRate {
@@ -93,7 +95,9 @@ pub(super) fn take_facts(clip: &ClipData, codec: RenderCodec, fps_used: u32) -> 
     TakeFacts {
         codec,
         is_hud: clip.clip_type == ClipType::HudOnly,
-        frame_count: clip.frame_count,
+        frame_count: clip
+            .frame_count
+            .max(crate::hlcr::scanner::stream_frame_count(&stream)),
         pictures,
         wav_seconds,
     }
@@ -860,7 +864,7 @@ async fn join_segments(
         clear_speed();
     }
     match end {
-        RunEnd::Succeeded { last_frame } => {
+        RunEnd::Succeeded { last_frame, .. } => {
             let container = count_frames(&output.partial, render.encode.file_ext);
             let check = check_frames(container, last_frame, render.plan.total_frames);
             if matches!(check, FrameCheck::Short(_)) {
