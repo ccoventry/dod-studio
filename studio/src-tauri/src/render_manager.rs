@@ -1480,7 +1480,7 @@ async fn scan_and_merge(
     let scan_app = app.clone();
     let clip_names = payload.clip_names.clone();
     let batch_capture_fps = payload.capture_fps;
-    let (scanned, gone_folders, being_recorded, out_of_reach) =
+    let (scanned, missing, being_recorded) =
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
@@ -1522,7 +1522,7 @@ async fn scan_and_merge(
                 }
                 let looks = [capture_before, crate::takes_recording::look(&capture_app)];
                 let being_recorded = leave_out_being_written(&mut clips, &looks);
-                let (mut scanned, gone, out_of_reach) =
+                let (mut scanned, missing) =
                     read_scanned(clips, known_folders, &clip_names, batch_capture_fps);
                 for take in &mut scanned {
                     let folder = Path::new(&take.clip.take_folder);
@@ -1530,7 +1530,7 @@ async fn scan_and_merge(
                         .take_fps
                         .or_else(|| looks.iter().find_map(|l| l.capture_fps(folder)));
                 }
-                (scanned, gone, being_recorded, out_of_reach)
+                (scanned, missing, being_recorded)
             }
         }))
         .await?;
@@ -1568,7 +1568,7 @@ async fn scan_and_merge(
     let (mut summary, empty) = state.merge_into_list(
         &autosave_path(),
         scanned,
-        &gone_folders,
+        &missing,
         &scan,
         &new_job_settings,
         &config,
@@ -1585,12 +1585,6 @@ async fn scan_and_merge(
     if being_recorded > 0 {
         log_markdown(&crate::messages::render::scan_left_out_recording(
             being_recorded,
-        ));
-    }
-    summary.out_of_reach = out_of_reach;
-    if out_of_reach > 0 {
-        log_markdown(&crate::messages::render::scan_kept_out_of_reach(
-            out_of_reach,
         ));
     }
 
