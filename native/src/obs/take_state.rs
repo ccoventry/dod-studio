@@ -46,9 +46,10 @@ pub struct ObsTakeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
     /// The most OBS can have recorded ahead of the clip's first frame, in ms
-    /// (`client::RecordStarted::earliest`), kept only when that is clearly
-    /// not the second a clip is given ([`LEAD_IN`]). A clip near its demo's
-    /// start is planned with less, so what this means is the plan's to say
+    /// (`client::RecordStarted::earliest`), so seconds more than it did when
+    /// OBS was slow to start; kept only when that is clearly not the second a
+    /// clip is given ([`LEAD_IN`]). A clip near its demo's start is planned
+    /// with less, so what this means is the plan's to say
     /// (`hlcr::kill_times`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_ms: Option<u64>,

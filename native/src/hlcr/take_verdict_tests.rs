@@ -544,10 +544,10 @@ fn lead_allowed(lead_ms: u64) -> f64 {
 
 #[test]
 fn an_obs_take_that_lost_part_of_its_lead_in_at_the_start_is_captured() {
-    // The PC's take (Dec 25): OBS started late, inside the 1 s lead-in, and
-    // the file ran 0.522 s short of the clip and its lead. Its record says
-    // OBS can have been at most 478 ms ahead of the clip's first frame, so
-    // the clip is whole (the owner, Dec 26).
+    // OBS started late, inside the 1 s lead-in, and the file ran 0.522 s
+    // short of the clip and its lead. Its record says OBS can have been at
+    // most 478 ms ahead of the clip's first frame, so the clip is whole
+    // (the owner, Dec 26).
     assert_eq!(
         notes(&obs_started_inside_lead(Some(478), 10.478)),
         vec![Note::ShortLeadIn { lead_ms: 478 }]
@@ -723,6 +723,23 @@ fn a_record_of_a_longer_lead_in_that_was_not_prompt_keeps_the_plans_lead() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_record_seconds_over_the_lead_in_neither_forgives_nor_asks_for_more() {
+    // A take of 2026-12-25: 10,985 ms kept, not known to be prompt, in a file
+    // 0.522 s short of the clip and its 1 s lead. The record counts from the
+    // ask, about ten seconds before OBS recorded, so it can't show that what
+    // is missing was at the start, and no 11 s of lead is asked for either.
+    assert_eq!(
+        refusal(&obs_started_inside_lead(Some(10_985), 10.478)),
+        Some(Refusal::ObsVideoShort {
+            video_secs: 10.478,
+            expected_secs: 11.0,
+            lead_secs: 1.0
+        })
+    );
+    assert_eq!(notes(&obs_started_inside_lead(Some(10_985), 10.5)), vec![]);
 }
 
 #[test]

@@ -231,8 +231,9 @@ pub struct ObsFiles {
     /// The most OBS can have recorded ahead of the clip's first frame, in
     /// ms, as Studio's record of the start keeps it
     /// (`obs::take_state::ObsTakeState::lead_ms`): saved only when clearly
-    /// off the second a clip is given. `None` for an ordinary lead-in, or a
-    /// take from before it was kept.
+    /// off the second a clip is given. A bound, not what the file holds:
+    /// after a slow start it counts from the ask and can be seconds over.
+    /// `None` for an ordinary lead-in, or a take from before it was kept.
     pub lead_ms: Option<u64>,
     /// OBS's word that it records came promptly, so `lead_ms` counts from
     /// it (`obs::take_state::ObsTakeState::lead_prompt`): the file holds
@@ -801,10 +802,14 @@ fn check_obs(
 ///   an on-time file has. Held to the plan's lead instead, the clip's end
 ///   could be short by the extra lead, unseen.
 /// - **A longer lead without that** (OBS's word came late, as on a retried
-///   start, so `lead_ms` counts from the ask and can overstate the lead by
-///   most of a second; or a record from before `lead_prompt` was kept): the
-///   plan's lead stands, as before, with that floor. The clip's end may
-///   then be short by up to the extra lead, unseen.
+///   start, so `lead_ms` counts from the ask and overstates the lead by as
+///   long as OBS took to start, which can be seconds; or a record from
+///   before `lead_prompt` was kept): the plan's lead stands, as before,
+///   with that floor. Measured on one take of 2026-12-25: 10,985 ms kept,
+///   in a file that ran only 0.48 s longer than its clip. The clip's end
+///   may then be short by up to the extra lead, unseen; and a file whose
+///   lead-in OBS did lose part of is refused past the slack, since nothing
+///   shows that it was the start.
 /// - **No record** (an ordinary start), or no lead planned: the plan's lead.
 ///   A start after the first frame is [`ObsStart::Late`] and refused before
 ///   this.
