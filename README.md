@@ -161,7 +161,7 @@ your demos, clips or settings files. It uses the internet for these things only:
 - **HLAE's newest version.** Once a day at most, it asks GitHub which HLAE is
   the newest, so that Setup can tell you if yours is older. The request says
   nothing about you, your PC or your HLAE, and DoD Studio never downloads or
-  changes HLAE. To stop it, untick **Look for a Newer HLAE** under
+  updates HLAE itself. To stop it, untick **Look for a Newer HLAE** under
   Help › Check for Updates.
 - **Downloads you ask for.** An update comes from GitHub, a missing map or its
   textures from KTP's map server, and the HD Textures tools from GitHub and

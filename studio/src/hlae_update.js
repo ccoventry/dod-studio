@@ -11,7 +11,9 @@ import { RECHECK_MS } from './update_chip.js';
 
 const SETTING = '#config-auto-check-hlae';
 
-const isOn = () => document.querySelector(SETTING)?.checked !== false;
+// The box starts unticked in index.html and the saved settings tick it, so
+// settings that could not be read never send a look the user turned off.
+const isOn = () => document.querySelector(SETTING)?.checked === true;
 
 /** The newer HLAE the last look found for the one at `hlaePath`:
  *  `{ latest, installed, tested, untested, url }`, or null when there is none

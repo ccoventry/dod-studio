@@ -12,9 +12,7 @@ pub fn newest(version: &str, tested: &str) -> String {
 
 /// A look that failed. The user is told nowhere else.
 pub fn check_failed(err: impl Display) -> String {
-    format!(
-        "[HLAE] Could not look for a newer HLAE (Studio looks again in a day if it is open, else at its next start after that): {err}"
-    )
+    format!("[HLAE] Could not look for a newer HLAE: {err}")
 }
 
 /// GitHub's reply is not a release.
@@ -27,10 +25,14 @@ pub fn tag_not_a_version(tag: &str) -> String {
     format!("HLAE's newest release is tagged {tag:?}, which is not a version number")
 }
 
-/// The file that keeps when the last look was could not be written, so
-/// GitHub was not asked.
-pub fn could_not_save(path: impl Display, err: impl Display) -> String {
-    format!("Could not save {path}, so GitHub was not asked: {err}")
+/// The file that says when the last look was could not be read or written.
+pub fn not_asked(path: impl Display, err: impl Display) -> String {
+    format!("could not read or save {path}, so GitHub was not asked: {err}")
+}
+
+/// GitHub answered, and the file for its answer could not be written.
+pub fn answer_not_kept(version: impl Display, path: impl Display, err: impl Display) -> String {
+    format!("the newest is {version}, but that could not be saved in {path}: {err}")
 }
 
 #[cfg(test)]

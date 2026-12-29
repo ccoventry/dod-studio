@@ -99,7 +99,7 @@ fn the_newest_release_is_read_and_kept_for_the_setup_page() {
         Ok(Some("2.195.0".to_string()))
     );
     assert_eq!(
-        read_last_look(dir.path()),
+        read_last_look(dir.path()).unwrap(),
         LastLook {
             looked_at_unix_secs: NOW,
             latest_tag: Some("v2.195.0".to_string())
@@ -135,7 +135,10 @@ fn a_failed_look_counts_as_the_days_one_and_keeps_the_last_answer() {
         look_if_due(NOTHING_LISTENS, dir.path(), at(NOW + 60)),
         Ok(None)
     );
-    assert_eq!(read_last_look(dir.path()).latest_tag, known.latest_tag);
+    assert_eq!(
+        read_last_look(dir.path()).unwrap().latest_tag,
+        known.latest_tag
+    );
 }
 
 #[test]
@@ -154,9 +157,60 @@ fn github_is_not_asked_when_the_look_cannot_be_saved() {
     let missing = dir.path().join("no-such-folder");
     assert!(matches!(
         look_if_due(&url, &missing, at(NOW)),
-        Err(LookError::NotSaved(_))
+        Err(LookError::NotAsked(_))
     ));
     assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn github_is_not_asked_when_the_last_look_cannot_be_read() {
+    let dir = Scratch::new("hlae-release-unread");
+    let (url, asked) = github(r#"{"tag_name": "v2.195.0"}"#);
+    // A folder in the file's place: there, and not readable as a file.
+    std::fs::create_dir(file(dir.path())).unwrap();
+    assert!(matches!(
+        look_if_due(&url, dir.path(), at(NOW)),
+        Err(LookError::NotAsked(_))
+    ));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_file_that_holds_something_else_reads_as_never_looked() {
+    let dir = Scratch::new("hlae-release-broken");
+    std::fs::write(file(dir.path()), "{not json").unwrap();
+    assert_eq!(read_last_look(dir.path()).unwrap(), LastLook::default());
+}
+
+#[test]
+fn an_answer_that_cannot_be_saved_is_named_and_not_called_unasked() {
+    let dir = Scratch::new("hlae-release-unkept");
+    let look_file = file(dir.path());
+    let url = serve(move |mut stream| {
+        // Between the look's two saves, something else takes the file's place.
+        std::fs::remove_file(&look_file).unwrap();
+        std::fs::create_dir(&look_file).unwrap();
+        let body = r#"{"tag_name": "v2.195.0"}"#;
+        headers(&mut stream, body.len());
+        let _ = stream.write_all(body.as_bytes());
+    });
+    let Err(LookError::NotKept(text)) = look_if_due(&url, dir.path(), at(NOW)) else {
+        panic!("the answer could not be saved");
+    };
+    assert!(text.contains("2.195.0"), "{text}");
+    assert!(!text.contains("not asked"), "{text}");
+}
+
+#[test]
+fn two_looks_at_once_ask_github_once() {
+    let dir = Scratch::new("hlae-release-two");
+    let (url, asked) = github(r#"{"tag_name": "v2.195.0"}"#);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| look_if_due(&url, dir.path(), at(NOW)).unwrap());
+        }
+    });
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
 
 #[test]

@@ -22,7 +22,7 @@ import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folderSpaces } from './setup_checklist.js';
+import { EXE_NAMES, wrongExeName, setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
@@ -115,7 +115,9 @@ export function createSetup({
         ffmpegUsable = false;
       }
     }
-    const newerHlae = hlaePath && hlaeState === 'ok' ? await newerHlaeFor(hlaePath) : null;
+    // Another program's .exe has a version too, but not HLAE's.
+    const isHlae = hlaePath && hlaeState === 'ok' && !wrongExeName(hlaePath, EXE_NAMES.hlae);
+    const newerHlae = isHlae ? await newerHlaeFor(hlaePath) : null;
     const [targetDrives, renderExportDirs] = await Promise.all([
       freeSpace(getTargetDrives()),
       freeSpace(getRenderExportDirs()),
@@ -314,6 +316,7 @@ export function createSetup({
   async function start() {
     const prefilled = await prefillSingleInstall().catch(() => false);
     const checklist = await refresh();
+    // Before anything here that can return: the setting's box is wired by it too.
     startHlaeChecks({ persist: persistAppSettings, onChange: refresh });
     if (shouldOpenSetupAtLaunch(checklist, setupDismissed)) openWindow(prefilled ? stepIndex('hl') : checklist.nextIndex);
   }

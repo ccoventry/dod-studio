@@ -119,7 +119,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const notifyUpdates = document.querySelector('#config-notify-updates')?.checked ?? true;
     const updateChannel = selectValueKeeping(document.querySelector('#config-update-channel'), 'stable');
     const autoCheckUpdates = document.querySelector('#config-auto-check-updates')?.checked ?? true;
-    const autoCheckHlae = document.querySelector('#config-auto-check-hlae')?.checked ?? true;
+    const autoCheckHlae = document.querySelector('#config-auto-check-hlae')?.checked ?? null;
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
     const recordStopTrail = numberField('#config-record-stop-trail', 5.0);

@@ -6,8 +6,10 @@
 //! PC or the HLAE on it.
 
 use crate::messages::hlae_release as msg;
+use lock_recover::lock_or_recover;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// GitHub's newest HLAE release, drafts and prereleases left out.
@@ -51,12 +53,16 @@ pub struct NewerHlae {
     pub url: String,
 }
 
-/// Why a look got no answer.
+/// Why a look came to nothing.
 #[derive(Debug, PartialEq)]
 pub enum LookError {
-    /// When this look was could not be saved, so GitHub was not asked: it
-    /// would be asked again at every start.
-    NotSaved(String),
+    /// When the last look was could not be read, or when this one is could
+    /// not be saved, so GitHub was not asked: it would be asked again at every
+    /// start.
+    NotAsked(String),
+    /// GitHub answered, but the answer could not be saved, so the Setup page
+    /// can't tell it.
+    NotKept(String),
     /// Offline, timed out, or refused (GitHub limits requests per address).
     NoAnswer(String),
     /// The answer holds no version.
@@ -66,9 +72,10 @@ pub enum LookError {
 impl std::fmt::Display for LookError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotSaved(text) | Self::NoAnswer(text) | Self::Unreadable(text) => {
-                f.write_str(text)
-            }
+            Self::NotAsked(text)
+            | Self::NotKept(text)
+            | Self::NoAnswer(text)
+            | Self::Unreadable(text) => f.write_str(text),
         }
     }
 }
@@ -122,23 +129,37 @@ impl std::fmt::Display for Version {
 /// counts as the day's one and leaves the last answer standing. Waits on the
 /// network, so call it off the main thread.
 pub fn look_if_due(url: &str, dir: &Path, now: SystemTime) -> Result<Option<String>, LookError> {
-    let last = read_last_look(dir);
     let now = now
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
+    let Some(mut look) = claim_look(dir, now)? else {
+        return Ok(None);
+    };
+    let (tag, version) = fetch_latest(url)?;
+    look.latest_tag = Some(tag);
+    save_last_look(dir, &look)
+        .map_err(|e| LookError::NotKept(msg::answer_not_kept(version, file(dir).display(), e)))?;
+    Ok(Some(version.to_string()))
+}
+
+/// Saves that a look starts `now`, before anyone is asked, so one that ends
+/// with Studio counts too. Gives that look, with the last answer in it, or
+/// `None` when the last one was less than a day ago. One caller at a time, so
+/// two at once (the start's and the setting's) make one look.
+fn claim_look(dir: &Path, now: u64) -> Result<Option<LastLook>, LookError> {
+    static CLAIMING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = lock_or_recover(&CLAIMING);
+    let not_asked = |e: std::io::Error| LookError::NotAsked(msg::not_asked(file(dir).display(), e));
+    let last = read_last_look(dir).map_err(not_asked)?;
     if !is_due(&last, now) {
         return Ok(None);
     }
-    // Before asking, so a look that ends with Studio counts too.
-    let mut look = LastLook {
+    let look = LastLook {
         looked_at_unix_secs: now,
         ..last
     };
-    save_last_look(dir, &look)?;
-    let (tag, version) = fetch_latest(url)?;
-    look.latest_tag = Some(tag);
-    save_last_look(dir, &look)?;
-    Ok(Some(version.to_string()))
+    save_last_look(dir, &look).map_err(not_asked)?;
+    Ok(Some(look))
 }
 
 /// A look saved in the future (the PC's clock was wrong) doesn't hold the
@@ -152,7 +173,7 @@ fn is_due(last: &LastLook, now: u64) -> bool {
 /// `None` when that one is as new, its version can't be read, or no look has
 /// had an answer yet. Reads two files and never the network.
 pub fn newer_than_installed(dir: &Path, hlae_exe: &Path) -> Option<NewerHlae> {
-    let tag = read_last_look(dir).latest_tag?;
+    let tag = read_last_look(dir).ok()?.latest_tag?;
     let (installed, _) = crate::tool_versions::versions(hlae_exe, Path::new(""));
     newer_than(&tag, &installed?)
 }
@@ -169,19 +190,23 @@ fn newer_than(latest_tag: &str, installed: &str) -> Option<NewerHlae> {
     })
 }
 
-fn read_last_look(dir: &Path) -> LastLook {
-    std::fs::read_to_string(dir.join(LAST_LOOK_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+fn file(dir: &Path) -> std::path::PathBuf {
+    dir.join(LAST_LOOK_FILE)
 }
 
-fn save_last_look(dir: &Path, look: &LastLook) -> Result<(), LookError> {
-    let path = dir.join(LAST_LOOK_FILE);
-    let failed =
-        |e: &dyn std::fmt::Display| LookError::NotSaved(msg::could_not_save(path.display(), e));
-    let text = serde_json::to_string(look).map_err(|e| failed(&e))?;
-    std::fs::write(&path, text).map_err(|e| failed(&e))
+/// The last look, or none ever when the file isn't there or holds something
+/// else. Any other failure (another program has it open) is an error: the last
+/// look may have been a minute ago.
+fn read_last_look(dir: &Path) -> std::io::Result<LastLook> {
+    match std::fs::read(file(dir)) {
+        Ok(json) => Ok(serde_json::from_slice(&json).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(LastLook::default()),
+        Err(e) => Err(e),
+    }
+}
+
+fn save_last_look(dir: &Path, look: &LastLook) -> std::io::Result<()> {
+    std::fs::write(file(dir), serde_json::to_vec(look)?)
 }
 
 /// The newest release's tag, and the version in it.
