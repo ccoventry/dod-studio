@@ -187,6 +187,21 @@ describe('createReviewLibrary', () => {
     expect(bridge.demos).toEqual({});
   });
 
+  it('a mark cleared on one of two copies of a file is saved as the other has it, and removed once neither has', async () => {
+    const [a, b] = [hl(KILLS_A), hl(KILLS_A)];
+    const stranger = hl(KILLS_A, { source_key: '9:other', curation: 'Maybe' });
+    const { library, bridge } = setup({ demos: [demo('C:/demos/c.dem', [stranger]), demo('C:/demos/a.dem', [a]), demo('C:/demos/b.dem', [b])] });
+    await library.sync();
+    const save = async () => { library.sync(); await library.flush(); return bridge.demos[KEY]?.highlights['3#100#300']?.curation; };
+    a.curation = 'Skip';
+    b.curation = 'Keep';
+    await save();
+    delete a.curation;
+    expect(await save()).toBe('Keep');
+    delete b.curation;
+    expect(await save()).toBeUndefined();
+  });
+
   it('brings saved marks onto a copy a later scan adds, with no project, without asking', async () => {
     const bridge = memoryBridge();
     bridge.demos[KEY] = { name: 'a.dem', highlights: { '3#100#300': libraryEntry(hl(KILLS_A, { curation: 'Skip', notes: 'whiff' })) } };

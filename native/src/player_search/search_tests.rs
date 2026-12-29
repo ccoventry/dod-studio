@@ -120,6 +120,26 @@ fn a_second_search_reads_no_demo() {
 }
 
 #[test]
+fn a_cache_from_before_paths_were_kept_gets_them_at_the_next_search() {
+    let dir = library("player_search_spelling");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let asked = request(dir.path(), recorder_query(), &ALL_KINDS);
+    run(&asked, &cache);
+    let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&cache).unwrap());
+    let now = read().unwrap();
+    let mut older = now.clone();
+    for file in older["files"].as_object_mut().unwrap().values_mut() {
+        assert!(file.as_object_mut().unwrap().remove("path").is_some());
+    }
+    std::fs::write(&cache, older.to_string()).unwrap();
+
+    let outcome = run(&asked, &cache);
+
+    assert_eq!(outcome.read_now, 0);
+    assert_eq!(read().unwrap(), now);
+}
+
+#[test]
 fn only_the_kinds_asked_for_are_listed() {
     let dir = library("player_search_kinds");
     let cache = dir.path().join("cache").join("player_search.json");

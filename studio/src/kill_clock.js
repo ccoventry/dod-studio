@@ -31,13 +31,29 @@ const SHARED_TIME_SHARE = 0.5;
  * Kills at one tick (a grenade's two) count once. True for a demo with
  * fewer than two kill ticks, which has nothing to contradict it. A demo of
  * four or fewer kill ticks with one such pair counts as stuck, on purpose:
- * its highlights are then reviewed twice, never hidden. Over 158 real demos
+ * it is then matched on the server's clock (hasServerClock), or reviewed twice. Over 158 real demos
  * (7 recorders, 10,763 kill ticks) no pair of ticks sat that close.
  */
 export function hasKillClock(demo) {
+  return ticks(demo, (streak, k) => streak.kills[k]?.[1]);
+}
+
+/**
+ * Whether `demo`'s kills carry the server's clock (`viewdemo_times`, the demo
+ * player's bar) and it ticks, by hasKillClock's rule. A demo rebuilt from
+ * network traffic has one time on every frame, and this clock still, since it
+ * is in the server's own messages (#920). False when a kill has no such time.
+ */
+export function hasServerClock(demo) {
+  return (demo?.streaks || []).every((s) => (s.kills || []).every((_, k) => Number.isFinite(s.viewdemo_times?.[k])))
+    && ticks(demo, (streak, k) => streak.viewdemo_times[k]);
+}
+
+/** Whether the kills' times, `secondsOf(streak, k)`, are a clock's (hasKillClock). */
+function ticks(demo, secondsOf) {
   const timeOfTick = new Map();
-  (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill) => {
-    timeOfTick.set(kill?.[0], Number(kill?.[1]));
+  (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill, k) => {
+    timeOfTick.set(kill?.[0], Number(secondsOf(s, k)));
   }));
   if (timeOfTick.size < 2) return true;
   const times = [...timeOfTick.values()].sort((a, b) => a - b);
