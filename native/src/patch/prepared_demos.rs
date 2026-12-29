@@ -35,17 +35,19 @@ impl PreparedDemos {
 
 impl Drop for PreparedDemos {
     fn drop(&mut self) {
-        let mut demos = std::mem::take(&mut *lock_or_recover(&self.0));
-        demos.retain(|demo| demo.exists());
-        if demos.is_empty() {
-            return;
+        if let Some(line) = remove(std::mem::take(&mut *lock_or_recover(&self.0))) {
+            crate::log_markdown(&line);
         }
-        super::source_copies::remove_all(demos.iter().map(PathBuf::as_path));
-        let removed = demos.iter().filter(|demo| !demo.exists()).count();
-        crate::log_markdown(&crate::messages::source_copies::unplayed_demos_removed(
-            removed,
-        ));
     }
+}
+
+/// Removes `demos` and gives the log's line for it. `None` when none went:
+/// one that couldn't be removed has a line of its own.
+fn remove(mut demos: Vec<PathBuf>) -> Option<String> {
+    demos.retain(|demo| demo.exists());
+    super::source_copies::remove_all(demos.iter().map(PathBuf::as_path));
+    let removed = demos.iter().filter(|demo| !demo.exists()).count();
+    (removed > 0).then(|| crate::messages::source_copies::unplayed_demos_removed(removed))
 }
 
 #[cfg(test)]
@@ -84,6 +86,20 @@ mod tests {
             assert!(!demo.exists(), "{} was left behind", demo.display());
         }
         assert!(kept.exists());
+    }
+
+    /// A folder of a demo's name stands in for one another program holds
+    /// open: neither can be deleted as a file.
+    #[test]
+    fn the_log_only_counts_demos_that_went() {
+        let (dir, written, _) = dod("prepared_demos_held");
+        let held = dir.path().join("dodstudio_chain_04.dem");
+        std::fs::create_dir(&held).unwrap();
+        assert_eq!(remove(vec![held.clone()]), None);
+        assert_eq!(
+            remove(vec![held, written[0].clone()]),
+            Some(crate::messages::source_copies::unplayed_demos_removed(1))
+        );
     }
 
     #[test]

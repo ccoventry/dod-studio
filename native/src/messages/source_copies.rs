@@ -2,6 +2,7 @@
 //! (`patch/source_copies.rs`), and the batch's demos there removed again
 //! before its game started (`patch/prepared_demos.rs`).
 
+use crate::utils::plural::counted;
 use std::fmt::Display;
 
 /// A planned demo's size could not be read.
@@ -24,8 +25,8 @@ pub fn could_not_copy(from: impl Display, to: impl Display, err: impl Display) -
 /// A batch ended before its game started, and the demos it had written into
 /// the game's folder went with it.
 pub fn unplayed_demos_removed(count: usize) -> String {
-    let demos = if count == 1 { "demo" } else { "demos" };
     format!(
-        "🧹 **Batch ended before the game started** — removed {count} {demos} it had written into the game folder"
+        "🧹 **Batch ended before the game started** — removed {} it had written into the game folder",
+        counted(count, "demo", "demos")
     )
 }
