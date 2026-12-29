@@ -102,7 +102,8 @@ sets it again. Until the pipe opens, a few seconds in, the menu can still be hea
 that needs no sound at all, `--launch-args -nosound` is meant to keep it off from the start (the
 engine's own switch, not tried on DoD yet); no sound.wav may come out of that. A game that quits
 by itself saves its volume in config.cfg: once it has gone, the probe puts those two lines back as
-they were before the launch, and the report says so.
+they were before the launch, and the report says so. The run's folder keeps a copy of the file
+from before the launch.
 
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
@@ -350,21 +351,35 @@ VOLUME_LINE = re.compile(rb"^[ \t]*(volume|mp3volume)[ \t][^\r\n]*(?:\r?\n|\Z)",
 
 def with_volumes_of(before, after):
     """The config.cfg `after`, with the volume lines it had `before`: one that is new goes,
-    one that is missing comes back at the end. Everything else stays as the game saved it."""
-    old = {m[1].lower(): m[0] for m in VOLUME_LINE.finditer(before)}
-    text = VOLUME_LINE.sub(lambda m: old.pop(m[1].lower(), b""), after)
-    return text + b"".join(old.values())
+    one that is missing comes back at the end. Everything else stays as the game saved it,
+    line ends included."""
+    old = {m[1].lower(): m[0].rstrip(b"\r\n") for m in VOLUME_LINE.finditer(before)}
+
+    def as_before(match):
+        line = old.pop(match[1].lower(), None)
+        return b"" if line is None else line + match[0][len(match[0].rstrip(b"\r\n")):]
+
+    text = VOLUME_LINE.sub(as_before, after)
+    if old and text and not text.endswith(b"\n"):
+        text += b"\r\n"
+    return text + b"".join(line + b"\r\n" for line in old.values())
 
 
 def put_volumes_back(config, before):
     """Undoes what a quiet game that quit by itself saved in `config`, whose bytes were
-    `before`. Returns a line for the report, or None when there was nothing to undo."""
+    `before` (none when there was no file). Written beside it first, so the file is never
+    half there. Returns a line for the report, or None when there was nothing to undo."""
+    beside = config.with_name(config.name + ".probe")
     try:
-        after = config.read_bytes()
+        after = config.read_bytes() if config.is_file() else before
         restored = with_volumes_of(before, after)
-        if restored == after:
+        if after == before or restored == after:
             return None
-        config.write_bytes(restored)
+        try:
+            beside.write_bytes(restored)
+            os.replace(beside, config)
+        finally:
+            beside.unlink(missing_ok=True)
     except OSError as why:
         return f"the game's volume is off in {config.name} and could not be put back: {why}"
     return f"the game saved its volume as off; put back in {config.name}"
@@ -918,7 +933,10 @@ def run(args):
         shutil.copyfile(source, probe_copy)
         game_cmd += f" +{args.play} dodstudio_probe"
     config = install / args.game / "config.cfg"
-    config_before = config.read_bytes() if args.quiet and config.is_file() else None
+    config_before = None
+    if args.quiet:
+        config_before = config.read_bytes() if config.is_file() else b""
+        (out / "config-before.cfg").write_bytes(config_before)
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()
@@ -932,7 +950,7 @@ def run(args):
     report = {
         "started": stamp, "install": args.install, "demo": args.demo, "dll": str(dll),
         "account": args.account_label, "steps": [], "shots": [],
-        "data_dir": str(hook_data_dir(env)), "quiet": args.quiet,
+        "data_dir": str(hook_data_dir(env)),
     }
     pid = None
     try:
@@ -953,6 +971,7 @@ def run(args):
             if err:
                 report["error"] = err
                 return report, out
+            report["quiet"] = True
         if args.demo and not args.at_launch:
             # Through the pipe, not `+playdemo` on the command line: the engine
             # splits its command line at every '-', which cuts most demo names.

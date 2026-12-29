@@ -18,8 +18,8 @@ What counts as the test's:
 - a lock is the test's when it has the shape a game locks the mouse into: the inside of a window
   such a game has (or had half a second ago), that whole window, or a few pixels at its centre.
 - any other lock is the user's (a game they play, a knob they drag), and so is one of that shape
-  while the window in front of them has the same place and size. It is logged and left alone, and
-  the last line counts them.
+  while the window in front of them has the same place and size as the test's, or had a second
+  ago. It is logged and left alone, and the last line counts them.
 
 `--strict` is for a test run while nobody is at the PC: every lock counts as the test's, of all
 its games when none fits, and so does a change of Windows' mouse acceleration or speed, which is
@@ -44,6 +44,9 @@ LOOK_FOR_GAMES_S = 0.5
 END_WAIT_MS = 5000
 # A window's edge and a lock made from it can differ by a rounded pixel under display scaling.
 SLACK_PX = 2
+# How many samples a lock that was the user's stays theirs: theirs outlives the switch away from
+# their game by a moment.
+STAYS_THEIRS = 20
 # SDL can hold the mouse in a box of a pixel or two at the window's centre instead.
 CENTRE_BOX_PX = 8
 GAME = "hl.exe"
@@ -82,11 +85,19 @@ def locks_like(window, clip, screen):
     """Whether `clip` is an area the game of `window` would lock the mouse into."""
     if any(same(clip, cut(area, screen)) for area in (window.inner, window.rect)):
         return True
-    inner = window.inner
-    middle = ((inner.left + inner.right) / 2, (inner.top + inner.bottom) / 2)
-    return (clip.right - clip.left <= CENTRE_BOX_PX and clip.bottom - clip.top <= CENTRE_BOX_PX
-            and abs((clip.left + clip.right) / 2 - middle[0]) <= CENTRE_BOX_PX
-            and abs((clip.top + clip.bottom) / 2 - middle[1]) <= CENTRE_BOX_PX)
+    if clip.right - clip.left > CENTRE_BOX_PX or clip.bottom - clip.top > CENTRE_BOX_PX:
+        return False
+    return any(same(centre(clip), centre(area), CENTRE_BOX_PX) for area in (window.inner, window.rect))
+
+
+def centre(rect):
+    return (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2
+
+
+def in_the_place_of(front, window):
+    """Whether the user's window `front` has the place and size of the test's `window`, so that a
+    lock can't be told apart."""
+    return same(front.rect, window.rect) or same(front.inner, window.inner)
 
 
 def open_failure(code):
@@ -127,6 +138,7 @@ class Guard:
         self.mouse = system.mouse_settings()
         self.pointer = system.pointer()
         self.not_ours = None
+        self.stays_theirs = 0
 
     def look_for_games(self):
         """Reads which games the test has now. Returns whether there is one."""
@@ -175,7 +187,7 @@ class Guard:
         """The mouse is confined to `clip`: frees it and ends the test's game if one did it."""
         self.look_for_games()
         whose = self.whose(clip)
-        if not whose and not self.strict:
+        if not self.strict and self.is_the_users(clip, whose):
             if clip != self.not_ours:
                 self.left_alone += 1
                 self.log(f"{tuple(clip)} is not the test's: left alone")
@@ -190,13 +202,20 @@ class Guard:
             self.free()
 
     def whose(self, clip):
-        """The windows of the test's games that would lock the mouse into `clip`; none when
-        the window in front of the user would too."""
+        """The windows of the test's games that would lock the mouse into `clip`."""
         screen = self.system.screen()
-        front = self.system.front_window()
-        if not self.strict and front and locks_like(front, clip, screen):
-            return []
         return [w for w in self.games + self.games_before if locks_like(w, clip, screen)]
+
+    def is_the_users(self, clip, whose):
+        """Whether the lock `clip` is the user's, given the test's windows it fits."""
+        front = self.system.front_window()
+        if not whose or (front and any(in_the_place_of(front, window) for window in whose)):
+            self.stays_theirs = STAYS_THEIRS
+            return True
+        if clip == self.not_ours and self.stays_theirs:
+            self.stays_theirs -= 1
+            return True
+        return False
 
     def free(self):
         self.system.free_mouse()
@@ -278,8 +297,8 @@ class Windows:
         self.user.GetForegroundWindow.restype = wintypes.HWND
         # Real pixels: without this Windows scales some of these answers and not others. Per
         # screen (-4, Windows 10 on) where it can, else by the main screen's scale.
-        self.user.SetProcessDpiAwarenessContext.argtypes = [wintypes.HANDLE]
-        if not self.user.SetProcessDpiAwarenessContext(wintypes.HANDLE(-4)):
+        per_screen = getattr(self.user, "SetProcessDpiAwarenessContext", None)
+        if not (per_screen and per_screen(wintypes.HANDLE(-4))):
             self.user.SetProcessDPIAware()
 
     def own_desktop(self):
@@ -434,12 +453,20 @@ def main(argv=None):
     if os.name != "nt":
         print("REFUSED: mouse_guard reads the mouse through Win32 and only runs on Windows")
         return CANNOT_TELL
-    system = Windows(args.desktop)
     try:
-        start(system, args.desktop, args.strict)
+        code, line = guarded(args)
     except Refused as why:
-        print(f"REFUSED: {why}")
-        return CANNOT_TELL
+        code, line = CANNOT_TELL, f"REFUSED: {why}"
+    except Exception as why:  # the set-up or the log file: no watch, so no verdict
+        code, line = CANNOT_TELL, f"BROKE OFF: {type(why).__name__}: {why}"
+    print(line)
+    return code
+
+
+def guarded(args):
+    """Sets the watch up and runs it, with its log. Returns (exit code, the last line)."""
+    system = Windows(args.desktop)
+    start(system, args.desktop, args.strict)
     args.log.parent.mkdir(parents=True, exist_ok=True)
     with open(args.log, "a", encoding="utf-8", buffering=1) as out:
         def log(line):
@@ -447,8 +474,7 @@ def main(argv=None):
 
         code, line = report(system, log, args)
         log(line)
-    print(line)
-    return code
+    return code, line
 
 
 def report(system, log, args):

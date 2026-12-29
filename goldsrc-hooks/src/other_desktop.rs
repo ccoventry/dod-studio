@@ -114,7 +114,17 @@ pub fn is_other() -> bool {
 /// desktop; on another one it asks Windows each time, since the user can
 /// switch to it.
 pub fn elsewhere() -> bool {
-    is_other() && !takes_input()
+    is_other() && !in_use()
+}
+
+/// [`takes_input`], or what a test says in its place: no test can bring a
+/// desktop of its own in front of the user.
+fn in_use() -> bool {
+    #[cfg(test)]
+    if testing::LOOKED_AT.get() {
+        return true;
+    }
+    takes_input()
 }
 
 /// Settles [`is_other`] from the name of the game's desktop, and logs which it is
@@ -191,6 +201,11 @@ pub(crate) mod testing {
     /// ([`OTHER`], `behind_imports::STARTING_BEHIND`): tests run side by side.
     pub fn my_turn() -> std::sync::MutexGuard<'static, ()> {
         lock_recover::lock_or_recover(&TURN)
+    }
+
+    thread_local! {
+        /// Whether this thread's desktop counts as the one in use.
+        pub static LOOKED_AT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     /// Back to the ordinary desktop, also when a test fails in between.

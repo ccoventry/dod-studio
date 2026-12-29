@@ -532,6 +532,16 @@ mod tests {
         REACHED_WINDOWS.load(Ordering::SeqCst)
     }
 
+    /// A lock or a mouse setting let through then would outlast the visit.
+    #[test]
+    fn while_the_user_looks_at_its_desktop_only_a_move_reaches_the_pointer() {
+        let reached = crate::other_desktop::testing::on_another_desktop("ds-test-visit", || {
+            crate::other_desktop::testing::LOOKED_AT.set(true);
+            reached_windows()
+        });
+        assert_eq!(reached, 1);
+    }
+
     #[test]
     fn a_game_on_another_desktop_never_reaches_the_pointer() {
         // One test, not two: both halves share the stand-ins and the counter.

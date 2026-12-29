@@ -1,7 +1,9 @@
 import contextlib
 import io
+import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import mouse_guard as mg
 from mouse_guard import GameWindow, Rect
@@ -203,6 +205,26 @@ class LockTests(GuardCase):
         guard.sample()
         self.assertEqual(system.done, [])
 
+    def test_the_users_lock_outlives_the_switch_away_from_their_game(self):
+        system = FakeSystem(games=[WINDOW])
+        guard = self.guard(system)
+        system.area, system.front = GAME_AREA, WINDOW._replace(pid=7)
+        guard.sample()
+        system.front = None
+        for _ in range(mg.STAYS_THEIRS):
+            guard.sample()
+        self.assertEqual(system.done, [])
+        guard.sample()
+        self.assertEqual(system.done, ["free", "end 42"])
+
+    def test_a_full_screen_window_in_front_does_not_excuse_a_lock_at_its_centre(self):
+        around = Rect(0, 0, 2560, 1440)
+        system = FakeSystem(games=[WINDOW])
+        guard = self.guard(system)
+        system.area, system.front = Rect(1279, 719, 1281, 721), GameWindow(7, around, around)
+        guard.sample()
+        self.assertEqual(system.done, ["free", "end 42"])
+
     def test_only_the_game_that_locked_it_is_ended(self):
         other = GameWindow(43, Rect(0, 0, 640, 480), Rect(3, 26, 637, 477))
         system = FakeSystem(games=[WINDOW, other])
@@ -214,7 +236,7 @@ class LockTests(GuardCase):
 
 class LocksLikeTests(unittest.TestCase):
     def test_the_inside_of_the_window_the_whole_of_it_and_its_centre_count(self):
-        for clip in (GAME_AREA, GAME_WINDOW, Rect(1279, 730, 1281, 732)):
+        for clip in (GAME_AREA, GAME_WINDOW, Rect(1279, 730, 1281, 732), Rect(1279, 719, 1281, 721)):
             self.assertTrue(mg.locks_like(WINDOW, clip, SCREEN), clip)
 
     def test_a_small_box_off_the_centre_does_not(self):
@@ -316,6 +338,17 @@ class WatchTests(GuardCase):
         code, line = self.report(system)
         self.assertEqual(code, mg.CANNOT_TELL)
         self.assertIn("ZeroDivisionError", line)
+
+    def test_a_guard_that_cannot_be_set_up_or_logged_is_no_verdict(self):
+        for broken in ({"side_effect": OSError("no user32")}, {"return_value": FakeSystem()}):
+            with tempfile.TemporaryDirectory() as folder, \
+                    mock.patch.object(mg.os, "name", "nt"), \
+                    mock.patch.object(mg, "Windows", create=True, **broken), \
+                    contextlib.redirect_stdout(io.StringIO()) as said:
+                # A folder is no log file, so opening it fails.
+                code = mg.main(["--desktop", "dod-r2", "--log", folder])
+            self.assertEqual(code, mg.CANNOT_TELL)
+            self.assertIn("BROKE OFF", said.getvalue())
 
     def test_a_watch_that_breaks_after_a_lock_still_says_so(self):
         system = FakeSystem(games=[WINDOW], clip=GAME_AREA)

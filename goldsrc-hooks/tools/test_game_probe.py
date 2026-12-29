@@ -168,7 +168,38 @@ class VolumePutBackTests(unittest.TestCase):
 
     def test_a_volume_line_only_one_of_the_two_has(self):
         self.assertEqual(game_probe.with_volumes_of(b'a "1"\n', b'a "1"\nvolume "0"\n'), b'a "1"\n')
-        self.assertEqual(game_probe.with_volumes_of(b'volume "1"\n', b'a "1"\n'), b'a "1"\nvolume "1"\n')
+        self.assertEqual(game_probe.with_volumes_of(b'volume "1"\n', b'a "1"\n'), b'a "1"\nvolume "1"\r\n')
+        self.assertEqual(game_probe.with_volumes_of(b'volume "1"', b'a "1"'), b'a "1"\r\nvolume "1"\r\n')
+
+    def test_a_line_without_an_end_never_runs_into_the_next(self):
+        self.assertEqual(game_probe.with_volumes_of(b'zoom "1"\nvolume "0.5"', b'volume "0"\nzoom "1"\n'),
+                         b'volume "0.5"\nzoom "1"\n')
+
+    def test_a_file_that_sets_the_volume_twice_and_was_not_saved_is_not_written(self):
+        twice = b'volume "0.5"\nvolume "0.7"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            config = game_probe.Path(tmp) / "config.cfg"
+            config.write_bytes(twice)
+            self.assertIsNone(game_probe.put_volumes_back(config, twice))
+            self.assertEqual(config.read_bytes(), twice)
+
+    def test_an_install_without_a_config_yet_does_not_start_out_muted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = game_probe.Path(tmp) / "config.cfg"
+            self.assertIsNone(game_probe.put_volumes_back(config, b""))
+            config.write_bytes(b'volume "0"\nzoom "1"\n')
+            self.assertIn("put back", game_probe.put_volumes_back(config, b""))
+            self.assertEqual(config.read_bytes(), b'zoom "1"\n')
+
+    def test_a_failed_write_leaves_the_file_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = game_probe.Path(tmp) / "config.cfg"
+            config.write_bytes(b'volume "0"\n')
+            with mock.patch.object(game_probe.os, "replace", side_effect=OSError("full")):
+                note = game_probe.put_volumes_back(config, self.BEFORE)
+            self.assertIn("could not be put back", note)
+            self.assertEqual(config.read_bytes(), b'volume "0"\n')
+            self.assertEqual([p.name for p in game_probe.Path(tmp).iterdir()], ["config.cfg"])
 
     def test_a_command_that_only_starts_like_it_is_left_alone(self):
         self.assertEqual(game_probe.with_volumes_of(b"", b'volume_x "0"\n'), b'volume_x "0"\n')
