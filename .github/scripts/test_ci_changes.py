@@ -42,6 +42,11 @@ class AreaTests(unittest.TestCase):
     def test_docs_only_runs_nothing(self):
         self.assertEqual(on(["docs/README.md", "CLAUDE.md", "tools/agent-kit/README.md"]), set())
 
+    def test_the_wiki_and_the_lists_it_is_built_from_run_its_tests(self):
+        self.assertEqual(on(["docs/wiki/commands/ds_spec_lock.md"]), {"web_python"})
+        for path in ("goldsrc-hooks/ui/Commands.txt", "goldsrc-hooks/src/old_names.rs"):
+            self.assertIn("web_python", on([path]), path)
+
     def test_a_readme_inside_a_crate_still_counts_for_the_crate(self):
         self.assertEqual(on(["goldsrc-hooks/README.md"]), {"rust", "hooks"})
 
@@ -93,7 +98,7 @@ class AreaTests(unittest.TestCase):
     def test_a_hook_source_beside_a_hook_tool_still_runs_rust_and_hooks(self):
         self.assertEqual(on(["goldsrc-hooks/tools/game_probe.py", "goldsrc-hooks/src/lib.rs"]),
                          {"rust", "hooks", "web_python"})
-        self.assertEqual(on(["goldsrc-hooks/ui/Commands.txt"]), {"rust", "hooks"})
+        self.assertEqual(on(["goldsrc-hooks/ui/Commands.txt"]), {"rust", "hooks", "web_python"})
 
     def test_hd_scripts_run_the_hd_tools_job(self):
         # Their tests need numpy, Pillow and SciPy, so they have a job of their
