@@ -178,8 +178,9 @@ fn direction(from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
 /// Whether the eye sees through a brush entity drawn with this render mode
 /// and amount. The alpha mode cuts holes only into a texture whose name starts
 /// with `{` (`has_holes`), so a crate or a trunk in that mode is as solid as a
-/// wall, but at amount 0 it isn't drawn at all; adding to what's behind never hides it; the other modes blend, and
-/// near full amount nothing shows behind them.
+/// wall, but at amount 0 it isn't drawn at all; adding to what's behind never
+/// hides it; the other modes blend, and near full amount nothing shows behind
+/// them.
 fn see_through(rendermode: i32, renderamt: i32, has_holes: impl FnOnce() -> bool) -> bool {
     match rendermode {
         RENDER_NORMAL => false,
