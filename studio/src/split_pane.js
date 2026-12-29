@@ -140,12 +140,16 @@ export function initSplitPane() {
         STRINGS.SPLIT.readingLengths(i + 1, demos.length, fileNameOf(demos[i].path)));
       let segs = null;
       let failed = null;
+      let demo = demos[i];
       try {
-        segs = await demoMapSegments(demos[i].path);
+        const read = await demoMapSegments(demo.path);
+        segs = read.segments;
+        // Told by their lengths now, where the search had only their names.
+        demo = { ...demo, split_files: read.split_files };
       } catch (err) {
         failed = err;
       }
-      addCard(demos[i], i, segs, failed);
+      addCard(demo, i, segs, failed);
     }
     return demos.length;
   }

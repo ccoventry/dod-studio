@@ -36,9 +36,9 @@ pub struct DamagedDemo {
     pub repaired: Option<PathBuf>,
 }
 
-/// What [`find_damaged_demos`] made of a folder: every file it read is in one
-/// of the first two or is a demo with no hole, so a folder is only called fine
-/// when all of it was looked at.
+/// What [`find_damaged_demos`] made of a folder. Every `.dem` its walk listed
+/// is in one of these or is a demo with no hole. The walk passes over a
+/// subfolder it can't list, so that one's demos are in none.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DamagedSearch {
     pub damaged: Vec<DamagedDemo>,

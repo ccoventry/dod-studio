@@ -15,7 +15,7 @@ describe('the files a search could say nothing about', () => {
 
   it('says a file with no demo in it is not one that was checked', () => {
     expect(emptySentence(['C:\\demos\\a.dem']))
-      .toBe('1 file has no demo in it (empty, or only zeros), so there is nothing to repair: a.dem.');
+      .toBe('1 file has no demo in it (empty, only zeros, or cut off at the very start), so there is nothing to repair: a.dem.');
   });
 
   it('adds nothing when every file was read', () => {

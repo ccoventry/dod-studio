@@ -7,16 +7,18 @@
 //!
 //! The pieces answer the usual cases on their own: every map has its whole
 //! piece (split), or none has (not split). One cut short doesn't count
-//! ([`whole_split_files`]): a split writes it again. Only a demo with some
-//! pieces and not others is read, for its maps' lengths, since an auto split
-//! leaves out a map under `min_seconds` ([`keep_at_least`]).
+//! ([`whole_split_files`]): a split writes it again. The demo is read, for its
+//! maps' lengths, only when it has some pieces and not others, since an auto
+//! split leaves out a map under `min_seconds` ([`keep_at_least`]), or when the
+//! pieces' sizes don't add up to its own: another recording has a piece's name.
 
 use std::path::Path;
 
 use hl_demo_auditor::repair::repairs_beside;
 
-use crate::demo_maps_scan::whole_split_files;
-use crate::demo_split::{keep_at_least, quick_demo_segments};
+use crate::demo_maps_scan::{split_files, whole_split_files};
+use crate::demo_split::{MapSegment, keep_at_least, quick_demo_segments};
+use crate::demo_split_pieces::whole_piece_of;
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -38,8 +40,9 @@ pub struct SplitStatus {
 /// they are all there, the original needs neither.
 ///
 /// Reads only the folder and each piece's directory, unless some maps have a
-/// whole piece and others don't: then the demo's frame headers, for the maps'
-/// lengths. Fails only when that read fails.
+/// whole piece and others don't, or the pieces can't all be this demo's: then
+/// the demo's frame headers, for the maps' lengths. Fails only when that read
+/// fails and some map has no piece.
 pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<SplitStatus, String> {
     let own = pieces_status(demo, maps, min_seconds)?;
     if own.split {
@@ -55,24 +58,78 @@ pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<Sp
     Ok(own)
 }
 
+/// How far the pieces' sizes together may be from their demo's, for each
+/// piece: its own header, directory and closing frames, a few hundred bytes.
+const PIECE_OVERHEAD_BYTES: u64 = 16 * 1024;
+
+/// Whether `files`, a piece for each map of `demo`, are together as big as it,
+/// as a split's are: it copies every frame into one of them.
+fn sizes_add_up(demo: &Path, files: &[String]) -> bool {
+    let size = |path: &Path| std::fs::metadata(path).ok().map(|m| m.len());
+    let pieces: Option<u64> = files
+        .iter()
+        .map(|name| size(&demo.with_file_name(name)))
+        .sum();
+    size(demo).zip(pieces).is_some_and(|(whole, pieces)| {
+        whole.abs_diff(pieces) <= PIECE_OVERHEAD_BYTES * files.len() as u64
+    })
+}
+
+/// What Split Maps shows of one demo, from its frame headers.
+#[derive(Debug, serde::Serialize)]
+pub struct MapLengths {
+    pub segments: Vec<MapSegment>,
+    /// [`pieces_of`] these maps.
+    pub split_files: Vec<Option<String>>,
+}
+
+/// The maps of the demo at `path` with their lengths, and the pieces an
+/// earlier split wrote next to it.
+///
+/// # Errors
+/// As [`quick_demo_segments`].
+pub fn map_lengths(path: &Path) -> Result<MapLengths, String> {
+    let segments = quick_demo_segments(path)?;
+    Ok(MapLengths {
+        split_files: pieces_of(path, &segments),
+        segments,
+    })
+}
+
+/// The whole piece of each map of `segs` next to `demo`, if it is there: one
+/// as long as the map, not another recording with the piece's name.
+fn pieces_of(demo: &Path, segs: &[MapSegment]) -> Vec<Option<String>> {
+    let dir = demo.parent().unwrap_or_else(|| Path::new(""));
+    // The pieces are named after the maps the demo's own signons give.
+    let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
+    split_files(demo, &maps)
+        .into_iter()
+        .zip(segs)
+        .map(|(found, seg)| found.and_then(|name| whole_piece_of(dir, name, seg.seconds())))
+        .collect()
+}
+
 /// [`split_status`] for the pieces named after `demo` alone.
 fn pieces_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<SplitStatus, String> {
     let found = whole_split_files(demo, maps);
     let files: Vec<String> = found.iter().flatten().cloned().collect();
-    let split = if files.is_empty() {
-        false
-    } else if files.len() == found.len() {
-        true
-    } else {
-        let segments = quick_demo_segments(demo)?;
-        // The pieces are named after the maps the demo's own signons give.
-        let segment_maps: Vec<String> = segments.iter().map(|s| s.map.clone()).collect();
-        every_kept_map_found(
-            &whole_split_files(demo, &segment_maps),
-            &keep_at_least(&segments, min_seconds),
-        )
-    };
-    Ok(SplitStatus { split, files })
+    let all = files.len() == found.len();
+    if files.is_empty() || (all && sizes_add_up(demo, &files)) {
+        let split = !files.is_empty();
+        return Ok(SplitStatus { split, files });
+    }
+    match quick_demo_segments(demo) {
+        Ok(segments) => {
+            let pieces = pieces_of(demo, &segments);
+            Ok(SplitStatus {
+                split: every_kept_map_found(&pieces, &keep_at_least(&segments, min_seconds)),
+                files: pieces.into_iter().flatten().collect(),
+            })
+        }
+        // Every map has a piece, and nothing says one is another recording.
+        Err(_) if all => Ok(SplitStatus { split: true, files }),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether each map in `keep` (indexes into `found`) has its piece.
@@ -305,5 +362,42 @@ mod tests {
             !every_kept_map_found(&found, &[5]),
             "an index past the list"
         );
+    }
+    /// A second recording under each piece's name doesn't make a demo split:
+    /// its maps would never be offered for a split. The real pieces do, also
+    /// when one had to take a number.
+    #[test]
+    fn other_recordings_with_the_pieces_names_do_not_make_a_demo_split() {
+        use crate::demo_split::{Keep, split_file_with_progress};
+        use crate::test_support::{demo_in_own_folder, two_map_demo};
+        let split = |demo: &Path, keep: &[usize]| {
+            split_file_with_progress(demo, Keep::These(keep), &[], &mut |_| {}).unwrap()
+        };
+        let (dir, demo) = demo_in_own_folder("status_others", &two_map_demo(f32::MAX, false));
+        let (_other_dir, other) = demo_in_own_folder("status_from", &two_map_demo(20.0, false));
+        let short = &split(&other, &[1])[0].path;
+        let segs = quick_demo_segments(&demo).unwrap();
+        let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
+        let names = ["two_split1_anzio.dem", "two_split2_anzio.dem"];
+        for name in names {
+            std::fs::copy(short, dir.join(name)).unwrap();
+        }
+        let status = split_status(&demo, &maps, 60.0).unwrap();
+        assert!(!status.split && status.files.is_empty(), "{status:?}");
+        assert_eq!(map_lengths(&demo).unwrap().split_files, [None, None]);
+        split(&demo, &[0, 1]);
+        let status = split_status(&demo, &maps, 60.0).unwrap();
+        assert!(status.split, "{status:?}");
+        assert!(
+            status.files.iter().all(|f| f.ends_with(" (2).dem")),
+            "{status:?}"
+        );
+        // Only the real pieces there: their sizes alone say so.
+        for name in names {
+            let numbered = name.replace(".dem", " (2).dem");
+            std::fs::rename(dir.join(numbered), dir.join(name)).unwrap();
+        }
+        assert!(sizes_add_up(&demo, &names.map(String::from)));
+        assert_eq!(split_status(&demo, &maps, 60.0).unwrap().files, names);
     }
 }

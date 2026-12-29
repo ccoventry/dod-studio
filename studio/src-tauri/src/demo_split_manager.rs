@@ -9,11 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use native::demo_maps_scan::{MultiMapSearch, find_multi_map_demos};
-use native::demo_split::{
-    Keep, MapSegment, SplitDone, SplitProgress, Written, quick_demo_segments,
-    split_file_cancellable,
-};
-use native::demo_split_status::{SplitStatus, split_status};
+use native::demo_split::{Keep, SplitDone, SplitProgress, Written, split_file_cancellable};
+use native::demo_split_status::{MapLengths, SplitStatus, map_lengths, split_status};
 use tauri::{AppHandle, Emitter};
 
 use crate::settings_manager::SettingsManager;
@@ -46,8 +43,7 @@ pub async fn find_multi_map_demos_cmd(
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let folder = PathBuf::from(&folder);
-        if !folder.is_dir() {
-            let why = crate::messages::not_a_folder(folder.display());
+        if let Err(why) = crate::auditor_folder::check(&folder) {
             native::log_markdown(&crate::messages::split::scan_failed(&why));
             return Err(why);
         }
@@ -104,10 +100,10 @@ pub fn cancel_multi_map_scan(state: tauri::State<'_, DemoSplitManager>) -> Resul
 }
 
 #[tauri::command]
-pub async fn demo_map_segments(path: String) -> Result<Vec<MapSegment>, String> {
+pub async fn demo_map_segments(path: String) -> Result<MapLengths, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         // Frame headers only; a full parse when the walk can't read a frame.
-        quick_demo_segments(Path::new(&path))
+        map_lengths(Path::new(&path))
     }))
     .await
 }

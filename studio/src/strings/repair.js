@@ -150,7 +150,7 @@ export const REPAIR_STRINGS = {
   UNCHECKED_FILES: {
     more: (n) => ` and ${n} more`,
     unread: (n, names) => `${counted(n, 'file', 'files')} couldn't be read, so ${plural(n, "it wasn't", "they weren't")} checked: ${names}.`,
-    empty: (n, names) => `${counted(n, 'file has', 'files have')} no demo in ${plural(n, 'it', 'them')} (empty, or only zeros), so there is nothing to repair: ${names}.`,
+    empty: (n, names) => `${counted(n, 'file has', 'files have')} no demo in ${plural(n, 'it', 'them')} (empty, only zeros, or cut off at the very start), so there is nothing to repair: ${names}.`,
   },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
   // queue_repair.js, analyzer_damage.js).

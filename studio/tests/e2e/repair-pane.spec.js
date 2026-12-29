@@ -70,6 +70,8 @@ test('a row\'s Repair shows its step as it goes, then what was lost and where it
   await expect(row.locator('.repair-result')).toHaveAttribute('title', 'Gaps, in time since the recording started: 0:39–1:08 (29 s)');
   await expect(row.locator('.split-progress')).toHaveCount(0);
   await expect(row.locator('.repair-show-btn')).toHaveText('Show in folder');
+  // So Repair Checked, pressed later, writes no second repair of it.
+  await expect(row.locator('.repair-tick')).not.toBeChecked();
   await expect(page.locator('#footer-audit-summary')).toHaveText('Damaged demos: 2 | Repaired: 1');
 });
 
@@ -186,6 +188,6 @@ test('files that hold no demo or could not be read are named, never called fine'
     demos: [], empty: ['C:\\demos\\zeros.dem'], unread: [{ path: 'C:\\demos\\held.dem', error: 'in use' }],
   }));
   await expect(page.locator('#repair-status')).toHaveText('No damaged demo among the files that could be read. '
-    + '1 file has no demo in it (empty, or only zeros), so there is nothing to repair: zeros.dem. '
+    + '1 file has no demo in it (empty, only zeros, or cut off at the very start), so there is nothing to repair: zeros.dem. '
     + "1 file couldn't be read, so it wasn't checked: held.dem (in use).");
 });

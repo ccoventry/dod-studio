@@ -80,11 +80,7 @@ test.describe('Split Maps', () => {
   test('a demo with a long map still to split is not marked split, and that map starts ticked', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => {
-      const list = window.__mockInvokeHandlers.find_multi_map_demos_cmd;
-      window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => ({
-        unread: [],
-        demos: list().demos.map((d) => (d.path.endsWith('three.dem') ? { ...d, split_files: ['three_part1.dem', null, null] } : d)),
-      });
+      window.__splitFiles = (path) => (path.endsWith('three.dem') ? ['three_part1.dem', null, null] : undefined);
     });
     await findDemos(page);
     const three = demo(page, 'three.dem');
@@ -92,6 +88,15 @@ test.describe('Split Maps', () => {
     await expect(three.locator('.split-keep').nth(0)).not.toBeChecked();
     await expect(three.locator('.split-keep').nth(1)).toBeChecked();
     await expect(page.locator('#footer-audit-summary')).toHaveText('Multi-map demos: 2 | Already split: 1');
+  });
+
+  test('a file told by its length to be another recording is not shown as the piece', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__splitFiles = () => [null, null, null]; });
+    await findDemos(page);
+    const two = demo(page, 'two.dem');
+    await expect(two.locator('.split-done-chip')).toHaveCount(0);
+    await expect(two.locator('.split-keep').nth(0)).toBeChecked();
   });
 
   test('a demo that could not be read is named after the count', async ({ page }) => {

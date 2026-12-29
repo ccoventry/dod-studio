@@ -142,6 +142,11 @@ pub fn not_a_folder(folder: impl Display) -> String {
     format!("{folder} is not a folder")
 }
 
+/// The folder a command was asked to work in is there and can't be listed.
+pub fn folder_not_listed(folder: impl Display, err: impl Display) -> String {
+    format!("{folder} could not be opened: {err}")
+}
+
 pub const HLAE_EXECUTABLE_NOT_FOUND: &str = "HLAE executable not found at the specified path.";
 pub const HL_EXECUTABLE_NOT_FOUND: &str = "Half-Life executable not found at the specified path.";
 pub const STEAM_NOT_FOUND: &str =

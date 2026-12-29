@@ -10,9 +10,9 @@ fn modified(path: impl AsRef<Path>) -> SystemTime {
     std::fs::metadata(path).unwrap().modified().unwrap()
 }
 
-/// `second` seconds of a second map, in directory entries of its own after
-/// the first recording's: its signon, then its playback, as `appenddemo`
-/// joins two recordings.
+/// The CI fixture recorded twice into one file, the second time in directory
+/// entries of its own after the first's: its signon, then its playback, as
+/// `appenddemo` joins two recordings.
 fn joined_demo() -> Vec<u8> {
     let bytes = ci_fixture();
     let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
@@ -103,6 +103,95 @@ fn another_recording_with_a_pieces_name_is_not_the_piece() {
     assert!(again.written.is_empty(), "{:?}", again.written);
     assert_eq!(again.already.len(), 2);
     assert!(again.already[1].path.ends_with(" (2).dem"), "{again:?}");
+}
+
+/// A recording that stopped long after its last frame (the connection lost)
+/// closes late, which its piece doesn't: it is known again all the same, not
+/// written once more by each split.
+#[test]
+fn a_piece_is_known_again_when_the_demo_closed_late() {
+    let bytes = two_map_demo(f32::MAX, false);
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    demo.directory.entries[1].frames.last_mut().unwrap().time += 5.0;
+    let late = demo
+        .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_split_once("split_check_late", &late, &[0, 1]);
+}
+
+/// The first map of a joined demo ends in the entry before the one the next
+/// starts in, whose frames are on another clock.
+#[test]
+fn a_joined_demos_first_map_is_not_written_twice() {
+    let (_dir, path) = demo_in_own_folder("split_check_joined_twice", &joined_demo());
+    let demo = dem::open_demo_from_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    let written = split(&path, Keep::These(&[0])).unwrap();
+    let expected = piece_seconds(&demo, 0).unwrap();
+    assert!(
+        is_piece_length(written.written[0].seconds, expected),
+        "{expected}"
+    );
+}
+
+/// HLAE's demo tools add a directory entry with no frames of the demo's: the
+/// check doesn't miss them in the piece.
+#[test]
+fn a_demo_with_hlaes_extra_entry_still_splits() {
+    let bytes = two_map_demo(f32::MAX, false);
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    let mut extra = demo.directory.entries[1].clone();
+    extra.type_ = 2;
+    extra.frames.truncate(3);
+    extra
+        .frames
+        .push(demo.directory.entries[1].frames.last().unwrap().clone());
+    demo.directory.entries.push(extra);
+    let rewritten = demo
+        .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_split_once("split_check_hlae", &rewritten, &[0, 1]);
+}
+
+/// Splits the demo in `bytes` twice: the first time writes `maps`, the second
+/// finds them all.
+fn assert_split_once(name: &str, bytes: &[u8], maps: &[usize]) {
+    let (_dir, path) = demo_in_own_folder(name, bytes);
+    let first = split(&path, Keep::AtLeast(60.0)).unwrap();
+    let written: Vec<usize> = first.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, maps);
+    let again = split(&path, Keep::AtLeast(60.0)).unwrap();
+    assert!(again.written.is_empty(), "{:?}", again.written);
+    let already: Vec<usize> = again.already.iter().map(|w| w.index).collect();
+    assert_eq!(already, maps);
+}
+
+/// An older build's piece can close a frame or two off its map's length.
+#[test]
+fn a_piece_a_frame_off_is_still_the_piece() {
+    assert!(is_piece_length(300.4, 300.0) && is_piece_length(299.6, 300.0));
+    assert!(!is_piece_length(302.0, 300.0) && !is_piece_length(20.0, 300.0));
+    // Where the map's length has its signon in it.
+    assert!(could_be_piece(280.0, 300.0) && could_be_piece(300.5, 300.0));
+    assert!(!could_be_piece(200.0, 300.0) && !could_be_piece(320.0, 300.0));
+}
+
+/// A piece can have the name, size and date of one deleted before, so the
+/// analyzer mustn't take the old one's analysis for it.
+#[test]
+fn a_piece_written_again_forgets_the_old_analysis() {
+    let (_dir, path) = demo_in_own_folder("split_check_forgets", &two_map_demo(20.0, false));
+    let piece = split(&path, Keep::These(&[0])).unwrap().written[0]
+        .path
+        .clone();
+    let entry = crate::analyzer_cache_path(Path::new(&piece)).unwrap();
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, b"old").unwrap();
+    std::fs::remove_file(&piece).unwrap();
+    let again = split(&path, Keep::These(&[0])).unwrap();
+    assert_eq!(again.written[0].path, piece);
+    assert!(!entry.exists());
 }
 
 /// The last piece ends when the demo did, and the first as much earlier as

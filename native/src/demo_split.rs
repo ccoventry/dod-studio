@@ -315,16 +315,6 @@ fn entry_like(template: &DirectoryEntry, frames: Vec<Frame>, playback: bool) -> 
     e
 }
 
-/// The last frame of the signon that starts `map_frames`: the last full
-/// snapshot of the run that follows the baseline. `None` when it has none.
-pub(crate) fn signon_end(map_frames: &[Frame]) -> Option<usize> {
-    let mut end = map_frames.iter().position(has_full_snapshot)?;
-    while map_frames.get(end + 1).is_some_and(has_full_snapshot) {
-        end += 1;
-    }
-    Some(end)
-}
-
 /// The demo holding only map `index` of `demo`, or `None` when there is no
 /// such map.
 ///
@@ -361,7 +351,16 @@ pub fn extract(
         .filter(|(e, _)| *e == ei)
         .map_or(source.len(), |(_, f)| *f);
     let map_frames = &source[fi..end];
-    let signon_end = signon_end(map_frames)?;
+    // The signon runs to the last full snapshot of the run that follows the
+    // baseline.
+    let first_full = map_frames.iter().position(has_full_snapshot)?;
+    let mut signon_end = first_full;
+    while map_frames
+        .get(signon_end + 1)
+        .is_some_and(has_full_snapshot)
+    {
+        signon_end += 1;
+    }
 
     let mut loading: Vec<Frame> = map_frames[..=signon_end]
         .iter()
@@ -852,12 +851,9 @@ fn split_file_recycling(
         .unwrap_or_default();
     let pieces = if auto {
         let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
-        let lengths: Vec<f32> = (0..segs.len())
-            .map(|i| piece_seconds(&demo, &segs, i))
-            .collect();
         already_split(
             &segs,
-            &lengths,
+            &|i| piece_seconds(&demo, i),
             keep,
             &crate::demo_maps_scan::split_files(path, &maps),
             dir,

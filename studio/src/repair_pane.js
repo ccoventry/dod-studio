@@ -164,7 +164,8 @@ export function createRepairPane() {
   });
 
   /// Adds `d`'s row: tick (off when a repair was saved before, as Split Maps
-  /// starts a split map), name (with a chip for that repair), where it breaks, size, and its Repair button.
+  /// starts a split map), name (with a chip for that repair), where it
+  /// breaks, size, and its Repair button.
   function addRow(d) {
     const tr = document.createElement('tr');
     const name = fileNameOf(d.path);
@@ -223,6 +224,8 @@ export function createRepairPane() {
       noteRepairResult(d.path, result);
       showResult(row, result);
       if (result.verdict === 'repaired') {
+        // So Repair Checked, pressed again after a Cancel, repairs the rest.
+        row.tick.checked = false;
         repairedCount += 1;
         updateFooter();
         return true;
@@ -260,6 +263,7 @@ export function createRepairPane() {
       showResult(row, result);
       if (written) {
         row.result.textContent = repairSplitDoneText(result, written, leftOut, already, cutShort);
+        row.tick.checked = false;
         repairedCount += 1;
         updateFooter();
       }

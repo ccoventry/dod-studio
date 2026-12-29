@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
 
 use crate::demo_split::{MapSegment, Written, segments_in, split_name};
-use crate::demo_split_check::is_piece_length;
+use crate::demo_split_check::{could_be_piece, directory_seconds, is_piece_length};
 use crate::messages::demo_split as messages;
 
 /// A file under a piece's name that an earlier split didn't finish: it does
@@ -46,7 +46,7 @@ pub(crate) struct InTheWay {
 /// only when it is a whole demo ([`holds_its_directory`]) of that one map:
 /// one cut short (an older build's split that failed while writing it) is
 /// written again (#2368), and so is the map whose piece's name another
-/// recording has, told by its length (`lengths`, one per map of `segs`), unless
+/// recording has, told by its length (`length_of` answers a map's), unless
 /// the whole piece is beside it under a number ([`numbered_beside`]).
 ///
 /// Only a file under the name a split gives a piece today is in the way.
@@ -55,7 +55,7 @@ pub(crate) struct InTheWay {
 /// nothing to do with the split.
 pub(crate) fn already_split(
     segs: &[MapSegment],
-    lengths: &[f32],
+    length_of: &dyn Fn(usize) -> Option<f32>,
     keep: Vec<usize>,
     found: &[Option<String>],
     dir: &Path,
@@ -79,7 +79,7 @@ pub(crate) fn already_split(
             map: seg.map.clone(),
             seconds: seg.seconds(),
         };
-        let seconds = lengths.get(i).copied().unwrap_or(seg.seconds());
+        let seconds = length_of(i).unwrap_or(seg.seconds());
         let there = read_as_piece(&path, &seg.map, seconds);
         if let Found::Piece { size_bytes } = there {
             pieces.already.push(already(&path, size_bytes));
@@ -164,6 +164,20 @@ pub(crate) fn whole_piece(dir: &Path, name: String) -> Option<String> {
         return Some(name);
     }
     numbered_beside(dir, &name).find(|name| !is_cut_short(&dir.join(name)))
+}
+
+/// [`whole_piece`], of a map that takes `map_seconds` of its demo: not another
+/// recording that has the piece's name, told by the length its directory
+/// gives. One whose directory gives none counts.
+pub(crate) fn whole_piece_of(dir: &Path, name: String, map_seconds: f32) -> Option<String> {
+    let is_piece = |name: &String| {
+        let path = dir.join(name);
+        !is_cut_short(&path)
+            && directory_seconds(&path).is_none_or(|piece| could_be_piece(piece, map_seconds))
+    };
+    std::iter::once(name.clone())
+        .chain(numbered_beside(dir, &name))
+        .find(is_piece)
 }
 
 /// The names of the files in `dir` numbered after the piece `name`: `<name>

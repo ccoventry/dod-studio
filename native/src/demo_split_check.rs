@@ -8,14 +8,21 @@ use std::time::{Duration, SystemTime};
 use analysis::fnv1a::Fnv1a;
 use dem::types::{Demo, Frame, FrameData};
 
-use crate::demo_split::{MapSegment, PLAYBACK_ENTRY, signon_end, starts};
+use crate::demo_split::{MapSegment, PLAYBACK_ENTRY, extract, segments, starts};
 
 /// How far a piece's length may be from its map's and still be that map's: an
 /// older build's piece can close a frame or two off.
 const SAME_LENGTH_SECS: f32 = 1.0;
 
+/// Where a directory entry keeps its length in seconds.
+const TRACK_TIME_POS: usize = 76;
+
 /// The longest that can be recorded after a map in one demo.
 const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The longest a map's signon takes of its length, which its piece leaves
+/// out. Loading a map takes seconds; a slow connection's can take many.
+const LONGEST_SIGNON_SECS: f32 = 60.0;
 
 /// What a map's frames hold, for telling a piece that has them all from one
 /// that lost some: how many there are, and a hash of every network message.
@@ -83,21 +90,13 @@ pub(crate) fn content_of_map(demo: &Demo, bytes: &[u8], index: usize) -> Option<
     Some(content_of(frames, bytes))
 }
 
-/// How long the piece of map `index` is: the map's own length for the first,
-/// which starts with the demo. A later one starts after its signon, which the
-/// piece holds as its loading part.
-pub(crate) fn piece_seconds(demo: &Demo, segs: &[MapSegment], index: usize) -> f32 {
-    let Some(seg) = segs.get(index) else {
-        return 0.0;
-    };
-    let starts = starts(demo);
-    let after_signon = || {
-        let &(entry, frame) = starts.get(index).filter(|_| index > 0)?;
-        let frames = demo.directory.entries.get(entry)?.frames.get(frame..)?;
-        frames.get(signon_end(frames)? + 1).map(|f| f.time)
-    };
-    let start = after_signon().unwrap_or(seg.start_seconds);
-    (seg.end_seconds - start).max(0.0)
+/// How long the piece of map `index` is: cut out as the split does, so the two
+/// can't disagree on where a map ends. The map's own length isn't it: a piece
+/// leaves out a closing frame that came late, and holds its signon as its
+/// loading part.
+pub(crate) fn piece_seconds(demo: &Demo, index: usize) -> Option<f32> {
+    let piece = extract(demo, index, &|_| None)?;
+    segments(&piece).first().map(MapSegment::seconds)
 }
 
 /// Whether a demo of `seconds` can be the piece of a map that is to be
@@ -105,6 +104,35 @@ pub(crate) fn piece_seconds(demo: &Demo, segs: &[MapSegment], index: usize) -> f
 /// piece's name.
 pub(crate) fn is_piece_length(seconds: f32, expected: f32) -> bool {
     (seconds - expected).abs() <= SAME_LENGTH_SECS
+}
+
+/// How long the demo at `path` plays by its directory: the end time a split
+/// writes for its playback entry. Reads only that. `None` when it can't be
+/// read, or holds no time.
+pub(crate) fn directory_seconds(path: &Path) -> Option<f32> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut read_at = |at: u64, buf: &mut [u8]| {
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(buf).ok()
+    };
+    let mut offset = [0u8; 4];
+    read_at(crate::patch::DIRECTORY_OFFSET_POS as u64, &mut offset)?;
+    let second_entry = u64::from(u32::from_le_bytes(offset))
+        .checked_add((4 + crate::patch::DIR_ENTRY_SIZE) as u64)?;
+    let mut entry = [0u8; crate::patch::DIR_ENTRY_SIZE];
+    read_at(second_entry, &mut entry)?;
+    let seconds = dod::le::f32_at(&entry, TRACK_TIME_POS)?;
+    (dod::le::i32_at(&entry, 0)? == PLAYBACK_ENTRY && seconds.is_finite() && seconds > 0.0)
+        .then_some(seconds)
+}
+
+/// Whether a file that plays `piece` seconds can be the piece of a map that
+/// takes `map` seconds of its demo, its signon included. For showing which
+/// maps are split, where the demo isn't parsed: the split itself asks
+/// [`is_piece_length`].
+pub(crate) fn could_be_piece(piece: f32, map: f32) -> bool {
+    piece <= map + SAME_LENGTH_SECS && piece >= map - LONGEST_SIGNON_SECS
 }
 
 /// When map `index` ended, for a demo that ended at `recorded`: its modified

@@ -192,11 +192,30 @@ pub fn find_multi_map_demos(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize, &Path),
 ) -> MultiMapSearch {
+    let remembered = cache_file();
+    find_remembering(
+        &remembered,
+        folder,
+        recursive,
+        analyzer_cache_root,
+        cancel,
+        progress,
+    )
+}
+
+/// [`find_multi_map_demos`], with its remembered answers in `cache_path`.
+fn find_remembering(
+    cache_path: &Path,
+    folder: &Path,
+    recursive: bool,
+    analyzer_cache_root: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(usize, usize, &Path),
+) -> MultiMapSearch {
     let mut demos = Vec::new();
     demos_in(folder, recursive, &mut demos);
     demos.sort();
-    let cache_path = cache_file();
-    let mut remembered = load_remembered(&cache_path);
+    let mut remembered = load_remembered(cache_path);
     let mut found = MultiMapSearch::default();
     let mut changed = false;
     for (i, demo) in demos.iter().enumerate() {
@@ -260,7 +279,7 @@ pub fn find_multi_map_demos(
     }
     progress(demos.len(), demos.len(), folder);
     if changed {
-        save_remembered(&cache_path, &remembered);
+        save_remembered(cache_path, &remembered);
     }
     found
 }
@@ -351,7 +370,8 @@ mod tests {
 
     fn find(dir: &Path, root: &Path) -> MultiMapSearch {
         let cancel = AtomicBool::new(false);
-        find_multi_map_demos(dir, false, root, &cancel, &mut |_, _, _| {})
+        let remembered = root.join("demo_maps.json");
+        find_remembering(&remembered, dir, false, root, &cancel, &mut |_, _, _| {})
     }
 
     /// The analysis of a damaged demo stops at the damage, so it lists only
@@ -366,16 +386,20 @@ mod tests {
         write_entry(root.path(), &demo, &["dod_anzio"], damage);
         // And the answer an older build remembered from that entry.
         let (size_bytes, modified) = analysis::cache::stamp(&demo).unwrap();
+        let key = demo.to_string_lossy().to_string();
         let old =
             format!(r#"{{"size_bytes":{size_bytes},"modified":{modified},"maps":["dod_anzio"]}}"#);
         let old: Remembered = serde_json::from_str(&old).unwrap();
-        assert_ne!(old.rules, RULES);
+        let remembered = root.join("demo_maps.json");
+        save_remembered(&remembered, &HashMap::from([(key, old)]));
         assert_eq!(from_analyzer_cache(root.path(), &demo), None);
         let found = find(dir.path(), root.path());
         assert_eq!(found.demos.len(), 1, "{found:?}");
         assert_eq!(found.demos[0].maps, ["dod_anzio", "dod_anzio"]);
         assert_eq!(found.demos[0].source, "scan");
         assert!(found.unread.is_empty(), "{found:?}");
+        // The answer found now is the one remembered.
+        assert_eq!(find(dir.path(), root.path()).demos[0].source, "cache");
         // A whole demo's entry is still taken as it is.
         write_entry(root.path(), &demo, &["dod_a", "dod_b"], "null");
         assert_eq!(
