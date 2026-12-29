@@ -72,7 +72,8 @@ pub(super) struct DriveSigns {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u32>,
     /// On a `subst` drive, the folder behind the demo's: another one on the
-    /// same disk has its volume's number too.
+    /// same disk has its volume's number too. Without its drive letter, as a
+    /// stick can come back at another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_behind: Option<String>,
 }
@@ -85,7 +86,7 @@ impl DriveSigns {
         };
         Self {
             volume: serial_of(folder),
-            folder_behind: path_behind(folder).map(|f| f.to_string_lossy().to_lowercase()),
+            folder_behind: path_behind(folder).map(|f| without_letter(&f)),
         }
     }
 
@@ -98,6 +99,15 @@ impl DriveSigns {
             _ => (self.folder_behind != now.folder_behind).then_some(m::OTHER_DRIVE),
         }
     }
+}
+
+/// `folder` without the letter of its drive, in one case.
+fn without_letter(folder: &Path) -> String {
+    let folder = folder.to_string_lossy().to_lowercase();
+    folder
+        .split_once(':')
+        .map_or(folder.as_str(), |(_, rest)| rest)
+        .to_string()
 }
 
 /// A rename as the log and its journal hold it.

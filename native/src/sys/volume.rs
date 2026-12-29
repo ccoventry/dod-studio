@@ -69,5 +69,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let here = serial_of(dir.path()).unwrap();
         assert_eq!(serial_of(&dir.join("sub")), Some(here));
+        // Also one that is gone, so an Undo can tell its drive is the right one.
+        assert_eq!(serial_of(&dir.join("gone").join("too")), Some(here));
     }
 }

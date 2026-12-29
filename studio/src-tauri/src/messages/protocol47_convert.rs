@@ -25,6 +25,10 @@ pub fn scan_started(folder: impl Display, recursive: bool) -> String {
     format!("[protocol 47] looking for protocol-47 demos in {folder}{sub}")
 }
 
+pub fn scan_failed(why: &str) -> String {
+    format!("[protocol 47] search failed: {why}")
+}
+
 pub fn scan_ended(
     found: usize,
     with_twin: usize,

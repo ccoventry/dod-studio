@@ -337,9 +337,12 @@ test('an Undo of an older batch, logged with the other slashes, still reaches it
       failed: [{ from: 'C:/demos\\b_new.dem', to: 'C:/demos\\b_old.dem', error: 'in use' }],
       log: 'l', without_undo: 0, given_up: [],
     });
-  }, [facts('a_new.dem'), facts('b_new.dem', { name: 'other' })]);
+  }, [facts('a_new.dem'), facts('b_new.dem')]);
   await page.click('#rename-list-btn');
   await page.click('#rename-undo-btn');
   await expect(page.locator('#rename-body tr td:nth-child(2)')).toHaveText(['a_old.dem', 'b_new.dem']);
   await expect(newNames(page).nth(1)).toContainText('not put back: in use');
+  // Both are still in one folder, so they can't be offered one name.
+  await expect(newNames(page).nth(0)).toContainText('krod_31k_v_dicE_anzio.dem');
+  await expect(newNames(page).nth(1)).toContainText('krod_31k_v_dicE_anzio_2.dem');
 });

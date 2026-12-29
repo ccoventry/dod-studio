@@ -1485,12 +1485,12 @@ fn an_undo_waits_for_the_folder_behind_a_subst_letter() {
     let dir = Scratch::new("rename_undo_subst_moved");
     std::fs::write(dir.join("b.dem"), b"mine").unwrap();
     let on_a = LoggedRename {
-        drive: drive(Some(7), Some("d:/a")),
+        drive: drive(Some(7), Some("/a")),
         ..logged(&dir, "a.dem", "b.dem")
     };
     let other = Some((crate::messages::rename_undo::OTHER_DRIVE.to_string(), true));
-    assert_eq!(refused_on(&on_a, Some(drive(Some(7), Some("d:/a")))), None);
-    assert_eq!(refused_on(&on_a, Some(drive(Some(7), Some("d:/b")))), other);
+    assert_eq!(refused_on(&on_a, Some(drive(Some(7), Some("/a")))), None);
+    assert_eq!(refused_on(&on_a, Some(drive(Some(7), Some("/b")))), other);
     assert_eq!(refused_on(&on_a, Some(drive(Some(7), None))), other);
 }
 
@@ -1507,7 +1507,7 @@ fn a_rename_on_a_subst_drive_logs_the_disk_and_folder_behind_it() {
     assert!(on_it.volume.is_some());
     assert_eq!(on_it.volume, crate::sys::volume::serial_of(dir.path()));
     let behind = dir.join("Demos").to_string_lossy().to_lowercase();
-    assert_eq!(on_it.folder_behind, Some(behind));
+    assert_eq!(on_it.folder_behind.as_deref(), behind.get(2..));
 }
 
 /// A stick that is out for a month may be lost: it no longer holds back the

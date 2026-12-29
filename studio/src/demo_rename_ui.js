@@ -390,15 +390,18 @@ function showListed() {
 }
 
 /** Points each listed demo at its new path, so the preview stays right
- *  without reading the folder again. */
+ *  without reading the folder again. Its folder stays as it was listed: an
+ *  older batch can spell it another way, and the plan would take it for a
+ *  second folder with its own free names. */
 function followRenames(renamed) {
   const byOld = new Map(renamed.map((r) => [pathKey(r.from), r.to]));
   facts = facts.map((f) => {
     const to = byOld.get(pathKey(f.path));
     if (!to) return f;
     const fileName = fileNameOf(to);
-    if (selected.delete(f.path)) selected.add(to);
-    return { ...f, path: to, file_name: fileName };
+    const path = f.path.slice(0, f.path.length - f.file_name.length) + fileName;
+    if (selected.delete(f.path)) selected.add(path);
+    return { ...f, path, file_name: fileName };
   });
 }
 
