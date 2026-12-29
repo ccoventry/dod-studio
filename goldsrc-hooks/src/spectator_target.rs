@@ -91,7 +91,7 @@ fn read_i32(base: usize, rva: usize) -> Option<i32> {
 /// `g_iUser1`'s values for the two chase cameras and the in-eye one.
 const OBS_CHASE_LOCKED: i32 = 1;
 const OBS_CHASE_FREE: i32 = 2;
-const OBS_IN_EYE: i32 = 4;
+pub(crate) const OBS_IN_EYE: i32 = 4;
 
 /// Whether `mode` ([`mode`]) is one of the two chase cameras.
 pub fn is_chase(mode: Option<i32>) -> bool {

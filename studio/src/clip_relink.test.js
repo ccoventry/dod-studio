@@ -106,10 +106,14 @@ describe('Find Moved Videos', () => {
     await relink.run();
     await io.toast.mock.calls[0][3].actions[0].onClick();
     const findButton = { id: 'find-moved-videos-btn' };
+    const openTab = { className: 'nav-tab-btn active' };
     const saved = globalThis.document;
-    globalThis.document = { querySelector: (sel) => (sel === '#find-moved-videos-btn' ? findButton : null) };
+    globalThis.document = {
+      querySelector: (sel) => ({ '#find-moved-videos-btn': findButton, '.nav-tab-btn.active': openTab })[sel] ?? null,
+    };
     try {
-      expect(io.ask.mock.calls[0][1].returnTo()).toBe(findButton);
+      // The first one on screen gets it: away from the Render tab, the open tab's button.
+      expect(io.ask.mock.calls[0][1].returnTo()).toEqual([findButton, openTab]);
     } finally {
       globalThis.document = saved;
     }
@@ -170,6 +174,18 @@ describe('Find Moved Videos', () => {
     expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
     expect(io.ask).not.toHaveBeenCalled();
     expect(io.toast.mock.calls.at(-1)).toEqual(['That list was for a project that is no longer open. Use Find Moved Videos again for this one.', 'info']);
+  });
+
+  it('a scan with nothing left to look for takes the older result down too (#2273)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink, swap } = setUp({ report });
+    const older = { remove: vi.fn() };
+    io.toast.mockReturnValueOnce(older);
+    await relink.run();
+    swap({});
+    await relink.run();
+    expect(older.remove).toHaveBeenCalledTimes(1);
+    expect(io.relink).toHaveBeenCalledTimes(1);
   });
 
   it('an older result\'s Show them… lists nothing once Find Moved Videos ran again (#1866)', async () => {

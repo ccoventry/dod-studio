@@ -1,5 +1,7 @@
 //! Turns a Day of Defeat demo into match analytics: players, kills, rounds, flag captures, chat, scoreboards and highlights.
 #![warn(missing_docs)]
+/// The highlights a damaged demo still holds after the damage (#2299).
+pub mod after_damage;
 mod british;
 /// Every brush entity's spawn baseline, for matching a demo against a map
 /// build (#1540).
@@ -56,6 +58,7 @@ mod time;
 mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
+mod view_turn;
 mod wallshot;
 mod weapon_names;
 mod wire_index;
@@ -122,6 +125,7 @@ pub use crate::{
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
     travel::Travel,
+    view_turn::ViewTurn,
 };
 pub use crate::{
     demo_info::{DemoDamage, DemoInfo},
