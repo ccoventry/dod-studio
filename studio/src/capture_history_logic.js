@@ -114,9 +114,10 @@ export function renderEntriesOf(capture, state) {
   return [...onDisk, ...recordedOnly].sort((a, b) => a.started_unix_ms - b.started_unix_ms);
 }
 
-/** An attempt's key in the answers of `locateRenderedVideos`. Not its path, which a
- *  later render can have too. */
-const videoKey = (attempt) => `${attempt.started_unix_ms}|${attempt.stream}`;
+/** An attempt's key in the answers of `locateRenderedVideos`. Not its path alone,
+ *  which a later render can have too, nor its start alone, which the renders of
+ *  two captures can share. */
+const videoKey = (attempt) => `${attempt.started_unix_ms}|${attempt.stream}|${attempt.output_path}`;
 
 /** Every finished video of `captures` (one disk state each, in order), by its
  *  key, as one `locateRenderedVideos` call asks about it. */
