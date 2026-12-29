@@ -1499,6 +1499,12 @@ button.danger-btn {
   to { transform: translateX(333%); }
 }
 
+/* The same slide for a block that is a 30% wide background (new_ui.css's `<progress>`). */
+@keyframes progress-indeterminate-behind {
+  from { background-position: -43% 0; }
+  to { background-position: 143% 0; }
+}
+
 /* A job's steps so far, with the block sliding over the running step's
    share only (step_bar.js, #956). */
 .progress-bar-container.step-bar {
@@ -1843,6 +1849,13 @@ button.danger-btn {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Toasts are drawn over every dialog's scrim. While Render Batch Interrupted
+   waits for its answer, their buttons can't be pressed, so none starts work
+   behind it (render_recovery_prompt.js). */
+body.render-recovery-open #toast-container {
+  pointer-events: none;
 }
 
 .toast-fade-out {
@@ -4888,10 +4901,11 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
-/* A partial OBS take (#2110), or a take with no sound (#2300): the mark
-   beside its name. */
+/* A partial OBS take (#2110), a take with no sound (#2300), or a video that
+   ends before its take: the mark beside its name. */
 .rj-partial,
-.rj-no-sound {
+.rj-no-sound,
+.rj-stops-short {
   color: var(--warn-amber);
   font-size: 0.8em;
   font-weight: 600;

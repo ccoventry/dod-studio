@@ -91,6 +91,36 @@ pub(super) fn avi_frame_count(path: &Path) -> Option<usize> {
     Some(frames as usize)
 }
 
+/// Whether an AVI's writer finished it: its `RIFF` chunks run to the end of
+/// the file. The size of the one being written is filled in only as it ends.
+/// The frame counts can't tell: FFmpeg fills them in at every 1 GiB, where it
+/// starts another `RIFF`, so a long take has them while it still records.
+/// `false` when the file can't be read. A few bytes per GiB are read.
+pub(super) fn avi_is_whole(path: &Path) -> bool {
+    riffs_run_to_the_end(path).unwrap_or(false)
+}
+
+fn riffs_run_to_the_end(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut at = 0u64;
+    while at < file_len {
+        let mut head = [0u8; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let size = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
+        let end = at + 8 + size;
+        if &head[..4] != b"RIFF" || end > file_len {
+            return Ok(false);
+        }
+        // Word-aligned, as in `avi_frame_count`.
+        at = end + (size & 1);
+    }
+    Ok(file_len > 0)
+}
+
 /// An AVI's frame resolution, read from the video stream's `strf`
 /// (`BITMAPINFOHEADER`) chunk — a separate chunk walk from `avi_frame_count`
 /// rather than folding into it, so that function's existing return shape and
@@ -200,7 +230,7 @@ pub(super) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
 pub(super) fn read_bmp_dimensions(folder: &Path) -> Option<(u32, u32)> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(folder.join("00000.bmp")).ok()?;
+    let mut file = std::fs::File::open(folder.join(super::FIRST_FRAME)).ok()?;
     let mut buf = [0u8; 54];
     file.read_exact(&mut buf).ok()?;
 

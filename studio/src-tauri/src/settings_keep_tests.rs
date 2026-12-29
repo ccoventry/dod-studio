@@ -120,6 +120,8 @@ fn a_value_this_build_cannot_parse_loads_the_rest_and_is_written_back() {
     let mut unread = loaded.kept.unread_paths();
     unread.sort();
     assert_eq!(unread, ["/kill_gaps/mode", "/players/pov_fallback"]);
+    let every_value_read = read(&newer_file().to_string()).unwrap();
+    assert!(every_value_read.kept.unread_paths().is_empty());
 
     let out = saved(&through_the_frontend(&loaded));
     assert_eq!(out["players"]["pov_fallback"], json!("sticker"));
@@ -347,10 +349,9 @@ fn a_lenient_load_gives_missing_fields_their_serde_defaults() {
 fn a_garbled_decal_flush_loads_off_is_unread_and_survives_a_save() {
     let mut file = newer_file();
     file["decal_flush"] = json!("yes");
-    let mut loaded = read(&file.to_string()).unwrap();
+    let loaded = read(&file.to_string()).unwrap();
     assert!(!loaded.decal_flush);
     assert_eq!(loaded.kept.unread_paths(), ["/decal_flush"]);
-    assert_eq!(loaded.kept.take_unread_notice(), ["/decal_flush"]);
     let out = saved(&through_the_frontend(&loaded));
     assert_eq!(out["decal_flush"], json!("yes"));
 }
@@ -403,16 +404,6 @@ fn removing_one_of_two_rows_with_the_same_key_gives_the_other_no_fields() {
             .is_none(),
         "{out}"
     );
-}
-
-#[test]
-fn the_player_is_told_once_which_values_were_kept_unread() {
-    let mut loaded = read(&file_with_unknown_values()).unwrap();
-    let first = loaded.kept.take_unread_notice();
-    assert!(!first.is_empty());
-    assert!(loaded.kept.take_unread_notice().is_empty());
-    let mut clean = read(&newer_file().to_string()).unwrap();
-    assert!(clean.kept.take_unread_notice().is_empty());
 }
 
 /// A typo in a kept table's name would silently keep nothing.

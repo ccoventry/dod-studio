@@ -1,12 +1,12 @@
 // Removing the demos under a group's heading (queue_actions.js's removeUnderHeading,
-// #1111): always asked first, busy ones stay, and the other rows keep their ticks.
+// #1111): always asked first, and busy ones stay. The other rows' ticks are
+// queue_state.js's to keep (queue_state.test.js).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 let tracked = false;
 vi.mock('./take_index.js', () => ({ isDemoTracked: () => tracked }));
-let ticked;
-vi.mock('./master_pane.js', () => ({ getCheckedDemoPaths: () => ticked, setCheckedDemoPaths: vi.fn(), getVisibleDemos: () => [] }));
+vi.mock('./master_pane.js', () => ({ getCheckedDemoPaths: () => [], getVisibleDemos: () => [] }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(async () => true), isDialogAbove: () => false }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./dialog_focus.js', () => ({ takeDialogFocus: vi.fn(), returnDialogFocus: vi.fn() }));
@@ -16,7 +16,6 @@ globalThis.document = { querySelector: (id) => (/^#clear-all-(modal|.*-btn)$/.te
 const { createQueueActions } = await import('./queue_actions.js');
 const { themedConfirm } = await import('./themed_confirm.js');
 const { showToast } = await import('./toast.js');
-const { setCheckedDemoPaths } = await import('./master_pane.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { DEMO_JOB, beginDemoJob } = await import('./queue_demo_jobs.js');
 
@@ -32,7 +31,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   tracked = false;
   demos = ['a.dem', 'b.dem', 'c.dem'].map(demo);
-  ticked = ['C:/demos/a.dem', 'C:/demos/c.dem'];
 });
 
 describe('removing the demos under a heading', () => {
@@ -44,10 +42,9 @@ describe('removing the demos under a heading', () => {
     expect(logFrontendEvent).not.toHaveBeenCalled();
   });
 
-  it('removes them on a Yes, says so, and leaves the other ticks', async () => {
+  it('removes them on a Yes, and says so', async () => {
     await removeUnderHeading(under, 'dod_anzio');
     expect(names()).toEqual(['c.dem']);
-    expect(setCheckedDemoPaths).toHaveBeenCalledWith(['C:/demos/c.dem']);
     expect(showToast).toHaveBeenCalledWith('Removed 2 demos from the queue.', 'success');
     expect(logFrontendEvent).toHaveBeenCalledWith('[queue] Heading menu: removed 2 demos under "dod_anzio". a.dem, b.dem');
   });

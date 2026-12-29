@@ -51,6 +51,14 @@ makes `page.goto` and `page.reload` load the page again when that happens, and
 says so in the log (`refused_loads.js`, #1801). A test that fails also logs which
 of its page's requests failed or got no answer.
 
+## A menu that closes on a scroll
+
+The app's ⋯ and right-click menus close when the page scrolls. Playwright's own
+`click()` scrolls once more when something covers the button, a message at the
+bottom of the window for example, and the page can hear of that scroll after the
+press. Open a menu in a list with `pressMenuButton` (`menu_press.js`), which
+leaves no scroll to come.
+
 ## What this covers
 
 Frontend/DOM behavior only: does the right HTML render for a given

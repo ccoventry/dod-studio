@@ -7,7 +7,7 @@
 import { logFrontendEvent } from './ipc_bridge.js';
 import { isDemoTracked } from './take_index.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
-import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
+import { getCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { isDialogAbove, themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
@@ -179,17 +179,9 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
   const savedNoteOf = (savedFirst) => (savedFirst ? STRINGS.MAIN.SAVED_SESSION_FIRST_NOTE : '');
   const namesOf = (demos) => demos.map((d) => d.name || d.path).join(', ');
 
-  /** Ticks again what a removal left of `ticked`: replaceDemos() unticks everything. */
-  function keepTicks(ticked, removed) {
-    const gone = new Set(removed.map((d) => d.path));
-    const left = [...ticked].filter((path) => !gone.has(path));
-    if (left.length > 0) setCheckedDemoPaths(left);
-  }
-
   /** Removes the demos at `paths`, those under a group's `heading`, once asked (queue_heading_menu.js). */
   async function removeUnderHeading(paths, heading) {
     const under = new Set(paths);
-    const ticked = getCheckedDemoPaths();
     const outcome = await removeAfterAsking(getDemos().filter((d) => under.has(d.path)), {
       title: STRINGS.MAIN.REMOVE_GROUP_TITLE,
       anyway: STRINGS.MAIN.REMOVE_GROUP_ANYWAY,
@@ -197,7 +189,6 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     });
     if (!outcome) return;
     const { removed, savedFirst } = outcome;
-    keepTicks(ticked, removed);
     showToast(STRINGS.MAIN.removedSelectedToast(savedFirst, removed.length, ''), 'success');
     logFrontendEvent(STRINGS.MAIN.removeGroupLog(removed.length, savedNoteOf(savedFirst), heading, namesOf(removed)));
   }
@@ -206,9 +197,9 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
   // both modes (the user explicitly checked them). Whenever any checked
   // demo is tracked, escalate from a plain confirm() to the shared modal.
   // Scoped to visible rows too: a row checked, then hidden by a later
-  // search, is left in the queue AND stays checked — the action never saw
-  // it, so it shouldn't lose that selection just because clearCheckedPaths()
-  // (inside replaceScannedDemos) resets everything by default.
+  // search, is left in the queue AND stays checked (queue_state.js's
+  // replace keeps the ticks of every demo still in the queue): the action
+  // never saw it.
   const clearSelectedBtn = document.querySelector('#clear-selected-btn');
   if (clearSelectedBtn) {
     clearSelectedBtn.addEventListener('click', async () => {
@@ -237,9 +228,6 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       });
       if (!outcome) return;
       const { removed, savedFirst } = outcome;
-      // Rows the action never touched keep their ticks: checked, but hidden by
-      // the search filter, or kept while a Split or Repair of them runs.
-      keepTicks(checkedPaths, removed);
       showToast(STRINGS.MAIN.removedSelectedToast(savedFirst, removed.length, hiddenNote), 'success');
       logFrontendEvent(STRINGS.MAIN.clearSelectedLog(removed.length, savedNoteOf(savedFirst), hiddenNote, namesOf(removed)));
     });

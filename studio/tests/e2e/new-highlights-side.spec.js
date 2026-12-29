@@ -5,7 +5,7 @@
 import { test, expect } from './fixtures.js';
 import { openMenu } from './new-clips-page-data.js';
 import { bootList } from './new-demos-list-data.js';
-import { NAMES, PLAYERS, bootSide, makeDemos, makeHalf, openDemo } from './new-highlights-side-data.js';
+import { NAMES, PLAYERS, bootSide, makeCopies, makeDemos, makeHalf, openDemo } from './new-highlights-side-data.js';
 
 const side = (page) => page.locator('#detail-pane');
 const lines = (page) => page.locator('#detail-streaks-list .highlights-item');
@@ -60,8 +60,9 @@ const problems = (page) => lines(page).evaluateAll((all) => all.flatMap((line, n
 for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
   test(`the open demo's name is whole and nothing is cut, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await bootSide(page);
+    await bootSide(page, { match: makeCopies()[1] });
     await expect(side(page).getByRole('heading', { name: NAMES.AVALANCHE })).toBeVisible();
+    await expect(foot(page).getByRole('button', { name: 'Add it' })).toBeVisible();
     await expect(facts(page)).toHaveText('m00cat · dod_avalanche · 24:30 · 6 highlights');
     for (const name of [NAMES.AVALANCHE, NAMES.HLTV]) {
       await openDemo(page, name);
@@ -106,6 +107,71 @@ test('a highlight is one line: what it is, Watch, three marks and an arrow', asy
   await expect(second.locator('.highlights-note')).toHaveText('Through the doorway, then the flag');
   // No line is taller than it has words for: the longest list is all in sight.
   await expect(lines(page).last()).toBeInViewport();
+});
+
+test('a damaged demo with a whole copy in the project says so, and Switch brings the work to it, with Undo (#1584)', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED, scanned: true });
+  await page.evaluate(() => { window.__mockInvokeHandlers.changed_demos = () => []; });
+  const notice = side(page).locator('.highlights-better');
+  const review = side(page).locator('.highlights-review');
+  await expect(side(page).getByRole('status').filter({ hasText: 'This copy is damaged after 10:00. The good one is' })).toHaveCount(1);
+  await expect(notice).toContainText('This copy is damaged after 10:00.');
+  await expect(notice).toContainText('The good one is kalt_full.dem, 38:00, in E:/old league');
+  // It says the damage, so today's warning isn't there twice; the card keeps its Repair.
+  await expect(side(page).locator('.detail-damage-warning')).toBeHidden();
+  await expect(card(page, NAMES.DAMAGED)).toContainText('Better copy in the project');
+  await expect(card(page, 'kalt_full.dem')).not.toContainText('Better copy');
+  expect(await notice.evaluate((el) => [el, ...el.querySelectorAll('*')].filter((n) => n.scrollWidth > n.clientWidth + 1 && n.clientWidth).length)).toBe(0);
+  // A mark leaves the notice where it is, with its focus.
+  await notice.getByRole('button', { name: 'Keep this one' }).focus();
+  await page.evaluate(() => [...document.querySelectorAll('.highlights-item button')].find((b) => b.textContent === 'Maybe').click());
+  await expect(notice.getByRole('button', { name: 'Keep this one' })).toBeFocused();
+
+  // Refused while the other copy's file is gone, and the button is there to press again.
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => false); });
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(toast(page)).toContainText('Nothing was switched: the file of kalt_full.dem is gone');
+  await expect(notice.getByRole('button', { name: 'Switch to it' })).toBeFocused();
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => true); });
+
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText('kalt_full.dem');
+  await expect(review).toBeFocused();
+  await expect(page.locator('.demo-card')).toHaveCount(1);
+  await expect(lines(page).first().locator('.highlights-note')).toHaveText('Three on the bridge');
+  await expect(chosen(lines(page).first())).toHaveText('Maybe');
+  await expect(notice).toHaveCount(0);
+  await expect(toast(page)).toContainText('Switched to kalt_full.dem. It has 1 more highlight. Your 1 mark and 1 note came along.');
+
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(page.locator('.demo-card')).toHaveCount(2);
+  await notice.getByRole('button', { name: 'Keep this one' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(review).toBeFocused();
+  await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
+  await expect(card(page, NAMES.DAMAGED)).not.toContainText('Better copy');
+});
+
+test('a better copy whose file went missing takes its notice along at Switch, and the damage warning is back', async ({ page }) => {
+  await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED, scanned: true });
+  const notice = side(page).locator('.highlights-better');
+  await expect(side(page).locator('.detail-damage-warning')).toBeHidden();
+  await page.evaluate(() => {
+    const isGone = (path) => path.includes('kalt_full');
+    window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map((path) => !isGone(path));
+    window.__mockInvokeHandlers.locate_missing_demos = ({ demos }) => demos.filter((d) => isGone(d.path)).map((d) => ({ path: d.path, candidate: null }));
+  });
+  // The files are looked at on the window's focus, at most every few seconds.
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(card(page, 'kalt_full.dem')).toHaveClass(/demo-card-gone/, { timeout: 500 });
+  }).toPass();
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(toast(page)).toContainText("Nothing was switched: the project doesn't have a better copy of this demo any more.");
+  await expect(notice).toHaveCount(0);
+  await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
 });
 
 test('the arrow opens its kills, which of them to clip, and the note, where they stand', async ({ page }) => {
@@ -386,8 +452,9 @@ const HLTV = { is_pov: false, local_player_index: null, recorder_id: null, recor
 for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 'an HLTV', HLTV]]) {
   test(`Tab goes by where things stand in ${kind} demo, and what it reaches is in sight, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await bootSide(page, { demos: [{ ...longDemo(2), ...more }] });
+    await bootSide(page, { demos: [{ ...longDemo(2), ...more }], match: makeCopies()[1] });
     await expect(lines(page)).toHaveCount(12);
+    await expect(foot(page).getByRole('button', { name: /^Add/ })).toBeVisible();
     await arrow(lines(page).nth(1)).click();
     await side(page).locator('.highlights-more').focus();
     /** Where the focus is: its line, its place in that line, and whether what stays on top or below covers it. */
@@ -785,3 +852,73 @@ for (const width of [300, 440, 560, 700, 1100]) {
     }
   });
 }
+
+test('a damaged demo says which better copy is on this PC, and Switch scans it and brings it in', async ({ page }) => {
+  const [damaged, whole] = makeCopies();
+  await bootSide(page, { demos: [damaged], name: NAMES.DAMAGED, scanned: true, outside: whole });
+  const notice = side(page).locator('.highlights-better');
+  await expect(notice).toContainText('This copy is damaged after 10:00.');
+  await expect(notice).toContainText("Another copy is kalt_full.dem, 38:00, in E:/old league. It isn't in the project and hasn't been scanned yet, so Switch scans it first.");
+  await expect(card(page, NAMES.DAMAGED)).toContainText('Another copy on this PC');
+  await expect(side(page).locator('.detail-damage-warning')).toBeHidden();
+  expect(await notice.evaluate((el) => [el, ...el.querySelectorAll('*')].filter((n) => n.scrollWidth > n.clientWidth + 1 && n.clientWidth).length)).toBe(0);
+
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText('kalt_full.dem');
+  await expect(page.locator('.demo-card')).toHaveCount(1);
+  await expect(lines(page).first().locator('.highlights-note')).toHaveText('Three on the bridge');
+  await expect(chosen(lines(page).first())).toHaveText('Keep');
+  const switched = page.locator('.toast').filter({ hasText: 'Switched to kalt_full.dem.' });
+  await switched.getByRole('button', { name: 'Undo' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(page.locator('.demo-card')).toHaveCount(1);
+});
+
+test('a copy that its scan shows to be damaged too is not brought in, and not said again', async ({ page }) => {
+  const [damaged, whole] = makeCopies();
+  await bootSide(page, { demos: [damaged], name: NAMES.DAMAGED, scanned: true, outside: { ...whole, damage: damaged.damage } });
+  const notice = side(page).locator('.highlights-better');
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(toast(page)).toContainText("Nothing was switched: kalt_full.dem turned out to be damaged too, so it wasn't added.");
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(page.locator('.demo-card')).toHaveCount(1);
+  await expect(notice).toHaveCount(0);
+  await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
+});
+
+test('a better copy on a drive that is not connected is named, and Switch waits for it', async ({ page }) => {
+  const [damaged, whole] = makeCopies();
+  await bootSide(page, { demos: [damaged], name: NAMES.DAMAGED, scanned: true, outside: whole, driveGone: true });
+  const notice = side(page).locator('.highlights-better');
+  await expect(notice).toContainText("Its drive isn't connected now.");
+  const swap = notice.getByRole('button', { name: 'Switch to it' });
+  await expect(swap).toHaveAttribute('aria-disabled', 'true');
+  await expect(swap).toHaveAttribute('title', 'Connect its drive first');
+  await notice.getByRole('button', { name: 'Keep this one' }).click();
+  await expect(notice).toHaveCount(0);
+});
+
+test('the HLTV demo of the match on this PC is one quiet line, and Add it brings it in', async ({ page }) => {
+  const [first, second] = makeCopies();
+  const hltv = { ...second, path: 'E:/hltv/kalt_hltv.dem', name: 'kalt_hltv.dem', is_pov: false, file_key: '300000000-9', recorder_id: null, recorder_name: null };
+  await bootSide(page, { demos: [first], name: NAMES.DAMAGED, scanned: true, match: hltv });
+  const line = foot(page).locator('.highlights-match');
+  await expect(line).toHaveText('The HLTV demo of this match is on this PC too.Add it');
+  await line.getByRole('button', { name: 'Add it' }).click();
+  await expect(page.locator('.demo-card')).toHaveCount(2);
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(line).toBeHidden();
+  await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeFocused();
+});
+
+test('a demo with no highlights has the match\'s line at its foot, and nothing else there', async ({ page }) => {
+  const [damaged, whole] = makeCopies();
+  await bootSide(page, { demos: [{ ...damaged, damage: null, streaks: [] }], name: NAMES.DAMAGED, scanned: true, match: { ...whole, is_pov: false, file_key: '300000000-9' } });
+  await expect(foot(page).getByRole('button', { name: 'Add it' })).toBeVisible();
+  await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeHidden();
+  await expect(foot(page).locator('p')).toBeHidden();
+  // Once it is added, the focus goes to what is there.
+  await foot(page).getByRole('button', { name: 'Add it' }).click();
+  await expect(foot(page)).toBeHidden();
+  await expect(side(page).locator('.highlights-review')).toBeFocused();
+});

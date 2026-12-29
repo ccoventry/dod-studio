@@ -29,23 +29,29 @@
 // beside them, as above: they hold what one repair brought back, and nothing
 // proves that is all the original holds (a repair can still be refused, #2297).
 //
-// Which copy is worst: one that isn't a Split Maps piece of another here, then one
-// that doesn't play, then the shorter (lengths within 1% are equal), then one
-// being added over one already in the project, the newer file, the path. The
-// owner's work doesn't count: it moves to the copy that stays
+// Which copy is worst: one that isn't a Split Maps piece of another here, then
+// one that doesn't play, then one whose kill clock is stuck, then the shorter
+// (lengths within 1% are equal), then a repaired copy beside a whole one
+// (copy_order.js; its Split Maps piece doesn't come first for being a piece, so
+// neither takes the whole one's place), then one with a connection stall, then
+// one being added over one already in the project, the newer file, the path.
+// The owner's work doesn't count: it moves to the copy that stays
 // (covered_demo_work.js).
 //
 // Who takes part: only a demo scanned by this version of highlight detection
 // (an older scan can list its highlights differently). A demo whose file is
 // gone holds nothing, and a demo cut off at its end or one with no camera
-// data never stands in for one without that fault. Of two that start the same
-// and end differently, one is a damaged copy: when the scan can't tell which,
-// neither stands in for the other, as the one left out could be the whole one
-// (#1972).
+// data or no kill clock never stands in for one without that fault. Of two
+// that start the same and end differently, one is a damaged copy: when the scan
+// can't tell which, neither stands in for the other, as the one left out could
+// be the whole one (#1972).
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
-import { bestFirst, fileStem, first, heldByCopies, isPieceNameOfMap, isSplitPieceOf, recordingKind } from './same_highlight.js';
+import { bestFirst, first, plays } from './copy_order.js';
+import { hasKillClock } from './kill_clock.js';
+import { fileStem } from './repaired_names.js';
+import { heldByCopies, isPieceNameOfMap, isSplitPieceOf, piecesFirst, recordingKind } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
 import { eitherIsDamaged } from './demo_identity.js';
 import { scannedCutOff } from './repair_view.js';
@@ -66,7 +72,7 @@ const REPAIRED = { repaired: true };
 export const REPAIRABLE_BYTES = 5000 * 30;
 
 /** Whether Repair may bring back part of `demo` that its scan couldn't read. */
-function hasUnreadPart(demo) {
+export function hasUnreadPart(demo) {
   return !!demo.damage && !(demo.damage.bytes_unread < REPAIRABLE_BYTES);
 }
 
@@ -140,19 +146,21 @@ export function piecesOf(demos, all) {
 /** Whether `keeper` can stand in for `demo`: its file is there and was read
  *  to its end, it has no fault `demo` doesn't have, and it isn't one that may
  *  be a damaged copy of `demo`. */
-function canStandIn(keeper, demo, gone) {
+export function canStandIn(keeper, demo, gone) {
   return !gone.has(keeper)
     && !hasUnreadPart(keeper)
     && (!keeper.damage || !!demo.damage)
     && (keeper.no_camera_data !== true || demo.no_camera_data === true)
+    && (hasKillClock(keeper) || !hasKillClock(demo))
     && !eitherIsDamaged(keeper, demo);
 }
 
 /** One recording's copies, best first (the file's header says why this order). */
-function copiesBestFirst(set, { gone, added }) {
-  const byPiece = first((d) => set.some((o) => o !== d && isSplitPieceOf(d, o, REPAIRED)));
-  const byPlaying = first((d) => !gone.has(d) && !d.damage && d.no_camera_data !== true);
-  return bestFirst(set, (a, b) => byPiece(a, b) || byPlaying(a, b), {
+export function copiesBestFirst(set, { gone, added }) {
+  const byPiece = piecesFirst(set, { ...REPAIRED, there: set.filter((d) => !gone.has(d)) });
+  const byPlaying = first((d) => !gone.has(d) && plays({ ...d, missing: false }));
+  const byClock = first(hasKillClock);
+  return bestFirst(set, (a, b) => byPiece(a, b) || byPlaying(a, b) || byClock(a, b), {
     demoOf: (d) => d,
     tieBreak: first((d) => !added?.has(d)),
   });
@@ -160,7 +168,7 @@ function copiesBestFirst(set, { gone, added }) {
 
 /** Whether `copy`, a copy of `demo`'s recording, holds all of it: undamaged,
  *  the same maps, and no shorter. */
-function isWholeCopy(copy, demo) {
+export function isWholeCopy(copy, demo) {
   return !copy.damage && demo.signon_maps.every((map, i) => copy.signon_maps?.[i] === map)
     && isAsLong(copy.playback_frames, demo);
 }

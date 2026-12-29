@@ -8,7 +8,7 @@
 // the row's menu presses the bin.
 
 import { el } from './shell_nodes.js';
-import { lengthSecs, recorderText, workTitle } from './demos_page_logic.js';
+import { betterCopyText, lengthSecs, recorderText, workTitle } from './demos_page_logic.js';
 import { describeTrackedReasons, queueRecorderOf } from './master_pane.js';
 import { countsSpan } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
@@ -62,7 +62,7 @@ export function wrapAtUnderscores(node) {
   node.replaceChildren(...parts.flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part])));
 }
 
-function crashChip({ text, title }) {
+function warning({ text, title }) {
   const node = el('span', 'demo-card-warning', text);
   node.title = title;
   return node;
@@ -70,17 +70,21 @@ function crashChip({ text, title }) {
 
 /**
  * @param {object} app  crashedMap(demo) `{ text, title }` for a demo on a map the game
- *   crashed on, or null.
+ *   crashed on, or null, and betterOf(demo) better_copy.js's or outside_copy.js's answer for one
+ *   that has a better copy, or null.
  * @returns {{ demoRow: Function, groupRow: Function }}  master_pane.js's setQueueLook's.
  */
-export function createDemoCards({ crashedMap }) {
+export function createDemoCards({ crashedMap, betterOf }) {
   /** Lays `tr` out as the card of `demos`; `name` is its file's element, and
    *  `rest` what else of the name cell the card shows, in order. `secs` as topLine's. */
   function layOut(tr, { demos, same, name, rest, secs }) {
     const cell = tr.querySelector('.queue-name-cell');
     const crashed = crashedMap(demos[0]);
     const line = el('div', 'demo-card-line');
-    line.append(...(crashed ? [crashChip(crashed)] : []), ...rest);
+    line.append(...(crashed ? [warning(crashed)] : []), ...rest);
+    // The first part's that has one; the open half names each (better_copy_notice.js).
+    const found = demos.map(betterOf).find(Boolean);
+    if (found) line.append(warning(betterCopyText(found)));
     const file = el('div', 'demo-card-file');
     file.append(...name);
     wrapAtUnderscores(name.at(-1));

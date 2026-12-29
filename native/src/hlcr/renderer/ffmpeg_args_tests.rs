@@ -306,11 +306,16 @@ fn threads_are_shared_between_concurrent_renders() {
 #[test]
 fn each_take_shape_has_its_inputs() {
     let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
-    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1[hud] -map [hud] -map 2:a";
     let cases = [
         (
             clip(ClipType::Single, "all", Some("sound.wav"), None, None),
             format!("{bmp_in} all/%05d.bmp -i sound.wav"),
+        ),
+        // FFmpeg reads a lone `%` as part of the number.
+        (
+            clip(ClipType::Single, "100% hud", Some("sound.wav"), None, None),
+            format!("{bmp_in} 100%% hud/%05d.bmp -i sound.wav"),
         ),
         (
             clip(
@@ -388,7 +393,7 @@ fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
     let track = "-f lavfi -i anullsrc=r=22050:cl=stereo";
     let seq_track = format!("-t 1.333 {track}");
     let video_track = format!("-t 1.167 {track}");
-    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1[hud] -map [hud] -map 2:a";
     let cases = [
         (
             no_sound(clip(ClipType::Single, "all", None, None, None)),
