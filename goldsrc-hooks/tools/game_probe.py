@@ -96,15 +96,16 @@ cuts its launch command line at every '-'; `--at-launch` plays a copy named
 dstest_probe.dem instead, deleted afterwards. The prefix is every test-made
 demo's (docs/pr_rules.md), so Studio's scans leave out one a crash left behind.
 
-`--quiet` turns the game's own volume and its menu music off over the pipe, before the demo
-starts, and ends the run when the game doesn't confirm it: for a game the user must not hear,
-such as one on a hidden desktop. `+volume 0` on the launch line doesn't hold, since config.cfg
-sets it again. Until the pipe opens, a few seconds in, the menu can still be heard. For a test
-that needs no sound at all, `--launch-args -nosound` is meant to keep it off from the start (the
-engine's own switch, not tried on DoD yet); no sound.wav may come out of that. A game that quits
-by itself saves its volume in config.cfg: once it has gone, the probe puts those two lines back as
-they were before the launch, and the report says so. The run's folder keeps a copy of the file
-from before the launch.
+`--quiet` turns the game's own volume and its menu music off over the pipe, before the demo starts,
+and ends the run when the game doesn't confirm it: for a game the user must not hear, such as one
+on a hidden desktop. `+volume 0` on the launch line doesn't hold, since config.cfg sets it again.
+The sound is off about four seconds in; a game that isn't in front sent nothing to the speakers
+before that either (measured on both builds, #2517). For a test that needs no sound at all,
+`--launch-args -nosound` keeps it off from the start. Never record with it: HLAE crashes the game
+as a recording starts (AfxHookGoldSrc.dll+0x11d86, both builds), so `shot` and `clip` steps do too.
+A game that quits by itself saves its volume in config.cfg: once it has gone, the probe puts those
+two lines back as they were before the launch, and the report says so. The run's folder keeps a
+copy of the file from before the launch.
 
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
