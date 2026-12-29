@@ -362,8 +362,8 @@ struct PerJob {
 
 /// The config `job` renders with: codec and fps from the job itself, not
 /// the batch's shared config (see the comment on `RenderJobRuntime`), and
-/// `per_job`. The rest (FFmpeg path, source folder) is the batch's: the
-/// scheduler keeps its FFmpeg current each pass (`FfmpegInUse`).
+/// `per_job`. The rest is the batch's, its FFmpeg until the render looks for
+/// the one there is as it starts (`FfmpegInUse`).
 fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) -> RenderConfig {
     RenderConfig {
         export_directories: per_job.export_directories,
@@ -746,6 +746,17 @@ fn unix_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Ends a render cancelled before its job began, as `run_render_job` ends a
+/// cancelled one.
+fn send_cancelled(tx: &std::sync::mpsc::Sender<RenderUpdate>, job_id: String) {
+    let status = RenderUpdate::Status(job_id.clone(), "Cancelled".to_string());
+    let reason = crate::messages::render::CANCELLED_BY_USER.to_string();
+    for update in [status, RenderUpdate::Finished(job_id, false, Some(reason))] {
+        // The scheduler is gone: nobody is left to tell.
+        let _ = tx.send(update);
+    }
+}
+
 /// Applies one update from a running job. Returns the take folder of a job
 /// that just finished successfully, for the automatic take cleanup (#644).
 fn apply_render_update(
@@ -974,8 +985,8 @@ fn apply_render_update(
 fn spawn_scheduler(
     app: AppHandle,
     handles: SchedulerHandles,
-    mut config: RenderConfig,
-    mut ffmpeg: FfmpegInUse,
+    config: RenderConfig,
+    ffmpeg: FfmpegInUse,
     _committed: start::Committed,
 ) {
     tokio::spawn(async move {
@@ -1061,8 +1072,6 @@ fn spawn_scheduler(
             if exports_changed {
                 log_markdown(&crate::messages::render::export_dirs_changed(&exports_now));
             }
-            // Once a pass, before the jobs lock: every job of it runs the same.
-            ffmpeg.apply_for(&app, &mut config, handles.resumable.is_on());
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
                 // FFmpegs, not rows: a segmented render may run several (#1512).
@@ -1151,7 +1160,7 @@ fn spawn_scheduler(
                             let job_id = job.id.clone();
                             let clip = job.clip.clone();
                             let cancel_flag = job.cancel_flag.clone();
-                            let job_config = job_config(
+                            let mut job_config = job_config(
                                 &config,
                                 job,
                                 PerJob {
@@ -1165,7 +1174,15 @@ fn spawn_scheduler(
                             );
                             let tx2 = tx.clone();
                             let reservations = handles.export_reservations.clone();
+                            let ffmpeg = ffmpeg.clone();
+                            let app = app.clone();
                             tokio::spawn(async move {
+                                let start =
+                                    ffmpeg.apply_for(&app, &cancel_flag, &mut job_config).await;
+                                if !start {
+                                    send_cancelled(&tx2, job_id);
+                                    return;
+                                }
                                 run_render_job(
                                     job_id,
                                     clip,

@@ -13,6 +13,7 @@ import { createPageShell } from './page_shell.js';
 import { renamePlaces } from './place_names.js';
 import { createSettingsPage } from './settings_page.js';
 import { createSetupPage } from './setup_page.js';
+import { createPopUps } from './pop_ups.js';
 import { STRINGS } from './strings.js';
 
 const BOX = '#config-new-ui';
@@ -69,7 +70,7 @@ async function start({ session, getDemos, getTakeIndex, reviewMode, clips, persi
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
   const demosPage = createDemosPage({ getDemos, reviewMode, persist });
-  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips }), createSettingsPage(), createHelpPage(), createSetupPage(shell)];
+  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips }), createSettingsPage(), createHelpPage(), createSetupPage(shell), createPopUps()];
   const show = () => {
     pages.forEach((page) => page.show());
     renamePlaces();

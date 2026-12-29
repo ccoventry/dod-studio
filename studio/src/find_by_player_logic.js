@@ -30,7 +30,13 @@ export function defaultFolders(demos, pinned = []) {
   return withoutNested([...fromProject, ...(pinned || [])]);
 }
 
-/** `folders` each once, less any inside another of them. */
+/** The folder of test-made demos that a search around it leaves out, so picked
+ *  itself it is searched on its own (#2135). Mirrors `TEST_DEMO_FOLDER` in
+ *  hl-demo-auditor/src/test_demos.rs. */
+export const TEST_DEMO_FOLDER = 'dstest';
+const inTestFolder = (key) => key.split('\\').includes(TEST_DEMO_FOLDER);
+
+/** `folders` each once, less any inside another of them whose search reads it. */
 export function withoutNested(folders) {
   const unique = [];
   const keys = new Set();
@@ -41,7 +47,8 @@ export function withoutNested(folders) {
     unique.push(f);
   }
   const keyOf = (f) => pathKey(f).replace(/\\+$/, '');
-  return unique.filter((f) => !unique.some((g) => g !== f && keyOf(f).startsWith(`${keyOf(g)}\\`)));
+  const isRead = (inner, outer) => inner.startsWith(`${outer}\\`) && (inTestFolder(outer) || !inTestFolder(inner));
+  return unique.filter((f) => !unique.some((g) => g !== f && isRead(keyOf(f), keyOf(g))));
 }
 
 const STEAM_ID64 = /^\d{17}$/;
@@ -163,6 +170,7 @@ export function summaryText(outcome, rows, seconds) {
     startsUnread: outcome.startsUnread ?? 0,
     inCloud: outcome.inCloud ?? 0,
     unreadable: outcome.unreadable ?? 0,
+    testDemos: outcome.testDemos ?? 0,
     notFound: outcome.foldersNotFound ?? [],
     seconds,
     cancelled: Boolean(outcome.cancelled),
