@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   shownPath, addFolders, auditFolders, canStartAudit, allDrivesLabel, auditProgressView,
   deleteProgressView, startsTicked, withoutDeleted, auditTotals, wastedSizeText, fileStatus, keepFile, keepPicksIn,
-  withAuditOrder, shownFiles, keptChanged, markNotCopies, isNotCopy, auditFoldersKey,
+  withAuditOrder, shownFiles, keptChanged, markNotCopies, isNotCopy, markMayBeKept, mayBeKept, auditFoldersKey,
   canDelete, copiesToDelete, backupChip, backedUpWithout,
 } from './audit_duplicates.js';
 
@@ -131,6 +131,17 @@ describe('audit_duplicates (#844)', () => {
     expect(auditTotals(marked)).toEqual({ copies: 1, wastedBytes: 10 });
     expect(markNotCopies(groups, [])).toBe(groups);
     expect(keepFile(marked, 0, 'b').groups[0].notCopies).toEqual([]);
+  });
+
+  it('marks a copy that may be the kept one, never offers it, and clears the mark when the pick changes', () => {
+    const groups = [{ size: 10, header_hash: 1, files: [{ path: 'a' }, { path: 'b' }, { path: 'c' }] }];
+    const marked = markMayBeKept(groups, ['c', 'a']);
+    expect(marked[0].mayBeKept).toEqual(['c']);
+    expect(mayBeKept(marked[0], 'c')).toBe(true);
+    expect(copiesToDelete(marked, new Set(['b', 'c']))).toEqual([{ path: 'b', keep: 'a' }]);
+    expect(auditTotals(marked)).toEqual({ copies: 1, wastedBytes: 10 });
+    expect(markMayBeKept(groups, [])).toBe(groups);
+    expect(keepFile(marked, 0, 'b').groups[0].mayBeKept).toEqual([]);
   });
 
   it('an old pick the game uses is not ticked when another copy is kept', () => {

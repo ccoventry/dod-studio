@@ -83,8 +83,9 @@ fn stamps(copy: &Path, kept: &Path) -> Option<(Stamp, Stamp)> {
 }
 
 /// Which of `pairs` (a copy to delete, the copy that stays) name a kept copy
-/// that is to be deleted too: nothing would be left of such a demo.
-pub fn kept_goes_too(pairs: &[(PathBuf, PathBuf)]) -> Vec<bool> {
+/// that is to be deleted too, however it is spelled: nothing would be left of
+/// such a demo.
+pub fn kept_goes_too(pairs: &[(&Path, &Path)]) -> Vec<bool> {
     let going: std::collections::HashSet<String> = pairs
         .iter()
         .map(|(copy, _)| comparable_path(copy))
@@ -156,8 +157,8 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_copy_that_is_deleted_too_is_found_by_any_spelling() {
-        let p = PathBuf::from;
+    fn a_kept_copy_that_is_deleted_too_is_found_in_any_case() {
+        let p = Path::new;
         let pairs = [
             (p(r"C:\a.dem"), p(r"D:\a.dem")),
             (p(r"\\?\D:\A.dem"), p(r"C:\a.dem")),

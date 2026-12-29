@@ -3,12 +3,14 @@
 //! local folder and its own share, show one file at two paths, and comparing
 //! it with itself finds a perfect copy.
 //!
-//! Only a sure answer counts as two. The drives of this PC number their files,
-//! and that settles it. A server may number one file differently for each of
-//! its shares, so there each file is held open for this program alone for a
-//! moment: the server then refuses to open the other one if it is the same.
-//! A server that shows one folder in two ways can miss that too, so a file
-//! that was last changed at the same instant as the other is not told apart.
+//! Only a sure answer counts as two. The disks of this PC number their files,
+//! and that settles most pairs. A server may number one file differently for
+//! each of its shares, so there each file is held open for this program alone
+//! for a moment: the server then refuses to open the other one if it is the
+//! same. A server that shows one folder in two ways can miss that too, so two
+//! network files that last changed at the same instant are not told apart (nor
+//! are true copies on a FAT or exFAT disk behind a server, which passes on the
+//! copy's old date as that instant).
 
 use std::fmt;
 use std::io;
@@ -50,41 +52,49 @@ impl std::error::Error for Doubt {
 /// Whether `a` and `b` are two files, so that deleting one leaves the other.
 /// A [`Doubt`] when that can't be told: treat it as no.
 pub fn are_two_files(a: &Path, b: &Path) -> Result<bool, Doubt> {
-    if is_same_file(a, b) {
-        return Ok(false);
-    }
-    let sides = (Side::of(a)?, Side::of(b)?);
-    match judge(&sides.0, &sides.1) {
+    match judge(&Side::of(a)?, &Side::of(b)?) {
         Judged::Two => Ok(true),
+        Judged::One => Ok(false),
         Judged::MayBeOne => Err(Doubt::MayBeOne),
-        // Each in turn: a file of this PC that something else serves is only
-        // guarded by a hold on the file here.
-        Judged::AskByHolding => Ok(opens_beside(a, b)? && opens_beside(b, a)?),
+        Judged::AskByHolding => both_open_beside(a, b, opens_beside),
     }
+}
+
+/// Which of `paths` lead to a file that an earlier one leads to: a hard link,
+/// or one share under two names. Each file is asked about once.
+pub fn repeated_files(paths: &[&Path]) -> Vec<bool> {
+    let known: Vec<_> = paths.iter().map(|path| FileIdentity::of(path)).collect();
+    let repeats = |i: usize| {
+        let same_number = |&j: &usize| known[i].is_some() && known[i] == known[j];
+        (0..i)
+            .filter(same_number)
+            .any(|j| is_same_file(paths[i], paths[j]))
+    };
+    (0..paths.len()).map(repeats).collect()
 }
 
 /// What a file is kept on, as far as that says whether another path can lead
 /// to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Place {
-    /// A disk of this PC, by its volume's name.
+    /// A volume of this PC, by its name.
     Disk(String),
-    /// A volume no disk is behind: a cloud service's drive, another program's.
-    /// Two of them can show one file.
+    /// A cloud service's drive, or another program's: two of them can show one
+    /// file.
     Virtual(String),
-    /// A Windows share, which keeps to one program's hold on a file.
+    /// A network folder, which keeps to one program's hold on a file.
     Share,
-    /// Another network, or nothing known.
-    Unknown,
+    /// A network folder that keeps to no hold: WebDAV, NFS.
+    Unguarded,
 }
 
 /// What the drive says of one file.
 #[derive(Clone, Debug)]
 struct Side {
     place: Place,
-    has_number: bool,
-    /// When anything about the file last changed, which a copy never takes
-    /// over from its original.
+    identity: Option<FileIdentity>,
+    /// When anything about the file last changed. A copy gets a time of its
+    /// own; FAT32 keeps none.
     changed: Option<i64>,
 }
 
@@ -92,7 +102,7 @@ impl Side {
     fn of(path: &Path) -> Result<Self, Doubt> {
         Ok(Self {
             place: system::place_of(path).map_err(Doubt::Unreadable)?,
-            has_number: FileIdentity::of(path).is_some(),
+            identity: FileIdentity::of(path),
             changed: system::changed_at(path),
         })
     }
@@ -101,27 +111,52 @@ impl Side {
 #[derive(Debug, PartialEq, Eq)]
 enum Judged {
     Two,
+    One,
     MayBeOne,
     AskByHolding,
 }
 
-/// What two files with different numbers are, going by where they are kept.
+/// What two paths lead to, going by what the drives say.
 fn judge(a: &Side, b: &Side) -> Judged {
-    use Place::{Disk, Share, Unknown, Virtual};
-    let numbered = a.has_number && b.has_number;
+    use Place::{Disk, Share, Unguarded, Virtual};
+    let numbered = a.identity.is_some() && b.identity.is_some();
+    let same_number = numbered && a.identity == b.identity;
+    let changed_together = a.changed.is_some() && a.changed == b.changed;
     match (&a.place, &b.place) {
-        (Unknown, _) | (_, Unknown) => Judged::MayBeOne,
-        (Disk(one), Disk(other)) if one != other || numbered => Judged::Two,
-        (Virtual(one), Virtual(other)) if one == other && numbered => Judged::Two,
-        (Disk(_), Virtual(_)) | (Virtual(_), Disk(_)) => Judged::Two,
-        (Virtual(_), Virtual(_)) => Judged::MayBeOne,
-        (Share | Disk(_) | Virtual(_), Share | Disk(_) | Virtual(_)) => {
-            match (a.changed, b.changed) {
-                (Some(one), Some(other)) if one != other => Judged::AskByHolding,
-                _ => Judged::MayBeOne,
+        // One volume: its numbers settle it.
+        (Disk(one), Disk(other)) | (Virtual(one), Virtual(other)) if one == other => {
+            match (numbered, same_number) {
+                (true, true) => Judged::One,
+                (true, false) => Judged::Two,
+                (false, _) => Judged::AskByHolding,
             }
         }
+        // A pool of disks shows a file that one of its disks has too. A cloned
+        // disk has its original's numbers and times, and passes the hold.
+        (Disk(_), Disk(_) | Virtual(_)) | (Virtual(_), Disk(_)) => match changed_together {
+            true => Judged::AskByHolding,
+            false => Judged::Two,
+        },
+        (Virtual(_), Virtual(_)) => Judged::MayBeOne,
+        _ if same_number => Judged::One,
+        (Unguarded, _) | (_, Unguarded) => Judged::MayBeOne,
+        // A server can show one folder as two, each with holds of its own.
+        (Share, _) | (_, Share) => match changed_together {
+            true => Judged::MayBeOne,
+            false => Judged::AskByHolding,
+        },
     }
+}
+
+/// Whether each of `a` and `b` opens while the other is held, going by
+/// `opens_beside(held, other)`. Both ways: only the PC a file is on keeps to a
+/// hold on it when something else serves it.
+fn both_open_beside(
+    a: &Path,
+    b: &Path,
+    opens_beside: impl Fn(&Path, &Path) -> Result<bool, Doubt>,
+) -> Result<bool, Doubt> {
+    Ok(opens_beside(a, b)? && opens_beside(b, a)?)
 }
 
 /// Whether `b` still opens while nobody else may open `a`.
@@ -166,8 +201,10 @@ mod system {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
+    use std::sync::OnceLock;
 
     use super::Place;
+    use crate::sys::streaming_drive::StreamingDrives;
 
     /// Leaves a file that is only in the cloud there.
     const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x0010_0000;
@@ -175,7 +212,6 @@ mod system {
     const BASIC_INFO: i32 = 0;
     const REMOTE_PROTOCOL_INFO: i32 = 13;
     const WNNC_NET_SMB: u32 = 0x0002_0000;
-    const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 
     /// `FILE_BASIC_INFO`.
     #[repr(C)]
@@ -204,16 +240,6 @@ mod system {
             class: i32,
             info: *mut c_void,
             size: u32,
-        ) -> i32;
-        fn DeviceIoControl(
-            device: *mut c_void,
-            io_control_code: u32,
-            in_buffer: *const c_void,
-            in_buffer_size: u32,
-            out_buffer: *mut c_void,
-            out_buffer_size: u32,
-            bytes_returned: *mut u32,
-            overlapped: *mut c_void,
         ) -> i32;
     }
 
@@ -252,56 +278,44 @@ mod system {
     }
 
     pub fn place_of(path: &Path) -> io::Result<Place> {
+        static CLOUD: OnceLock<StreamingDrives> = OnceLock::new();
+        place_among(path, CLOUD.get_or_init(StreamingDrives::installed))
+    }
+
+    pub(super) fn place_among(path: &Path, cloud: &StreamingDrives) -> io::Result<Place> {
         let file = open_to_ask(path)?;
-        // Only a file on a network has an answer.
+        // Some drives of other programs can't resolve a path of theirs.
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         // SAFETY: `RemoteProtocol` is `FileRemoteProtocolInfo`'s structure.
-        if let Some(remote) = unsafe { ask::<RemoteProtocol>(&file, REMOTE_PROTOCOL_INFO) } {
-            return Ok(match remote.protocol {
-                WNNC_NET_SMB => Place::Share,
-                _ => Place::Unknown,
+        let remote: Option<RemoteProtocol> = unsafe { ask(&file, REMOTE_PROTOCOL_INFO) };
+        // Not every server's files answer.
+        if remote.is_some() || is_network_path(&real) {
+            let guarded = remote.is_none_or(|r| r.protocol == WNNC_NET_SMB);
+            return Ok(if guarded {
+                Place::Share
+            } else {
+                Place::Unguarded
             });
         }
-        let real = std::fs::canonicalize(path)?;
-        let volume = crate::sys::disk::volume_key(&real);
-        Ok(match volume {
-            Some(name) if name.starts_with(r"\\?\volume{") => match is_on_a_disk(&name) {
-                true => Place::Disk(name),
-                false => Place::Virtual(name),
-            },
-            _ => Place::Unknown,
+        let volume = crate::sys::disk::volume_key(&real).unwrap_or_default();
+        let folder = real.parent().unwrap_or(&real);
+        let is_cloud = cloud.signs(folder).is_some_and(|s| s.is_streaming());
+        // A drive of another program can have a letter and no volume name.
+        let is_disk = volume.starts_with(r"\\?\volume{") && !is_cloud;
+        Ok(if is_disk {
+            Place::Disk(volume)
+        } else {
+            Place::Virtual(volume)
         })
     }
 
-    /// Whether a disk is behind the volume `name` (`\\?\volume{..}\`).
-    fn is_on_a_disk(name: &str) -> bool {
-        // Without its last backslash the name is the volume, not its top
-        // folder. Asked with no access rights, which needs no admin.
-        let Ok(volume) = OpenOptions::new()
-            .access_mode(0)
-            .open(name.trim_end_matches('\\'))
-        else {
-            return false;
-        };
-        // VOLUME_DISK_EXTENTS: a count, then 24 bytes for each disk. A volume
-        // over many disks doesn't fit, and says so (ERROR_MORE_DATA).
-        const ERROR_MORE_DATA: i32 = 234;
-        let mut extents = [0u64; 1 + 3 * 8];
-        let mut returned = 0u32;
-        // SAFETY: the buffer is live and of the size given, and the volume is
-        // open for the whole call.
-        let ok = unsafe {
-            DeviceIoControl(
-                volume.as_raw_handle(),
-                IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
-                std::ptr::null(),
-                0,
-                extents.as_mut_ptr().cast(),
-                size_of_val(&extents) as u32,
-                &mut returned,
-                std::ptr::null_mut(),
-            )
-        };
-        ok != 0 || io::Error::last_os_error().raw_os_error() == Some(ERROR_MORE_DATA)
+    fn is_network_path(real: &Path) -> bool {
+        use std::path::{Component, Prefix};
+        matches!(
+            real.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+        )
     }
 }
 

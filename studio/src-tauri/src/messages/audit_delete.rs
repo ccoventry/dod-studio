@@ -1,6 +1,6 @@
-//! Activity-log lines of the Demo Auditor's deletes (`audit_manager.rs`, #2142).
+//! Activity-log lines of the Demo Auditor's deletes (`audit_delete.rs`, #2142).
 
-use crate::audit_manager::DeleteOutcome;
+use crate::audit_delete::DeleteOutcome;
 use native::utils::plural::counted;
 
 /// Failures the delete's log names one by one; the rest are counted.
@@ -48,7 +48,7 @@ pub fn end_logs(outcome: &DeleteOutcome, secs: f64) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit_manager::DeleteFailure;
+    use crate::audit_delete::DeleteFailure;
 
     #[test]
     fn the_delete_log_lines_say_how_many_how_and_what_failed() {
@@ -61,6 +61,7 @@ mod tests {
             path: format!("p{n}"),
             error: format!("e{n}"),
             not_a_copy,
+            may_be_kept: false,
         };
         let outcome = DeleteOutcome {
             deleted: vec!["a".into(), "b".into()],

@@ -66,8 +66,11 @@ const fn logs_in(
 const NO_LOG_NEEDED: &[NoLog] = &[
     logs_in(
         "studio/src-tauri/src/audit_cmd.rs",
-        "thin wrappers; the audit scan and its deletes log in audit_manager.rs",
-        &["studio/src-tauri/src/audit_manager.rs"],
+        "thin wrappers; the audit scan and its deletes log in audit_manager.rs and audit_delete.rs",
+        &[
+            "studio/src-tauri/src/audit_manager.rs",
+            "studio/src-tauri/src/audit_delete.rs",
+        ],
     ),
     lookup(
         "studio/src-tauri/src/config_checks_cmd.rs",

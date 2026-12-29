@@ -87,13 +87,25 @@ pub struct Outcome {
 /// `site-packages` (Python's own) are tens of thousands of folders that
 /// never hold a demo (#888). `hl_demo_auditor` keeps its own copy, since it
 /// can't depend on `native`; a test below checks the two agree.
-pub const SYSTEM_FOLDERS: [&str; 6] = [
+pub const SYSTEM_FOLDERS: [&str; 16] = [
     "$RECYCLE.BIN",
     "System Volume Information",
     "node_modules",
     ".git",
     "__pycache__",
     "site-packages",
+    // Bins and snapshots of a NAS, and what a sync program keeps of deleted
+    // files: they empty these by themselves (#2522).
+    "#recycle",
+    "@Recycle",
+    ".Recycle.Bin",
+    ".recycle",
+    ".Trash-1000",
+    ".Trashes",
+    "#snapshot",
+    "@Recently-Snapshot",
+    ".snapshot",
+    ".dropbox.cache",
 ];
 
 /// True for a folder name in [`SYSTEM_FOLDERS`], in any case.

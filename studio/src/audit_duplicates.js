@@ -108,9 +108,9 @@ export function startsTicked(file, index) {
 }
 
 /// Whether `file` can be ticked to delete: a copy (not group's kept one)
-/// and not marked as another demo.
+/// and not marked as another demo, or as perhaps the kept one itself.
 export function canDelete(group, file) {
-  return group.files[0]?.path !== file.path && !isNotCopy(group, file.path);
+  return group.files[0]?.path !== file.path && !isNotCopy(group, file.path) && !mayBeKept(group, file.path);
 }
 
 /// What the delete is sent: each ticked copy that can be deleted, with the
@@ -185,7 +185,7 @@ export function keepFile(groups, groupIdx, path) {
   const files = [group.files[at], ...group.files.filter((_, i) => i !== at)];
   const was = group.files[0];
   // "Not an exact copy" was measured against the old pick, so it goes too.
-  const out = groups.map((g, i) => (i === groupIdx ? { ...g, files, notCopies: [] } : g));
+  const out = groups.map((g, i) => (i === groupIdx ? { ...g, files, notCopies: [], mayBeKept: [] } : g));
   return { groups: out, untick: path, tick: startsTicked(was, 1) ? was.path : null };
 }
 
@@ -230,13 +230,29 @@ export function isNotCopy(group, path) {
   return (group.notCopies ?? []).includes(path);
 }
 
+/// The groups with each of `paths` marked as perhaps the kept copy itself, by
+/// another path: the delete couldn't tell the two apart (#2522).
+export function markMayBeKept(groups, paths) {
+  const marked = new Set(paths);
+  if (!marked.size) return groups;
+  return groups.map((g) => {
+    const add = g.files.slice(1).map((f) => f.path).filter((p) => marked.has(p));
+    return add.length ? { ...g, mayBeKept: [...new Set([...(g.mayBeKept ?? []), ...add])] } : g;
+  });
+}
+
+/// Whether `path` is marked as perhaps `group`'s kept copy.
+export function mayBeKept(group, path) {
+  return (group.mayBeKept ?? []).includes(path);
+}
+
 /// Copies and the space they take, over every group. A file marked not an
-/// exact copy isn't one.
+/// exact copy, or perhaps the kept one, isn't one.
 export function auditTotals(groups) {
   let copies = 0;
   let wastedBytes = 0;
   for (const g of groups) {
-    const n = g.files.slice(1).filter((f) => !isNotCopy(g, f.path)).length;
+    const n = g.files.slice(1).filter((f) => canDelete(g, f)).length;
     copies += n;
     wastedBytes += g.size * n;
   }
