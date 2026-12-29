@@ -5,6 +5,7 @@ use hl_demo_auditor::KeyCache;
 
 use super::copy::{CopyTools, copy_demos_with};
 use super::own_folder::OwnFolders;
+use super::whole_read::ReadWhole;
 use super::*;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::{CHUNK_BYTES, PARTIAL_SUFFIX};
@@ -847,7 +848,7 @@ fn a_demo_seen_through_a_second_share_is_not_its_own_backup() {
     f.write("backup/media/league/a.dem", &long_demo(1));
     let one = |pair: &Pair<'_>| match pair {
         Pair::Files { .. } => Answer::One,
-        Pair::Folders(..) => Answer::Apart,
+        Pair::Folders(..) | Pair::Renamed { .. } => Answer::Apart,
     };
     assert_eq!(
         f.scan_told(one),
@@ -879,6 +880,32 @@ fn where_the_drives_do_not_tell_a_match_may_be_the_demo() {
     };
     assert_eq!(copies(Answer::Apart), [false, false]);
     assert_eq!(copies(Answer::CantTell), [true, true]);
+}
+
+/// One demo shared between two Google accounts, read in full through both.
+#[test]
+fn a_demo_two_accounts_show_is_never_its_own_sure_backup() {
+    let f = Folders::new("own_accounts");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let shown = [
+        f.write("backup/other/a.dem", &long_demo(1)),
+        f.write("backup/a (1).dem", &long_demo(1)),
+    ];
+    let mut cache = audit_keys::load(&f.cache_file());
+    for file in shown.iter().chain([&demo]) {
+        let read = ReadWhole::of(file, &AtomicBool::new(false), &mut |_| {});
+        read.unwrap().remember(file, &mut cache);
+    }
+    audit_keys::save(&mut cache, &f.cache_file());
+    let copies = |told| {
+        let scan = f.scan_told(move |_| told).unwrap();
+        let copies = scan.demos[0].copies.iter();
+        copies
+            .map(|c| (c.likeness, c.may_be_demo))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(copies(Answer::CantTell), [(Likeness::Whole, true); 2]);
+    assert_eq!(copies(Answer::Apart), [(Likeness::Whole, false); 2]);
 }
 
 #[test]
@@ -942,7 +969,7 @@ fn a_copy_studio_made_that_is_the_demo_by_now_is_refused() {
     assert_eq!(f.copy(&[&demo, &beside]).copied.len(), 2);
     let one = |pair: &Pair<'_>| match pair {
         Pair::Files { .. } => Answer::One,
-        Pair::Folders(..) => Answer::Apart,
+        Pair::Folders(..) | Pair::Renamed { .. } => Answer::Apart,
     };
     assert_eq!(
         f.scan_told(one),
@@ -1018,7 +1045,7 @@ fn a_folder_inside_the_demos_is_named_as_such() {
     f.write("backup/a.dem", &long_demo(1));
     let one = |pair: &Pair<'_>| match pair {
         Pair::Files { .. } => Answer::One,
-        Pair::Folders(..) => Answer::Apart,
+        Pair::Folders(..) | Pair::Renamed { .. } => Answer::Apart,
     };
     assert_eq!(
         f.scan_told(one),

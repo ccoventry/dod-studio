@@ -139,8 +139,8 @@ pub struct BackupCopy {
     pub likeness: Likeness,
     /// When all of it was last read, in seconds since 1970, if it was.
     pub read_whole_at: Option<u64>,
-    /// It may be the demo itself, in a folder that a server shows in two ways:
-    /// the drives don't tell.
+    /// It may be the demo itself, in a folder that a server shows in two ways or
+    /// shared between two Google accounts: the drives don't tell.
     pub may_be_demo: bool,
 }
 
