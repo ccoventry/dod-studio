@@ -83,6 +83,57 @@ test('Stop after this clip asks once, and what is left is one press away', async
   expect([rendered.codec, rendered.capture_fps, rendered.render_directories.length]).toEqual(['h264_nvenc', 120, 2]);
 });
 
+test('clips recorded finished that a stop left are offered with the finish setting off too (#1863)', async ({ page }) => {
+  await bootClips(page);
+  await choose(page, '#config-finish-clips', 'off');
+  // Which these clips don't use, so its missing arguments must not hold them up.
+  await choose(page, '#render-codec-select', 'custom');
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await endBatch(page, payload, {
+    results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip', settings: { codec: 'hevc_nvenc' },
+  });
+  await expect(strip(page)).toContainText('2 of 4 captured');
+  await press(page, 'Render the 2 captured');
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBeGreaterThan(0);
+  const [{ payload: queued }] = await calls(page, 'queue_render_batch');
+  expect([queued.codec, queued.render_directories.length]).toEqual(['prores_422', 2]);
+});
+
+test('a clip recorded finished gets its sound whatever codec the Render tab has (#1863)', async ({ page }) => {
+  await bootClips(page);
+  await choose(page, '#config-finish-clips', 'off');
+  await choose(page, '#render-codec-select', 'custom');
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  // Render While Capturing hands it over.
+  await emit(page, 'capture_clip_ready', {
+    take_folder: `H:/captures/${payload.session_id}/take0001`, capture_fps: 120, capture_mode: 'direct_to_video', recorded_finished: true,
+  });
+  const codecs = async () => (await calls(page, 'queue_render_batch')).map(({ payload: { codec, render_directories: folders } }) => [codec, folders.length]);
+  await expect.poll(codecs).toEqual([['prores_422', 1]]);
+  await endBatch(page, payload, {
+    results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip', settings: { codec: 'hevc_nvenc' },
+  });
+  // The row's own Render.
+  await page.locator('.clip-item').filter({ hasText: SECOND }).locator('.clip-action').click();
+  await expect.poll(codecs).toEqual([['prores_422', 1], ['prores_422', 1]]);
+});
+
+for (const [codec, finishes] of [['hevc_nvenc', true], ['utvideo', false]]) {
+  test(`with the finish setting off, a whole batch in ${codec} is ${finishes ? '' : 'not '}finished by itself (#1863)`, async ({ page }) => {
+    await bootClips(page);
+    await choose(page, '#config-finish-clips', 'off');
+    await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => true; });
+    const payload = await startBatch(page);
+    await goTo(page, 3);
+    await endBatch(page, payload, { results: ['ok', 'ok', 'ok', 'ok'], settings: { codec } });
+    await expect(strip(page)).toContainText('4 captured');
+    if (!finishes) await page.waitForTimeout(500);
+    await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(finishes ? 1 : 0);
+  });
+}
+
 test('while the batch waits for room, it is stopped without another clip', async ({ page }) => {
   await bootClips(page);
   const payload = await startBatch(page);

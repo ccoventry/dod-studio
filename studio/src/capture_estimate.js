@@ -68,7 +68,8 @@ export function rampSavedSeconds(killSeconds, killGaps) {
  * Base cost is `w * h * 3` bytes/frame at the configured capture FPS, unless
  * `bytesPerFrame` is given — AGR mode passes its own much smaller figure
  * (`AGR_BYTES_PER_FRAME`, mirroring `sys::disk::AGR_BYTES_PER_FRAME`). With
- * `bytesPerSecond` the take is billed by its length instead (OBS, #1096).
+ * `bytesPerSecond` the take is billed by its length instead (OBS, #1096;
+ * HEVC (NVENC), #1863).
  *
  * With `killGaps` (`{ overSeconds, speed }`, Fast-forward gaps between kills
  * on a Seek Between Clips batch, #831), each take is billed less the
@@ -132,7 +133,7 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
     }
   });
 
-  // A take billed by time, not frames (OBS, #1096): whole seconds, as the
+  // A take billed by time, not frames (OBS, #1096; NVENC, #1863): whole seconds, as the
   // backend bills each block.
   if (bytesPerSecond != null) return Math.ceil(bytesPerSecond * Math.ceil(Math.max(0, totalSeconds)));
   const frames = Math.ceil(Math.max(0, totalSeconds) * captureFps);
@@ -155,6 +156,25 @@ export function bytesPerFrameFor(mode, codec, width, height) {
   if (mode === 'agr') return AGR_BYTES_PER_FRAME;
   if (mode === 'direct_to_video' && codec !== 'rawvideo') return width * height * LOSSLESS_VIDEO_BYTES_PER_PIXEL;
   return undefined;
+}
+
+/**
+ * MB (10^6 bytes) a minute a take recorded in HEVC (NVENC) is billed at
+ * (#1863): the largest measured at 2560x1440 and 300 fps plus 20%. Mirrors
+ * `sys::disk::NVENC_MB_PER_MINUTE`.
+ */
+const NVENC_MB_PER_MINUTE = 6200;
+
+/**
+ * Bytes a second of such a take is billed at, scaled up (never down) for a
+ * picture bigger than 2560x1440 or a capture faster than 300 fps. Mirrors
+ * `sys::disk::calculate_nvenc_video_bytes`, which the pinned figures in both
+ * test suites keep in step.
+ */
+export function nvencBytesPerSecond(width, height, captureFps) {
+  const pixels = Math.max(0, width) * Math.max(0, height) / (2560 * 1440);
+  const rate = Math.max(0, captureFps) / 300;
+  return NVENC_MB_PER_MINUTE * 1_000_000 / 60 * Math.max(1, pixels) * Math.max(1, rate);
 }
 
 /**

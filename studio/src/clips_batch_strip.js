@@ -175,8 +175,9 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
       captureJust(clipsOf(rows).filter(({ streak }) => !isSkipped(streak)).map(({ streak }) => streak));
     };
     // A batch that ended early is not rendered by itself, whatever is set (finish_clips.js).
-    const waiting = batch?.kind && batch.kind !== 'completed' && find('#config-finish-clips').value === 'finish'
-      ? clipsOf(batch.rows?.filter((row) => row.captured) ?? []).filter((clip) => source.viewOf(clip).renderable) : [];
+    const finishes = (view) => view.recordedFinished || find('#config-finish-clips').value === 'finish';
+    const waiting = batch?.kind && batch.kind !== 'completed'
+      ? clipsOf(batch.rows?.filter((row) => row.captured) ?? []).filter((clip) => source.viewOf(clip).renderable && finishes(source.viewOf(clip))) : [];
     const takes = new Map((waiting.length ? waiting : failed).map(source.viewOf).map(({ take }) => [take?.key, take]));
     takes.delete(undefined);
     offer(renderBtn, takes.size && !busy ? { label: (waiting.length ? S.renderCaptured : S.renderAgain)(takes.size) } : {});

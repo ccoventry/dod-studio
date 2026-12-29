@@ -32,7 +32,13 @@ pub(super) async fn run_ffmpeg(job: &RenderJob, args: Vec<String>, output: &Rese
         total_frames: job.clip.frame_count,
     };
     match run_to_end(job, args, &job.take_folder, Some(whole_take), None).await {
-        RunEnd::Succeeded { .. } => finish_render(job, output),
+        RunEnd::Succeeded { .. } => match super::added_sound::check(job, &output.partial) {
+            Ok(()) => finish_render(job, output),
+            Err(message) => {
+                remove_partial_output(&output.partial).await;
+                job.finish_error(message);
+            }
+        },
         RunEnd::Exiting => {}
         RunEnd::NotStarted(reason) => job.refuse(reason),
         RunEnd::Cancelled => {
@@ -59,7 +65,9 @@ pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
 /// name for the user to rename, and the error says where.
 pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
     let partial = output.partial.as_path();
-    if let Ok(meta) = std::fs::metadata(partial)
+    // A copied picture's size says nothing about a later render's (#1863).
+    if job.work != super::work::Work::AddSound
+        && let Ok(meta) = std::fs::metadata(partial)
         // The rate `run_render_job` read the frames at, so the key matches
         // the one later jobs' reservations look up (#1918).
         && let Some(key) = rate_key(

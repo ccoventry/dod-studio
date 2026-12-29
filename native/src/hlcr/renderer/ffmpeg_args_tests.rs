@@ -43,6 +43,7 @@ fn clip(
         alpha_folder: alpha.map(str::to_string),
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     }
 }
 

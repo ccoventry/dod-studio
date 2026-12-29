@@ -657,6 +657,7 @@ mod tests {
             alpha_folder: hud.then(|| "hudalpha".to_string()),
             partial: None,
             has_no_sound: false,
+            finished_picture: false,
         }
     }
 

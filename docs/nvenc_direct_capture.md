@@ -22,7 +22,7 @@ recorded per second of wall time, set by the slowest stage (the game, the encode
   98.77 and 98.91; rendering those takes with the p6 settings scores 98.84 and 98.95. The pipe's luma
   PSNR is 0.8 dB below the render's on all six clip and install pairs: FFmpeg's default conversion from
   the pipe's packed bgr24 to yuv420p is less exact than the render's from planar RGB (below). An output
-  option likely closes that gap; it was not run through the pipe. The issue's planned test (a direct
+  option closes that gap, and Studio records with it ("Measured since"). The issue's planned test (a direct
   capture scored against a separate Ut Video capture) cannot tell encoders apart: two Ut Video captures of
   the same moment score only 47-50 VMAF against each other (below), so every encoder passes it.
 - **Speed at the issue's `-preset p6`: the same pace as Ut Video written to a SATA SSD on the pooled
@@ -196,8 +196,8 @@ of the two. On one game still (a half-size copy of a PRE frame, kept out of the 
 default bgr24 to yuv420p conversion is 51.1 dB PSNR from an accurately rounded conversion
 (`scale=flags=accurate_rnd+full_chroma_int`), while the `gbrp` path, and the bgr24 path with the output
 option `-sws_flags accurate_rnd+full_chroma_int`, give that luma bit for bit. So the gap is the pipe
-path's default conversion, not the encoder, and that option likely closes it; it was not run through the
-pipe, scored on a take or timed. VMAF sees a little of it too (0.01-0.03 at p6).
+path's default conversion, not the encoder. Studio records with that option ("Measured since"); no take
+here did. VMAF sees a little of it too (0.01-0.03 at p6).
 
 Repeated frames (an exact copy of the frame before), found by comparing neighbouring frames:
 
@@ -239,7 +239,7 @@ other by far more than any encoder costs, not which encoder is better.
 ## What it means
 
 - **On the same frames the pipe is within 0.07 VMAF of the render**; its 0.8 dB lower luma PSNR comes
-  from FFmpeg's default bgr24 conversion, which an output option likely removes (not tested in the pipe).
+  from FFmpeg's default bgr24 conversion, which Studio's options replace ("Measured since").
 - **The preset sets the capture's pace.** p6's ceiling (about 90 fps) is close to what its captures reached
   (72-80 fps); p4's (about 195) is not. #1816 found its NVENC renders limited by the Ut Video decode, so p4
   is expected to render no faster than p6 there; not measured. `h264_nvenc` p6's ceiling (147 fps) is
@@ -251,29 +251,92 @@ other by far more than any encoder costs, not which encoder is better.
 - **Gives up the lossless master** (by design): a direct take can't be re-rendered to another codec without
   a second generation of loss. Ut Video stays the choice for HUD passes and alpha.
 
+## In Studio
+
+Configuration > Output Format > Capture Codec > **HEVC (NVENC)**, in Video mode. Ut Video stays the
+default. How a batch goes:
+
+1. **The batch start** settles the codec (`PatcherConfig::settle_capture_codec`): separate HUD,
+   splitstream, any other HLAE layer or a take without sound still needs a render, so such a batch
+   records in Ut Video. The game's configs are read fresh for it at every start. Then
+   HLAE's own FFmpeg encodes a few black frames of the batch's size (`shared::encoder_check`), and the
+   batch is refused when it can't: HLAE starts FFmpeg only as a clip records, so without the test every
+   take would come out with sound and no picture.
+2. **The helper cfg** gives every stream Ut Video, then the `main` stream (HLAE's composited `all`
+   picture) the NVENC options and `video.mp4` (`builder::helper_cfg`). A layer that is turned on in a way
+   step 1 can't see (a bind, or left on by an earlier batch in the same game) is still recorded
+   lossless, and rendered with the finish codec.
+3. **The scan** reads the MP4's own frame count and size (`scanner::mov_probe`) and queues the take with
+   Skip on (`ClipData::finished_picture`: the take's recorded settings say so, or, with none recorded, HLAE's wav
+   beside a `video.mp4`).
+4. **The finish** (`renderer::added_sound`) copies the picture, adds the wav and writes a `.mov`: PCM
+   sound in an `.mp4` plays as static in VEGAS. It compares the clip's frame count with the recording's
+   before the take can be deleted, since the recording is the only picture there is. It runs when the
+   batch ends, whatever "When a batch finishes" says. After a batch that was cancelled, or that ended
+   while Studio was closed, the takes wait for Scan for Takes in the Render tab; the new look's Clips page
+   also offers to render the ones a stopped batch captured.
+
+The space check bills 6.2 GB a minute at 2560x1440 and 300 fps, 20% above the largest take measured
+(5.15 GB a minute, #1914's busy clip; quiet clips came to 2.7 to 4.8), scaled up for a bigger picture or a higher rate.
+
+**What it gives up:** the lossless original, and with it any later change of colours. The recording has
+the same BT.601 matrix a render uses today, so its clips match rendered ones in a project; #2128 (render
+colours) is about that matrix for both. `-sws_flags accurate_rnd+full_chroma_int` makes the conversion
+exact ("Measured since"). Also, FFmpeg writes an MP4's index when the clip ends. A game killed or a PC
+that loses power mid-clip leaves a file nothing can read, so that clip has to be captured again; the
+clips before it are whole.
+
+## Measured since (2026-12-27)
+
+One PC (the one above), both installs, 1440p at 300 fps, `-preset p4 -rc constqp -qp 15` against Ut Video
+with its renders to ProRes 422 beside the capture, each way twice in the order today, direct, direct,
+today, takes on an SSD:
+
+| | PRE | POST |
+|---|---|---|
+| Time from the start to finished clips, direct against today | 0.63 | 0.61 |
+| VMAF of the finished clip on the same frames, direct above ProRes 422 | 0.24 | 0.23 |
+| Sound against picture over 60 s | 0.0 ms | 0.0 ms |
+
+- Size: 2.7 to 4.8 GB a minute on most clips, and 5.15 on #1914's (a clip whose picture stays busy).
+- Four clips of 58 s in all from a movie project (four demos on four maps, its own settings, POST): 0.64 of
+  today's time (177 s a minute of clips against 274), 2.7 GB a minute against 85 recorded and 29.5 rendered,
+  and VMAF 0.03 to 0.69 above ProRes 422.
+- **Colour:** as recorded for these numbers, FFmpeg's fast conversion left red 1.3 and blue 1.5 of 255 too
+  low (green within 0.05), a slight green tint that VMAF and luma PSNR can't show. ProRes 422 is within
+  0.23. With `-sws_flags accurate_rnd+full_chroma_int` the same encode of the same frames is within 0.09, so
+  Studio records with it. It costs more CPU: 1.7 times FFmpeg's time for the conversion on one thread, and
+  FFmpeg spreads it over several. Its pace in a real capture isn't measured yet.
+- VEGAS Pro 21 imports the `.mov` files of both installs with their sound and shows the right frames; its
+  jumps take 451 ms against 340 ms for ProRes 422.
+- HLAE keeps `mirv_movie_ffmpeg main options` apart from `all options`: with the HUD streams in Ut Video
+  and `main` in HEVC, each stream's file is in its own codec (PRE).
+- Splitstream straight to HEVC blurs the edges of a green matte (19% of its edge pixels off by a quarter or
+  more, against 7% rendered today), and a separate HUD saves only 9% of the time, as its ProRes 4444 render
+  is what every clip waits for. So both stay on Ut Video.
+
 ## Commands
 
-The NVENC capture, as set in the batch file (`all options` replaces Ut Video's):
+The NVENC capture as these measurements ran it (`all options` replaced Ut Video's; Studio sets it on
+`main` alone, with the exact colour conversion, above):
 
     mirv_movie_ffmpeg all enabled 1
     mirv_movie_ffmpeg all options "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p -tag:v hvc1 {QUOTE}{AFX_STREAM_PATH}\video.mp4{QUOTE}"
 
 The finish, in the take folder (`take0000\all\video.mp4`, `take0000\sound.wav`):
 
-    ffmpeg -i all\video.mp4 -i sound.wav -map 0:v -map 1:a -c copy <clip>.mp4
+    ffmpeg -i all\video.mp4 -i sound.wav -map 0:v -map 1:a -c copy <clip>.mov
 
 ## Not measured
 
-The test steps for these are listed on #1863.
+What the first study left open; "Measured since" has what came later. The test steps are listed on #1863.
 
 - Other maps, 1080p, stock textures, other GPUs and a wider sample of moments (#1860).
 - Takes on an NVMe drive: Ut Video's speed and the 60 s mux may both be limited by the SATA SSD here.
-- A p4 capture in the same launch as the Ut Video captures, and more than one run of each.
+- A p4 capture in the same launch as the Ut Video captures.
 - What holds p4 under its ceiling on POST clip 2 and the 60 s clip (GPU and CPU use were not logged), and
   the game's own frame rate while recording.
 - Picture against sound in a take: only sound was compared with sound.
-- VEGAS import of POST's files and of any p4 file: same codec, profile (Main), level and container as the
-  PRE p6 files VEGAS imported (ffprobe), not imported themselves.
 - Each repeated frame matched against a still view in the Ut Video take.
-- `-sws_flags accurate_rnd+full_chroma_int` through the pipe: its quality on a take and its fps cost.
+- `-sws_flags accurate_rnd+full_chroma_int` through the pipe: its colours on a take and its fps cost.
 - HUD and alpha passes straight to NVENC (they stay on Ut Video).

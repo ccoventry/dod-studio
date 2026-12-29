@@ -191,6 +191,13 @@ pub fn could_not_run(path: impl Display, err: impl Display) -> String {
     format!("could not run {}: {}", path, err)
 }
 
+// shared/encoder_check.rs (#1863)
+pub const FFMPEG_GAVE_NO_REASON: &str = "FFmpeg gave no reason";
+
+pub fn encoder_test_timed_out(seconds: u64) -> String {
+    format!("FFmpeg did not finish a test within {seconds} s")
+}
+
 pub fn did_not_respond_to_version_flag(path: impl Display) -> String {
     format!("{} did not respond to -version", path)
 }
@@ -482,6 +489,7 @@ pub fn crash_explained(what: &str, site: &str, map: Option<&str>, cause: Option<
 // what it stopped.
 pub const FFMPEG_RENDER: &str = "[render] FFmpeg";
 pub const FFMPEG_COMBINE: &str = "[combine] FFmpeg";
+pub const FFMPEG_ENCODER_TEST: &str = "[capture] FFmpeg's encoder test";
 /// `combine::probe`'s `ffmpeg -i`, for a combine's plan and the OBS benchmark.
 pub const FFMPEG_CLIP_PROBE: &str = "[clip probe] FFmpeg";
 /// `take_frames::run_ffmpeg_watched`: take checks, frame sheets, video probes.

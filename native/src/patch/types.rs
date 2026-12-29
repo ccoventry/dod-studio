@@ -12,15 +12,18 @@ pub const MAX_PAYLOAD_SIZE: usize = MAX_PAYLOAD_LIMIT_BYTES;
 
 /// What `mirv_movie_ffmpeg` encodes to when direct-to-video capture is on.
 ///
-/// **Lossless only, and RGB/4:4:4 only.** Two constraints, both load-bearing:
+/// **Lossless and RGB/4:4:4, but for [`Self::HevcNvenc`].** Two reasons, both
+/// load-bearing:
 ///
-/// - The render pass is not optional — audio is a separate `sound.wav` that has
-///   to be muxed, Separate HUD needs an `alphamerge`, and export routing happens
-///   there. So a capture is always an intermediate that gets re-encoded, and a
-///   lossy capture codec would bake in artefacts for no benefit.
+/// - A take in one of the lossless codecs is an intermediate that the render
+///   re-encodes, so a lossy one there would bake in artefacts for no benefit.
+///   `HevcNvenc` is the finished picture itself: the render only adds the
+///   sound and never re-encodes it (#1863).
 /// - `hudAlpha` carries the HUD matte in its **red channel** and the renderer
 ///   reads it with `extractplanes=r`. Any chroma-subsampled codec would destroy
-///   that silently — garbage HUD edges, no error anywhere.
+///   that silently — garbage HUD edges, no error anywhere. So `HevcNvenc`
+///   is only ever given to HLAE's composited picture
+///   (`builder::helper_cfg`); a layer stays Ut Video.
 ///
 /// Sizes measured 2026-12-03 on 600 frames of a real 1280x720 BMP capture
 /// (1,582 MB raw) with FFmpeg 9.1 and each entry's exact `args` (#1662).
@@ -45,6 +48,9 @@ pub enum CaptureCodec {
     /// disk write at 300fps/720p, past a SATA SSD's ceiling. Kept as the
     /// zero-CPU option for a machine that is CPU-bound rather than disk-bound.
     RawVideo,
+    /// The finished clip's picture, encoded by an NVIDIA card while the game
+    /// records (#1863, `docs/nvenc_direct_capture.md`): lossy, 4:2:0.
+    HevcNvenc,
 }
 
 impl CaptureCodec {
@@ -68,6 +74,14 @@ impl CaptureCodec {
             Self::Ffv1 => "-c:v ffv1 -level 3 -pix_fmt bgr0",
             Self::X264Lossless => "-c:v libx264rgb -qp 0 -pix_fmt bgr24",
             Self::RawVideo => "-c:v rawvideo -pix_fmt bgr24",
+            // A constant QP, as the NVENC renders use: no bitrate ceiling
+            // (#1853). `hvc1` is the tag players and editors read HEVC by. The
+            // flags make FFmpeg's conversion to YUV exact (`accurate_rnd` does
+            // the work): its fast one leaves red and blue 1.5 of 255 too low, a
+            // green tint the recording, with no original behind it, would keep.
+            Self::HevcNvenc => {
+                "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -sws_flags accurate_rnd+full_chroma_int -pix_fmt yuv420p -tag:v hvc1"
+            }
         }
     }
 
@@ -79,6 +93,7 @@ impl CaptureCodec {
             Self::Ffv1 => "ffv1",
             Self::X264Lossless => "x264_lossless",
             Self::RawVideo => "rawvideo",
+            Self::HevcNvenc => "hevc_nvenc",
         }
     }
 
@@ -89,8 +104,15 @@ impl CaptureCodec {
             "ffv1" => Self::Ffv1,
             "x264_lossless" => Self::X264Lossless,
             "rawvideo" => Self::RawVideo,
+            "hevc_nvenc" => Self::HevcNvenc,
             _ => Self::UtVideo,
         }
+    }
+
+    /// Whether the recording is the finished clip's picture, which the render
+    /// only adds the sound to, rather than a lossless intermediate.
+    pub fn records_finished_picture(self) -> bool {
+        self == Self::HevcNvenc
     }
 }
 

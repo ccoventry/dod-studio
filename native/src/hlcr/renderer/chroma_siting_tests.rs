@@ -28,6 +28,7 @@ fn clip(take: &Path, video: Option<&str>, frame_count: usize) -> ClipData {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     }
 }
 

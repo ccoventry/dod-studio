@@ -1,9 +1,12 @@
-//! Refusals `start_capture_batch_impl` makes before it claims the batch, for
+//! Refusals `start_capture_batch_impl` makes before it claims the batch: for
 //! payloads the frontend's launch guard (`capture_pane.js`'s
-//! `refreshLaunchGuard`) should never have sent.
+//! `refreshLaunchGuard`) should never have sent, and for a Capture Codec this
+//! PC can't record with.
 
 use native::log_markdown;
 use native::patch::{CaptureMode, PatcherConfig};
+use native::shared::{encoder_check, hlae_ffmpeg};
+use std::path::Path;
 
 /// An AGR batch needs its own AGR FPS: AGR's rate never follows Capture FPS,
 /// and a high default would make Blender renders far slower. The Start button
@@ -77,6 +80,50 @@ pub fn first_banned_command_error(
     })
 }
 
+/// Refuses a batch whose Capture Codec runs on the graphics card when HLAE's
+/// own FFmpeg can't encode with it here (#1863): no such card, an old driver,
+/// an FFmpeg built without it. HLAE starts FFmpeg only as a clip records, so
+/// the batch would run to its end and leave takes with no picture. An HLAE
+/// with no FFmpeg at all has its own warning (`hlae_ffmpeg`) and isn't asked.
+///
+/// Takes about a second.
+pub async fn require_working_encoder(config: &PatcherConfig) -> Result<(), String> {
+    if config.capture_mode != CaptureMode::DirectToVideo
+        || !config.ffmpeg_capture_codec.records_finished_picture()
+    {
+        return Ok(());
+    }
+    let game_dir = Path::new(&config.game_path).parent();
+    let found = hlae_ffmpeg::detect_in(Path::new(&config.hlae_path), game_dir);
+    let Some(ffmpeg) = found.program() else {
+        return Ok(());
+    };
+    let test = encoder_check::EncoderTest {
+        ffmpeg,
+        codec_args: config.ffmpeg_capture_codec.args(),
+        width: config.resolution_width,
+        height: config.resolution_height,
+        fps: config.capture_fps,
+    };
+    match test.run().await {
+        Ok(()) => {
+            log_markdown(&crate::messages::capture::nvenc_check_passed(
+                ffmpeg.display(),
+            ));
+            Ok(())
+        }
+        Err(why) => {
+            log_markdown(&crate::messages::capture::nvenc_check_failed(
+                ffmpeg.display(),
+                &why,
+            ));
+            Err(crate::messages::capture::nvenc_unavailable(
+                &encoder_check::in_short(&why),
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +154,28 @@ mod tests {
         ] {
             assert!(require_agr_rate(&config(mode, 0)).is_ok());
         }
+    }
+
+    #[tokio::test]
+    async fn only_the_graphics_cards_codec_asks_ffmpeg_first() {
+        use native::patch::CaptureCodec;
+        let root = crate::test_support::Scratch::new("guard_nvenc");
+        let ffmpeg = root.join("ffmpeg").join("bin");
+        std::fs::create_dir_all(&ffmpeg).unwrap();
+        std::fs::write(root.join("HLAE.exe"), b"").unwrap();
+        // Not a program, so asking it fails.
+        std::fs::write(ffmpeg.join("ffmpeg.exe"), b"").unwrap();
+        let mut cfg = config(CaptureMode::DirectToVideo, 0);
+        cfg.hlae_path = root.join("HLAE.exe").to_string_lossy().into_owned();
+        assert_eq!(require_working_encoder(&cfg).await, Ok(()));
+        cfg.ffmpeg_capture_codec = CaptureCodec::HevcNvenc;
+        assert!(require_working_encoder(&cfg).await.is_err());
+        // Another mode never runs it, and an HLAE with no FFmpeg isn't asked.
+        cfg.capture_mode = CaptureMode::Obs;
+        assert_eq!(require_working_encoder(&cfg).await, Ok(()));
+        cfg.capture_mode = CaptureMode::DirectToVideo;
+        cfg.hlae_path = root.join("nowhere.exe").to_string_lossy().into_owned();
+        assert_eq!(require_working_encoder(&cfg).await, Ok(()));
     }
 
     #[test]

@@ -234,6 +234,8 @@ fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
     }
     let rate = match clip.video_file.as_deref() {
         None => f64::from(fps),
+        // Its rate is the one its frames were recorded at (#1863).
+        Some(video) if video == crate::hlcr::scanner::FINISHED_VIDEO_FILE => f64::from(fps),
         Some(video) => {
             let (rate, scale) = crate::hlcr::scanner::avi_frame_rate(&stream.join(video))?;
             f64::from(rate) / f64::from(scale)

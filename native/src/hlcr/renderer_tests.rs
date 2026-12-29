@@ -22,6 +22,7 @@ fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: ClipType) 
         clip_name: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     }
 }
 
@@ -474,6 +475,7 @@ async fn prores_choices_render_with_their_profile() {
             alpha_folder: None,
             partial: None,
             has_no_sound: false,
+            finished_picture: false,
         };
         let config = RenderConfig {
             ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
@@ -593,6 +595,7 @@ async fn skip_copies_the_source_video_into_the_export_pool() {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -649,6 +652,7 @@ async fn a_render_with_no_export_folder_is_refused() {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
     let mut config = source_copy_config(&root);
     config.export_directories.clear();
@@ -706,6 +710,7 @@ async fn a_clip_name_names_the_file_and_never_overwrites() {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
 
     for _ in 0..2 {
@@ -831,6 +836,7 @@ async fn skip_is_refused_for_a_hud_clip() {
         alpha_folder: Some("hudalpha".to_string()),
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -877,6 +883,7 @@ async fn a_clip_with_no_audio_source_at_all_is_refused() {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -925,6 +932,7 @@ async fn skip_is_refused_when_the_source_video_is_missing() {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -976,6 +984,7 @@ async fn skip_is_refused_when_the_clip_still_has_a_separate_wav() {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -1074,6 +1083,7 @@ fn take_clip(take_folder: &Path) -> ClipData {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     }
 }
 
@@ -1883,6 +1893,219 @@ async fn a_take_with_no_sound_is_scanned_and_renders_with_a_sound_track() {
         "{report}"
     );
     assert!(report.contains("Duration: 00:00:00.5"), "{report}");
+}
+
+/// A finished recording end to end (#1863): the scan finds it, Skip adds the
+/// sound without encoding, every frame stays although the wav is a little
+/// short, and the picture's packets are the ones recorded. Skipped (passes)
+/// where no FFmpeg runs.
+#[tokio::test]
+async fn a_finished_recording_gets_its_sound_and_keeps_every_frame() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = scratch("finished_end_to_end");
+    let take_folder = root.join("dodstudio_chain_01_b0").join("take0000");
+    let video = take_folder.join("all").join("video.mp4");
+    std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+    let ffmpeg_ok = |args: &[&str], out: &Path| {
+        let ran = std::process::Command::new(&ffmpeg)
+            .args(["-y", "-loglevel", "error"])
+            .args(args)
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    // Any codec will do: nothing decodes it.
+    ffmpeg_ok(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x48:rate=300",
+            "-frames:v",
+            "450",
+            "-c:v",
+            "mpeg4",
+        ],
+        &video,
+    );
+    ffmpeg_ok(
+        &["-f", "lavfi", "-i", "sine=r=22050", "-t", "1.45"],
+        &take_folder.join("sound.wav"),
+    );
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+
+    let (tx, clips) = mpsc::channel();
+    let (status_tx, _status) = mpsc::channel();
+    super::super::scanner::scan_folder_background(vec![root.to_path_buf()], tx, status_tx);
+    let clips: Vec<ClipData> = clips.try_iter().collect();
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert_eq!(clips[0].frame_count, 450);
+
+    let config = RenderConfig {
+        ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+        ..source_copy_config(&export_dir)
+    };
+    let updates = run(clips[0].clone(), config, false).await;
+    assert_eq!(last_finished(&updates), Some((true, None)), "{updates:?}");
+    let out = updates
+        .iter()
+        .find_map(|u| match u {
+            RenderUpdate::OutputPath(_, p) => Some(PathBuf::from(p)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(out.extension().unwrap(), "mov");
+    assert_eq!(clip_frames::count_frames(&out, ".mov"), Some(450));
+    let packets = |file: &Path| {
+        let ran = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-map", "0:v", "-c", "copy", "-f", "data", "-"])
+            .output()
+            .unwrap();
+        ran.stdout
+    };
+    assert_eq!(packets(&out), packets(&video), "the picture is untouched");
+    let report = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&report.stderr);
+    assert!(report.contains("Audio: pcm_s16le"), "{report}");
+}
+
+/// A take of `frames` recorded finished, its sound `sound_secs` long, scanned.
+fn finished_take(root: &Path, ffmpeg: &Path, video_args: &[&str], sound_secs: &str) -> ClipData {
+    let take_folder = root.join("dodstudio_chain_01_b0").join("take0000");
+    std::fs::create_dir_all(take_folder.join("all")).unwrap();
+    let make = |args: &[&str], out: PathBuf| {
+        let ran = std::process::Command::new(ffmpeg)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(args)
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    // Any codec will do: nothing decodes it.
+    let mut video = vec!["testsrc2=size=64x48:rate=300", "-frames:v", "450"];
+    video.extend(["-c:v", "mpeg4"]);
+    video.extend(video_args);
+    make(&video, take_folder.join("all").join("video.mp4"));
+    make(
+        &["sine=r=22050", "-t", sound_secs],
+        take_folder.join("sound.wav"),
+    );
+    let (tx, clips) = mpsc::channel();
+    let (status_tx, _status) = mpsc::channel();
+    super::super::scanner::scan_folder_background(vec![root.to_path_buf()], tx, status_tx);
+    let clips: Vec<ClipData> = clips.try_iter().collect();
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert!(clips[0].finished_picture);
+    clips[0].clone()
+}
+
+/// The clip ends with its picture, however long the sound went on: any render
+/// trims it so.
+#[tokio::test]
+async fn sound_longer_than_a_finished_recording_is_trimmed_to_it() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        return;
+    };
+    let root = scratch("finished_long_sound");
+    let clip = finished_take(&root, &ffmpeg, &[], "2.2");
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+    let config = RenderConfig {
+        ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+        ..source_copy_config(&export_dir)
+    };
+    let updates = run(clip, config, false).await;
+    assert_eq!(last_finished(&updates), Some((true, None)), "{updates:?}");
+    let out = std::fs::read_dir(&export_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "mov"))
+        .unwrap();
+    assert_eq!(clip_frames::count_frames(&out, ".mov"), Some(450));
+    let report = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&report.stderr);
+    assert!(report.contains("Duration: 00:00:01.5"), "{report}");
+}
+
+/// A recording cut short after its index was written, so FFmpeg copies what is
+/// there and reports success: the short clip must not count as finished, or
+/// the take, the only picture there is, could be deleted.
+#[tokio::test]
+async fn a_clip_that_lost_frames_is_removed_and_its_take_kept() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        return;
+    };
+    let root = scratch("finished_lost_frames");
+    let clip = finished_take(&root, &ffmpeg, &["-movflags", "+faststart"], "1.5");
+    let video = PathBuf::from(&clip.take_folder)
+        .join("all")
+        .join("video.mp4");
+    let whole = std::fs::metadata(&video).unwrap().len();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&video)
+        .unwrap()
+        .set_len(whole * 2 / 3)
+        .unwrap();
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+    let config = RenderConfig {
+        ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+        ..source_copy_config(&export_dir)
+    };
+    let updates = run(clip, config, false).await;
+    let (finished, error) = last_finished(&updates).unwrap();
+    assert!(!finished, "{updates:?}");
+    let error = error.unwrap();
+    assert!(error.contains("of the recording's 450 frames"), "{error}");
+    let left: Vec<_> = std::fs::read_dir(&export_dir).unwrap().flatten().collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(video.exists());
+}
+
+/// [`added_sound::check`] without FFmpeg: every frame, and a recording whose
+/// frames can't be counted never passes.
+#[test]
+fn a_finished_clip_passes_only_with_every_recorded_frame() {
+    use crate::hlcr::scanner::mov_probe::test_video;
+    let root = scratch("finished_check");
+    let take_folder = root.join("take0000");
+    std::fs::create_dir_all(take_folder.join("all")).unwrap();
+    let recorded = take_folder.join("all").join("video.mp4");
+    let clip = ClipData {
+        video_file: Some("video.mp4".to_string()),
+        finished_picture: true,
+        ..take_clip(&take_folder)
+    };
+    let job = job_for(clip, &root.join("export"), RenderCodec::SourceCopy);
+    let written = root.join("clip.mov");
+    for (frames, kept, passes) in [
+        (test_video(450), test_video(450), true),
+        (test_video(450), test_video(449), false),
+        (test_video(450), vec![0; 64], false),
+        (vec![0; 64], vec![0; 64], false),
+    ] {
+        std::fs::write(&recorded, frames).unwrap();
+        std::fs::write(&written, kept).unwrap();
+        assert_eq!(added_sound::check(&job, &written).is_ok(), passes);
+    }
 }
 
 /// A HUD video is never made with the Custom codec's arguments, so one that

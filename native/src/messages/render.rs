@@ -495,6 +495,21 @@ pub fn no_audio_source() -> String {
     "No audio source for this take: no sound.wav and no audio-bearing video.".to_string()
 }
 
+/// Activity log: Skip on a take recorded as its finished picture (#1863).
+pub fn adding_sound_only(job_id: impl Display) -> String {
+    format!(
+        "🎬 **[job {job_id}] Adding the sound:** the picture was recorded finished, so it is copied as it is."
+    )
+}
+
+/// A finished recording and the clip made from it hold different numbers of
+/// frames (#1863). The clip was removed; the take is untouched.
+pub fn frames_lost_adding_sound(recorded: usize, copied: usize) -> String {
+    format!(
+        "The clip came out with {copied} of the recording's {recorded} frames, so it was removed. The take is untouched: Retry, or untick Skip to render it."
+    )
+}
+
 /// "Skip (keep original)" on a HUD/alpha clip.
 pub fn skip_not_for_hud() -> String {
     "Skip (keep original) isn't available for HUD/alpha clips \u{2014} pick a codec to render them."

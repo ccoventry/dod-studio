@@ -22,6 +22,7 @@ export const CLIPS_PAGE_STRINGS = {
     RUN_RENDER: 'Render',
     RUN_BOTH_TEXT: 'Captures the ticked clips in the game, then renders them.',
     RUN_CAPTURE_TEXT: 'Captures the ticked clips in the game. Render them later.',
+    RUN_FINISHED_TEXT: 'Captures the ticked clips in the game. They come out finished: Studio only adds their sound.',
     RUN_RENDER_TEXT: 'Renders the ticked clips that are captured and not rendered yet. No game needed.',
     RUN_MENU_LABEL: 'What the button does',
     runLabel: (label, count, again) => `${label}, ${clipCount(count)}${again ? `, ${again} again` : ''}`,

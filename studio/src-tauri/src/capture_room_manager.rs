@@ -38,6 +38,7 @@ use native::hlcr::capture_room::{
     ClipSizeModel, OutputRatio, PendingTake, TakeRenderState, render_coming,
 };
 use native::hlcr::take_cleanup::{AfterFinish, CleanupPolicy, format_gb, volume_of};
+use native::hlcr::take_settings::CaptureSettings;
 use native::log_markdown;
 use native::patch::types::CaptureBlock;
 use std::path::{Path, PathBuf};
@@ -783,6 +784,8 @@ impl CaptureRoom {
                     let plan = crate::clip_verdicts::plan_so_far(m, &reports, &block.folder);
                     (plan, m.settings.clone())
                 });
+            let settings = planned.as_ref().and_then(|(_, s)| s.as_ref());
+            let recorded_finished = settings.is_some_and(CaptureSettings::recorded_finished);
             if let Some((plan, settings)) = planned {
                 native::hlcr::take_meta::note_plan(&block.folder, plan, settings);
             }
@@ -796,6 +799,7 @@ impl CaptureRoom {
                     "source_streak_indices": block.source_streak_indices,
                     "capture_fps": room.capture_fps,
                     "capture_mode": room.capture_mode,
+                    "recorded_finished": recorded_finished,
                 }),
             );
         });

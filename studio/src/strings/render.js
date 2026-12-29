@@ -31,7 +31,7 @@ export const RENDER_STRINGS = {
     HISTORY_NEW: 'New',
     historyRendered: (count) => `Rendered ×${count}`,
     HISTORY_OUTCOME: { finished: 'Rendered', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted', rendering: 'Rendering…' },
-    HISTORY_SKIPPED_SETTINGS: 'Skip (kept original)',
+    HISTORY_SKIPPED_SETTINGS: 'Skip (picture kept as recorded)',
     HISTORY_TOGGLE_TITLE: 'Show or hide every render of this take',
     historyFileNotFound: (name) => `${name} was moved or deleted`,
     // #108: named render setups.
@@ -240,7 +240,7 @@ export const RENDER_STRINGS = {
     RESET_JOB_TITLE: 'Reset to Queued',
     REMOVE_JOB_TITLE: 'Remove this row — cannot be undone',
     SKIP_TOGGLE_LABEL: 'Skip',
-    SKIP_TOGGLE_TITLE: 'Leave this OBS take exactly as recorded — no re-encode, just routed into the export pool under the pipeline naming.',
+    SKIP_TOGGLE_TITLE: 'Leave this take’s picture exactly as recorded, with no re-encode, and put the clip in the export folder under its usual name. A take recorded in HEVC (NVENC) gets its sound added.',
     setJobCodecFailed: (err) => `Could not change this job's render setting: ${err}`,
     VIEW_LOG_TITLE: 'View error log',
     VIEW_LOG_BUTTON: '⚠️ View Log',
@@ -415,7 +415,7 @@ export const RENDER_STRINGS = {
     SECTION_TITLE: 'When a batch finishes',
     WHEN_LABEL: 'When a batch finishes:',
     WHEN_TITLE:
-        'Finish clips automatically turns every take the batch captured into one video with its sound, in the export folder below, as soon as the batch ends. The jobs show up in the Render tab like any other. It needs FFmpeg and an export folder: until both are set, the takes wait for the Render tab. Leave the takes to render them yourself from the Render tab.',
+        'Finish clips automatically turns every take the batch captured into one video with its sound, in the export folder below, as soon as the batch ends. The jobs show up in the Render tab like any other. It needs FFmpeg and an export folder: until both are set, the takes wait for the Render tab. Clips recorded in HEVC (NVENC) are finished either way, since only their sound is left to add. A batch you cancel, or one that ends while Studio is closed, waits for the Render tab. Leave the takes to render them yourself from the Render tab.',
     WHEN_LEAVE: 'Leave the takes for the Render tab',
     WHEN_FINISH: 'Finish clips automatically',
     CODEC_OBS_LABEL: 'OBS clips:',

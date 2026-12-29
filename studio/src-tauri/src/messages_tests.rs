@@ -190,7 +190,7 @@ fn render_manager_messages_match_their_original_inline_text() {
     );
     assert_eq!(
         SKIP_ONLY_FOR_OBS_TAKE,
-        "Skip (keep original) is only available for a captured OBS take (its own audio, not a HUD/alpha clip)."
+        "Skip (keep original) is only available for a captured OBS take (its own audio, not a HUD/alpha clip) or one recorded in HEVC (NVENC)."
     );
     assert_eq!(no_such_job("job-1"), format!("No such job: {}", "job-1"));
     assert_eq!(

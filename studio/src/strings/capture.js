@@ -135,6 +135,8 @@ export const CAPTURE_STRINGS = {
     caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk.`
       + (marked > rendered ? ` ${counted(marked - rendered, 'highlight', 'highlights')} marked Captured.` : '')
       + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
+    // Its clips recorded in HEVC (NVENC) (#1863), which nobody was there to finish.
+    soundLeft: (n) => ` ${counted(n, 'clip still needs its sound', 'clips still need their sound')}: press Scan for Takes, then render ${plural(n, 'it', 'them')}, which only adds the sound.`,
     // Its direct-to-video clips with no video (#2082), not marked Captured.
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
@@ -191,6 +193,8 @@ export const CAPTURE_STRINGS = {
     finish: (codec) => (codec ? `Finish: ${codec}` : 'Finish: on'),
     FINISH_OFF: 'Finish: off',
     FINISH_KEEP: 'Keep as captured',
+    // Clips recorded in HEVC (NVENC) (#1863).
+    FINISH_RECORDED: 'add the sound, no render',
     NO_DESTINATION: 'No destination folder',
     LINK_TITLE: 'Open this setting in Configuration',
   },

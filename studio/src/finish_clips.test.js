@@ -153,6 +153,12 @@ describe('finishSkipReason', () => {
     expect(finishSkipReason({ ...ok, enabled: false })).toBe('off');
   });
 
+  it('is never off for clips recorded finished, which only miss their sound (#1863)', () => {
+    const finished = { ...ok, enabled: false, recordedFinished: true };
+    expect(finishSkipReason(finished)).toBeNull();
+    expect(finishSkipReason({ ...finished, outcome: 'cancelled' })).toBe('cancelled');
+  });
+
   it('leaves a cancelled batch alone', () => {
     expect(finishSkipReason({ ...ok, outcome: 'cancelled' })).toBe('cancelled');
   });
@@ -560,6 +566,22 @@ describe('createFinishController', () => {
 
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Queued')]);
     expect(controller.ownsJobs(done)).toBe(false);
+  });
+});
+
+describe('renderPayloadFor for clips recorded finished (#1863)', () => {
+  it('is never held up by Custom with no arguments, which only a layer beside them would use', () => {
+    const settings = {
+      codecs: { obs: 'source_copy', video: 'render_tab', frames: 'render_tab', renderCodec: 'custom', renderCustomArgs: '' },
+      renderFps: 300, maxConcurrent: 2, ffmpegPath: null,
+    };
+    const build = (recordedFinished) => renderPayloadFor(['T:/take'], 300, 'direct_to_video', {
+      settings, exportDirs: ['E:/out'], recordedFinished,
+    });
+    expect(build(false)).toEqual({ skip: 'custom_args' });
+    expect(build(true).payload).toMatchObject({ codec: 'prores_422', custom_codec_args: '' });
+    settings.codecs.video = 'dnxhr';
+    expect(build(true).payload.codec).toBe('dnxhr');
   });
 });
 

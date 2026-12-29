@@ -4,6 +4,7 @@
 // OBS buttons and the HLAE FFmpeg link. Moved out of main.js (#683); main.js
 // calls initConfigWiring once the settings are in the form.
 
+import { applyCaptureCodecUI } from './capture_codec_ui.js';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { pickPath } from './pick_path.js';
 import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
@@ -202,14 +203,14 @@ export function applyCaptureModeUI() {
   // Hidden rather than disabled, in both other modes: frame-sequence mode
   // has its own, unrelated answer to "what codec" — Render Studio's own
   // codec picker, a different set of options (ProRes/DNxHR/H.264) for a
-  // different purpose (final delivery, not the capture-time lossless
-  // intermediate). OBS mode does not consume this setting today either. If
+  // different purpose (final delivery, not what a take is recorded in). OBS mode does not consume this setting today either. If
   // OBS capture grows its own codec choice later (it can already ask for a
   // container in Custom Output mode), this is where that would show — but
   // "will eventually" is not "does now", and showing it today would claim a
   // connection to OBS capture that does not exist yet.
   const codecGroup = document.querySelector('#capture-codec-group');
   if (codecGroup) codecGroup.style.display = video ? '' : 'none';
+  applyCaptureCodecUI();
 
   // Capture FPS is non-real-time for the other two modes but meaningless for
   // OBS, which has its own separate OBS Capture FPS field below — showing
@@ -441,6 +442,7 @@ export function initConfigWiring({ persistAppSettings }) {
       // manual case; Start Capture Batch runs the real pre-flight (and
       // launches/retries OBS itself) right before it matters.
     });
+  document.querySelector('#config-capture-codec')?.addEventListener('change', applyCaptureCodecUI);
   applyCaptureModeUI();
 
   document.querySelector('#obs-test-btn')?.addEventListener('click', () => runObsConnectionTest());

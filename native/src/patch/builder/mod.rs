@@ -201,6 +201,16 @@ fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps:
             clip_duration_secs,
         )
     } else if config.capture_mode == crate::patch::CaptureMode::DirectToVideo
+        && config.ffmpeg_capture_codec.records_finished_picture()
+    {
+        // Encoded by the graphics card as it records (#1863).
+        crate::sys::disk::calculate_nvenc_video_bytes(
+            config.resolution_width,
+            config.resolution_height,
+            config.capture_fps,
+            clip_duration_secs,
+        )
+    } else if config.capture_mode == crate::patch::CaptureMode::DirectToVideo
         && config.ffmpeg_capture_codec != crate::patch::types::CaptureCodec::RawVideo
     {
         // A compressed take, not raw frames (#1096).
@@ -539,7 +549,11 @@ fn announce_capture_mode(config: &PatcherConfig) {
     if config.capture_mode == crate::patch::CaptureMode::DirectToVideo {
         crate::log_markdown(&crate::messages::direct_to_video_capture(
             config.ffmpeg_capture_codec.args(),
-            crate::hlcr::scanner::VIDEO_FILE,
+            if config.ffmpeg_capture_codec.records_finished_picture() {
+                crate::hlcr::scanner::FINISHED_VIDEO_FILE
+            } else {
+                crate::hlcr::scanner::VIDEO_FILE
+            },
         ));
     }
 

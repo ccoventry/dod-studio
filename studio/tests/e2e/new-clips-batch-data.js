@@ -44,8 +44,9 @@ const OUTCOMES = {
   left: { captured: false, not_reached: true },
 };
 
-/** The backend's last words on the batch: `results` names each clip's outcome. */
-export async function endBatch(page, { session_id }, { results, stoppedFor, endedBy = 'cancel' }) {
+/** The backend's last words on the batch: `results` names each clip's outcome and
+ *  `settings` is what the takes were captured with (`CaptureSettings`). */
+export async function endBatch(page, { session_id }, { results, stoppedFor, endedBy = 'cancel', settings }) {
   const blocks = results.map((result, i) => ({
     demo_name: `demo ${i + 1}`, take_key: `${session_id}/take000${i + 1}`, take_folder: `H:/captures/${session_id}/take000${i + 1}`,
     source_streak_indices: [i], ...OUTCOMES[result],
@@ -55,6 +56,6 @@ export async function endBatch(page, { session_id }, { results, stoppedFor, ende
   // In the order the backend sends them: the end, then what the check found.
   await emit(page, 'capture_status', { running: false, status: 'Finished', stopped_for: stoppedFor, clips_captured: captured, clips_total: 4 });
   await emit(page, 'capture_takes_verified', {
-    session_id, outcome: stoppedFor ? 'stopped' : 'complete', ended_by: endedBy, total_count: 4, captured_count: captured, renderable_count: captured, capture_fps: 120, blocks,
+    session_id, outcome: stoppedFor ? 'stopped' : 'complete', ended_by: endedBy, total_count: 4, captured_count: captured, renderable_count: captured, capture_fps: 120, capture_settings: settings, blocks,
   });
 }

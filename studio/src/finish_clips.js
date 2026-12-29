@@ -27,6 +27,8 @@ import { isClearRefusal } from './render_clear_refusals.js';
 import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
 import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
+import { recordsFinished, wasRecordedFinished } from './finished_recording.js';
+import { captureOf } from './take_record.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -52,6 +54,17 @@ export function finishCodecFor(mode, codecs) {
   if (!pick || pick === FINISH_CODEC_RENDER_TAB) return renderTab;
   if (pick === 'source_copy' && mode !== 'obs') return renderTab;
   return { codec: pick, customArgs: '' };
+}
+
+/**
+ * The codec for a batch whose clips were recorded finished (#1863). The scan
+ * puts Skip on each such clip whatever this is, so it is only for a layer
+ * recorded beside one, which still renders; Custom with no arguments can't, and
+ * must not hold up the clips.
+ */
+function codecBesideFinished(mode, codecs) {
+  const pick = finishCodecFor(mode, codecs);
+  return pick.codec === 'custom' && !pick.customArgs ? { codec: 'prores_422', customArgs: '' } : pick;
 }
 
 /**
@@ -137,12 +150,14 @@ function renderQueueBusy(jobs, ownFolders = []) {
  * will. `off`, `rendered_while_capturing` and `nothing` are silent (the
  * setting is off, Render While Capturing (#861) took care of every take, or
  * no take is renderable, which the verification toast already reported, also
- * of a batch cancelled before its first clip);
+ * of a batch cancelled before its first clip). A batch whose clips were
+ * recorded finished (#1863) is never `off`: adding their sound takes seconds
+ * and is all that is left to do.
  * `cancelled` and `stopped` are worth telling the user about. What the
  * renders themselves still need is `finishNeeds`' question.
  */
-export function finishSkipReason({ enabled, outcome, folders, renderedWhileCapturing }) {
-  if (!enabled) return 'off';
+export function finishSkipReason({ enabled, recordedFinished, outcome, folders, renderedWhileCapturing }) {
+  if (!enabled && !recordedFinished) return 'off';
   if (!folders || folders.length === 0) return 'nothing';
   // Its renders are in the Render tab already, the last ones queued after
   // this check; starting them again finds nothing left to render.
@@ -421,9 +436,15 @@ let captureRunning = false;
  * being the codec's name as its own select shows it, resolved through the
  * Render tab's Codec when the setting says to use that. `needs` is what is
  * missing to do it at all (`finishNeeds`), null when nothing is.
+ * `recordedFinished` says the batch only gets its sound added (#1863), going
+ * by `setup`, its Capture Codec and commands (`codecSetup`).
  */
-export function finishSummary(mode) {
+export function finishSummary(mode, setup) {
   const settings = readSettings();
+  if (setup && recordsFinished(setup)) {
+    const needs = finishNeeds({ exportDirs: exportDirsNow(), ffmpegFound: ffmpegLastFound() });
+    return { enabled: true, recordedFinished: true, codecLabel: STRINGS.CAPTURE_SUMMARY.FINISH_RECORDED, needs };
+  }
   if (!settings.enabled) return { enabled: false, codecLabel: '', needs: null };
   const { codec } = finishCodecFor(mode, settings.codecs);
   const needs = finishNeeds({ codec, exportDirs: exportDirsNow(), ffmpegFound: ffmpegLastFound() });
@@ -511,15 +532,18 @@ async function finishNeedsNow(codec, exportDirs) {
 /**
  * Called by capture_pane.js's `capture_takes_verified` handler with that
  * event's payload plus the batch's capture mode. Does nothing unless "When a
- * batch finishes" is set to finish clips, and only says what is missing
+ * batch finishes" is set to finish clips or the clips were recorded finished
+ * (#1863), and only says what is missing
  * while FFmpeg or the export folder is.
  */
 export async function requestFinishClips(verified, captureMode) {
   if (!controller) return;
   const settings = readSettings();
   const folders = finishFolders(verified?.blocks);
+  const recordedFinished = wasRecordedFinished(verified?.capture_settings);
   const reason = finishSkipReason({
     enabled: settings.enabled,
+    recordedFinished,
     outcome: verified?.outcome,
     folders,
     renderedWhileCapturing: !!verified?.rendered_while_capturing,
@@ -540,7 +564,7 @@ export async function requestFinishClips(verified, captureMode) {
 
   clearFinishNeeds(); // the last batch's
   const exportDirs = exportDirsNow();
-  const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
+  const { codec, customArgs } = (recordedFinished ? codecBesideFinished : finishCodecFor)(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) {
     // Render While Capturing said so for each clip.
     if (!renderedAlready) showToast(STRINGS.FINISH.SKIPPED_CUSTOM_ARGS, 'warning', 8000);
@@ -562,8 +586,9 @@ export async function requestFinishClips(verified, captureMode) {
   }
   if (renderedAlready) return;
 
-  const built = renderPayloadFor(folders, verified?.capture_fps, captureMode, { settings, exportDirs });
-  const warning = finishQueueWarning(built.payload);
+  const built = renderPayloadFor(folders, verified?.capture_fps, captureMode, { settings, exportDirs, recordedFinished });
+  // Adding sound opens no encoder.
+  const warning = recordedFinished ? '' : finishQueueWarning(built.payload);
   if (warning) showToast(warning, 'warning', 6000);
   controller.request({ payload: built.payload });
 }
@@ -579,14 +604,15 @@ export function finishQueueWarning(payload) {
 /**
  * The `queue_render_batch` payload that renders `folders`, takes a batch
  * captured in `captureMode` at `captureFps`, with the finish step's codec
- * and the Render tab's other settings. `{ payload }`, or `{ skip }` when it
+ * (`codecBesideFinished` for clips recorded finished, #1863) and the Render
+ * tab's other settings. `{ payload }`, or `{ skip }` when it
  * can't: `no_export_dir` or `custom_args`. Render While Capturing (#861)
  * queues each take through this too, as it lands.
  */
-export function renderPayloadFor(folders, captureFps, captureMode, { settings = readSettings(), exportDirs } = {}) {
+export function renderPayloadFor(folders, captureFps, captureMode, { settings = readSettings(), exportDirs, recordedFinished = false } = {}) {
   const dirs = exportDirs || exportDirsNow();
   if (dirs.length === 0) return { skip: 'no_export_dir' };
-  const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
+  const { codec, customArgs } = (recordedFinished ? codecBesideFinished : finishCodecFor)(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) return { skip: 'custom_args' };
   const fps = Number(captureFps) || 0;
   return {
@@ -628,12 +654,28 @@ export function splitWaitingTakes(folders) {
  * early and so was left to the user. `capture`: how they were captured (take_record.js).
  * Null when it can't, which a toast says.
  */
-export function finishPayload(folders, { capture_fps: fps, capture_mode: mode }) {
-  const { payload, skip } = renderPayloadFor(folders, fps, mode);
+export function finishPayload(folders, { capture_fps: fps, capture_mode: mode, settings }) {
+  const recordedFinished = wasRecordedFinished(settings);
+  const { payload, skip } = renderPayloadFor(folders, fps, mode, { recordedFinished });
   if (skip) showToast(skip === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR, 'warning', 8000);
-  const warning = payload && finishQueueWarning(payload);
+  const warning = payload && !recordedFinished && finishQueueWarning(payload);
   if (warning) showToast(warning, 'warning', 6000);
   return payload ?? null;
+}
+
+/**
+ * For takes about to be rendered by hand in the Render tab's codec: `payload` queues
+ * those recorded finished (#1863), whose render only adds their sound whatever that codec
+ * is, null when there are none, and `rest` are the folders of the others. `folders` are
+ * those of `takes` (`{ key, folder }`) still to queue. Null when a setting stops it.
+ */
+export function splitFinishedTakes(folders, takes, takeIndex) {
+  const settingsOf = new Map(takes.map(({ key, folder }) => [folder, captureOf(takeIndex, key)?.settings]));
+  const isFinished = (folder) => wasRecordedFinished(settingsOf.get(folder));
+  const mine = folders.filter(isFinished);
+  if (!mine.length) return { payload: null, rest: folders };
+  const payload = finishPayload(mine, { capture_mode: 'direct_to_video', settings: settingsOf.get(mine[0]) });
+  return payload && { payload, rest: folders.filter((folder) => !isFinished(folder)) };
 }
 
 /** See `createFinishController`'s `ownsJobs`. */

@@ -21,7 +21,8 @@ import { buildClipsRun } from './clips_run.js';
 import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
 import { buildClipsTickBar } from './clips_tick_bar.js';
-import { refreshLaunchGuard } from './capture_pane.js';
+import { pageRecordsFinished } from './capture_codec_ui.js';
+import { getCommandsState, refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
 import { deleteNotes } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
@@ -249,7 +250,9 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     header.append(el('h1', 'clips-title', STRINGS.NEW_UI.PAGES.CLIPS));
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
     buildClipsMenus(header);
-    const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
+    const run = buildClipsRun(header, {
+      getTicked: source.ticked, viewOf: source.viewOf, recordsFinished: () => pageRecordsFinished(getCommandsState()), render, undo,
+    });
     const batchStrip = buildBatchStrip(page, { news: batch, source, render, finish, only: { get: () => only, set: showOnly } });
     const filters = buildClipsFilters(page, filtered);
     const tickBar = buildClipsTickBar(page, {

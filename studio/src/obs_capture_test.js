@@ -16,6 +16,7 @@ import { batchSettingsPayload, isCaptureRunning } from './capture_pane.js';
 import { runObsConnectionTest, launchObsAndRetry } from './obs_connection_ui.js';
 import { isObsConnected } from './obs_status.js';
 import { ensureSteamReady } from './steam_guard.js';
+import { clearCodecNotice } from './capture_codec_ui.js';
 import { setObsTestBatch } from './obs_test_flag.js';
 import { numberField } from './number_field.js';
 import { pickPath } from './pick_path.js';
@@ -150,6 +151,7 @@ export function createObsCaptureTest({ getState, persist }) {
         }
       }));
       setObsTestBatch(true);
+      clearCodecNotice(); // the last batch's
       batchActive = true;
       await startCaptureBatch(payload);
       return await ended;

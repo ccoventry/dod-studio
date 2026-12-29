@@ -874,6 +874,111 @@ fn a_silent_avi_that_obs_recorded_is_not_a_take_with_no_sound() {
     }
 }
 
+/// A take recorded in HEVC (NVENC) (#1863): `video.mp4` in HLAE's take
+/// folder with the wav beside it.
+fn write_finished_take(take: &Path, frames: u32) {
+    write_named_video(take, "all", "mp4", &mov_probe::test_video(frames));
+    std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+}
+
+#[test]
+fn a_finished_recording_scans_with_its_frames_and_size_and_is_offered_skip() {
+    let root = scratch("finished_picture");
+    let take = root.join("dodstudio_chain_01_b0").join("take0000");
+    write_finished_take(&take, 1500);
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    let clip = &clips[0];
+    assert_eq!(clip.video_file.as_deref(), Some(FINISHED_VIDEO_FILE));
+    assert_eq!(clip.frame_count, 1500);
+    assert!(clip.finished_picture);
+    assert!(clip_is_skip_eligible(clip));
+    assert_eq!(stream_dimensions(&take.join("all")), (2560, 1440));
+    assert_eq!(take_frame_count(&take), Some(1500));
+}
+
+/// The game was killed before FFmpeg wrote the index, so nothing can read the
+/// file: no frames, like an AVI that was never finalised.
+#[test]
+fn a_finished_recording_with_no_index_has_no_frames() {
+    let root = scratch("finished_cut_off");
+    let take = root.join("dodstudio_chain_01_b0").join("take0000");
+    write_named_video(&take, "all", "mp4", b"\x00\x00\x00\x08mdat");
+    std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+    assert_eq!(take_frame_count(&take), Some(0));
+}
+
+/// An OBS take can hold a `video.mp4` too: with its own sound and no wav it
+/// is not HLAE's, and its frames stay unknown as before.
+#[test]
+fn an_obs_mp4_is_not_a_finished_recording() {
+    let root = scratch("finished_not_obs");
+    let take = root.join("b0").join("take0000");
+    write_named_video(&take, "all", "mp4", &mp4_with_audio());
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1);
+    assert!(!clips[0].finished_picture);
+    assert_eq!(take_frame_count(&take), None);
+}
+
+/// One with a wav the user put beside it, say of team chat, is still OBS's: its
+/// own sound is in the video.
+#[test]
+fn an_obs_mp4_with_a_wav_beside_it_is_not_a_finished_recording() {
+    let root = scratch("finished_not_obs_wav");
+    let block = root.join("b0");
+    let take = block.join("take0000");
+    write_named_video(&take, "all", "mp4", &mp4_with_audio());
+    std::fs::write(take.join("comms.wav"), b"wav").unwrap();
+    let meta = crate::hlcr::take_meta::SessionMeta {
+        settings: Some(crate::hlcr::take_settings::CaptureSettings {
+            mode: crate::patch::CaptureMode::Obs.to_str_id().to_string(),
+            ..Default::default()
+        }),
+        ..crate::hlcr::take_meta::SessionMeta::new("s", 60)
+    };
+    crate::hlcr::take_meta::write(&block, &meta).unwrap();
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1);
+    assert!(!clips[0].finished_picture);
+}
+
+/// Nor is a `video.mp4` with a wav outside HLAE's numbered take folders.
+#[test]
+fn a_video_mp4_outside_a_take_folder_is_not_a_finished_recording() {
+    let root = scratch("finished_not_a_take");
+    write_finished_take(&root.join("my clips"), 300);
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1);
+    assert!(!clips[0].finished_picture);
+}
+
+/// With its sound off there is no wav, so the take's recorded codec says
+/// whose video it is.
+#[test]
+fn a_silent_finished_recording_is_known_by_its_recorded_codec() {
+    for (codec, admitted) in [("hevc_nvenc", true), ("utvideo", false)] {
+        let root = scratch(&format!("finished_silent_{codec}"));
+        let block = root.join("dodstudio_chain_01_b0");
+        let take = block.join("take0000");
+        write_named_video(&take, "all", "mp4", &mov_probe::test_video(300));
+        let meta = crate::hlcr::take_meta::SessionMeta {
+            settings: Some(crate::hlcr::take_settings::CaptureSettings {
+                mode: crate::patch::CaptureMode::DirectToVideo
+                    .to_str_id()
+                    .to_string(),
+                codec: codec.to_string(),
+                ..Default::default()
+            }),
+            ..crate::hlcr::take_meta::SessionMeta::new("s", 300)
+        };
+        crate::hlcr::take_meta::write(&block, &meta).unwrap();
+        let clips = scan(&root);
+        assert_eq!(clips.len(), usize::from(admitted), "{codec}");
+        assert!(clips.iter().all(|c| c.has_no_sound), "{codec}");
+    }
+}
+
 /// An OBS take keeps its own sound: it is never marked as having none.
 #[test]
 fn an_obs_take_is_never_marked_as_having_no_sound() {

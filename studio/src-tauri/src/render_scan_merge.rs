@@ -114,6 +114,19 @@ pub(super) struct NewJobSettings {
     pub fps: u32,
 }
 
+impl NewJobSettings {
+    /// The codec and Custom arguments a new row for `clip` starts with. A take
+    /// recorded as its finished picture (#1863) starts with Skip on, whatever
+    /// the panel's codec: encoding it a second time only costs quality.
+    /// Unticking Skip on the row renders it like any other.
+    fn codec_for(&self, clip: &ClipData) -> (RenderCodec, String) {
+        if clip.finished_picture {
+            return (RenderCodec::SourceCopy, String::new());
+        }
+        (self.codec, self.custom_codec_args.clone())
+    }
+}
+
 /// What a scan changed, for the toast and the log, and the counts Render
 /// While Capturing's Start compares against (#2011, #2024).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -279,6 +292,7 @@ pub(super) fn merge_scan(
             None => ("Queued", 0u32, String::new(), None),
         };
         summary.pending += usize::from(status == "Queued");
+        let (codec, custom_codec_args) = settings.codec_for(&take.clip);
         merged.push(RenderJobRuntime {
             id: next_id.to_string(),
             clip: take.clip,
@@ -289,8 +303,8 @@ pub(super) fn merge_scan(
             output_path,
             output_size_bytes,
             cancel_flag: Arc::new(AtomicBool::new(false)),
-            codec: settings.codec,
-            custom_codec_args: settings.custom_codec_args.clone(),
+            codec,
+            custom_codec_args,
             fps: settings.fps,
             take_fps: take.take_fps,
             history: take.history,
@@ -400,6 +414,7 @@ mod tests {
             alpha_folder: None,
             partial: None,
             has_no_sound: false,
+            finished_picture: false,
         }
     }
 
@@ -503,6 +518,21 @@ mod tests {
         assert!(Arc::ptr_eq(&r.cancel_flag, &flag));
         assert_eq!(summary.kept, 1);
         assert_eq!(summary.added, 0);
+    }
+
+    /// #1863: whatever the panel's codec, and only for a take that has its
+    /// finished picture.
+    #[test]
+    fn a_take_recorded_finished_is_queued_with_skip_on() {
+        let mut finished = scanned("T:/a", 900);
+        finished.clip.finished_picture = true;
+        let (rows, _) = merge(vec![], vec![finished, scanned("T:/b", 900)], &[]);
+        assert_eq!(rows[0].codec, RenderCodec::SourceCopy);
+        assert_eq!(rows[1].codec, defaults().codec);
+        assert_eq!(
+            rows[0].to_view().settings_summary,
+            crate::messages::render::FINISHED_PICTURE_SUMMARY
+        );
     }
 
     #[test]

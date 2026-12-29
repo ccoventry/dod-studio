@@ -464,13 +464,14 @@
                   </select>
                   <input type="checkbox" id="config-ffmpeg-capture" hidden />
                 </div>
-                <!-- Lossless-only by design, not an oversight. The render pass
-                     is mandatory (audio muxing, HUD alphamerge, export routing),
-                     so a capture is always an intermediate that gets re-encoded
-                     — a lossy codec here would bake in artefacts for nothing.
-                     Every entry is also RGB/4:4:4 because hudAlpha carries the
-                     HUD matte in its red channel. Disabled unless Video is on;
-                     it has no meaning for a frame sequence. -->
+                <!-- Every codec but HEVC (NVENC) is lossless: its take is an
+                     intermediate that the render re-encodes (audio muxing, HUD
+                     alphamerge), so a lossy one would bake in artefacts for
+                     nothing. Those are RGB/4:4:4 too, because hudAlpha carries
+                     the HUD matte in its red channel. HEVC (NVENC) records the
+                     finished picture instead, and only its sound is added
+                     (#1863). Shown only in Video mode; it has no meaning for a
+                     frame sequence. -->
                 <!-- Shown only in AGR mode (#450). Empty means "the same as
                      Capture FPS", which is hidden in this mode, so the
                      placeholder names the number it will use. -->
@@ -483,12 +484,14 @@
                          data-str-title="CAPTURE_CONFIG.CAPTURE_CODEC_TITLE">Capture Codec:</label>
                   <select id="config-capture-codec" data-str-title="CAPTURE_CONFIG.CAPTURE_CODEC_TITLE">
                     <option value="utvideo" data-str="CAPTURE_CONFIG.CODEC_UTVIDEO">Ut Video (fastest, recommended)</option>
+                    <option value="hevc_nvenc" data-str="CAPTURE_CONFIG.CODEC_HEVC_NVENC">HEVC (NVENC): finished clips, no render</option>
                     <option value="ffv1" data-str="CAPTURE_CONFIG.CODEC_FFV1">FFV1 (smaller, slower)</option>
                     <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (slowest)</option>
                     <option value="rawvideo" data-str="CAPTURE_CONFIG.CODEC_RAWVIDEO">Uncompressed (no CPU cost, huge)</option>
                   </select>
-                  <p class="setting-hint" data-str="CAPTURE_CONFIG.CAPTURE_CODEC_UNVERIFIED_HINT">
-                    Only Ut Video has been proven in a real capture. The others are sized from a
+                  <p class="setting-hint" id="capture-codec-nvenc-hint" data-str="CAPTURE_CONFIG.CAPTURE_CODEC_NVENC_HINT" style="display: none;"></p>
+                  <p class="setting-hint" id="capture-codec-lossless-hint" data-str="CAPTURE_CONFIG.CAPTURE_CODEC_UNVERIFIED_HINT">
+                    Only Ut Video and HEVC (NVENC) have been proven in a real capture. The others are sized from a
                     transcode with every core free — during a live capture they compete with the
                     game, and that ranking is likely to change.
                   </p>

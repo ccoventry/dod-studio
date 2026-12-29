@@ -483,7 +483,7 @@ pub fn handoff_wait_timed_out(secs: u64) -> String {
     )
 }
 pub const NOTHING_QUEUED_TO_RENDER: &str = "Nothing queued to render — scan for takes first.";
-pub const SKIP_ONLY_FOR_OBS_TAKE: &str = "Skip (keep original) is only available for a captured OBS take (its own audio, not a HUD/alpha clip).";
+pub const SKIP_ONLY_FOR_OBS_TAKE: &str = "Skip (keep original) is only available for a captured OBS take (its own audio, not a HUD/alpha clip) or one recorded in HEVC (NVENC).";
 
 /// Start on a recovered batch whose autosave lacks something a render needs
 /// (#770): the rows show, but only a fresh scan can fill `what` in.

@@ -17,6 +17,7 @@ pub mod cvar_defaults;
 pub mod decal_ring;
 pub mod init_commands;
 mod init_stated;
+mod movie_layers;
 pub mod values_view;
 
 use crate::patch::types::PatcherConfig;

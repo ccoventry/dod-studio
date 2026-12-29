@@ -11,6 +11,7 @@ import { CURATION } from './take_index.js';
 import { captureOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { formatWhen } from './render_history.js';
+import { wasRecordedFinished } from './finished_recording.js';
 import { noSoundMark } from './no_sound_take.js';
 import { partialTakeMark } from './partial_take.js';
 import { STRINGS } from './strings.js';
@@ -120,6 +121,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     renderable: canRender({ streak, take, state, forBlender }),
     renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, keys, forBlender }),
     needsScan: !take && keys.length > 0,
+    // Its render only adds the sound (#1863).
+    recordedFinished: !!take && wasRecordedFinished(captureOf(takeIndex, take.key)?.settings),
     busy: state?.kind === 'rendering' || state?.kind === 'queued',
     failed: state?.kind === 'failed',
     dimmed: isDimmed(clip),

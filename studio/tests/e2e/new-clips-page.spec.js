@@ -278,6 +278,25 @@ test('Tick… adds clips by status, and shift-click a run of them', async ({ pag
   await expect(tickWords(page)).toHaveText('7 of 7 ticked');
 });
 
+test('with HEVC (NVENC) picked, capturing is the whole of it (#1863)', async ({ page }) => {
+  await bootClips(page);
+  const pick = (id, value) => page.locator(id).evaluate((box, picked) => {
+    box.value = picked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  }, value);
+  await pick('#config-finish-clips', 'off');
+  await pick('#config-capture-mode', 'direct_to_video');
+  await expect(run(page)).toHaveAttribute('title', /Render them later/);
+  await pick('#config-capture-codec', 'hevc_nvenc');
+  await expect(run(page)).toHaveText('Capture1');
+  await expect(run(page)).toHaveAttribute('title', /They come out finished/);
+  await page.getByRole('button', { name: 'What the button does' }).click();
+  await expect(page.locator('.clips-run-choice:visible')).toHaveCount(2);
+  await page.locator('.clips-run-choice').filter({ hasText: 'They come out finished' }).click();
+  // The setting for what other batches leave stays as it was.
+  expect(await page.locator('#config-finish-clips').inputValue()).toBe('off');
+});
+
 test('what the button does is today\'s setting, and Render renders the captured ones now', async ({ page }) => {
   await bootClips(page);
   const menu = page.getByRole('button', { name: 'What the button does' });

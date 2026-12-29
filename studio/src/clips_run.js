@@ -3,7 +3,8 @@
 // Capture presses today's Start Capture Batch, which decides whether it can run and says
 // why not. Whether the clips are then rendered is today's setting "When a batch finishes",
 // so the two can't disagree. Render is this page's: it renders the ticked clips that are
-// captured already.
+// captured already. Clips recorded finished (#1863) get their sound whatever that setting
+// is, so capturing is the whole of it.
 
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
@@ -23,6 +24,12 @@ const MODES = {
 
 const FINISH = '#config-finish-clips';
 const WHILE_CAPTURING = '#config-render-while-capturing';
+/** What decides whether clips are recorded finished, beside the commands. */
+const RECORDING = ['#config-capture-mode', '#config-capture-codec'];
+
+/** The button's words in `mode`, where `finished` says the clips are recorded finished. */
+const wordsOf = (mode, finished) => (finished && mode === RUN.CAPTURE_AND_RENDER
+  ? { label: S.RUN_CAPTURE, text: S.RUN_FINISHED_TEXT } : MODES[mode]);
 
 /** Sets today's control as a press on it would, so it is saved and heard of. */
 function choose(selector, property, value) {
@@ -35,10 +42,11 @@ function choose(selector, property, value) {
 /**
  * @param {HTMLElement} parent
  * @param {object} app  getTicked() the ticked clips, viewOf(clip) clip_view.js's, and
- *   render(takes); `undo` collects what stops it.
+ *   render(takes); recordsFinished() whether a batch would record its clips finished;
+ *   `undo` collects what stops it.
  * @returns {{ refresh: () => void }}
  */
-export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
+export function buildClipsRun(parent, { getTicked, viewOf, recordsFinished, render, undo }) {
   let renderOnly = false;
   const holder = el('div', 'clips-run');
   const main = button('clips-run-btn', undefined, { onClick: press });
@@ -55,12 +63,14 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   panel.setAttribute('aria-label', S.RUN_MENU_LABEL);
   const open = panelOf(toggle, panel);
 
-  const choices = Object.entries(MODES).map(([mode, { label: name, text }]) => {
+  const choices = Object.keys(MODES).map((mode) => {
     const choice = button('clips-run-choice', undefined, { onClick: () => { pick(mode); open(false); toggle.focus(); } });
     const number = el('span', 'clips-run-count');
-    choice.append(el('b', '', name), number, el('span', 'clip-second', text));
+    const name = el('b');
+    const text = el('span', 'clip-second');
+    choice.append(name, number, text);
     panel.append(choice);
-    return { mode, choice, number };
+    return { mode, choice, number, name, text };
   });
   // Today's box is in Settings; this one presses it.
   const early = el('label', 'clips-option');
@@ -76,11 +86,11 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   parent.append(holder);
 
   const toRender = () => getTicked().map(viewOf).filter((view) => view.renderable).map((view) => view.take);
-  const rendersAfter = () => find(FINISH).value === 'finish' || find(WHILE_CAPTURING).checked;
+  const rendersAfter = () => recordsFinished() || find(FINISH).value === 'finish' || find(WHILE_CAPTURING).checked;
 
   function pick(mode) {
     renderOnly = mode === RUN.RENDER;
-    if (mode === RUN.CAPTURE_AND_RENDER) choose(FINISH, 'value', 'finish');
+    if (mode === RUN.CAPTURE_AND_RENDER && !recordsFinished()) choose(FINISH, 'value', 'finish');
     if (mode === RUN.CAPTURE) {
       choose(FINISH, 'value', 'off');
       choose(WHILE_CAPTURING, 'checked', false);
@@ -113,18 +123,25 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
       captureReason: captureReason(),
       renderReason: hasExportDir() ? '' : placesNow(STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE),
     });
+    const finished = recordsFinished();
+    const words = wordsOf(state.mode, finished);
     holder.dataset.mode = state.mode;
-    label.textContent = MODES[state.mode].label;
+    label.textContent = words.label;
     count.textContent = state.count;
     const twice = state.mode === RUN.RENDER ? 0 : capturedBefore(getTicked());
     again.textContent = twice ? S.runAgain(twice) : '';
     againText.textContent = twice ? S.capturesAgain(twice, state.count) : '';
     againText.hidden = !twice;
-    main.setAttribute('aria-label', S.runLabel(MODES[state.mode].label, state.count, twice));
+    main.setAttribute('aria-label', S.runLabel(words.label, state.count, twice));
     // Greyed but still there for the keyboard and its tooltip, which says why.
     main.setAttribute('aria-disabled', String(!!state.reason));
-    main.title = state.reason || [MODES[state.mode].text, againText.textContent].filter(Boolean).join(' ');
-    choices.forEach(({ mode, choice, number }) => {
+    main.title = state.reason || [words.text, againText.textContent].filter(Boolean).join(' ');
+    choices.forEach(({ mode, choice, number, name, text }) => {
+      const says = wordsOf(mode, finished);
+      name.textContent = says.label;
+      text.textContent = says.text;
+      // There is no leaving them for later.
+      choice.hidden = finished && mode === RUN.CAPTURE;
       choice.setAttribute('aria-pressed', String(mode === state.mode));
       number.textContent = mode === RUN.RENDER ? renders : ticked;
     });
@@ -142,7 +159,7 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   const observer = new MutationObserver(refresh);
   ['#start-capture-btn', '#cancel-batch-btn'].forEach((id) => observer.observe(find(id), { attributeFilter: ['disabled', 'title'] }));
   observer.observe(find('#disk-space-warning-banner'), { childList: true, characterData: true, subtree: true });
-  const settings = [FINISH, WHILE_CAPTURING].map(find);
+  const settings = [FINISH, WHILE_CAPTURING, ...RECORDING].map(find);
   settings.forEach((control) => control.addEventListener('change', refresh));
   // It floats over the list, so it goes once the pointer or Tab is elsewhere.
   const outside = (e) => { if (!holder.contains(e.target)) open(false); };

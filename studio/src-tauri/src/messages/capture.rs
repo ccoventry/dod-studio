@@ -66,6 +66,37 @@ pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) 
     )
 }
 
+// ── capture_guards.rs: recording in HEVC (NVENC) (#1863) ─────────────────
+
+/// Activity log: HLAE's FFmpeg made a test picture on the graphics card.
+pub fn nvenc_check_passed(ffmpeg: impl Display) -> String {
+    format!("[capture] HEVC (NVENC): {ffmpeg} made a test picture on the graphics card.")
+}
+
+/// Activity log: it couldn't, so the batch was refused.
+pub fn nvenc_check_failed(ffmpeg: impl Display, why: &str) -> String {
+    format!("**Capture batch refused:** HEVC (NVENC) doesn't work with {ffmpeg}: {why}")
+}
+
+/// The refusal as the page shows it.
+pub fn nvenc_unavailable(why: &str) -> String {
+    format!(
+        "This PC can't record in HEVC (NVENC): {why}. Set the capture codec to Ut Video, or update the graphics driver and HLAE's FFmpeg."
+    )
+}
+
+/// Activity log: a layer or a sound setting put the batch back to Ut Video.
+pub fn codec_put_back(setting: &str) -> String {
+    format!(
+        "[capture] `{setting}` needs a render, so this batch records in Ut Video, not HEVC (NVENC)."
+    )
+}
+
+/// The same, as the page shows it.
+pub fn codec_put_back_notice(setting: &str) -> String {
+    format!("This batch records in Ut Video, not HEVC (NVENC): {setting} needs a render.")
+}
+
 /// OBS began recording after the clip's first frame.
 pub fn take_verify_started_late(take_key: &str, ms: impl Display, folder: &str) -> String {
     format!(

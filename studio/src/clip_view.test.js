@@ -10,9 +10,9 @@ const S = STRINGS.CLIPS_PAGE;
 const AT = new Date(2026, 11, 3, 14, 5).getTime();
 
 /** The row of one captured clip, with `streak`'s fields and the render list's `jobs`. */
-function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015', spot = null, trouble = null } = {}) {
+function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015', settings, spot = null, trouble = null } = {}) {
   const takeIndex = {};
-  if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: AT, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
+  if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: AT, capture_mode: mode, ...(folder ? { take_folder: folder } : {}), settings });
   const clip = {
     demo: { path: 'd', name: 'd.dem' }, keys: take ? keys : [], name: 'flash_4k', player: 'Ace', mapName: 'dod_flash', time: '3:20',
     streak: { kill_count: 4, status: 'Captured', ...streak },
@@ -28,6 +28,13 @@ describe("a clip's row", () => {
     expect(view().about).toBe('Ace · dod_flash');
     expect(view({ curation: 'Maybe' }).about).toBe('Ace · dod_flash · Maybe');
     expect(view({ notes: ' nice ' }).note).toBe('nice');
+  });
+
+  it('knows a take that was recorded finished, whose render only adds its sound (#1863)', () => {
+    expect(view({}, [], { settings: { codec: 'hevc_nvenc' } }).recordedFinished).toBe(true);
+    expect(view({}, [], { settings: { codec: 'utvideo' } }).recordedFinished).toBe(false);
+    expect(view().recordedFinished).toBe(false);
+    expect(view({}, [], { take: false }).recordedFinished).toBe(false);
   });
 
   it('in a running batch says where it is in place of its status, with nothing to press', () => {

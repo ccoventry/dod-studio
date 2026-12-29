@@ -1,11 +1,17 @@
 use super::CaptureCodec;
 
-const ALL: [CaptureCodec; 4] = [
+const ALL: [CaptureCodec; 5] = [
     CaptureCodec::UtVideo,
     CaptureCodec::Ffv1,
     CaptureCodec::X264Lossless,
     CaptureCodec::RawVideo,
+    CaptureCodec::HevcNvenc,
 ];
+
+/// The ones a render re-encodes: every one but the finished picture's.
+fn intermediates() -> impl Iterator<Item = CaptureCodec> {
+    ALL.into_iter().filter(|c| !c.records_finished_picture())
+}
 
 #[test]
 fn test_str_id_round_trips_through_every_codec() {
@@ -39,10 +45,11 @@ fn test_every_codec_pins_an_explicit_pixel_format() {
 }
 
 #[test]
-fn test_no_codec_uses_chroma_subsampling() {
+fn test_no_intermediate_uses_chroma_subsampling() {
     // Any yuv420p/yuv422p entry would wreck the HUD alpha with no error
-    // anywhere — the failure would only show up in a finished render.
-    for codec in ALL {
+    // anywhere — the failure would only show up in a finished render. The
+    // finished picture's codec never gets a HUD stream (`helper_cfg`).
+    for codec in intermediates() {
         let args = codec.args();
         assert!(
             !args.contains("yuv420") && !args.contains("yuv422"),
@@ -54,10 +61,10 @@ fn test_no_codec_uses_chroma_subsampling() {
 }
 
 #[test]
-fn test_no_codec_is_lossy() {
-    // The render pass always re-encodes, so a lossy capture codec costs
-    // quality for no benefit. x264 is admitted only at -qp 0.
-    for codec in ALL {
+fn test_no_intermediate_is_lossy() {
+    // The render pass re-encodes these, so a lossy one costs quality for no
+    // benefit. x264 is admitted only at -qp 0.
+    for codec in intermediates() {
         let args = codec.args();
         if args.contains("libx264") {
             assert!(args.contains("-qp 0"), "x264 must be lossless: {}", args);
@@ -87,6 +94,8 @@ fn test_every_pixel_format_is_one_its_encoder_accepts() {
             "ffv1" => &["bgr0", "bgra"],
             "libx264rgb" => &["bgr0", "bgr24", "rgb24"],
             "rawvideo" => &["bgr24", "rgb24", "bgra", "bgr0"],
+            // 4:2:0 on purpose: what players and editors decode in hardware.
+            "hevc_nvenc" => &["yuv420p"],
             other => panic!("no accepted-format list for encoder {other}"),
         }
     };
@@ -188,7 +197,7 @@ fn test_every_codec_round_trips_hlae_frames_bit_exact_through_ffmpeg() {
     let inputs = [("bgr24", raw), ("bgra", frames_as("bgra"))];
 
     let mut ran = 0;
-    for codec in ALL {
+    for codec in intermediates() {
         let args = codec.args();
         let encoder = value_after(args, "-c:v");
         if encoder == "libx264rgb" && !crate::test_support::ffmpeg_has_encoder(&ffmpeg, encoder) {
@@ -234,6 +243,142 @@ fn test_every_codec_round_trips_hlae_frames_bit_exact_through_ffmpeg() {
 }
 
 #[test]
+fn test_only_nvenc_records_the_finished_picture() {
+    let finished: Vec<_> = ALL
+        .into_iter()
+        .filter(|c| c.records_finished_picture())
+        .collect();
+    assert_eq!(finished, [CaptureCodec::HevcNvenc]);
+    // A bitrate cap would starve a busy clip (#1853), and `hev1` is a tag
+    // some editors refuse.
+    let args = CaptureCodec::HevcNvenc.args();
+    assert_eq!(value_after(args, "-rc"), "constqp");
+    assert_eq!(value_after(args, "-tag:v"), "hvc1");
+}
+
+/// A direct-to-video config recording the finished picture.
+fn nvenc_config() -> super::PatcherConfig {
+    super::PatcherConfig {
+        capture_mode: super::CaptureMode::DirectToVideo,
+        ffmpeg_capture_codec: CaptureCodec::HevcNvenc,
+        ..super::PatcherConfig::default()
+    }
+}
+
+#[test]
+fn test_layers_put_the_finished_picture_back_to_ut_video() {
+    let mut plain = nvenc_config();
+    assert_eq!(plain.settle_capture_codec(), None);
+    assert_eq!(plain.ffmpeg_capture_codec, CaptureCodec::HevcNvenc);
+
+    let mut hud = nvenc_config();
+    hud.init_commands = vec!["mirv_movie_separate_hud 1".to_string()];
+    assert_eq!(hud.settle_capture_codec(), Some("mirv_movie_separate_hud"));
+    assert_eq!(hud.ffmpeg_capture_codec, CaptureCodec::UtVideo);
+
+    let mut split = nvenc_config();
+    split.custom_commands = vec![super::CustomCommand {
+        command: "mirv_movie_splitstreams 3".to_string(),
+        offset: 2.0,
+        relation: super::CommandRelation::Before,
+    }];
+    assert_eq!(
+        split.settle_capture_codec(),
+        Some("mirv_movie_splitstreams")
+    );
+}
+
+#[test]
+fn test_layers_leave_a_lossless_codec_and_other_modes_alone() {
+    let layers = vec!["mirv_movie_separate_hud 1".to_string()];
+    let mut ffv1 = nvenc_config();
+    ffv1.ffmpeg_capture_codec = CaptureCodec::Ffv1;
+    ffv1.init_commands.clone_from(&layers);
+    assert_eq!(ffv1.settle_capture_codec(), None);
+    assert_eq!(ffv1.ffmpeg_capture_codec, CaptureCodec::Ffv1);
+
+    let mut frames = nvenc_config();
+    frames.capture_mode = super::CaptureMode::FrameSequence;
+    frames.init_commands = layers;
+    assert_eq!(frames.settle_capture_codec(), None);
+}
+
+#[test]
 fn test_default_is_the_one_proven_in_a_real_capture() {
     assert_eq!(CaptureCodec::default(), CaptureCodec::UtVideo);
+}
+
+/// The conversion to YUV as the finished picture's recording asks for it, on
+/// HLAE's own `bgr24`: FFmpeg's fast one rounds red and blue down, which shows
+/// as a green tint (#1863).
+#[test]
+fn test_the_finished_picture_keeps_the_games_colours() {
+    use std::io::Write;
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let args = CaptureCodec::HevcNvenc.args();
+    let convert = |flags: &str| ["-sws_flags", flags, "-pix_fmt", "yuv420p"].map(String::from);
+    let pipe = |from: &str, to: &[String], picture: &[u8]| -> Vec<u8> {
+        let mut child = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "rawvideo", "-s", "320x180"])
+            .args(["-pix_fmt", from, "-i", "-"])
+            .args(to)
+            .args(["-f", "rawvideo", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let picture = picture.to_vec();
+        let feed = std::thread::spawn(move || stdin.write_all(&picture));
+        let out = child.wait_with_output().unwrap();
+        feed.join().unwrap().unwrap();
+        out.stdout
+    };
+    // Columns of flat colour, as walls and sky are.
+    let game: Vec<u8> = (0..180)
+        .flat_map(|_| 0..320usize)
+        .flat_map(|x| [40 + x / 16 * 7, 60 + x / 16 * 6, 180 - x / 16 * 5])
+        .map(|v| v as u8)
+        .collect();
+    // How far each of blue, green and red is off on average, once read back.
+    let off = |to: &[String]| -> [f64; 3] {
+        let yuv = pipe("bgr24", to, &game);
+        let exact = "accurate_rnd+full_chroma_int";
+        let back = ["-sws_flags", exact, "-pix_fmt", "bgr24"].map(String::from);
+        let seen = pipe("yuv420p", &back, &yuv);
+        assert_eq!(seen.len(), game.len());
+        [0, 1, 2].map(|c| {
+            let sum: i64 = seen
+                .iter()
+                .zip(&game)
+                .skip(c)
+                .step_by(3)
+                .map(|(s, g)| i64::from(*s) - i64::from(*g))
+                .sum();
+            sum as f64 / (game.len() / 3) as f64
+        })
+    };
+    let ours = off(&convert(value_after(args, "-sws_flags")));
+    assert!(
+        ours.iter().all(|c| c.abs() < 0.5),
+        "blue, green, red: {ours:?}"
+    );
+    // The same picture a render to 4:2:0 makes from a Ut Video take (`gbrp`).
+    let flags = convert(value_after(args, "-sws_flags"));
+    let recorded = |picture: &[u8]| pipe("bgr24", &flags, picture);
+    let take = pipe("bgr24", &["-pix_fmt", "gbrp"].map(String::from), &game);
+    let rendered = pipe("gbrp", &["-pix_fmt", "yuv420p"].map(String::from), &take);
+    let straight = recorded(&game);
+    assert_eq!(straight.len(), rendered.len());
+    let most = straight.iter().zip(&rendered).map(|(a, b)| a.abs_diff(*b));
+    assert!(most.max().unwrap() <= 1, "not a render's colours");
+    // Pure red's brightness tells the colour matrix: 81 is BT.601, limited.
+    let red = [0, 0, 255].repeat(320 * 180);
+    assert_eq!(recorded(&red)[0], 81);
+    // For whoever wonders whether the flags are still needed.
+    let fast = off(&["-pix_fmt", "yuv420p"].map(String::from));
+    eprintln!("blue, green, red: {ours:?} off, {fast:?} without the flags");
 }

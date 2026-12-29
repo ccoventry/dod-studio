@@ -1252,6 +1252,30 @@ fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
     Ok(())
 }
 
+/// The Capture Codec a batch records in, and the setting that put it back to
+/// Ut Video, if one did (`PatcherConfig::settle_capture_codec`).
+struct SettledCodec {
+    records_in: native::patch::CaptureCodec,
+    put_back_for: Option<&'static str>,
+}
+
+/// Settles the batch's Capture Codec, and refuses one this PC can't encode
+/// with.
+async fn settle_codec(payload: &CapturePayload) -> Result<SettledCodec, String> {
+    let mut config = config_from_payload(payload);
+    // Reads the game's configs, so off the async threads.
+    let settle = tokio::task::spawn_blocking(move || {
+        let put_back_for = config.settle_capture_codec();
+        (config, put_back_for)
+    });
+    let (config, put_back_for) = crate::messages::spawn_blocking_result(settle).await?;
+    crate::capture_guards::require_working_encoder(&config).await?;
+    Ok(SettledCodec {
+        records_in: config.ffmpeg_capture_codec,
+        put_back_for,
+    })
+}
+
 /// Async entry point called by the Tauri `start_capture_batch` command.
 pub async fn start_capture_batch_impl(
     app_handle: tauri::AppHandle,
@@ -1260,10 +1284,9 @@ pub async fn start_capture_batch_impl(
 ) -> Result<(), String> {
     // ── Guard: banned commands (native::game_config::cfg_scan::BANNED_COMMANDS) ─────
     // The frontend already disables Start Capture Batch while one is present
-    // (capture_pane.js's refreshLaunchGuard) — this is the same "the frontend
-    // check is only as good as the frontend" reasoning as the separate-HUD
-    // guard below: whatever reaches this command directly must be refused
-    // independently, not trusted because some UI state claimed it was clean.
+    // (capture_pane.js's refreshLaunchGuard), but whatever reaches this command
+    // directly must be refused independently, not trusted because some UI state
+    // claimed it was clean.
     if let Some(err) = crate::capture_guards::first_banned_command_error(
         &payload.init_commands,
         &payload.custom_commands,
@@ -1274,17 +1297,15 @@ pub async fn start_capture_batch_impl(
     // ── Guard: an AGR batch needs its own rate (the UI blocks it too) ─────────
     crate::capture_guards::require_agr_rate(&config_from_payload(&payload))?;
 
-    // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
-    // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured
-    // both ways against one demo, see docs/direct_to_video_capture.md. Capture
-    // and render both report success and the clip is a black rectangle, so
-    // nothing downstream can catch it. Checked here as well as in the launch
-    // guard because the frontend check is only as good as the frontend.
-    //
-    // Rejected before the running flag is claimed, so a refused batch does not
-    // leave the manager wedged.
     // ── Guard: reject concurrent batches ──────────────────────────────────────
     claim_batch(manager)?;
+
+    // ── Capture Codec: what this batch can record in (#1863) ──────────────────
+    // After the claim, so a Cancel pressed while FFmpeg is asked holds; a
+    // refusal gives the claim back before anything else has started.
+    let codec = settle_codec(&payload)
+        .await
+        .inspect_err(|_| *lock_or_recover(&manager.is_running) = false)?;
 
     // The game's events pipe takes one reader, so Watch in Game's follow lets
     // go of it; a Test Capture removes the earlier ones first (#2113).
@@ -1293,6 +1314,14 @@ pub async fn start_capture_batch_impl(
 
     // ── Build PatcherConfig from the IPC payload ───────────────────────────────
     let mut patcher_config = config_from_payload(&payload);
+    patcher_config.ffmpeg_capture_codec = codec.records_in;
+    if let Some(setting) = codec.put_back_for {
+        log_markdown(&crate::messages::capture::codec_put_back(setting));
+        let _ = app_handle.emit(
+            "capture_codec_changed",
+            crate::messages::capture::codec_put_back_notice(setting),
+        );
+    }
     // Configuration > Players' box (#428) is a saved setting, not part of
     // the batch's payload.
     patcher_config.player_overrides = Some(saved_settings(&app_handle).players.use_in_game);

@@ -7,7 +7,9 @@ use super::config::{RenderCodec, RenderConfig};
 use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
+use work::Work;
 
+mod added_sound;
 mod chroma_siting;
 mod clip_frames;
 mod ffmpeg_args;
@@ -21,6 +23,7 @@ pub mod segment_runners;
 mod segment_runs;
 mod segmented;
 pub mod thread_share;
+mod work;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
 pub use partial_output::PARTIAL_MARK;
@@ -78,7 +81,8 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
 
 /// Best-effort required-bytes estimate for one job, whatever its status —
 /// exact for a SourceCopy job (the source file already exists on disk, so
-/// this just measures it). For every other codec: what finished renders of
+/// this just measures it, and the sound a finished picture gets,
+/// `added_sound`). For every other codec: what finished renders of
 /// the same codec, frame size and frame rate (#1918) actually wrote per
 /// frame, plus a margin, once there is one to learn from (#120); until then
 /// the same conservative raw-frame estimate as `estimate_reservation_bytes`
@@ -102,11 +106,8 @@ pub fn job_reservation_estimate(
 /// has read the rate already, like `run_render_job`'s drive routing.
 fn reservation_at_rate(clip: &ClipData, codec: RenderCodec, custom_args: &str, fps: u32) -> u64 {
     if codec == RenderCodec::SourceCopy {
-        let take_folder = PathBuf::from(&clip.take_folder);
-        let video_name = clip.video_file.as_deref().unwrap_or_default();
-        return std::fs::metadata(take_folder.join(&clip.img_folder).join(video_name))
-            .map(|m| m.len())
-            .unwrap_or_else(|_| estimate_reservation_bytes(clip));
+        return added_sound::skipped_clip_bytes(clip, fps)
+            .unwrap_or_else(|| estimate_reservation_bytes(clip));
     }
     let mut raw = estimate_reservation_bytes(clip);
     if codec == RenderCodec::UncompressedRgb {
@@ -445,12 +446,12 @@ pub async fn run_render_job(
     }
     let naming = OutputNaming::new(&job);
 
-    if job.is_source_copy {
+    if job.work == Work::CopyFile {
         copy_source_video(&job, &output_folder, &naming).await;
         return;
     }
 
-    let encode = match ffmpeg_args::encode_settings(job.is_hud, &job.config) {
+    let encode = match added_sound::encode_for(&job) {
         Ok(encode) => encode,
         Err(reason) => {
             job.refuse(reason);
@@ -618,9 +619,7 @@ struct RenderJob {
     fps_used: u32,
     fps_from_take: bool,
     is_hud: bool,
-    /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
-    /// all, just a copy into the export pool with the pipeline's naming applied.
-    is_source_copy: bool,
+    work: Work,
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
@@ -640,7 +639,7 @@ impl RenderJob {
         let take_folder = PathBuf::from(&clip.take_folder);
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
-        let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
+        let work = Work::of(&clip, config.target_codec);
         // A HUD pass never uses them (`encode_settings`).
         let custom_args = config.custom_args().filter(|_| !is_hud);
         Self {
@@ -654,7 +653,7 @@ impl RenderJob {
             fps_used,
             fps_from_take,
             is_hud,
-            is_source_copy,
+            work,
             picture_filter: None,
         }
     }
@@ -724,7 +723,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
 
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
     // block a plain file copy.
-    if !job.is_source_copy && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file()) {
+    if job.work != Work::CopyFile && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file())
+    {
         return Err(crate::messages::render::ffmpeg_not_found_at(
             ffmpeg_path.display(),
         ));
@@ -753,7 +753,7 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     // offer the toggle at all (`clip_is_skip_eligible`), so this can never
     // quietly diverge from what the frontend thinks is skippable — this is
     // the actual enforcement, the frontend gate is only a convenience.
-    if job.is_source_copy && !super::scanner::clip_is_skip_eligible(clip) {
+    if job.work == Work::CopyFile && !super::scanner::clip_is_skip_eligible(clip) {
         return Err(if job.is_hud {
             crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
@@ -781,7 +781,7 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
 /// "Cancelled") that the scheduler's own transitions test against. The row
 /// itself shows the rate through the job's settings summary.
 fn log_render_fps(job: &RenderJob, fps_used: u32, fps_from_take: bool) {
-    if !job.is_source_copy && job.clip.video_file.is_none() {
+    if job.work != Work::CopyFile && job.clip.video_file.is_none() {
         let source = if fps_from_take {
             crate::messages::render::FPS_FROM_TAKE.to_string()
         } else {
