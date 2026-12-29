@@ -799,48 +799,74 @@ fn the_same_highlights_in_any_order_make_the_same_director_events() {
     check_any_order("order_director", director_view);
 }
 
-/// OBS's take folders (`obs::take_folders`): the triggers of the demos that
-/// play each pick their own clip's folder, whether or not the game skipped
-/// demos before them, which send no triggers, only the hook's word.
+/// OBS's take folders (`obs::take_folders`): each trigger picks its own
+/// clip's folder, also after a demo that was skipped or stopped before its
+/// last clip, with the hook's word on that or without.
 #[test]
-fn every_obs_trigger_picks_its_own_clips_folder_after_skipped_demos() {
-    use crate::obs::{MarkerKind, TakeFolders, log_tail::parse_marker};
-    let mut batches_with_skips = 0;
+fn every_obs_trigger_picks_its_own_clips_folder_after_a_demo_that_stopped() {
+    use crate::obs::{Marker, MarkerKind, TakeFolders, log_tail::parse_marker};
+    let markers_of = |job: &PatchJob| -> Vec<Marker> {
+        let commands = job.scheduled_commands.iter();
+        commands
+            .filter_map(|(_, command)| parse_marker(command.trim_end_matches('"')))
+            .collect()
+    };
+    // With a kill in its first seconds, a demo's first trigger comes ahead of
+    // its DEMO_START, and only the hook's word moves the place up in time.
+    let trigger_first = |job: &PatchJob| {
+        let first = |kind| markers_of(job).iter().position(|m| m.kind == kind);
+        first(MarkerKind::AudioSync) < first(MarkerKind::DemoStart)
+    };
+    let mut stops = 0;
     for case in cases()
         .iter()
         .filter(|c| c.settings.mode == CaptureMode::Obs)
     {
         let demos: Vec<&PatchJob> = case.jobs.iter().filter(|j| !j.blocks.is_empty()).collect();
-        for skipped in 0..demos.len() {
-            let mut folders = TakeFolders::of_jobs(&case.jobs);
-            for demo in 1..=skipped {
-                let of = demos.len();
-                let line = format!("[dod-studio] BATCH_PROBLEM\tdemo {demo} of {of} skipped: why");
-                folders.on_marker(&parse_marker(&line).expect("a marker"));
+        let of = demos.len();
+        for (stopped, played, hook_says) in (0..of)
+            .flat_map(|demo| (0..demos[demo].blocks.len()).map(move |clips| (demo, clips)))
+            .flat_map(|(demo, clips)| [(demo, clips, true), (demo, clips, false)])
+        {
+            if !hook_says && demos.get(stopped + 1).is_some_and(|job| trigger_first(job)) {
+                continue;
             }
-            for job in &demos[skipped..] {
-                let picked: Vec<_> = job
-                    .scheduled_commands
-                    .iter()
-                    .filter_map(|(_, command)| parse_marker(command.trim_end_matches('"')))
-                    .filter_map(|marker| {
-                        folders.on_marker(&marker);
-                        (marker.kind == MarkerKind::AudioSync).then(|| folders.take_next())
-                    })
-                    .collect();
+            let mut folders = TakeFolders::of_jobs(&case.jobs);
+            for (demo, job) in demos.iter().enumerate() {
                 let own: Vec<_> = job
                     .blocks
                     .iter()
                     .map(|b| Ok(b.take_folder.clone()))
                     .collect();
-                assert_eq!(picked, own, "{}, {skipped} demos skipped", case.name);
+                let mut picked = Vec::new();
+                for marker in markers_of(job) {
+                    if demo == stopped && picked.len() == played {
+                        break;
+                    }
+                    folders.on_marker(&marker);
+                    if marker.kind == MarkerKind::AudioSync {
+                        picked.push(folders.take_next());
+                    }
+                }
+                let recorded = if demo == stopped { played } else { own.len() };
+                assert_eq!(
+                    picked,
+                    own[..recorded],
+                    "{}, demo {demo}, after {played} clips of demo {stopped}",
+                    case.name
+                );
+                if demo == stopped && hook_says {
+                    let n = demo + 1;
+                    let line = format!("[dod-studio] BATCH_PROBLEM\tdemo {n} of {of} skipped: why");
+                    folders.on_marker(&parse_marker(&line).expect("a marker"));
+                }
             }
-            batches_with_skips += usize::from(skipped > 0);
+            stops += usize::from(stopped + 1 < of);
         }
     }
     assert!(
-        batches_with_skips >= 10,
-        "{batches_with_skips} batches with skips"
+        stops >= 100,
+        "{stops} demos that stopped with one after them"
     );
 }
 

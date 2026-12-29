@@ -53,20 +53,25 @@ impl TakeFolders {
     }
 
     /// Moves up to the demo a `DEMO_START` names, the clip a `NEXT_CLIP`
-    /// names, or past a demo the hook says it skipped. Never back: a folder already handed out holds its own clip, so
-    /// a marker that comes after its clip's trigger changes nothing.
+    /// names, or past a demo the hook says it skipped. Never back: a folder
+    /// already handed out holds its own clip, so a marker that comes after
+    /// its clip's trigger changes nothing. A marker of another number of
+    /// demos is an earlier batch's, left in a game that was open already.
     pub(crate) fn on_marker(&mut self, marker: &Marker) {
         let named = match marker.kind {
-            MarkerKind::DemoStart => marker.demo_progress.map(|(demo, ..)| (demo, 1)),
+            MarkerKind::DemoStart => marker.demo_progress.map(|(demo, of, _)| (demo, of, 1)),
             MarkerKind::NextClip => marker
                 .next_clip_progress
-                .map(|(demo, _, clip, _)| (demo, clip)),
+                .map(|(demo, of, clip, _)| (demo, of, clip)),
             // The skip itself, not only the next demo's DEMO_START: a kill in
             // a demo's first seconds puts its clip's trigger ahead of that.
-            MarkerKind::Other => skipped_demo(&marker.label).map(|demo| (demo + 1, 1)),
+            MarkerKind::Other => skipped_demo(&marker.label).map(|(demo, of)| (demo + 1, of, 1)),
             _ => None,
         };
-        if let Some(place) = named.and_then(|(demo, clip)| self.place_of(demo, clip)) {
+        let place = named
+            .filter(|&(_, of, _)| of as usize == self.demo_starts.len())
+            .and_then(|(demo, _, clip)| self.place_of(demo, clip));
+        if let Some(place) = place {
             self.next = self.next.max(place);
         }
     }
@@ -210,6 +215,22 @@ mod tests {
                 ]
             ),
             ["a1", "a2"]
+        );
+    }
+
+    /// A line an earlier batch left in a game that was open already (#725).
+    #[test]
+    fn another_batchs_skip_leaves_this_batchs_place_alone() {
+        assert_eq!(
+            handed_out(
+                two_demos(),
+                &[
+                    "BATCH_PROBLEM\tdemo 1 of 5 skipped: the demo stopped playing",
+                    "DEMO_START 1 2 3",
+                    "AUDIO_SYNC - Tick 100",
+                ]
+            ),
+            ["a1"]
         );
     }
 

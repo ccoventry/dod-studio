@@ -22,9 +22,12 @@ pub(crate) fn is_game_freeze(label: &str) -> bool {
     game_freeze::parse(label).is_some()
 }
 
-/// The demo, 1-based, that `label` says the hook's batch skipped (#2025).
-pub(crate) fn skipped_demo(label: &str) -> Option<u32> {
-    batch_problem::parse(label)?.demo
+/// The demo `label` says the hook's batch skipped (#2025): its number,
+/// 1-based, and how many the batch has.
+pub(crate) fn skipped_demo(label: &str) -> Option<(u32, u32)> {
+    let problem = batch_problem::parse(label)?;
+    let (demo, of, _) = batch_problem::skipped(&problem.line)?;
+    Some((demo, of))
 }
 
 /// The listener's event for one console marker, if it has one: progress,
