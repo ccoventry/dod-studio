@@ -30,8 +30,8 @@
 //! hook's own kill-feed draw (`hud_sprites::draw_holes_instead`) asks too.
 //!
 //! Not covered: `SPR_Height` and `SPR_Width`, which read a missing model the
-//! same way, and `SPR_Frames`, which was not looked at. The icon's draw calls
-//! none of them; whether another HUD part does after a load is not known.
+//! same way (`SPR_Frames` doesn't read it). The icon's draw calls none of
+//! them; whether another HUD part does after a load is not known.
 //!
 //! No engine address is involved, so both builds use the same code.
 //! `GOLDSRC_HOOKS_HUD_SPRITE_GUARD=0` turns it off for a session.
