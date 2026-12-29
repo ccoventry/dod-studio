@@ -17,6 +17,8 @@ pub struct ScanCounts {
     pub damaged: usize,
     /// Files with no demo in them.
     pub empty: usize,
+    /// Files that don't start as a demo does.
+    pub bad_start: usize,
     /// Files that couldn't be read.
     pub unread: usize,
 }
@@ -32,6 +34,12 @@ pub fn damaged_scan_ended(counts: &ScanCounts, took: &str, cancelled: bool) -> S
             ", {} with no demo in {}",
             counted(counts.empty, "file", "files"),
             plural(counts.empty, "it", "them")
+        ));
+    }
+    if counts.bad_start > 0 {
+        line.push_str(&format!(
+            ", {} whose start is not a demo's",
+            counted(counts.bad_start, "file", "files")
         ));
     }
     if counts.unread > 0 {

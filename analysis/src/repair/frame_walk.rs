@@ -8,6 +8,8 @@
 
 use dod::le::u32_at;
 
+use super::directory::{directory_at_end, follows_a_section_end, lost_directory};
+
 /// The demo header in front of the first frame.
 pub(crate) const DEMO_HEADER_SIZE: usize = 544;
 /// Where the header keeps the directory's offset.
@@ -250,7 +252,10 @@ fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
 
 /// Where the frames end: at the directory when the header names one inside
 /// the file, else at the end of the file (an unfinalised demo, or a directory
-/// lost with the end of the file). The frames of a copy that stopped at full
+/// lost with the end of the file). An address where no directory reads is
+/// believed only right behind the frame that closes a recording: damage to
+/// those four bytes can name any place in the recording, which goes on to the
+/// directory at the end of the file. The frames of a copy that stopped at full
 /// size end where its zeros start ([`stopped_copy_end`]), as if the file had
 /// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
 /// the frame the copy stopped in keeps its header and reads with a body of
@@ -258,8 +263,13 @@ fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
     stopped_copy_end(bytes)
         .or_else(|| {
-            directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len())
+            directory_offset(bytes).filter(|&at| {
+                at > DEMO_HEADER_SIZE
+                    && at <= bytes.len()
+                    && (!lost_directory(bytes) || follows_a_section_end(bytes, at))
+            })
         })
+        .or_else(|| directory_at_end(bytes))
         .unwrap_or(bytes.len())
 }
 

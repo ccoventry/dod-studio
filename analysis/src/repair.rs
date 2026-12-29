@@ -180,7 +180,8 @@ pub struct RepairReport {
     pub stall_updates: usize,
     /// Bytes of the original's frames kept, and the original's frames.
     pub bytes_kept: u64,
-    /// Bytes in all of the original's frames.
+    /// Bytes in all of the original's frames, with those of an end the file
+    /// lacks ([`missing_end`]).
     pub bytes_total: u64,
     /// What the checks of the repaired demo found.
     pub checks: RepairChecks,
@@ -328,13 +329,7 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
         return repair_stall(bytes, &mut report_step, is_cancelled);
     }
     let mut report = report_from_bridge(&bridged);
-    let frames_kept = frame_walk::frame_starts(
-        &bridged.bytes,
-        frame_walk::DEMO_HEADER_SIZE,
-        frame_walk::frames_end(&bridged.bytes),
-    )
-    .0
-    .len();
+    let frames_kept = bridged.playback_frames();
 
     cancelled()?;
     let mut demo = parse(&bridged.bytes, &mut |f| report_step(RepairStep::Reading, f))?;
@@ -540,9 +535,18 @@ pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
         byte_offset: run.cut as u64,
         bytes_unread: end.saturating_sub(run.cut) as u64,
         no_directory,
-        cut_at_hole: no_directory && frame_walk::cut_short_at(bytes, run.cut, end),
+        cut_at_hole: no_directory
+            && directory::directory_at_end(bytes) != Some(end)
+            && frame_walk::cut_short_at(bytes, run.cut, end),
         missing_end: no_directory && missing_end(bytes),
     })
+}
+
+/// Where the signon ends in the demo in `bytes`: the frames before the
+/// recording's playback, which a repair keeps byte for byte. `None` when they
+/// don't read.
+pub fn signon_end(bytes: &[u8]) -> Option<usize> {
+    frame_walk::entry0_end(bytes, frame_walk::frames_end(bytes))
 }
 
 /// The strict parse, with progress as a fraction of the bytes read.
@@ -604,8 +608,9 @@ fn checks_of(demo: &Demo, counts: &entity_count::CountWalk) -> RepairChecks {
 }
 
 /// Every check `report` fails. `frames_expected` is what the bridge kept plus
-/// the ramps: the result must hold nearly all of it, since a directory entry
-/// that ends at a stray section end still parses and holds 32 frames.
+/// the ramps: the result must hold all of it, since a directory entry that
+/// ends early still parses, and the frames after it would be gone without a
+/// word.
 fn refusals(report: &RepairReport, frames_expected: usize) -> Vec<Refusal> {
     let checks = &report.checks;
     let mut reasons = Vec::new();
@@ -614,8 +619,7 @@ fn refusals(report: &RepairReport, frames_expected: usize) -> Vec<Refusal> {
             reason: reason.clone(),
         });
     }
-    // Entry 0's frames are in the walk's count and not in `frames`.
-    if checks.frames * 10 < frames_expected * 9 {
+    if checks.frames < frames_expected {
         reasons.push(Refusal::FramesLost {
             kept: frames_expected,
             parsed: checks.frames,
@@ -639,6 +643,8 @@ fn refusals(report: &RepairReport, frames_expected: usize) -> Vec<Refusal> {
     reasons
 }
 
+#[cfg(test)]
+mod kept_whole_tests;
 #[cfg(test)]
 mod stall_tests;
 #[cfg(test)]

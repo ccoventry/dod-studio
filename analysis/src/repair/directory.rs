@@ -20,7 +20,9 @@
 
 use dod::le::u32_at;
 
-use super::frame_walk::{DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE};
+use super::frame_walk::{
+    DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE, NEXT_SECTION, frame_time,
+};
 
 /// The magic every demo file starts with.
 const MAGIC: &[u8; 6] = b"HLDEMO";
@@ -128,6 +130,58 @@ pub fn lost_directory_with<E>(
         .0
         .iter()
         .all(|entry| entry_inside(entry, file_len)))
+}
+
+/// Where the directory is in a demo whose header names another place for it:
+/// at the end of the file, where the game writes it, right behind the frame
+/// that closes the recording. `None` when no directory reads there.
+pub(super) fn directory_at_end(bytes: &[u8]) -> Option<usize> {
+    (1..=MAX_ENTRIES as usize)
+        .filter_map(|count| bytes.len().checked_sub(4 + count * ENTRY_SIZE))
+        .find(|&at| {
+            follows_a_section_end(bytes, at)
+                && u32_at(bytes, at)
+                    .is_some_and(|n| at + 4 + n as usize * ENTRY_SIZE == bytes.len())
+                && (bytes[at + 4..].as_chunks::<ENTRY_SIZE>().0.iter())
+                    .all(|entry| entry_inside(entry, at as u64))
+        })
+}
+
+/// Whether the frame that ends a directory entry is right before `at`, as it
+/// is before the directory.
+pub(super) fn follows_a_section_end(bytes: &[u8], at: usize) -> bool {
+    at.checked_sub(FRAME_HEADER_SIZE)
+        .filter(|&frame| frame >= DEMO_HEADER_SIZE && bytes.get(frame) == Some(&NEXT_SECTION))
+        .is_some_and(|frame| frame_time(bytes, frame).is_some())
+}
+
+/// An entry of a demo's directory: its type (1 for a recording's playback)
+/// and where its frames start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub type_: u32,
+    pub start: usize,
+}
+
+/// The entries of the directory the header names, none when it doesn't read
+/// ([`lost_directory`]).
+pub(super) fn entries(bytes: &[u8]) -> Vec<Entry> {
+    let table = u32_at(bytes, DIRECTORY_OFFSET_POS)
+        .filter(|_| bytes.starts_with(MAGIC) && !lost_directory(bytes))
+        .map(|offset| offset as usize);
+    let Some((table, count)) = table.and_then(|at| Some((at + 4, u32_at(bytes, at)? as usize)))
+    else {
+        return Vec::new();
+    };
+    (bytes[table..].as_chunks::<ENTRY_SIZE>().0.iter())
+        .take(count)
+        .filter_map(|entry| {
+            Some(Entry {
+                type_: u32_at(entry, 0)?,
+                start: u32_at(entry, ENTRY_OFFSET_AT)? as usize,
+            })
+        })
+        .collect()
 }
 
 /// Whether the frames a directory entry points at lie inside the file, after

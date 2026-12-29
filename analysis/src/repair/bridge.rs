@@ -9,9 +9,11 @@
 //! the match). So each resume point is judged on the shape of the run it
 //! starts ([`Run::is_plausible`]) and confirmed by parsing that run.
 
+use super::directory::{Entry, directory_at_end, entries};
 use super::frame_walk::{
-    DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, MIN_RUN_FRAMES, NEXT_SECTION, Run, entry0_end,
-    frame_end, frame_starts, frame_time, frame_type, frames_end, incoming_sequence, walk,
+    DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE, MIN_RUN_FRAMES, NEXT_SECTION, Run,
+    entry0_end, frame_end, frame_starts, frame_time, frame_type, frames_end, incoming_sequence,
+    walk,
 };
 use super::joins::JOIN_SEQUENCE_JUMP;
 
@@ -69,11 +71,32 @@ pub(crate) struct Bridged {
     pub edge_frames_dropped: usize,
     /// Bytes of the original's frame area kept.
     pub bytes_kept: usize,
-    /// The original's frame area.
+    /// The original's frame area, the end that is missing from the file
+    /// included.
     pub bytes_total: usize,
+    /// The original holds another recording behind the first
+    /// (`appenddemo`), in directory entries of its own.
+    pub joined_recording: bool,
     /// The end of the recording was not reached: it never resumed after the
     /// last hole, or what follows that hole does not parse to its end.
     pub stopped_early: bool,
+}
+
+impl Bridged {
+    /// The playback frames the result has to hold: those of the spliced demo
+    /// up to the frame that ends its playback, or all of them when they are
+    /// another recording's, which the one entry the splice has can't hold.
+    /// What else can follow is an entry HLAE's demo tools add.
+    pub fn playback_frames(&self) -> usize {
+        let end = frames_end(&self.bytes);
+        let e0 = entry0_end(&self.bytes, end).unwrap_or(end);
+        let starts = frame_starts(&self.bytes, e0, end).0;
+        let first_end = starts.iter().position(|&at| self.bytes[at] == NEXT_SECTION);
+        match first_end {
+            Some(at) if !self.joined_recording => at + 1,
+            _ => starts.len(),
+        }
+    }
 }
 
 /// Why a demo cannot be bridged at all.
@@ -120,11 +143,16 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             return Err(BridgeError::Cancelled);
         }
         (hooks.progress)(pos as f32 / end as f32);
-        let (starts, cut) = frame_starts(bytes, pos, end);
-        let reached_end = cut >= end.saturating_sub(END_SLACK_BYTES);
+        let (mut starts, break_at) = frame_starts(bytes, pos, end);
+        let reached_end = break_at >= end.saturating_sub(END_SLACK_BYTES);
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
         }
+        let cut = if reached_end {
+            break_at
+        } else {
+            before_zeroed_frame(bytes, e0, &mut starts, break_at)
+        };
         // Whether this stretch is kept up to where its frames stop.
         let mut kept_whole = starts.is_empty();
         if !starts.is_empty() {
@@ -158,14 +186,14 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             // The repair ends before the recording does: the file was cut
             // off, or the end of the last stretch does not parse (or none of
             // it does), which no cut lists.
-            stopped_early = no_directory || !kept_whole;
+            stopped_early = (no_directory && directory_at_end(bytes) != Some(end)) || !kept_whole;
             break;
         }
         if hole == MAX_HOLES {
             stopped_early = true;
             break;
         }
-        match next_resume(bytes, e0, cut + 1, end, last_time, &mut hooks) {
+        match next_resume(bytes, e0, break_at + 1, end, last_time, &mut hooks) {
             Some(next) => pos = next,
             None if (hooks.is_cancelled)() => return Err(BridgeError::Cancelled),
             None => {
@@ -189,9 +217,44 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         cuts,
         edge_frames_dropped,
         bytes_kept,
-        bytes_total: end - e0,
+        bytes_total: recording_end(bytes, end) - e0,
         stopped_early,
+        joined_recording: entries(bytes).iter().filter(|e| e.type_ == 1).count() > 1,
     })
+}
+
+/// Where the whole recording ended: past `end`, where the file's frames do,
+/// when its end is missing ([`super::missing_end`]).
+fn recording_end(bytes: &[u8], end: usize) -> usize {
+    dod::le::u32_at(bytes, DIRECTORY_OFFSET_POS)
+        .filter(|_| super::missing_end(bytes))
+        .map_or(end, |offset| end.max(offset as usize))
+}
+
+/// Where to cut a stretch whose frames `starts` stop at `break_at`: there, or
+/// before its last frame when the gap is zeros and that frame ends in them. The
+/// zeros can start anywhere in it: it keeps its header, reads with a body half
+/// of zeros, and everything after the gap was then judged against it.
+fn before_zeroed_frame(bytes: &[u8], e0: usize, starts: &mut Vec<usize>, break_at: usize) -> usize {
+    let gap_is_zeros = (bytes.get(break_at..)).is_some_and(dem::demo_parser::is_zero_frame_header);
+    match starts.last() {
+        Some(&last) if gap_is_zeros && last > e0 && bytes[break_at - 1] == 0 => {
+            starts.pop();
+            last
+        }
+        _ => break_at,
+    }
+}
+
+/// The frames of `seg` past the signon that end a directory entry the
+/// original doesn't have: damage, or the end [`assemble`] writes anew. The
+/// parser and the game stop at the first one, so they are left out.
+fn stray_section_ends(bytes: &[u8], listed: &[Entry], e0: usize, seg: Segment) -> Vec<usize> {
+    let mut starts = frame_starts(bytes, seg.start.max(e0), seg.stop).0;
+    starts.retain(|&at| {
+        bytes[at] == NEXT_SECTION && !listed.iter().any(|e| e.start == at + FRAME_HEADER_SIZE)
+    });
+    starts
 }
 
 /// The first offset at or after `from` where the recording plausibly resumes:
@@ -292,7 +355,7 @@ fn trim_to_parse(
         let first_read = kept.stop - from;
         let confirmed = dem::open_demo_from_bytes_with_progress(
             &probe_demo(bytes, e0, kept),
-            &mut |read, _| report(first_read + file_offset(e0, kept, read) - from),
+            &mut |read, _| report(first_read + file_offset(e0, kept, &[], read) - from),
         )
         .is_ok();
         if (hooks.is_cancelled)() {
@@ -315,10 +378,11 @@ fn first_unread(
     progress: &mut dyn FnMut(usize),
 ) -> Option<usize> {
     let probe = probe_demo(bytes, e0, seg);
-    let mut on_bytes = |read: usize, _: usize| progress(file_offset(e0, seg, read));
+    let left_out = stray_section_ends(bytes, &entries(bytes), e0, seg);
+    let mut on_bytes = |read: usize, _: usize| progress(file_offset(e0, seg, &left_out, read));
     match dem::open_demo_from_bytes_tolerant_with_progress(&probe, &mut on_bytes) {
         Ok((_, None)) => None,
-        Ok((_, Some(damage))) => Some(file_offset(e0, seg, damage.byte_offset)),
+        Ok((_, Some(damage))) => Some(file_offset(e0, seg, &left_out, damage.byte_offset)),
         // Not one frame parses.
         Err(_) => Some(seg.start),
     }
@@ -326,12 +390,19 @@ fn first_unread(
 
 /// Where in the file the byte at `probe_offset` of `seg`'s [`probe_demo`] is:
 /// within `seg`, its start for a byte of the signon put in front of it.
-fn file_offset(e0: usize, seg: Segment, probe_offset: usize) -> usize {
-    let at = if seg.start == DEMO_HEADER_SIZE {
+/// `left_out` are the frames of `seg` that the probe is built without
+/// ([`stray_section_ends`]).
+fn file_offset(e0: usize, seg: Segment, left_out: &[usize], probe_offset: usize) -> usize {
+    let mut at = if seg.start == DEMO_HEADER_SIZE {
         probe_offset
     } else {
         seg.start + probe_offset.saturating_sub(e0)
     };
+    for &frame in left_out {
+        if frame <= at {
+            at += FRAME_HEADER_SIZE;
+        }
+    }
     at.clamp(seg.start, seg.stop)
 }
 
@@ -608,13 +679,20 @@ fn timed_frames(bytes: &[u8], seg: Segment) -> Vec<TimedFrame> {
 
 /// Splices `segments` behind the original file header and wraps them in a
 /// two-entry directory. The first segment always starts with entry 0 (the
-/// signon), which ends at `e0`.
+/// signon), which ends at `e0`. Section ends the original's directory doesn't
+/// know are left out ([`stray_section_ends`]).
 fn assemble(bytes: &[u8], e0: usize, segments: &[Segment]) -> Vec<u8> {
     let mut out =
         Vec::with_capacity(segments.iter().map(|s| s.stop - s.start).sum::<usize>() + 1024);
     out.extend_from_slice(&bytes[..DEMO_HEADER_SIZE]);
+    let listed = entries(bytes);
     for s in segments {
-        out.extend_from_slice(&bytes[s.start..s.stop]);
+        let mut from = s.start;
+        for at in stray_section_ends(bytes, &listed, e0, *s) {
+            out.extend_from_slice(&bytes[from..at]);
+            from = at + FRAME_HEADER_SIZE;
+        }
+        out.extend_from_slice(&bytes[from..s.stop]);
     }
     // The playback entry's closing NextSection frame: type, time, ordinal.
     out.push(NEXT_SECTION);

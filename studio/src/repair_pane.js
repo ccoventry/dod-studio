@@ -22,7 +22,7 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
-import { emptySentence, unreadSentence, withSentences } from './unchecked_files.js';
+import { badStartSentence, emptySentence, unreadSentence, withSentences } from './unchecked_files.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -104,13 +104,13 @@ export function createRepairPane() {
     showProgress(0, R.scanning(0, 0, ''));
     let cancelled = false;
     try {
-      const { demos, empty, unread } = await findDamagedDemos(folder, !!recursive?.checked);
+      const { demos, empty, bad_start: badStart, unread } = await findDamagedDemos(folder, !!recursive?.checked);
       cancelled = cancelBtn.dataset.cancelled === '1';
       shown = demos;
       demos.forEach(addRow);
       const found = demos.length === 0 && unread.length > 0 ? R.NONE_AMONG_READ : R.found(demos.length);
       status.textContent = withSentences(cancelled ? R.cancelledFound(demos.length) : found,
-        emptySentence(empty), unreadSentence(unread));
+        emptySentence(empty), badStartSentence(badStart), unreadSentence(unread));
     } catch (err) {
       status.textContent = R.scanFailed(err);
     } finally {

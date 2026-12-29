@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { emptySentence, unreadSentence, withSentences } from './unchecked_files.js';
+import { badStartSentence, emptySentence, unreadSentence, withSentences } from './unchecked_files.js';
 
 const unread = (n) => Array.from({ length: n }, (_, i) => ({ path: `C:\\demos\\m${i + 1}.dem`, error: 'in use' }));
 
@@ -18,7 +18,12 @@ describe('the files a search could say nothing about', () => {
       .toBe('1 file has no demo in it (empty, only zeros, or cut off at the very start), so there is nothing to repair: a.dem.');
   });
 
+  it('never says a file whose start is damaged holds nothing', () => {
+    expect(badStartSentence(['C:\\demos\\a.dem']))
+      .toBe("1 file doesn't start like a demo, which Repair can't mend: a.dem. Its recording may still be there, so keep it.");
+  });
+
   it('adds nothing when every file was read', () => {
-    expect(withSentences('No damaged demo here.', emptySentence([]), unreadSentence([]))).toBe('No damaged demo here.');
+    expect(withSentences('Nothing.', emptySentence([]), badStartSentence([]), unreadSentence([]))).toBe('Nothing.');
   });
 });

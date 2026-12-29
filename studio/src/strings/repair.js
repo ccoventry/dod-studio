@@ -151,13 +151,14 @@ export const REPAIR_STRINGS = {
     more: (n) => ` and ${n} more`,
     unread: (n, names) => `${counted(n, 'file', 'files')} couldn't be read, so ${plural(n, "it wasn't", "they weren't")} checked: ${names}.`,
     empty: (n, names) => `${counted(n, 'file has', 'files have')} no demo in ${plural(n, 'it', 'them')} (empty, only zeros, or cut off at the very start), so there is nothing to repair: ${names}.`,
+    badStart: (n, names) => `${counted(n, "file doesn't", "files don't")} start like a demo, which Repair can't mend: ${names}. ${plural(n, 'Its', 'Their')} recording may still be there, so keep ${plural(n, 'it', 'them')}.`,
   },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
   // queue_repair.js, analyzer_damage.js).
   REPAIR: {
     TAB: 'Damaged Demos',
     TITLE: 'Damaged Demos',
-    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed. Damage too small to make a gap is not looked for.',
     RECURSIVE: 'Include subfolders',
     FIND_BUTTON: 'Find Damaged Demos',
     CANCEL_BUTTON: 'Cancel',
@@ -175,9 +176,9 @@ export const REPAIR_STRINGS = {
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
     cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
-    found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
+    found: (n) => (n === 0 ? 'No demo here with a gap or a missing end.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     // None found, and some files couldn't be read (unchecked_files.js).
-    NONE_AMONG_READ: 'No damaged demo among the files that could be read.',
+    NONE_AMONG_READ: 'No gap or missing end in the files that could be read.',
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     footer: (damaged, repaired) => `Damaged demos: ${damaged} | Repaired: ${repaired}`,
@@ -202,6 +203,8 @@ export const REPAIR_STRINGS = {
     // What a repair came to.
     gap: (from, to, lost) => `${from}–${to} (${lost} s)`,
     repaired: (gaps, lost, kept, name) => `Repaired: ${gaps} gap${gaps === 1 ? '' : 's'} cut out (${gaps === 1 ? '' : 'in all '}${lost} s of recording lost, ${kept}% kept). Saved as ${name}.`,
+    // Only the directory, or its address in the header, was damaged.
+    repairedDirectory: (name) => `Repaired: the list of its parts was damaged and is written anew; nothing of the recording was lost. Saved as ${name}.`,
     // A connection stall put right (#2297): nothing is cut out.
     stallRepaired: (name) => `Repaired: the connection stall in it no longer stops the game. Saved as ${name}.`,
     gapsTitle: (list) => `Gaps, in time since the recording started: ${list}`,

@@ -101,9 +101,11 @@ export function repairResultText(result) {
   const R = STRINGS.REPAIR;
   switch (result?.verdict) {
     case 'repaired': {
-      const kept = result.percent_kept.toFixed(1);
+      // Rounded down, so only a repair that kept all of it says 100.
+      const kept = (Math.floor(result.percent_kept * 10) / 10).toFixed(1);
       const name = fileNameOf(result.written || '');
       if (result.stall_updates > 0 && result.holes.length === 0 && !result.ends_at_last_hole) return R.stallRepaired(name);
+      if (result.holes.length === 0 && !result.ends_at_last_hole) return R.repairedDirectory(name);
       // The break after which nothing could be read is not one of `holes`
       // (each of those has recording on both sides): damage that runs to
       // the end of the file has no gap at all.

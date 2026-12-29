@@ -1,8 +1,8 @@
 // unchecked_files.js
 // What a Demo Auditor search says of the files it could say nothing about:
-// those that couldn't be read, and those named .dem with no demo in them (a
-// copy that failed). Without it a search that read none of a folder's demos
-// ended on "No damaged demo here."
+// those that couldn't be read, those named .dem with no demo in them (a copy
+// that failed), and those whose start isn't a demo's. Without it a search that read none of a folder's demos
+// ended as if they were all fine.
 //
 // Pure.
 
@@ -26,6 +26,11 @@ export function unreadSentence(unread) {
 /** The sentence for the files at `empty`, or '' for none. */
 export function emptySentence(empty) {
   return empty?.length ? STRINGS.UNCHECKED_FILES.empty(empty.length, namesText(empty.map(fileNameOf))) : '';
+}
+
+/** The sentence for the files at `badStart`, or '' for none. */
+export function badStartSentence(badStart) {
+  return badStart?.length ? STRINGS.UNCHECKED_FILES.badStart(badStart.length, namesText(badStart.map(fileNameOf))) : '';
 }
 
 /** `line` with every sentence that isn't '' after it. */

@@ -84,6 +84,11 @@ describe('repairResultText', () => {
     const text = repairResultText({ ...repaired, holes: [], seconds_lost: 0, percent_kept: 98.2, ends_at_last_hole: true });
     expect(text).toBe('Repaired: the recording breaks and the rest could not be read, so the repair ends at the break (98.2% kept). Saved as match_repaired.dem.');
   });
+  it('says so when only the directory was damaged, and rounds the share kept down', () => {
+    const whole = { ...repaired, holes: [], seconds_lost: 0, percent_kept: 100 };
+    expect(repairResultText(whole)).toMatch(/nothing of the recording was lost/);
+    expect(repairResultText({ ...repaired, percent_kept: 99.98 })).toMatch(/99\.9% kept/);
+  });
   it('says nothing was saved for a demo with no damage, a failed check or a cancel', () => {
     expect(repairResultText({ verdict: 'not_damaged' })).toMatch(/nothing saved/);
     expect(repairResultText({ verdict: 'refused', reasons: ['3 entity counts disagree'] }))

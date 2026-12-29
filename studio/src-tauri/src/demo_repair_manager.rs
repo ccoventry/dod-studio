@@ -155,10 +155,12 @@ pub struct DamagedRow {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DamagedList {
     pub demos: Vec<DamagedRow>,
-    /// Files with no demo in them, and those that couldn't be read
+    /// Files with no demo in them, those whose start isn't a demo's, and
+    /// those that couldn't be read
     /// ([`DamagedSearch`](hl_demo_auditor::repair::DamagedSearch)): the line
     /// that ends the search names them, so it never calls them fine.
     pub empty: Vec<PathBuf>,
+    pub bad_start: Vec<PathBuf>,
     pub unread: Vec<UnreadDemo>,
 }
 
@@ -274,6 +276,7 @@ pub async fn find_damaged_demos_cmd(
             &crate::messages::repair::ScanCounts {
                 damaged: demos.len(),
                 empty: search.empty.len(),
+                bad_start: search.bad_start.len(),
                 unread: search.unread.len(),
             },
             &duration_text(started.elapsed().as_secs_f64()),
@@ -282,6 +285,7 @@ pub async fn find_damaged_demos_cmd(
         Ok(DamagedList {
             demos,
             empty: search.empty,
+            bad_start: search.bad_start,
             unread: search.unread,
         })
     }))

@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/tests/e2e/repair-pane.html');
   await page.waitForFunction(() => window.__harnessReady === true);
   await page.evaluate((found) => {
-    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = (rest = {}) => resolve({ demos: found, empty: [], unread: [], ...rest }); });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = (rest = {}) => resolve({ demos: found, empty: [], bad_start: [], unread: [], ...rest }); });
   }, found);
   await page.fill('#audit-target-folder-input', 'C:\\demos');
 });
@@ -78,7 +78,7 @@ test('a row\'s Repair shows its step as it goes, then what was lost and where it
 test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repaired once', async ({ page }) => {
   await page.evaluate((found) => {
     const multi = found.map((d) => ({ ...d, maps: ['dod_anzio', 'dod_pandemic_aim'] }));
-    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve({ demos: multi, empty: [], unread: [] }); });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve({ demos: multi, empty: [], bad_start: [], unread: [] }); });
     window.__holdRepair();
   }, found);
   await find(page);
@@ -95,7 +95,7 @@ test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repai
 test('a demo repaired and split from its row is unticked', async ({ page }) => {
   await page.evaluate(([demo, repaired]) => {
     const piece = (index) => ({ index, path: `C:\\demos\\x_split${index + 1}.dem`, map: 'dod_a', seconds: 900, size_bytes: 1 });
-    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => ({ demos: [{ ...demo, maps: ['dod_a', 'dod_b'] }], empty: [], unread: [] });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => ({ demos: [{ ...demo, maps: ['dod_a', 'dod_b'] }], empty: [], bad_start: [], unread: [] });
     window.__mockInvokeHandlers.repair_demo_cmd = () => ({ ...repaired, written: 'C:\\demos\\x_repaired.dem' });
     window.__mockInvokeHandlers.split_demo_auto = () => ({ written: [piece(0), piece(1)], already: [], cut_short: [], left_out: [], cancelled: false });
   }, [found[0], REPAIRED]);
@@ -200,9 +200,10 @@ test('files that hold no demo or could not be read are named, never called fine'
   await page.click('#repair-find-btn');
   await page.waitForFunction(() => typeof window.__finishFind === 'function');
   await page.evaluate(() => window.__finishFind({
-    demos: [], empty: ['C:\\demos\\zeros.dem'], unread: [{ path: 'C:\\demos\\held.dem', error: 'in use' }],
+    demos: [], empty: ['C:\\demos\\zeros.dem'], bad_start: ['C:\\demos\\start.dem'], unread: [{ path: 'C:\\demos\\held.dem', error: 'in use' }],
   }));
-  await expect(page.locator('#repair-status')).toHaveText('No damaged demo among the files that could be read. '
+  await expect(page.locator('#repair-status')).toHaveText('No gap or missing end in the files that could be read. '
     + '1 file has no demo in it (empty, only zeros, or cut off at the very start), so there is nothing to repair: zeros.dem. '
+    + "1 file doesn't start like a demo, which Repair can't mend: start.dem. Its recording may still be there, so keep it. "
     + "1 file couldn't be read, so it wasn't checked: held.dem (in use).");
 });
