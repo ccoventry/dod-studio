@@ -48,6 +48,8 @@ pub struct CaughtUpBatch {
     /// `source_streak_indices` count.
     pub streak_uids: Vec<String>,
     pub streak_sources: Vec<String>,
+    /// One clip captured alone, whose tick is left as it is.
+    pub one_alone: bool,
     pub blocks: Vec<VerifiedBlock>,
     /// The manifest's mode and rates, which `batch_catch_up.js` records with
     /// each take as a watched batch does.
@@ -119,6 +121,7 @@ fn catch_up_one(
         project_path: manifest.project_path,
         streak_uids: manifest.streak_uids,
         streak_sources: manifest.streak_sources,
+        one_alone: manifest.one_alone,
         blocks,
         capture_mode: manifest.capture_mode,
         capture_fps: manifest.capture_fps,
@@ -258,6 +261,7 @@ mod tests {
             agr_fps: 0,
             streak_uids: uids.iter().map(|s| s.to_string()).collect(),
             streak_sources: uids.iter().map(|_| "a.dem".to_string()).collect(),
+            one_alone: false,
             project_path: Some("p.json".to_string()),
             settings: None,
         }
@@ -272,16 +276,18 @@ mod tests {
         std::fs::write(done.join("00000.tga"), b"x").unwrap();
         let missing = takes.path().join("b1");
 
-        let m = manifest(
+        let mut m = manifest(
             "session_a",
             vec![block(&done, 0, vec![0, 1]), block(&missing, 1, vec![2])],
             &["u0", "u1", "u2"],
         );
+        m.one_alone = true;
         crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
 
         let batches = catch_up_in(&manifests, None, &no_log());
         assert_eq!(batches.len(), 1);
         let b = &batches[0];
+        assert!(b.one_alone);
         assert_eq!(b.session_id, "session_a");
         assert_eq!(b.project_path.as_deref(), Some("p.json"));
         assert_eq!(b.streak_uids, vec!["u0", "u1", "u2"]);

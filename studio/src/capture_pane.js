@@ -13,6 +13,8 @@ import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
+import { placesNow } from './place_names.js';
+import { showBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
@@ -25,7 +27,7 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary } from './finish_clips.js';
@@ -49,10 +51,11 @@ import { isTryBusy } from './watch_in_game_logic.js';
 import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
-import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
+import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
+import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 
 let listeningForExternalErrors = false;
@@ -85,9 +88,38 @@ export function isCaptureStarting() {
 let startCaptureClick = null;
 
 /** Runs Start Capture Batch as its click does, every check included, for a
- *  batch Studio offers itself (batch_resume.js, #20). */
-export function startCaptureFromOffer() {
+ *  batch Studio offers itself (batch_resume.js, #20); `one` is a highlight to
+ *  capture alone. */
+export function startCaptureFromOffer(one = null) {
+  if (one) return captureOne(one);
   return startCaptureClick ? startCaptureClick() : Promise.resolve();
+}
+
+async function startNarrowed(start) {
+  if (!startCaptureClick || isCaptureBusy()) return;
+  try {
+    await start();
+  } finally {
+    refreshLaunchGuard(); // for what is ticked again
+  }
+}
+
+/** Runs Start Capture Batch for `streak` alone, whatever is ticked. */
+export const captureOne = (streak) => startNarrowed(() => withOnly(streak, startCaptureClick));
+
+/** Runs Start Capture Batch for `streaks` and no other, as if only they were ticked. */
+export const captureJust = (streaks) => startNarrowed(() => withJust(streaks, startCaptureClick));
+
+// Whether Start stays grey: a batch runs, is being checked, or was just handed
+// over and has not reported yet (Cancel Batch is on from that moment).
+function holdsStart() {
+  return capturingInFlight || isCaptureStarting() || document.querySelector('#cancel-batch-btn')?.disabled === false;
+}
+
+/** Whether a batch is in the way of one more: holdsStart(), or a cancelled one
+ *  whose game is still closing and whose takes are not checked yet. */
+export function isCaptureBusy() {
+  return holdsStart() || !!captureProgress?.isRunning();
 }
 // getState callback captured from initCaptureUI() so refreshLaunchGuard()
 // can be called with no args from other panes (e.g. main.js after a target
@@ -121,7 +153,7 @@ let currentOnBatchFinished = null;
 // live streak objects, in the exact order they were sent. The backend's take
 // manifest indexes into that same order, which is what lets a verified block
 // resolve back to the highlights it actually recorded.
-let lastDispatch = null;
+const dispatches = createDispatches();
 let unlistenTakesVerified = null;
 
 function notifySettingsChange() {
@@ -237,6 +269,7 @@ export async function refreshLaunchGuard(state) {
   const startBtn = document.querySelector('#start-capture-btn') || document.querySelector('#start-batch-btn');
   const warningEl = document.querySelector('#disk-space-warning-banner');
   if (!startBtn) return null;
+  const narrowed = isNarrowed();
 
   const resolvedState = state || (currentGetState ? currentGetState() : null) || { targetDrives: [], currentScannedDemos: [] };
 
@@ -290,13 +323,13 @@ export async function refreshLaunchGuard(state) {
   // The drives' real free space, and the part captures may use: the Windows
   // drive counts only above "Keep free on the Windows drive" (#1430), so a
   // C: below it is short of room rather than "no free space".
-  let freeBytes = 0;
+  let poolFree = 0;
   let room = null;
   let problemPaths = [];
   let willBeCreatedPaths = [];
   if (effectiveDrivePool.length > 0) {
     try {
-      freeBytes = await calculateExportPoolSpace(effectiveDrivePool);
+      poolFree = await calculateExportPoolSpace(effectiveDrivePool);
     } catch (err) {
       console.error("Error calculating export pool space for launch guard:", err);
     }
@@ -322,6 +355,10 @@ export async function refreshLaunchGuard(state) {
     }
   }
 
+  // Sized for clips that were to be captured without the ticked ones, and that
+  // is over: the refresh startNarrowed ends with is the one to show.
+  if (narrowed && !isNarrowed()) return null;
+
   // Zero configured (or zero-space) drives must lock the button on its own —
   // `requiredBytes > availableBytes` alone would pass with requiredBytes 0.
   // Kept as two distinct booleans (not one merged "noDrivesConfigured") so
@@ -335,7 +372,7 @@ export async function refreshLaunchGuard(state) {
   // captured nothing. It belongs here rather than in the click handler so the
   // button is simply not live until there is something to capture.
   const selectedHighlights = (resolvedState.currentScannedDemos || []).reduce(
-    (total, demo) => total + (demo.streaks || []).filter((s) => s.selected === true).length,
+    (total, demo) => total + (demo.streaks || []).filter(isPicked).length,
     0
   );
   const noHighlightsSelected = selectedHighlights === 0;
@@ -345,7 +382,7 @@ export async function refreshLaunchGuard(state) {
   const pathsMissing = !document.querySelector('#hl-path-input')?.value?.trim()
     || !document.querySelector('#hlae-path-input')?.value?.trim();
 
-  const availableBytes = usableCaptureBytes(freeBytes, room);
+  const { freeBytes, usableBytes: availableBytes } = captureSpace(poolFree, room);
   const noDrivesConfigured = effectiveDrivePool.length === 0;
   const noUsableSpace = !noDrivesConfigured && freeBytes === 0;
   const insufficientSpace = !noDrivesConfigured && !noUsableSpace && requiredBytes > availableBytes;
@@ -397,7 +434,7 @@ export async function refreshLaunchGuard(state) {
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
-  if (!capturingInFlight && !precheck?.isChecking()) {
+  if (!holdsStart()) {
     startBtn.disabled = blocked;
   }
   // Every change that can block Start comes through here, so the strip
@@ -468,6 +505,7 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.display = 'none';
       warningEl.textContent = '';
     }
+    warningEl.textContent = placesNow(warningEl.textContent);
   }
 
   const footerRequiredEl = document.querySelector('#footer-required-space');
@@ -477,7 +515,7 @@ export async function refreshLaunchGuard(state) {
     footerRequiredEl.style.color = insufficientSpace ? 'var(--danger)' : 'var(--ok)';
   }
 
-  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, agrFpsMissing, windowsDriveShort };
+  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, bannedCount, pathsMissing, agrFpsMissing, windowsDriveShort };
 }
 
 // ── Custom Engine Commands (Init / Before-After) ──────────────────────────────
@@ -775,9 +813,10 @@ export function showCaptureRoomLine(room) {
  * `capture_clip_ready` payload; one from another batch is ignored.
  */
 export function markClipCaptured(clip) {
-  if (!clip || !lastDispatch || clip.session_id !== lastDispatch.sessionId) return;
+  const dispatch = clip && dispatches.of(clip.session_id);
+  if (!dispatch) return;
   const takeIndex = currentGetTakeIndex ? currentGetTakeIndex() : null;
-  const { advanced, markCleared } = markBlockCaptured(clip, lastDispatch, takeIndex);
+  const { advanced, markCleared } = markBlockCaptured(clip, dispatch, takeIndex);
   if ((advanced > 0 || markCleared) && currentOnStatusChange) currentOnStatusChange();
 }
 
@@ -993,8 +1032,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           // Without the engine's pointers at the log (#534); the log has them.
           const errorBody = STRINGS.CAPTURE.captureErrorToast(uiStatusText(payload.status) || STRINGS.CAPTURE.CAPTURE_ERROR_STATUS_DEFAULT);
           showToast(errorBody, "error");
-          notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
-        } else if (kind === 'cancelled' || kind === 'room_stop') {
+          notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, placesNow(errorBody));
+        } else if (kind !== 'completed') {
           const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
           if (t.notifyTitle) notify('error', t.notifyTitle, t.text);
         } else {
@@ -1080,7 +1119,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   if (!unlistenTakesVerified) {
     listen('capture_takes_verified', (event) => {
       const payload = event.payload || {};
-      batchVerified(payload, lastDispatch);
+      const dispatch = dispatches.of(payload.session_id);
+      batchVerified(payload, dispatch);
       const blocks = payload.blocks || [];
       const total = payload.total_count ?? blocks.length;
       const captured = payload.captured_count ?? 0;
@@ -1096,7 +1136,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (!block.captured) return;
         // The batch's settings ride once on the payload, not on every block.
         const withSettings = { ...block, capture_settings: payload.capture_settings };
-        const marked = markBlockCaptured(withSettings, lastDispatch, takeIndex, payload.capture_fps);
+        const marked = markBlockCaptured(withSettings, dispatch, takeIndex, payload.capture_fps);
         advanced += marked.advanced;
         markCleared ||= marked.markCleared;
       });
@@ -1105,22 +1145,23 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       if (total === 0) return;
 
       // The captured highlights are done: untick them (short ones stay).
-      if (lastDispatch) {
+      if (dispatch && !dispatch.oneAlone) {
         createBatchUntick({
           getDemos: () => (currentGetState ? currentGetState() : null)?.currentScannedDemos || [],
           onSelectionChange: () => { if (currentOnStatusChange) currentOnStatusChange(); },
         }).apply({
-          streak_uids: lastDispatch.streaks.map((streak, i) => streakUid(lastDispatch.demoPaths[i], streak)),
+          streak_uids: dispatch.streaks.map((streak, i) => streakUid(dispatch.demoPaths[i], streak)),
           blocks,
         });
       }
 
-      if (advanced > 0 || markCleared) {
+      // A clip captured again was Captured before, and has a new take to show and save.
+      if (advanced > 0 || markCleared || (dispatch?.oneAlone && captured > 0)) {
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }
 
-      const marked = batchMarkedText(lastDispatch);
+      const marked = batchMarkedText(dispatch);
       if (captured < total) {
         // An info toast when a Cancel is all that left clips without a take (#1434).
         const toast = takesShortfallToast(payload, captured, total);
@@ -1132,12 +1173,12 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         showToast(`${STRINGS.CAPTURE.allTakesVerified(total)}${marked}`, 'success');
       }
       // Which highlights the game's failed and short clips are (#1401).
-      clipVerdictToasts(payload, lastDispatch).forEach((t) => showToast(t.text, t.type, 12000));
+      clipVerdictToasts(payload, dispatch).forEach((t) => showToast(t.text, t.type, 12000));
 
       // "When a batch finishes" (#440) — a no-op unless that is set to finish
       // clips. After the status flip above, so the take index already maps
       // each take back to its highlights when its render lands.
-      requestFinishClips(payload, lastDispatch?.captureMode);
+      requestFinishClips(payload, dispatch?.captureMode);
     }).then(unlistenFn => {
       unlistenTakesVerified = unlistenFn;
     }).catch(err => {
@@ -1165,7 +1206,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           demo.streaks.forEach(streak => {
             // Opt-in model (detail_pane.js) — see computeRequiredCaptureBytes above.
             // A Skip highlight is locked out even if something ticked it (#44).
-            if (streak.selected === true && !isSkipped(streak)) {
+            if (isPicked(streak) && !isSkipped(streak)) {
               selectedStreaks.push(streak);
               selectedDemoPaths.push(demo.path);
             }
@@ -1181,14 +1222,18 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     const settings = batchSettingsPayload(state);
     if (!settings) return null;
     // kill_gaps: the take labels name the speed sped-up gaps played at (#831).
-    lastDispatch = { sessionId, streaks: selectedStreaks, demoPaths: selectedDemoPaths, kill_gaps: settings.kill_gaps };
+    const dispatch = { sessionId, streaks: selectedStreaks, demoPaths: selectedDemoPaths, kill_gaps: settings.kill_gaps };
+    dispatches.add(dispatch);
     // The finish step (#440) picks its codec by the mode this batch used.
-    lastDispatch.captureMode = settings.capture_mode;
+    dispatch.captureMode = settings.capture_mode;
+    // A clip captured alone was not taken for its tick, so its tick stays.
+    dispatch.oneAlone = isOneAlone();
     // The rate the mode really records at, for the take's capture history (#439).
-    lastDispatch.captureFps = captureRateOf(settings.capture_mode, settings);
+    dispatch.captureFps = captureRateOf(settings.capture_mode, settings);
     return {
       ...settings,
       streaks: selectedStreaks,
+      one_alone: dispatch.oneAlone,
       // Recorded in the batch's manifest, so a batch that outlives Studio can
       // still be mapped back to these highlights when it reopens (#545).
       streak_uids: selectedStreaks.map((streak, i) => streakUid(selectedDemoPaths[i], streak)),
@@ -1263,6 +1308,11 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           // and it should not arrive behind a modal about closing their game.
           if (guard.noHighlightsSelected) {
             stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+          } else if (guard.bannedCount > 0) {
+            // These two grey Start out, but a batch Studio starts itself gets here.
+            stopWith(STRINGS.CAPTURE.bannedCommandsWarning(guard.bannedCount));
+          } else if (guard.pathsMissing) {
+            stopWith(STRINGS.CAPTURE.PATHS_MISSING_WARNING);
           } else if (guard.agrFpsMissing) {
             stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
           } else if (guard.windowsDriveShort) {
@@ -1290,7 +1340,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         ? await pickedDemosPresent({ onProgress: (p) => precheck.step('demos', p?.done, p?.total) })
         : true;
       if (demosReady !== true) {
-        if (demosReady === false) stopWith(STRINGS.CAPTURE.DEMOS_MISSING_NOT_STARTED);
+        if (demosReady === false) stopWith(isOneAlone() ? STRINGS.CAPTURE.DEMO_OF_ONE_MISSING : STRINGS.CAPTURE.DEMOS_MISSING_NOT_STARTED);
         return;
       }
       // Copying demos from Google Drive takes minutes and fills a drive (#1993).
@@ -1299,7 +1349,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       precheck.step('maps');
       // A demo damaged before its map starts never loads, and the batch would
       // wait minutes on it: it is left out and named (#2228).
-      const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some((st) => st.selected === true));
+      const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some(isPicked));
       const ticked = tickedOf(state);
       let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
@@ -1343,8 +1393,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       try {
         await validatePaths(activePayload.hlae_path, activePayload.game_path);
       } catch (err) {
-        console.error("Executable path validation failed:", err);
-        stopWith(String(err));
+        await showBrokenPath(String(err), activePayload.hlae_path);
+        precheck.stop(String(err));
         return;
       }
       // A map missing a WAD file stops the game as it loads (#1592).
