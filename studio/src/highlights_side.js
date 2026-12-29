@@ -85,7 +85,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensur
   // streak -> its clip, per demo, for those the Clips page lists; read again before
   // each draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
-  const openLineMenu = createHighlightMenu(ensureDemoFiles);
+  const lineMenu = createHighlightMenu(ensureDemoFiles);
   const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips });
 
   const clipsOf = (demo) => {
@@ -189,7 +189,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensur
     const lines = createHighlightLines({
       clipOf: (demo, streak) => clipsOf(demo).get(streak) ?? null,
       openInClips: showClips,
-      openMenu: openLineMenu,
+      openMenu: lineMenu.open,
       onChange() {
         clips = new Map();
         refreshFoot();
@@ -205,6 +205,8 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensur
         const paths = ({ demos }) => demos.map((demo) => demo.path).join('\n');
         startAtTop ||= paths(view) !== paths(shown);
         shown = view;
+        // Once this draw's list is in the page.
+        queueMicrotask(lineMenu.closeIfLineGone);
         fillHeader(view);
         refreshFoot();
         goToTop();
@@ -212,6 +214,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensur
       },
     });
     undo.push(() => {
+      lineMenu.close();
       reviewMode.setAnswersLook(null);
       reword(sayToday);
       setDetailLook(null);

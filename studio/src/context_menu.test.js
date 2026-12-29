@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { clampToViewport, normalizeItems, itemState, nextIndex } from './context_menu.js';
+import { describe, it, expect, vi } from 'vitest';
+import { SAME_KEY_PRESS_MS, clampToViewport, normalizeItems, itemState, nextIndex, onMenuAsked } from './context_menu.js';
 
 const view = { width: 800, height: 600 };
 const size = { width: 200, height: 300 };
@@ -58,5 +58,62 @@ describe('nextIndex', () => {
   });
   it('is -1 when nothing can be chosen', () => {
     expect(nextIndex([{ label: 'a', disabled: true }], -1, 1)).toBe(-1);
+  });
+});
+
+describe('onMenuAsked', () => {
+  /** A node with its menu asked for by `ask`; press(type, event) sends it an event. */
+  function asked() {
+    const heard = {};
+    const ask = vi.fn();
+    onMenuAsked({ addEventListener: (type, handler) => { heard[type] = handler; } }, ask);
+    const press = (type, event = {}) => {
+      const e = { target: button, clientX: 40, clientY: 50, preventDefault: vi.fn(), ...event };
+      heard[type](e);
+      return e;
+    };
+    return { ask, press };
+  }
+  const element = (tag) => ({ matches: (selector) => selector.split(', ').includes(tag), getBoundingClientRect: () => ({ left: 10, bottom: 30 }) });
+  const button = element('button');
+  const MENU = { key: 'ContextMenu' };
+
+  it('a right click asks at the pointer', () => {
+    const { ask, press } = asked();
+    expect(press('contextmenu').preventDefault).toHaveBeenCalled();
+    expect(ask.mock.calls).toEqual([[{ at: { x: 40, y: 50 }, byKey: false }]]);
+  });
+
+  it.each([['the Menu key', MENU], ['Shift+F10', { key: 'F10', shiftKey: true }]])('%s asks under what has the focus', (_, key) => {
+    const { ask, press } = asked();
+    press('keydown', key);
+    expect(ask.mock.calls).toEqual([[{ at: { x: 10, y: 34 }, byKey: true }]]);
+  });
+
+  it('another key, F10 alone included, asks for nothing', () => {
+    const { ask, press } = asked();
+    expect(press('keydown', { key: 'F10' }).preventDefault).not.toHaveBeenCalled();
+    press('keydown', { key: 'Enter' });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('a menu key\'s own contextmenu event asks no second time, and a later right click does', () => {
+    vi.useFakeTimers();
+    const { ask, press } = asked();
+    press('keydown', MENU);
+    press('contextmenu');
+    expect(ask).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(SAME_KEY_PRESS_MS);
+    press('contextmenu');
+    expect(ask).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it.each(['input', 'textarea'])('leaves an %s its own right click and keys', (tag) => {
+    const { ask, press } = asked();
+    const target = element(tag);
+    expect(press('contextmenu', { target }).preventDefault).not.toHaveBeenCalled();
+    press('keydown', { target, ...MENU });
+    expect(ask).not.toHaveBeenCalled();
   });
 });

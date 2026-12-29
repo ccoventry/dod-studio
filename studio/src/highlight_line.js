@@ -34,6 +34,12 @@ function say(node, text) {
   node.hidden = !text;
 }
 
+/** Writes `text` in `node` only when it says something else: written again, a word that
+ *  is selected to be copied is no longer selected. */
+function write(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function killBox(className, label) {
   const box = el('input', className);
   box.type = 'number';
@@ -222,9 +228,9 @@ export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }
       node,
       note,
       refresh() {
-        time.textContent = clockFloor(highlightStartSeconds(streak, part.tickrate));
-        length.textContent = durationText(highlightDurationSeconds(streak, part.tickrate));
-        weapons.textContent = weaponsText(streak);
+        write(time, clockFloor(highlightStartSeconds(streak, part.tickrate)));
+        write(length, durationText(highlightDurationSeconds(streak, part.tickrate)));
+        write(weapons, weaponsText(streak));
         weapons.title = streak.timeline_string || '';
         say(cut, cutText(streak));
         tags.innerHTML = highlightTagsHtml(streak);
@@ -326,12 +332,18 @@ export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }
       ...where, node: item, clip: clipOf(part, streak), on: { openInClips: () => openInClips(streak), setTick, openNote },
     }));
     // The words open it too, unless that press selected some of them to copy.
-    [number, kills, words.node].forEach((node) => node.addEventListener('click', (e) => {
-      if (String(window.getSelection())) return;
-      const note = words.note.contains(e.target);
-      setOpen(!opened.has(streak));
-      if (note) open?.node.querySelector('.streak-notes-input').focus();
-    }));
+    [number, kills, words.node].forEach((node) => {
+      // What an earlier press selected stays so after one on what can't be selected.
+      node.addEventListener('pointerdown', (e) => {
+        if (e.button === 0 && !e.target.closest('.highlights-what')) window.getSelection().removeAllRanges();
+      });
+      node.addEventListener('click', (e) => {
+        if (String(window.getSelection())) return;
+        const note = words.note.contains(e.target);
+        setOpen(!opened.has(streak));
+        if (note) open?.node.querySelector('.streak-notes-input').focus();
+      });
+    });
     setOpen(opened.has(streak));
     return { item, refresh };
   }

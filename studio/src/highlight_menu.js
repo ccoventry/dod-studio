@@ -16,22 +16,25 @@ const S = STRINGS.HIGHLIGHTS_SIDE;
 
 /**
  * @param {(demos) => Promise<boolean>} ensureDemoFiles  demo_file_recheck.js's ensurePresent
- * @returns {(row, opts) => void}  Opens the menu on detail_pane.js's `row`. `opts` has its
- *   clip (or null); node, the line it is on, outlined meanwhile; at and byKey, as
- *   onMenuAsked tells them; and `on`, what the line itself does: openInClips(),
- *   setTick(on) and openNote().
+ * @returns {{ open: (row, opts) => void, close: () => void, closeIfLineGone: () => void }}
+ *   open() is on detail_pane.js's `row`. `opts` has its clip (or null); node, the line it
+ *   is on, outlined meanwhile; at and byKey, as onMenuAsked tells them; and `on`, what the
+ *   line itself does: openInClips(), setTick(on) and openNote(). closeIfLineGone() after
+ *   the list was drawn: on a line that left the page its items would do nothing.
  */
 export function createHighlightMenu(ensureDemoFiles) {
   const menu = createContextMenu();
   const file = createDemoFileActions(ensureDemoFiles);
-  return ({ part, streak, rowNum, same }, { clip, node, at, byKey, on }) => {
+  let line = null;
+
+  function open({ part, streak, rowNum, same }, { clip, node, at, byKey, on }) {
     const time = clockFloor(highlightStartSeconds(streak, part.tickrate));
     const facts = {
       demo: part, streak, clip, time,
       offer: tickOffer(streak, clip),
       tickTitle: handTickTitle(same, streak) || S.TICK_FOR_CAPTURE_TITLE,
     };
-    node.classList.add('context-target');
+    // First, as it closes the one that is open.
     menu.open({
       at,
       items: highlightMenuItems(facts, {
@@ -42,7 +45,16 @@ export function createHighlightMenu(ensureDemoFiles) {
       }),
       label: STRINGS.CONTEXT_MENU.label(S.numbered(rowNum)),
       focusFirst: byKey,
-      onClose: () => node.classList.remove('context-target'),
+      onClose() {
+        node.classList.remove('context-target');
+        line = null;
+      },
     });
-  };
+    line = node;
+    node.classList.add('context-target');
+  }
+
+  const close = () => menu.close();
+  const closeIfLineGone = () => { if (line && !line.isConnected) close(); };
+  return { open, close, closeIfLineGone };
 }

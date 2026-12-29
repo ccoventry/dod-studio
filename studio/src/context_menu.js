@@ -62,7 +62,7 @@ export function nextIndex(items, from, dir) {
 }
 
 /** How long after a menu key's keydown the contextmenu event that it raises can come. */
-const SAME_KEY_PRESS_MS = 600;
+export const SAME_KEY_PRESS_MS = 600;
 
 /**
  * Has `node` ask for its menu: `ask({ at, byKey })` on a right click in it, and on the

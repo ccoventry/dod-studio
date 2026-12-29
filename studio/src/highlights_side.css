@@ -169,7 +169,17 @@ html.new-ui #detail-pane #detail-streaks-list:has(> .highlights-item) {
 .highlights-item.context-target {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
-  border-radius: 12px;
+}
+
+/* In the list's own corners. */
+.highlights-item.context-target:first-child {
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
+}
+
+.highlights-item.context-target:last-child {
+  border-bottom-left-radius: 11px;
+  border-bottom-right-radius: 11px;
 }
 
 .highlights-line {

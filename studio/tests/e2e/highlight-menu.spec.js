@@ -2,16 +2,27 @@
 // (highlight_menu.js, #1111), in the real app shell. Which items it has and why one is
 // dimmed is highlight_menu_items.test.js's; what is under a line new-highlights-side.spec.js's.
 import { test, expect } from './fixtures.js';
-import { NAMES, bootSide, makeDemos } from './new-highlights-side-data.js';
+import { bootList } from './new-demos-list-data.js';
+import { NAMES, bootSide, makeDemos, makeHalf, openDemo } from './new-highlights-side-data.js';
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
 const lines = (page) => page.locator('#detail-streaks-list .highlights-item');
 const words = (line) => line.locator('.highlights-words');
 const menu = (page) => page.locator('.context-menu');
-const item = (page, label) => menu(page).getByRole('menuitem', { name: label });
+const item = (page, label) => menu(page).getByRole('menuitem', { name: label, exact: true });
 const active = (page) => menu(page).locator('.context-menu-item.active');
+const selected = (page) => page.evaluate(() => String(window.getSelection()));
 const calls = (page, cmd) => page.evaluate((name) => window.__mockInvocations.filter((i) => i.cmd === name).map((i) => i.args), cmd);
+
+/** Drags over `line`'s time. */
+async function selectTime(page, line) {
+  const box = await line.locator('.highlights-time').boundingBox();
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 1, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+}
 
 test('a right click anywhere on a line opens its menu, and changes nothing by itself', async ({ page }) => {
   await bootSide(page);
@@ -36,13 +47,37 @@ test('Copy Time copies the time the line says, which can be selected too', async
   await item(page, 'Copy Time (6:50)').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('6:50');
   await expect(page.locator('.toast').last()).toContainText('Time copied to clipboard.');
-  const box = await line.locator('.highlights-time').boundingBox();
-  await page.mouse.move(box.x + 1, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width + 1, box.y + box.height / 2, { steps: 4 });
-  await page.mouse.up();
-  expect(await page.evaluate(() => String(window.getSelection()))).toBe('6:50');
+  await selectTime(page, line);
+  expect(await selected(page)).toBe('6:50');
   await expect(line).not.toHaveClass(/highlights-is-open/);
+  // Left selected, it keeps no other press from opening a line.
+  const other = lines(page).nth(3);
+  await other.locator('.highlights-badge').click();
+  await expect(other).toHaveClass(/highlights-is-open/);
+  await selectTime(page, line);
+  await other.locator('.highlights-number').click();
+  await expect(other).not.toHaveClass(/highlights-is-open/);
+});
+
+test('a time selected right after a note was typed stays selected', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(1);
+  await line.locator('.highlights-arrow').click();
+  await line.locator('.streak-notes-input').fill('Two with one bullet');
+  await selectTime(page, line);
+  await expect.poll(() => page.evaluate(() => document.querySelector('.shell-unsaved-dot').checkVisibility())).toBe(true);
+  // Longer than a typed note waits before the line is drawn again.
+  await page.waitForTimeout(600);
+  expect(await selected(page)).toBe('6:50');
+});
+
+test('the menu goes with its line when the list is made again', async ({ page }) => {
+  await bootSide(page);
+  await words(lines(page).first()).click({ button: 'right' });
+  // By script, as a scan or another project would: no press closes the menu first.
+  await page.evaluate((name) => [...document.querySelectorAll('.demo-card')].find((card) => card.textContent.includes(name)).click(), NAMES.NONE);
+  await expect(lines(page)).toHaveCount(0);
+  await expect(menu(page)).toHaveCount(0);
 });
 
 test('Add a note opens the line in its note, and Edit the note goes to the one there', async ({ page }) => {
@@ -78,7 +113,7 @@ test('Tick for capture puts it on the Clips page, and Open in Clips opens it the
   await words(line).click({ button: 'right' });
   await item(page, 'Open in Clips').click();
   await expect(page.locator('.shell-item[data-page="clips"]')).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.clip-is-open')).toHaveCount(1);
+  await expect(page.locator('.clip-is-open')).toContainText('Garand ×2');
 });
 
 test('the folder and the Analyzer are of the demo the highlight is in', async ({ page }) => {
@@ -91,6 +126,39 @@ test('the folder and the Analyzer are of the demo the highlight is in', async ({
   await item(page, 'Open in Demo Analyzer').click();
   await expect(page.locator('#analyzer-tab-content')).toBeVisible();
   expect(JSON.stringify(await page.evaluate(() => window.__mockInvocations.filter((i) => /analy/.test(i.cmd))))).toContain(NAMES.AVALANCHE);
+});
+
+test('on a half in parts, the folder is of the part the highlight is in', async ({ page }) => {
+  await bootList(page, { demos: makeHalf(), half: true });
+  await page.locator('#queue-attention-review-btn').click();
+  await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await openDemo(page, 'half_part_1.dem');
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => true); });
+  await words(lines(page).nth(2)).click({ button: 'right' });
+  await item(page, 'Open Folder in Explorer').click();
+  await expect.poll(() => calls(page, 'reveal_in_explorer')).toEqual([{ path: makeHalf()[1].path }]);
+});
+
+test('a demo whose file has gone since is said to be missing, and nothing is opened', async ({ page }) => {
+  await bootSide(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => false); });
+  await words(lines(page).first()).click({ button: 'right' });
+  await item(page, 'Open Folder in Explorer').click();
+  await expect(page.locator('.toast').filter({ hasText: NAMES.AVALANCHE })).toBeVisible();
+  expect(await calls(page, 'reveal_in_explorer')).toEqual([]);
+  await words(lines(page).first()).click({ button: 'right' });
+  await expect(item(page, 'Open Folder in Explorer')).toHaveAttribute('aria-disabled', 'true');
+  await expect(item(page, 'Open in Demo Analyzer')).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('the keys open it from a button under an open line too', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(4);
+  await line.locator('.highlights-arrow').click();
+  await line.getByRole('button', { name: 'Tick for capture' }).focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu(page)).toHaveAccessibleName('Actions for Highlight 5');
 });
 
 for (const key of ['Shift+F10', 'ContextMenu']) {
