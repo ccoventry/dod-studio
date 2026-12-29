@@ -70,9 +70,12 @@ test('each line opens its page, is the one marked and names the page on top', as
     await expect(sidebar(page).locator('[aria-current="page"]')).toHaveCount(1);
     await expect(line(page, id)).toHaveAttribute('aria-current', 'page');
   }
-  // The one page with nothing to open yet says so.
-  await expect(line(page, 'map-lighting')).toBeDisabled();
-  await expect(line(page, 'map-lighting')).toHaveAttribute('title', /isn't built yet/);
+  // All listed, under two names, and none that can't be opened.
+  await expect(sidebar(page).locator('.shell-group')).toHaveText(['Studio', 'Tools']);
+  await expect(sidebar(page).locator('.shell-nav .shell-item-label')).toHaveText([
+    'Demos', 'Clips', 'Blender', 'Players and sprays', 'HD textures', 'Analyzer', 'Auditor', 'Overviews',
+  ]);
+  for (const item of await sidebar(page).locator('.shell-nav .shell-item').all()) await expect(item).toBeEnabled();
 });
 
 test('the sidebar follows a page something else opened', async ({ page }) => {

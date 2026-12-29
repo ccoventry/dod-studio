@@ -7,30 +7,27 @@ const ids = (group) => group.pages.map((p) => p.id);
 describe('shellPages', () => {
   it('lists every page in its group, with Settings at the foot', () => {
     const { groups, foot } = shellPages(TABS);
-    expect(groups.map((g) => g.label)).toEqual(['Studio', 'Studio tools', 'Tools']);
+    expect(groups.map((g) => g.label)).toEqual(['Studio', 'Tools']);
     expect(groups.map(ids)).toEqual([
-      ['demos', 'clips', 'blender'],
-      ['players', 'map-lighting', 'hd-textures'],
-      ['analyzer', 'auditor', 'overviews'],
+      ['demos', 'clips'],
+      ['blender', 'players', 'hd-textures', 'analyzer', 'auditor', 'overviews'],
     ]);
     expect(foot.map((p) => p.id)).toEqual(['settings']);
   });
 
   it('puts a top tab it does not know at the end of Tools under its own name, and only there', () => {
     const { groups } = shellPages([...TABS, { nav: 'commands', label: 'Commands' }]);
-    const tools = groups[2].pages;
-    expect(tools.map((p) => p.id)).toEqual(['analyzer', 'auditor', 'overviews', 'commands']);
-    expect(tools[3]).toMatchObject({ label: 'Commands', opens: { nav: 'commands' } });
+    const tools = groups[1].pages;
+    expect(tools.map((p) => p.id)).toEqual(['blender', 'players', 'hd-textures', 'analyzer', 'auditor', 'overviews', 'commands']);
+    expect(tools.at(-1)).toMatchObject({ label: 'Commands', opens: { nav: 'commands' } });
     expect(ids(groups[0])).not.toContain('commands');
     // The list the next call starts from is untouched.
-    expect(ids(shellPages(TABS).groups[2])).toEqual(['analyzer', 'auditor', 'overviews']);
+    expect(ids(shellPages(TABS).groups[1])).not.toContain('commands');
   });
 
-  it('a page that opens nothing says why', () => {
-    const pages = shellPages(TABS).groups.flatMap((g) => g.pages);
-    const closed = pages.filter((p) => !p.opens);
-    expect(closed.map((p) => p.id)).toEqual(['map-lighting']);
-    expect(closed[0].reason).toMatch(/isn't built yet/);
+  it('lists only pages that open', () => {
+    const { groups, foot } = shellPages(TABS);
+    expect([...groups.flatMap((g) => g.pages), ...foot].filter((p) => !p.opens)).toEqual([]);
   });
 });
 
@@ -53,7 +50,7 @@ describe('pageAt', () => {
 
 it('Settings leaves the Players tab for the last tab of its own, and keeps any other', () => {
   const { groups, foot: [settings] } = shellPages(TABS);
-  const [demos, players] = [groups[0].pages[0], groups[1].pages[0]];
+  const [demos, players] = ['demos', 'players'].map((id) => groups.flatMap((g) => g.pages).find((p) => p.id === id));
   expect(configTabFor(settings, 'tab-players', 'tab-timing')).toBe('tab-timing');
   expect(configTabFor(settings, 'tab-paths', 'tab-timing')).toBe(null);
   expect(configTabFor(players, 'tab-paths', 'tab-paths')).toBe('tab-players');
