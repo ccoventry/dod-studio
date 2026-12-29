@@ -57,9 +57,9 @@
 //! (and so any HUD sprite) loads; [`poll`] then writes the `nop`s while the
 //! cvar is on and puts the `jnp` back while it is off. The engine keeps an
 //! uploaded sprite for the whole session, so a change reaches only sprites
-//! loaded after it: the switch is for setting before the first demo (the
-//! Settings tab saves it for the next start). `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0`
-//! leaves the code alone for the session, whatever the cvar says.
+//! loaded after it: the switch is for setting before the first demo, in
+//! `autoexec.cfg`. `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` leaves the code alone for
+//! the session, whatever the cvar says.
 
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -146,11 +146,11 @@ pub fn install() {
                     "sprite_blend: {build} hw.dll -- found the upload-time gl_spriteblend check (jnp at +{rva:#x}); {NAME} 1 removes it (#467)"
                 ))
             };
-            // At 1 (its default, or saved), the cvar starts at 1
-            // (`studio_panel::READ_AT_START`):
-            // write the nops now, before a demo named at launch uploads its
-            // first sprite, from this start-up call that writes the other
-            // install-time patches, before the engine runs a frame.
+            // The cvar starts at 1, its default: write the nops now, before a
+            // demo named at launch uploads its first sprite, from this
+            // start-up call that writes the other install-time patches, before
+            // the engine runs a frame. A config's 0 puts the stock bytes back
+            // at the first `poll` after it runs.
             poll();
         }
         Err(why) => unsafe {

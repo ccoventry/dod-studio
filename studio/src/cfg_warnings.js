@@ -44,6 +44,7 @@ const EMPTY = {
   fatalCvars: [],
   renamed: [],
   configCfgWritable: false,
+  savedInGame: [],
 };
 
 let report = EMPTY;
@@ -105,8 +106,6 @@ export function describeSource(v, cvar) {
       return STRINGS.CFG.sourceExec(v.file, v.line);
     case 'initial':
       return STRINGS.CFG.SOURCE_INITIAL;
-    case 'studioSettings':
-      return STRINGS.CFG.sourceStudioSettings(v.line);
     case 'app':
       return STRINGS.CFG.sourceApp(placesNow(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING));
     case 'before':
@@ -219,6 +218,7 @@ function render() {
   const fatalCvars = report?.fatalCvars ?? [];
   const configCfgWritable = report?.configCfgWritable ?? false;
   const renamed = report?.renamed ?? [];
+  const savedInGame = report?.savedInGame ?? [];
   // A renamed name shows under the list it was typed in; config lines go
   // with Initial Commands, like the other config findings.
   const renamedScheduled = renamed.filter((r) => r.source === 'Scheduled Commands');
@@ -281,6 +281,14 @@ function render() {
   // goldsrc-hooks/src/old_names.rs, which set nothing (#1877).
   if (renamedInit.length > 0) {
     initParts.push(renamedSection(renamedInit));
+  }
+  // Values the game had at every start until its Settings tab stopped saving
+  // (#1825): without them a clip looks different, and nothing else says so.
+  if (savedInGame.length > 0) {
+    const rows = savedInGame
+      .map((s) => `<li><code>${escapeHtml(STRINGS.CFG.savedInGameRow(s.cvar, s.value))}</code></li>`)
+      .join('');
+    initParts.push(section(STRINGS.CFG.SAVED_IN_GAME_TITLE, STRINGS.CFG.SAVED_IN_GAME_ADVICE, rows, 'var(--warn-salmon)'));
   }
   if (unseen.length > 0) {
     const rows = unseen

@@ -38,9 +38,8 @@ const PIPE_WAIT: Duration = Duration::from_secs(90);
 /// opens while the engine is still starting.
 const SETTLE: Duration = Duration::from_secs(5);
 /// After `viewdemo`, how long before the Highlights tab is opened. With
-/// `ds_ui_viewdemo_in_panel 1`, `viewdemo` opens the window on its
-/// Playback tab a frame after the command runs, so a tab command sent in
-/// the same message loses to it.
+/// `ds_ui_viewdemo_in_panel 1`, `viewdemo` opens the window itself a few
+/// frames after the command runs, once the demo player's bar is up.
 const TAB_AFTER: Duration = Duration::from_secs(3);
 
 /// Which file a refusal names: the demo the player picked, or Studio's own

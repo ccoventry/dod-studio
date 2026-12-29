@@ -251,17 +251,14 @@ pub fn install() {
         crate::overview_speaker::CVAR.set(speaker);
     }
     // On by default, a fault fix (#2042): `1` holds a model the game turns
-    // round for a frame (#927), which nobody would choose to see. Like every
-    // fault fix, registered at its saved value (`studio_panel::READ_AT_START`).
-    let flicker = crate::studio_panel::start_value(crate::strafe_twitch::NAME);
-    if let Some(flicker) = register(crate::strafe_twitch::NAME, &flicker) {
+    // round for a frame (#927), which nobody would choose to see.
+    if let Some(flicker) = register(crate::strafe_twitch::NAME, "1") {
         crate::strafe_twitch::FIX_MODEL_FLICKER.set_cvar(flicker);
     }
     // On by default (#2042): `1` drops a reset recorded for another player's
     // weapon switch (#1768). Read only while match POV drives the view, so
     // match POV switches it; `0` keeps the recorded resets, for a diagnosis.
-    let skip = crate::studio_panel::start_value(crate::anim_fix::RECORDED_RESETS_NAME);
-    if let Some(skip) = register(crate::anim_fix::RECORDED_RESETS_NAME, &skip) {
+    if let Some(skip) = register(crate::anim_fix::RECORDED_RESETS_NAME, "1") {
         crate::anim_fix::SKIP_RECORDED_RESETS.set_cvar(skip);
     }
     // Off by default (#1822); `1` plays the rounds a demo left silent
@@ -359,31 +356,27 @@ pub fn install() {
     }
     // On by default, a fault fix (#2042); `1` redraws a demo recorded on an
     // older build of its map (#1540).
-    let old_build = crate::studio_panel::start_value(crate::map_old_build::NAME);
-    if let Some(cvar) = register(crate::map_old_build::NAME, &old_build) {
+    if let Some(cvar) = register(crate::map_old_build::NAME, "1") {
         crate::map_old_build::SETTING.set_cvar(cvar);
     }
     // Every change to a demo's picture is opt-in, each with its own switch
     // (#1822), except the fault fixes, on by default and still switches: the
-    // dark first demo (#1933, `READ_AT_START`), the stuck pitch (#1958), and
-    // #2042's relight on a gamma change, map models under `dem_forcehltv`,
-    // chase culling and dark sprites (`READ_AT_START`).
+    // dark first demo (#1933), the stuck pitch (#1958), and #2042's relight
+    // on a gamma change, map models under `dem_forcehltv`, chase culling and
+    // dark sprites.
     // Each is read where its fix acts: the lightmap detour and
     // flush at a map load or gamma change, the sprite upload patch by
-    // `sprite_blend::poll`, the rest every frame. The fault fixes start at
-    // their saved value (`studio_panel::READ_AT_START`): the saved settings
-    // are otherwise applied at the first frame, after a demo named at launch
-    // has loaded its map and after that frame has read each of them.
-    let lightmap_gamma = crate::studio_panel::start_value(crate::lightmap_gamma::NAME);
-    if let Some(cvar) = register(crate::lightmap_gamma::NAME, &lightmap_gamma) {
+    // `sprite_blend::poll`, the rest every frame. A `0` in
+    // `autoexec.cfg` is in force before any of them; one in `config.cfg`, or
+    // a config it runs, comes after the map load of a demo named on the
+    // launch line (docs/goldsrc_dod_quirks.md, "Command Precedence").
+    if let Some(cvar) = register(crate::lightmap_gamma::NAME, "1") {
         crate::lightmap_gamma::SETTING.set_cvar(cvar);
     }
-    let relight = crate::studio_panel::start_value(crate::lightmap_rebuild::NAME);
-    if let Some(cvar) = register(crate::lightmap_rebuild::NAME, &relight) {
+    if let Some(cvar) = register(crate::lightmap_rebuild::NAME, "1") {
         crate::lightmap_rebuild::SETTING.set_cvar(cvar);
     }
-    let env_models = crate::studio_panel::start_value(crate::env_models::NAME);
-    if let Some(cvar) = register(crate::env_models::NAME, &env_models) {
+    if let Some(cvar) = register(crate::env_models::NAME, "1") {
         crate::env_models::SETTING.set_cvar(cvar);
     }
     if let Some(cvar) = register(crate::spectator_hud::NAME, "0") {
@@ -392,15 +385,13 @@ pub fn install() {
     if let Some(cvar) = register(crate::spectator_stuck_pitch::NAME, "1") {
         crate::spectator_stuck_pitch::SETTING.set_cvar(cvar);
     }
-    let chase = crate::studio_panel::start_value(crate::spectator_chase_pvs::NAME);
-    if let Some(cvar) = register(crate::spectator_chase_pvs::NAME, &chase) {
+    if let Some(cvar) = register(crate::spectator_chase_pvs::NAME, "1") {
         crate::spectator_chase_pvs::SETTING.set_cvar(cvar);
     }
     if let Some(cvar) = register(crate::pov_map_keys::NAME, "0") {
         crate::pov_map_keys::SETTING.set_cvar(cvar);
     }
-    let sprite_blend = crate::studio_panel::start_value(crate::sprite_blend::NAME);
-    if let Some(cvar) = register(crate::sprite_blend::NAME, &sprite_blend) {
+    if let Some(cvar) = register(crate::sprite_blend::NAME, "1") {
         crate::sprite_blend::SETTING.set_cvar(cvar);
     }
     if let Some(cvar) = register(crate::weapon_list::NAME, "0") {

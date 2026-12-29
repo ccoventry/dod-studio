@@ -159,7 +159,7 @@ unsafe extern "C" fn wrapped_viewdemo() {
     // A bare viewdemo brings a closed VCR bar back without restarting the
     // demo (or prints its usage with none loaded). With
     // ds_ui_viewdemo_in_panel it does that, so the bar can lend its slider
-    // again, and then opens the DoD Studio window on Playback.
+    // again, and then opens the DoD Studio window.
     if crate::cmd_list::args().is_empty() && crate::studio_panel::viewdemo_in_panel() {
         unsafe { call_real(&REAL_VIEWDEMO) };
         crate::studio_panel::bare_viewdemo();

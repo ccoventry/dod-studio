@@ -49,7 +49,7 @@ pub enum Holder {
     /// One of the hidden Load Demo windows that lend the Demos and
     /// Highlights tabs their list and Load / Go button, while it holds them.
     LendingList,
-    /// DoD Studio's in-game window's Playback tab.
+    /// DoD Studio's in-game window's playback strip.
     PlaybackTab,
     /// Its Demos or Highlights tab (the borrowed Load / Go button).
     ListTab,
@@ -60,13 +60,13 @@ pub enum Holder {
 pub const VCR_BAR: &str = "DemoPlayerDialog";
 pub const LOAD_DEMO: &str = "DemoPlayerFileDialog";
 
-/// The time slider, lent to the Playback tab while that setting is on.
+/// The time slider, lent to the playback strip while that setting is on.
 const TIME_SLIDER: &str = "TimeSlider";
 /// The Load Demo window's button, lent (as Load or Go) to the Demos and
 /// Highlights tabs.
 const LOAD_BUTTON: &str = "LoadButton";
 
-/// The Playback tab's controls that seek, pause, change speed or load
+/// The playback strip's controls that seek, pause, change speed or load
 /// (`ui/Playback.res`). Clear decals and "use this tab" stay.
 const PLAYBACK_LOCKED: &[&str] = &[
     "startButton",
@@ -78,7 +78,6 @@ const PLAYBACK_LOCKED: &[&str] = &[
     "fasterButton",
     "endButton",
     "stopButton",
-    "LoadButton",
     "EventsButton",
     "Back10Button",
     "Forward10Button",
@@ -87,6 +86,8 @@ const PLAYBACK_LOCKED: &[&str] = &[
     "GotoTime",
     "GotoButton",
     "ReloadButton",
+    // Only in a layout edited before #899.
+    LOAD_BUTTON,
     TIME_SLIDER,
 ];
 
@@ -127,7 +128,7 @@ pub const REVIEW_ONLY: &[&str] = &[
     "ReviewNote",
 ];
 
-/// Whether a console line a Playback tab button runs (`engine <line>`) moves
+/// Whether a console line a playback strip button runs (`engine <line>`) moves
 /// the demo: a seek, a speed change, a reload or another demo.
 pub fn moves_the_demo(line: &str) -> bool {
     let Some(first) = line.split_whitespace().next() else {
@@ -476,7 +477,7 @@ mod tests {
     fn the_playback_tab_locks_what_moves_the_demo_and_keeps_the_rest() {
         let res = include_str!("../ui/Playback.res");
         for name in PLAYBACK_LOCKED {
-            if *name != TIME_SLIDER {
+            if ![TIME_SLIDER, LOAD_BUTTON].contains(name) {
                 assert!(
                     res.contains(&format!("\"{name}\"")),
                     "{name} is not in Playback.res"
@@ -574,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_console_lock_knows_every_command_the_controls_lock() {
-        // What the Playback tab's buttons refuse, where the name exists in a
+        // What the playback strip's buttons refuse, where the name exists in a
         // build (hw.dll and DemoPlayer.dll have no `demo_pause` family).
         for line in [
             "ds_demo_seek_to 1",

@@ -50,7 +50,7 @@ pub struct SettingValueRow {
     /// [`Self::applies`]. A batch in a game already open doesn't run the
     /// configs again, so it is not what a batch sets.
     pub start_sets: Option<ValueSourceRow>,
-    /// Live only: the configs or the in-game settings state this setting, and
+    /// Live only: the configs state this setting, and
     /// the game has neither the value they ended on nor one of a batch's
     /// commands, so something else changed it: a bind, the console, or a file
     /// DoD Studio doesn't read. Never for a setting only a batch's commands
@@ -390,44 +390,6 @@ fn ask_games(
         }
     }
     Asked::NotLive(why.0, why.1)
-}
-
-/// The most of the in-game window's saved settings file read.
-const MAX_STUDIO_SETTINGS_BYTES: u64 = 64 * 1024;
-
-/// The in-game DoD Studio window's saved settings (`name value` per line,
-/// with its line number), from `settings.cfg` in the folder the hook picks
-/// (`studio_panel::res_dir`, in a game started with `-addons` as Studio's
-/// are): `<mod>/dodstudio_ui` while only `<mod>` has one, else
-/// `<mod>_addon/dodstudio_ui`. Read-only; empty when there is none.
-pub(crate) fn studio_settings(mod_dir: &std::path::Path) -> Vec<(String, String, usize)> {
-    const UI_DIR: &str = "dodstudio_ui";
-    let Some(name) = mod_dir.file_name() else {
-        return Vec::new();
-    };
-    let in_addon = mod_dir
-        .with_file_name(format!("{}_addon", name.to_string_lossy()))
-        .join(UI_DIR);
-    let in_mod = mod_dir.join(UI_DIR);
-    let ui_dir = if in_mod.is_dir() && !in_addon.is_dir() {
-        in_mod
-    } else {
-        in_addon
-    };
-    let path = ui_dir.join("settings.cfg");
-    if std::fs::metadata(&path).map_or(true, |m| m.len() > MAX_STUDIO_SETTINGS_BYTES) {
-        return Vec::new();
-    }
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    text.lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let (name, value) = crate::game_config::cfg_scan::assigned_cvar(line)?;
-            Some((name, value, index + 1))
-        })
-        .collect()
 }
 
 /// The view for `request`: live when a game of the configured install answers,

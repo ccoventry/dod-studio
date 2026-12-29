@@ -564,8 +564,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     sourceConfig: (file, line) => `${file}, line ${line}`,
     sourceExec: (file, line) => `${file}, line ${line}, run by Initial Commands`,
     SOURCE_INITIAL: 'Initial Commands',
-    // The in-game DoD Studio window's saved settings (dodstudio_ui/settings.cfg, #478).
-    sourceStudioSettings: (line) => `DoD Studio's in-game settings, line ${line}`,
     sourceApp: (setting) => `DoD Studio, from ${setting}`,
     sourceBefore: (secs) => `Scheduled, ${secs} s before`,
     sourceAfter: (secs) => `Scheduled, ${secs} s after`,
@@ -659,6 +657,13 @@ export const CAPTURE_CONFIG_STRINGS = {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;
     },
+    // #1825: the in-game window's Settings tab saved these until it became
+    // try-only. "Copy old settings" is the tab's own button
+    // (goldsrc-hooks/ui/Settings.res).
+    SAVED_IN_GAME_TITLE: "Settings you saved in the game's Settings tab are no longer used:",
+    SAVED_IN_GAME_ADVICE:
+      "That tab only tries settings now, so your configs and the commands here decide how a clip looks. To keep one, add it to Initial Commands, to autoexec.cfg or to a config of your own that one of your configs runs (not config.cfg: the game rewrites it as it closes). If config.cfg or a config it runs, such as movie.cfg, sets it too, change it there: they run after autoexec.cfg. The tab's Copy old settings button copies them as commands, and then this list goes away. DoD Studio doesn't delete them.",
+    savedInGameRow: (cvar, value) => `${cvar} ${value}`,
     // #679: the engine's filter for commands a demo carries.
     FILTERED_TITLE: 'The game drops these commands without running them:',
     FILTERED_ADVICE:

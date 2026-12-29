@@ -389,22 +389,6 @@ fn attributed_to(
         .remove(0)
 }
 
-/// The in-game window's saved settings are start-up's too.
-#[test]
-fn live_an_in_game_setting_counts_as_set_at_start_up() {
-    let pool = || {
-        vec![
-            stated("1", ValueSource::StudioSettings { line: 1 }),
-            stated("1", ValueSource::Initial),
-        ]
-    };
-    let row = attributed_to(pool(), None, "1");
-    assert_eq!(kind(row.applies.as_ref()), Some("studioSettings"));
-    assert!(row.batch_sets.is_none());
-    let row = attributed_to(pool(), None, "0");
-    assert!(row.changed_in_game && row.applies.is_none());
-}
-
 /// A file an Initial Command execs runs in a batch, not at start-up.
 #[test]
 fn live_a_setting_only_an_initial_execs_file_states_is_a_batchs() {
@@ -479,44 +463,6 @@ fn numbers_that_read_the_same_are_not_a_change() {
     let (rows, _) = rows_from_game(&[cvar("fps_max", "100.000000")], Some(&view));
     assert!(!rows[0].changed_in_game);
     assert_eq!(kind(rows[0].applies.as_ref()), Some("config"));
-}
-
-#[test]
-fn the_in_game_windows_saved_settings_are_a_source() {
-    let (root, exe) = fake_game("studio_settings");
-    let ui = root.join("dod_addon").join("dodstudio_ui");
-    std::fs::create_dir_all(&ui).unwrap();
-    std::fs::write(
-        ui.join("settings.cfg"),
-        "ds_hud_hide_weapon_list \"1\"\nfps_max \"144\"\n",
-    )
-    .unwrap();
-    let view = stated_for_view(&request(&exe)).expect("game folder");
-    let (rows, _) = rows_from_game(&[cvar("ds_hud_hide_weapon_list", "1")], Some(&view));
-    let applies = rows[0].applies.as_ref().expect("a source");
-    assert_eq!(
-        (applies.kind.as_str(), applies.line),
-        ("studioSettings", Some(1))
-    );
-    assert!(!rows[0].changed_in_game);
-    // It runs after the configs: its fps_max is the value from files.
-    let files = rows_from_files(&view);
-    assert_eq!(row(&files, "fps_max").value.as_deref(), Some("144"));
-}
-
-/// The hook picks the folder, then reads the file there only.
-#[test]
-fn the_in_game_settings_come_from_the_folder_the_hook_reads() {
-    let (root, _exe) = fake_game("studio_settings_folder");
-    let dod = root.join("dod");
-    let old = dod.join("dodstudio_ui");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("settings.cfg"), "fps_max \"144\"\n").unwrap();
-    // Only `dod` has the folder: its file.
-    assert_eq!(studio_settings(&dod).len(), 1);
-    // The addon has one with nothing saved yet: no settings, not the old file.
-    std::fs::create_dir_all(root.join("dod_addon").join("dodstudio_ui")).unwrap();
-    assert!(studio_settings(&dod).is_empty());
 }
 
 #[test]

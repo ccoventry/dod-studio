@@ -40,7 +40,7 @@
 //! `+0x464c9`, 19 bytes before the call), so it reads the call's `rel32`
 //! when `hw.dll` loads. That is safe because this module only rewrites the
 //! call from `commands::poll` (`HUD_Frame`), long after HLAE's installer
-//! has run, even with the value saved from an earlier session. Rewriting it
+//! has run, even with the value set in a config. Rewriting it
 //! any earlier would have HLAE detour the wrapper instead of the engine's
 //! function.
 //!

@@ -497,7 +497,7 @@ def verify(game, src):
           f"ProgressBar slot {set_progress} (SetProgress(float)) takes a float: {body[:3]}")
     check(ui.img.find(b"ProgressBar\0") > 0, "a .res can name the ProgressBar control")
 
-    # 16: the Playback tab's time box.
+    # 16: the playback strip's time box.
     text_vt = ui.vftable("TextEntry@vgui2")
     get_text = vwl.rust_usize(src, "TEXT_ENTRY_SLOT_GET_TEXT")
     got = ui.last_ret(ui.u32(text_vt + 4 * get_text) - ui.base)
@@ -600,10 +600,6 @@ def verify(game, src):
     # 13: the two IPanel slots only this window uses (the rest are #410's).
     vg = vwl.Image(build_7561.dll(game, "vgui2.dll"))
     wrapper = vg.vftable("VPanelWrapper")
-    get_active = vwl.rust_usize(src, "SHEET_SLOT_GET_ACTIVE_PAGE")
-    body = ui.body(ui.u32(sheet_vt + 4 * get_active) - ui.base, 0x10)
-    check(len(body) == 2 and body[0].startswith("mov eax, dword ptr [ecx +") and body[1] == "ret",
-          f"PropertySheet's slot {get_active} (GetActivePage) just returns a field: {body}")
     key = vwl.rust_usize(src, "PANEL_SLOT_ON_KEY_CODE_PRESSED")
     got = ui.last_ret(ui.u32(page_vt + 4 * key) - ui.base)
     check(got == "ret 4", f"PropertyPage's slot {key} (OnKeyCodePressed) returns with {got!r}")

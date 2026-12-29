@@ -1,7 +1,8 @@
 //! `ds_ui_panel`: DoD Studio's own window inside the game (issue #408,
 //! plan item 4). A window with real tabs, like the Options and Find Servers
-//! windows; its Playback tab drives the demo player the way the VCR bar's
-//! buttons do.
+//! windows, under a playback strip that drives the demo player the way the VCR
+//! bar's buttons do and over the game's console, both in view whatever tab is
+//! showing (#899).
 //!
 //! ## What it is
 //!
@@ -15,13 +16,14 @@
 //!   laid out by `EditablePanel::LoadControlSettings` from `DodStudio.res`, and
 //!   shown by `Frame::Activate`.
 //! - **The tab strip**, a `PropertySheet` (`PropertySheet::PropertySheet`, the
-//!   object a `PropertyDialog` keeps for its pages), sized to the window's
-//!   client area every frame by [`poll`] -- what `PropertyDialog::PerformLayout`
-//!   does for its own sheet.
+//!   object a `PropertyDialog` keeps for its pages), sized every frame by [`poll`]
+//!   to the part of the window's client area that is its own ([`regions`]) --
+//!   what `PropertyDialog::PerformLayout` does for its own sheet.
 //! - **One `PropertyPage` per tab** in [`PAGES`], each laid out by its own
 //!   `.res` and added with `PropertySheet::AddPage(page, title)`, as
 //!   `COptionsDialog` adds Keyboard, Mouse and the rest. The sheet draws the
-//!   tabs and switches pages itself.
+//!   tabs and switches pages itself. The playback strip and the console are
+//!   two more, which stay on the window instead ([`is_tab`]).
 //!
 //! Being GameUI's `Frame`, the window gets the ESC fix (#396, the shared
 //! `Frame::OnKeyCodePressed`), resizing and remembered placement (#410) and build
@@ -38,7 +40,9 @@
 //!   `stepf`, `stepb`, `start`, `end`, `stop`, `load`, `events`, `save` --
 //!   handed to the open VCR bar (`CDemoPlayerDialog::OnCommand`), so it does
 //!   exactly what the bar's button does. With no demo in the demo player
-//!   there is no bar, and the console says so;
+//!   there is no bar, and the console says so. `vcr play` is the same for our
+//!   own buttons, which stand in the places of the bar's lent ones
+//!   (`hook::vcr_buttons`);
 //! - `engine <command>`, run as a console command;
 //! - anything else, passed to the class's own `OnCommand` (`Close` on the
 //!   window).
@@ -48,7 +52,7 @@
 //! `<game>\dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` without
 //! `-addons`, or while only that one exists: [`res_dir`]): `DodStudio.res` for the window, then one per
 //! tab in [`PAGES`] (`Playback.res`, `Demos.res`, `Highlights.res`,
-//! `Console.res`, `Settings.res`, `Commands.res`, `Studio.res`), and
+//! `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and
 //! `ReviewForm.res` for the review's kill range and note form (#1139, its own
 //! small window over the demo, `hook::review_form`). Our own folder beside
 //! `dodstudio_hd` -- never `dod\resource`, which is the user's. Each default
@@ -78,26 +82,54 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::names::console_name;
 
+/// The line that names the demo playing.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window shows the line")
+)]
+mod demo_name;
 /// The Demos tab's filters, columns and rows, worked out without the game.
 mod demos_tab;
+/// The controls the game's own windows lend ours.
+mod loans;
 /// `viewdemo`, the console key and the main menu opening the window.
 mod panel_toggles;
-/// The Settings tab's changes and the layout files, kept between launches.
+/// Where the window's parts go: playback, the tabs and the console.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window lays its parts out")
+)]
+mod regions;
+/// The layout files, and what the Settings tab used to save.
 mod saved_settings;
+/// Where a tab's controls go at the tab's size now.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window lays its tabs out")
+)]
+mod tab_fit;
+/// How much bigger its windows are laid out for text that is drawn bigger.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window reads its text's size")
+)]
+mod text_scale;
+/// The Settings tab's changes, for this session only.
+mod tried_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
 mod unavailable;
 
 use demos_tab::*;
+use loans::*;
 use panel_toggles::*;
 pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
 pub(crate) use panel_toggles::{show_console, viewdemo_in_panel};
-#[cfg(test)]
-pub(crate) use saved_settings::READ_AT_START;
-pub(crate) use saved_settings::start_value;
 use saved_settings::*;
+pub(crate) use tried_settings::demo_started;
+use tried_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");
 
@@ -129,7 +161,7 @@ pub struct Page {
 }
 
 /// The tabs, in strip order.
-pub const PAGES: [Page; 8] = [
+pub const PAGES: [Page; 7] = [
     Page {
         name: c"Playback",
         title: c"Playback",
@@ -182,15 +214,6 @@ pub const PAGES: [Page; 8] = [
             c"dodstudio_ui/Commands.res",
             "Commands.res",
             include_str!("../ui/Commands.res"),
-        ),
-    },
-    Page {
-        name: c"Studio",
-        title: c"Studio",
-        res: (
-            c"dodstudio_ui/Studio.res",
-            "Studio.res",
-            include_str!("../ui/Studio.res"),
         ),
     },
     Page {
@@ -268,7 +291,7 @@ pub struct Build {
     pub keyvalues_new: usize,
     pub keyvalues_ctor: usize,
     /// `ProgressBar`'s vftable: only a control with exactly this one gets the
-    /// Highlights tab's, the Playback tab's loading or the Demos tab's
+    /// Highlights tab's, the playback strip's loading or the Demos tab's
     /// counting progress.
     pub progress_bar_vftable: usize,
     /// `ComboBox`'s vftable: only a control with exactly this one is filled
@@ -485,8 +508,6 @@ const IPANEL_SET_PARENT: usize = 16;
 /// `PropertySheet::SetActivePage(Panel *page)`, the slot after `AddPage`: it
 /// looks the page up in the sheet's list and switches to it.
 const SHEET_SLOT_SET_ACTIVE_PAGE: usize = 135;
-/// `PropertySheet::GetActivePage()`, two slots on: returns the page field.
-const SHEET_SLOT_GET_ACTIVE_PAGE: usize = 137;
 /// `IPanel::RequestFocus(VPANEL, int direction)`.
 const IPANEL_REQUEST_FOCUS: usize = 48;
 
@@ -495,127 +516,31 @@ const IPANEL_REQUEST_FOCUS: usize = 48;
 const TASKBAR: &str = "TaskBar";
 /// The VCR bar's panel name.
 const VCR_BAR: &str = "DemoPlayerDialog";
-/// The gap between the window's client area and the tab strip.
+/// The gap between the window's client area and its parts.
 const SHEET_MARGIN: i32 = 4;
-/// The smallest the window's height may go: the tab strip plus a row.
-const MIN_TALL: i32 = 120;
+/// The least height the tabs need: their titles and the tallest tab whose
+/// controls can't shrink (Review's), in a layout at its own size.
+const TABS_TALL: i32 = 28 + 212;
 
-/// A control another GameUI window lends one of our tabs: it is moved onto
-/// the tab, into the slot (an empty control in that tab's `.res`) whose place
-/// it takes, and handed back when our window closes. It keeps working for its
-/// own window: the VCR bar keeps updating its time label and slider through
-/// its own pointers, and the slider keeps seeking through the bar; the
-/// console keeps printing into its history and running what its input line
-/// submits, wherever they are drawn.
-pub struct Loan {
-    /// The lending window's panel name.
-    pub source: &'static str,
-    pub control: &'static str,
-    pub slot: &'static str,
-    /// Which of [`PAGES`] it goes on.
-    pub page: usize,
-}
-
-pub const LOANS: &[Loan] = &[
-    Loan {
-        source: VCR_BAR,
-        control: "TimeSlider",
-        slot: "TimeSliderSlot",
-        page: PLAYBACK_PAGE,
-    },
-    Loan {
-        source: VCR_BAR,
-        control: "TimeLabel",
-        slot: "TimeLabelSlot",
-        page: PLAYBACK_PAGE,
-    },
-    Loan {
-        source: CONSOLE,
-        control: "ConsoleHistory",
-        slot: "ConsoleHistorySlot",
-        page: CONSOLE_PAGE,
-    },
-    Loan {
-        source: CONSOLE,
-        control: CONSOLE_ENTRY,
-        slot: "ConsoleEntrySlot",
-        page: CONSOLE_PAGE,
-    },
-    Loan {
-        source: CONSOLE,
-        control: "ConsoleSubmit",
-        slot: "ConsoleSubmitSlot",
-        page: CONSOLE_PAGE,
-    },
-    // The Demos tab: our own (hidden) Load Demo window's list and Load
-    // button. Its own OnCommand is ours, so Load runs viewdemo itself.
-    Loan {
-        source: DEMO_LIST,
-        control: "DemoList",
-        slot: "DemoListSlot",
-        page: DEMOS_PAGE,
-    },
-    Loan {
-        source: DEMO_LIST,
-        control: "LoadButton",
-        slot: "DemoLoadSlot",
-        page: DEMOS_PAGE,
-    },
-    Loan {
-        source: STREAK_LIST,
-        control: "DemoList",
-        slot: "StreakListSlot",
-        page: STREAKS_PAGE,
-    },
-    Loan {
-        source: STREAK_LIST,
-        control: "LoadButton",
-        slot: "StreakGoSlot",
-        page: STREAKS_PAGE,
-    },
-    // The type-ahead list under the input line: a popup the console places
-    // itself, next to its input line wherever that is. It only needs a
-    // parent that is showing (the console window is hidden), so no slot.
-    Loan {
-        source: CONSOLE,
-        control: TYPE_AHEAD,
-        slot: "",
-        page: CONSOLE_PAGE,
-    },
-];
-/// The console's panel name, its input line and its type-ahead list.
-const CONSOLE: &str = "GameConsole";
-const CONSOLE_ENTRY: &str = "ConsoleEntry";
-const TYPE_AHEAD: &str = "CompletionList";
-/// Each tab's "use this tab" button, the tab it is on, and the window whose
-/// controls it brings over: shown while that window's setting is off.
-const ENABLE_BUTTONS: &[(&str, usize, &str)] = &[
-    ("EnablePlaybackButton", PLAYBACK_PAGE, VCR_BAR),
-    ("EnableConsoleButton", CONSOLE_PAGE, CONSOLE),
-];
-
-/// Whether `source`'s controls are lent to our tabs: only while its setting
-/// is on.
-fn lends(source: &str) -> bool {
-    match source {
-        VCR_BAR => viewdemo_in_panel(),
-        CONSOLE => console_in_panel(),
-        _ => true,
-    }
-}
-
-/// The Playback and Console tabs' places in [`PAGES`].
+/// The playback controls' and the console's places in [`PAGES`].
 const PLAYBACK_PAGE: usize = 0;
 const DEMOS_PAGE: usize = 1;
 
-/// The slots whose borrowed lists take all the height their tab gains,
-/// whatever their share of the tab's design height (#612).
-const FILL_HEIGHT: [&str; 2] = ["DemoListSlot", "StreakListSlot"];
+/// The slots whose borrowed lists take all the height their page gains,
+/// whatever their share of its design height (#612).
+const FILL_HEIGHT: [&str; 3] = ["DemoListSlot", "StreakListSlot", HISTORY_SLOT];
+const HISTORY_SLOT: &str = "ConsoleHistorySlot";
 const STREAKS_PAGE: usize = 2;
 const CONSOLE_PAGE: usize = 3;
 const SETTINGS_PAGE: usize = 4;
 /// The review mode's tab (#623).
-const REVIEW_PAGE: usize = 7;
+const REVIEW_PAGE: usize = 6;
+
+/// Whether a page is a tab, and not one of the two always in view (#899): the
+/// playback controls over the tabs and the console under them.
+fn is_tab(page: usize) -> bool {
+    page != PLAYBACK_PAGE && page != CONSOLE_PAGE
+}
 /// A check box named `cvar_<name>` on the Settings tab is bound to cvar
 /// `<name>`: it shows the cvar's value and sets it when clicked. Any tab
 /// layout can add more in build mode.
@@ -760,7 +685,7 @@ const PANEL_SLOT_IS_ENABLED: usize = 48;
 /// What a `ComboBox`'s own arrow button sends it: `OnCommand` opens the list,
 /// or closes it if open.
 const BUTTON_CLICKED: &CStr = c"ButtonClicked";
-/// The Playback tab's time box.
+/// The playback strip's time box.
 const GOTO_BOX: &str = "GotoTime";
 
 /// A time typed into the time box, in seconds of world time -- the clock the
@@ -785,24 +710,15 @@ fn parse_time(text: &str) -> Result<f64, String> {
     Ok(seconds)
 }
 
-/// How far down the Settings tab is scrolled after `lines` (the wheel) and
-/// `pages` (its buttons): a page is the view less one line, so a line stays
-/// in sight across it, and the scroll stays between the top and where the
-/// last row is just in view.
-fn settings_scroll(scroll: i32, lines: i32, pages: i32, line: i32, view: i32, content: i32) -> i32 {
-    let page = (view - line).max(line);
-    let most = (content - view).max(0);
-    scroll
-        .saturating_add(lines.saturating_mul(line))
-        .saturating_add(pages.saturating_mul(page))
-        .clamp(0, most)
-}
-
 /// The cvar a Settings check box is bound to, from its name.
 fn bound_cvar(control: &str) -> Option<&str> {
-    control.strip_prefix(CVAR_BOX_PREFIX).filter(|name| {
-        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
+    plain_cvar_name(control.strip_prefix(CVAR_BOX_PREFIX)?)
+}
+
+/// `name` when it is a plain cvar name: letters, digits and `_`.
+fn plain_cvar_name(name: &str) -> Option<&str> {
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then_some(name)
 }
 
 /// What a bound check box needs: `Some(value)` to set the cvar to (the user
@@ -839,12 +755,31 @@ pub fn parked_bar() -> u32 {
     PARKED.load(Ordering::Acquire)
 }
 
-/// The smallest the window may be: wide enough for every tab, plus the frame's
-/// own border, and [`MIN_TALL`] high.
-fn minimum_size(tabs_right: i32, frame_wide: i32, client_wide: i32) -> (i32, i32) {
+/// The size the window's `.res` gives it, once it is built, for #410's saved
+/// sizes.
+pub(crate) fn designed_size() -> Option<(i32, i32)> {
+    *lock_or_recover(&WINDOW_DESIGN)
+}
+
+/// The window's size as its `.res` laid it out, read straight after loading
+/// it: how much bigger the window is than that says how big to lay it out.
+static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
+/// The smallest the window may be, with a border and title bar as big as those
+/// of a `frame` (wide, tall) round its `client` area: wide enough for every tab
+/// and for its layouts (`design_wide`), whose controls near the right edge
+/// would be cut off; and as tall as its parts need (`parts_tall`).
+fn minimum_size(
+    tabs_right: i32,
+    frame: (i32, i32),
+    client: (i32, i32),
+    design_wide: i32,
+    parts_tall: i32,
+) -> (i32, i32) {
+    let tabs = tabs_right + 2 * SHEET_MARGIN + (frame.0 - client.0).max(0) + 8;
     (
-        tabs_right + 2 * SHEET_MARGIN + (frame_wide - client_wide).max(0) + 8,
-        MIN_TALL,
+        tabs.max(design_wide),
+        parts_tall + (frame.1 - client.1).max(0),
     )
 }
 
@@ -853,10 +788,14 @@ fn minimum_size(tabs_right: i32, frame_wide: i32, client_wide: i32) -> (i32, i32
 enum Action<'a> {
     Vcr(&'a str),
     Engine(&'a str),
-    /// Jump to the time typed in the Playback tab's time box.
+    /// Jump to the time typed in the playback strip's time box.
     Goto,
-    /// Put every setting saved from the Settings tab back to its default.
+    /// Put every setting changed on the Settings tab back.
     ResetSettings,
+    /// Copy the settings changed on the Settings tab as commands (#1825).
+    CopySettings,
+    /// Copy what the tab saved in an earlier version (#1825).
+    CopySavedSettings,
     /// The Settings tab's scroll buttons: a page up (-1) or down (1).
     ScrollSettings(i32),
     /// Forget the players picked on the Demos tab.
@@ -888,6 +827,12 @@ fn action(command: &str) -> Action<'_> {
     if command.eq_ignore_ascii_case("reset_settings") {
         return Action::ResetSettings;
     }
+    if command.eq_ignore_ascii_case(crate::settings_tab::COPY_COMMAND) {
+        return Action::CopySettings;
+    }
+    if command.eq_ignore_ascii_case(crate::settings_tab::COPY_SAVED_COMMAND) {
+        return Action::CopySavedSettings;
+    }
     if command.eq_ignore_ascii_case(crate::settings_tab::SCROLL_UP_COMMAND) {
         return Action::ScrollSettings(-1);
     }
@@ -897,16 +842,14 @@ fn action(command: &str) -> Action<'_> {
     if command.eq_ignore_ascii_case("clear_players") {
         return Action::ClearPlayers;
     }
-    match VCR_COMMANDS
-        .iter()
-        .find(|c| c.eq_ignore_ascii_case(command))
-    {
+    let vcr = command.strip_prefix("vcr ").unwrap_or(command);
+    match VCR_COMMANDS.iter().find(|c| c.eq_ignore_ascii_case(vcr)) {
         Some(c) => Action::Vcr(c),
         None => Action::Own,
     }
 }
 
-/// Whether a Playback tab button's action moves the demo, so a review's
+/// Whether a playback strip button's action moves the demo, so a review's
 /// lock refuses it (#826): the VCR bar's commands, Go, and console lines that
 /// seek, change speed or load.
 fn action_moves_the_demo(action: &Action) -> bool {
@@ -917,38 +860,25 @@ fn action_moves_the_demo(action: &Action) -> bool {
     }
 }
 
-/// Where the tab strip goes in a window whose client area is `client`
-/// (x, y, wide, tall): all of it, inset by [`SHEET_MARGIN`], less the help
-/// line along the bottom.
-fn sheet_bounds(client: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
-    let (x, y, w, h) = client;
-    (
-        x + SHEET_MARGIN,
-        y + SHEET_MARGIN,
-        (w - 2 * SHEET_MARGIN).max(1),
-        (h - 2 * SHEET_MARGIN - HELP_TALL).max(1),
-    )
-}
-
-/// The help line under the tab strip: what the control under the mouse does.
-fn help_bounds(sheet: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
-    let (x, y, w, h) = sheet;
-    (x + 2, y + h + 2, (w - 4).max(1), HELP_TALL - 2)
-}
-
-/// The help line's panel name, in `DodStudio.res`.
+/// The help line's panel name, in `DodStudio.res`: along the bottom, what the
+/// control under the mouse does.
 const HELP_LINE: &str = "HelpLine";
-const HELP_TALL: i32 = 22;
+/// Its text is 16 px tall, and in a window laid out bigger, as much bigger.
+const HELP_TALL: i32 = 24;
+/// The grip between the tabs and the console, in `DodStudio.res` too, and the
+/// height of the row it sits in.
+const CONSOLE_GRIP: &str = "ConsoleGrip";
+const GRIP_TALL: i32 = 10;
 
 /// The loading strip's panel name, in `DodStudio.res` (#797).
 const LOAD_STRIP: &str = "LoadStrip";
 /// How far the pages' controls move down while the strip shows.
 const LOAD_STRIP_TALL: i32 = 20;
 
-/// Where the loading strip goes on a page `page_wide` across: along its top,
-/// above the controls, which [`LOAD_STRIP_TALL`] pushes down.
-fn load_strip_bounds(page_wide: i32) -> (i32, i32, i32, i32) {
-    (8, 2, (page_wide - 16).max(1), LOAD_STRIP_TALL - 2)
+/// Where the loading strip goes on a page `page_wide` across: along the top,
+/// above the controls, which its `tall` pixels push down.
+fn load_strip_bounds(page_wide: i32, tall: i32) -> (i32, i32, i32, i32) {
+    (8, 2, (page_wide - 16).max(1), tall - 2)
 }
 
 /// What the loading strip says: how far the demo player has read the demo
@@ -1071,6 +1001,8 @@ mod hook {
 
     use super::*;
 
+    /// The grip that shares the window's height with the console (#899).
+    mod console_grip;
     /// The stock VCR bar's loading progress (#465).
     mod demo_bar_progress;
     /// The Demos tab (#409, #779).
@@ -1081,24 +1013,34 @@ mod hook {
     mod gameui_build;
     /// The icons in the Demos tab's list (#779).
     mod list_icons;
-    /// The Playback tab's loading progress (#465).
+    /// The playback strip's loading progress (#465).
     mod load_progress;
     /// The loading strip along the top of every tab (#797).
     mod load_strip;
     /// The demo controls greyed out while a review runs (#826).
     pub(super) mod lock_controls;
+    /// The playing demo's name over the playback controls (#899).
+    mod name_line;
     /// The Demos tab's Player box, a dropdown narrowed as you type (#565).
     mod player_picker;
     /// The review's kill range and note form over the demo (#1139).
     mod review_form;
     /// The Review tab (#623).
     pub(super) mod review_tab;
+    /// The Settings tab's lines that change (#1825).
+    mod settings_notes;
     /// The sort arrow in the lists' headings (#611).
     mod sort_arrows;
     /// Whether the game's own console window is open (#2354).
     mod stock_console;
     /// The Highlights tab (#565).
     mod streaks_tab;
+    /// Lays the window's parts and each page out for its size (#899).
+    mod tab_layout;
+    /// How much bigger GameUI's text is than the layouts are made for.
+    mod text_scale;
+    /// The VCR bar's own buttons on the playback strip (#899).
+    mod vcr_buttons;
     /// The hidden VCR bar's slider kept in step with playback (#663).
     mod vcr_sync;
 
@@ -1192,18 +1134,13 @@ mod hook {
     type SetIntFn = unsafe extern "thiscall" fn(*mut c_void, *const c_char, i32);
     type GetStringFn =
         unsafe extern "thiscall" fn(*mut c_void, *const c_char, *const c_char) -> *const c_char;
-    type GetActivePageFn = unsafe extern "thiscall" fn(*mut c_void) -> *mut c_void;
     type GetXyFn = unsafe extern "thiscall" fn(*mut c_void, Vpanel, *mut i32, *mut i32);
 
-    /// The window's size as its `.res` laid it out, read straight after
-    /// loading it: what the tabs' designs are worked back to.
-    static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
-
     /// Frames left to keep giving the borrowed console input line the
-    /// keyboard after the console key opened the Console tab.
+    /// keyboard after the console key opened the window.
     static FOCUS_ENTRY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    /// The console key opened the console window and our tab took its place:
-    /// the game thinks its console is open until the key closes it again.
+    /// The console key opened the console window and ours took its place: the
+    /// game thinks its console is open until the key closes it again.
     static CONSOLE_OPENED_BY_KEY: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
@@ -1215,7 +1152,7 @@ mod hook {
     static PAGE_ON_KEY_PRESSED: AtomicUsize = AtomicUsize::new(0);
     static PAGE_ON_KEY_TYPED: AtomicUsize = AtomicUsize::new(0);
     static PAGE_ON_WHEEL: AtomicUsize = AtomicUsize::new(0);
-    /// Frames left to put the focus back on the Console tab's input line
+    /// Frames left to put the focus back on the console's input line
     /// after Up or Down (#786).
     static CONSOLE_REFOCUS: AtomicUsize = AtomicUsize::new(0);
 
@@ -1356,6 +1293,12 @@ mod hook {
             }
         }
 
+        /// Whether a panel is called `name`, in any case: a layout file may
+        /// spell `StepBButton` its own way.
+        unsafe fn name_is(&self, vp: Vpanel, name: &str) -> bool {
+            unsafe { self.name(vp).eq_ignore_ascii_case(name) }
+        }
+
         unsafe fn parent_of(&self, vp: Vpanel) -> Vpanel {
             let parent: ParentFn = unsafe { slot(self.panel, IPANEL_GET_PARENT) };
             unsafe { parent(self.panel, vp) }
@@ -1487,17 +1430,12 @@ mod hook {
         choices: Vec<(Vpanel, String, u8)>,
         /// How far the Settings tab is scrolled down, in pixels.
         settings_scroll: i32,
-        /// Each tab's size and its controls' places as its `.res` laid them
-        /// out, read the first time the tab has a size.
+        /// Each page's controls' places as its `.res` laid them out.
         designs: Vec<PageDesign>,
     }
 
     struct PageDesign {
         page: Vpanel,
-        /// The tab's size the `.res` was laid out for: unknown until the
-        /// sheet has laid the tab out, then worked back to the window's own
-        /// `.res` size (#410 may have resized the window already).
-        size: Option<(i32, i32)>,
         /// Each control where the `.res` put it, read straight after loading.
         controls: Vec<(Vpanel, (i32, i32, i32, i32))>,
         /// The tab size last logged, so the log gets one line per size.
@@ -1652,7 +1590,7 @@ mod hook {
 
             let page_ctor: PageCtor = std::mem::transmute(base + build.page_ctor);
             let add_page: AddPageFn = slot(sheet, SHEET_SLOT_ADD_PAGE);
-            for (page, stored) in PAGES.iter().zip(&PAGE_OBJECTS) {
+            for (index, (page, stored)) in PAGES.iter().zip(&PAGE_OBJECTS).enumerate() {
                 let object = allocate(base, build, PAGE_ALLOC)?;
                 page_ctor(object, frame, page.name.as_ptr(), 1);
                 let own = own_slots(
@@ -1682,7 +1620,6 @@ mod hook {
                 let page_vp = vpanel_of(object);
                 designs.push(PageDesign {
                     page: page_vp,
-                    size: None,
                     controls: vgui
                         .child_list(page_vp)
                         .into_iter()
@@ -1690,7 +1627,12 @@ mod hook {
                         .collect(),
                     logged: None,
                 });
-                add_page(sheet, object, page.title.as_ptr());
+                if is_tab(index) {
+                    add_page(sheet, object, page.title.as_ptr());
+                } else {
+                    // On the window itself, over and under the tabs.
+                    vgui.set_visible(page_vp, true);
+                }
                 stored.store(object as usize, Ordering::Release);
             }
             LENT.with(|cell| {
@@ -1698,6 +1640,7 @@ mod hook {
                     lent.designs = designs;
                 }
             });
+            console_grip::restore();
 
             // The Commands tab's text, longer than a .res value may be.
             let commands_page =
@@ -1780,42 +1723,19 @@ mod hook {
         }
     }
 
-    /// Sizes the tab strip to the window's client area, as
-    /// `PropertyDialog::PerformLayout` does for its own. Writes only when it
-    /// differs.
-    unsafe fn fit_sheet(vgui: &Vgui, frame: *mut c_void) {
-        let sheet = SHEET.load(Ordering::Acquire) as *mut c_void;
-        if sheet.is_null() {
-            return;
-        }
+    /// The window's client area, `(x, y, wide, tall)`.
+    unsafe fn client_area(frame: *mut c_void) -> Rect {
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
         unsafe {
-            let client_area: ClientAreaFn = slot(frame, FRAME_SLOT_GET_CLIENT_AREA);
-            let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
-            client_area(frame, &mut x, &mut y, &mut w, &mut h);
-            let get_vpanel: GetVpanelFn = slot(sheet, PANEL_SLOT_GET_VPANEL);
-            let vp = get_vpanel(sheet);
-            if vp == 0 {
-                return;
-            }
-            let want = sheet_bounds((x, y, w, h));
-            let now = vgui.rect(vp);
-            if (now.0, now.1) != (want.0, want.1) {
-                let set_pos: XyFn = slot(vgui.panel, IPANEL_SET_POS);
-                set_pos(vgui.panel, vp, want.0, want.1);
-            }
-            if (now.2, now.3) != (want.2, want.3) {
-                let set_size: XyFn = slot(vgui.panel, IPANEL_SET_SIZE);
-                set_size(vgui.panel, vp, want.2, want.3);
-            }
-            let frame_vp = vpanel_of(frame);
-            if let Some(line) = vgui.child_named(frame_vp, HELP_LINE) {
-                vgui.place(line, help_bounds(want));
-            }
+            let area: ClientAreaFn = slot(frame, FRAME_SLOT_GET_CLIENT_AREA);
+            area(frame, &mut x, &mut y, &mut w, &mut h);
         }
+        (x, y, w, h)
     }
 
-    /// Keeps the window no narrower than its tabs: the tab strip neither
-    /// squeezes nor wraps them, it cuts off whatever passes its right edge.
+    /// Keeps the window no narrower than its tabs, as the tab strip neither
+    /// squeezes nor wraps them but cuts off whatever passes its right edge,
+    /// and no shorter than its parts need.
     unsafe fn hold_minimum(vgui: &Vgui, frame: *mut c_void, vp: Vpanel, lent: &mut Lent) {
         unsafe {
             let sheet_vp = vpanel_of(SHEET.load(Ordering::Acquire) as *mut c_void);
@@ -1840,21 +1760,29 @@ mod hook {
             if tabs_right <= 0 {
                 return;
             }
-            let client_area: ClientAreaFn = slot(frame, FRAME_SLOT_GET_CLIENT_AREA);
-            let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
-            client_area(frame, &mut x, &mut y, &mut w, &mut h);
-            let _ = (x, y, h);
-            let want = minimum_size(tabs_right, vgui.rect(vp).2, w);
+            let (_, _, client_wide, client_tall) = client_area(frame);
+            let (_, _, frame_wide, frame_tall) = vgui.rect(vp);
+            let design_wide = designed_size().map_or(0, |(wide, _)| wide);
+            let want = minimum_size(
+                tabs_right,
+                (frame_wide, frame_tall),
+                (client_wide, client_tall),
+                design_wide,
+                tab_layout::heights(vgui, lent, 100).needed(),
+            );
             if want != lent.minimum {
                 let set_min: XyFn = slot(vgui.panel, IPANEL_SET_MINIMUM_SIZE);
                 set_min(vgui.panel, vp, want.0, want.1);
                 lent.minimum = want;
             }
-            // Already narrower than that (it was resized before this ran):
-            // widen it once.
+            // Already smaller than that (put back at a size from before), or
+            // taller than the screen, where its help line can't be reached.
             let now = vgui.rect(vp);
-            if now.2 < want.0 {
-                vgui.place(vp, (now.0, now.1, want.0, now.3.max(want.1)));
+            let screen_tall = review_form::root(vgui).map_or(now.3, |root| vgui.rect(root).3);
+            let tall = now.3.min(screen_tall).max(want.1);
+            if now.2 < want.0 || now.3 != tall {
+                let top = now.1.min((screen_tall - tall).max(0));
+                vgui.place(vp, (now.0, top, now.2.max(want.0), tall));
             }
         }
     }
@@ -1878,11 +1806,6 @@ mod hook {
                         None => continue, // a layout without this slot: nothing borrowed
                     }
                 };
-                if let Some(slot_vp) = slot_vp
-                    && vgui.visible(slot_vp)
-                {
-                    vgui.set_visible(slot_vp, false);
-                }
                 let at = slot_vp.map(|v| vgui.rect(v));
                 let parent = match slot_vp {
                     Some(_) => page,
@@ -1894,9 +1817,14 @@ mod hook {
                 let known = lent
                     .borrowed
                     .iter()
-                    .find(|b| b.source == source && vgui.name(b.control) == loan.control)
+                    .find(|b| b.source == source && vgui.name_is(b.control, loan.control))
                     .map(|b| b.control);
-                let vp = match known.or_else(|| vgui.child_named(source, loan.control)) {
+                let at_home = || {
+                    vgui.child_list(source)
+                        .into_iter()
+                        .find(|&c| vgui.name_is(c, loan.control))
+                };
+                let vp = match known.or_else(at_home) {
                     Some(vp) => vp,
                     None => {
                         if !lent.reported.contains(&loan.control) {
@@ -1914,6 +1842,13 @@ mod hook {
                         continue;
                     }
                 };
+                // A VCR button's slot is a button of ours (`vcr_buttons`).
+                if let Some(slot_vp) = slot_vp
+                    && !is_vcr_button(loan)
+                    && vgui.visible(slot_vp)
+                {
+                    vgui.set_visible(slot_vp, false);
+                }
                 if known.is_none() {
                     lent.borrowed.push(Borrowed {
                         control: vp,
@@ -1940,7 +1875,9 @@ mod hook {
                         let (ex, ey) = vgui.abs_pos(entry);
                         let (lx, ly, _, eh) = vgui.rect(entry);
                         let (px, py, w, h) = vgui.rect(vp);
-                        let want = (ex, ey + eh);
+                        let screen_tall =
+                            review_form::root(vgui).map_or(i32::MAX, |root| vgui.rect(root).3);
+                        let want = (ex, regions::list_top((ey, eh), h, screen_tall));
                         // The console puts its list at its own window's place
                         // plus the input line's place in its parent, plus an
                         // offset of its own (0, 0x20 on pre-Anniversary).
@@ -1974,10 +1911,14 @@ mod hook {
                         // ours now, not of the console's window), so typing
                         // stopped after one letter: hand it back to the
                         // input line while the list is up.
-                        // A popup, so it stays up when its tab is switched
-                        // away from: hide it whenever the Console tab isn't
-                        // the one showing (the sheet hides the other pages).
-                        if vgui.visible(vp) && !vgui.visible(page) {
+                        // Not once the player clicks anywhere else: it would
+                        // keep the keyboard from a box on a tab and cover the
+                        // tab. The console shows it again at the next letter.
+                        // Nor behind a closed menu, whose windows keep their
+                        // own flags: the review's note box would lose it.
+                        let clicked_elsewhere =
+                            || mouse_down() && !under_mouse(vgui, vp) && !under_mouse(vgui, entry);
+                        if vgui.visible(vp) && (!vgui.shown(vp) || clicked_elsewhere()) {
                             vgui.set_visible(vp, false);
                         }
                         if vgui.visible(vp) {
@@ -1996,98 +1937,6 @@ mod hook {
         }
     }
 
-    /// Keeps each tab's controls fitted to the tab's size, by #410's rule: a
-    /// control spanning at least half the tab stretches with it, one near the
-    /// right or bottom edge keeps its distance from it, the rest stay. The
-    /// empty slots follow too, so what is borrowed into them does -- the
-    /// console's history grows with the window.
-    unsafe fn fit_pages(vgui: &Vgui, lent: &mut Lent) {
-        unsafe {
-            for stored in &PAGE_OBJECTS {
-                let page = vpanel_of(stored.load(Ordering::Acquire) as *mut c_void);
-                if page == 0 {
-                    continue;
-                }
-                let (_, _, w, h) = vgui.rect(page);
-                if w <= 0 || h <= 0 {
-                    continue;
-                }
-                let sheet = vpanel_of(SHEET.load(Ordering::Acquire) as *mut c_void);
-                let window_now = window(vgui).map(|(_, vp)| vgui.rect(vp));
-                let window_design = *lock_or_recover(&WINDOW_DESIGN);
-                let settings_page =
-                    vpanel_of(PAGE_OBJECTS[SETTINGS_PAGE].load(Ordering::Acquire) as *mut c_void);
-                if page == settings_page {
-                    let scroll = lent.settings_scroll;
-                    let Some(design) = lent.designs.iter_mut().find(|d| d.page == page) else {
-                        continue;
-                    };
-                    let (scroll, content) = place_settings(vgui, &design.controls, scroll, w, h);
-                    if design.logged != Some((w, h)) {
-                        design.logged = Some((w, h));
-                        crate::debug::report(&format!(
-                            "studio_panel: tab Settings is {w}x{h}, its rows {content} tall ({})",
-                            if content > h - load_strip::inset() {
-                                "it scrolls"
-                            } else {
-                                "all in view"
-                            }
-                        ));
-                    }
-                    lent.settings_scroll = scroll;
-                    continue;
-                }
-                let Some(design) = lent.designs.iter_mut().find(|d| d.page == page) else {
-                    continue;
-                };
-                if design.size.is_none() {
-                    // Laid out by the sheet: nearly as wide as it, and as tall
-                    // as it less the tab row.
-                    let (_, _, sw, sh) = vgui.rect(sheet);
-                    let (Some((_, _, fw, fh)), Some((dw, dh))) = (window_now, window_design) else {
-                        continue;
-                    };
-                    if w < sw - 24 || h < sh - 64 {
-                        continue;
-                    }
-                    design.size = Some((w - (fw - dw), h - (fh - dh)));
-                }
-                let Some(size) = design.size else { continue };
-                // Measured from where the controls end, so a tab that came out
-                // bigger than drawn still keeps its bottom row at the bottom
-                // (#609).
-                let rects: Vec<_> = design.controls.iter().map(|&(_, at)| at).collect();
-                // The loading strip takes the top of the tab (#797): fit the
-                // controls to the rest and move them down under it.
-                let inset = load_strip::inset();
-                let (fit_design, fit_now) =
-                    crate::window_layout::content_frame(&rects, size, (w, (h - inset).max(1)));
-                if design.logged != Some((w, h)) {
-                    design.logged = Some((w, h));
-                    crate::debug::report(&format!(
-                        "studio_panel: tab {} is {w}x{h}, laid out for {}x{}, fitted as {}x{} of {}x{}",
-                        vgui.name(page),
-                        size.0,
-                        size.1,
-                        fit_now.0,
-                        fit_now.1,
-                        fit_design.0,
-                        fit_design.1
-                    ));
-                }
-                for &(control, at) in &design.controls {
-                    // A tab's list fills whatever height the tab gains (#612).
-                    let want = if FILL_HEIGHT.contains(&vgui.name(control).as_str()) {
-                        crate::window_layout::fit_rect_tall(at, fit_design, fit_now)
-                    } else {
-                        crate::window_layout::fit_rect(at, fit_design, fit_now)
-                    };
-                    vgui.place(control, (want.0, want.1 + inset, want.2, want.3));
-                }
-            }
-        }
-    }
-
     /// A control's place: x, y, width, height.
     type Rect = (i32, i32, i32, i32);
 
@@ -2096,8 +1945,9 @@ mod hook {
     /// those wholly in view show. The scroll buttons stay at the tab's right
     /// edge, top and bottom, greyed out at either end and hidden while every
     /// row fits. The folder boxes that need another one on also stay hidden
-    /// (#787). Returns the scroll, after this frame's wheel and buttons, and
-    /// how tall the rows are.
+    /// (#787), and so does the line about saved settings when there are none.
+    /// Returns the scroll, after this frame's wheel and buttons, and how tall
+    /// the rows are.
     unsafe fn place_settings(
         vgui: &Vgui,
         controls: &[(Vpanel, Rect)],
@@ -2105,7 +1955,9 @@ mod hook {
         w: i32,
         h: i32,
     ) -> (i32, i32) {
-        use crate::settings_tab::{SCROLL_DOWN, SCROLL_UP};
+        use crate::settings_tab::{
+            COPY_SAVED_BUTTON, SAVED_NOTE, SCROLL_DOWN, SCROLL_UP, settings_scroll,
+        };
         let inset = load_strip::inset();
         let named: Vec<(String, Vpanel, Rect)> = controls
             .iter()
@@ -2124,7 +1976,11 @@ mod hook {
         };
         let folders = crate::demo_list_folders::enabled();
         let counts = crate::demo_list_folders::SHOW_COUNTS.on();
+        let saved_waiting = unused_count() > 0;
         let shown = |name: &str| {
+            if [SAVED_NOTE, COPY_SAVED_BUTTON].contains(&name) {
+                return saved_waiting;
+            }
             bound_cvar(name)
                 .and_then(|cvar| {
                     folder_box_shown(&crate::names::current_name(cvar), folders, counts)
@@ -2274,7 +2130,9 @@ mod hook {
         fn ScreenToClient(hwnd: *mut c_void, point: *mut [i32; 2]) -> i32;
         fn GetForegroundWindow() -> *mut c_void;
         fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn GetKeyState(key: i32) -> i16;
     }
+    const VK_LBUTTON: i32 = 1;
 
     /// The mouse, in the game window's own pixels (vgui's screen), while the
     /// game window is the one in front.
@@ -2292,6 +2150,46 @@ mod hook {
         }
     }
 
+    /// Whether the mouse's button is down, as of the messages this thread has
+    /// read, the player's swapped buttons included (`GetAsyncKeyState` has
+    /// neither).
+    fn mouse_down() -> bool {
+        // Safety: a user32 call without preconditions.
+        unsafe { GetKeyState(VK_LBUTTON) < 0 }
+    }
+
+    /// Whether `vp` is at `(x, y)` on the screen.
+    unsafe fn covers(vgui: &Vgui, vp: Vpanel, (x, y): (i32, i32)) -> bool {
+        unsafe {
+            let (left, top) = vgui.abs_pos(vp);
+            let (_, _, w, h) = vgui.rect(vp);
+            x >= left && x < left + w && y >= top && y < top + h
+        }
+    }
+
+    unsafe fn under_mouse(vgui: &Vgui, vp: Vpanel) -> bool {
+        cursor().is_some_and(|at| unsafe { covers(vgui, vp, at) })
+    }
+
+    /// The GameUI window or open menu in front where the mouse is: vgui2 lists
+    /// its popups back to front. Those `frame_vp`, our window, sits in don't
+    /// count.
+    unsafe fn front_under_mouse(vgui: &Vgui, frame_vp: Vpanel) -> Option<Vpanel> {
+        unsafe {
+            let mut around = Vec::new();
+            let mut above = vgui.parent_of(frame_vp);
+            while above != 0 && around.len() < 32 {
+                around.push(above);
+                above = vgui.parent_of(above);
+            }
+            vgui.gameui_popups()
+                .into_iter()
+                .rev()
+                .map(|(vp, _)| vp)
+                .find(|&vp| !around.contains(&vp) && vgui.shown(vp) && under_mouse(vgui, vp))
+        }
+    }
+
     /// Shows, along the bottom of the window, the help text of the control
     /// under the mouse.
     unsafe fn update_help(vgui: &Vgui, frame_vp: Vpanel, lent: &mut Lent) {
@@ -2301,39 +2199,40 @@ mod hook {
             };
             let mut text = String::new();
             if let Some((mx, my)) = cursor() {
+                let covers = |c: Vpanel| covers(vgui, c, (mx, my));
+                // The playback controls, the tab showing or the console; or
+                // the window itself, for the grip.
                 let shown = PAGES.iter().enumerate().find_map(|(i, page)| {
                     let vp = vpanel_of(PAGE_OBJECTS[i].load(Ordering::Acquire) as *mut c_void);
-                    (vp != 0 && vgui.visible(vp)).then_some((i, page, vp))
+                    (vp != 0 && vgui.visible(vp) && covers(vp)).then_some((i, page.res.1, vp))
                 });
-                if let Some((index, page, page_vp)) = shown {
-                    let over = vgui
-                        .child_list(page_vp)
-                        .into_iter()
-                        .filter(|&c| vgui.visible(c))
-                        .filter(|&c| {
-                            let (ax, ay) = vgui.abs_pos(c);
-                            let (_, _, w, h) = vgui.rect(c);
-                            mx >= ax && mx < ax + w && my >= ay && my < ay + h
+                let (index, file, page_vp) = shown.unwrap_or((PAGES.len(), WINDOW_RES.1, frame_vp));
+                let over = vgui
+                    .child_list(page_vp)
+                    .into_iter()
+                    .filter(|&c| vgui.visible(c) && covers(c))
+                    .min_by_key(|&c| {
+                        let (_, _, w, h) = vgui.rect(c);
+                        w * h
+                    });
+                if let Some(over) = over {
+                    let name = vgui.name(over);
+                    // A lent control's help is its slot's.
+                    let key = LOANS
+                        .iter()
+                        .find(|l| {
+                            l.page == index
+                                && l.control.eq_ignore_ascii_case(&name)
+                                && !l.slot.is_empty()
                         })
-                        .min_by_key(|&c| {
-                            let (_, _, w, h) = vgui.rect(c);
-                            w * h
-                        });
-                    if let Some(over) = over {
-                        let name = vgui.name(over);
-                        // A lent control's help is its slot's.
-                        let key = LOANS
-                            .iter()
-                            .find(|l| l.page == index && l.control == name && !l.slot.is_empty())
-                            .map_or(name.clone(), |l| l.slot.to_string());
-                        let path = res_dir().join(page.res.1);
-                        let res = std::fs::read_to_string(path).unwrap_or_default();
-                        text = tooltips(&res)
-                            .into_iter()
-                            .find(|(n, _)| n.eq_ignore_ascii_case(&key))
-                            .map(|(_, t)| t)
-                            .unwrap_or_default();
-                    }
+                        .map_or(name.clone(), |l| l.slot.to_string());
+                    let path = res_dir().join(file);
+                    let res = std::fs::read_to_string(path).unwrap_or_default();
+                    text = tooltips(&res)
+                        .into_iter()
+                        .find(|(n, _)| n.eq_ignore_ascii_case(&key))
+                        .map(|(_, t)| t)
+                        .unwrap_or_default();
                 }
             }
             // Over an entry in the open Player list: all of that player's
@@ -2355,7 +2254,7 @@ mod hook {
     }
 
     /// Keeps every `cvar_<name>` control on the Settings tab and its cvar in
-    /// step: a click or a pick sets the cvar and saves it, and a cvar set
+    /// step: a click or a pick sets the cvar for this session, and a cvar set
     /// elsewhere (the console, a config) moves the control. A check box is
     /// on/off; a dropdown shows its row's choices (#899).
     unsafe fn sync_settings(vgui: &Vgui, lent: &mut Lent) {
@@ -2405,13 +2304,7 @@ mod hook {
                 let (set, redraw) = settle(checked, last, cvar_on);
                 let now = match set {
                     Some(value) => {
-                        let before = cvar_text(&c_name);
-                        if let Ok(line) =
-                            std::ffi::CString::new(format!("{cvar} {}\n", value as u8))
-                        {
-                            crate::engine::client_cmd(&line);
-                        }
-                        save_setting(cvar, if value { "1" } else { "0" }, before);
+                        try_setting(cvar, if value { "1" } else { "0" });
                         value
                     }
                     None if redraw => {
@@ -2478,11 +2371,7 @@ mod hook {
                 // Text that is none of the choices is a value set elsewhere,
                 // shown as itself: nothing to set.
                 if let Some(picked) = crate::settings_tab::choice_value(choices, &shown) {
-                    let before = cvar_text(c_name);
-                    if let Ok(line) = std::ffi::CString::new(format!("{cvar} {picked}\n")) {
-                        crate::engine::client_cmd(&line);
-                    }
-                    save_setting(cvar, picked, before);
+                    try_setting(cvar, picked);
                 }
                 shown
             }
@@ -2536,7 +2425,17 @@ mod hook {
         for b in back {
             unsafe {
                 if !vgui.still(b.source_name, b.source) {
-                    continue; // that window is gone
+                    // That window is gone, but what it lent is ours by now,
+                    // so it stayed, over the button of ours it stood in for.
+                    // Still being our page's child says it is alive.
+                    let on_a_page = PAGE_OBJECTS.iter().any(|page| {
+                        let page = vpanel_of(page.load(Ordering::Acquire) as *mut c_void);
+                        page != 0 && vgui.child_list(page).contains(&b.control)
+                    });
+                    if on_a_page {
+                        vgui.set_visible(b.control, false);
+                    }
+                    continue;
                 }
                 vgui.set_parent(b.control, b.source);
                 vgui.place(b.control, b.home);
@@ -2584,33 +2483,39 @@ mod hook {
         }
     }
 
-    /// Whether our window is on screen showing its Console tab. If so, the
-    /// window stays open (ESC brings it back with the menu) and the console
-    /// window is made visible for the caller's `toggleconsole` to close the
-    /// game's way, which goes back to the game.
-    pub(super) fn back_to_game_if_on_console() -> bool {
+    /// What the console key does with our window, before the game's own
+    /// `toggleconsole`.
+    pub(super) enum KeyDone {
+        /// The window isn't on screen: the key opens it.
+        Nothing,
+        /// The caller's `toggleconsole` goes back to the game.
+        BackToGame,
+        /// The console's input line has the keyboard; nothing left to do.
+        ToInputLine,
+    }
+
+    /// With our window, and its console, on screen: the window stays open (ESC
+    /// brings it back with the menu) and the console window is made visible
+    /// for the caller's `toggleconsole` to close the game's way, which goes
+    /// back to the game. At the main menu there is no game to go back to, and
+    /// the key goes to the input line.
+    pub(super) fn console_key() -> KeyDone {
         let Ok(vgui) = Vgui::get() else {
-            return false;
+            return KeyDone::Nothing;
         };
         unsafe {
             let Some((_, vp)) = window(&vgui) else {
-                return false;
+                return KeyDone::Nothing;
             };
-            let sheet = SHEET.load(Ordering::Acquire) as *mut c_void;
-            if !vgui.visible(vp) || sheet.is_null() {
-                return false;
-            }
-            let active: GetActivePageFn = slot(sheet, SHEET_SLOT_GET_ACTIVE_PAGE);
-            let console = PAGE_OBJECTS[CONSOLE_PAGE].load(Ordering::Acquire) as *mut c_void;
-            if active(sheet) != console {
-                return false;
+            if !vgui.visible(vp) {
+                return KeyDone::Nothing;
             }
             if !vgui.shown(vp) {
                 // The menu is closed around our window (ESC, or this key's
-                // own trip back to the game): it is still open on the Console
-                // tab, but not on screen, so the key opens it afresh. Without
-                // this check, it took two presses. A console the
-                // key left open behind the tab is closed the game's way first.
+                // own trip back to the game): it is still open, but not on
+                // screen, so the key opens it afresh. Without this check, it
+                // took two presses. A console the key left open behind it is
+                // closed the game's way first.
                 if CONSOLE_OPENED_BY_KEY.swap(false, Ordering::AcqRel) {
                     if let Some(window) = vgui.popup(CONSOLE) {
                         vgui.set_visible(window, true);
@@ -2618,9 +2523,16 @@ mod hook {
                     crate::cmd_list::call_real(&super::REAL_TOGGLECONSOLE);
                 }
                 crate::debug::report(
-                    "studio_panel: the console key found the Console tab behind a closed menu; opening it again",
+                    "studio_panel: the console key found the window behind a closed menu; opening it again",
                 );
-                return false;
+                return KeyDone::Nothing;
+            }
+            if crate::map_text::level_name().is_none() && !crate::engine::playing_demo() {
+                FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
+                crate::debug::report(
+                    "studio_panel: the console key at the main menu went to the input line",
+                );
+                return KeyDone::ToInputLine;
             }
             CONSOLE_OPENED_BY_KEY.store(false, Ordering::Release);
             // Visible for the engine's toggle to see it open and hide it. It
@@ -2628,12 +2540,12 @@ mod hook {
             if let Some(window) = vgui.popup(CONSOLE) {
                 vgui.set_visible(window, true);
             }
-            true
+            KeyDone::BackToGame
         }
     }
 
     /// After the console key: once the console window is up, hides it and
-    /// opens our window on the Console tab, its input line focused. Where
+    /// opens our window, its console's input line focused. Where
     /// the window can't open, the console window stays (`unavailable`).
     unsafe fn console_to_tab(vgui: &Vgui) {
         let pending = CONSOLE_PENDING.load(Ordering::Relaxed);
@@ -2659,11 +2571,7 @@ mod hook {
             );
             let line = match done {
                 unavailable::ConsoleKey::Tab(state) => {
-                    // The input line gets the keyboard once it is on the tab
-                    // and the window's own Activate has run: a few frames
-                    // from now.
-                    FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
-                    format!("the console key opened the Console tab -- {state}")
+                    format!("the console key opened the window -- {state}")
                 }
                 unavailable::ConsoleKey::KeptStock(why) => {
                     unavailable::note("The console key opened the game's own console", &why, false);
@@ -2828,7 +2736,7 @@ mod hook {
         unsafe {
             console_to_tab(&vgui);
             refocus_console_entry(&vgui);
-            // After a viewdemo, open on Playback once the bar has appeared.
+            // After a viewdemo, open once the bar has appeared.
             if pending > 0 {
                 VIEWDEMO_PENDING.store(pending - 1, Ordering::Relaxed);
                 if vgui.bar().is_some_and(|bar| vgui.visible(bar)) {
@@ -2850,16 +2758,20 @@ mod hook {
                 return;
             };
             log_state_changes(&vgui, vp);
-            fit_sheet(&vgui, frame);
+            vcr_buttons::follow_mouse();
             LENT.with(|cell| {
                 let Ok(mut lent) = cell.try_borrow_mut() else {
                     return;
                 };
+                let parts = tab_layout::place_parts(&vgui, frame, &lent);
                 hold_minimum(&vgui, frame, vp, &mut lent);
                 if vgui.visible(vp) {
+                    console_grip::update(&vgui, vp, &parts);
                     load_strip::update(&vgui, vp);
-                    fit_pages(&vgui, &mut lent);
+                    tab_layout::fit_pages(&vgui, &mut lent, parts.history);
+                    name_line::update(&vgui);
                     sync_settings(&vgui, &mut lent);
+                    settings_notes::update(&vgui);
                     update_help(&vgui, vp, &mut lent);
                     filter_demo_list(&vgui);
                     streaks_tab::update(&vgui);
@@ -2930,6 +2842,7 @@ mod hook {
                     Some(bar) if viewdemo_in_panel() => park(&vgui, bar, &mut lent),
                     _ => unpark(&vgui, &mut lent),
                 }
+                vcr_buttons::update(&vgui, &lent);
                 let focus_left = FOCUS_ENTRY.load(Ordering::Relaxed);
                 if focus_left > 0 {
                     FOCUS_ENTRY.store(focus_left - 1, Ordering::Relaxed);
@@ -2970,6 +2883,15 @@ mod hook {
 
     unsafe fn handle(this: *mut c_void, raw: *const c_char, own: &AtomicUsize) {
         let command = text(raw);
+        // A page of the window before `ds_ui_panel reset`: vgui2 keeps it, and
+        // it hears each press of the buttons that were lent to it too.
+        let retired = std::ptr::eq(own, &PAGE_ON_COMMAND)
+            && !PAGE_OBJECTS
+                .iter()
+                .any(|p| p.load(Ordering::Acquire) == this as usize);
+        if retired {
+            return;
+        }
         let playback = PAGE_OBJECTS[PLAYBACK_PAGE].load(Ordering::Acquire) as *mut c_void;
         let result = match action(&command) {
             // Greyed out during a review (#826); refused here too, in case a
@@ -2979,6 +2901,11 @@ mod hook {
             {
                 Err(crate::review_lock::LOCKED_NOTE.to_string())
             }
+            Action::Vcr(_) | Action::Engine(_)
+                if this == playback && unsafe { vcr_buttons::is_echo(&command) } =>
+            {
+                Ok(())
+            }
             // The Demos and Highlights tabs' borrowed Load / Go buttons say
             // "load" too, and their parent is the page now. Their own window
             // has already acted on it; switching tabs here sent Go to Demos.
@@ -2987,8 +2914,9 @@ mod hook {
             {
                 Ok(())
             }
-            // Load demo... goes to our own list on the Demos tab, which works
-            // with no demo playing (the VCR bar's needs a demo loaded).
+            // Only a layout edited before #899 still has this button: it goes
+            // to our own list on the Demos tab, which works with no demo
+            // playing (the VCR bar's needs a demo loaded).
             Action::Vcr("load") => {
                 let sheet = SHEET.load(Ordering::Acquire) as *mut c_void;
                 let demos = PAGE_OBJECTS[DEMOS_PAGE].load(Ordering::Acquire) as *mut c_void;
@@ -3011,7 +2939,15 @@ mod hook {
             Action::DemoForward => unsafe { navigate(crate::demo_list_folders::go_forward) },
             Action::DemoUp => unsafe { navigate(crate::demo_list_folders::go_up) },
             Action::ResetSettings => {
-                crate::commands::console_print(&format!("{NAME}: {}\n", reset_settings()));
+                reset_tried();
+                Ok(())
+            }
+            Action::CopySettings => {
+                copy_tried();
+                Ok(())
+            }
+            Action::CopySavedSettings => {
+                copy_saved_settings();
                 Ok(())
             }
             Action::ScrollSettings(pages) => {
@@ -3066,7 +3002,7 @@ mod hook {
         unsafe { handle(this, raw, &PAGE_ON_COMMAND) }
     }
 
-    /// After Up or Down on the Console tab, puts the focus back on the
+    /// After Up or Down on our console, puts the focus back on the
     /// borrowed input line for a few frames. The console dialog's history
     /// step moves the focus a frame later, to our tab button and then the
     /// window (its input line's usual parent is the dialog, not our page), so
@@ -3086,7 +3022,7 @@ mod hook {
         }
     }
 
-    /// Each page's `OnKeyCodeTyped`. On the Console tab, a key the borrowed
+    /// Each page's `OnKeyCodeTyped`. On our console, a key the borrowed
     /// input line passes up (Tab, the arrows) goes to the console dialog, its
     /// usual parent, which does the type-ahead and the command history.
     /// Enter stays here: the dialog's base `OnKeyCodeTyped` posts `Hotkey`
@@ -3124,7 +3060,7 @@ mod hook {
         }
     }
 
-    /// Reads the Playback tab's time box and jumps there.
+    /// Reads the playback strip's time box and jumps there.
     unsafe fn goto_typed_time() -> Result<(), String> {
         // Enter in the box lands here without a button (#826).
         if crate::review_lock::locked() {
@@ -3165,12 +3101,12 @@ mod hook {
     }
 
     /// Each page's `OnKeyCodePressed`: every key pressed on the tab comes here
-    /// (`TextEntry` doesn't override it, so a box forwards each press). On the
-    /// Console tab, Enter submits the borrowed input line, as it does in the
+    /// (`TextEntry` doesn't override it, so a box forwards each press). On our
+    /// console, Enter submits the borrowed input line, as it does in the
     /// console window -- where the dialog's own Submit
     /// button is the window's default, which our window knows nothing of.
     unsafe extern "thiscall" fn page_on_key_pressed(this: *mut c_void, code: i32) {
-        // Enter in the Playback tab's time box jumps, as Go does.
+        // Enter in the playback strip's time box jumps, as Go does.
         let playback_page = PAGE_OBJECTS[PLAYBACK_PAGE].load(Ordering::Acquire) as *mut c_void;
         if this == playback_page && (code == KEY_ENTER || code == KEY_PAD_ENTER) {
             if let Err(why) = unsafe { goto_typed_time() } {
@@ -3245,7 +3181,8 @@ mod hook {
         }
     }
 
-    /// Shows the window, on tab `page` (an index into [`PAGES`]) when given.
+    /// Shows the window, on tab `page` (an index into [`PAGES`]) when given;
+    /// the playback controls and the console are in view on every tab.
     unsafe fn show(
         vgui: &Vgui,
         object: *mut c_void,
@@ -3253,8 +3190,17 @@ mod hook {
         page: Option<usize>,
     ) -> Result<String, String> {
         unsafe {
-            fit_sheet(vgui, object);
-            if let Some(index) = page {
+            LENT.with(|cell| {
+                if let Ok(lent) = cell.try_borrow() {
+                    tab_layout::place_parts(vgui, object, &lent);
+                }
+            });
+            // The input line gets the keyboard once it is on our console and
+            // the window's own Activate has run: a few frames from now.
+            if page == Some(CONSOLE_PAGE) {
+                FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
+            }
+            if let Some(index) = page.filter(|&index| is_tab(index)) {
                 let sheet = SHEET.load(Ordering::Acquire) as *mut c_void;
                 let target = PAGE_OBJECTS[index].load(Ordering::Acquire) as *mut c_void;
                 if !sheet.is_null() && !target.is_null() {
@@ -3388,7 +3334,7 @@ pub(crate) fn close_for_playback() {
 /// the window has been opened.
 pub fn poll() {
     wrap_toggleconsole();
-    apply_saved_settings();
+    tell_about_saved_settings();
     #[cfg(target_arch = "x86")]
     {
         hook::poll();

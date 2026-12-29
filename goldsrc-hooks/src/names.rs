@@ -62,6 +62,7 @@ pub(crate) const SPEC_MATCH_POV: &str = console_name!("spec_match_pov");
 /// one of our own files (the saved settings, a layout's button or check box)
 /// that still carries it is taken as the name that replaced it
 /// ([`crate::old_names::OLD_NAMES`]).
+#[cfg(test)]
 pub(crate) const OLD_PREFIX: &str = "dodstudio_";
 
 /// The name that replaced a renamed one (#555's, or a `ds_` one since; case
