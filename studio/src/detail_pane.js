@@ -26,6 +26,7 @@ import { updateStreakVisuals } from './streak_visuals.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
+import { noHighlightsText } from './after_damage_logic.js';
 import { afterDamageRows } from './after_damage_rows.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
 import { wireTryButtons } from './watch_in_game_cell.js';
@@ -533,7 +534,7 @@ function drawDetailView(demo, selectedDemoIdx) {
   container.innerHTML = '';
   if (damageWarning) container.append(damageWarning);
   if (rows.length === 0) {
-    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${after ? STRINGS.HIGHLIGHTS.EMPTY_BEFORE_DAMAGE : STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
+    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${noHighlightsText(currentParts)}</p>`);
     if (after) container.append(after);
     return;
   }

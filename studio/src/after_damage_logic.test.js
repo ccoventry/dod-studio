@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { afterDamageFacts, startsBefore } from './after_damage_logic.js';
+import { afterDamageFacts, noHighlightsText, startsBefore } from './after_damage_logic.js';
 import { TRY } from './after_damage_tries.js';
 import { STRINGS } from './strings.js';
 
@@ -40,6 +40,12 @@ describe('what the warning says of the highlights after the damage (#2299)', () 
   it('keeps the words it had while nothing is known, and says when it looks', () => {
     expect(R.detailDamaged('5:00', 'offered')).toBe("Damaged at 5:00: highlights after this aren't listed. Repair may recover some of them.");
     expect(R.detailDamaged('5:00', 'offered', null, { percent: 0 })).toBe("Damaged at 5:00: highlights after this aren't listed. Looking for what Repair brings back…");
+  });
+
+  it('says of a damaged demo without highlights that there are none before the damage', () => {
+    const whole = { path: 'a.dem', damage: null };
+    expect(noHighlightsText([whole])).toBe('No highlights detected in this demo.');
+    expect(noHighlightsText([whole, { path: 'b.dem', damage: { read_up_to_secs: 20 } }])).toBe('No highlights detected before the damage.');
   });
 
   it('knows a highlight that starts before the damage', () => {

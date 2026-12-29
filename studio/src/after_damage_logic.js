@@ -3,6 +3,8 @@
 // warning above the list says of them, and which of them the list has already begun.
 
 import { TRY } from './after_damage_tries.js';
+import { damagedParts } from './detail_damage_warning_logic.js';
+import { STRINGS } from './strings.js';
 
 /**
  * What the warning says of a try's `answer` (after_damage_tries.js's `of`), or null for
@@ -17,6 +19,12 @@ export function afterDamageFacts(answer, isVisible = () => true) {
     case TRY.FOUND: return { count: answer.streaks.length, shown: answer.streaks.filter(isVisible).length, laterMaps: answer.maps > 1 };
     default: return null;
   }
+}
+
+/** What is said where `demos` list no highlight. A damaged one was scanned up to the
+ *  damage, and those after it can be listed right below. Pure. */
+export function noHighlightsText(demos) {
+  return damagedParts(demos).length ? STRINGS.HIGHLIGHTS.EMPTY_BEFORE_DAMAGE : STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS;
 }
 
 /** Whether the highlight's first kill is before the damage: the list above has it

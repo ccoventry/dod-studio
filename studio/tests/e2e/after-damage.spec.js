@@ -16,6 +16,7 @@ test.describe("today's look", () => {
   const progress = (page, tryId, fraction) => page.evaluate((payload) => window.__mockEmit('after_damage_progress', payload), { try_id: tryId, fraction });
   /** Ends the look that runs with `found`: `{ tickrate, streaks }`, or null. */
   const answer = (page, found) => page.evaluate((value) => window.__answer(value), found);
+  // The harness's demos name no recorder, so their rows name the player as an HLTV demo's do.
   const highlight = (at, more = {}) => ({
     kill_count: 2, start_index: 0, end_index: 1, target_player: 'Early', kills: [[at * 100, at, 'Garand'], [(at + 4) * 100, at + 4, 'Garand']],
     viewdemo_times: [at, at + 4], headshots: ['yes', 'no'], flag_tags: [[], []], victims: [], ...more,
@@ -61,7 +62,7 @@ test.describe("today's look", () => {
     expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
     for (const n of [0, 1]) await expect(repairs(page).nth(n)).toBeDisabled();
     await expect(repairs(page).first()).toHaveText('Repairing…');
-    await expect(repairs(page).first()).toHaveAccessibleName('Repairing the demo, for the highlight at 5:30');
+    await expect(repairs(page).first()).toHaveAccessibleName('Repairing the demo, for the highlight at 5:30, Early');
     await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
     await show(page, 'broken'); // anything that redraws the pane
     await expect(rows(page)).toHaveCount(2);
@@ -141,7 +142,7 @@ test.describe("today's look", () => {
     await answer(page, { tickrate: 100, streaks: [highlight(200)] });
     await expect(warning(page)).toContainText('Part 2/2 (half2.dem) is damaged at 2:05. Repair brings back 1 highlight after this, greyed at the end of the list.');
     await expect(after(page).locator('.after-damage-heading')).toHaveText('Part 2/2: 1 highlight after the damage at 2:05. Repair the demo to use it.');
-    await expect(repairs(page)).toHaveAccessibleName('Repair the demo to use the highlight at 3:20, part 2/2');
+    await expect(repairs(page)).toHaveAccessibleName('Repair the demo to use the highlight at 3:20, Early, part 2/2');
     // Taken out of its group while it is open.
     await page.evaluate(() => { window.__grouped = false; window.__show('half2'); });
     await expect(after(page).locator('.after-damage-heading')).toHaveText('1 highlight after the damage at 2:05. Repair the demo to use it.');
