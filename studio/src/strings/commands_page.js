@@ -93,7 +93,7 @@ const COMMANDS = {
       BACKGROUND: { name: 'Box', value: (v) => `${v} of 255` },
     },
     caption: {
-      MAX: () => "The dashed box is the game's own four lines. Going from 4 to more empties the feed on screen until new kills come.",
+      MAX: () => "The dashed box is the game's own four lines. The first time you go above 4 in a game, the feed empties until new kills come.",
       OFFSET: () => 'The dashed box is where the game has it in a POV demo.',
       SCALE: () => "Bigger weapon icons. The names keep their own size.",
       GAP: () => "The space between each name and the icon. It works only with HD textures on and Studio's kill-feed icons built. The line also turns on the even layout, which it needs.",
@@ -168,7 +168,7 @@ const COMMANDS = {
   ds_sound_headshot_pov_louder: { title: 'Louder headshots: POV player only', what: 'With Louder headshots on, only the headshots the POV player makes play louder.', note: POV_PLAYER },
 
   // HD textures
-  ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't", note: "Walls, detail and sky change from the next map. Models and sprites already loaded change after a restart." },
+  ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't", note: "Walls, detail and sky change from the next map, so in Initial Commands it misses a batch's first demo. Models and sprites already loaded change after a restart." },
   ds_hd_style: { title: 'HD style', what: 'Which HD style to use, by name. The HD Textures page lists the ones you have.', lines: ['The default style'], note: 'Changes at the same times as HD textures.' },
 };
 
@@ -216,7 +216,7 @@ export const COMMANDS_PAGE_STRINGS = {
     copied: (line) => `Copied: ${line}`,
     COPY_FAILED: "Couldn't copy. Select the line and press Ctrl+C.",
     copyFailedLog: (line, err) => `[commands] Copying "${line}" failed: ${err}`,
-    PASTE_ANYWHERE: "Nothing is set or saved here. Paste the line into the game's console, a config, or Initial or Scheduled Commands.",
+    PASTE_ANYWHERE: "Nothing is set or saved here. Paste the line into the game's console, a config, or Initial or Scheduled Commands. Initial Commands run after your configs, so a line there wins.",
     PASTE_CONSOLE_ONLY: "Nothing is set or saved here. Type the line in the game's console: Studio refuses it in Initial and Scheduled Commands.",
     DEFAULT_LABEL: 'Default',
     RANGE_LABEL: 'Range',

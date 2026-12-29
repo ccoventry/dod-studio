@@ -372,18 +372,28 @@ describe('the diagrams', () => {
     expect(second.x - first.x - first.textLength).toBe(85 + 2 * 16);
     const [, wide, tall] = /scale\((\S+) (\S+)\)/.exec(flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).find((s) => /scale/.test(s.attrs.transform)).attrs.transform);
     expect([Number(wide) * 201, Number(tall) * 34].map(Math.round)).toEqual([85, 16]);
-    // At 2x the 16 px name sits in the middle of the 32 px line.
-    expect(names('SCALE', 2)[0] - names('MAX', 4)[0]).toBe(8);
+    // At 2x the 25 px name sits in the middle of the 32 px line.
+    expect(names('SCALE', 2)[0] - names('MAX', 4)[0]).toBe(3);
     // The box goes 4 px past the line on both sides.
     const shapes = flat(dialPicture('ds_hud_deathmsg', 'BACKGROUND', 150).shapes);
     const box = shapes.find((s) => 'fill-opacity' in s.attrs).attrs;
     const killer = shapes.find((s) => s.content === 'Player 1').attrs;
     const victim = shapes.find((s) => s.content === 'Player 2').attrs;
     expect([killer.x - box.x, box.x + box.width - victim.x - victim.textLength]).toEqual([4, 4]);
+    // It covers the names, which hang below a rifle, so the next line's box
+    // (drawn after them) darkens their feet, as in the game.
+    expect([box.y, box.height]).toEqual([20, 23]);
+    const order = shapes.filter((s) => 'fill-opacity' in s.attrs || s.tag === 'text').map((s) => s.content ?? 'box');
+    expect(order.slice(0, 6)).toEqual(['box', 'Player 1', 'Player 2', 'box', 'Player 1', 'Player 2']);
   });
 
-  it('draw the rifle at the size the docs give', () => {
-    const [, w, h] = /`d_garand` is\s+(\d+)×(\d+)/.exec(read('docs/goldsrc_death_notices.md'));
+  it('draw the rifle and the names at the size the docs give', () => {
+    const docs = read('docs/goldsrc_death_notices.md');
+    const [, w, h] = /`d_garand` is\s+(\d+)×(\d+)/.exec(docs);
+    const [, capital, foot] = /capitals\s+are\s+(\d+)\s+px\s+tall,\s+their\s+foot\s+(\d+)\s+px/.exec(docs);
+    const name = flat(dialPicture('ds_hud_deathmsg', 'MAX', 4).shapes).find((s) => s.tag === 'text').attrs;
+    // A capital is 0.7 of the page's font size.
+    expect([name['font-size'] * 0.7, name.y - 20].map(Math.round)).toEqual([Number(capital), Number(foot)]);
     const [, wide, tall] = /scale\((\S+) (\S+)\)/.exec(flat(dialPicture('ds_hud_deathmsg', 'MAX', 4).shapes).find((s) => /scale/.test(s.attrs.transform)).attrs.transform);
     expect([Number(wide) * 201, Number(tall) * 34].map(Math.round)).toEqual([Number(w), Number(h)]);
   });
@@ -398,7 +408,7 @@ describe('the diagrams', () => {
         expect(x + w, id).toBeLessThanOrEqual(view[0] + view[2]);
         expect(y + h, id).toBeLessThanOrEqual(view[1] + view[3]);
       };
-      flat(shapes).filter((s) => s.tag === 'text').forEach((s) => inside(s.attrs.x, s.attrs.y - 12, s.attrs.textLength, 16));
+      flat(shapes).filter((s) => s.tag === 'text').forEach((s) => inside(s.attrs.x, s.attrs.y - 19, s.attrs.textLength, 25));
       flat(shapes).filter((s) => s.attrs.class === 'cp-stock').forEach((s) => inside(s.attrs.x, s.attrs.y, s.attrs.width, s.attrs.height));
       icons(shapes).forEach((i) => inside(i.x, i.y, i.w, i.h));
     }));
@@ -410,7 +420,7 @@ describe('the diagrams', () => {
       return { icon: icons(shapes)[0], name: flat(shapes).find((s) => s.tag === 'text').attrs };
     };
     const stock = first('MAX', 4);
-    expect([stock.icon.y, stock.name.y, stock.name['font-size']]).toEqual([20, 32, 14]);
+    expect([stock.icon.y, stock.name.y, stock.name['font-size']]).toEqual([20, 39, 20]);
     // The even layout has the barrel on row 8, and a scale grows both ways.
     expect(first('GAP', 16).icon.y).toBe(28);
     const twice = first('SCALE', 2).icon;
@@ -442,7 +452,7 @@ describe('the diagrams', () => {
   it('mark where the game has it, from the same number as the default', () => {
     const box = (name, key, v) => flat(dialPicture(name, key, v).shapes).find((s) => s.attrs.class?.startsWith('cp-stock'))?.attrs;
     expect(box('ds_hud_deathmsg', 'OFFSET', 200).y).toBe(20);
-    expect(box('ds_hud_deathmsg', 'MAX', 8).height).toBe(4 * 16);
+    expect(box('ds_hud_deathmsg', 'MAX', 8).height).toBe(3 * 16 + 25);
     const { x, y } = box('ds_hud_objectives', 'OFFSET', 200);
     expect([x, y]).toEqual([82, 6]);
     expect(box('ds_hud_objectives', 'TIMER', 200).y).toBe(2);

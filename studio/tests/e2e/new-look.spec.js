@@ -61,6 +61,7 @@ test('each line opens its page, is the one marked and names the page on top', as
     ['analyzer', 'Analyzer', '#pane-demo-analyzer'],
     ['auditor', 'Auditor', '#pane-demo-auditor'],
     ['overviews', 'Overviews', '#pane-overviews'],
+    ['commands', 'Commands', '#pane-commands'],
     ['demos', 'Demos', '#pane-workspace'],
   ];
   for (const [id, title, panel] of pages) {

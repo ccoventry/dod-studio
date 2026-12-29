@@ -78,10 +78,11 @@ function crosshairOutline(size) {
 
 // ── The kill feed ──────────────────────────────────────────────────────────
 
-// `d_garand`'s own size (docs/goldsrc_death_notices.md section 7). The names'
-// width is a sample; their height is the game's 16 px face.
+// `d_garand`'s own size, and the game's own font at 1440p: 25 px tall, its 14 px
+// capitals standing 19 px down (docs/goldsrc_death_notices.md section 7). `size`
+// gives the page's font capitals that tall. The names' width is a sample.
 const ICON = { w: 85, h: 16 };
-const NAME = { w: 58, h: 16, size: 14 };
+const NAME = { w: 76, h: 25, foot: 19, size: 20 };
 /** The rifle's outline, drawn in a box of `RIFLE_BOX`'s size. */
 const RIFLE_BOX = { w: 201, h: 34 };
 const RIFLE = 'M0 13L52 9L66 3H150V1H158V3H200V8H122L118 15H78L70 25L60 22L64 15L40 19L2 32z';
@@ -98,8 +99,10 @@ const EVEN_BARREL_ROW = 8;
 /** The box's own padding either side of a line. */
 const BOX_PAD = 4;
 
-/** One line of the feed with its top at `y`; returns its shapes, height and
- *  left end. `even` is the space either side of the icon in the even layout. */
+/** One line of the feed with its top at `y`; returns its shapes, its left end,
+ *  the `height` the next line steps by, and how `tall` it is with its names,
+ *  which hang below a rifle's 16 px. `even` is the space either side of the icon
+ *  in the even layout. */
 function killLine(y, { scale = 1, even = null, outline = 0, background = 0 } = {}) {
   // Any of these and the hook lays the line out itself (`layout_is_ours`).
   const ours = scale !== 1 || even !== null || outline > 0 || background > 0;
@@ -109,16 +112,17 @@ function killLine(y, { scale = 1, even = null, outline = 0, background = 0 } = {
   const victimX = right - NAME.w;
   const iconX = victimX - gap.after - ICON.w * scale;
   const killerX = iconX - gap.before - NAME.w;
+  const tall = Math.max(height, NAME.h);
   // The game puts the names at the top of the line; the hook centres them.
-  const baseline = y + 12 + (ours ? Math.max(height - NAME.h, 0) / 2 : 0);
+  const baseline = y + NAME.foot + (ours ? Math.floor((tall - NAME.h) / 2) : 0);
   const iconY = y + (even === null ? 0 : EVEN_BARREL_ROW);
   const iconScale = `${(ICON.w * scale) / RIFLE_BOX.w} ${(ICON.h * scale) / RIFLE_BOX.h}`;
   const border = outline > 0 ? { 'stroke-width': 2 * outline } : {};
   const nameClass = outline > 0 ? ' cp-outlined' : '';
   return {
-    height, left: killerX,
+    height, tall, left: killerX,
     shapes: [
-      ...(background > 0 ? [rect([killerX - BOX_PAD, y, right - killerX + 2 * BOX_PAD, height - 2], 'cp-border', { 'fill-opacity': background / 255 })] : []),
+      ...(background > 0 ? [rect([killerX - BOX_PAD, y, right - killerX + 2 * BOX_PAD, tall - 2], 'cp-border', { 'fill-opacity': background / 255 })] : []),
       text('Player 1', [killerX, baseline, NAME.w], NAME.size, `cp-allies${nameClass}`, border),
       path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${iconY}) scale(${iconScale})` }),
       text('Player 2', [victimX, baseline, NAME.w], NAME.size, `cp-axis${nameClass}`, border),
@@ -142,8 +146,8 @@ function killFeed(view, count, y, look, extra = []) {
 
 /** A dashed box where the game itself has the feed's four lines. */
 function stockFeed() {
-  const { left, height } = killLine(FEED_Y);
-  return rect([left - 6, FEED_Y, SCREEN.w - left + 5, FEED_LINES * height], 'cp-stock');
+  const { left, height, tall } = killLine(FEED_Y);
+  return rect([left - 6, FEED_Y, SCREEN.w - left + 5, (FEED_LINES - 1) * height + tall], 'cp-stock');
 }
 
 const KILL_FEED = {
