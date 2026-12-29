@@ -403,11 +403,17 @@ mod system {
             return Ok(network_place(by_file, || network_type(&share).ok()));
         }
         let volume = crate::sys::disk::volume_key(&real).unwrap_or_default();
-        Ok(match cloud.kind_of(real.parent().unwrap_or(&real)) {
+        let kind = cloud.kind_of(real.parent().unwrap_or(&real));
+        Ok(drive_place(kind, volume))
+    }
+
+    /// A drive of this PC by its kind; one that doesn't answer is no disk.
+    pub(super) fn drive_place(kind: Option<DriveKind>, volume: String) -> Place {
+        match kind {
             Some(DriveKind::Disk) => Place::Disk(volume),
             Some(DriveKind::GoogleDrive) => Place::Cloud(volume),
             Some(DriveKind::OtherProgram) | None => Place::Foreign(volume),
-        })
+        }
     }
 
     /// A network folder by the type of network it is on: as its open file

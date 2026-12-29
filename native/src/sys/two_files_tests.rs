@@ -265,6 +265,18 @@ fn a_network_folder_of_another_kind_is_not_trusted() {
     assert_eq!(real.unwrap(), *r"\\nas\demos");
 }
 
+#[cfg(windows)]
+#[test]
+fn only_a_drive_that_windows_serves_is_a_disk() {
+    use crate::sys::streaming_drive::DriveKind::{Disk, GoogleDrive, OtherProgram};
+    let place = |kind| system::drive_place(kind, "x".into());
+    assert_eq!(place(Some(Disk)), Place::Disk("x".into()));
+    assert_eq!(place(Some(GoogleDrive)), Place::Cloud("x".into()));
+    for unsure in [Some(OtherProgram), None] {
+        assert_eq!(place(unsure), Place::Foreign("x".into()));
+    }
+}
+
 /// Google Drive's letter looks like a disk in every other way.
 #[cfg(windows)]
 #[test]
