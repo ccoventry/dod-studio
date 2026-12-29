@@ -491,7 +491,7 @@ fn a_trim_of_a_found_demo_is_listed_as_its_other_length_not_a_row() {
     assert_ne!(other.key, found.key);
     assert!(
         crate::messages::player_search::ended_line(&outcome)
-            .contains(", 1 other length(s) of a listed recording folded into its row"),
+            .contains(", 1 other length of a listed recording folded into its row"),
         "the activity log counts them"
     );
 }
@@ -581,9 +581,8 @@ fn a_version_2_roster_has_only_its_start_read_for_the_recording_key() {
         "both rosters had only their start read"
     );
     assert!(
-        crate::messages::player_search::ended_line(&outcome).contains(
-            ", 2 from the cache, 0 read, 1 match(es), 2 start(s) read for the new grouping"
-        ),
+        crate::messages::player_search::ended_line(&outcome)
+            .contains(", 2 from the cache, 0 read, 1 match, 2 starts read for the new grouping"),
         "the activity log names the start reads apart"
     );
     assert_eq!(outcome.matches.len(), 1);
@@ -707,7 +706,7 @@ fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
     assert!(run.cache.needs_recording("k"), "tried again next search");
     let line = crate::messages::player_search::ended_line(outcome);
     assert!(
-        line.contains(", 1 start(s) could not be read, tried again next search (first: "),
+        line.contains(", 1 start could not be read, tried again next search (first: "),
         "{line}"
     );
 }

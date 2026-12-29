@@ -33,6 +33,17 @@ export function rendersOf(takeIndex, takeKey) {
   return takeIndex?.[RENDERS]?.[takeKey] || [];
 }
 
+/**
+ * How a recorded render's `stream` starts when it was a HUD-only pass. The project
+ * records the take folder's history (`attempt_stream` in native's take_cleanup.rs:
+ * `hud:<folder>`), not the render list's job label (vegas_edl.js's `HUD_STREAM`).
+ */
+const HUD_STREAM_PREFIX = 'hud:';
+
+/** Whether a recorded render is the HUD's own video of a Separate HUD take, not the
+ *  picture's. */
+export const isHudRender = (render) => String(render?.stream || '').startsWith(HUD_STREAM_PREFIX);
+
 const sameRender = (a, b) => a.started_unix_ms === b.started_unix_ms && a.stream === b.stream;
 
 /** Whether `attempt` is a finished render with a video to record. */

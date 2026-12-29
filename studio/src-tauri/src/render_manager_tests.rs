@@ -1574,45 +1574,8 @@ async fn a_settled_handoff_start_after_a_clear_is_refused_as_cleared_and_a_plain
     );
 }
 
-/// #2023: "Finish clips automatically" queues its takes, a Clear Queue
-/// empties the list, then its Start (no hand-off) comes: refused as cleared,
-/// not "scan for takes first".
-#[tokio::test]
-async fn a_finish_start_after_a_clear_is_refused_as_cleared() {
-    let (manager, _dir, path) = recovered_manager("rm_2023_finish_cleared");
-    let queued = merge_new_take(&manager, &path).expect("queued");
-    manager.clear_or_defer(&path);
-    let finish = StartBy::from_command(None, Some(queued.clears), None, None);
-    assert_eq!(
-        manager
-            .claim_start_settled(finish, &path, &|| {})
-            .await
-            .map(|claimed| claimed.is_some())
-            .unwrap_err(),
-        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
-    );
-}
-
-/// #2023: with no Clear Queue since its queue, a finish Start that finds
-/// nothing queued keeps the plain refusal.
-#[tokio::test]
-async fn a_finish_start_with_no_clear_since_its_queue_keeps_the_plain_refusal() {
-    let (manager, _dir, path) = recovered_manager("rm_2023_finish_not_cleared");
-    let queued = merge_new_take(&manager, &path).expect("queued");
-    manager.clear_or_defer(&path);
-    let finish = StartBy::from_command(None, Some(queued.clears + 1), None, None);
-    assert_eq!(
-        manager
-            .claim_start_settled(finish, &path, &|| {})
-            .await
-            .map(|claimed| claimed.is_some())
-            .unwrap_err(),
-        crate::messages::NOTHING_QUEUED_TO_RENDER
-    );
-}
-
 #[test]
-fn a_start_carries_the_queue_s_clear_count_only_when_given_one() {
+fn only_a_hand_off_carries_the_counts_of_its_queue() {
     assert_eq!(
         StartBy::from_command(None, None, None, None),
         StartBy::Plain
@@ -1622,16 +1585,7 @@ fn a_start_carries_the_queue_s_clear_count_only_when_given_one() {
         StartBy::Plain
     );
     assert_eq!(
-        StartBy::from_command(None, Some(3), None, None),
-        StartBy::AfterQueue { clears_seen: 3 }
-    );
-    assert_eq!(
         StartBy::from_command(Some(false), Some(3), Some(1), Some(2)),
-        StartBy::AfterQueue { clears_seen: 3 }
-    );
-    // The batches-ended and cancel counts are a hand-off's only (#2024).
-    assert_eq!(
-        StartBy::from_command(None, None, Some(1), Some(2)),
         StartBy::Plain
     );
     assert_eq!(
