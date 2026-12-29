@@ -9,7 +9,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
 import { batchSerial } from './batch_serial.js';
 import { isBatchHandedOver, isCaptureRunning } from './capture_pane.js';
-import { confirmRunningWork, isAskingAboutWork, QUIT_WAY } from './quit_question.js';
+import { confirmRunningWork, QUIT_WAY } from './quit_question.js';
 import { runningWork, saveTyped, setEnding } from './running_work.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
 import { drainFrontendLog, logFrontendEvent } from './ipc_bridge.js';
@@ -113,16 +113,22 @@ function createFinalSettingsSave({ persistAppSettings, stayedOpenText, wentOnLog
 /** A batch the game or the backend has: closing leaves it unwatched (#545). */
 const isBatchRunning = () => isCaptureRunning() || isBatchHandedOver();
 
+// The presses whose steps still run: the title bar's X can be clicked again.
+const pressesUnderWay = new Set();
+
 /** Runs `steps`, which resolve whether Studio may end; when it stays open, new
- *  work may start again. Not when this was a second press, answered no while
- *  the first one's question or wait goes on. */
+ *  work may start again. Not while another press still goes on: a second one is
+ *  answered no under the first one's question, and takes the place of its
+ *  unsaved-changes prompt, which answers the first no. */
 async function endingUnlessStopped(steps) {
   let go = false;
+  pressesUnderWay.add(steps);
   try {
     go = await steps();
     return go;
   } finally {
-    if (!go && !isAskingAboutWork()) setEnding(false);
+    pressesUnderWay.delete(steps);
+    if (!go && pressesUnderWay.size === 0) setEnding(false);
   }
 }
 

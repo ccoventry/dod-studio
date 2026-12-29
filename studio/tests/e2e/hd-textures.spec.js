@@ -874,10 +874,14 @@ test('map list: ticking and adding change the text, and Save sends it whole', as
   await loadHarness(page, { status: { ...STATUS, map_list: MAP_LIST } });
   await page.click('#hd-refresh-btn');
 
+  // What closing Studio asks about: a changed list, until it is saved.
+  const asked = () => page.evaluate(async () => (await import('/src/running_work.js')).runningWork().some(({ kind }) => kind === 'hdMapList'));
+  expect(await asked()).toBe(false);
   await mapRow(page, 'dod_caen').locator('input').check();
   await mapRow(page, 'dod_anzio').locator('input').uncheck();
   await expect(page.locator('#hd-maps-summary')).toContainText('3 of 4 maps');
   await expect(page.locator('#hd-maps-summary')).toContainText('Not saved yet');
+  expect(await asked()).toBe(true);
 
   // The search box is the Add box: the filtered list is the preview.
   await page.fill('#hd-maps-search', 'DOD_C*.bsp');

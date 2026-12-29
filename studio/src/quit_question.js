@@ -71,11 +71,6 @@ const isJobScan = (entry, work) => entry.kind === 'scan' && work.some(({ kind })
 // One question at a time: the title bar's X can be clicked again under it.
 let asking = false;
 
-/** Whether a press still has its question, or its wait for the work, open. */
-export function isAskingAboutWork() {
-  return asking;
-}
-
 /**
  * Asks about everything running, for Studio to end by `way` (QUIT_WAY).
  * Resolves true at once when nothing runs, or once the work the user let go
@@ -145,8 +140,10 @@ export async function confirmRunningWork(way, {
         gone = true;
         return how;
       }
+      dismiss(false);
+    } else if (staysUnanswered()) {
+      dismiss(false);
     }
-    dismiss(false);
     return true;
   }
 

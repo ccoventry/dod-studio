@@ -19,16 +19,20 @@ function ask(way, { answers = [true], jobs = [], goAnywayAfterMs = 10 * SECOND, 
   const shown = [];
   const queue = [...answers];
   const log = vi.fn();
-  const dismiss = vi.fn();
+  // The waiting box has no answer, so it stays open until it is dismissed.
+  let waiting = false;
+  const dismiss = vi.fn(() => { waiting = false; });
   let clock = 0;
   const done = confirmRunningWork(way, {
     fetchJobs: async () => jobs,
     confirm: (message, options) => {
       shown.push({ message, ...options });
+      waiting = !!options.hideConfirm;
       if (options.hideConfirm || queue.length === 0) return new Promise(() => {});
       return Promise.resolve(queue.shift());
     },
     dismiss,
+    staysUnanswered: () => waiting,
     wait: (ms) => {
       clock += ms;
       // The offer to go anyway comes after every short look that settles things.

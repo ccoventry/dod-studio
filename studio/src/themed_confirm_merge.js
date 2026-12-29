@@ -16,6 +16,7 @@
 // taking its place.
 
 import { logFrontendEvent } from './ipc_bridge.js';
+import { isEnding } from './running_work.js';
 import { isThemedConfirmOpen } from './themed_confirm.js';
 import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 import { STRINGS } from './strings.js';
@@ -25,7 +26,8 @@ const T = STRINGS.THEMED_CONFIRM_MODAL;
 /** What `ask` is given to pass on as themedConfirm's `replacedAnswer`. */
 const REPLACED = Symbol('another dialog took its place');
 
-/** answerOf's answer for a question none of whose items is left. */
+/** answerOf's answer for a question none of whose items is left, or that Studio's
+ *  end comes before. */
 const DROPPED = Symbol('nothing left to ask about');
 
 const defaultIo = {
@@ -40,7 +42,9 @@ const defaultIo = {
  * `merge(items, more)` is the list with `more` added (appended by default).
  * `keep(items)` the items still worth asking about, called before the
  * question opens or is asked again and before `onAnswer`: the queue may have
- * changed while it waited. With none left the question is dropped.
+ * changed while it waited. With none left the question is dropped, as is one
+ * still waiting once Studio is on its way out: a Split Studio waits for would
+ * otherwise wait for a question that Studio's own window keeps from opening.
  * `onAnswer(answer, items)` runs once per question, with every item kept.
  * `log` and `io` are for tests.
  *
@@ -75,8 +79,8 @@ export function createMergedQuestion({
 
   async function answerOf(question) {
     for (let again = false; ; again = true) {
-      while (io.dialogOpen()) await io.wait(TURN_POLL_MS);
-      if (!stillAsked(question)) return DROPPED;
+      while (io.dialogOpen() && !isEnding()) await io.wait(TURN_POLL_MS);
+      if (isEnding() || !stillAsked(question)) return DROPPED;
       if (again) log(T.mergedAskedAgainLog(name, question.items.length));
       let asked = open(question);
       let answer = await asked;

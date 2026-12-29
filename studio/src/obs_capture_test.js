@@ -112,6 +112,8 @@ export function createObsCaptureTest({ getState, persist }) {
     if (isCaptureRunning()) return STRINGS.OBS_TEST.BATCH_RUNNING;
     step(STRINGS.OBS_TEST.CHECKING_OBS);
     await runObsConnectionTest({ auto: true });
+    // Stop, before each check that would start OBS or Steam.
+    if (stopRequested) return STRINGS.OBS_TEST.STOPPED;
     if (!isObsConnected() && !(await launchObsAndRetry())) return STRINGS.OBS_TEST.OBS_NOT_CONNECTED;
     step(STRINGS.OBS_TEST.CHECKING_GAME);
     let gameOpen = false;
@@ -120,6 +122,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } catch {
       // Toasted by ipc_bridge.js; the batch's own check still runs.
     }
+    if (stopRequested) return STRINGS.OBS_TEST.STOPPED;
     if (gameOpen) return STRINGS.OBS_TEST.GAME_OPEN;
     if (!(await ensureSteamReady())) return STRINGS.STEAM.BATCH_NOT_STARTED_STATUS;
     return null;

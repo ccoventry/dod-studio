@@ -353,6 +353,11 @@ test('a crash found at start asks to report it; Review opens the report filled i
   await expect(page.locator('#report-save-btn')).toBeEnabled();
   const [dismissed] = await calls(page, 'dismiss_crash_notice');
   expect(dismissed.args.id).toBe('crash_20261220_214200_42.dmp');
+  // Text Studio filled in is nobody's to lose; the user's own is asked about.
+  const asked = () => page.evaluate(async () => (await import('/src/running_work.js')).runningWork().some(({ kind }) => kind === 'reportText'));
+  expect(await asked()).toBe(false);
+  await page.locator('#report-description').pressSequentially(' while capturing');
+  expect(await asked()).toBe(true);
   expect(await calls(page, 'save_problem_report')).toEqual([]);
 });
 

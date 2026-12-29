@@ -9,7 +9,7 @@ const batchPrompt = vi.hoisted(() => ({ confirmCloseDuringBatch: vi.fn(async () 
 vi.mock('./batch_close_prompt.js', () => batchPrompt);
 const capture = vi.hoisted(() => ({ isCaptureRunning: vi.fn(() => false), isBatchHandedOver: vi.fn(() => false) }));
 vi.mock('./capture_pane.js', () => capture);
-const question = vi.hoisted(() => ({ QUIT_WAY: { CLOSE: 'close' }, confirmRunningWork: vi.fn(async () => true), isAskingAboutWork: vi.fn(() => false) }));
+const question = vi.hoisted(() => ({ QUIT_WAY: { CLOSE: 'close' }, confirmRunningWork: vi.fn(async () => true) }));
 vi.mock('./quit_question.js', () => question);
 // Counts setClosing(true) calls the way toast.js does, so the still-open
 // timer's generation check runs as it would for real (#2012).
@@ -75,12 +75,34 @@ describe('close guard (#1747)', () => {
   });
 
   it('a second press of the X while the first still waits lets nothing start again', async () => {
-    setEnding(true);
+    let answerFirst;
+    question.confirmRunningWork.mockImplementationOnce(() => { setEnding(true); return new Promise((resolve) => { answerFirst = resolve; }); });
     question.confirmRunningWork.mockResolvedValueOnce(false);
-    question.isAskingAboutWork.mockReturnValueOnce(true);
     guard();
+    const first = closeHandler({ preventDefault: () => {} });
+    await vi.waitFor(() => expect(answerFirst).toBeTypeOf('function'));
     await closeHandler({ preventDefault: () => {} });
     expect(isEnding()).toBe(true);
+    answerFirst(false);
+    await first;
+    expect(isEnding()).toBe(false);
+  });
+
+  it('a second press at the unsaved project keeps work from starting while it is the one that closes', async () => {
+    const prompts = [];
+    question.confirmRunningWork.mockImplementation(async () => { setEnding(true); return true; });
+    // One prompt: a new one answers the one it replaces as Cancel does.
+    guard({ requestUnsavedChangesConfirmation: () => new Promise((resolve) => { prompts.at(-1)?.(false); prompts.push(resolve); }) });
+    const first = closeHandler({ preventDefault: () => {} });
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const second = closeHandler({ preventDefault: () => {} });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    await first;
+    expect(isEnding()).toBe(true);
+    prompts[1]('discard');
+    await second;
+    expect(isEnding()).toBe(true);
+    question.confirmRunningWork.mockImplementation(async () => true);
   });
 
   it('counts a batch handed over and not reported yet as running', async () => {

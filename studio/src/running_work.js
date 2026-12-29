@@ -75,12 +75,17 @@ export function runningWork() {
   return [...entries, ...watched.filter(runsNow)];
 }
 
+// The kinds whose flag could not be read, each logged once.
+const unreadable = new Set();
+
 /** A feature whose flag can't be read must not keep Studio from closing. */
 function runsNow({ kind, isRunning }) {
   try {
     return isRunning();
   } catch (err) {
-    console.error(`Could not tell whether ${kind} is running:`, err);
+    // Once: the wait before Studio ends looks ten times a second.
+    if (!unreadable.has(kind)) console.error(`Could not tell whether ${kind} is running:`, err);
+    unreadable.add(kind);
     return false;
   }
 }

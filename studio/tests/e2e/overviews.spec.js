@@ -853,8 +853,8 @@ test('Save says which of its two steps it is on, with the sliding block (#958)',
   await page.evaluate(() => window.__finishHd());
   await expect(page.locator('#ov-save-status')).toContainText('Saved the overview');
   // The drawing goes as raw bytes, so what it is of goes in the header.
-  const [{ options }] = await calls(page, 'overview_export_hd');
-  expect(JSON.parse(decodeURIComponent(options.headers['x-overview']))).toMatchObject({ map: 'dod_test' });
+  const header = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'overview_export_hd').options.headers['x-overview']);
+  expect(JSON.parse(decodeURIComponent(header))).toMatchObject({ map: 'dod_test' });
   await expect(bar).toHaveJSProperty('hidden', true);
   await expect(page.locator('#ov-save-btn')).toBeEnabled();
 });
