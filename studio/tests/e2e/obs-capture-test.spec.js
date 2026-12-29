@@ -152,18 +152,34 @@ test('Stop during the checks starts no game', async ({ page }) => {
   expect(await invocations(page, 'start_capture_batch')).toEqual([]);
 });
 
-test('Stop while OBS is being checked starts neither OBS nor Steam', async ({ page }) => {
+test('Stop while OBS is being checked does not start OBS', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => {
     window.__mockInvokeHandlers.obs_test_connection = () => new Promise((resolve, reject) => { window.__refuseObs = () => reject('connection refused'); });
+    // With OBS's own path known, the test would start it when it isn't reachable.
+    document.body.insertAdjacentHTML('beforeend', '<input id="config-obs-exe-path" value="C:\\\\obs\\\\obs64.exe" />');
   });
   await page.click('#obs-capture-test-btn');
   await page.waitForFunction(() => typeof window.__refuseObs === 'function');
   await page.click('#obs-test-stop-btn');
   await page.evaluate(() => window.__refuseObs());
   await expect(page.locator('#obs-capture-test-btn')).toBeEnabled();
+  await expect(page.locator('#obs-test-result')).toHaveText('Test stopped.');
   const commands = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
-  for (const command of ['launch_obs', 'steam_state', 'start_capture_batch']) expect(commands).not.toContain(command);
+  for (const command of ['launch_obs', 'start_capture_batch']) expect(commands).not.toContain(command);
+});
+
+test('Stop while Studio looks for an open game does not go on to Steam', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.check_engine_processes = () => new Promise((resolve) => { window.__noGame = () => resolve(false); });
+  });
+  await page.click('#obs-capture-test-btn');
+  await page.waitForFunction(() => typeof window.__noGame === 'function');
+  await page.click('#obs-test-stop-btn');
+  await page.evaluate(() => window.__noGame());
+  await expect(page.locator('#obs-test-result')).toHaveText('Test stopped.');
+  expect(await invocations(page, 'steam_state')).toEqual([]);
 });
 
 test('Stop while the clip records still deletes the clip', async ({ page }) => {
