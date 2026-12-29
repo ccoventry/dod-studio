@@ -45,7 +45,7 @@ test('without a folder for finished clips it can still only capture', async ({ p
   await run(page).click();
   await expect(dialog(page).locator('.page-row-label')).toHaveText(['Where finished clips go']);
   await expect(dialog(page).getByRole('button', { name: /^Capture and render/ })).toBeDisabled();
-  await dialog(page).getByRole('button', { name: 'Only capture for now' }).click();
+  await dialog(page).getByRole('button', { name: 'Only capture', exact: true }).click();
   await expect.poll(async () => (await calls(page, 'start_capture_batch')).length).toBe(1);
   expect(await page.locator('#config-finish-clips').inputValue()).toBe('off');
 });
@@ -79,4 +79,12 @@ test('nothing ticked still comes first', async ({ page }) => {
   await page.getByRole('button', { name: 'Untick all' }).click();
   await expect(run(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(run(page)).toHaveAttribute('title', 'Tick a clip first.');
+});
+
+test('while a start is being checked the button waits, whatever is missing', async ({ page }) => {
+  await bootClips(page, { settings: { finish_clips_after_batch: true }, exportDir: '' });
+  await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => new Promise(() => {}); });
+  await openMenu(page.locator('.clip-item').filter({ hasText: 'Through the window' }));
+  await page.locator('.context-menu-item').filter({ hasText: 'Capture again' }).click();
+  await expect(run(page)).toHaveAttribute('aria-disabled', 'true');
 });

@@ -7,6 +7,7 @@
 
 import { askForMissing, asksFor, missingFor, refreshMissing } from './capture_needs.js';
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
+import { isCaptureBusy } from './capture_pane.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
@@ -93,10 +94,12 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   function press() {
     if (main.getAttribute('aria-disabled') === 'true') return;
     const { mode, count: clips } = state();
+    // It asks for itself (clips_page.js).
+    if (renderOnly) return render(toRender());
     askForMissing({
       mode, label: S.runNow(MODES[mode].label, clips),
-      notReady: () => (renderOnly ? '' : captureReason()),
-      run: () => { if (renderOnly) render(toRender()); else find('#start-capture-btn').click(); },
+      notReady: captureReason,
+      run: () => find('#start-capture-btn').click(),
       onlyCapture: () => { pick(RUN.CAPTURE); find('#start-capture-btn').click(); },
     });
   }
@@ -115,7 +118,7 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
     const ticked = getTicked().length;
     const canAsk = (mode) => missingFor(mode).length > 0;
     const mode = rendersAfter() ? RUN.CAPTURE_AND_RENDER : RUN.CAPTURE;
-    const idle = ticked > 0 && find('#cancel-batch-btn').disabled;
+    const idle = ticked > 0 && !isCaptureBusy();
     return runState({
       renderOnly, rendersAfter: rendersAfter(), ticked, toRender: toRender().length,
       needsScan: getTicked().some((clip) => viewOf(clip).needsScan),

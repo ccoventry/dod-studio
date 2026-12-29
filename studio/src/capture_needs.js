@@ -51,6 +51,7 @@ function row(key) {
   head.append(el('h3', 'page-row-label', S.ROWS[key].label), el('p', 'page-row-hint', S.ROWS[key].hint));
   const control = el('div', 'page-row-control');
   const value = el('span', 'clips-needs-value');
+  value.setAttribute('role', 'status');
   const pick = button('', S.ROWS[key].button, { onClick: () => sharedSetup().fix(key) });
   pick.setAttribute('aria-label', `${S.ROWS[key].button}: ${S.ROWS[key].label}`);
   control.append(value, pick);
@@ -58,7 +59,8 @@ function row(key) {
   node.append(head, control);
   const draw = (isMissing) => {
     node.classList.toggle('clips-needs-done', !isMissing);
-    value.textContent = sharedSetup().valueOf(key) || STRINGS.SETUP.NOT_SET;
+    const text = sharedSetup().valueOf(key) || STRINGS.SETUP.NOT_SET;
+    if (value.textContent !== text) value.textContent = text;
   };
   return { node, pick, draw };
 }
@@ -93,7 +95,7 @@ export function askForMissing({ mode, label, notReady = () => '', run, onlyCaptu
   const why = el('p', 'clips-needs-why');
   why.setAttribute('role', 'status');
   const go = button('primary-btn', label, { onClick: () => { close(); setup.useForClips(); run(); } });
-  const only = button('', S.ONLY_CAPTURE, { onClick: () => { close(); setup.useForClips(); onlyCapture(); } });
+  const only = button('', S.ONLY_CAPTURE, { title: S.ONLY_CAPTURE_TITLE, onClick: () => { close(); setup.useForClips(); onlyCapture(); } });
   const buttons = el('div', 'clips-needs-buttons');
   buttons.append(button('', S.CANCEL, { onClick: close }), only, go);
   const content = el('div', 'modal-content clips-needs');

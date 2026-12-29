@@ -2,6 +2,8 @@
 // pressed, when a folder or HLAE is missing (capture_needs.js).
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted } from '../plural.js';
+
 const NAMES = { hl: 'Half-Life', hlae: 'HLAE', captures: 'a capture folder', renders: 'a folder for finished clips' };
 
 /** The missing steps as a sentence names them: "HLAE and a capture folder". */
@@ -20,9 +22,10 @@ export const CAPTURE_NEEDS_STRINGS = {
       renders: { label: 'Where finished clips go', hint: 'The videos Studio makes from the recordings.', button: 'Add a folder' },
     },
     CANCEL: 'Cancel',
-    ONLY_CAPTURE: 'Only capture for now',
+    ONLY_CAPTURE: 'Only capture',
+    ONLY_CAPTURE_TITLE: 'Turns rendering off for this and later batches. The menu beside the button turns it on again.',
     captureOne: 'Capture this clip',
-    renderOne: 'Render this clip',
+    render: (n) => `Render ${counted(n, 'clip', 'clips')}`,
     asksFor: (keys) => `Studio asks for ${namesOf(keys)} first.`,
     askedLog: (keys) => `Clips: asked for ${namesOf(keys)} before starting.`,
   },

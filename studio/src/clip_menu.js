@@ -45,10 +45,8 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
 
   const press = (clip, name) => jobsOf(clip).forEach((job) => jobButton(job, name)?.click());
 
-  const renderOne = (view) => askForMissing({ mode: RUN.RENDER, label: STRINGS.CAPTURE_NEEDS.renderOne, run: () => render([view.take]) });
-
   function run(clip, view, id) {
-    if (id === CLIP_ACTION.RENDER) renderOne(view);
+    if (id === CLIP_ACTION.RENDER) render([view.take]);
     if (id === CLIP_ACTION.CANCEL) press(clip, 'cancel');
     if (id === CLIP_ACTION.VIDEO) withVideo(view.video, reveal);
   }
@@ -102,7 +100,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
         captureItem(clip, view),
         view.busy
           ? { label: S.CANCEL_RENDER, onSelect: () => press(clip, 'cancel') }
-          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => renderOne(view) },
+          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => render([view.take]) },
         view.failed && { label: S.SHOW_LOG, onSelect: () => press(clip, 'view-log') },
         { separator: true },
         { label: S.PLAY, title: S.PLAY_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, play) },
