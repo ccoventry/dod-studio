@@ -2,7 +2,7 @@
 //! the batch stops short of the launch (#1212): the demos copied into
 //! `dod/`, the `dod_pool_N` folder links, and the marker readers.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -63,23 +63,11 @@ impl Drop for Leftovers {
             return;
         }
         super::workspace::remove_demo_copies(&self.demo_copies);
+        // Only Studio's own links go, never a real folder of that name
+        // (#2273); what they point at stays.
         for junction in &self.pool_junctions {
-            remove_junction(junction);
+            crate::patch::unlink_batch_link(junction);
         }
-    }
-}
-
-/// Unlinks `junction` without touching what it points at; one already gone
-/// is fine, anything else goes in the activity log.
-fn remove_junction(junction: &Path) {
-    if let Err(e) = std::fs::remove_dir(junction)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        crate::log_markdown(&crate::messages::cleanup_failed(
-            "remove pool junction",
-            junction.display(),
-            e,
-        ));
     }
 }
 
@@ -89,11 +77,14 @@ mod tests {
     use crate::test_support::Scratch;
 
     /// What a batch made before it stopped short of the launch.
+    #[cfg(windows)]
     fn made_so_far(root: &Scratch) -> (Leftovers, PathBuf, PathBuf, Arc<AtomicBool>) {
         let copy = root.join("dodstudio_chain_01.dem");
         std::fs::write(&copy, b"x").unwrap();
+        let takes = root.join("takes");
+        std::fs::create_dir_all(&takes).unwrap();
         let pool = root.join("dod_pool_0");
-        std::fs::create_dir_all(&pool).unwrap();
+        crate::sys::junction::create(&pool, &takes).unwrap();
         let readers = Arc::new(AtomicBool::new(false));
         let mut leftovers = Leftovers::default();
         leftovers.add_demo_copy(copy.clone());
@@ -103,18 +94,37 @@ mod tests {
     }
 
     /// An early return removes the copies and links and stops the readers.
+    #[cfg(windows)]
     #[test]
     fn a_batch_that_stops_before_the_launch_leaves_nothing_behind() {
         let root = Scratch::new("leftovers_early");
         let (leftovers, copy, pool, readers) = made_so_far(&root);
         drop(leftovers);
         assert!(!copy.exists());
-        assert!(!pool.exists());
+        assert!(std::fs::symlink_metadata(&pool).is_err());
+        assert!(
+            root.join("takes").is_dir(),
+            "what the link pointed at stays"
+        );
         assert!(readers.load(Ordering::Relaxed));
+    }
+
+    /// #2273: plain `remove_dir` deleted an empty real folder of a link's
+    /// name. Only Studio's junctions go.
+    #[test]
+    fn a_real_folder_of_a_links_name_is_left() {
+        let root = Scratch::new("leftovers_real_folder");
+        let real = root.join("dod_pool_0");
+        std::fs::create_dir(&real).unwrap();
+        let mut leftovers = Leftovers::default();
+        leftovers.add_pool_junction(real.clone());
+        drop(leftovers);
+        assert!(real.is_dir());
     }
 
     /// Once the game is launched the copies and links are the teardown's;
     /// the readers still stop.
+    #[cfg(windows)]
     #[test]
     fn a_launched_batch_keeps_its_copies_and_links_for_the_teardown() {
         let root = Scratch::new("leftovers_launched");

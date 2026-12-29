@@ -2,8 +2,10 @@
 // The Highlights page's Review controls (Covers, Order, Tick Yes for capture,
 // Fast-forward gaps over N s) kept in the settings file, so a choice survives
 // a restart. Defaults match settings_manager.rs: All, Chronological, Tick Yes
-// on, fast-forward on over 8 s.
+// on, fast-forward on over 8 s. Likely Keeps' ticks are kept here with them: only
+// the new look has boxes for them (likely_keeps_panel.js), but a review plays by them in either look.
 
+import { DEFAULT_LIKELY } from './likely_keeps.js';
 import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
 
 export const REVIEW_DEFAULTS = Object.freeze({
@@ -12,7 +14,22 @@ export const REVIEW_DEFAULTS = Object.freeze({
   review_tick_yes: true,
   review_fast_forward: true,
   review_fast_forward_gap: 8,
+  review_likely_kinds: DEFAULT_LIKELY.kinds,
+  review_likely_min_kills: DEFAULT_LIKELY.minKills,
+  review_likely_weapon: DEFAULT_LIKELY.weapon,
 });
+
+let likely = DEFAULT_LIKELY;
+
+/** Likely Keeps' ticks as they stand: `{ kinds, minKills, weapon }` (likely_keeps.js). */
+export function likelyTicks() {
+  return likely;
+}
+
+/** Changes them; the caller saves the settings. */
+export function setLikelyTicks(ticks) {
+  likely = ticks;
+}
 
 const COVERS = '#review-covers-select';
 const ORDER = '#review-order-select';
@@ -32,16 +49,19 @@ export function readReviewSettings() {
     review_tick_yes: el(TICK_YES)?.checked ?? REVIEW_DEFAULTS.review_tick_yes,
     review_fast_forward: el(FAST_FORWARD)?.checked ?? REVIEW_DEFAULTS.review_fast_forward,
     review_fast_forward_gap: Number.isFinite(gap) ? gap : REVIEW_DEFAULTS.review_fast_forward_gap,
+    review_likely_kinds: [...likely.kinds],
+    review_likely_min_kills: likely.minKills,
+    review_likely_weapon: likely.weapon,
   };
 }
 
-/** The five review fields of a loaded settings file, a missing or mistyped
+/** The review fields of a loaded settings file, a missing or mistyped
  *  one replaced by its default. */
 export function reviewSettingsFrom(settings) {
   const s = { ...REVIEW_DEFAULTS };
   for (const [key, fallback] of Object.entries(REVIEW_DEFAULTS)) {
     const value = settings?.[key];
-    if (value != null && typeof value === typeof fallback) s[key] = value;
+    if (value != null && typeof value === typeof fallback && Array.isArray(value) === Array.isArray(fallback)) s[key] = value;
   }
   return s;
 }
@@ -55,6 +75,7 @@ export function applyReviewSettings(settings) {
   if (el(TICK_YES)) el(TICK_YES).checked = s.review_tick_yes !== false;
   if (el(FAST_FORWARD)) el(FAST_FORWARD).checked = s.review_fast_forward !== false;
   if (el(GAP) && Number.isFinite(Number(s.review_fast_forward_gap))) el(GAP).value = String(s.review_fast_forward_gap);
+  likely = { kinds: s.review_likely_kinds, minKills: s.review_likely_min_kills, weapon: s.review_likely_weapon };
 }
 
 /** Saves the settings whenever one of the controls changes. */

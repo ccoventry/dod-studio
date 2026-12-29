@@ -2,6 +2,7 @@
 // Activity-log lines of the setting values view (`setting_values_cmd.rs`,
 // #478).
 
+use native::utils::plural::counted;
 use std::fmt::Display;
 
 /// The view was asked for.
@@ -9,14 +10,18 @@ pub const STARTED: &str = "[settings values] Listing every setting and where its
 
 /// The running game answered with `count` settings.
 pub fn listed_live(count: usize, pid: u32, ms: u128) -> String {
-    format!("[settings values] Listed {count} setting(s) live from the game (pid {pid}) in {ms} ms")
+    format!(
+        "[settings values] Listed {} live from the game (pid {pid}) in {ms} ms",
+        counted(count, "setting", "settings")
+    )
 }
 
 /// The values came from the config files and Studio's lists; `why` says
 /// why a running game didn't give them, empty when none runs.
 pub fn listed_from_files(count: usize, why: impl Display, ms: u128) -> String {
     format!(
-        "[settings values] Listed {count} setting(s) from the config files and Studio's lists in {ms} ms{why}"
+        "[settings values] Listed {} from the config files and Studio's lists in {ms} ms{why}",
+        counted(count, "setting", "settings")
     )
 }
 
