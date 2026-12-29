@@ -449,6 +449,12 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if !all_jobs_finished(&render.take_statuses(&folder)) {
                 continue;
             }
+            if crate::takes_recording::look(&app).may_be_writing(path) {
+                log_markdown(
+                    &crate::messages::take_cleanup::take_cleanup_stays_recording(path.display()),
+                );
+                continue;
+            }
             match kept_after_finish(path, |r| own_video_in_place(r, &mut cloud)) {
                 None => {}
                 Some(KeptAfterFinish::Unfinished) => {
@@ -464,6 +470,15 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                         path.display(),
                         partial,
                     ));
+                    continue;
+                }
+                Some(KeptAfterFinish::StopsShort(short)) => {
+                    log_markdown(
+                        &crate::messages::take_cleanup::take_cleanup_stays_stops_short(
+                            path.display(),
+                            short,
+                        ),
+                    );
                     continue;
                 }
             }
@@ -554,8 +569,7 @@ impl ShortReport {
 /// needs their room, oldest first. Walks those folders. Blocking.
 pub(crate) fn deletable_takes(app: &AppHandle) -> Vec<PathBuf> {
     let dirs = capture_dirs(&app.state::<SettingsManager>());
-    let busy = app.state::<RenderManager>().busy_take_keys();
-    native::hlcr::take_cleanup::finished_takes(&dirs, &busy)
+    native::hlcr::take_cleanup::finished_takes(&dirs, &takes_in_use(app))
         .into_iter()
         .map(|take| take.take_folder)
         .collect()
@@ -652,6 +666,14 @@ fn planned_last_next(failed: &[PathBuf], failed_lately: &HashSet<String>) -> usi
         .count()
 }
 
+/// The takes no clean-up may plan to delete, by `folder_key`: queued,
+/// rendering or still being recorded. Blocking.
+fn takes_in_use(app: &AppHandle) -> HashSet<String> {
+    let mut busy = app.state::<RenderManager>().busy_take_keys();
+    busy.extend(crate::takes_recording::look(app).watched_take_keys());
+    busy
+}
+
 /// The takes [`make_room`]'s plan leaves out (`busy`) or puts last (those
 /// `lately` holds, the static [`FAILED_DELETES`]).
 fn takes_aside(busy: HashSet<String>, lately: &Mutex<FailedDeletes>) -> TakesAside {
@@ -744,7 +766,7 @@ pub(crate) fn make_room(
         return MadeRoom::Nothing;
     }
     let render = app.state::<RenderManager>();
-    let aside = takes_aside(render.busy_take_keys(), &FAILED_DELETES);
+    let aside = takes_aside(takes_in_use(app), &FAILED_DELETES);
     let why = Why::Room(room_for);
     let mut progress = Progress::new(app.clone(), why);
 

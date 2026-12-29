@@ -81,6 +81,49 @@ test('each line opens its page, is the one marked and names the page on top', as
   for (const item of await sidebar(page).locator('.shell-nav .shell-item').all()) await expect(item).toBeEnabled();
 });
 
+test('a bar that fills or slides stands out on a page that isn\'t redrawn', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'auditor').click();
+  const bar = page.locator('#audit-progress');
+  await bar.evaluate((el) => {
+    el.hidden = false;
+    el.firstElementChild.style.width = '40%';
+    // One of the browser's own, as the map downloads have, with no size yet.
+    el.insertAdjacentHTML('afterend', '<progress id="sliding"></progress>');
+  });
+  await expect(bar).toHaveCSS('background-color', 'rgb(26, 43, 38)');
+  await expect(bar.locator('.progress-bar-fill')).toHaveCSS('background-color', 'rgb(229, 239, 234)');
+  await expect(page.locator('#sliding')).toHaveCSS('animation-name', 'progress-indeterminate-behind');
+  await page.locator('#sliding').evaluate((el) => { el.value = 0.5; });
+  await expect(page.locator('#sliding')).toHaveCSS('animation-name', 'none');
+});
+
+test('the update window has one main button, also with both of its own there', async ({ page }) => {
+  await boot(page, { on: true });
+  await page.evaluate(() => { document.querySelector('#update-modal').style.display = 'flex'; });
+  const [install, restart] = [page.locator('#download-install-update-btn'), page.locator('#restart-to-apply-btn')];
+  const show = (button) => button.evaluate((el) => { el.style.display = 'inline-block'; });
+  await show(install);
+  await expect(install).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await show(restart);
+  await expect(restart).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await expect(install).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
+test('a main button shows the keyboard where it is on a page that isn\'t redrawn, and can be read when it can\'t be pressed', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'auditor').click();
+  const start = page.locator('#run-audit-btn');
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveCSS('opacity', '1');
+  await expect(start).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await start.evaluate((button) => { button.disabled = false; });
+  await expect(start).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await page.keyboard.press('Shift');
+  await start.focus();
+  await expect(start).toHaveCSS('outline', 'rgb(229, 239, 234) solid 2px');
+});
+
 test('the sidebar follows a page something else opened', async ({ page }) => {
   await boot(page, { on: true });
   // Any of Studio's own jumps presses today's (hidden) tab, as this does.

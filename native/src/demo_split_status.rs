@@ -40,20 +40,23 @@ pub struct SplitStatus {
 ///
 /// Reads only the folder and each piece's directory, unless some maps have a
 /// whole piece and others don't: then the demo's frame headers, for the maps'
-/// lengths. Fails only when that read fails.
+/// lengths. Fails only when that read fails for the demo or a repair and none
+/// of the others is split, with the first one's error.
 pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<SplitStatus, String> {
-    let own = pieces_status(demo, maps, min_seconds)?;
-    if own.split {
-        return Ok(own);
+    let mut answer = pieces_status(demo, maps, min_seconds);
+    if answer.as_ref().is_ok_and(|own| own.split) {
+        return answer;
     }
     // The newest repair first: it is the one a Repair & Split just split.
     for repaired in repairs_beside(demo).iter().rev() {
-        let via_repair = pieces_status(repaired, maps, min_seconds)?;
-        if via_repair.split {
-            return Ok(via_repair);
+        match pieces_status(repaired, maps, min_seconds) {
+            Ok(via_repair) if via_repair.split => return Ok(via_repair),
+            // Not known to be unsplit, but an older repair may still be split.
+            Err(error) if answer.is_ok() => answer = Err(error),
+            _ => {}
         }
     }
-    Ok(own)
+    answer
 }
 
 /// [`split_status`] for the pieces named after `demo` alone.
@@ -207,6 +210,47 @@ mod tests {
                 "m_repaired-2_split2_anzio.dem"
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `m.dem` and the newest repair don't read as demos and have one piece
+    /// each, so whether they are split can't be told; the older repair is.
+    #[test]
+    fn a_split_older_repair_counts_when_the_demo_and_a_newer_repair_do_not_read() {
+        let dir = folder_with(
+            "unreadable_newer",
+            &[
+                "m_split1_armory.dem",
+                "m_repaired.dem",
+                "m_repaired_split1_armory.dem",
+                "m_repaired_split2_anzio.dem",
+                "m_repaired-2_split1_armory.dem",
+            ],
+        );
+        std::fs::write(dir.join("m_repaired-2.dem"), b"x").unwrap();
+        let status = split_status(&dir.join("m.dem"), &maps(), 60.0).unwrap();
+        assert!(status.split);
+        assert_eq!(
+            status.files,
+            [
+                "m_repaired_split1_armory.dem",
+                "m_repaired_split2_anzio.dem"
+            ]
+        );
+        // With the older repair's pieces gone, nothing says it is split.
+        std::fs::remove_file(dir.join("m_repaired_split1_armory.dem")).unwrap();
+        std::fs::remove_file(dir.join("m_repaired_split2_anzio.dem")).unwrap();
+        assert!(split_status(&dir.join("m.dem"), &maps(), 60.0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An unsplit demo beside a repair that can't be told either way fails
+    /// rather than say "not split".
+    #[test]
+    fn an_unreadable_repair_with_some_pieces_fails_when_none_is_split() {
+        let dir = folder_with("unreadable_only", &["m_repaired_split1_armory.dem"]);
+        std::fs::write(dir.join("m_repaired.dem"), b"x").unwrap();
+        assert!(split_status(&dir.join("m.dem"), &maps(), 60.0).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
