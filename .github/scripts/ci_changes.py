@@ -95,7 +95,11 @@ WEB_AND_PYTHON = [
 # whose wheel URLs give the versions the job installs (hd_tools_pins.py).
 HD_TOOLS = ["goldsrc-hooks/tools/hd/", "native/src/hd/python.rs"]
 
-OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools"]
+# FFmpeg tests (#1687): three Windows jobs, so only for the crate that has them.
+# What its other crates do can't change an FFmpeg command line.
+FFMPEG = ["native/"]
+
+OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools", "ffmpeg"]
 
 
 def matches(path, pattern):
@@ -126,6 +130,7 @@ def decide(event, base, paths):
         "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
         "hd_tools": any_match(paths, HD_TOOLS),
+        "ffmpeg": any_match(paths, FFMPEG),
     }
     return {"everything": False, **areas}
 
