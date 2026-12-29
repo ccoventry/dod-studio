@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  canRender, clipStatus, collectClips, isDimmed, jobsByTake, killsWords, NO_RECORDER, passesFilters, renderState, RUN, runState,
+  canRender, clipStatus, collectClips, demoChoice, isDimmed, jobsByTake, killsWords, NO_RECORDER, passesFilters, renderState, RUN, runState,
   capturedBefore, countPageClips, isBlenderTake, roomTexts, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
 } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
@@ -169,6 +169,9 @@ describe('the list', () => {
     expect(passesFilters(a, { ...none, recorder: 'p1', demo: 'd' })).toBe(true);
     expect(passesFilters(a, { ...none, recorder: NO_RECORDER })).toBe(false);
     expect(passesFilters(a, { ...none, demo: 'other' })).toBe(false);
+    // A half in parts is a choice of all of them.
+    expect(passesFilters(a, { ...none, demo: demoChoice(['part_1', 'd']) })).toBe(true);
+    expect(passesFilters(a, { ...none, demo: demoChoice(['part_1', 'part_2']) })).toBe(false);
   });
 
   it('counts each tab', () => {

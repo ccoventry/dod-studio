@@ -88,7 +88,7 @@ export function showToast(text, type = 'info', duration = 3000, { action, action
   for (const action of buttons) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = action.label;
+    button.textContent = placesNow(action.label);
     button.style.cssText = 'margin-left: 12px; background: transparent; color: var(--text-strong); border: 1px solid var(--wash-70); border-radius: 3px; padding: 2px 8px; cursor: pointer; font-size: 13px;';
     button.addEventListener('click', () => {
       action.onClick();
