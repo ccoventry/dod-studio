@@ -19,6 +19,9 @@ function firstFew(entries, text) {
   return entries.slice(0, NAMED_MAX).map(text).join(', ') + (more > 0 ? ` and ${more} more` : '');
 }
 
+/** How a demo and one that starts the same tell that one of them is damaged. */
+const howTheyDiffer = (endAlike) => (endAlike ? 'start and end the same but differ in between' : 'start the same but end differently');
+
 /** What each part of a highlight's work (covered_demo_work.js's WORK) is called. */
 const WORK_PART_NAMES = {
   mark: 'Review mark', skip: 'tick over the Skip mark', note: 'note', range: 'Kill Range', clipName: 'clip name', status: 'status', tick: 'Skip mark over the tick',
@@ -83,11 +86,12 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording and has all its highlights.`
       : `${entries.length} demos in the project were replaced by the copies you added: ${firstFew(entries, ({ name, keepers }) => `${name} (now ${nameList(keepers)})`)}.`)
       + workNote(work),
-    // Demos just added that start the same as another and end differently (#1972).
+    // Demos just added that start the same as another and end differently (#1972), or
+    // end the same too and differ in between (`endAlike`, #1584).
     eitherDamagedToast: (pairs) => (pairs.length === 1
-      ? `${pairs[0].name} and ${pairs[0].keepers[0]} start the same but end differently, so one of them is a damaged copy. DoD Studio can't tell which, so both are in the queue: keep the one you trust.`
-      : `${pairs.length} demos start the same as another in the queue but end differently, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
-    eitherDamagedLog: (name, other) => `[copies] ${name} and ${other} start the same but end differently: one is a damaged copy, and both stay as the scan can't tell which`,
+      ? `${pairs[0].name} and ${pairs[0].keepers[0]} ${howTheyDiffer(pairs[0].endAlike)}, so one of them is a damaged copy. DoD Studio can't tell which, so both are in the queue: keep the one you trust.`
+      : `${pairs.length} demos start the same as another in the queue but differ later on, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
+    eitherDamagedLog: (name, other, endAlike) => `[copies] ${name} and ${other} ${howTheyDiffer(endAlike)}: one is a damaged copy, and both stay as the scan can't tell which`,
     // Work a damaged demo's scan couldn't match, now on the copy that stays.
     setAsideMovedToast: (n, from, to, leftOut = 0) => `The marks and notes on ${counted(n, 'highlight', 'highlights')} that the last scan of ${from} couldn't match are now on ${to}.${leftOutNote(leftOut)}`,
     setAsideMovedLog: (n, from, to, left) => `[copies] ${from} held work its last scan couldn't match: ${counted(n, 'highlight', 'highlights')} found in ${to}, ${left} still set aside with ${from}`,

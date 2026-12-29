@@ -491,6 +491,60 @@ fn a_copy_damaged_in_its_middle_is_scanned_and_said_to_differ() {
         .collect();
     differing.sort();
     assert_eq!(differing, [(stick.clone(), again), (stick, whole)]);
+    let holds = |d: &DifferingDemos| (d.path_holds.clone(), d.other_holds.clone());
+    let [first, second] = &sorted.differing[..] else {
+        panic!("two pairs");
+    };
+    assert_eq!(holds(first), holds(second));
+    assert_ne!(first.path_holds, first.other_holds);
+}
+
+/// A row that an older Studio scanned, with no saved end, is left to the page,
+/// which hears that the whole demo isn't a copy of the damaged one.
+#[test]
+fn a_whole_demo_is_said_to_differ_from_an_old_row_of_a_damaged_one() {
+    let scratch = Scratch::new("skip_old_row");
+    let bytes = vec![7u8; 400_000];
+    let mut damaged = bytes.clone();
+    damaged[150_000..200_000].fill(0);
+    let (whole, stick) = (
+        scratch.path().join("whole.dem"),
+        scratch.path().join("stick.dem"),
+    );
+    std::fs::write(&whole, &bytes).unwrap();
+    std::fs::write(&stick, &damaged).unwrap();
+    let row = QueuedDemo {
+        outdated: true,
+        ..queued_row(KnownDemo {
+            cut_off: false,
+            path: stick.to_string_lossy().into_owned(),
+            file_key: demo_file_key(&stick).unwrap(),
+            file_tail: None,
+        })
+    };
+    // Its own file is scanned again too, or isn't.
+    for list in [
+        vec![whole.clone()],
+        vec![whole.clone(), stick.clone()],
+        vec![stick.clone(), whole.clone()],
+    ] {
+        let sorted = skip_known(
+            list,
+            std::slice::from_ref(&row),
+            &mut read_whole(&scratch),
+            &|| false,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert!(sorted.copies.is_empty());
+        let [pair] = &sorted.differing[..] else {
+            panic!("said once");
+        };
+        assert_eq!(
+            (Path::new(&pair.path), Path::new(&pair.other)),
+            (whole.as_path(), stick.as_path())
+        );
+    }
 }
 
 /// Cancel during the "checking which demos are already queued" step ends it

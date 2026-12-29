@@ -45,7 +45,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
 import { demoJobOf } from './queue_demo_jobs.js';
-import { eitherIsDamaged, knownDemo } from './demo_identity.js';
+import { eitherIsDamaged, endsDiffer, knownDemo } from './demo_identity.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -91,7 +91,7 @@ function offerEntry({ demo, keepers }, gone) {
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, replaceDemos(demos) queue_state.js's replace (it
  *   redraws and marks the project unsaved), getTakeIndex();
- *   lookedUp() and isBroughtIn(streak) review_library.js's, so a demo's
+ *   lookedUp(), isBroughtIn(streak) and saveMarks() (its sync) review_library.js's, so a demo's
  *   saved marks are on it first, and are told from the project's own work;
  *   isHeld() whether a batch or a review may still name highlights by id;
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
@@ -113,6 +113,7 @@ export function createQueueCoveredDemos({
   getTakeIndex,
   lookedUp = async () => null,
   isBroughtIn = () => false,
+  saveMarks = () => {},
   isHeld = () => false,
   replaceInGroup = () => {},
   openDemo = () => {},
@@ -365,7 +366,7 @@ export function createQueueCoveredDemos({
   }
 
   /** Says which demos just added start the same as another in the queue and
-   *  end differently (#1972): one of the two is a damaged copy, and both have
+   *  end differently (#1972), or differ in between (#1584): one of the two is a damaged copy, and both have
    *  a row since the scan can't tell which. Two the scan read as damaged say
    *  so on their rows. */
   function sayWhichMayBeDamaged(added) {
@@ -374,10 +375,10 @@ export function createQueueCoveredDemos({
     queue.forEach((demo, i) => {
       if (!added.has(demo) || demo.damage) return;
       const other = queue.find((d, j) => (added.has(d) ? j < i : true) && eitherIsDamaged(d, demo));
-      if (other) pairs.push(namesFor({ demo, keepers: [other] }));
+      if (other) pairs.push({ ...namesFor({ demo, keepers: [other] }), endAlike: !endsDiffer(other, demo) });
     });
     if (pairs.length === 0) return;
-    pairs.forEach(({ name, keepers }) => log(S.eitherDamagedLog(name, keepers[0])));
+    pairs.forEach(({ name, keepers, endAlike }) => log(S.eitherDamagedLog(name, keepers[0], endAlike)));
     toast(S.eitherDamagedToast(pairs), 'warning', NAMES_TOAST_MS);
   }
 
@@ -520,7 +521,7 @@ export function createQueueCoveredDemos({
 
   const { betterOf, switchCopy, isSwitching } = createCopySwitch({
     getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn,
+    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn, saveMarks,
   });
 
   return {

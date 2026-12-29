@@ -90,12 +90,52 @@ fn a_demo_only_in_the_cloud_is_never_read_nor_the_other_one_for_it() {
 fn a_missing_file_tells_nothing_and_one_that_starts_otherwise_is_said_to() {
     let dir = Scratch::new("whole_files_untold");
     let a = file(&dir, "a.dem", &whole());
+    let gone = dir.path().join("gone.dem");
+    let mut files = none_in_cloud(&dir);
+    // Nor is the one that is there read for it.
+    assert_eq!(files.compare(&a, &gone), None);
+    assert_eq!(files.compare(&gone, &a), None);
+    assert_eq!(files.finish(), Reads::default());
+
     let mut other_start = whole();
     other_start[0] ^= 1;
     let other = file(&dir, "other.dem", &other_start);
     let mut files = none_in_cloud(&dir);
     assert_eq!(files.compare(&a, &other), Some(Held::OtherStart));
-    assert_eq!(files.compare(&a, &dir.path().join("gone.dem")), None);
+    assert_eq!(files.compare(&a, &gone), None);
+}
+
+#[test]
+fn a_read_that_failed_is_not_tried_again_and_one_with_no_time_is_kept_here() {
+    let dir = Scratch::new("whole_files_failed");
+    let [a, b, c] = ["a.dem", "b.dem", "c.dem"].map(|name| file(&dir, name, &whole()));
+    // A write while it is read, as a copy under way.
+    let told = RefCell::new(Vec::new());
+    let write = |path: &Path| {
+        told.borrow_mut().push(path.file_name().unwrap().to_owned());
+        if path.ends_with("a.dem") {
+            let file = std::fs::File::options().append(true).open(path).unwrap();
+            file.set_len(3 * MIB as u64 - 1).unwrap();
+        }
+    };
+    let mut files = none_in_cloud(&dir).telling(Box::new(write));
+    let stamp_then = stamp(&a);
+    assert_eq!(files.compare(&a, &b), None);
+    // Back to how it was asked about: what failed stays failed.
+    let written = std::fs::File::options().write(true).open(&a).unwrap();
+    written.set_len(3 * MIB as u64).unwrap();
+    let then = std::time::UNIX_EPOCH + Duration::from_nanos(stamp_then.unwrap().modified_ns);
+    written.set_modified(then).unwrap();
+    assert_eq!(files.compare(&a, &c), None);
+
+    for path in [&b, &c] {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+    assert_eq!(files.compare(&b, &c), Some(Held::Same));
+    assert_eq!(files.compare(&c, &b), Some(Held::Same));
+    assert_eq!(files.finish().files, 3);
+    assert_eq!(told.into_inner(), ["a.dem", "b.dem", "c.dem"]);
 }
 
 #[test]

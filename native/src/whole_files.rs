@@ -4,11 +4,13 @@
 //! whole demo (#1584). Only reading all of both tells.
 //!
 //! What was read is remembered with the Demo Auditor's (`audit_keys.json`), so
-//! each file is read once, whichever of the two asks first, until it changes.
+//! each file is read once, whichever of the two asks first, until it changes:
+//! gets another size or modified time, so not when only its bytes do.
 //!
 //! A file whose data is only in the cloud is never read for this: that would
 //! download it, and on Google Drive's streaming drive all of it.
 
+use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,6 +20,7 @@ use hl_demo_auditor::{ContentHashes, KeyCache, Stamp, stamp};
 use crate::log_markdown;
 use crate::messages::whole_files as messages;
 use crate::sys::cloud_file::CloudCheck;
+use crate::sys::file_presence::FilePresence;
 
 /// Where the Demo Auditor remembers files, in the app data folder.
 pub fn memory_file() -> PathBuf {
@@ -51,6 +54,11 @@ pub struct WholeFiles<'a> {
     cache: Option<KeyCache>,
     is_online_only: Box<dyn FnMut(&Path) -> bool + 'a>,
     is_cancelled: &'a dyn Fn() -> bool,
+    /// Told of each file before it is read, which can take seconds.
+    on_read: Box<dyn FnMut(&Path) + 'a>,
+    presence: FilePresence,
+    /// The files read here and what came of it: one that failed isn't tried again.
+    read_here: HashMap<PathBuf, (Stamp, Option<ContentHashes>)>,
     reads: Reads,
 }
 
@@ -77,12 +85,21 @@ impl<'a> WholeFiles<'a> {
             cache: None,
             is_online_only,
             is_cancelled,
+            on_read: Box::new(|_| {}),
+            presence: FilePresence::new(),
+            read_here: HashMap::new(),
             reads: Reads::default(),
         }
     }
 
+    /// Tells `on_read` of each file before it is read.
+    pub fn telling(self, on_read: Box<dyn FnMut(&Path) + 'a>) -> Self {
+        Self { on_read, ..self }
+    }
+
     /// How what `a` and `b` hold compares, read where that isn't known yet.
-    /// `None` when it can't be told: one can't be read, or is only in the cloud.
+    /// `None` when it can't be told: one is gone, can't be read, or is only in
+    /// the cloud.
     pub fn compare(&mut self, a: &Path, b: &Path) -> Option<Held> {
         // Neither is read for the other's sake alone.
         if !self.can_be_told(a) || !self.can_be_told(b) {
@@ -96,13 +113,35 @@ impl<'a> WholeFiles<'a> {
         Some(held(self.remembered(a)?, self.remembered(b)?))
     }
 
+    /// What the file at `path` holds, as text to keep with its demo, once it was compared.
+    pub fn full_hash(&mut self, path: &Path) -> Option<String> {
+        self.remembered(path)
+            .map(|hashes| format!("{:016x}", hashes.full))
+    }
+
     fn can_be_told(&mut self, path: &Path) -> bool {
-        self.remembered(path).is_some() || !(self.is_online_only)(path)
+        self.now(path).is_some()
+            && (self.remembered(path).is_some() || !(self.is_online_only)(path))
+    }
+
+    /// The file at `path` under its one name, as it is now; `None` when it, or
+    /// its drive, isn't there.
+    fn now(&mut self, path: &Path) -> Option<(PathBuf, Stamp)> {
+        if !self.presence.drive_answers(path) {
+            return None;
+        }
+        let path = std::fs::canonicalize(path).ok()?;
+        let stamp = stamp(&path)?;
+        Some((path, stamp))
     }
 
     fn remembered(&mut self, path: &Path) -> Option<ContentHashes> {
-        let path = std::fs::canonicalize(path).ok()?;
-        let stamp = stamp(&path)?;
+        let (path, stamp) = self.now(path)?;
+        if let Some((then, hashes)) = self.read_here.get(&path)
+            && *then == stamp
+        {
+            return *hashes;
+        }
         let entry = self.cache().entry(&path, stamp)?;
         Some(ContentHashes {
             size: entry.size,
@@ -116,15 +155,25 @@ impl<'a> WholeFiles<'a> {
         if let Some(known) = self.remembered(path) {
             return Some(known);
         }
-        let path = std::fs::canonicalize(path).ok()?;
-        let before = stamp(&path)?;
-        let hashes = self.read(&path, before).ok()?;
-        // Written meanwhile: what was read is neither file.
-        if stamp(&path) != Some(before) {
+        let (path, before) = self.now(path)?;
+        if self
+            .read_here
+            .get(&path)
+            .is_some_and(|(then, _)| *then == before)
+        {
             return None;
         }
-        self.cache().remember_contents(&path, before, hashes);
-        Some(hashes)
+        (self.on_read)(&path);
+        // Written meanwhile: what was read is neither file.
+        let hashes = self
+            .read(&path, before)
+            .ok()
+            .filter(|_| stamp(&path) == Some(before));
+        if let Some(hashes) = hashes {
+            self.cache().remember_contents(&path, before, hashes);
+        }
+        self.read_here.insert(path, (before, hashes));
+        hashes
     }
 
     fn read(&mut self, path: &Path, stamp: Stamp) -> io::Result<ContentHashes> {

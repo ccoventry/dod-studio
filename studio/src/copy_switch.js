@@ -27,8 +27,11 @@ const S = STRINGS.COVERED_DEMOS;
 const ONLY_IT = 'only it';
 const BOTH = 'both';
 
+/** A highlight's work that is never saved with its Review mark. */
+const NOT_SAVED = ['status', 'statusByHand', 'selected', 'clipName'];
+
 /** What betterCopyOf's answers go by: they are worked out again when one of these changes. */
-const shapeOf = (demos) => demos.flatMap((d) => [d, d.streaks, d.missing, d.damage, d.playback_frames, d.path, d.file_tail]);
+const shapeOf = (demos) => demos.flatMap((d) => [d, d.streaks, d.missing, d.damage, d.playback_frames, d.path, d.file_tail, d.file_full]);
 const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
@@ -36,11 +39,12 @@ const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i
  *   its steps lookOnDisk(demos), takeOut(plans), giveBackSetAside(gift, added, claimed,
  *   { say }), workTotals(plans), and isKept(demo) whether the user chose to keep it.
  *   Also outside, outside_copies.js's, scan(paths, options) queue_scan.js's, and
- *   isBroughtIn(streak) review_library.js's.
+ *   isBroughtIn(streak) and saveMarks() review_library.js's: whether a highlight's mark,
+ *   note and Kill Range are the saved ones, and its sync.
  */
 export function createCopySwitch({
   getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn,
+  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn, saveMarks,
 }) {
   // betterOf's answers and what they went by. Every card of a draw asks, and each mark
   // draws the list again.
@@ -96,7 +100,10 @@ export function createCopySwitch({
     undoWork(before, after, getTakeIndex());
     if (inGroup) replaceInGroup(better, demo);
     onMoved(better.streaks);
-    const goes = brought && !better.streaks.some((streak) => hasWork(streak) && !isBroughtIn(streak));
+    const cameIn = (streak) => isBroughtIn(streak) && NOT_SAVED.every((key) => streak[key] === before.highlights.get(streak)?.[key]);
+    const goes = brought && !better.streaks.some((streak) => hasWork(streak) && !cameIn(streak));
+    // Its saved marks are saved as they were while it is still here.
+    if (goes) saveMarks();
     replaceDemos(demos.toSpliced(at, 0, demo).filter((d) => !(goes && d === better)));
     if (ticked) rows.add(demo.path);
     if (ticked === ONLY_IT) rows.delete(better.path);
