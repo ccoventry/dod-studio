@@ -520,7 +520,7 @@ export function createQueueCoveredDemos({
 
   const { betterOf, switchCopy, isSwitching } = createCopySwitch({
     getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan,
+    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn,
   });
 
   return {

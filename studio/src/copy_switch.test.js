@@ -21,7 +21,7 @@ const damage = { read_up_to_secs: 700, bytes_unread: 9_000_000, reason: 'a gap' 
 const stickOf = (ks, extra = {}) => demoOf('stick', ks, { file_key: '200-stick', playback_frames: 40000, damage, ...extra });
 const wholeOf = (ks, extra = {}) => demoOf('whole', ks, { file_key: '200-whole', ...extra });
 
-function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {} } = {}) {
+function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {}, isBroughtIn } = {}) {
   const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [], scans: [], tookBack: 0, refused: [], told: 0 };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
@@ -46,11 +46,14 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
       betterOf: (demo) => (outside && demo === outside.of && !t.refused.length ? { better: { path: outside.path }, worse: 'damaged', repaired: false, outside: true } : null),
       opened: vi.fn(), refuse: (demo, path) => { t.refused.push([demo.name, path]); }, tell: () => { t.told += 1; }, onChange: () => () => {},
     },
+    isBroughtIn,
+    // `sameAs`: the row it is a copy of; `afterScan`: what the user answers about that.
     scan: async ([path], { besides, settle }) => {
       t.scans.push([path, besides.name]);
       const demo = scanned[path];
       if (!demo) {
-        await settle([], { takeBackMarks: vi.fn(), cancelled: t.cancelled });
+        await settle([], { takeBackMarks: vi.fn(), cancelled: t.cancelled, copies: t.sameAs ? [{ demo: { path }, sameAs: t.sameAs }] : [] });
+        t.afterScan?.();
         return true;
       }
       t.demos.push(demo);
@@ -332,6 +335,46 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
     whole.streaks[1].curation = 'Keep';
     t.toasts.at(-1).undo();
     expect(t.names()).toEqual(['other.dem', 'stick.dem', 'whole.dem']);
+  });
+
+  it('Undo takes it out though saved marks came in with it, and the switch\'s mark went over one', async () => {
+    const stick = stickOf([marked(1, { notes: 'mine' })]);
+    const whole = wholeOf([marked(1, { curation: 'Skip' }), marked(2, { curation: 'Keep' })]);
+    const cameIn = new Map(whole.streaks.map((s) => [s, s.curation]));
+    const t = bring(stick, whole, { isBroughtIn: (s) => cameIn.get(s) === s.curation && !s.notes });
+    await t.copies.switchCopy(stick);
+    expect(whole.streaks[0].notes).toBe('mine');
+    t.toasts.at(-1).undo();
+    expect(t.names()).toEqual(['other.dem', 'stick.dem']);
+
+    const again = bring(stick, whole, { isBroughtIn: (s) => cameIn.get(s) === s.curation && !s.notes });
+    await again.copies.switchCopy(stick);
+    whole.streaks[1].curation = 'Maybe';
+    again.toasts.at(-1).undo();
+    expect(again.names()).toEqual(['other.dem', 'stick.dem', 'whole.dem']);
+  });
+
+  it('says it once when the project has that very demo and its file is missing', async () => {
+    const stick = stickOf([1]);
+    const away = wholeOf([1, 2], { missing: true });
+    const t = setup([away, stick], { outside: { of: stick, path: E } });
+    t.sameAs = away;
+    expect(await t.copies.switchCopy(stick)).toBe(false);
+    expect(t.said()).toBe('Nothing was switched: whole.dem is the same demo as whole.dem in the project, whose file is missing.');
+    expect(t.refused).toEqual([['stick.dem', E]]);
+    expect(t.copies.betterOf(stick)).toBeNull();
+  });
+
+  it('switches to that row once the user points it at the file', async () => {
+    const stick = stickOf([marked(1, { curation: 'Keep' })]);
+    const away = wholeOf([1, 2], { missing: true });
+    const t = setup([away, stick], { outside: { of: stick, path: E } });
+    t.sameAs = away;
+    t.afterScan = () => Object.assign(away, { path: E, missing: false });
+    expect(await t.copies.switchCopy(stick)).toBe(true);
+    expect(t.names()).toEqual(['whole.dem']);
+    expect(away.streaks[0].curation).toBe('Keep');
+    expect(t.refused).toEqual([]);
   });
 
   it('puts the whole demo in the place of a repaired copy, which is a little longer', async () => {

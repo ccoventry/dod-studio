@@ -355,7 +355,7 @@ export function createQueueScan({
       const openBefore = getDemos()[getSelectedDemoIdx()];
       const settler = settle ?? (leaveOutCopies ? settleCopies : null);
       const { leftOut, replaced } = settle || (settler && addedDemos.length > 0)
-        ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled }), addedDemos, place, (marks) => takeBack(marks + 1))
+        ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled, copies }), addedDemos, place, (marks) => takeBack(marks + 1))
         : { leftOut: [], replaced: [] };
       if (!settle) {
         showToast(...(cancelled
