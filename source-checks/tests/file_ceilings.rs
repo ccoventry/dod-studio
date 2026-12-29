@@ -110,7 +110,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
+    // Raised to 1257: a take that never settles is told to the page.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1257),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -171,8 +172,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
-    // them (the rules are in kill_times.rs).
-    ("native/src/hlcr/renderer.rs", 1212),
+    // them (the rules are in kill_times.rs). Raised to 1224: what renders have
+    // claimed on a drive is read beside the ledger's own key.
+    ("native/src/hlcr/renderer.rs", 1224),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

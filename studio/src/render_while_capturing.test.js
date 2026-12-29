@@ -9,7 +9,10 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const {
   settingHint, createClipRenderQueue, roomStatusLine, holdsForRoom,
   rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel, showClipRenderFailure,
+  initRenderWhileCapturing,
 } = await import('./render_while_capturing.js');
+const { listen } = await import('@tauri-apps/api/event');
+const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 
 describe('settingHint', () => {
@@ -197,5 +200,17 @@ describe('showClipRenderFailure', () => {
     const show = vi.fn();
     showClipRenderFailure('disk gone', show);
     expect(show.mock.calls).toEqual([["A recorded clip's render didn't start: disk gone", 'error', 8000]]);
+  });
+});
+
+describe('a clip whose take never settled', () => {
+  it('is named in a warning, since nothing after the batch renders it', () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    initRenderWhileCapturing();
+    vi.unstubAllGlobals();
+    const unsettled = listen.mock.calls.find(([name]) => name === 'capture_clip_unsettled')?.[1];
+    unsettled?.({ payload: { clip: 6 } });
+    expect(showToast).toHaveBeenCalledWith(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(6), 'warning', 12000);
+    expect(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(6)).toContain('Clip 6');
   });
 });

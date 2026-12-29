@@ -238,6 +238,11 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     renders.clipReady(event.payload || {});
   }).catch((err) => console.error('Failed to register capture_clip_ready listener:', err));
 
+  // A take still changing two minutes after its clip stopped: nothing renders it.
+  listen('capture_clip_unsettled', (event) => {
+    showToast(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(event.payload?.clip), 'warning', 12000);
+  }).catch((err) => console.error('Failed to register capture_clip_unsettled listener:', err));
+
   listen('capture_room_status', (event) => {
     // Through the footer's own line, which redraws every second: written
     // straight to it, the next redraw put "Capturing clip N" back.
