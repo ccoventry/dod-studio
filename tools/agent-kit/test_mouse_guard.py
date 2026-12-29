@@ -1,4 +1,7 @@
+import contextlib
+import io
 import unittest
+from types import SimpleNamespace
 
 import mouse_guard as mg
 from mouse_guard import GameWindow, Rect
@@ -6,8 +9,9 @@ from mouse_guard import GameWindow, Rect
 SCREEN = Rect(-1920, 0, 2560, 1440)
 GAME_WINDOW = Rect(640, 360, 1920, 1080)
 GAME_AREA = Rect(643, 386, 1917, 1077)
+WINDOW = GameWindow(42, GAME_WINDOW, GAME_AREA)
 ELSEWHERE = Rect(0, 0, 500, 500)
-MOUSE = (6, 10, 1)
+MOUSE = (6, 10, 1, 10)
 
 
 class FakeSystem:
@@ -19,6 +23,7 @@ class FakeSystem:
         self.done = []
         self.locks_again = 0
         self.own = ("Default", True)
+        self.front = None
 
     def own_desktop(self):
         return self.own
@@ -28,6 +33,9 @@ class FakeSystem:
 
     def screen(self):
         return SCREEN
+
+    def front_window(self):
+        return self.front
 
     def free_mouse(self):
         self.done.append("free")
@@ -56,6 +64,12 @@ class FakeSystem:
 
 
 class GuardCase(unittest.TestCase):
+    def verdict_once_gone(self, guard):
+        """The verdict after the test's games have ended."""
+        guard.system.games = []
+        guard.look_for_games()
+        return guard.verdict()
+
     def guard(self, system, strict=False):
         self.lines = []
         guard = mg.Guard(system, self.lines.append, strict)
@@ -69,7 +83,7 @@ class NarrowsTests(unittest.TestCase):
 
     def test_a_missing_strip_on_any_side_is_a_lock(self):
         for side in Rect._fields:
-            inwards = 1 if side in ("left", "top") else -1
+            inwards = 5 if side in ("left", "top") else -5
             clip = SCREEN._replace(**{side: getattr(SCREEN, side) + inwards})
             self.assertTrue(mg.narrows(clip, SCREEN), side)
 
@@ -100,7 +114,7 @@ class RefuseTests(unittest.TestCase):
 
 class LockTests(GuardCase):
     def test_a_lock_in_the_tests_window_is_freed_and_its_game_ended(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system)
         system.area = GAME_AREA
         guard.sample()
@@ -108,7 +122,7 @@ class LockTests(GuardCase):
         self.assertEqual(guard.verdict()[0], mg.TOOK_THE_MOUSE)
 
     def test_a_game_that_locks_it_again_before_it_ends_does_not_keep_it(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system)
         system.area, system.locks_again = GAME_AREA, 1
         guard.sample()
@@ -116,7 +130,7 @@ class LockTests(GuardCase):
         self.assertEqual(system.area, SCREEN)
 
     def test_a_lock_left_by_a_game_that_is_gone_by_the_next_look_is_freed(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system)
         system.area, system.games = GAME_AREA, []
         guard.sample()
@@ -124,17 +138,19 @@ class LockTests(GuardCase):
         self.assertEqual(guard.verdict()[0], mg.TOOK_THE_MOUSE)
 
     def test_the_users_own_lock_is_left_alone_and_logged_once(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system)
         system.area = ELSEWHERE
         guard.sample()
         guard.sample()
         self.assertEqual(system.done, [])
         self.assertEqual(sum("left alone" in line for line in self.lines), 1)
-        self.assertEqual(guard.verdict()[0], mg.OK)
+        code, line = self.verdict_once_gone(guard)
+        self.assertEqual(code, mg.OK)
+        self.assertIn("left alone: 1", line)
 
     def test_the_users_lock_in_the_place_of_a_game_long_gone_is_left_alone(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system)
         system.games = []
         guard.look_for_games()
@@ -144,43 +160,114 @@ class LockTests(GuardCase):
         self.assertEqual(system.done, [])
 
     def test_in_a_strict_watch_every_lock_is_the_tests(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system, strict=True)
         system.area = ELSEWHERE
         guard.sample()
         self.assertEqual(system.done, ["free", "end 42"])
 
     def test_a_moment_without_an_answer_changes_nothing(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system, strict=True)
         system.area = None
         guard.sample()
-        self.assertEqual((system.done, guard.verdict()[0]), ([], mg.OK))
+        system.area = SCREEN
+        guard.sample()
+        self.assertEqual((system.done, self.verdict_once_gone(guard)[0]), ([], mg.OK))
+
+    def test_a_watch_that_never_got_an_answer_proves_nothing(self):
+        system = FakeSystem(games=[WINDOW])
+        guard = self.guard(system)
+        system.area = None
+        guard.sample()
+        self.assertEqual(self.verdict_once_gone(guard)[0], mg.CANNOT_TELL)
+
+    def test_a_watch_that_ends_with_the_game_still_up_proves_nothing(self):
+        guard = self.guard(FakeSystem(games=[WINDOW]))
+        guard.sample()
+        code, line = guard.verdict()
+        self.assertEqual(code, mg.CANNOT_TELL)
+        self.assertIn("still up", line)
+
+    def test_a_small_lock_of_the_users_inside_the_hidden_window_is_left_alone(self):
+        system = FakeSystem(games=[WINDOW])
+        guard = self.guard(system)
+        system.area = Rect(900, 500, 1000, 520)
+        guard.sample()
+        self.assertEqual(system.done, [])
+
+    def test_the_users_game_in_the_same_place_is_left_alone(self):
+        system = FakeSystem(games=[WINDOW])
+        guard = self.guard(system)
+        system.area, system.front = GAME_AREA, WINDOW._replace(pid=7)
+        guard.sample()
+        self.assertEqual(system.done, [])
+
+    def test_only_the_game_that_locked_it_is_ended(self):
+        other = GameWindow(43, Rect(0, 0, 640, 480), Rect(3, 26, 637, 477))
+        system = FakeSystem(games=[WINDOW, other])
+        guard = self.guard(system)
+        system.area = GAME_AREA
+        guard.sample()
+        self.assertEqual(system.done, ["free", "end 42"])
+
+
+class LocksLikeTests(unittest.TestCase):
+    def test_the_inside_of_the_window_the_whole_of_it_and_its_centre_count(self):
+        for clip in (GAME_AREA, GAME_WINDOW, Rect(1279, 730, 1281, 732)):
+            self.assertTrue(mg.locks_like(WINDOW, clip, SCREEN), clip)
+
+    def test_a_small_box_off_the_centre_does_not(self):
+        self.assertFalse(mg.locks_like(WINDOW, Rect(1200, 730, 1202, 732), SCREEN))
+
+    def test_a_window_partly_off_the_screen_locks_what_is_left_of_it(self):
+        off = GameWindow(42, Rect(2000, 0, 3000, 500), Rect(2003, 26, 2997, 497))
+        self.assertTrue(mg.locks_like(off, Rect(2003, 26, 2560, 497), SCREEN))
+
+
+class OpenFailureTests(unittest.TestCase):
+    def test_only_an_unknown_process_is_gone(self):
+        self.assertEqual(mg.open_failure(87), "already gone")
+        self.assertIn("refused (5)", mg.open_failure(5))
 
 
 class SettingsTests(GuardCase):
     def test_a_strict_watch_puts_a_changed_acceleration_back(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system, strict=True)
-        system.settings = (0, 0, 1)
+        system.settings = (0, 0, 1, 10)
         guard.sample()
         self.assertEqual(system.done, ["end 42", "settings"])
         self.assertEqual(system.settings, MOUSE)
         self.assertEqual(guard.verdict()[0], mg.TOOK_THE_MOUSE)
 
     def test_the_user_may_change_it_while_the_watch_is_not_strict(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system)
-        system.settings = (0, 0, 1)
+        system.settings = (0, 0, 1, 10)
         guard.sample()
-        self.assertEqual((system.done, guard.verdict()[0]), ([], mg.OK))
+        self.assertEqual((system.done, self.verdict_once_gone(guard)[0]), ([], mg.OK))
+
+    def test_a_moment_without_the_settings_changes_nothing(self):
+        system = FakeSystem(games=[WINDOW])
+        guard = self.guard(system, strict=True)
+        system.settings = None
+        guard.sample()
+        self.assertEqual((system.done, self.verdict_once_gone(guard)[0]), ([], mg.OK))
+
+    def test_a_strict_watch_needs_the_settings_to_start(self):
+        system = FakeSystem()
+        system.settings = None
+        mg.start(system, "dod-r2", strict=False)
+        with self.assertRaises(mg.Refused):
+            mg.start(system, "dod-r2", strict=True)
 
     def test_a_moved_pointer_is_told_but_is_no_failure(self):
-        system = FakeSystem(games=[GameWindow(42, GAME_WINDOW)])
+        system = FakeSystem(games=[WINDOW])
         guard = self.guard(system, strict=True)
         system.at = (11, 10)
         guard.sample()
-        code, line = guard.verdict()
+        code, line = self.verdict_once_gone(guard)
         self.assertEqual(code, mg.OK)
         self.assertIn("moves of the pointer: 1", line)
 
@@ -201,7 +288,7 @@ class WatchTests(GuardCase):
         return guard, now[0], samples, longest
 
     def test_it_goes_on_for_a_minute_after_the_game_has_gone(self):
-        game = [GameWindow(42, GAME_WINDOW)]
+        game = [WINDOW]
         guard, ran, samples, longest = self.run_watch(lambda t: game if 5 <= t < 30 else [])
         self.assertAlmostEqual(ran, 90, delta=1)
         self.assertAlmostEqual(samples, ran / mg.SAMPLE_S, delta=5)
@@ -209,7 +296,7 @@ class WatchTests(GuardCase):
         self.assertEqual(guard.verdict()[0], mg.OK)
 
     def test_a_second_game_within_that_minute_is_watched_too(self):
-        first, second = [GameWindow(42, GAME_WINDOW)], [GameWindow(43, GAME_WINDOW)]
+        first, second = [WINDOW], [WINDOW._replace(pid=43)]
         _, ran, _, _ = self.run_watch(lambda t: first if t < 10 else second if 50 <= t < 70 else [])
         self.assertAlmostEqual(ran, 130, delta=1)
 
@@ -217,6 +304,23 @@ class WatchTests(GuardCase):
         guard, ran, _, _ = self.run_watch(lambda t: [], limit_s=20)
         self.assertAlmostEqual(ran, 20, delta=1)
         self.assertEqual(guard.verdict()[0], mg.CANNOT_TELL)
+
+    def report(self, system):
+        args = SimpleNamespace(desktop="dod-r2", strict=False, after=60, minutes=1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return mg.report(system, [].append, args)
+
+    def test_a_watch_that_breaks_is_no_verdict(self):
+        system = FakeSystem()
+        system.game_windows = lambda: 1 / 0
+        code, line = self.report(system)
+        self.assertEqual(code, mg.CANNOT_TELL)
+        self.assertIn("ZeroDivisionError", line)
+
+    def test_a_watch_that_breaks_after_a_lock_still_says_so(self):
+        system = FakeSystem(games=[WINDOW], clip=GAME_AREA)
+        system.end_game = lambda pid: 1 / 0
+        self.assertEqual(self.report(system)[0], mg.TOOK_THE_MOUSE)
 
 
 if __name__ == "__main__":

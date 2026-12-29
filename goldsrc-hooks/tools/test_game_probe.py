@@ -142,6 +142,49 @@ class QuietTests(unittest.TestCase):
             game_probe.preflight(args)
 
 
+class VolumePutBackTests(unittest.TestCase):
+    """A game that quits by itself saves the volume --quiet turned off."""
+
+    BEFORE = b'unbindall\r\nMP3Volume "0.8"\r\nvolume "0.5"\r\nzoom "1"\r\n'
+
+    def put_back(self, after):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = game_probe.Path(tmp) / "config.cfg"
+            config.write_bytes(after)
+            note = game_probe.put_volumes_back(config, self.BEFORE)
+            return note, config.read_bytes()
+
+    def test_a_quiet_game_that_quit_leaves_its_volume_as_it_was(self):
+        note, config = self.put_back(self.BEFORE.replace(b'"0.8"', b'"0"').replace(b'"0.5"', b'"0.000000"'))
+        self.assertEqual(config, self.BEFORE)
+        self.assertIn("put back", note)
+
+    def test_what_else_the_game_saved_stays(self):
+        _, config = self.put_back(b'unbindall\r\nMP3Volume "0"\r\nvolume "0"\r\nzoom "2"\r\n')
+        self.assertEqual(config, self.BEFORE.replace(b'zoom "1"', b'zoom "2"'))
+
+    def test_a_file_the_game_did_not_save_is_not_written(self):
+        self.assertEqual(self.put_back(self.BEFORE), (None, self.BEFORE))
+
+    def test_a_volume_line_only_one_of_the_two_has(self):
+        self.assertEqual(game_probe.with_volumes_of(b'a "1"\n', b'a "1"\nvolume "0"\n'), b'a "1"\n')
+        self.assertEqual(game_probe.with_volumes_of(b'volume "1"\n', b'a "1"\n'), b'a "1"\nvolume "1"\n')
+
+    def test_a_command_that_only_starts_like_it_is_left_alone(self):
+        self.assertEqual(game_probe.with_volumes_of(b"", b'volume_x "0"\n'), b'volume_x "0"\n')
+
+    def test_the_report_says_the_run_was_quiet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = game_probe.Path(tmp)
+            report = {"started": "now", "install": "pre", "demo": None, "dll": "x", "account": "test", "steps": [],
+                      "crashes": [], "hook_log": "", "console_log": "", "quiet": True,
+                      "volume_put_back": "the volume line"}
+            game_probe.write_report(report, out)
+            text = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("quiet", text)
+        self.assertIn("the volume line", text)
+
+
 class HookLogPathTests(unittest.TestCase):
     """A test run that read the user's own log would report "no crash" for a run
     that crashed, so the probe reads the folder the game was told to log to."""

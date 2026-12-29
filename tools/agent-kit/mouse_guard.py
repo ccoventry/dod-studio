@@ -10,22 +10,26 @@ outlives a game that is ended or crashes. The hook DLL refuses such calls
 
 Start it on the desktop in use, never on the hidden one, BEFORE the game. Every 50 ms it reads
 the area the mouse may move in. When a game of the test narrowed it, it frees the mouse, ends
-that game, and frees the mouse again once the game has gone.
+that game, and frees the mouse again if it is still locked once the game has gone.
 
 What counts as the test's:
 - a game to end is an `hl.exe` with a window on the desktop named by `--desktop`, so never one
   on the user's own desktop. `Default`, where the user's programs run, is refused as a name.
-- a lock is the test's when it lies inside a window such a game has, or had half a second ago.
-  Any other (a game the user plays, a drawing program) is logged once and left alone.
+- a lock is the test's when it has the shape a game locks the mouse into: the inside of a window
+  such a game has (or had half a second ago), that whole window, or a few pixels at its centre.
+- any other lock is the user's (a game they play, a knob they drag), and so is one of that shape
+  while the window in front of them has the same place and size. It is logged and left alone, and
+  the last line counts them.
 
-`--strict` is for a test run while nobody is at the PC: every lock counts as the test's, and so
-does a change of Windows' mouse acceleration, which is put back. It also logs every move of the
+`--strict` is for a test run while nobody is at the PC: every lock counts as the test's, of all
+its games when none fits, and so does a change of Windows' mouse acceleration or speed, which is
+put back. It also logs every move of the
 pointer, which it cannot tell from a nudged desk, so a move alone is no failure.
 
 It ends `--after` seconds (default 60) after the last game on that desktop has gone, or after
 `--minutes` (default 120). The log holds every change and, last, how many samples it took and
 the longest gap between two. Exit code: 0 no game took the mouse; 1 one did; 2 it could not
-tell (refused to start, or no game showed up).
+tell (refused to start, broke off, no game showed up, or it stopped with a game still up).
 """
 import argparse
 import os
@@ -40,13 +44,16 @@ LOOK_FOR_GAMES_S = 0.5
 END_WAIT_MS = 5000
 # A window's edge and a lock made from it can differ by a rounded pixel under display scaling.
 SLACK_PX = 2
+# SDL can hold the mouse in a box of a pixel or two at the window's centre instead.
+CENTRE_BOX_PX = 8
 GAME = "hl.exe"
 # Where the user's own programs run, and Windows' sign-in and permission screens.
 NOT_A_TEST_DESKTOP = {"default", "winlogon", "screen-saver"}
 OK, TOOK_THE_MOUSE, CANNOT_TELL = 0, 1, 2
 
 Rect = namedtuple("Rect", "left top right bottom")
-GameWindow = namedtuple("GameWindow", "pid rect")
+# `rect` is the whole window, `inner` the part inside its frame, both on the screen.
+GameWindow = namedtuple("GameWindow", "pid rect inner")
 
 
 class Refused(Exception):
@@ -55,16 +62,36 @@ class Refused(Exception):
 
 # ── Decisions (pure) ─────────────────────────────────────────────────────────
 
-def narrows(clip, screen):
+def narrows(clip, screen, slack=SLACK_PX):
     """Whether `clip` keeps the mouse off some part of the whole desktop `screen`."""
-    return (clip.left > screen.left or clip.top > screen.top
-            or clip.right < screen.right or clip.bottom < screen.bottom)
+    return (clip.left > screen.left + slack or clip.top > screen.top + slack
+            or clip.right < screen.right - slack or clip.bottom < screen.bottom - slack)
 
 
-def inside(clip, window, slack=SLACK_PX):
-    """Whether `clip` lies in `window`: a game confines the mouse to its own window or less."""
-    return (clip.left >= window.left - slack and clip.top >= window.top - slack
-            and clip.right <= window.right + slack and clip.bottom <= window.bottom + slack)
+def same(a, b, slack=SLACK_PX):
+    return all(abs(x - y) <= slack for x, y in zip(a, b))
+
+
+def cut(rect, screen):
+    """`rect` without what lies off the `screen`, which Windows cuts off a lock."""
+    return Rect(max(rect.left, screen.left), max(rect.top, screen.top),
+                min(rect.right, screen.right), min(rect.bottom, screen.bottom))
+
+
+def locks_like(window, clip, screen):
+    """Whether `clip` is an area the game of `window` would lock the mouse into."""
+    if any(same(clip, cut(area, screen)) for area in (window.inner, window.rect)):
+        return True
+    inner = window.inner
+    middle = ((inner.left + inner.right) / 2, (inner.top + inner.bottom) / 2)
+    return (clip.right - clip.left <= CENTRE_BOX_PX and clip.bottom - clip.top <= CENTRE_BOX_PX
+            and abs((clip.left + clip.right) / 2 - middle[0]) <= CENTRE_BOX_PX
+            and abs((clip.top + clip.bottom) / 2 - middle[1]) <= CENTRE_BOX_PX)
+
+
+def open_failure(code):
+    """What it means that Windows didn't open a process to end it."""
+    return "already gone" if code == 87 else f"Windows refused ({code})"  # ERROR_INVALID_PARAMETER
 
 
 def refuse_desktop(name, own):
@@ -94,6 +121,8 @@ class Guard:
         self.locks = 0
         self.setting_changes = 0
         self.pointer_moves = 0
+        self.left_alone = 0
+        self.answers = 0
         self.clip = system.clip()
         self.mouse = system.mouse_settings()
         self.pointer = system.pointer()
@@ -117,6 +146,7 @@ class Guard:
         clip = self.system.clip()
         if clip is None:
             return
+        self.answers += bool(self.games)
         if clip != self.clip:
             self.log(f"the mouse area changed from {tuple(self.clip)} to {tuple(clip)}")
             self.clip = clip
@@ -129,44 +159,53 @@ class Guard:
 
     def sample_strictly(self):
         mouse = self.system.mouse_settings()
-        if mouse != self.mouse:
+        if mouse is not None and mouse != self.mouse:
             self.setting_changes += 1
-            self.log(f"the mouse acceleration changed from {self.mouse} to {mouse}")
-            self.end_games()
+            self.log(f"the mouse settings changed from {self.mouse} to {mouse}")
+            self.end_games(self.games)
             self.system.set_mouse_settings(self.mouse)
-            self.log(f"the mouse acceleration is {self.system.mouse_settings()} again")
+            self.log(f"the mouse settings are {self.system.mouse_settings()} again")
         pointer = self.system.pointer()
-        if pointer != self.pointer:
+        if pointer is not None and pointer != self.pointer:
             self.pointer_moves += 1
             self.log(f"the pointer moved from {self.pointer} to {pointer}")
             self.pointer = pointer
 
     def locked(self, clip):
-        """The mouse is confined to `clip`: frees it and ends the test's games if they did it."""
+        """The mouse is confined to `clip`: frees it and ends the test's game if one did it."""
         self.look_for_games()
-        if not self.strict and not self.is_the_tests(clip):
+        whose = self.whose(clip)
+        if not whose and not self.strict:
             if clip != self.not_ours:
-                self.log(f"{tuple(clip)} is no window of the test's: left alone")
+                self.left_alone += 1
+                self.log(f"{tuple(clip)} is not the test's: left alone")
                 self.not_ours = clip
             return
         self.locks += 1
         self.free()
-        self.end_games()
+        self.end_games(whose or self.games)
         # A game may have taken it again before it ended, and a dead one never lets go.
         clip = self.system.clip()
         if clip and narrows(clip, self.system.screen()):
             self.free()
 
-    def is_the_tests(self, clip):
-        return any(inside(clip, window.rect) for window in self.games + self.games_before)
+    def whose(self, clip):
+        """The windows of the test's games that would lock the mouse into `clip`; none when
+        the window in front of the user would too."""
+        screen = self.system.screen()
+        front = self.system.front_window()
+        if not self.strict and front and locks_like(front, clip, screen):
+            return []
+        return [w for w in self.games + self.games_before if locks_like(w, clip, screen)]
 
     def free(self):
         self.system.free_mouse()
         self.clip = self.system.clip() or self.clip
         self.log(f"freed the mouse: its area is {tuple(self.clip)}")
 
-    def end_games(self):
-        for pid in sorted({g.pid for g in self.games}):
+    def end_games(self, windows):
+        """Ends the games of `windows` that are still up."""
+        for pid in sorted({w.pid for w in windows} & {g.pid for g in self.games}):
             self.log(f"ended game {pid}: {self.system.end_game(pid)}")
 
     def verdict(self):
@@ -176,8 +215,13 @@ class Guard:
                                     f"changes of its settings: {self.setting_changes}")
         if not self.game_seen:
             return CANNOT_TELL, "NO GAME: none showed up on that desktop, so this proves nothing"
+        if not self.answers:
+            return CANNOT_TELL, "NO ANSWER: Windows never said where the mouse may move while a game was up"
+        if self.games:
+            return CANNOT_TELL, "STOPPED EARLY: a game is still up, and nothing watches it now"
         moves = f"; moves of the pointer: {self.pointer_moves}" if self.strict else ""
-        return OK, f"PASS: no game took the mouse{moves}"
+        others = f"; other locks, left alone: {self.left_alone}" if self.left_alone else ""
+        return OK, f"PASS: no game took the mouse{moves}{others}"
 
 
 def watch(guard, after_s, limit_s, clock=time.monotonic, sleep=time.sleep):
@@ -231,8 +275,12 @@ class Windows:
         self.kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         self.kernel.QueryFullProcessImageNameW.argtypes = [
             wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-        # Real pixels everywhere: without this Windows scales some of these answers and not others.
-        self.user.SetProcessDPIAware()
+        self.user.GetForegroundWindow.restype = wintypes.HWND
+        # Real pixels: without this Windows scales some of these answers and not others. Per
+        # screen (-4, Windows 10 on) where it can, else by the main screen's scale.
+        self.user.SetProcessDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+        if not self.user.SetProcessDpiAwarenessContext(wintypes.HANDLE(-4)):
+            self.user.SetProcessDPIAware()
 
     def own_desktop(self):
         """(name, whether it is the desktop in use) for the guard's own desktop."""
@@ -267,13 +315,38 @@ class Windows:
         return (point.x, point.y) if self.user.GetCursorPos(self.ct.byref(point)) else None
 
     def mouse_settings(self):
+        """The mouse's two thresholds, acceleration and speed, or None while Windows won't say."""
         values = (self.ct.c_int * 3)()
-        self.user.SystemParametersInfoW(0x3, 0, values, 0)  # SPI_GETMOUSE
-        return tuple(values)
+        speed = self.ct.c_int()
+        if not (self.user.SystemParametersInfoW(0x3, 0, values, 0)  # SPI_GETMOUSE
+                and self.user.SystemParametersInfoW(0x70, 0, self.ct.byref(speed), 0)):  # SPI_GETMOUSESPEED
+            return None
+        return (*values, speed.value)
 
     def set_mouse_settings(self, settings):
-        # SPI_SETMOUSE for this session only: nothing is written to the user's profile.
-        self.user.SystemParametersInfoW(0x4, 0, (self.ct.c_int * 3)(*settings), 0)
+        # For this session only: nothing is written to the user's profile.
+        *values, speed = settings
+        self.user.SystemParametersInfoW(0x4, 0, (self.ct.c_int * 3)(*values), 0)  # SPI_SETMOUSE
+        self.user.SystemParametersInfoW(0x71, 0, self.ct.c_void_p(speed), 0)  # SPI_SETMOUSESPEED
+
+    def window(self, hwnd):
+        """The window as a GameWindow, or None when it has gone or isn't shown."""
+        hwnd = self.wt.HWND(hwnd)
+        pid, whole, inner = self.wt.DWORD(), self.wt.RECT(), self.wt.RECT()
+        origin = self.wt.POINT(0, 0)
+        self.user.GetWindowThreadProcessId(hwnd, self.ct.byref(pid))
+        if not (self.user.IsWindowVisible(hwnd)
+                and self.user.GetWindowRect(hwnd, self.ct.byref(whole))
+                and self.user.GetClientRect(hwnd, self.ct.byref(inner))
+                and self.user.ClientToScreen(hwnd, self.ct.byref(origin))):
+            return None
+        return GameWindow(pid.value, Rect(whole.left, whole.top, whole.right, whole.bottom),
+                          Rect(origin.x, origin.y, origin.x + inner.right, origin.y + inner.bottom))
+
+    def front_window(self):
+        """The window in front on the desktop in use, or None."""
+        hwnd = self.user.GetForegroundWindow()
+        return self.window(hwnd) if hwnd else None
 
     def game_windows(self):
         """Every visible window of a game on the test's desktop. Empty while the desktop
@@ -284,20 +357,17 @@ class Windows:
         found = []
 
         def note(hwnd, _):
-            pid = self.wt.DWORD()
-            self.user.GetWindowThreadProcessId(self.wt.HWND(hwnd), self.ct.byref(pid))
-            rect = self.wt.RECT()
-            if (self.user.IsWindowVisible(self.wt.HWND(hwnd))
-                    and self.user.GetWindowRect(self.wt.HWND(hwnd), self.ct.byref(rect))):
-                found.append((pid.value, Rect(rect.left, rect.top, rect.right, rect.bottom)))
+            window = self.window(hwnd)
+            if window:
+                found.append(window)
             return True
 
         try:
             self.user.EnumDesktopWindows(desktop, self.callback(note), 0)
         finally:
             self.user.CloseDesktop(desktop)
-        games = {pid for pid in {pid for pid, _ in found} if self.is_game(pid)}
-        return [GameWindow(pid, rect) for pid, rect in found if pid in games]
+        games = {pid for pid in {window.pid for window in found} if self.is_game(pid)}
+        return [window for window in found if window.pid in games]
 
     def open_process(self, pid, access):
         return self.kernel.OpenProcess(access, False, pid)
@@ -320,9 +390,10 @@ class Windows:
 
     def end_game(self, pid):
         """Ends the game and waits for it. Returns what happened, for the log."""
+        self.ct.set_last_error(0)
         process = self.open_process(pid, 0x101001)  # SYNCHRONIZE | QUERY_LIMITED | TERMINATE
         if not process:
-            return "already gone"
+            return open_failure(self.ct.get_last_error())
         try:
             # The number may have passed to another program since it was read.
             if self.image_name(process) != GAME:
@@ -348,6 +419,8 @@ def start(system, desktop, strict):
         raise Refused("Windows does not say where the mouse may move")
     if strict and narrows(clip, system.screen()):
         raise Refused(f"the mouse is already locked into {tuple(clip)}, before any test")
+    if strict and system.mouse_settings() is None:
+        raise Refused("Windows does not say what the mouse settings are")
 
 
 def main(argv=None):
@@ -372,19 +445,29 @@ def main(argv=None):
         def log(line):
             out.write(f"{datetime.now():%H:%M:%S.%f}"[:-3] + f"  {line}\n")
 
-        guard = Guard(system, log, args.strict)
-        log(f'watching for games on "{args.desktop}"; mouse area {tuple(guard.clip)}, '
-            f"acceleration {guard.mouse}{', strict' if args.strict else ''}")
-        print("watching", flush=True)
-        try:
-            samples, longest = watch(guard, args.after, args.minutes * 60)
-            log(f"{samples} samples, longest gap {longest * 1000:.0f} ms")
-        except KeyboardInterrupt:
-            log("stopped by hand")
-        code, line = guard.verdict()
+        code, line = report(system, log, args)
         log(line)
     print(line)
     return code
+
+
+def report(system, log, args):
+    """Runs the watch. Returns (exit code, the last line)."""
+    guard = None
+    try:
+        guard = Guard(system, log, args.strict)
+        log(f'watching for games on "{args.desktop}"; mouse area {tuple(guard.clip)}, '
+            f"settings {guard.mouse}{', strict' if args.strict else ''}")
+        print("watching", flush=True)
+        samples, longest = watch(guard, args.after, args.minutes * 60)
+        log(f"{samples} samples, longest gap {longest * 1000:.0f} ms")
+    except KeyboardInterrupt:
+        log("stopped by hand")
+    except Exception as why:  # whatever broke: a broken watch must not read as a verdict
+        log(f"broke off: {type(why).__name__}: {why}")
+        if not (guard and guard.verdict()[0] == TOOK_THE_MOUSE):
+            return CANNOT_TELL, f"BROKE OFF: {type(why).__name__}: {why}"
+    return guard.verdict()
 
 
 if __name__ == "__main__":

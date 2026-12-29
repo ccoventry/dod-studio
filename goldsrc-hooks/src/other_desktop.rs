@@ -7,10 +7,12 @@
 //! confines the pointer to its window as usual, and the user's pointer is
 //! stuck in that box, also after the game was ended.
 //!
-//! So a game that isn't on the desktop taking input has its calls on the
-//! pointer swallowed (`behind_imports`, which asks [`elsewhere`]). It needs no
-//! setting: no such call could be meant for the user looking at another
-//! desktop.
+//! So a game started on such a desktop has its calls on the pointer swallowed
+//! (`behind_imports`). It needs no setting. A confinement and a change of the
+//! mouse settings are refused there for good ([`is_other`]), also while the
+//! user looks at that desktop: they outlast the visit, and nothing would undo
+//! them. A move of the pointer is refused only while another desktop is in use
+//! ([`elsewhere`]), so the game can still be aimed with the mouse on its own.
 //!
 //! On the ordinary desktop, `Default`, nothing changes and nothing is hooked:
 //! [`is_other`] is settled once, from the desktop's name, as the DLL starts.
@@ -62,11 +64,15 @@ fn own_desktop() -> *mut c_void {
 
 /// The name of the calling thread's desktop, or `None` when Windows won't say.
 fn own_name() -> Option<String> {
+    name_of(own_desktop())
+}
+
+fn name_of(desktop: *mut c_void) -> Option<String> {
     let mut name = [0u16; 256];
     let mut needed = 0;
     let ok = unsafe {
         GetUserObjectInformationW(
-            own_desktop(),
+            desktop,
             UOI_NAME,
             name.as_mut_ptr().cast(),
             size_of_val(&name) as u32,
@@ -103,29 +109,38 @@ pub fn is_other() -> bool {
     OTHER.load(Ordering::Acquire)
 }
 
-/// Whether the game is on another desktop than the one in use now, so that
-/// nothing it does to the pointer can be meant. False at once on the ordinary
+/// Whether the game is on another desktop than the one in use now, so that a
+/// move of the pointer can't be meant. False at once on the ordinary
 /// desktop; on another one it asks Windows each time, since the user can
 /// switch to it.
 pub fn elsewhere() -> bool {
     is_other() && !takes_input()
 }
 
-/// Looks up the game's desktop and, when it isn't the ordinary one, hooks the
-/// game's calls on the pointer from a thread of its own. Called once, from the
-/// DLL's worker thread, before the game opens its window.
-pub fn guard_pointer_if_other() {
-    let Some(name) = own_name() else {
+/// Settles [`is_other`] from the name of the game's desktop, and logs which it is
+/// unless it is the ordinary one.
+fn settle(name: Option<&str>) {
+    let Some(name) = name else {
         report("Windows didn't name the game's desktop; taken for the ordinary one");
         return;
     };
-    if is_ordinary(&name) {
+    if is_ordinary(name) {
         return;
     }
     OTHER.store(true, Ordering::Release);
     report(&format!(
-        "the game runs on the desktop \"{name}\"; while another one is in use, it can't move or confine the pointer or change the mouse settings"
+        "the game runs on a desktop of its own, \"{name}\": it can't confine the pointer or change the mouse settings, nor move the pointer while another desktop is in use"
     ));
+}
+
+/// Looks up the game's desktop and, when it isn't the ordinary one, hooks the
+/// game's calls on the pointer from a thread of its own. Called once, from the
+/// DLL's worker thread, before the game opens its window.
+pub fn guard_pointer_if_other() {
+    settle(own_name().as_deref());
+    if !is_other() {
+        return;
+    }
     crate::behind_imports::install_loaded();
     if let Err(e) = crate::threads::spawn("ds_other_desktop", install_as_modules_load) {
         report(&format!(
@@ -178,8 +193,17 @@ pub(crate) mod testing {
         lock_recover::lock_or_recover(&TURN)
     }
 
+    /// Back to the ordinary desktop, also when a test fails in between.
+    struct BackToOrdinary;
+
+    impl Drop for BackToOrdinary {
+        fn drop(&mut self) {
+            OTHER.store(false, Ordering::Release);
+        }
+    }
+
     /// Runs `f` on a thread whose desktop is a new one called `name`, which
-    /// never takes input, with [`is_other`] true meanwhile.
+    /// never takes input, settled the way the DLL does as it starts.
     pub fn on_another_desktop<T: Send + 'static>(
         name: &str,
         f: impl FnOnce() -> T + Send + 'static,
@@ -199,9 +223,9 @@ pub(crate) mod testing {
             };
             assert!(!desktop.is_null(), "no second desktop");
             assert_ne!(unsafe { SetThreadDesktop(desktop) }, 0);
-            OTHER.store(true, Ordering::Release);
+            let _back = BackToOrdinary;
+            settle(own_name().as_deref());
             let result = f();
-            OTHER.store(false, Ordering::Release);
             // Refused while this thread is still on it; it goes with the
             // process at the latest.
             unsafe { CloseDesktop(desktop) };
@@ -226,6 +250,15 @@ mod tests {
     }
 
     #[test]
+    fn a_game_on_the_ordinary_desktop_or_an_unnamed_one_changes_nothing() {
+        let _turn = testing::my_turn();
+        settle(Some("Default"));
+        settle(None);
+        assert!(!is_other());
+        assert!(!elsewhere());
+    }
+
+    #[test]
     fn a_new_desktop_is_named_and_takes_no_input() {
         let (name, input, elsewhere) = testing::on_another_desktop("ds-test-desktop", || {
             (own_name(), takes_input(), elsewhere())
@@ -233,5 +266,24 @@ mod tests {
         assert_eq!(name.as_deref(), Some("ds-test-desktop"));
         assert!(!input);
         assert!(elsewhere);
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> *mut c_void;
+        fn CloseDesktop(desktop: *mut c_void) -> i32;
+    }
+
+    /// Windows' other way to say which desktop is in use. Where there is none
+    /// to open (a service's session), neither way may claim one.
+    #[test]
+    fn the_desktop_in_use_takes_input() {
+        const DESKTOP_READOBJECTS: u32 = 1;
+        let input = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+        let in_use = (!input.is_null()).then(|| name_of(input)).flatten();
+        if !input.is_null() {
+            unsafe { CloseDesktop(input) };
+        }
+        assert_eq!(takes_input(), in_use.is_some() && in_use == own_name());
     }
 }

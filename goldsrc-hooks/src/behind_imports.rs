@@ -19,9 +19,11 @@
 //! POST's `hw.dll` imports none of them, which is why only PRE moved the
 //! pointer on its own.
 //!
-//! A game on another desktop than the one in use (`other_desktop`) gets the
-//! same treatment for its calls on the pointer, whatever the setting says and
-//! whichever window it takes for the front one. There `client.dll` is hooked
+//! A game started on a desktop of its own (`other_desktop`) gets the same
+//! treatment for its calls on the pointer, whatever the setting says and
+//! whichever window it takes for the front one. It never confines the pointer
+//! at all, so there is never a confinement of its own left to lift, also when
+//! the user looks at its desktop and leaves again. There `client.dll` is hooked
 //! too: its `IN_ActivateMouse` most likely changes Windows' own mouse
 //! acceleration (`SystemParametersInfo(SPI_SETMOUSE)`, as in Valve's public
 //! `inputw32.cpp`) and only puts it back when the game lets go of the mouse.
@@ -65,9 +67,6 @@ pub static STARTING_BEHIND: AtomicBool = AtomicBool::new(false);
 static SWALLOWED_MOVES: AtomicU32 = AtomicU32::new(0);
 static SWALLOWED_CLIPS: AtomicU32 = AtomicU32::new(0);
 static SWALLOWED_SETTINGS: AtomicU32 = AtomicU32::new(0);
-/// Whether the pointer is confined by a call this let through, so that the
-/// game may still lift its own confinement from another desktop.
-static CONFINED_BY_GAME: AtomicBool = AtomicBool::new(false);
 
 type SetCursorPosFn = unsafe extern "system" fn(i32, i32) -> i32;
 type ClipCursorFn = unsafe extern "system" fn(*const c_void) -> i32;
@@ -139,7 +138,7 @@ fn holding_back() -> bool {
 enum Hold {
     /// The game is meant to stay behind and isn't in front.
     Behind,
-    /// The game is on another desktop than the one in use.
+    /// The game was started on a desktop of its own.
     OtherDesktop,
 }
 
@@ -148,13 +147,15 @@ impl Hold {
     fn why(self) -> &'static str {
         match self {
             Self::Behind => "the game is meant to stay behind",
-            Self::OtherDesktop => "the game is on another desktop",
+            Self::OtherDesktop => "the game runs on a desktop of its own",
         }
     }
 }
 
-fn pointer_hold() -> Option<Hold> {
-    if crate::other_desktop::elsewhere() {
+/// `other_desktop` is what holds a call back on a desktop of its own: a
+/// confinement always, a move only while that desktop isn't in use.
+fn pointer_hold(other_desktop: bool) -> Option<Hold> {
+    if other_desktop {
         Some(Hold::OtherDesktop)
     } else {
         holding_back().then_some(Hold::Behind)
@@ -162,15 +163,13 @@ fn pointer_hold() -> Option<Hold> {
 }
 
 /// Whether a `ClipCursor` call goes no further. `confines` is false for the
-/// call that frees the pointer: from another desktop it would free it from
-/// whatever the user's own program confined it to, unless the confinement is
-/// `the_games`.
-fn swallows_clip(hold: Option<Hold>, confines: bool, the_games: bool) -> bool {
+/// call that frees the pointer: a game on a desktop of its own never confined
+/// it, so its call could only free it from what the user's own program did.
+fn swallows_clip(hold: Option<Hold>, confines: bool) -> bool {
     match hold {
         None => false,
-        Some(_) if confines => true,
-        Some(Hold::Behind) => false,
-        Some(Hold::OtherDesktop) => !the_games,
+        Some(Hold::Behind) => confines,
+        Some(Hold::OtherDesktop) => true,
     }
 }
 
@@ -215,7 +214,7 @@ fn real<F: Copy>(slot: &AtomicPtr<c_void>) -> F {
 }
 
 unsafe extern "system" fn set_cursor_pos<const M: usize>(x: i32, y: i32) -> i32 {
-    if let Some(hold) = pointer_hold() {
+    if let Some(hold) = pointer_hold(crate::other_desktop::elsewhere()) {
         if SWALLOWED_MOVES.fetch_add(1, Ordering::Relaxed) < 5 {
             report(&format!(
                 "{} moved the pointer to ({x}, {y}); left it where the user has it ({})",
@@ -230,8 +229,8 @@ unsafe extern "system" fn set_cursor_pos<const M: usize>(x: i32, y: i32) -> i32 
 
 unsafe extern "system" fn clip_cursor<const M: usize>(rect: *const c_void) -> i32 {
     let confines = !rect.is_null();
-    let hold = pointer_hold();
-    if swallows_clip(hold, confines, CONFINED_BY_GAME.load(Ordering::Acquire)) {
+    let hold = pointer_hold(crate::other_desktop::is_other());
+    if swallows_clip(hold, confines) {
         if confines
             && let Some(hold) = hold
             && SWALLOWED_CLIPS.fetch_add(1, Ordering::Relaxed) < 5
@@ -244,11 +243,7 @@ unsafe extern "system" fn clip_cursor<const M: usize>(rect: *const c_void) -> i3
         }
         return 1;
     }
-    let done = unsafe { real::<ClipCursorFn>(&REAL_CLIP_CURSOR[M])(rect) };
-    if done != 0 {
-        CONFINED_BY_GAME.store(confines, Ordering::Release);
-    }
-    done
+    unsafe { real::<ClipCursorFn>(&REAL_CLIP_CURSOR[M])(rect) }
 }
 
 unsafe extern "system" fn system_parameters_info<const M: usize>(
@@ -257,7 +252,7 @@ unsafe extern "system" fn system_parameters_info<const M: usize>(
     value: *mut c_void,
     save: u32,
 ) -> i32 {
-    if changes_the_mouse(action) && crate::other_desktop::elsewhere() {
+    if changes_the_mouse(action) && crate::other_desktop::is_other() {
         if SWALLOWED_SETTINGS.fetch_add(1, Ordering::Relaxed) < 5 {
             report(&format!(
                 "{} changed Windows' mouse settings ({action:#x}); left them as the user has them ({})",
@@ -459,27 +454,31 @@ mod tests {
 
     #[test]
     fn a_game_that_is_not_held_back_keeps_the_pointer() {
-        for the_games in [false, true] {
-            assert!(!swallows_clip(None, true, the_games));
-            assert!(!swallows_clip(None, false, the_games));
-        }
+        assert!(!swallows_clip(None, true));
+        assert!(!swallows_clip(None, false));
     }
 
     #[test]
     fn a_game_kept_behind_cannot_confine_the_pointer_but_can_free_it() {
-        for the_games in [false, true] {
-            assert!(swallows_clip(Some(Hold::Behind), true, the_games));
-            assert!(!swallows_clip(Some(Hold::Behind), false, the_games));
-        }
+        assert!(swallows_clip(Some(Hold::Behind), true));
+        assert!(!swallows_clip(Some(Hold::Behind), false));
     }
 
     #[test]
-    fn a_game_on_another_desktop_frees_only_its_own_confinement() {
-        let hold = Some(Hold::OtherDesktop);
-        assert!(swallows_clip(hold, true, false));
-        assert!(swallows_clip(hold, true, true));
-        assert!(swallows_clip(hold, false, false));
-        assert!(!swallows_clip(hold, false, true));
+    fn a_game_on_another_desktop_neither_confines_nor_frees_the_pointer() {
+        assert!(swallows_clip(Some(Hold::OtherDesktop), true));
+        assert!(swallows_clip(Some(Hold::OtherDesktop), false));
+    }
+
+    #[test]
+    fn client_dll_takes_part_only_on_another_desktop() {
+        assert!(crate::other_desktop::testing::on_another_desktop(
+            "ds-test-client",
+            || (0..N).all(takes_part)
+        ));
+        let _turn = crate::other_desktop::testing::my_turn();
+        assert!((0..CLIENT).all(takes_part));
+        assert!(!takes_part(CLIENT));
     }
 
     #[test]
@@ -514,7 +513,6 @@ mod tests {
         REAL_CLIP_CURSOR[CLIENT].store(clipped as *mut c_void, Ordering::Release);
         REAL_SYSTEM_PARAMETERS_INFO[CLIENT].store(set as *mut c_void, Ordering::Release);
         REACHED_WINDOWS.store(0, Ordering::SeqCst);
-        CONFINED_BY_GAME.store(false, Ordering::Release);
         let area = [0i32, 0, 1280, 720];
         let mut acceleration = [0i32, 0, 1];
         unsafe {

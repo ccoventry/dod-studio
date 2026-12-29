@@ -869,6 +869,18 @@ mod tests {
         assert_eq!(spec_match_pov_start(), anim_fix::LEVEL_OFF);
     }
 
+    /// Read from the source, as the test below does and for the same reason:
+    /// the game's desktop is looked up before the start-up watch, which hooks
+    /// the modules that take part.
+    #[test]
+    fn the_worker_thread_looks_up_the_desktop_first() {
+        let source = include_str!("lib.rs");
+        let worker = source.split("fn worker_thread(").nth(1).unwrap();
+        let desktop = worker.find("other_desktop::guard_pointer_if_other();");
+        let behind = worker.find("hlae_window::start_behind_if_asked();");
+        assert!(desktop.is_some() && desktop < behind);
+    }
+
     /// `worker_thread` is not callable from a test, so its source is read:
     /// the level it stores is [`spec_match_pov_start`]'s, which the test above
     /// pins (#1770's review: a use site put back to `LEVEL_MAX` passed every

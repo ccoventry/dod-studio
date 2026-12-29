@@ -101,8 +101,8 @@ such as one on a hidden desktop. `+volume 0` on the launch line doesn't hold, si
 sets it again. Until the pipe opens, a few seconds in, the menu can still be heard. For a test
 that needs no sound at all, `--launch-args -nosound` is meant to keep it off from the start (the
 engine's own switch, not tried on DoD yet); no sound.wav may come out of that. A game that quits
-by itself saves the volume in its config.cfg, so use --quiet on a copy of an install, or put the
-file back.
+by itself saves its volume in config.cfg: once it has gone, the probe puts those two lines back as
+they were before the launch, and the report says so.
 
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
@@ -343,6 +343,31 @@ def is_quiet(console_text):
         if len(last) < 2 or not all(re.fullmatch(r"0(\.0*)?", value) for value in last):
             return False
     return True
+
+
+VOLUME_LINE = re.compile(rb"^[ \t]*(volume|mp3volume)[ \t][^\r\n]*(?:\r?\n|\Z)", re.IGNORECASE | re.MULTILINE)
+
+
+def with_volumes_of(before, after):
+    """The config.cfg `after`, with the volume lines it had `before`: one that is new goes,
+    one that is missing comes back at the end. Everything else stays as the game saved it."""
+    old = {m[1].lower(): m[0] for m in VOLUME_LINE.finditer(before)}
+    text = VOLUME_LINE.sub(lambda m: old.pop(m[1].lower(), b""), after)
+    return text + b"".join(old.values())
+
+
+def put_volumes_back(config, before):
+    """Undoes what a quiet game that quit by itself saved in `config`, whose bytes were
+    `before`. Returns a line for the report, or None when there was nothing to undo."""
+    try:
+        after = config.read_bytes()
+        restored = with_volumes_of(before, after)
+        if restored == after:
+            return None
+        config.write_bytes(restored)
+    except OSError as why:
+        return f"the game's volume is off in {config.name} and could not be put back: {why}"
+    return f"the game saved its volume as off; put back in {config.name}"
 
 
 def silence(pid, console, timeout=60, clock=time.time, sleep=time.sleep):
@@ -892,6 +917,8 @@ def run(args):
         import shutil
         shutil.copyfile(source, probe_copy)
         game_cmd += f" +{args.play} dodstudio_probe"
+    config = install / args.game / "config.cfg"
+    config_before = config.read_bytes() if args.quiet and config.is_file() else None
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()
@@ -905,7 +932,7 @@ def run(args):
     report = {
         "started": stamp, "install": args.install, "demo": args.demo, "dll": str(dll),
         "account": args.account_label, "steps": [], "shots": [],
-        "data_dir": str(hook_data_dir(env)),
+        "data_dir": str(hook_data_dir(env)), "quiet": args.quiet,
     }
     pid = None
     try:
@@ -1112,6 +1139,8 @@ def run(args):
         if launcher.poll() is None:
             launcher.kill()
         time.sleep(1)
+        if config_before is not None:
+            report["volume_put_back"] = put_volumes_back(config, config_before)
         if probe_copy:
             probe_copy.unlink(missing_ok=True)
         report["console_log"] = console.text()[-20000:]
@@ -1142,6 +1171,10 @@ def write_report(report, out):
     ]
     if report.get("error"):
         lines.append(f"- error: {report['error']}")
+    if report.get("quiet"):
+        lines.append("- quiet: the game's own volume was off")
+    if report.get("volume_put_back"):
+        lines.append(f"- {report['volume_put_back']}")
     if report.get("no_hook_log"):
         lines.append(f"- **{report['no_hook_log']}**")
     for d in report.get("dialogs", []):

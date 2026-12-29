@@ -181,6 +181,10 @@ unsafe extern "system" fn hook_load_library_a(lp_lib_file_name: *const u8) -> HM
         && unsafe { path_basename_eq_ignore_ascii_case(lp_lib_file_name, "client.dll") }
     {
         CLIENT_DLL.store(result, Ordering::Release);
+        // Before the engine's first call into it.
+        if crate::other_desktop::is_other() {
+            crate::behind_imports::install_loaded();
+        }
         unsafe {
             crate::debug::report(&format!(
                 "LoadLibraryA: client.dll loaded at {result:p}, watching its GetProcAddress lookups"

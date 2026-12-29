@@ -709,8 +709,7 @@ A game can be started on a Windows desktop of its own (`CreateDesktop`, for a
 test nobody should see). The mouse is shared all the same, so such a game would
 lock the user's pointer into its window's area and could change Windows' mouse
 acceleration. `src/other_desktop.rs` finds out as the DLL starts, and
-`src/behind_imports.rs` then swallows the game's calls on the pointer while
-another desktop is in use. On the ordinary desktop nothing is hooked for it.
+`src/behind_imports.rs` then swallows the game's calls on the pointer. On the ordinary desktop nothing is hooked for it.
 No setting. The hook log names the desktop and every module it holds back.
 
 ### Always-on crash and load guards

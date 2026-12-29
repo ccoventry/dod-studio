@@ -45,8 +45,8 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 
 /// Held across every protect-write-restore, so two of our threads never
 /// interleave on one page. Held for two `VirtualProtect` calls and a copy;
-/// only start-up threads (the worker, the start-up watch) write off the
-/// engine's thread, so the per-frame callers find it free.
+/// only start-up threads (the worker, the start-up watch, `other_desktop`'s
+/// module watch) write off the engine's thread, so the per-frame callers find it free.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The span the thread holding [`WRITE_LOCK`] is writing, `[start, end)`, and
