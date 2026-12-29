@@ -167,7 +167,6 @@ fn a_take_whose_video_stops_short_is_never_cleaned_up() {
     std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
     let started = attempt("all", 100, RenderOutcome::Started, "");
     take_meta::record_render_start(&take, &started).unwrap();
-    let is_file = |p: &str| Path::new(p).is_file();
     let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
     // Its end not written: kept as a render that never finished.
     assert!(to_make_room().is_empty());
@@ -175,7 +174,7 @@ fn a_take_whose_video_stops_short_is_never_cleaned_up() {
     let ended = stops_short("all", 100, &video);
     take_meta::record_render_end(&take, &ended).unwrap();
     assert_eq!(
-        kept_after_finish(&take, is_file),
+        kept_after_finish(&take, in_place),
         ended.stops_short.map(KeptAfterFinish::StopsShort)
     );
     assert!(to_make_room().is_empty());
@@ -186,7 +185,7 @@ fn a_take_whose_video_stops_short_is_never_cleaned_up() {
     let render = json["renders"][0].as_object_mut().unwrap();
     assert!(render.remove("stops_short").is_some());
     std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
-    assert_eq!(kept_after_finish(&take, is_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
     assert_eq!(to_make_room().len(), 1);
 }
 
