@@ -2,6 +2,8 @@
 // The capture disk-space estimate, kept free of the DOM and Tauri so it can
 // be unit tested.
 
+import { isPicked } from './capture_pick.js';
+
 /**
  * A highlight's first and last selected kill, in seconds into the demo.
  *
@@ -87,12 +89,12 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
 
   (currentScannedDemos || []).forEach(demo => {
     const intervals = (demo.streaks || [])
-      // Opt-in model (detail_pane.js): a streak counts as selected only once
+      // Opt-in model (detail_pane.js): a streak counts as picked only once
       // explicitly checked. `undefined` covers both demos never opened in the
       // Highlight Details view and every non-recording-player streak (which
       // never renders as a checkable row at all) — neither should ever be
       // billed for capture space.
-      .filter(streak => streak.selected === true)
+      .filter(isPicked)
       .map((streak) => [...streakSeconds(streak), streakKillSeconds(streak)])
       .sort((a, b) => a[0] - b[0]);
 
