@@ -2,6 +2,7 @@
 // on together, ticks a search hides, and everything today's queue could do still in
 // reach. The switch itself and the pages around it are new-look.spec.js's.
 import { test, expect } from './fixtures.js';
+import { pressMenuButton } from './menu_press.js';
 import { NAMES, bootList, makeHalf, makeList } from './new-demos-list-data.js';
 
 const pane = (page) => page.locator('#master-pane');
@@ -265,7 +266,7 @@ test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the
   await expect(page.locator('#review-fast-forward-cb')).toBeVisible();
   await page.locator('#review-covers-select').selectOption('unmarked');
   await expect(pane(page).locator('.demos-review-plays')).toHaveText('Review plays: Unmarked');
-  await (await cardMenu(page, NAMES.HLTV)).click();
+  await pressMenuButton(await cardMenu(page, NAMES.HLTV));
   await menuItem(page, 'Remove from Queue').click();
   await page.locator('#clear-all-confirm-btn').click();
   await expect(cards(page)).toHaveCount(5);
@@ -426,7 +427,7 @@ test('a half in parts is one card, its length and counts added up, that opens an
   await page.locator('#demo-search-input').fill('part_2');
   await expect(cards(page).first().locator('.demo-card-length')).toHaveText('20:00');
   await page.locator('#demo-search-input').fill('');
-  await (await cardMenu(page)).click();
+  await pressMenuButton(await cardMenu(page));
   await menuItem(page, 'Ungroup').click();
   await expect(cards(page)).toHaveCount(2);
 });

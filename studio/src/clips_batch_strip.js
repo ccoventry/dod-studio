@@ -5,10 +5,12 @@
 // batch in the bottom bar is moved in here while the page is open, and shown where the
 // strip doesn't say it already.
 
+import { askForMissing } from './capture_needs.js';
 import { captureJust, isCaptureBusy } from './capture_pane.js';
 import { againLabel, captureWords, endWords, renderCounts, renderWords } from './clips_batch_words.js';
 import { cancelQueuedRenderJobs, cancelRenderJobs, logFrontendEvent } from './ipc_bridge.js';
 import { batchProgress, JOB_STATUS } from './render_jobs.js';
+import { RUN } from './clips_page_logic.js';
 import { isRenderBatchRunning, renderBatchNow } from './render_pane.js';
 import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { isSaidElsewhere } from './status_line.js';
@@ -176,7 +178,8 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
     offer(again, rows.length && { label: againLabel(rows), title: S.CAPTURE_AGAIN_TITLE, off: isTryBusy() });
     pressed.again = () => {
       logFrontendEvent(S.againLog(rows.length));
-      captureJust(clipsOf(rows).filter(({ streak }) => !isSkipped(streak)).map(({ streak }) => streak));
+      const streaks = clipsOf(rows).map(({ streak }) => streak).filter((streak) => !isSkipped(streak));
+      askForMissing({ mode: RUN.CAPTURE, label: againLabel(rows), run: () => captureJust(streaks) });
     };
     // A batch that ended early is not rendered by itself, whatever is set (finish_clips.js).
     const waiting = batch?.kind && batch.kind !== 'completed' && find('#config-finish-clips').value === 'finish'

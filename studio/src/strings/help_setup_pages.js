@@ -2,12 +2,34 @@
 // and what its Setup page (setup_page.js) adds to the Setup window's own text.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { namesOf } from './capture_needs.js';
+
 export const HELP_SETUP_PAGES_STRINGS = {
+  // Help's items that open the online wiki, and what opening one says (help_links.js).
+  HELP_LINKS: {
+    GUIDE_ITEM: 'Guide (Online)',
+    GUIDE_TITLE: 'Read how DoD Studio works, in your browser',
+    // Not "Console Commands": C is Check for Updates' letter in this menu.
+    COMMANDS_ITEM: 'In-Game Console Commands (Online)',
+    COMMANDS_TITLE: 'Every ds_ command and what it does, in your browser',
+    openedLog: (url) => `Help: opened ${url} in the browser.`,
+    openFailed: (url, err) => `The page could not be opened in your browser: ${err}. Its address is ${url}`,
+  },
   HELP_PAGE: {
     SETUP: {
       label: 'Set up DoD Studio',
       hint: 'The game, HLAE, FFmpeg, your folders and your demos, one step at a time.',
       button: 'Open setup',
+    },
+    GUIDE: {
+      label: 'Guide',
+      hint: 'How to go from a demo to a finished clip, and what each page is for. Opens in your browser.',
+      button: 'Read the guide',
+    },
+    COMMANDS: {
+      label: 'Console commands',
+      hint: 'Every ds_ command you can use in the game, and what it does. Opens in your browser.',
+      button: 'See the commands',
     },
     WHATS_NEW: {
       label: "What's new",
@@ -67,10 +89,6 @@ export const HELP_SETUP_PAGES_STRINGS = {
     usedForLog: (answer) => `Setup: Studio is used for "${answer}".`,
     clipSettingsLog: (codec, fps) => `Setup: render codec set to ${codec}, capture frame rate to ${fps}.`,
     // The one line on Demos while a step the answer needs is missing (setup_line.js).
-    MISSING: { hl: 'Half-Life', hlae: 'HLAE', captures: 'a capture folder' },
-    unfinished: (names) => {
-      const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-      return `Setup isn't finished: ${list} ${names.length > 1 ? 'are' : 'is'} missing.`;
-    },
+    unfinished: (keys) => `Setup isn't finished: ${namesOf(keys)} ${keys.length > 1 ? 'are' : 'is'} missing.`,
   },
 };

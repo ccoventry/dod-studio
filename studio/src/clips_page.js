@@ -16,7 +16,8 @@ import { createClipsBatch } from './clips_batch.js';
 import { buildBatchStrip } from './clips_batch_strip.js';
 import { buildClipsFilters, buildTabs } from './clips_filters.js';
 import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
-import { clipStatus, passesFilters, sortClips } from './clips_page_logic.js';
+import { askForMissing } from './capture_needs.js';
+import { clipStatus, passesFilters, RUN, sortClips } from './clips_page_logic.js';
 import { buildClipsRun } from './clips_run.js';
 import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
@@ -240,8 +241,10 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     collect();
   }
 
-  const render = (takes) => renderTakes(takes, draw);
-  const finish = (takes) => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key));
+  /** `run()` renders `n` takes, after asking for the clip folder where there is none. */
+  const toRender = (n, run) => askForMissing({ mode: RUN.RENDER, label: STRINGS.CAPTURE_NEEDS.render(n), run });
+  const render = (takes) => toRender(takes.length, () => renderTakes(takes, draw));
+  const finish = (takes) => toRender(takes.length, () => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key)));
 
   function showInDemos({ demo }) {
     const at = getDemos().indexOf(demo);
