@@ -219,7 +219,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // is nothing "above" to blame: HLAE's own FFmpeg may be fine (Setup says
     // so), and only Render Studio, which looks on PATH, has none.
     HLAE_FFMPEG_NO_APP_FFMPEG:
-        "Render Studio has no FFmpeg: none was found on PATH, and no FFmpeg Override Path is set above. Pick ffmpeg.exe there to render clips.",
+        "Render Studio has no FFmpeg: none was found on PATH, and the FFmpeg Override Path above doesn't name one. Pick ffmpeg.exe there to render clips.",
     // Also no override set, but PATH has a file called ffmpeg that fails the
     // check (doesn't answer -version, can't start, says it's something else):
     // "none was found" would be false, and the reason is the useful part.

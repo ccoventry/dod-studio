@@ -119,6 +119,8 @@ describe('an FFmpeg Override Path that is empty is not blamed', () => {
   it('says neither has one when HLAE has none either', () => {
     const out = hlaeFfmpegStatus(missing, { ...off, override: 'ffmpeg' });
     expect(out.text).toBe(`${C.HLAE_FFMPEG_MISSING} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`);
+    // Also shown with the bare default ffmpeg in the box: something is set there.
+    expect(out.text).not.toMatch(/no FFmpeg Override Path/i);
     expect(out.text).not.toContain("isn't FFmpeg");
   });
 

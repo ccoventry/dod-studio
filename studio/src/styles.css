@@ -5325,8 +5325,9 @@ button.setup-skip:hover:not(:disabled) {
 .output-row-status {
   flex-shrink: 0;
   margin-left: 6px;
-  /* One width for every chip, so the buttons before it line up row to row. */
-  width: 9.5em;
+  /* One width for every chip, so the buttons before it line up row to row:
+     the longest text is "Drive can't be used". */
+  width: 10.5em;
   box-sizing: border-box;
   text-align: center;
   padding: 1px 8px;
