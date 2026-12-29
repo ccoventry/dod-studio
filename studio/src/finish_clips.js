@@ -28,6 +28,7 @@ import { isClearRefusal } from './render_clear_refusals.js';
 import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
 import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
+import { createBatchRenderSettings } from './batch_render_settings.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -457,6 +458,17 @@ function readSettings() {
   };
 }
 
+/** Whether a clip captured in `mode` can be rendered with these codecs. */
+function canRender({ codecs }, mode) {
+  const { codec, customArgs } = finishCodecFor(mode, codecs);
+  return codec !== 'custom' || !!customArgs;
+}
+
+const batchSettings = createBatchRenderSettings({ read: readSettings, canRender });
+
+/** Called as capture batch `sessionId` starts: its clips render with the settings now. */
+export const keepRenderSettings = (sessionId) => batchSettings.keep(sessionId);
+
 /**
  * The Capture footer carries the finish step as its second phase — the same
  * status line and progress bar the capture itself used. Left alone while a
@@ -517,7 +529,7 @@ async function finishNeedsNow(codec, exportDirs) {
  */
 export async function requestFinishClips(verified, captureMode) {
   if (!controller) return;
-  const settings = readSettings();
+  const settings = batchSettings.of(verified?.session_id, captureMode);
   const folders = finishFolders(verified?.blocks);
   const reason = finishSkipReason({
     enabled: settings.enabled,
@@ -582,9 +594,10 @@ export function finishQueueWarning(payload) {
  * captured in `captureMode` at `captureFps`, with the finish step's codec
  * and the Render tab's other settings. `{ payload }`, or `{ skip }` when it
  * can't: `no_export_dir` or `custom_args`. Render While Capturing (#861)
- * queues each take through this too, as it lands.
+ * queues each take through this too, as it lands. With the batch's `sessionId`
+ * it is what that batch started with (batch_render_settings.js).
  */
-export function renderPayloadFor(folders, captureFps, captureMode, { settings = readSettings(), exportDirs } = {}) {
+export function renderPayloadFor(folders, captureFps, captureMode, { sessionId, settings = batchSettings.of(sessionId, captureMode), exportDirs } = {}) {
   const dirs = exportDirs || exportDirsNow();
   if (dirs.length === 0) return { skip: 'no_export_dir' };
   const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
