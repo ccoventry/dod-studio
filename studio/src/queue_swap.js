@@ -86,7 +86,8 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   // `paths` were just written next to it, so an answer from before the job
   // ("not split") no longer holds: the redraw the scan ends with asks again,
   // and a kept row offers Add its maps at once (#1735). Nobody is told: a
-  // line drawn anew now would leave the job that shows its progress there.
+  // line drawn anew now would leave the job that shows its progress there. A
+  // file found gone is told, below: Highlight Details may say it is there.
   splitStatus.drop(original.path);
   const rowNow = () => getDemos().find((d) => d === original)
     ?? getDemos().find((d) => samePath(d.path, original.path))
@@ -144,12 +145,16 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     }
     if (!finished) {
       takeBack();
+      if (!result?.ok) splitStatus.forget(original.path);
       return null;
     }
     const missing = paths.filter((p) => !usableRowOf(p));
     if (missing.length > 0) {
       const { files, copies } = splitByCopy(missing, [...(result.copies ?? []), ...(result.copiesGone ?? [])], { original, rowOf });
-      if (files.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
+      if (files.length > 0) {
+        logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
+        splitStatus.forget(original.path);
+      }
       if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapCopyLog(name, copies));
       app.onMissing?.(files, copies);
       takeBack();

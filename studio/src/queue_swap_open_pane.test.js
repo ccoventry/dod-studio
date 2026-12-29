@@ -23,6 +23,7 @@ globalThis.document = { addEventListener: vi.fn(), querySelector: () => null };
 const { createDetailDamageWarning } = await import('./detail_damage_warning.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueSplit } = await import('./queue_split.js');
+const { splitStatus } = await import('./split_status.js');
 const { runRepairJob, repairJobFor } = await import('./queue_repair_hint.js');
 const { JOB, startSplit } = await import('./queue_multimap.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
@@ -44,6 +45,10 @@ function queueOf(original, adds) {
   });
 }
 
+// What Highlight Details hears, in place of the lines it would draw anew.
+const told = vi.fn();
+splitStatus.onForgotten(told);
+
 beforeEach(() => {
   vi.clearAllMocks();
   createDetailDamageWarning({ getHandlers: () => ({}) });
@@ -58,6 +63,7 @@ describe("a queued demo's saved files added while Highlight Details' warning lis
     expect(await runRepairJob(original, (d) => rowHandlers.addRepair(d, repaired.path))).toBe(repaired);
     expect(q.demos).toEqual([repaired]);
     expect(repairJobFor(original.path)).toBeNull();
+    expect(told).not.toHaveBeenCalled();
     expect(logFrontendEvent).not.toHaveBeenCalledWith(expect.stringContaining('TypeError'));
   });
 
@@ -68,5 +74,27 @@ describe("a queued demo's saved files added while Highlight Details' warning lis
     const { addSplitPieces } = createQueueSplit(q);
     expect(await startSplit(original, (d) => addSplitPieces(d, pieces.map((p) => p.name)))).toBe(JOB.DONE);
     expect(q.demos).toEqual(pieces);
+    // Told now, the pane would draw its line anew over the running job's.
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['every piece is gone, so the scan fails', { ok: false }],
+    ['a piece is gone', { ok: true, cancelled: false, added: [] }],
+  ])('tells the pane to look again when %s', async (_what, result) => {
+    const original = demo('two.dem');
+    const q = { ...queueOf(original, []), scan: async () => result };
+    const { addSplitPieces } = createQueueSplit(q);
+    await startSplit(original, (d) => addSplitPieces(d, ['two_split1_anzio.dem']));
+    expect(q.getDemos()).toEqual([original]);
+    expect(told.mock.calls).toEqual([[original.path]]);
+  });
+
+  it('tells nobody when Cancel Scan kept the row: its pieces are still there', async () => {
+    const original = demo('two.dem');
+    const q = { ...queueOf(original, []), scan: async () => ({ ok: true, cancelled: true }) };
+    const { addSplitPieces } = createQueueSplit(q);
+    await startSplit(original, (d) => addSplitPieces(d, ['two_split1_anzio.dem']));
+    expect(told).not.toHaveBeenCalled();
   });
 });
