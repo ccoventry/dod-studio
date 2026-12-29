@@ -154,6 +154,8 @@ test('a right click on a demo in the list offers to add it, and opens nothing by
 test('the keys of a demo\'s menu leave the list behind it alone, and Shift+F10 opens it at the cursor (#1111)', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  // The keys are the list's, as after a click in it.
+  await page.locator('#analyzer-demo-table').dispatchEvent('click');
   const other = row(page, 'D:\\Users\\name\\a.dem');
   await other.click({ button: 'right' });
   await page.keyboard.press('ArrowDown');
