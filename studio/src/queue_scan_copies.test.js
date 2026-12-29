@@ -96,11 +96,11 @@ describe('a scan and copies of one recording', () => {
     expect(t.demos.map((d) => d.file_full)).toEqual(['w', 's']);
 
     // Scanned again alone, the row keeps it, unless its file is another one now.
-    for (const [now, kept] of [[{}, 's'], [{ file_tail: 'e2' }, undefined]]) {
+    for (const [now, kept] of [[{}, 's'], [{ file_tail: 'e2' }, undefined], [{ file_tail: 'e1' }, 's']]) {
       h.outcome = { demos: [{ ...demoOf('stick', [1]), ...alike, ...now }], unchanged: 0, copies: [], cancelled: false };
       await t.scan.triggerAutoScan([stick.path]);
       expect(t.demos[1].file_full).toBe(kept);
-      t.demos[1].file_full = 's';
+      Object.assign(t.demos[1], { file_full: 's', file_tail: undefined });
     }
   });
 

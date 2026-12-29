@@ -114,7 +114,7 @@ fn a_read_that_failed_is_not_tried_again_and_one_with_no_time_is_kept_here() {
     let write = |path: &Path| {
         told.borrow_mut().push(path.file_name().unwrap().to_owned());
         if path.ends_with("a.dem") {
-            let file = std::fs::File::options().append(true).open(path).unwrap();
+            let file = std::fs::File::options().write(true).open(path).unwrap();
             file.set_len(3 * MIB as u64 - 1).unwrap();
         }
     };
@@ -127,6 +127,7 @@ fn a_read_that_failed_is_not_tried_again_and_one_with_no_time_is_kept_here() {
     let then = std::time::UNIX_EPOCH + Duration::from_nanos(stamp_then.unwrap().modified_ns);
     written.set_modified(then).unwrap();
     assert_eq!(files.compare(&a, &c), None);
+    assert_eq!(files.compare(&c, &a), None);
 
     for path in [&b, &c] {
         let file = std::fs::File::options().write(true).open(path).unwrap();

@@ -100,9 +100,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // test-made demos out and its count goes to the page and the log (which
     // demos those are is `hl_demo_auditor::test_demos`'). +8: the demos that
     // only look like copies go to the page (#1584); telling them is
-    // scan_copies.rs's and native's whole_files.rs's. +18: the step's line
-    // while a demo is read whole.
-    ("studio/src-tauri/src/scan_manager.rs", 1253),
+    // scan_copies.rs's and native's whole_files.rs's. +13: the step
+    // names a demo that is read whole.
+    ("studio/src-tauri/src/scan_manager.rs", 1248),
     ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
