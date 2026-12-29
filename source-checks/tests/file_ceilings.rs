@@ -98,8 +98,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `flag_tags`, and the game's maps, passed to each demo's facts
     // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
     // test-made demos out and its count goes to the page and the log (which
-    // demos those are is `hl_demo_auditor::test_demos`').
-    ("studio/src-tauri/src/scan_manager.rs", 1230),
+    // demos those are is `hl_demo_auditor::test_demos`'). Raised to 1239 by
+    // #2299: what a scan adds to a highlight for its tags is a function of its
+    // own (`with_facts`), which the look after a damage also calls.
+    ("studio/src-tauri/src/scan_manager.rs", 1239),
     // Lowered from 850 to its size plus 3%: the delete is audit_delete.rs
     // (#2522), and the log lines are messages/audit.rs' (#237).
     ("studio/src-tauri/src/audit_manager.rs", 585),
@@ -110,8 +112,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
     // to Setup's question and its flag (#2464), two more. Raised to 930 by Show
     // Test Demos (#2135), one more and its hand-over to the folder scans, and to
-    // 937 by the Backups tab's two folder lists (#1331).
-    ("studio/src-tauri/src/settings_manager.rs", 937),
+    // 941 by the look for a newer HLAE (#1492), one more, and the Backups tab's
+    // two folder lists (#1331).
+    ("studio/src-tauri/src/settings_manager.rs", 941),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still

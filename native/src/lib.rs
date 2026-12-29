@@ -87,6 +87,9 @@ pub mod vegas;
 /// Which HLAE and game build a launch used, for the activity log (#1492).
 pub mod tool_versions;
 
+/// The daily look for a newer HLAE, for the Setup page (#1492).
+pub mod hlae_release;
+
 /// Driving OBS Studio as an alternate capture path (#65).
 pub mod obs;
 
