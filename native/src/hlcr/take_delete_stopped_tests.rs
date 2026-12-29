@@ -111,6 +111,7 @@ fn a_delete_that_finds_a_held_file_removes_nothing() {
         let held: PathBuf = setup.take.join(held).components().collect();
         let error = holding(&held, || setup.delete()).unwrap_err();
         assert!(error.contains(&held.display().to_string()), "{error}");
+        assert!(!error.contains("gone already"), "nothing went: {error}");
         assert_eq!(setup.files(), before, "held {}", held.display());
         setup.delete().expect("let go, it can be deleted");
         assert!(!setup.block.exists());

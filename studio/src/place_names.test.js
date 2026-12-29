@@ -32,6 +32,7 @@ describe('where a message says a setting is', () => {
     ['the new takes', STRINGS.FINISH_NEEDS.toast({ ffmpeg: true }, 1), 'Start Render Batch in the Clips page\'s Render list.'],
     ['clips to keep as recorded', STRINGS.FINISH_NEEDS.toast({ copy: true, folder: true }, 1), 'Scan for Takes in the Clips page\'s Render list, tick Skip'],
     // The backend's own (messages.rs, take_not_listed).
+    ['a finished take the Recycle Bin can\'t hold', STRINGS.TAKE_CLEANUP.failedToast(1, 'too big', false), "Delete Take in the Clips page's Render list can delete it for good."],
     ['a take that is no longer listed', "D:\\captures\\take0001 isn't in the Render tab's list, so it was not deleted", "isn't in the Clips page's Render list, so it"],
     ['the players', STRINGS.PLAYERS.POV_OWN_SPRAY_RETIRED, 'Change it in Players and sprays.'],
   ])('%s: the Settings page’s section in the new look, as written in today’s', (_, text, part) => {

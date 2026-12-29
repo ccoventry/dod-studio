@@ -160,7 +160,7 @@ describe('the reports', () => {
       failed: [{ take_folder: 'x', error: 'too big', still_listed: true }],
     }, gb);
     expect(toast.message)
-      .toBe("Couldn't delete a finished take: too big. It stays on disk. Delete Take on the Render tab can delete it for good.");
+      .toBe("Couldn't delete a finished take: too big. It stays on disk. Delete Take in the Render tab can delete it for good.");
     // The advice goes with the error shown.
     const [mixed] = doneToasts({
       reason: 'finished', method: 'recycle', deleted: [],

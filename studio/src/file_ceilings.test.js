@@ -36,8 +36,8 @@ const CEILINGS = {
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   // +5: the texts of #2362, #2535 and #2536 together, each within the old number
   // by itself; +6: a take still being captured, left out of a scan. Raised from
-  // 635 for the words of a take deleted for good (#2273).
-  'strings/render.js': 660,
+  // 635 for the words of a take deleted for good (#2273): its size (660) plus 3%.
+  'strings/render.js': 680,
   // Over the prompt with #2262's refusals while a queued demo's job runs: its
   // size (612) plus 3%.
   'strings/workspace.js': 630,
