@@ -118,6 +118,8 @@ export const REPAIR_STRINGS = {
     found: (n, total) => n === 0
       ? 'No demo here has more than one map.'
       : `${n} demo${n === 1 ? '' : 's'} with more than one map${total ? ` (of the ones checked)` : ''}.`,
+    // None found, and some files couldn't be read (unchecked_files.js).
+    NONE_AMONG_READ: 'No demo among the files that could be read has more than one map.',
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     mapsCount: (n) => `${n} maps`,
     detailsFailed: (e) => `Couldn't read this demo's maps: ${e}`,
@@ -143,6 +145,13 @@ export const REPAIR_STRINGS = {
     cutShortReplaced: (names) => `; the cut-short ${names.join(', ')} from an earlier split went to the Recycle Bin`,
     SOURCE_TITLE: { cache: 'Remembered from an earlier check', analyzer: 'From the analyzer cache', scan: 'Read from the demo' },
   },
+  // unchecked_files.js: the files Split Maps' and Damaged Demos' searches
+  // could say nothing about.
+  UNCHECKED_FILES: {
+    more: (n) => ` and ${n} more`,
+    unread: (n, names) => `${counted(n, 'file', 'files')} couldn't be read, so ${plural(n, "it wasn't", "they weren't")} checked: ${names}.`,
+    empty: (n, names) => `${counted(n, 'file has', 'files have')} no demo in ${plural(n, 'it', 'them')} (empty, or only zeros), so there is nothing to repair: ${names}.`,
+  },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
   // queue_repair.js, analyzer_damage.js).
   REPAIR: {
@@ -167,17 +176,20 @@ export const REPAIR_STRINGS = {
     cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
+    // None found, and some files couldn't be read (unchecked_files.js).
+    NONE_AMONG_READ: 'No damaged demo among the files that could be read.',
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     footer: (damaged, repaired) => `Damaged demos: ${damaged} | Repaired: ${repaired}`,
     ALREADY_REPAIRED_CHIP: 'Repaired before',
-    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. Repairing again saves a new copy beside it.`,
+    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. It starts unticked: repairing again saves a new copy beside it.`,
     NOTHING_TICKED: 'Tick at least one demo to repair.',
     repairingN: (i, n, name) => `Repairing ${i} of ${n}: ${name}`,
     repairedN: (done, n) => `Repaired ${done} of ${n} demo${n === 1 ? '' : 's'}.`,
+    repairedNCancelled: (done, n) => `Cancelled: repaired ${done} of ${counted(n, 'demo', 'demos')}.`,
     // repair_pane.js's activity-log lines for a run over the ticked demos.
     auditorRepairStartLog: (n) => `[repair] Auditor: repairing ${n} checked ${plural(n, 'demo', 'demos')}`,
-    auditorRepairDoneLog: (done, n, elapsed) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}`,
+    auditorRepairDoneLog: (done, n, elapsed, cancelled = false) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}${cancelled ? ', then cancelled' : ''}`,
     // A repair's progress line, one per step (analysis::repair::RepairStep).
     STEP: {
       finding_holes: 'Finding the gaps',

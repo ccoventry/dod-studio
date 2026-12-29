@@ -361,6 +361,17 @@ fn store_in_analyzer_cache(
     let _ = analysis::cache::store(root, demo_path, read, analysis);
 }
 
+/// Drops the analyzer cache entry of the demo Studio just wrote at `path`. A
+/// repair or a map's piece is dated like the demo it came from, so one written
+/// again under a deleted one's name can have its size and date too, and the
+/// cache would take the old file's analysis for it.
+pub fn forget_analysis(path: &std::path::Path) {
+    if let Some(entry) = analyzer_cache_path(path) {
+        // Nearly always not there: the name is new.
+        let _ = fs::remove_file(entry);
+    }
+}
+
 /// Moves a renamed demo's analyzer cache entry from `old_cache` (the entry's
 /// path before the rename, since the key is the demo's canonical path) to
 /// the key of `new_demo`, and points its recorded file name and path at the
