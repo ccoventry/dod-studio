@@ -546,6 +546,28 @@ class GitTests(unittest.TestCase):
         self.assertEqual(self.join(5), ["x.bin"])
         self.assertEqual(self.solved("x.bin"), [("#5", ("x.bin",))])
 
+    def amended(self, *change):
+        """What is listed after a clean merge of #2 was amended with `git <change>`."""
+        self.join(2)
+        self.git(*change, cwd=self.batch.tree)
+        self.git("commit", "--quiet", "--amend", "--no-edit", cwd=self.batch.tree)
+        return [(h.what, h.files, h.is_docs()) for h in self.batch.by_hand(self.heads)]
+
+    def test_an_amended_merge_that_moves_code_to_markdown_is_not_docs(self):
+        self.assertEqual(self.amended("mv", "a.txt", "a.md"), [("#2", ("a.md", "a.txt"), False)])
+
+    def test_an_amended_merge_that_drops_a_file_is_listed(self):
+        self.assertEqual(self.amended("rm", "--quiet", "b.txt"), [("#2", ("b.txt",), False)])
+
+    def test_a_binary_clash_with_dev_is_listed(self):
+        self.head(4, lambda: (self.repo / "x.bin").write_bytes(b"\0a"))
+        self.head(5, lambda: (self.repo / "x.bin").write_bytes(b"\0b"))
+        self.git("push", "--quiet", "origin", "HEAD:dev")
+        self.join(4)
+        self.batch.fetch([])
+        self.assertEqual(self.batch.merge("origin/dev", "Merge dev into the group"), ["x.bin"])
+        self.assertEqual(self.solved("x.bin"), [("dev", ("x.bin",))])
+
     def test_a_file_deleted_by_one_and_changed_by_the_other_is_listed(self):
         self.head(4, lambda: (self.repo / "a.txt").unlink())
         self.join(1)

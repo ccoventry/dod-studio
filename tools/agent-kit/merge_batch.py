@@ -327,9 +327,9 @@ class Git:
             if not merged:
                 what, show = subject, ["--no-renames"]  # both names of a moved file
             elif match and merged == [heads.get(int(match.group(1)))]:
-                what, show = f"#{match.group(1)}", ["--remerge-diff"]
+                what, show = f"#{match.group(1)}", ["--remerge-diff", "--no-renames"]
             elif len(merged) == 1 and self.holds(merged[0], f"origin/{BASE}"):
-                what, show = BASE, ["--remerge-diff"]
+                what, show = BASE, ["--remerge-diff", "--no-renames"]
             else:
                 raise Stop(f"the branch holds a merge of something that is not in the group ({commit[:9]}, {subject}):"
                            " take it out, or start again with --rebuild --drop-joins")
