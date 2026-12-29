@@ -10,7 +10,7 @@ import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_con
 import { confirmNoCameraData } from './camera_data.js';
 import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
-import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
+import { batchStarted, batchEnded, batchPatched, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { placesNow } from './place_names.js';
@@ -1079,7 +1079,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const { total = 0, why } = event.payload || {};
       notify('patching', STRINGS.NOTIFICATIONS.patchingStartedTitle(total), STRINGS.NOTIFICATIONS.PATCHING_STARTED_BODY);
       // Whatever the notification's own setting: the batch runs another way
-      // than it normally does.
+      // than it normally does. Last Batch keeps the reason.
+      if (why && !isTestBatch()) batchPatched(why);
       if (why) showToast(STRINGS.CAPTURE.patchedInstead(why), 'warning', 12000);
     }).then(unlistenFn => {
       unlistenPatchingStarted = unlistenFn;

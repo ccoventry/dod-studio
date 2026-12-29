@@ -273,9 +273,8 @@ pub struct CfgReport {
     pub noop_init: Vec<NoopCommandRow>,
     /// Initial / Scheduled Commands the engine's demo command filter drops
     /// (#679). A patched batch puts both lists in the demo, so both are
-    /// filtered; a seeking batch runs them through the hook DLL,
-    /// which skips the filter, so both stay empty while that is on. A config
-    /// the engine execs is not filtered, so configs are not checked.
+    /// filtered; a seeking batch runs them through the hook DLL, which skips the
+    /// filter, so both stay empty for one. A config the engine execs is not filtered, so configs are not checked.
     pub filtered_init: Vec<FilteredCommandRow>,
     pub filtered_scheduled: Vec<FilteredCommandRow>,
     /// Whether the filter above applied: a batch in this game can't seek, so it is patched.
@@ -344,9 +343,8 @@ pub struct CfgReportRequest {
     pub capture_fps: Option<i32>,
     /// Flush Decals; `None` keeps the pipeline default.
     pub decal_flush: Option<bool>,
-    /// Whether a batch in this game seeks (`patch::seek_route`); `None` keeps
-    /// the pipeline default.
-    pub hook_runs_batch: Option<bool>,
+    /// Whether a batch in this game seeks (`patch::seek_route`).
+    pub hook_runs_batch: bool,
 }
 
 /// What the game's own config files set, and what the app's init commands will
@@ -427,10 +425,10 @@ struct DemoFilter {
 }
 
 impl DemoFilter {
-    /// For a batch that seeks or not, as given (`None`: the default).
-    fn for_batch(hook_runs_batch: Option<bool>) -> Self {
+    /// For a batch that seeks or not.
+    fn for_batch(hook_runs_batch: bool) -> Self {
         DemoFilter {
-            applies: !hook_runs_batch.unwrap_or_else(crate::patch::types::default_hook_runs_batch),
+            applies: !hook_runs_batch,
         }
     }
 
@@ -472,9 +470,7 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     }
     // A patched batch's demo filter drops an Initial `exec`, so whether its
     // config counts depends on the batch kind (#1975), as in a real capture.
-    cfg.hook_runs_batch = request
-        .hook_runs_batch
-        .unwrap_or_else(crate::patch::types::default_hook_runs_batch);
+    cfg.hook_runs_batch = request.hook_runs_batch;
     cfg
 }
 

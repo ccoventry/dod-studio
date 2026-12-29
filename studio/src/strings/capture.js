@@ -211,6 +211,8 @@ export const CAPTURE_STRINGS = {
       error: /[.!?]$/.test(text) ? `Stopped: ${text}` : `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,
+    // `why` is the one the message at the batch's start gave (CAPTURE.patchedInstead).
+    patched: (why) => `This batch used patched copies of your demos, because it couldn't jump to its clips: ${why}.`,
     CHECKING: 'Checking the takes on disk…',
     kills: (n) => `${n} kill${n === 1 ? '' : 's'}`,
     merged: (n) => `(+${n} more, recorded as one take)`,

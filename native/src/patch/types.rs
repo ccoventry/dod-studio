@@ -620,10 +620,9 @@ pub struct PatcherConfig {
     pub movie_config: String,
     pub save_local_patched_copy: bool,
     /// Run the batch from the hook DLL on the original demos, seeking between
-    /// clips, instead of patching a copy of each demo (#434): the default
-    /// route. Falls back to patching when the batch can't run that way
-    /// (`patch::runtime_batch`); the patch route itself is kept until real
-    /// batches have vetted this one.
+    /// clips, instead of patching a copy of each demo (#434): the route of
+    /// every batch that can. Patching is the backup for one that can't
+    /// (`patch::seek_route`, `patch::runtime_batch`).
     #[serde(default = "default_hook_runs_batch")]
     pub hook_runs_batch: bool,
     /// The hook DLL's `ds_capture_stay_behind` for the batch: the game stays
@@ -694,7 +693,7 @@ fn default_keep_game_behind() -> bool {
 
 /// Every batch seeks unless `patch::seek_route`, or writing its batch file,
 /// finds that it can't.
-pub fn default_hook_runs_batch() -> bool {
+fn default_hook_runs_batch() -> bool {
     true
 }
 

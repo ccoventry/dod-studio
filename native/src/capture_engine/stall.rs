@@ -2,7 +2,8 @@
 //! without one, and what is said when it goes longer. The poll loop
 //! (`watch.rs`) feeds it each of the batch's markers and ends the batch.
 
-use super::markers::is_skipped_demo;
+use super::markers::{DemoEnd, demo_end, is_skipped_demo};
+use crate::log_markdown;
 use crate::messages;
 use crate::obs::{Marker, MarkerKind};
 use crate::patch::runtime_batch::ClipLengths;
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 /// which the hook gives up on after three minutes. While a clip records, the
 /// hook's batch is silent for the whole clip, and a game that writes frames
 /// runs slower than real time, so what the clip may take comes on top
-/// (`MarkerClock::clip`). A breadcrumb interval is not a fixed
+/// ([`ClipWaits`]). A breadcrumb interval is not a fixed
 /// number of seconds — demo ticks are frames, so their wall-clock spacing
 /// depends on the fps the demo was recorded at. And an unfocused game stops
 /// fast-forwarding altogether (GoldSrc throttles without focus), so
@@ -59,16 +60,51 @@ fn marker_stall_deadline(longest_gap: Duration) -> Duration {
     std::cmp::max(MARKER_STALL_FLOOR, longest_gap * 3)
 }
 
+/// How long the batch's loop may be away between two passes before that is read
+/// as the PC having slept: a pass comes every half second at the latest. The
+/// wake lock keeps an idle PC awake, not one whose lid is closed.
+const PAUSED_PASS: Duration = Duration::from_secs(30);
+
+/// How long a clip that records may be silent, on top of the ordinary
+/// silence.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ClipWaits<'a> {
+    /// A batch the hook runs, which echoes nothing while a clip plays: the
+    /// clip's planned length, by the tick its `START_RECORD` names.
+    Planned(&'a ClipLengths),
+    /// A patched batch: the same for every clip (`patched_clips::clip_wait`).
+    Each(Duration),
+}
+
+impl ClipWaits<'_> {
+    /// The wait of the clip that starts at `tick`; none for a planned one
+    /// whose length isn't known.
+    pub(super) fn of(&self, tick: Option<i64>) -> Duration {
+        match self {
+            ClipWaits::Planned(lengths) => tick
+                .and_then(|tick| lengths.get(&tick).copied())
+                .unwrap_or_default(),
+            ClipWaits::Each(wait) => *wait,
+        }
+    }
+}
+
 /// When markers arrived, for the stall check.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct MarkerClock {
     /// Stays `None` until the first marker; for a batch the hook runs outside
     /// OBS mode the stall check only asks whether one has come (#1214).
     pub(super) last_marker_at: Option<Instant>,
     pub(super) longest_gap: Duration,
-    /// How long the clip that records now is planned to, played in real time;
-    /// zero between clips, and for one whose length isn't known.
+    /// How long the clip that records now may be silent ([`ClipWaits`]); zero
+    /// between clips.
     clip: Duration,
+    /// Why the patched demo that played stopped, when the game said so and no
+    /// marker came since: the clip that recorded is over, whatever it was
+    /// allowed.
+    pub(super) demo_end: Option<DemoEnd>,
+    /// How long the PC slept before the first marker.
+    slept_before_first: Duration,
 }
 
 impl MarkerClock {
@@ -83,6 +119,34 @@ impl MarkerClock {
             self.longest_gap = self.longest_gap.max(gap);
         }
         self.last_marker_at = Some(now);
+        self.demo_end = None;
+    }
+
+    /// The loop starts a pass at `now`, `away` after the one before. While
+    /// the PC slept no marker could come, so that time says nothing about the
+    /// game (`take_frames`' `StallWatch` does the same for FFmpeg).
+    pub(super) fn on_pass(&mut self, now: Instant, away: Duration) {
+        if away <= PAUSED_PASS {
+            return;
+        }
+        match self.last_marker_at {
+            Some(last) => self.last_marker_at = Some((last + away).min(now)),
+            None => self.slept_before_first += away,
+        }
+    }
+
+    /// Takes `label` when it is the game's word that a patched demo stopped.
+    /// The ordinary silence still counts: a hand-over to the next demo may be
+    /// on its way. Before the first marker there is no clip to end, and the
+    /// batch ends as one that never started. Not for a batch the hook runs:
+    /// it hears of damage as a demo loads, ahead of its clips, and goes on to
+    /// the next demo by itself.
+    pub(super) fn on_demo_end(&mut self, label: &str) {
+        let end = demo_end(label).filter(|_| self.last_marker_at.is_some());
+        if let Some(end) = end.filter(|end| end.adds_to(self.demo_end.as_ref())) {
+            log_markdown(&messages::batch_problems::demo_stopped_log(label));
+            self.demo_end = Some(end);
+        }
     }
 
     /// A hold ended at `now`. A hold sends no markers for as long as it
@@ -96,17 +160,12 @@ impl MarkerClock {
     }
 
     /// Whether `marker` starts or ends a clip's recording, for the silence it
-    /// is allowed; `lengths` are the batch's own (`WatchInputs`). An echo inside the
+    /// is allowed; `waits` are the batch's own (`WatchInputs`). An echo inside the
     /// clip (a Scheduled Command's, a breadcrumb) changes nothing. A demo the
     /// hook skips ends its clip too: it stopped, and no `STOP_RECORD` came.
-    pub(super) fn on_clip(&mut self, marker: &Marker, lengths: &ClipLengths) {
+    pub(super) fn on_clip(&mut self, marker: &Marker, waits: ClipWaits) {
         match marker.kind {
-            MarkerKind::StartRecord => {
-                self.clip = marker
-                    .tick
-                    .and_then(|tick| lengths.get(&tick).copied())
-                    .unwrap_or_default();
-            }
+            MarkerKind::StartRecord => self.clip = waits.of(marker.tick),
             MarkerKind::Breadcrumb => {}
             MarkerKind::Other if !is_skipped_demo(&marker.label) => {}
             _ => self.clip = Duration::ZERO,
@@ -163,7 +222,12 @@ pub(super) fn stalled(
     if holding || !hl_alive {
         return None;
     }
-    let mid_batch = marker_stall_deadline(clock.longest_gap) + clock.clip;
+    let clip = match clock.demo_end {
+        Some(_) => Duration::ZERO,
+        None => clock.clip,
+    };
+    let mid_batch = marker_stall_deadline(clock.longest_gap) + clip;
+    let start = start.map(|at| at + clock.slept_before_first);
     let (since, deadline) = match (check, clock.last_marker_at) {
         (StallCheck::Obs, None) => (start?, mid_batch),
         (_, None) => (start?, FIRST_MARKER_DEADLINE),
@@ -176,11 +240,16 @@ pub(super) fn stalled(
     })
 }
 
-/// The stall's log line and the reason the batch fails with.
-pub(super) fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static str) {
+/// The stall's log line and the reason the batch fails with: the game's own
+/// word on it where there is one.
+pub(super) fn stall_texts(stall: Stall, clock: &MarkerClock) -> (String, String) {
+    let stalled_for = duration_text(stall.since.elapsed().as_secs_f64());
     (
-        messages::stall_log_line(duration_text(stalled_for.as_secs_f64()), never_started),
-        messages::stall_reason(never_started),
+        messages::stall_log_line(stalled_for, stall.never_started),
+        clock.demo_end.as_ref().map_or_else(
+            || messages::stall_reason(stall.never_started).to_string(),
+            DemoEnd::reason,
+        ),
     )
 }
 

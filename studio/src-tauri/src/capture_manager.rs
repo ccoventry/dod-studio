@@ -1829,7 +1829,7 @@ pub async fn start_capture_batch_impl(
             );
         }
 
-        let capture_jobs = match copies.capture_jobs(patch_jobs, &patcher_config) {
+        let capture_jobs = match copies.capture_jobs(patch_jobs) {
             Ok(jobs) => jobs,
             Err(end) => {
                 return end_before_game(

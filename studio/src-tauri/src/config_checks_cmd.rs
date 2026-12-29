@@ -31,10 +31,11 @@ pub async fn scan_game_configs(
         scheduled_commands: custom_commands.iter().map(CustomCommand::from).collect(),
         capture_fps,
         decal_flush,
-        hook_runs_batch: None,
+        // Known once the DLLs are read, off the main thread below.
+        hook_runs_batch: true,
     };
     tokio::task::spawn_blocking(move || {
-        request.hook_runs_batch = Some(cannot_seek(&launch).is_none());
+        request.hook_runs_batch = cannot_seek(&launch).is_none();
         cfg_report(request)
     })
     .await

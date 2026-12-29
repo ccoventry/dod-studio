@@ -10,7 +10,7 @@ import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import {
   checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan,
 } from './ipc_bridge.js';
-import { refreshLaunchGuard } from './capture_pane.js';
+import { refreshInitCommandWarnings, refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
 import { runObsConnectionTest, startObsSetupWarnings } from './obs_connection_ui.js';
@@ -415,7 +415,13 @@ export function initConfigWiring({ persistAppSettings }) {
   // un-injects the companion DLL on the next run (see build_hlae_process).
   for (const [input] of PATH_FIELDS) {
     document.querySelector(input)
-      ?.addEventListener('change', () => { refreshPathWarnings(); persistAppSettings(); });
+      ?.addEventListener('change', async () => {
+        refreshPathWarnings();
+        await persistAppSettings();
+        // The config checks read the hook DLL from the saved settings, and it
+        // decides whether a batch can jump to its clips.
+        if (input === '#goldsrc-hooks-dll-path-input') await refreshInitCommandWarnings();
+      });
   }
   refreshPathWarnings();
 
@@ -571,6 +577,7 @@ export function initConfigWiring({ persistAppSettings }) {
           if (inputEl) inputEl.value = path;
           await persistAppSettings();
           await refreshHookDllPicker();
+          await refreshInitCommandWarnings();
         }
       } catch (err) {
         console.error("Error selecting dodstudio_goldsrc_hooks.dll:", err);

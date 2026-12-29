@@ -747,7 +747,12 @@ long.
 A seeking batch has no breadcrumbs: the hook echoes nothing between a clip's `START_RECORD` and its
 `STOP_RECORD`. So while a clip records, its planned length (read from the batch file, in the demo's
 own seconds) comes on top of that deadline, and doesn't widen it afterwards. A demo the hook skips
-mid-clip ends that allowance too. The hook's news about the game or a review (`GAME_FROZEN`,
+mid-clip ends that allowance too. A patched batch, which has the same check in every capture mode
+since #434, has a breadcrumb twice a second inside its clips, so its allowance is one second of a
+clip's frames at one frame every five seconds, whatever the clip's length; the game's word that the
+demo stopped (`DEMO_DAMAGED`, `DEMO_ENTITY_LIMIT`, `Host_EndGame:`, `Host_Error:`) ends it. A loop
+that was away for over 30 s between two passes means that the PC slept, and that time is not counted.
+The hook's news about the game or a review (`GAME_FROZEN`,
 `DEMO_DAMAGED`, `DEMO_ENTITY_LIMIT`, `KILLFEED_LAYOUT`, `REVIEW_*`) is not counted as a marker here,
 in any mode.
 

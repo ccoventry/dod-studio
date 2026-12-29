@@ -668,12 +668,37 @@ impl<'a> JobSchedule<'a> {
     pub fn push_breadcrumbs(&mut self, total_demo_frames: i32) {
         let mut step = 0;
         while step < total_demo_frames {
-            self.push(
-                step,
-                format!("echo \"[dod-studio] BREADCRUMB - Tick {}\"", step),
-            );
+            self.push_breadcrumb(step);
             step += crate::patch::BREADCRUMB_INTERVAL_TICKS;
         }
+    }
+
+    /// The breadcrumbs inside one clip, [`crate::patch::CLIP_BREADCRUMB_SECS`]
+    /// apart, between its first frame and its last. The game runs them with
+    /// the frame they sit on, as it does a player's recorded key presses, so
+    /// they take no frame of the clip.
+    pub fn push_clip_breadcrumbs(&mut self, window: &ClipWindow) {
+        let fps = if self.job.demo_fps > 0.0 {
+            self.job.demo_fps
+        } else {
+            100.0
+        };
+        let step = ((fps * crate::patch::CLIP_BREADCRUMB_SECS) as i32).max(1);
+        let mut tick = window.record_start_tick.saturating_add(step);
+        while tick < window.record_stop_tick {
+            // One is there already (`push_breadcrumbs`).
+            if tick % crate::patch::BREADCRUMB_INTERVAL_TICKS != 0 {
+                self.push_breadcrumb(tick);
+            }
+            tick += step;
+        }
+    }
+
+    fn push_breadcrumb(&mut self, tick: i32) {
+        self.push(
+            tick,
+            format!("echo \"[dod-studio] BREADCRUMB - Tick {tick}\""),
+        );
     }
 
     /// The finished schedule, sorted by tick (stably, see [`JobSchedule`]).

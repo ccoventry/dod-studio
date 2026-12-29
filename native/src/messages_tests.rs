@@ -561,7 +561,7 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
     );
     assert_eq!(
         viewdemo_clock::no_demo_player_times("d"),
-        "d has no demo-player times for its kills (scan it again)"
+        "the highlights of d have no clip times yet (scan it again)"
     );
     assert_eq!(
         render::source_copy_reached_codec_path(),

@@ -6,6 +6,7 @@
 // (and whether Render Studio can use it), its size, and its folder.
 //
 // Fed by capture_pane.js: `batchStarted()` when a batch starts,
+// `batchPatched(why)` when it can't jump to its clips,
 // `batchEnded(kind, text, { noTakeCheck })` from capture_status, and `batchVerified(payload,
 // dispatch)` from capture_takes_verified, in whichever order they arrive.
 // In OBS mode, `batchObsClip(report)` from obs_drop_rate.js adds what each
@@ -40,6 +41,7 @@ const UNWATCHED = 'unwatched';
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
 // This Studio ran a batch, or was refused one: its line is what the panel shows.
 let own = false;
+let patchedWhy = ''; // why the batch played patched copies of the demos, if it did
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
 // Takes Studio deleted since the batch started (`folderKey` -> rendered), kept
 // for a take check that ends after its take went (#2272).
@@ -265,10 +267,13 @@ function obsOf(rows) {
   return { obs, measured, line };
 }
 
+/** Why the batch played patched copies of the demos, or '' when it didn't. */
+const patchedLine = () => (patchedWhy ? STRINGS.BATCH_RESULTS.patched(patchedWhy) : '');
+
 /**
  * The last batch in the words of the panel, or null while there is none to show: when
  * it `ended`, which tells one batch from the next, `outcome`, `noTakeCheck` with its
- * `line`, `obsLine`, and `rows` (null until the take check). Each row has its
+ * `line`, `patchedLine` (why it played patched copies, or ''), `obsLine`, and `rows` (null until the take check). Each row has its
  * highlights' `uids`, its `status`, what it says (`text`), its `folder` while a take is
  * there to open, and what OBS lost (`obs`: `{ text, title }`) or null.
  */
@@ -281,6 +286,7 @@ export function lastBatch() {
     outcome: state.kind ? placesNow(S.outcome(state.kind, state.text)) : '',
     noTakeCheck: !!state.noTakeCheck,
     line: preGameLine(state.kind, state.text),
+    patchedLine: patchedLine(),
     obsLine: line,
     rows: state.rows?.map((row, i) => ({
       uids: row.uids, status: row.status, captured: row.captured, endedBy: row.endedBy, text: rowText(row),
@@ -334,7 +340,7 @@ function render() {
     ? S.totals(state.totals.onDisk, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
   const { obs, measured: obsMeasured, line: obsLine } = obsOf(state.rows);
-  summary.textContent = [outcome, totals, obsLine].filter(Boolean).join(' ');
+  summary.textContent = [outcome, totals, patchedLine(), obsLine].filter(Boolean).join(' ');
 
   const children = [head, summary];
   if (state.rows?.length) {
@@ -386,9 +392,16 @@ function render() {
 export function batchStarted() {
   own = true;
   state = null;
+  patchedWhy = '';
   obsClips = [];
   deletedTakes = new Map();
   changed();
+}
+
+/** The batch that runs plays patched copies of the demos, and `why`: the
+ *  message that says so is long gone when someone comes back to the PC. */
+export function batchPatched(why) {
+  patchedWhy = why;
 }
 
 /** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop', 'clip_stop' or 'error'.

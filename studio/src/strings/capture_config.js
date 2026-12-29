@@ -276,7 +276,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     KILL_GAPS_FAST_FORWARD: 'Fast-forward',
     KILL_GAPS_SPEED_UNIT: 'x',
     KILL_GAPS_HINT:
-      "Fast-forward speeds up a long wait between two kills inside the clip, from 2 s after one to 4 s before the next. It's part of the clip (no undo in the edit), and its sound is choppy.",
+      "Fast-forward speeds up a long wait between two kills inside the clip, from 2 s after one to 4 s before the next. It's part of the clip (no undo in the edit), and its sound is choppy. A batch that can't jump to its clips keeps the wait at normal speed.",
     // Timing diagram (#150) — a visual timeline under the fields above,
     // showing how they relate to each other and to the recording window.
     TIMING_DIAGRAM_COL_TIME: 'Relative Time',

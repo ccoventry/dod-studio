@@ -167,7 +167,12 @@ fn without_the_mid_batch_check_only_a_demo_that_never_started_is_a_stall() {
 
 #[test]
 fn a_stall_says_whether_the_demo_ever_started() {
-    let (line, reason) = stall_texts(Duration::from_secs(301), true);
+    let stall = |secs, never_started| Stall {
+        since: ago(secs),
+        never_started,
+    };
+    let clock = MarkerClock::default();
+    let (line, reason) = stall_texts(stall(301, true), &clock);
     assert_eq!(
         line,
         "[HLAE] No console markers for 5 min 1 s with hl.exe still running — treating the batch as stalled. Playback never produced a single marker, so the demo most likely failed to load."
@@ -181,7 +186,7 @@ fn a_stall_says_whether_the_demo_ever_started() {
         reason.contains("demo file is still where Studio found it"),
         "{reason}"
     );
-    let (line, reason) = stall_texts(Duration::from_secs(30), false);
+    let (line, reason) = stall_texts(stall(30, false), &clock);
     assert!(line.starts_with("[HLAE] No console markers for 30.0 s with hl.exe still running"));
     assert!(line.ends_with("a frozen engine all look like this from out here."));
     assert!(reason.starts_with("the batch stopped progressing"));

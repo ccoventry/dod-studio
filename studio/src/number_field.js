@@ -2,9 +2,9 @@
 // Reads a numeric <input>, falling back only when the field is empty or not a
 // number.
 //
-// `parseFloat(value) || fallback` also threw away a typed 0, so Pre-roll,
-// Post-roll could never be 0: each came back as its default
-// on save, in the capture payload and in the disk estimate.
+// `parseFloat(value) || fallback` also threw away a typed 0, so Pre-roll and
+// Post-roll could never be 0: each came back as its default on save, in the
+// capture payload and in the disk estimate.
 
 /**
  * The number in the input matching `selector`, or `fallback`.

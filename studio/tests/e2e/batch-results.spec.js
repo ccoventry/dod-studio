@@ -39,6 +39,20 @@ test('a finished batch lists each take: what it was, whether it landed, its size
   expect(opened).toBe('C:\caps\a');
 });
 
+test('a batch on patched copies still says why once it ended, and the next batch clears it', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(([p, d]) => {
+    window.__started();
+    window.__patched("DoD Studio's hook DLL isn't installed");
+    window.__ended('completed', '');
+    window.__verified(p, d);
+  }, [PAYLOAD, DISPATCH]);
+  const summary = page.locator('.batch-results-summary');
+  await expect(summary).toContainText("couldn't jump to its clips: DoD Studio's hook DLL isn't installed.");
+  await page.evaluate(() => { window.__started(); window.__ended('completed', ''); });
+  await expect(summary).not.toContainText('patched');
+});
+
 test('a cancelled batch shows the clips it never reached as not reached, not missing (#1434)', async ({ page }) => {
   await loadHarness(page);
   const [a, b, c] = PAYLOAD.blocks;

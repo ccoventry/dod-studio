@@ -35,12 +35,21 @@ impl std::fmt::Display for CannotSeek {
 /// Why no batch can seek with `config`'s game and hook DLL, or `None` when
 /// one can. Reads the hook DLL's folder and one DLL's header.
 pub fn cannot_seek(config: &PatcherConfig) -> Option<CannotSeek> {
-    if config.goldsrc_hooks_dll().is_none() {
+    let game = Path::new(&config.game_path);
+    first_reason(config.goldsrc_hooks_dll().is_some(), || {
+        EngineDll::DemoPlayer.accepts(installed_build(EngineDll::DemoPlayer, game))
+    })
+}
+
+/// No hook DLL comes first: without one the game's own DLL doesn't matter.
+fn first_reason(
+    has_hook_dll: bool,
+    knows_demo_player: impl FnOnce() -> bool,
+) -> Option<CannotSeek> {
+    if !has_hook_dll {
         return Some(CannotSeek::NoHookDll);
     }
-    let game = Path::new(&config.game_path);
-    (!EngineDll::DemoPlayer.accepts(installed_build(EngineDll::DemoPlayer, game)))
-        .then_some(CannotSeek::UnknownDemoPlayer)
+    (!knows_demo_player()).then_some(CannotSeek::UnknownDemoPlayer)
 }
 
 #[cfg(test)]
@@ -85,11 +94,13 @@ mod tests {
         };
         std::fs::write(&player, demo_player(other)).unwrap();
         assert_eq!(cannot_seek(&config), Some(CannotSeek::UnknownDemoPlayer));
+    }
 
-        // No hook DLL is said first: without one nothing else matters.
-        std::fs::remove_file(&hook).unwrap();
-        if config.goldsrc_hooks_dll().is_none() {
-            assert_eq!(cannot_seek(&config), Some(CannotSeek::NoHookDll));
+    #[test]
+    fn a_missing_hook_dll_is_the_reason_whatever_the_demo_player_is() {
+        for known in [true, false] {
+            assert_eq!(first_reason(false, || known), Some(CannotSeek::NoHookDll));
         }
+        assert_eq!(first_reason(true, || true), None);
     }
 }

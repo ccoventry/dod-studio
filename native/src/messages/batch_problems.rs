@@ -1,5 +1,6 @@
 //! What the hook's batch said went wrong while it ran (#2025), for the
-//! activity log (`capture_engine/markers/batch_problem.rs`).
+//! activity log (`capture_engine/markers/batch_problem.rs`), and what the game
+//! said of a patched demo that stopped (`markers/demo_end.rs`).
 
 /// The hook skipped a demo, or could not start its batch: `line` is the
 /// hook's own (`demo 2 of 5 skipped: <why>`).
@@ -26,5 +27,30 @@ pub fn unknown_label(label: &str) -> String {
     format!(
         "[HLAE] The game's batch sent a line this version of DoD Studio does not read: `{}`",
         label.replace('\t', " ")
+    )
+}
+
+/// Why a patched batch ended whose demo stopped on damaged data. Reads after
+/// "Capture aborted:", like the others here.
+pub const DEMO_DAMAGED_REASON: &str = "a demo is damaged and stopped playing partway, so the \
+    clips after that point weren't captured. DoD Studio can repair it (Demo Auditor, Repair)";
+
+pub const DEMO_ENTITY_LIMIT_REASON: &str = "a demo stopped playing partway: it shows more objects \
+    at once than this version of the game can hold, so the clips after that point weren't captured";
+
+/// `line` is the game's own console line (`Host_EndGame: Bad demo length.`).
+pub fn demo_stopped_reason(line: &str) -> String {
+    format!(
+        "a demo stopped playing partway, so the clips after that point weren't captured. \
+         The game said: {line}"
+    )
+}
+
+/// The activity log's line as the game says that a patched demo stopped:
+/// `said` is the hook's event or the game's console line.
+pub fn demo_stopped_log(said: &str) -> String {
+    format!(
+        "[HLAE] The game stopped playing a demo: {}. The batch ends in a few minutes unless another demo starts",
+        said.trim_end_matches('.').replace('\t', " ")
     )
 }

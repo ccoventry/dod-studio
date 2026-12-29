@@ -54,7 +54,6 @@ impl Folders {
         std::fs::write(&path, vec![7u8; bytes]).unwrap();
         CaptureJob {
             patched_demo_path: path,
-            clip_waits: Default::default(),
         }
     }
 
@@ -328,7 +327,6 @@ fn a_demo_that_cant_be_copied_ends_the_batch_before_the_launch() {
     let good = folders.demo("first-clip.dem", 16);
     let missing = CaptureJob {
         patched_demo_path: folders.root.path().join("src").join("gone.dem"),
-        clip_waits: Default::default(),
     };
     let later = folders.demo("later-clip.dem", 16);
     let events = Run::new(&folders).events(vec![good, missing, later]);
@@ -355,7 +353,6 @@ fn a_demo_path_with_no_name_ends_the_batch_before_the_launch() {
     let folders = Folders::new("unnamed_demo");
     let unnamed = CaptureJob {
         patched_demo_path: PathBuf::from(".."),
-        clip_waits: Default::default(),
     };
     assert_eq!(
         Run::new(&folders).events(vec![unnamed]),

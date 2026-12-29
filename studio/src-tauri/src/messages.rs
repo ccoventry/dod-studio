@@ -903,8 +903,10 @@ pub fn failed_to_check_demo_sources(err: impl Display) -> String {
     failed_to("check the demos against the scan", err)
 }
 
+/// Why a batch can't jump to its clips, so it reads after a colon like
+/// `native::messages::seek_route`'s.
 pub fn failed_to_copy_demos_for_batch(err: impl Display) -> String {
-    failed_to("copy the demos for the batch", err)
+    format!("the demos couldn't be copied beside the game: {err}")
 }
 
 pub fn failed_to_read_map_for_flags(err: impl Display) -> String {

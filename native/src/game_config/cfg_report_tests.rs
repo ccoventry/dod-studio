@@ -115,7 +115,7 @@ fn report_for(
     scheduled_commands: Vec<CustomCommand>,
     capture_fps: Option<i32>,
     decal_flush: Option<bool>,
-    hook_runs_batch: Option<bool>,
+    hook_runs_batch: bool,
 ) -> CfgReport {
     cfg_report(CfgReportRequest {
         game_path,
@@ -129,7 +129,7 @@ fn report_for(
 
 fn report_scheduled(tag: &str, custom: Vec<CustomCommand>) -> CfgReport {
     let (_dir, game) = fake_game(tag);
-    report_for(game, Vec::new(), custom, Some(120), Some(true), None)
+    report_for(game, Vec::new(), custom, Some(120), Some(true), true)
 }
 
 /// The Rule 1 row for `cvar`, if any.
@@ -348,17 +348,17 @@ fn report_full(tag: &str, init: &[&str], custom: Vec<CustomCommand>, fps: i32) -
         custom,
         Some(fps),
         Some(true),
-        None,
+        true,
     )
 }
 
 fn report(tag: &str, init: &[&str], custom: &[&str], fps: i32) -> CfgReport {
-    report_mode(tag, init, custom, fps, None)
+    report_mode(tag, init, custom, fps, true)
 }
 
 /// `report` for a patched batch, where the install can't seek.
 fn report_patched(tag: &str, init: &[&str], custom: &[&str], fps: i32) -> CfgReport {
-    report_mode(tag, init, custom, fps, Some(false))
+    report_mode(tag, init, custom, fps, false)
 }
 
 fn report_mode(
@@ -366,7 +366,7 @@ fn report_mode(
     init: &[&str],
     custom: &[&str],
     fps: i32,
-    hook_runs_batch: Option<bool>,
+    hook_runs_batch: bool,
 ) -> CfgReport {
     let (_dir, game) = fake_game(tag);
     report_for(
@@ -386,7 +386,7 @@ fn a_cvar_only_a_config_sets_is_reported_as_unseen() {
     // config setting it really is invisible to the pipeline. That is
     // the genuinely silent case this category exists for.
     let (_dir, game) = fake_game("unseen");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), true);
 
     assert!(
         r.unseen
@@ -488,7 +488,7 @@ fn r_drawentities_and_cl_lw_in_scheduled_commands_are_reported_as_banned() {
 #[test]
 fn a_config_setting_r_drawentities_to_zero_is_reported_as_fatal() {
     let (_dir, game) = fake_game_with_r_drawentities("fatal_config", "0", true);
-    let r = report_for(game, vec![], vec![], Some(120), Some(true), None);
+    let r = report_for(game, vec![], vec![], Some(120), Some(true), true);
 
     assert_eq!(r.fatal_cvars.len(), 1, "{:?}", r.fatal_cvars);
     assert_eq!(r.fatal_cvars[0].cvar, "r_drawentities");
@@ -503,7 +503,7 @@ fn r_drawentities_without_sv_cheats_is_not_reported_as_fatal() {
     // and flagging it would block a capture over nothing. Confirmed live:
     // setting r_drawentities with cheats off does not close the game.
     let (_dir, game) = fake_game_with_r_drawentities("fatal_no_cheats", "0", false);
-    let r = report_for(game, vec![], vec![], Some(120), Some(true), None);
+    let r = report_for(game, vec![], vec![], Some(120), Some(true), true);
 
     assert!(r.fatal_cvars.is_empty(), "{:?}", r.fatal_cvars);
 }
@@ -511,7 +511,7 @@ fn r_drawentities_without_sv_cheats_is_not_reported_as_fatal() {
 #[test]
 fn a_config_setting_r_drawentities_to_one_is_not_reported_as_fatal() {
     let (_dir, game) = fake_game_with_r_drawentities("fatal_config_ok", "1", true);
-    let r = report_for(game, vec![], vec![], Some(120), Some(true), None);
+    let r = report_for(game, vec![], vec![], Some(120), Some(true), true);
 
     assert!(r.fatal_cvars.is_empty(), "{:?}", r.fatal_cvars);
 }
@@ -531,7 +531,7 @@ fn mirv_movie_filename_a_config_states_is_reported_as_a_noop() {
     // fake_game()'s config.cfg has a bind, not an assignment — this needs
     // a fixture that actually assigns the cvar.
     let (_dir, game) = fake_game_with_mirv_movie_filename("noop_config");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), true);
 
     assert_eq!(r.noop_init.len(), 1, "{:?}", r.noop_init);
     assert_eq!(r.noop_init[0].cvar, "mirv_movie_filename");
@@ -620,7 +620,7 @@ fn a_dropped_scheduled_command_never_conflicts_with_a_config() {
     // filter keeps this from being a conflict.
     let config = ("dod/config.cfg", "exec movie.cfg\ncl_killsound \"0\"\n");
     let custom = || vec![scheduled("cl_killsound 1", "Before", 2.0)];
-    let patched = report_with_files("dropped_vs_config", &[config], &[], custom(), Some(false));
+    let patched = report_with_files("dropped_vs_config", &[config], &[], custom(), false);
     assert_eq!(
         patched.filtered_scheduled.len(),
         1,
@@ -634,7 +634,7 @@ fn a_dropped_scheduled_command_never_conflicts_with_a_config() {
     );
 
     // A seeking batch: nothing is filtered, so the two do conflict.
-    let seek = report_with_files("kept_vs_config", &[config], &[], custom(), Some(true));
+    let seek = report_with_files("kept_vs_config", &[config], &[], custom(), true);
     assert!(
         conflict(&seek, "cl_killsound").is_some(),
         "{:?}",
@@ -643,7 +643,7 @@ fn a_dropped_scheduled_command_never_conflicts_with_a_config() {
 }
 
 #[test]
-fn with_seek_between_clips_on_nothing_is_reported_as_dropped() {
+fn for_a_seeking_batch_nothing_is_reported_as_dropped() {
     // The hook DLL runs both lists through ClientCmd, past the filter.
     let r = report(
         "filtered_seek",
@@ -674,7 +674,7 @@ fn report_with_files(
     files: &[(&str, &str)],
     init: &[&str],
     custom: Vec<CustomCommand>,
-    hook_runs_batch: Option<bool>,
+    hook_runs_batch: bool,
 ) -> CfgReport {
     let (root, game) = fake_game(tag);
     for (path, text) in files {
@@ -704,7 +704,7 @@ fn an_initial_exec_is_followed_into_its_file_game_folder_first() {
         ],
         &["exec wsod.cfg"],
         vec![scheduled("hud_deathnotice_time 4", "Before", 2.0)],
-        None,
+        true,
     );
 
     let row = conflict(&r, "hud_deathnotice_time").expect("exec'd file + Scheduled");
@@ -724,7 +724,7 @@ fn an_exec_d_file_against_only_configs_is_not_a_conflict() {
         &[("dod_addon/wsod.cfg", "hud_deathnotice_time 12\n")],
         &["exec wsod.cfg"],
         vec![],
-        None,
+        true,
     );
     assert!(
         conflict(&r, "hud_deathnotice_time").is_none(),
@@ -735,7 +735,7 @@ fn an_exec_d_file_against_only_configs_is_not_a_conflict() {
 
 #[test]
 fn an_initial_exec_of_a_missing_file_is_reported() {
-    let r = report_with_files("exec_missing", &[], &["exec nope.cfg"], vec![], None);
+    let r = report_with_files("exec_missing", &[], &["exec nope.cfg"], vec![], true);
     assert_eq!(r.missing_exec, vec!["exec nope.cfg".to_string()]);
 }
 
@@ -746,7 +746,7 @@ fn a_patched_batch_drops_the_exec_so_its_file_is_not_followed() {
         &[("dod_addon/wsod.cfg", "hud_deathnotice_time 12\n")],
         &["exec wsod.cfg"],
         vec![scheduled("hud_deathnotice_time 4", "Before", 2.0)],
-        Some(false),
+        false,
     );
     let row = conflict(&r, "hud_deathnotice_time").expect("config + Scheduled");
     assert_eq!(values_of(row), [("10", "config"), ("4", "before")]);
@@ -832,7 +832,7 @@ fn scheduling_a_decal_flush_cvar_is_reported_as_banned() {
 #[test]
 fn the_default_ring_is_reported_when_nothing_states_r_decals() {
     let (_dir, game) = fake_game_without_r_decals("decal_default_unset");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), true);
     assert_eq!(
         r.decal_default_ring,
         Some(crate::patch::PatcherConfig::default().decal_ring_limit)
@@ -867,7 +867,7 @@ fn an_r_decals_in_a_config_initial_commands_exec_is_not_reported_as_unset() {
     let (dir, game) = fake_game_without_r_decals("decal_default_exec");
     std::fs::write(dir.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
     let init = vec!["exec dice.cfg".to_string()];
-    let r = report_for(game, init, Vec::new(), Some(120), Some(true), Some(true));
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), true);
     assert_eq!(r.decal_default_ring, None, "{:?}", r.decal_default_ring);
 }
 
@@ -878,7 +878,7 @@ fn a_patched_batch_still_reports_the_default_ring_past_an_execd_r_decals() {
     let (dir, game) = fake_game_without_r_decals("decal_default_exec_patched");
     std::fs::write(dir.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
     let init = vec!["exec dice.cfg".to_string()];
-    let r = report_for(game, init, Vec::new(), Some(120), Some(true), Some(false));
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), false);
     assert_eq!(
         r.decal_default_ring,
         Some(256),
@@ -904,7 +904,7 @@ fn report_with_startup_and_exec(tag: &str, startup: &str, execd: &str, seeking: 
         Vec::new(),
         Some(120),
         Some(true),
-        Some(seeking),
+        seeking,
     )
 }
 
@@ -981,14 +981,14 @@ fn a_nonzero_effective_r_decals_is_not_reported_as_a_flush_noop() {
     // fixture that states nothing at all — falling through to the app's
     // nonzero default.
     let (_dir, game) = fake_game_without_r_decals("decal_noop_nonzero");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), true);
     assert!(!r.decal_flush_is_noop, "{:?}", r);
 }
 
 #[test]
 fn a_nonzero_r_decals_a_config_states_is_not_reported_as_a_flush_noop() {
     let (_dir, game) = fake_game_with_r_decals("decal_noop_config_nonzero", "512");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), true);
     assert!(!r.decal_flush_is_noop, "{:?}", r);
     assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
 }
@@ -998,7 +998,7 @@ fn a_fractional_configs_r_decals_sent_again_is_no_conflict() {
     // #2213's review: Studio sends movie.cfg's `300.5` again as the 300 the
     // game reads; that is the config's own ring, not a Studio setting.
     let (_dir, game) = fake_game_with_r_decals("decal_resend_fraction", "300.5");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), true);
     assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
 }
 
@@ -1006,7 +1006,7 @@ fn a_fractional_configs_r_decals_sent_again_is_no_conflict() {
 fn a_configs_r_decals_past_the_ceiling_sent_again_is_no_conflict() {
     // `99999` is sent again as the 4096 the game clamps it to.
     let (_dir, game) = fake_game_with_r_decals("decal_resend_ceiling", "99999");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), true);
     assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
 }
 
@@ -1023,7 +1023,7 @@ fn two_configs_r_decals_sent_again_are_no_conflict_with_studio() {
     let exe = root.join("hl.exe");
     std::fs::write(&exe, b"").unwrap();
     let game = exe.to_string_lossy().to_string();
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), true);
     assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
 }
 
@@ -1033,7 +1033,7 @@ fn initial_commands_r_decals_against_a_configs_is_still_a_conflict() {
     // user's 64 does beat the config's 300.
     let (_dir, game) = fake_game_with_r_decals("decal_init_vs_config", "300");
     let init = vec!["r_decals 64".to_string()];
-    let r = report_for(game, init, Vec::new(), Some(120), Some(true), None);
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), true);
     let row = conflict(&r, "r_decals").expect("a row for Initial Commands' 64");
     let values = values_of(row);
     assert!(values.iter().any(|(v, _)| *v == "64"), "{values:?}");
@@ -1052,7 +1052,7 @@ fn an_unreadable_initial_commands_r_decals_leaves_the_configs_re_sent_value_in_e
         Vec::new(),
         Some(120),
         Some(true),
-        None,
+        true,
     );
     let row = conflict(&r, "r_decals").expect("a row for Initial Commands' -1");
     assert_eq!(row.effective.value, "300", "{:?}", values_of(row));
@@ -1062,7 +1062,7 @@ fn an_unreadable_initial_commands_r_decals_leaves_the_configs_re_sent_value_in_e
         scheduled_commands: Vec::new(),
         capture_fps: Some(120),
         decal_flush: Some(true),
-        hook_runs_batch: None,
+        hook_runs_batch: true,
     };
     assert_eq!(last_stated_r_decals(&request).as_deref(), Some("300"));
 }
@@ -1079,7 +1079,7 @@ fn an_unreadable_r_decals_in_a_file_initial_commands_exec_leaves_the_re_sent_val
         scheduled_commands: Vec::new(),
         capture_fps: Some(120),
         decal_flush: Some(true),
-        hook_runs_batch: Some(true),
+        hook_runs_batch: true,
     };
     assert_eq!(last_stated_r_decals(&request).as_deref(), Some("300"));
 }
@@ -1103,7 +1103,7 @@ fn a_zero_r_decals_is_not_reported_as_a_flush_noop_when_flush_is_off() {
         Vec::new(),
         Some(120),
         Some(false),
-        None,
+        true,
     );
     assert!(!r.decal_flush_is_noop, "{:?}", r);
 }
@@ -1111,7 +1111,7 @@ fn a_zero_r_decals_is_not_reported_as_a_flush_noop_when_flush_is_off() {
 #[test]
 fn the_default_ring_is_not_reported_when_flush_is_off() {
     let (_dir, game) = fake_game("decal_default_flush_off");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), true);
     assert_eq!(r.decal_default_ring, None);
 }
 
@@ -1249,7 +1249,7 @@ fn unseen_rows_name_each_config_setting_with_its_file_and_line() {
     // directly, mirv_movie_fps is pinned by the app, and the pipeline
     // never reads hud_deathnotice_time, so it is not "unseen" either.
     let (_dir, game) = fake_game("unseen_rows");
-    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), None);
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(false), true);
 
     let rows: Vec<(&str, &str, &str, usize)> = r
         .unseen
@@ -1271,7 +1271,7 @@ fn an_initial_command_the_demo_filter_drops_names_nothing() {
         Vec::new(),
         Some(120),
         Some(false),
-        Some(false),
+        false,
     );
     assert_eq!(
         patched
@@ -1282,7 +1282,7 @@ fn an_initial_command_the_demo_filter_drops_names_nothing() {
         ["r_decals"]
     );
     // In a seeking batch nothing is filtered and it counts.
-    let hooked = report_for(game, init, Vec::new(), Some(120), Some(false), Some(true));
+    let hooked = report_for(game, init, Vec::new(), Some(120), Some(false), true);
     assert!(hooked.unseen.is_empty());
 }
 
@@ -1309,7 +1309,7 @@ fn unseen_rows_follow_the_watched_cvars_order_not_the_configs() {
         Vec::new(),
         Some(120),
         Some(false),
-        None,
+        true,
     );
 
     let rows: Vec<(&str, &str, usize)> = r
@@ -1329,7 +1329,7 @@ fn noop_rows_list_initial_commands_before_the_configs() {
         Vec::new(),
         Some(120),
         Some(true),
-        None,
+        true,
     );
 
     let rows: Vec<(&str, &str, &str)> = r
@@ -1424,7 +1424,7 @@ fn renamed_names_list_the_configs_then_initial_then_scheduled_commands() {
         )],
         &["dodstudio_hide_scoreboard 0"],
         vec![scheduled("dodstudio_hide_scoreboard 1", "Before", 2.0)],
-        None,
+        true,
     );
 
     let rows: Vec<(&str, &str, &str)> = r
@@ -1455,7 +1455,7 @@ fn a_renamed_ds_name_in_a_config_initial_commands_exec_is_named() {
         ],
         &["exec hints_test.cfg"],
         vec![],
-        None,
+        true,
     );
 
     let rows: Vec<(&str, &str, &str)> = r
@@ -1481,7 +1481,7 @@ fn a_renamed_ds_name_in_a_config_initial_commands_exec_is_named() {
         ],
         &["exec hints_test.cfg"],
         vec![],
-        None,
+        true,
     );
     assert_eq!(both.renamed.len(), 1, "{:?}", both.renamed);
 }
@@ -1498,7 +1498,7 @@ fn the_old_bob_name_is_named_with_its_new_name() {
         ],
         &["DS_VIEW_USE_CL_BOB 1"],
         vec![],
-        None,
+        true,
     );
 
     let rows: Vec<(&str, &str, &str)> = r
