@@ -1,5 +1,4 @@
-//! Joining rendered clips into one video (#107), the first piece of the
-//! Rough Cut page idea (#585), which will reuse it as its export step.
+//! Joining rendered clips into one video (#107).
 //!
 //! When every clip has the same video codec, size, frame rate and pixel
 //! format, and the same audio, they are joined without re-encoding (FFmpeg's

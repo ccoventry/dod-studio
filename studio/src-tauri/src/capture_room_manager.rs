@@ -623,8 +623,10 @@ fn renders_beside(app: &AppHandle) -> usize {
 }
 
 impl CaptureRoom {
-    // One call site where every argument is independent; a params struct would exist only to satisfy the lint.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call site where every argument is independent; a params struct would exist only to satisfy the lint"
+    )]
     pub(crate) fn new(
         app: AppHandle,
         blocks: &[CaptureBlock],
@@ -817,6 +819,11 @@ impl CaptureRoom {
     /// The hook summed up a clip, as it ended.
     pub(crate) fn clip_reported(&self, clip: &ClipSummary) {
         self.lock().reports.push(clip.clone());
+    }
+
+    /// A recorded take is still settling, to be handed to its render.
+    pub(crate) fn settling(&self) -> bool {
+        self.lock().settling > 0
     }
 
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook

@@ -1,0 +1,288 @@
+/* setup_page.css: the new look's Setup page (setup_page.js). A rule on something of
+   today's is under `html.new-ui`, and the `.setup-page` classes are only in the page
+   while the look is on (new_ui_css.test.js). */
+
+html.new-ui[data-page="setup"] .setup-page {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 720px);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+
+/* The window's box is on the page, so the window itself has nothing to show. */
+html.new-ui #setup-modal {
+  display: none !important;
+}
+
+.setup-page-steps {
+  padding: 16px 12px 12px;
+}
+
+.setup-page-steps > .page-card-title {
+  padding: 0 8px 10px;
+}
+
+.setup-page-steps ol {
+  list-style: none;
+}
+
+.setup-page-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-strong);
+  text-align: left;
+}
+
+.setup-page-step:hover:not(:disabled) {
+  background: var(--surface-row);
+}
+
+.setup-page-step[aria-current],
+.setup-page-step[aria-current]:hover:not(:disabled) {
+  background: var(--panel-raised);
+}
+
+.setup-page-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.setup-page-mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--panel-raised);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.setup-page-step[aria-current] .setup-page-mark {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.setup-page-step.is-done .setup-page-mark {
+  background: var(--on);
+  color: var(--accent-ink);
+}
+
+.setup-page-step-text {
+  min-width: 0;
+}
+
+.setup-page-step-name,
+.setup-page-step-note {
+  display: block;
+}
+
+.setup-page-step-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.setup-page-step-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* ── The window's own box ──────────────────────────────────────────────────── */
+
+html.new-ui .setup-page .setup-modal-content {
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  max-height: 100%;
+  border-color: var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: none;
+}
+
+/* The steps are the list beside it. */
+html.new-ui .setup-page .setup-steps {
+  display: none;
+}
+
+html.new-ui .setup-page .setup-header {
+  padding: 16px 20px 12px;
+}
+
+html.new-ui .setup-page .setup-header h2 {
+  font-size: 18px;
+  color: var(--text-strong);
+}
+
+html.new-ui .setup-page .setup-content {
+  padding: 16px 20px;
+  font-size: 13px;
+}
+
+html.new-ui .setup-page .setup-footer {
+  padding: 12px 20px;
+}
+
+html.new-ui .setup-page :is(.setup-note, .setup-path, .setup-path-row select) {
+  border-radius: 9px;
+}
+
+html.new-ui .setup-page .setup-note {
+  background: var(--bg-input);
+}
+
+html.new-ui .setup-page .setup-path {
+  padding: 8px 10px;
+}
+
+html.new-ui .setup-page .setup-path-row select,
+html.new-ui .setup-page .setup-modal-content button:not(.setup-skip) {
+  min-height: 34px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+html.new-ui .setup-page .setup-modal-content button:not(.setup-skip) {
+  padding: 0 14px;
+  font-weight: 600;
+}
+
+html.new-ui .setup-page .setup-modal-content :is(button, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 1150px) {
+  html.new-ui[data-page="setup"] .setup-page {
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+
+/* ── The question (setup_question.js) ──────────────────────────────────────── */
+
+.setup-page .setup-use {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.setup-page .setup-use-option {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.setup-page .setup-use-option:hover {
+  border-color: var(--border-accent);
+}
+
+.setup-page .setup-use-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--panel-raised);
+}
+
+.setup-page .setup-use-option:has(> .setup-use-pick > :focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.setup-page .setup-use-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
+.setup-page .setup-use-pick input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  color-scheme: dark;
+  outline: none;
+}
+
+.setup-page .setup-use-label,
+.setup-page .setup-use-hint,
+.setup-page .setup-use-needs {
+  display: block;
+}
+
+.setup-page .setup-use-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.setup-page .setup-use-hint {
+  color: var(--text-secondary);
+}
+
+.setup-page .setup-use-needs {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Under its answer's text, past the radio. */
+.setup-page .setup-use-clips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  padding: 0 14px 14px 44px;
+}
+
+.setup-page .setup-use-clips > .setup-use-label {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+
+.setup-page .setup-use-clips .setup-use-option {
+  background: var(--panel);
+}
+
+/* ── What Demos says while something is missing (setup_line.js) ────────────── */
+
+html.new-ui .setup-card.setup-line {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--text-strong);
+}
+
+html.new-ui .setup-line-text::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+html.new-ui .setup-line-open {
+  margin-left: auto;
+}
+
+/* Its row in Settings is in the page always, hidden in today's tabs. */
+html.new-ui #setup-use-row {
+  display: flex;
+}

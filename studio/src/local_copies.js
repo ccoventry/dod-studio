@@ -30,6 +30,7 @@ import { pathKey, samePath } from './path_display.js';
 import { showToast } from './toast.js';
 import { toastReadMs } from './toast_time.js';
 import { STRINGS } from './strings.js';
+import { isPicked } from './capture_pick.js';
 
 // The folder the last copies went to (settings' `local_copy_folder`); '' until
 // the first.
@@ -234,7 +235,7 @@ export function createLocalCopies({
   const batchReady = (demosReady) => async (options) => {
     const ready = await demosReady(options);
     if (ready !== true) return ready;
-    const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
+    const picked = getDemos().filter((d) => (d.streaks || []).some(isPicked));
     return (await offer(picked, { forBatch: true })) ? true : null;
   };
 

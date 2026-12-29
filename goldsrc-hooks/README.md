@@ -59,8 +59,8 @@ event for about 60% of the rounds fired in some recordings, and a POV demo for
 about 1 in 7 of the other players' rounds, so they play with no sound, flash
 or impact. Each one still restarts the shooter's body animation; this finds
 them there and calls the weapon's own event handler. The POV recorder's own
-shots that his game never predicted are found from the clip count the server
-sends him instead (#1029). See `docs/goldsrc_hltv_missing_gunshots.md`.
+shots that their game never predicted are found from the clip count the server
+sends them instead (#1029). See `docs/goldsrc_hltv_missing_gunshots.md`.
 
 Plus these control surfaces, always available and doing nothing until used
 (not every module is listed; [`docs/dodstudio_commands.md`](../docs/dodstudio_commands.md)
@@ -149,9 +149,9 @@ is the complete list):
   fault fix, #2042): in
   an HLTV demo under `viewdemo` above the packet rate, the client clock steps
   back about 1 ms on some frames, and a strafing player's model turns round
-  for that frame, so his upper body flickers. This draws each player model at
-  the last place it was shown until the clock catches up (#927), unless he
-  moved too far from it for a step back (a seek: #1827). A bug in how
+  for that frame, so the upper body flickers. This draws each player model at
+  the last place it was shown until the clock catches up (#927), unless it
+  moved too far from there for a step back (a seek: #1827). A bug in how
   the game draws, not a difference in what HLTV records, so it is not part of
   `spec_match_pov`. See `src/strafe_twitch.rs`.
 - **Overview map icons** (`ds_hud_overview_players 0-4`): which players the
@@ -475,7 +475,8 @@ before it takes a lock, then holds it for one store:
   (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
   `debug::report`, which any thread may call (one append, no lock).
 - **`patch::WRITE_LOCK`** is shared on purpose with the HLAE window watch
-  (`hlae_window`): every code write goes through it (CLAUDE.md, "One thread
+  (`hlae_window`) and the module watch of a game on another desktop
+  (`other_desktop`): every code write goes through it (CLAUDE.md, "One thread
   patches the game").
 - **The fallback timer** (`engine/frame.rs`) runs the per-frame callbacks only
   when the `HUD_Frame` hook never landed; it then shares the engine thread's
@@ -702,6 +703,15 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |
 
+### A game on another desktop
+
+A game can be started on a Windows desktop of its own (`CreateDesktop`, for a
+test nobody should see). The mouse is shared all the same, so such a game would
+lock the user's pointer into its window's area and could change Windows' mouse
+acceleration. `src/other_desktop.rs` finds out as the DLL starts, and
+`src/behind_imports.rs` then swallows the game's calls on the pointer. On the ordinary desktop nothing is hooked for it.
+No setting. The hook log names the desktop and every module it holds back.
+
 ### Always-on crash and load guards
 
 Each is on by default, because it only acts where the game would otherwise
@@ -711,13 +721,15 @@ names one.
 | Module | Stops | Off switch |
 | --- | --- | --- |
 | `src/tempent_fix.rs` | `client.dll+0x225cc` crash: DoD writes into a temporary effect entity the engine never gave it (#374). `ds_debug_status` shows how many effects it skipped. | `GOLDSRC_HOOKS_TEMPENT_FIX=0` |
-| `src/hull_trace_guard.rs` | `hw.dll+0x6c839` stack-overflow crash from a previous map's collision data after `playdemo` (#384). Both engine builds. | `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` |
+| `src/hull_trace_guard.rs` | `hw.dll+0x6c839` stack-overflow crash from a previous map's collision data after `playdemo` (#384), and a freeze in the same function when a particle is made without a position (#2407, seen on the 25th Anniversary build). Both engine builds. | `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` |
+| `src/hud_sprite_guard.rs` | `hw.dll+0x11938` crash (25th Anniversary `+0x19d0d1`), reading `0x184`: a demo loading while the recorder carries an objective item (the TNT), whose icon the HUD still draws after the engine unloaded its sprite (#2480). The game's own bug, on both builds. `ds_debug_status` shows how many it skipped. | `GOLDSRC_HOOKS_HUD_SPRITE_GUARD=0` |
 | `src/hltv_print_fix.rs` | `ucrtbase.dll` crash reading a small address at a `viewdemo` load with `developer` on (25th Anniversary): the engine prints a demo's `TextMsg` text as a format string, so a `%s` in it reads the stack (#1851). Every engine build patched, 7561 included (`tools/verify_hltv_print_offsets.py`). With `developer` on, such text prints as recorded; the pre-Anniversary build used to print stack data in its place (#1927). `crash_report.py` names the crash. | `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` |
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
 | `src/demo_directory_reset.rs` | A demo cut off before its end loading nothing (`ReadDemoPacket: message length > MAX_POSSIBLE_MSG`) when `viewdemo` plays it after another demo in the session: `Core.dll` reads the missing directory's entry count into a field that still holds the last demo's, so it starts at an offset that isn't a frame (#1983). Not a crash: the game loads nothing. Every engine build patched, 7561 included: its `Core.dll` matches the pre-Anniversary signature (`tools/verify_demo_directory_reset_offsets.py`). | `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` |
 | `src/demo_old_updates.rs` | `viewdemo` stopping with "Server disconnected" (`svc_bad` under `dem_forcehltv 1`) where the recorder's connection stalled for 64 packets or more (0.64 s at 100 a second): the server built its updates on newer packets than the ones they name, and `Core.dll` believed the names (part of #2297, `analysis::server_frames`). Where the packet a server really used was lost, an update can still be short of entities; its count is lowered to what it holds, so the demo plays on. Both builds patched (`tools/verify_demo_old_updates_offsets.py`); 7561 only when its layout matches. HLTV demos are left alone. | `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
+| `src/restart_guard.rs` | A change of video mode (Options > Video) crashing the 25th Anniversary game (#2353), or leaving the pre-Anniversary one without DoD Studio and HLAE (#2354): the engine restarts itself inside the same `hl.exe`. Its `_restart` command does nothing, and a line in the console, which is brought up to show it, says where the size is set (Studio's Configuration > Output Format) and to start the game again for anything else. | none |
 | `src/spec_mode_guard.rs` | `client.dll+0x888a9` crash: `spec_mode` with no map loaded, where DoD's client takes the map's base name from an empty one (#1965). The command does nothing then and says why in the console and the hook log. | none |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because

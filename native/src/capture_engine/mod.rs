@@ -153,8 +153,10 @@ struct Batch {
     map_demos: Vec<PathBuf>,
 }
 
-// One-call seam where every argument is independent; a params struct would exist only to satisfy the lint.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one-call seam where every argument is independent; a params struct would exist only to satisfy the lint"
+)]
 pub fn spawn_capture_engine(
     jobs: Vec<CaptureJob>,
     hl_path: Arc<PathBuf>,
@@ -164,7 +166,7 @@ pub fn spawn_capture_engine(
     stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     // Final per-drive headroom `build_batch_queue` already computed for every
-    // drive this batch touches (see `native/src/patch/builder.rs`) — the
+    // drive this batch touches (see `native/src/patch/builder/alloc.rs`) — the
     // pre-launch check re-validates these same numbers instead of
     // re-querying disk space itself for just the primary export dir.
     drive_headroom: Vec<crate::patch::DriveHeadroom>,

@@ -8,7 +8,7 @@
 // ("Error: Corrupt demo file.", docs/goldsrc_hw_dll_survey.md §14.2). Before a capture batch or a
 // Launch Preview starts on one, Studio offers to repair it first or start
 // anyway (warn, don't restrict). Repair tries to write a new directory after
-// the last whole frame, and can still fail (#2008), so a demo it
+// the last whole frame, and can still fail or be refused (#2297), so a demo it
 // can't repair is played as it is (native's demos_without_directory and
 // demo_repairable).
 //
@@ -24,6 +24,7 @@ import { leftUnrepaired } from './repair_error.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { clockFloor, durationTextMs } from './time_format.js';
 import { STRINGS } from './strings.js';
+import { isPicked } from './capture_pick.js';
 
 // What Repair first runs on a queue entry: `(demo) => repaired demo entry |
 // true (its copy not added) | false (not repaired)`. Without it, Repair first
@@ -75,7 +76,7 @@ export function copiesInQueue(repaired) {
 }
 
 /** How many of `demo`'s highlights are picked. */
-const pickedCount = (demo) => (demo?.streaks || []).filter((s) => s.selected === true).length;
+const pickedCount = (demo) => (demo?.streaks || []).filter(isPicked).length;
 
 /**
  * What Repair first left out of a batch (#1983): for each demo of `before`

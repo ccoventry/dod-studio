@@ -222,8 +222,10 @@ impl Drop for TreeGuard {
 /// is asked each time the build is polled; once it answers yes the process
 /// tree is ended and the run stops with
 /// [`crate::messages::HD_SETUP_CANCELLED`] (what was built stays).
-// One-call entry point; every argument is an independent input.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one-call entry point; every argument is an independent input"
+)]
 pub fn run(
     request: &BuildRequest,
     python: &Using,

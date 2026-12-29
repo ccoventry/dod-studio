@@ -79,12 +79,12 @@ function confirmWording(sizes, formatSize) {
 }
 
 /** The confirm dialog's content for measured takes; `queued` is how many
- *  queued renders go with them. */
-export function confirmContent(sizes, formatSize, queued = 0) {
+ *  queued renders go with them, `notes` what else to know before a yes. */
+export function confirmContent(sizes, formatSize, queued = 0, notes = []) {
   const wording = confirmWording(sizes, formatSize);
-  const footer = queued > 0
-    ? `${STRINGS.RENDER.deleteTakeQueuedNote(queued)} ${wording.footer}`
-    : wording.footer;
+  const footer = [
+    ...notes, ...(queued > 0 ? [STRINGS.RENDER.deleteTakeQueuedNote(queued)] : []), wording.footer,
+  ].join(' ');
   return {
     title: STRINGS.RENDER.deleteTakeConfirmTitle(sizes.length),
     message: wording.message,
@@ -144,7 +144,7 @@ export function createTakeDelete({ measure, remove, confirm, showToast, formatSi
     onBusyChange?.(value);
   }
 
-  async function deleteTakes(folders) {
+  async function deleteTakes(folders, notes) {
     const takeFolders = uniqueTakeFolders(folders);
     if (running || takeFolders.length === 0) return;
     setRunning(true);
@@ -158,7 +158,7 @@ export function createTakeDelete({ measure, remove, confirm, showToast, formatSi
         return;
       }
       showProgress(null);
-      const content = confirmContent(sizes, formatSize, queuedJobCount(getJobs?.(), takeFolders));
+      const content = confirmContent(sizes, formatSize, queuedJobCount(getJobs?.(), takeFolders), notes);
       const ok = await confirm(content.message, content);
       if (!ok) return;
 
