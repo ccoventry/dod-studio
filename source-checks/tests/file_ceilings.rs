@@ -100,11 +100,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // test-made demos out and its count goes to the page and the log (which
     // demos those are is `hl_demo_auditor::test_demos`').
     ("studio/src-tauri/src/scan_manager.rs", 1230),
-    // Lowered from 850 by #2522 to its size plus 3%: the delete is
-    // audit_delete.rs. Its size has been 676 since #2135: the audit takes
-    // test-made demos out of what it walked and counts them (which those are is
-    // `test_demos.rs`').
-    ("studio/src-tauri/src/audit_manager.rs", 696),
+    // Lowered from 850 to its size plus 3%: the delete is audit_delete.rs
+    // (#2522), and the log lines are messages/audit.rs' (#237).
+    ("studio/src-tauri/src/audit_manager.rs", 585),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
@@ -169,8 +167,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
-    // Raised again by #2302: the arguments that pick a word by its count.
-    ("native/src/messages.rs", 2351),
+    // Raised again by #2302: the arguments that pick a word by its count. And
+    // by #1331 and #2522: the `mod` lines of three areas' own files.
+    ("native/src/messages.rs", 2380),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.

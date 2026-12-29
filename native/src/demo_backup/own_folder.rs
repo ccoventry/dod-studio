@@ -3,12 +3,15 @@
 //! files, so a demo found through one looks like its own backup through the
 //! other. Deleting the demo would then delete its only copy.
 //!
-//! Drives that number their files settle that (`sys::file_identity`), and so
-//! does a copy that Studio made of this very demo, a new file
-//! (`KeyCache::remember_copy_of`). Any other match is asked about
-//! (`sys::two_files`). What that leaves open is told by a file made in one
-//! folder and then in the other (`sys::one_folder`), once for a pair of
-//! folders, since a NAS with a bin keeps each such file there.
+//! Drives that number their files settle that (`sys::file_identity`). Any other
+//! match is asked about (`sys::two_files`). What that leaves open is told by a
+//! file made in one folder and then in the other (`sys::one_folder`), once for
+//! a pair of folders, since a NAS with a bin keeps each such file there.
+//!
+//! A copy that Studio made of this very demo was a new file
+//! (`KeyCache::remember_copy_of`), so it is one also where the drives can't
+//! tell. Its path or the demo's can lead elsewhere since, so the first one of
+//! two folders is asked about all the same.
 //!
 //! Not told: two folders that a program keeps the same, such as a cloud folder
 //! of this PC and another program's drive of the same account. Their files are
@@ -18,13 +21,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use super::layout::Root;
-use crate::sys::one_folder::{Folders, KnownFolders};
+use crate::sys::one_folder::{Folders, KnownFolders, TRIES};
 use crate::sys::streaming_drive::{DriveKind, StreamingDrives};
 use crate::sys::two_files::are_two_files;
-
-/// The files asked about for one pair of folder trees before it stays open:
-/// another program can have one of them open for a moment.
-const TRIES: usize = 3;
 
 /// What may be one thing with two names.
 #[derive(Clone, Copy, Debug)]
@@ -185,13 +184,17 @@ fn is_share(folder: &Path) -> bool {
 /// What is known of the pairs of one scan or copy job.
 pub(super) struct OwnFolders<'a> {
     ask: &'a mut dyn FnMut(&Pair<'_>) -> Told,
-    /// Each pair of folder trees' answer and how often it was asked for.
+    /// Each pair of folder trees' answer and how often it was asked for: up to
+    /// [`TRIES`] files, since another program can have one open for a moment.
     trees: HashMap<(PathBuf, PathBuf), (Folders, usize)>,
     /// The files that may be the demo, and those that surely aren't.
     in_doubt: HashSet<PathBuf>,
     sure: HashSet<PathBuf>,
     /// The folders of those in doubt.
     folders_in_doubt: HashSet<PathBuf>,
+    /// The folders of a demo and of Studio's own copy of it that were asked
+    /// about.
+    own_copies: HashSet<(PathBuf, PathBuf)>,
 }
 
 impl<'a> OwnFolders<'a> {
@@ -202,6 +205,7 @@ impl<'a> OwnFolders<'a> {
             in_doubt: HashSet::new(),
             sure: HashSet::new(),
             folders_in_doubt: HashSet::new(),
+            own_copies: HashSet::new(),
         }
     }
 
@@ -255,6 +259,34 @@ impl<'a> OwnFolders<'a> {
             self.sure.insert(copy.to_path_buf());
         }
         told.folders
+    }
+
+    /// Whether `copy`, which Studio made from `demo`, is that demo by now. Asked
+    /// about one copy for each two folders: a path that leads elsewhere does so
+    /// for all that is in it.
+    pub(super) fn is_the_demo_now(
+        &mut self,
+        (demo, root): (&Path, &Path),
+        (copy, backup): (&Path, &Path),
+        in_cloud: &mut dyn FnMut(&Path) -> bool,
+    ) -> bool {
+        if !is_one_name(demo, copy) {
+            return false;
+        }
+        let trees = where_they_part((demo, root), (copy, backup));
+        if let Some(&(told, _)) = self.trees.get(&trees)
+            && told != Folders::CantTell
+        {
+            return told == Folders::One;
+        }
+        let pair = Pair::Files {
+            demo,
+            copy,
+            may_open: !in_cloud(demo) && !in_cloud(copy),
+        };
+        let (demos, backups) = pair.folders();
+        let folders = (demos.to_path_buf(), backups.to_path_buf());
+        self.own_copies.insert(folders) && (self.ask)(&pair).folders == Folders::One
     }
 
     /// Whether `copy` may be a demo, once every demo was asked about.
@@ -397,6 +429,44 @@ mod tests {
             false => told(Folders::Apart, false),
         });
         assert_eq!(in_doubt, [true, false, true, false]);
+    }
+
+    #[test]
+    fn a_doubt_in_one_backup_folder_marks_no_other() {
+        let files = [("x/a.dem", "one/a.dem"), ("y/b.dem", "two/b.dem")];
+        let (_, in_doubt) = doubts(&files, &mut |pair| match is_copy(pair, "a.dem") {
+            true => told(Folders::CantTell, true),
+            false => told(Folders::Apart, true),
+        });
+        assert_eq!(in_doubt, [true, false]);
+    }
+
+    #[test]
+    fn one_of_studios_own_copies_is_asked_about_for_each_two_folders() {
+        for (folders, asks) in [
+            (Folders::CantTell, 2),
+            (Folders::Apart, 2),
+            (Folders::One, 1),
+        ] {
+            let mut asked = 0;
+            let mut ask = |_: &Pair<'_>| {
+                asked += 1;
+                told(folders, false)
+            };
+            let mut own = OwnFolders::new(&mut ask);
+            let mut is_one = false;
+            for name in ["a.dem", "b.dem", "x/a.dem", "x/b.dem"] {
+                let demo = Path::new("/demos").join(name);
+                let copy = Path::new("/usb").join(name);
+                let found = (demo.as_path(), Path::new("/demos"));
+                is_one = own.is_the_demo_now(found, (&copy, Path::new("/usb")), &mut |_| false);
+                if is_one {
+                    break;
+                }
+                assert!(!own.is_in_doubt(&copy));
+            }
+            assert_eq!((is_one, asked), (folders == Folders::One, asks));
+        }
     }
 
     #[test]

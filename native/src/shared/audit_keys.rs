@@ -10,7 +10,7 @@ use hl_demo_auditor::KeyCache;
 
 use crate::log_markdown;
 use crate::messages::audit_keys as messages;
-use crate::sys::file_in_use::retry_while_in_use;
+use crate::sys::file_in_use::{retry_replace_in_use, retry_while_in_use};
 
 /// The cache saved at `file`, which knows another stick at the same letter from
 /// the one it read; empty when there is none, or none that can be read.
@@ -26,7 +26,7 @@ pub fn load(file: &Path) -> KeyCache {
 /// Saves what `cache` learned to `file`. What a failed save leaves out is saved
 /// by the next one.
 pub fn save(cache: &mut KeyCache, file: &Path) {
-    match retry_while_in_use(|| cache.save(file)) {
+    match retry_replace_in_use(|| cache.save(file)) {
         Ok(None) => {}
         Ok(Some(aside)) => log_markdown(&messages::set_aside(file.display(), aside.display())),
         Err(e) => log_markdown(&messages::not_saved(file.display(), e)),

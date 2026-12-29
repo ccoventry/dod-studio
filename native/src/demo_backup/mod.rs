@@ -300,6 +300,11 @@ fn judge_copies(
     let links_possible = !beside_the_demos(roots, backups).is_empty();
     // The copies Studio made of the very demo they are listed for.
     let mut own_copies: HashSet<(String, String)> = HashSet::new();
+    let mut is_the_demo =
+        |made_from_it: bool, demo: (&Path, &Path), copy: (&Path, &Path)| match made_from_it {
+            true => own.is_the_demo_now(demo, copy, in_cloud),
+            false => own.tell(demo, copy, in_cloud) == Folders::One,
+        };
     let mut judged = Vec::new();
     for demo in demos {
         if is_cancelled() {
@@ -317,8 +322,9 @@ fn judge_copies(
             let found_in = (root_of(&demo.path, roots), root_of(&copy.path, backups));
             if copy.made_from_it {
                 own_copies.insert((text(&demo.path), text(&copy.path)));
-            } else if let (Some(root), Some(backup)) = found_in
-                && own.tell((&demo.path, root), (&copy.path, backup), in_cloud) == Folders::One
+            }
+            if let (Some(root), Some(backup)) = found_in
+                && is_the_demo(copy.made_from_it, (&demo.path, root), (&copy.path, backup))
             {
                 let (folder, backup) = where_they_part((&demo.path, root), (&copy.path, backup));
                 return Err(BackupError::OneFolder {
@@ -441,12 +447,18 @@ fn list_files(
     let in_backup = |path: &Path| of_backups.iter().any(|backup| path.starts_with(backup));
     found.demos.retain(|demo| !in_backup(demo));
     let picked: Vec<&Path> = roots.iter().map(|r| r.given.as_path()).collect();
-    let test_demos = TestDemoFilter::saved(&picked).take_out(&mut found.demos);
+    let test_filter = TestDemoFilter::saved(&picked);
+    let test_demos = test_filter.take_out(&mut found.demos);
     if test_demos > 0 {
         let line = crate::messages::test_demos::left_out(test_demos, "the backup check");
         log_markdown(&line);
     }
     let mut copies = walk(backups);
+    // Uncounted: a test removes its demos, so one is no backup of a player's.
+    if !test_filter.lists_test_demos() {
+        let picked: Vec<&Path> = backups.iter().map(|b| b.given.as_path()).collect();
+        TestDemoFilter::saved(&picked).take_out(&mut copies.demos);
+    }
     // A link to a folder that is listed itself was looked in there. One in a
     // backup folder that leads to the demos stays named: no backup is there.
     let is_listed = |folder: &Path, listed: &[&[Root]]| {

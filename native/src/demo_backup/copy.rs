@@ -601,11 +601,15 @@ impl CopyJob<'_, '_> {
         let Some(root) = self.layout.folder_of(source) else {
             return Ok(());
         };
-        if self.is_made_from(to, source) {
-            return Ok(());
-        }
+        let is_own_copy = self.is_made_from(to, source);
         let CopyTools { own, in_cloud, .. } = &mut *self.tools;
-        match own.tell((source, root), (to, self.backup), *in_cloud) {
+        let (demo, copy) = ((source, root), (to, self.backup));
+        let told = match is_own_copy {
+            true if own.is_the_demo_now(demo, copy, *in_cloud) => Folders::One,
+            true => Folders::Apart,
+            false => own.tell(demo, copy, *in_cloud),
+        };
+        match told {
             Folders::Apart => Ok(()),
             Folders::One => Err(CopyError::LeadsBack(
                 to.parent().unwrap_or(self.backup).to_path_buf(),

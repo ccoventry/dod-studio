@@ -44,7 +44,7 @@ pub struct FolderCopy {
     /// When all of the backup file was last read, in seconds since 1970. `None`
     /// when it wasn't, or for a short one of which that isn't known.
     pub read_whole_at: Option<u64>,
-    /// Studio made it from the demo at this path, so it is another file.
+    /// Studio made it from the demo at this path, so it was another file then.
     pub made_from_it: bool,
 }
 

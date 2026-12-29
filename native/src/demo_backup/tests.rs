@@ -7,7 +7,7 @@ use super::copy::{CopyTools, copy_demos_with};
 use super::own_folder::OwnFolders;
 use super::*;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
-use crate::shared::partial_copy::PARTIAL_SUFFIX;
+use crate::shared::partial_copy::{CHUNK_BYTES, PARTIAL_SUFFIX};
 use crate::sys::one_folder::Folders as Answer;
 use crate::test_support::Scratch;
 
@@ -140,6 +140,24 @@ impl Folders {
             progress,
         };
         copy_demos_with(request, &roots, &backup, &mut tools)
+    }
+
+    /// Copies `demos` on drives that say `told` of any two files.
+    fn copy_told(&self, demos: &[&Path], told: Answer, cache: &mut KeyCache) -> CopyReport {
+        let request = self.request(demos);
+        let mut ask = |_: &Pair<'_>| of_trees(told);
+        let mut tools = CopyTools {
+            free: &|_| None,
+            in_cloud: &mut |_| false,
+            own: OwnFolders::new(&mut ask),
+            cache,
+            cache_file: &self.cache_file(),
+            cancel: &AtomicBool::new(false),
+            progress: &mut |_| {},
+        };
+        let roots = outermost_roots(&request.folders);
+        let backup = outermost_roots(std::slice::from_ref(&request.backup));
+        copy_demos_with(&request, &roots, &backup, &mut tools)
     }
 
     /// Links `link` to the folder `target`.
@@ -861,24 +879,11 @@ fn a_file_in_the_way_that_is_or_may_be_the_demo_is_no_copy() {
     let f = Folders::new("own_in_the_way");
     let demo = f.write("demos/a.dem", &long_demo(1));
     f.write("backup/demos/a.dem", &long_demo(1));
-    let request = f.request(&[&demo]);
     for (told, why) in [
         (Answer::One, "another path"),
         (Answer::CantTell, "may be the demo itself"),
     ] {
-        let mut ask = |_: &Pair<'_>| of_trees(told);
-        let mut tools = CopyTools {
-            free: &|_| None,
-            in_cloud: &mut |_| false,
-            own: OwnFolders::new(&mut ask),
-            cache: &mut KeyCache::default(),
-            cache_file: &f.cache_file(),
-            cancel: &AtomicBool::new(false),
-            progress: &mut |_| {},
-        };
-        let roots = outermost_roots(&request.folders);
-        let backup = outermost_roots(std::slice::from_ref(&request.backup));
-        let report = copy_demos_with(&request, &roots, &backup, &mut tools);
+        let report = f.copy_told(&[&demo], told, &mut KeyCache::default());
         assert_eq!(report.copied, []);
         assert!(report.failed[0].why.contains(why), "{report:?}");
     }
@@ -898,21 +903,9 @@ fn a_backup_folder_on_the_drive_of_the_demos_is_named() {
 fn a_copy_studio_made_is_sure_where_the_drives_do_not_tell() {
     let f = Folders::new("own_sure");
     let demo = f.write("demos/a.dem", &long_demo(1));
-    let request = f.request(&[&demo]);
-    let roots = outermost_roots(&request.folders);
-    let backup = outermost_roots(std::slice::from_ref(&request.backup));
     let copy = || {
-        let mut ask = |_: &Pair<'_>| of_trees(Answer::CantTell);
-        let mut tools = CopyTools {
-            free: &|_| None,
-            in_cloud: &mut |_| false,
-            own: OwnFolders::new(&mut ask),
-            cache: &mut audit_keys::load(&f.cache_file()),
-            cache_file: &f.cache_file(),
-            cancel: &AtomicBool::new(false),
-            progress: &mut |_| {},
-        };
-        copy_demos_with(&request, &roots, &backup, &mut tools)
+        let mut cache = audit_keys::load(&f.cache_file());
+        f.copy_told(&[&demo], Answer::CantTell, &mut cache)
     };
     assert!(copy().copied[0].made);
     let scan = f.scan_told(|_| Answer::CantTell).unwrap();
@@ -932,18 +925,130 @@ fn a_copy_studio_made_is_sure_where_the_drives_do_not_tell() {
     assert_eq!(in_doubt, [false, true]);
 }
 
+/// Either path can lead elsewhere since: the demos' share set to the backup's
+/// folder, or the backup's letter to the demos'.
+#[test]
+fn a_copy_studio_made_that_is_the_demo_by_now_is_refused() {
+    let f = Folders::new("own_by_now");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    assert!(f.copy(&[&demo]).copied[0].made);
+    let one = |pair: &Pair<'_>| match pair {
+        Pair::Files { .. } => Answer::One,
+        Pair::Folders(..) => Answer::Apart,
+    };
+    assert_eq!(
+        f.scan_told(one),
+        Err(BackupError::OneFolder {
+            folder: f.path("demos"),
+            backup: f.path("backup/demos"),
+            is_inside: false,
+        })
+    );
+    let mut cache = audit_keys::load(&f.cache_file());
+    let report = f.copy_told(&[&demo], Answer::One, &mut cache);
+    assert!(report.failed[0].why.contains("another path"), "{report:?}");
+}
+
+#[test]
+fn a_hard_link_to_the_demo_is_no_copy_even_if_studio_made_it() {
+    let f = Folders::new("own_hard_link");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.copy(&[&demo]);
+    assert_eq!(f.backed_up(), [("demos/a.dem".into(), true)]);
+    // Put back as a link to its backup, as some tools do to save room.
+    fs::remove_file(&demo).unwrap();
+    fs::hard_link(f.path("backup/demos/a.dem"), &demo).unwrap();
+    assert_eq!(f.backed_up(), [("demos/a.dem".into(), false)]);
+}
+
+/// Copies the demo again where the drives can't tell, with `backup/demos/a.dem`
+/// in the way, remembered as made from `made_from` on the drive `then` names.
+fn copy_with_proof(tag: &str, made_from: &str, then: fn(&Path) -> Option<u32>) -> CopyReport {
+    let f = Folders::new(tag);
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/demos/a.dem", &long_demo(1));
+    let mut hasher = hl_demo_auditor::ContentHasher::new(long_demo(1).len() as u64);
+    hasher.update(&long_demo(1));
+    let mut before = KeyCache::default().by_drive(then);
+    before.remember_copy_of(
+        &hl_demo_auditor::canonical_unopened(&copy),
+        hl_demo_auditor::stamp_unopened(&copy).unwrap(),
+        hasher.finish().unwrap(),
+        &fs::canonicalize(f.path("demos")).unwrap().join(made_from),
+    );
+    before.save(&f.cache_file()).unwrap();
+    let mut cache = KeyCache::load(&f.cache_file()).by_drive(|_| Some(1));
+    f.copy_told(&[&demo], Answer::CantTell, &mut cache)
+}
+
+#[test]
+fn the_proof_of_one_demo_is_none_for_another_when_copying() {
+    let of_it = copy_with_proof("proof_own", "a.dem", |_| Some(1));
+    assert_eq!(of_it.copied.len(), 1, "{of_it:?}");
+    let of_another = copy_with_proof("proof_other", "old/a.dem", |_| Some(1));
+    assert!(
+        of_another.failed[0].why.contains("may be the demo itself"),
+        "{of_another:?}"
+    );
+}
+
+/// It may be of another stick that was at the backup's letter.
+#[test]
+fn a_proof_without_its_drive_is_none() {
+    let report = copy_with_proof("proof_no_drive", "a.dem", |_| None);
+    assert!(
+        report.failed[0].why.contains("may be the demo itself"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_folder_inside_the_demos_is_named_as_such() {
+    let f = Folders::new("own_inside");
+    f.write("demos/league/a.dem", &long_demo(1));
+    f.write("backup/a.dem", &long_demo(1));
+    let one = |pair: &Pair<'_>| match pair {
+        Pair::Files { .. } => Answer::One,
+        Pair::Folders(..) => Answer::Apart,
+    };
+    assert_eq!(
+        f.scan_told(one),
+        Err(BackupError::OneFolder {
+            folder: f.path("demos/league"),
+            backup: f.path("backup"),
+            is_inside: true,
+        })
+    );
+}
+
+/// `docs/pr_rules.md`: a test's copy of a player's demo goes when it is done.
+#[test]
+fn a_test_demo_is_no_backup_of_a_players() {
+    let f = Folders::new("test_backup");
+    f.write("demos/a.dem", b"HLDEMO one");
+    f.write("backup/dod/dstest/dstest_a.dem", b"HLDEMO one");
+    let scan = f.scan();
+    assert_eq!((&scan.demos[0].copies[..], scan.test_demos), (&[][..], 0));
+    // Of demos in a picked test folder it is one.
+    f.write("dstest/a.dem", b"HLDEMO one");
+    let scan = f.scan_of(&["dstest"], &["backup"]).unwrap();
+    assert_eq!(scan.demos[0].copies.len(), 1);
+}
+
 #[test]
 fn a_demo_changed_while_its_copy_is_compared_is_not_remembered() {
     let f = Folders::new("changed_compared");
     let demo = f.write("demos/a.dem", &long_demo(1));
     f.write("backup/demos/a.dem", &long_demo(1));
     let request = f.request(&[&demo]);
-    // The second file read is the one in the backup.
-    let mut files_read = 0;
+    // The demo is read first, with one call before its chunks; the call after
+    // them starts the file in the backup.
+    let calls_for_a_file = 1 + long_demo(1).len().div_ceil(CHUNK_BYTES);
+    let mut calls = 0;
     let mut progress = |p: &CopyProgress| {
         assert_eq!(p.step, CopyStep::Comparing);
-        files_read += usize::from(p.done_bytes == 0);
-        if files_read == 2 {
+        calls += 1;
+        if calls == calls_for_a_file + 1 {
             let mut other = long_demo(1);
             other[1024 * 1024] ^= 1;
             fs::write(&demo, &other).unwrap();

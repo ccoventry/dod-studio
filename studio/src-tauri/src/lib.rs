@@ -173,25 +173,7 @@ pub fn run() {
     // empty location and hand the user a default config.
     let migration = native::shared::paths::migrate_legacy_appdata_dir();
     if migration.did_something() {
-        native::log_markdown(&format!(
-            "📁 **Settings** — moved {} from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
-            native::utils::plural::counted(migration.moved.len(), "item", "items"),
-            native::shared::paths::LEGACY_APPDATA_DIR_NAME,
-            native::shared::paths::APPDATA_DIR_NAME,
-            if migration.skipped.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "; left {} already present at the destination",
-                    migration.skipped.len()
-                )
-            },
-            if migration.failed.is_empty() {
-                String::new()
-            } else {
-                format!("; FAILED to move {:?}", migration.failed)
-            },
-        ));
+        native::log_markdown(&messages::settings::appdata_moved(&migration));
     }
 
     // The render manager starts from the export folders settings.json has,

@@ -50,8 +50,8 @@ pub struct KeyEntry {
     /// The serial number of the drive it was on ([`KeyCache::by_drive`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u32>,
-    /// The path of the demo that Studio made this new file from: at that path
-    /// it is another file ([`KeyCache::remember_copy_of`]).
+    /// The path of the demo that Studio made this new file from, so it was
+    /// another file then ([`KeyCache::remember_copy_of`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<PathBuf>,
 }
@@ -122,6 +122,8 @@ pub struct KeyCache {
     archive_changes: HashMap<String, Option<ArchiveEntry>>,
     seen: HashSet<String>,
     volumes: Volumes,
+    /// Where a file that couldn't be made out went, until a save has said so.
+    set_aside: Option<PathBuf>,
 }
 
 /// One save at a time in this process; the file is replaced whole.
@@ -156,17 +158,13 @@ fn read_file(file: &Path) -> io::Result<CacheFile> {
     Ok(cache)
 }
 
-/// [`read_file`] before `file` is written again. One that can't be made out is
-/// set aside first, and where to is answered; one that can't be read just now is an error, since it may
+/// [`read_file`] before `file` is written again, and whether it is one that
+/// can't be made out. One that can't be read just now is an error, since it may
 /// be fine a moment later.
-fn read_to_replace(file: &Path) -> io::Result<(CacheFile, Option<PathBuf>)> {
+fn read_to_replace(file: &Path) -> io::Result<(CacheFile, bool)> {
     match read_file(file) {
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-            let aside = file.with_file_name(BROKEN_NAME);
-            std::fs::rename(file, &aside)?;
-            Ok((CacheFile::default(), Some(aside)))
-        }
-        read => Ok((read?, None)),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok((CacheFile::default(), true)),
+        read => Ok((read?, false)),
     }
 }
 
@@ -335,8 +333,9 @@ impl KeyCache {
     }
 
     /// [`Self::remember_contents`] of a file Studio just made at `path` as a
-    /// copy of `demo`: a new file, so it is not the one at `demo`, however
-    /// alike the two are and whatever their drives say.
+    /// copy of `demo`: a new file, so it was not the one at `demo` then, also
+    /// where their drives can't tell. Drives that say it is that file by now
+    /// are right: either path can lead elsewhere since.
     pub fn remember_copy_of(
         &mut self,
         path: &Path,
@@ -344,7 +343,9 @@ impl KeyCache {
         hashes: ContentHashes,
         demo: &Path,
     ) {
-        self.remember_all(path, stamp, hashes, Some(demo.to_path_buf()));
+        // A path that is no text can't be saved, and would fail the whole save.
+        let copy_of = demo.to_str().map(PathBuf::from);
+        self.remember_all(path, stamp, hashes, copy_of);
     }
 
     fn remember_all(
@@ -445,14 +446,23 @@ impl KeyCache {
 
     /// Writes this run's changes over `file` as it is now. A hash someone
     /// else saved for the same unchanged file is kept when this run did not
-    /// learn it. An error leaves `file` as it was and keeps the changes for
-    /// another try. Answers where a file that couldn't be made out went.
+    /// learn it. After an error the changes are kept for another try. The first
+    /// save that works answers where a file that couldn't be made out went.
     pub fn save(&mut self, file: &Path) -> io::Result<Option<PathBuf>> {
+        self.save_by(file, |from, to| std::fs::rename(from, to))
+    }
+
+    /// [`Self::save`], giving files their names with `rename`.
+    fn save_by(
+        &mut self,
+        file: &Path,
+        rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Option<PathBuf>> {
         if !self.has_changes() {
             return Ok(None);
         }
         let _one_at_a_time = lock_or_recover(&SAVE_LOCK);
-        let (saved, set_aside) = read_to_replace(file)?;
+        let (saved, is_broken) = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
         for (key, change) in self.archive_changes.clone() {
@@ -519,10 +529,15 @@ impl KeyCache {
         written.write_all(&json)?;
         written.sync_all()?;
         drop(written);
-        std::fs::rename(&tmp, file)?;
+        if is_broken {
+            let aside = file.with_file_name(BROKEN_NAME);
+            rename(file, &aside)?;
+            self.set_aside = Some(aside);
+        }
+        rename(&tmp, file)?;
         self.changes.clear();
         self.archive_changes.clear();
-        Ok(set_aside)
+        Ok(self.set_aside.take())
     }
 }
 
@@ -906,6 +921,79 @@ mod tests {
         cache.save(&file).unwrap();
         let saved = KeyCache::load(&file).entry(demo, STAMP);
         assert_eq!(saved.and_then(|e| e.full), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another program can have the file open when the new one takes its place.
+    #[test]
+    fn what_a_failed_rename_did_not_save_is_saved_by_the_next() {
+        let dir = scratch("failed_rename");
+        let file = dir.join("audit_keys.json");
+        std::fs::write(&file, b"{\"version\":1,").unwrap();
+        let demo = Path::new("a.dem");
+        let mut cache = KeyCache::load(&file);
+        cache.remember_contents(demo, STAMP, WHOLE);
+        // The damaged one is set aside, and the new one can't take its place.
+        let refused = |from: &Path, to: &Path| match to == file {
+            true => Err(io::ErrorKind::PermissionDenied.into()),
+            false => std::fs::rename(from, to),
+        };
+        assert!(cache.save_by(&file, refused).is_err());
+        assert!(cache.has_changes());
+        // Told by the save that works, once.
+        let aside = dir.join(BROKEN_NAME);
+        assert_eq!(cache.save(&file).unwrap(), Some(aside));
+        let saved = KeyCache::load(&file).entry(demo, STAMP);
+        assert_eq!(saved.and_then(|e| e.full), Some(3));
+        cache.put(Path::new("b.dem"), STAMP, 1);
+        assert_eq!(cache.save(&file).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_stays_until_a_new_one_is_written() {
+        let dir = scratch("broken_stays");
+        let file = dir.join("audit_keys.json");
+        std::fs::write(&file, b"{\"version\":1,").unwrap();
+        std::fs::create_dir_all(dir.join("audit_keys.json.tmp")).unwrap();
+        let mut cache = KeyCache::load(&file);
+        cache.put(Path::new("a.dem"), STAMP, 1);
+        assert!(cache.save(&file).is_err());
+        assert!(file.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows allows such a folder name too; only here can the test write one.
+    #[cfg(unix)]
+    #[test]
+    fn a_demo_whose_path_is_no_text_costs_no_save() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = scratch("copy_of_no_text");
+        let file = dir.join("audit_keys.json");
+        let (copy, demo) = (
+            Path::new("copy.dem"),
+            std::ffi::OsStr::from_bytes(b"d\xff/a.dem"),
+        );
+        let mut cache = KeyCache::load(&file);
+        cache.remember_copy_of(copy, STAMP, WHOLE, Path::new(demo));
+        cache.save(&file).unwrap();
+        let entry = KeyCache::load(&file).entry(copy, STAMP).unwrap();
+        assert_eq!((entry.full, entry.copy_of), (Some(3), None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// It may be of another stick that was at this letter.
+    #[test]
+    fn a_proof_without_its_drive_is_not_taken_over() {
+        let dir = scratch("proof_no_drive");
+        let file = dir.join("audit_keys.json");
+        let (copy, demo) = (Path::new("copy.dem"), Path::new("a.dem"));
+        let mut before = KeyCache::load(&file);
+        before.remember_copy_of(copy, STAMP, WHOLE, demo);
+        before.save(&file).unwrap();
+        let mut now = KeyCache::load(&file).by_drive(|_| Some(1));
+        now.remember_contents(copy, STAMP, WHOLE);
+        assert_eq!(now.entry(copy, STAMP).unwrap().copy_of, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

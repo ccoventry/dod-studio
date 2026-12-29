@@ -84,6 +84,12 @@ impl TestDemoFilter {
         }
     }
 
+    /// Whether the user asked for test-made demos: by the setting, or by
+    /// picking a test folder.
+    pub fn lists_test_demos(&self) -> bool {
+        self.shown || !self.picked_test_folders.is_empty()
+    }
+
     fn lists_everything_at(&self, path: &Path) -> bool {
         self.shown
             || self
@@ -220,6 +226,13 @@ mod tests {
         let mut files = vec![at("dstest/a.dem"), at("DSTEST/a.dem")];
         assert_eq!(filter.take_out(&mut files), 0);
         assert_eq!(files, [at("DSTEST/a.dem")]);
+    }
+
+    #[test]
+    fn test_demos_are_asked_for_by_the_setting_or_a_picked_test_folder() {
+        assert!(!TestDemoFilter::new(false, &[at("lan")]).lists_test_demos());
+        assert!(TestDemoFilter::new(false, &[at("lan"), at("dstest/a")]).lists_test_demos());
+        assert!(TestDemoFilter::new(true, &[at("lan")]).lists_test_demos());
     }
 
     #[test]

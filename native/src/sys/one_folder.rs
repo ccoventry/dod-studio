@@ -46,26 +46,30 @@ fn shows_in(folder: &Path, other: &Path) -> io::Result<bool> {
     }
 }
 
-/// Pairs of folders asked about already: a list of copies has a few, and a NAS
-/// with a bin of its own keeps every file made there.
+/// How often a pair that can't be told apart is asked about: a folder can be
+/// out of reach for a moment.
+pub const TRIES: usize = 3;
+
+/// Pairs of folders asked about already, and how often: a list of copies has a
+/// few, and a NAS with a bin of its own keeps every file made there.
 #[derive(Default)]
-pub struct KnownFolders(HashMap<(PathBuf, PathBuf), Folders>);
+pub struct KnownFolders(HashMap<(PathBuf, PathBuf), (Folders, usize)>);
 
 impl KnownFolders {
-    /// [`compare`], once for each pair of folders it can tell of.
+    /// [`compare`], once for each pair of folders it can tell of and [`TRIES`]
+    /// times for any other.
     pub fn compare(&mut self, a: &Path, b: &Path) -> Folders {
         self.compare_by(a, b, compare)
     }
 
     fn compare_by(&mut self, a: &Path, b: &Path, ask: impl Fn(&Path, &Path) -> Folders) -> Folders {
         let pair = (a.to_path_buf(), b.to_path_buf());
-        if let Some(&known) = self.0.get(&pair) {
+        let (known, tries) = self.0.get(&pair).copied().unwrap_or((Folders::CantTell, 0));
+        if known != Folders::CantTell || tries == TRIES {
             return known;
         }
         let answer = ask(a, b);
-        if answer != Folders::CantTell {
-            self.0.insert(pair, answer);
-        }
+        self.0.insert(pair, (answer, tries + 1));
         answer
     }
 }
@@ -165,5 +169,20 @@ mod tests {
         assert_eq!(ask(Folders::Apart), Folders::Apart);
         assert_eq!(ask(Folders::One), Folders::Apart);
         assert_eq!(asked.get(), 2);
+    }
+
+    /// Each question leaves two files in the bin of a NAS that has one.
+    #[test]
+    fn folders_that_can_not_tell_are_compared_three_times_at_most() {
+        let asked = std::cell::Cell::new(0);
+        let mut known = KnownFolders::default();
+        for _ in 0..10 {
+            let answer = known.compare_by(Path::new("a"), Path::new("b"), |_, _| {
+                asked.set(asked.get() + 1);
+                Folders::CantTell
+            });
+            assert_eq!(answer, Folders::CantTell);
+        }
+        assert_eq!(asked.get(), TRIES);
     }
 }
