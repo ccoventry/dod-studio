@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/src/tokens.css" />
     <link rel="stylesheet" href="/src/new_ui.css" />
     <link rel="stylesheet" href="/src/demos_page.css" />
+    <link rel="stylesheet" href="/src/clips_page.css" />
     <link rel="stylesheet" href="/src/pop_ups.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-str="NAV.APP_TITLE">DoD Studio</title>
@@ -165,6 +166,8 @@
                 <select id="review-covers-select" data-str-title="REVIEW.COVERS_TITLE" style="padding: 3px 6px; font-size: 12px; background: var(--surface-inset); color: var(--text-strong); border: 1px solid var(--border-mid); border-radius: 3px;">
                   <option value="all" data-str="REVIEW.COVERS_ALL">All</option>
                   <option value="unmarked" data-str="REVIEW.COVERS_UNMARKED">Unmarked</option>
+                  <!-- Offered by the new look only (likely_keeps_panel.js), which has its ticks. -->
+                  <option value="likely" data-str="REVIEW.COVERS_LIKELY" hidden>Likely Keeps</option>
                   <option value="keep" data-str="REVIEW.COVERS_KEEP">Keep</option>
                   <option value="maybe" data-str="REVIEW.COVERS_MAYBE">Maybe</option>
                   <option value="skip" data-str="REVIEW.COVERS_SKIP">Skip</option>

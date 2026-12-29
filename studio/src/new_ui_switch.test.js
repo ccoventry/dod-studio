@@ -3,9 +3,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ hookDllOverrideAllowed: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./page_shell.js', () => ({ createPageShell: vi.fn() }));
 vi.mock('./demos_page.js', () => ({ createDemosPage: vi.fn() }));
+vi.mock('./clips_page.js', () => ({ createClipsPage: vi.fn() }));
 vi.mock('./pop_ups.js', () => ({ createPopUps: vi.fn() }));
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createClipsPage } from './clips_page.js';
 import { createDemosPage } from './demos_page.js';
 import { createPageShell } from './page_shell.js';
 import { createPopUps } from './pop_ups.js';
@@ -14,6 +16,7 @@ import { applyNewUi, projectSummary, readNewUi, startNewUi } from './new_ui_swit
 let page;
 let shell;
 let demosPage;
+let clipsPage;
 let popUps;
 const app = () => ({ session: {}, getDemos: () => [], getTakeIndex: () => ({}), persist: vi.fn() });
 
@@ -28,6 +31,8 @@ beforeEach(() => {
   createPageShell.mockReturnValue(shell);
   demosPage = { show: vi.fn(), hide: vi.fn() };
   createDemosPage.mockReturnValue(demosPage);
+  clipsPage = { show: vi.fn(), hide: vi.fn() };
+  createClipsPage.mockReturnValue(clipsPage);
   popUps = { show: vi.fn(), hide: vi.fn() };
   createPopUps.mockReturnValue(popUps);
 });
@@ -60,6 +65,7 @@ describe('startNewUi', () => {
     expect(page['#new-ui-row'].style.display).toBe('');
     expect(shell.show).toHaveBeenCalledTimes(1);
     expect(demosPage.show).toHaveBeenCalledTimes(1);
+    expect(clipsPage.show).toHaveBeenCalledTimes(1);
     expect(popUps.show).toHaveBeenCalledTimes(1);
   });
 
@@ -75,6 +81,8 @@ describe('startNewUi', () => {
     expect(shell.hide).toHaveBeenCalledTimes(1);
     expect(demosPage.show).toHaveBeenCalledTimes(1);
     expect(demosPage.hide).toHaveBeenCalledTimes(1);
+    expect(clipsPage.show).toHaveBeenCalledTimes(1);
+    expect(clipsPage.hide).toHaveBeenCalledTimes(1);
     expect([popUps.show, popUps.hide].map((f) => f.mock.calls.length)).toEqual([1, 1]);
     expect(a.persist).toHaveBeenCalledTimes(2);
     expect(logFrontendEvent.mock.calls).toEqual([['New look turned on.'], ['New look turned off.']]);

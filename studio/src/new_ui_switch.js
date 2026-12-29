@@ -5,11 +5,12 @@
 // whatever is saved. Off by default.
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createClipsPage } from './clips_page.js';
+import { countPageClips } from './clips_page_logic.js';
 import { createDemosPage } from './demos_page.js';
 import { createPageShell } from './page_shell.js';
 import { createPopUps } from './pop_ups.js';
 import { STRINGS } from './strings.js';
-import { countClips } from './take_index.js';
 
 const BOX = '#config-new-ui';
 
@@ -37,25 +38,26 @@ export function projectSummary({ session, demos, takeIndex }) {
     unsaved: session.needsSavePrompt(),
     newer: session.newerProjectNote(),
     demos: demos.length,
-    clips: countClips(demos, takeIndex),
+    clips: countPageClips(demos, takeIndex),
   };
 }
 
 /**
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
- *   getTakeIndex(), reviewMode (review_mode.js's, for its count),
- *   and persist() to save the settings file.
+ *   getTakeIndex(), reviewMode (review_mode.js's, for its count), `clips` with what
+ *   else clips_page.js needs of the project, and persist() to save the settings file.
  */
-export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, persist }) {
+export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const demosPage = createDemosPage({ getDemos, reviewMode });
-  const popUps = createPopUps();
-  const show = () => { shell.show(); demosPage.show(); popUps.show(); };
-  const hide = () => { popUps.hide(); demosPage.hide(); shell.hide(); };
+  const demosPage = createDemosPage({ getDemos, reviewMode, persist });
+  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips }), createPopUps()];
+  const show = () => pages.forEach((page) => page.show());
+  // The frame last: the pages stand in it.
+  const hide = () => pages.toReversed().forEach((page) => page.hide());
   if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
