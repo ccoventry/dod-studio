@@ -124,7 +124,7 @@ pub(super) struct Blocks {
 
 /// Where a block's stages land on the clock the hook's batch runs on, in
 /// seconds: the times `runtime_batch` gives the ticks `schedule_clips`
-/// schedules.
+/// schedules, from the block's own kills.
 struct PlacedClip {
     speed_drop: f64,
     record_start: f64,
@@ -134,6 +134,7 @@ struct PlacedClip {
 
 impl PlacedClip {
     fn of(streak: &CaptureStreak, config: &PatcherConfig, demo_fps: f32, clock: &Clock) -> Self {
+        let clock = clock.of_clip(&block_kill_frames(streak));
         let window = clip_window(streak, &streak.frame_times, config, demo_fps);
         PlacedClip {
             speed_drop: clock.seconds(window.speed_drop_tick),
@@ -206,7 +207,10 @@ pub(super) fn cut_blocks(
         let prev_stop = last_kill_frame(previous);
         let next_start = first_kill_frame(&current);
         // A clock that starts again between the two (a map change) says
-        // nothing of how far apart they are.
+        // nothing of how far apart they are. One that has already run past
+        // the earlier clip's time again is not told apart: the hook, which
+        // goes by this clock alone, could not keep two such takes apart
+        // either.
         let placed = clock
             .filter(|clock| clock.seconds(prev_stop) <= clock.seconds(next_start))
             .map(|clock| {

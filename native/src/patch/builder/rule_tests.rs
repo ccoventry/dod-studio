@@ -320,9 +320,10 @@ fn edit_range(rng: &mut Rng, streak: &mut CaptureStreak) {
     }
 }
 
-/// One generated payload: one to three demos, one or two players each (two
-/// make it an HLTV demo), one to five highlights per player, placed against
-/// each other, in a shuffled order.
+/// One generated payload: one to three demos, one or two slots each (two
+/// make it an HLTV demo, now and then one player's before and after a
+/// reconnect), one to five highlights per slot, placed against each other, in
+/// a shuffled order.
 fn generated_payload(rng: &mut Rng, settings: &Settings) -> Vec<CaptureStreak> {
     const PLAYERS: [&str; 4] = ["m00cat", "Nifty", "stealthlol", "k4b00m"];
     let frames = frame_times();
@@ -331,8 +332,10 @@ fn generated_payload(rng: &mut Rng, settings: &Settings) -> Vec<CaptureStreak> {
     let mut previous_group_start: Option<i32> = None;
     for demo_idx in 0..rng.range(1, 3) {
         let demo = format!("D:/demos/generated_{demo_idx}.dem");
-        let players = rng.range(1, 2) as usize;
-        for (slot, name) in PLAYERS.iter().enumerate().take(players) {
+        let slots = rng.range(1, 2) as usize;
+        let reconnects = slots > 1 && rng.chance(25);
+        for slot in 0..slots {
+            let name = PLAYERS[if reconnects { 0 } else { slot }];
             let mut group: Vec<Vec<i32>> = Vec::new();
             for _ in 0..rng.range(1, 5) {
                 let mut kills = match (group.is_empty(), previous_group_start) {
@@ -348,7 +351,7 @@ fn generated_payload(rng: &mut Rng, settings: &Settings) -> Vec<CaptureStreak> {
                 if kills.is_empty() {
                     continue;
                 }
-                let mut streak = highlight(&demo, (name, slot), &kills, players > 1, &frames);
+                let mut streak = highlight(&demo, (name, slot), &kills, slots > 1, &frames);
                 if rng.chance(15) {
                     edit_range(rng, &mut streak);
                 }
@@ -529,28 +532,31 @@ fn every_highlight_is_in_exactly_one_take() {
     });
 }
 
-/// One chain job per demo and player (`blocks.rs`, `passes.rs`), holding
-/// only that demo and player's highlights, in the order their first
+/// One chain job per demo and player, and slot on an HLTV demo (`blocks.rs`,
+/// `passes.rs`), holding only their highlights, in the order their first
 /// highlights start (`group_highlights`).
 #[test]
-fn one_job_per_demo_and_player_in_start_order() {
+fn one_job_per_demo_player_and_slot_in_start_order() {
+    let key_of = |h: &CaptureStreak| {
+        let slot = h.spectated.then_some(h.player_index);
+        (h.source_demo.clone(), h.target_player.clone(), slot)
+    };
     check_every_case(|case| {
         let mut violations = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut previous_start = i32::MIN;
         for job in &case.jobs {
-            let key = (job.source_demo.as_str(), job.target_player.as_deref());
-            if !seen.insert(key) {
-                violations.push(format!("a second job for {key:?}"));
-            }
             let indices: Vec<usize> = job
                 .blocks
                 .iter()
                 .flat_map(|b| b.source_streak_indices.iter().copied())
                 .collect();
+            let key = key_of(&case.highlights[indices[0]]);
+            if !seen.insert(key.clone()) {
+                violations.push(format!("a second job for {key:?}"));
+            }
             for &idx in &indices {
-                let h = &case.highlights[idx];
-                if (h.source_demo.as_str(), h.target_player.as_deref()) != key {
+                if key_of(&case.highlights[idx]) != key {
                     violations.push(format!("highlight {idx} is in the job for {key:?}"));
                 }
             }
@@ -826,6 +832,18 @@ fn the_generated_payloads_cover_nested_touching_and_multi_demo_shapes() {
         })
         .count();
     let multi_demo = generated.iter().filter(|c| c.jobs.len() > 1).count();
+    let reconnected = generated
+        .iter()
+        .filter(|c| {
+            c.highlights.iter().any(|a| {
+                c.highlights.iter().any(|b| {
+                    a.source_demo == b.source_demo
+                        && a.target_player == b.target_player
+                        && a.player_index != b.player_index
+                })
+            })
+        })
+        .count();
     assert!(
         generated.len() >= 100,
         "{} generated cases",
@@ -834,4 +852,8 @@ fn the_generated_payloads_cover_nested_touching_and_multi_demo_shapes() {
     assert!(merged_takes >= 50, "{merged_takes} merged takes");
     assert!(nested >= 10, "{nested} cases with a nested highlight");
     assert!(multi_demo >= 50, "{multi_demo} cases with several jobs");
+    assert!(
+        reconnected >= 10,
+        "{reconnected} cases with a player in two slots"
+    );
 }

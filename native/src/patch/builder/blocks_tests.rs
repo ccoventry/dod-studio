@@ -232,6 +232,85 @@ fn clips_that_overlap_on_the_hooks_clock_share_a_take() {
     assert_eq!(jobs[0].blocks[0].source_streak_indices, vec![0, 1]);
 }
 
+/// When the batch file has `command` run, in order.
+fn times_of(commands: &[(f64, String)], command: &str) -> Vec<f64> {
+    let of_command = commands.iter().filter(|(_, c)| c == command);
+    of_command.map(|(at, _)| *at).collect()
+}
+
+/// A clip is timed from the kills it records: one 9 s before it that another
+/// player's clip records, or that its own Kill Range leaves out, takes
+/// nothing off its lead-in.
+#[test]
+fn a_kill_no_clip_records_does_not_shorten_a_clips_lead() {
+    let root = Scratch::new("unrecorded_neighbour");
+    let config = rolls_config(&root, CaptureMode::FrameSequence, DEFAULT_ROLLS);
+    let pair = uneven_pair(9.0, 1.15);
+
+    let mut two_players = pair.clone();
+    for streak in &mut two_players {
+        streak.spectated = true;
+    }
+    two_players[0].target_player = Some("Nifty".to_string());
+    two_players[0].player_index = 7;
+    let commands = timed_commands(&two_players, &config);
+    assert_eq!(times_of(&commands, "sys_record_start"), [495.0, 504.0]);
+    assert_eq!(times_of(&commands, "sys_record_stop"), [505.0, 514.0]);
+
+    let kill_range = CaptureStreak {
+        kills: vec![pair[0].kills[0].clone(), pair[1].kills[0].clone()],
+        kill_count: 2,
+        viewdemo_times: vec![500.0, 509.0],
+        start_index: 1,
+        end_index: 1,
+        ..pair[0].clone()
+    };
+    let commands = timed_commands(&[kill_range], &config);
+    assert_eq!(times_of(&commands, "sys_record_start"), [504.0]);
+}
+
+/// Nor does the clip before it, when that one is over in time; and the take's
+/// plan has the same lead-in as the batch file.
+#[test]
+fn a_short_trail_before_a_clip_leaves_it_its_whole_lead() {
+    let root = Scratch::new("short_trail_before");
+    let config = rolls_config(&root, CaptureMode::FrameSequence, (5.0, 1.0, 5.0, 1.0));
+    let highlights = uneven_pair(8.0, 1.15);
+
+    let commands = timed_commands(&highlights, &config);
+
+    assert_eq!(times_of(&commands, "sys_record_start"), [495.0, 503.0]);
+    let (jobs, _) = build_golden_batch(&highlights, &config);
+    let plan = jobs[0].blocks[1].plan.as_ref().unwrap();
+    assert_eq!(plan.kill_offsets_secs, [5.0]);
+    assert_eq!(plan.length_secs, 6.0);
+}
+
+/// 19 s apart, the rolls (10 s each side) overlap by a second on the clock,
+/// though not by frames.
+#[test]
+fn a_fast_forward_with_no_room_on_the_clock_is_left_out() {
+    let root = Scratch::new("no_room_to_fast_forward");
+    let config = rolls_config(&root, CaptureMode::FrameSequence, (5.0, 5.0, 5.0, 5.0));
+
+    let commands = timed_commands(&uneven_pair(19.0, 1.15), &config);
+
+    let stop = commands
+        .iter()
+        .position(|(_, c)| c == "sys_record_stop")
+        .unwrap();
+    let start = commands
+        .iter()
+        .rposition(|(_, c)| c == "sys_record_start")
+        .unwrap();
+    assert!(stop < start, "two takes");
+    let between: Vec<&str> = commands[stop..start]
+        .iter()
+        .map(|(_, c)| c.as_str())
+        .collect();
+    assert!(!between.contains(&"sys_fast_forward"), "{between:?}");
+}
+
 #[test]
 fn a_patched_batch_is_cut_by_ticks_which_it_plays_by() {
     let highlights = uneven_pair(9.5, 1.15);
@@ -247,7 +326,7 @@ fn a_patched_batch_is_cut_by_ticks_which_it_plays_by() {
 }
 
 /// Whatever the rate between two kills, the takes the hook runs neither
-/// overlap nor hold any fast-forward.
+/// overlap nor hold any fast-forward, and have the whole lead and trail.
 #[test]
 fn takes_stay_apart_and_at_normal_speed_at_any_frame_rate() {
     let root = Scratch::new("uneven_sweep");
@@ -265,7 +344,22 @@ fn takes_stay_apart_and_at_normal_speed_at_any_frame_rate() {
                 for tenths in (10..240).step_by(3) {
                     let gap = tenths as f32 / 10.0;
                     let commands = timed_commands(&uneven_pair(gap, rate), &config);
-                    faults.extend(take_faults(&commands, separation).into_iter().map(|f| {
+                    let mut found = take_faults(&commands, separation);
+                    let starts = times_of(&commands, "sys_record_start");
+                    let stops = times_of(&commands, "sys_record_stop");
+                    let second_kill = 500.0 + f64::from(gap);
+                    let lead = if starts.len() == 2 {
+                        second_kill
+                    } else {
+                        500.0
+                    } - starts[starts.len() - 1];
+                    let trail = stops[stops.len() - 1] - second_kill;
+                    for (name, got, asked) in [("lead", lead, rolls.0), ("trail", trail, rolls.1)] {
+                        if (got - f64::from(asked)).abs() > 0.02 {
+                            found.push(format!("the last take's {name} is {got} s"));
+                        }
+                    }
+                    faults.extend(found.into_iter().map(|f| {
                         format!("{mode:?}, rolls {rolls:?}, rate {rate}, {gap} s apart: {f}")
                     }));
                 }

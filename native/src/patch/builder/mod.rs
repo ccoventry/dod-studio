@@ -597,11 +597,12 @@ fn primer_job(
     (job, alias_line)
 }
 
-/// Builds chain job `job_idx` from one planned pass (one demo and player's
-/// highlights, already cut into blocks): routes each block to a drive in
-/// `drives`, schedules every clip, and appends the job's route and `_next`
-/// aliases to `helper_cfg`. Errors when a block fits on no drive or a
-/// capture directory's path can't be made absolute.
+/// Builds chain job `job_idx` from one planned pass (the highlights of one
+/// demo and player, and slot on an HLTV demo, already cut into blocks):
+/// routes each block to a drive in `drives`, schedules every clip, and
+/// appends the job's route and `_next` aliases to `helper_cfg`. Errors when a
+/// block fits on no drive or a capture directory's path can't be made
+/// absolute.
 fn chain_job(
     batch: &BatchContext,
     job_idx: usize,
@@ -786,11 +787,12 @@ fn schedule_clips(
         }
 
         // On the clock the hook records on (`viewdemo_clock`), from the
-        // same highlights `runtime_batch` builds it from: `frame_times`
-        // stops at the demo's loading segment and never reaches a clip's
-        // frames.
-        let clock =
-            crate::patch::viewdemo_clock::clock_for(&streak.source_demo, batch.highlights).ok();
+        // same highlights and kills `runtime_batch` builds it from:
+        // `frame_times` stops at the demo's loading segment and never
+        // reaches a clip's frames.
+        let clock = crate::patch::viewdemo_clock::clock_for(&streak.source_demo, batch.highlights)
+            .map(|clock| clock.of_clip(&cut.kill_frames[i]))
+            .ok();
         let timeline = kill_gaps::Timeline {
             frame_times,
             fps: demo_fps,

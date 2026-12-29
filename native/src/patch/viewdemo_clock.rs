@@ -8,8 +8,9 @@
 //! that says how many seconds lie between them: a tick is placed by the
 //! nearest kill of the same demo, that kill's `viewdemo` time plus the
 //! playback time between the two frames (the demo's average frame rate where
-//! `frame_times` don't reach). A later tick never gets an earlier time, or a
-//! clip's lines would run out of order. The take plan (#1084) reads its
+//! `frame_times` don't reach). A clip's own ticks are placed by the kills it
+//! records alone (`Clock::of_clip`), so its lead-in and trail are as long as
+//! asked whatever other kills are near. The take plan (#1084) reads its
 //! seconds here too, so a plan says what the batch actually scheduled.
 
 use std::path::Path;
@@ -36,7 +37,25 @@ pub(crate) struct Clock<'a> {
     fps: f64,
 }
 
-impl Clock<'_> {
+impl<'a> Clock<'a> {
+    /// The clock for one clip's ticks: `kill_frames`, the kills it records,
+    /// place them, and no other kill does. A neighbour's kill, at the demo's
+    /// average rate, would put the clip's lead-in or trail seconds off
+    /// where frames come faster or slower than that. The whole demo's clock
+    /// when none of these kills has a `viewdemo` time.
+    pub(crate) fn of_clip(&self, kill_frames: &[i32]) -> Clock<'a> {
+        let own = |a: &&Anchor| kill_frames.contains(&a.tick);
+        let mut anchors: Vec<Anchor> = self.anchors.iter().filter(own).copied().collect();
+        if anchors.is_empty() {
+            anchors.clone_from(&self.anchors);
+        }
+        Clock {
+            anchors,
+            frame_times: self.frame_times,
+            fps: self.fps,
+        }
+    }
+
     fn playback(&self, tick: i32) -> Option<f64> {
         usize::try_from(tick)
             .ok()
@@ -186,6 +205,14 @@ mod tests {
         assert_eq!(clock.seconds(1300), 53.0);
         assert_eq!(clock.seconds(1700), 55.0);
         assert_eq!(clock.seconds(2100), 59.0);
+    }
+
+    #[test]
+    fn a_clips_clock_goes_by_the_kills_it_records() {
+        let clock = clock(&[(1000, 50.0), (2000, 58.0), (3000, 83.0)]);
+        assert_eq!(clock.of_clip(&[2000]).seconds(1400), 52.0);
+        // Kills with no times of their own go by the demo's others.
+        assert_eq!(clock.of_clip(&[2500]).seconds(1400), clock.seconds(1400));
     }
 
     #[test]
