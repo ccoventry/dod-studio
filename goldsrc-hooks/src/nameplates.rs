@@ -50,11 +50,11 @@
 //! Off: one atomic load per entity in `HUD_AddEntity` and per render view,
 //! and one cvar read in `HUD_Redraw`. On: per frame, one `WorldToScreen`, one
 //! text measure, one or two boxes and one string per player drawn, and no
-//! allocation. Kept to the players in sight: one trace for a player whose head
-//! shows, five for one behind a wall, and for each of those five lines that
-//! meets something see-through first, one more and one per such thing, ten in
-//! all at most. Everything runs on the engine's thread; the only shared state
-//! is atomics.
+//! allocation. Kept to the players in sight, each player costs one to five
+//! lines, the first clear one ending it (one when the head shows, five behind
+//! a wall). A line is one trace; when something see-through comes first, one
+//! more and one per such thing, ten at most, so 50 a player at the very worst.
+//! Everything runs on the engine's thread; the only shared state is atomics.
 
 #![cfg_attr(
     not(target_arch = "x86"),

@@ -2,8 +2,8 @@
 //! API, the way DoD's own `client.dll` does it at `+0x4e45c`..`+0x4e4a6` (the
 //! same file on both engine builds): a point-hull `EV_PlayerTrace`, which says
 //! where the line stops and on which physent, and `EV_TraceTexture`, which
-//! names the texture there. The functions are the engine's own, reached through its table, so there is no `hw.dll` offset to keep per
-//! build.
+//! names the texture there. The functions are the engine's own, reached
+//! through its table, so there is no `hw.dll` offset to keep per build.
 //!
 //! The physents are the ones the engine set up for the frame, which demo
 //! playback does too: DoD's weather code makes the same calls every frame with
@@ -21,8 +21,8 @@ use crate::engine;
 /// per function in `event_api.h`'s order. `+0x4e472` pushes 2 and calls
 /// `+0x38`; `+0x4e48e` calls `+0x3c` with start, end, `PM_WORLD_ONLY`, -1
 /// and the trace; `+0x4e4a6` calls `+0x4c` with the trace's `ent` and the
-/// line, and compares the result with "sky". `+0x47cf` calls `+0x24` with a trace's `ent` and reads a
-/// physent back.
+/// line, and compares the result with "sky". `+0x47cf` calls `+0x24` with a
+/// trace's `ent` and reads a physent back.
 const EV_GET_PHYSENT: usize = 0x24;
 const EV_SET_TRACE_HULL: usize = 0x38;
 const EV_PLAYER_TRACE: usize = 0x3c;

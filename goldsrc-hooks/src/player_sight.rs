@@ -13,8 +13,9 @@
 //! `func_wall`). A brush entity the eye sees through doesn't: glass, fences,
 //! grates and foliage carry a see-through render mode, and the line goes on
 //! behind them ([`see_through`]). It goes past the whole entity, so a trunk
-//! standing behind leaves of the same entity doesn't hide anyone. Players and other models never do: the trace
-//! skips studio models, so a tank or a cart doesn't hide who stands behind it.
+//! standing behind leaves of the same entity doesn't hide anyone. Players and
+//! other models never do: the trace skips studio models, so a tank or a cart
+//! doesn't hide who stands behind it.
 //!
 //! A camera inside a wall sees nobody.
 
@@ -177,20 +178,21 @@ fn direction(from: [f32; 3], to: [f32; 3]) -> [f32; 3] {
 /// Whether the eye sees through a brush entity drawn with this render mode
 /// and amount. The alpha mode cuts holes only into a texture whose name starts
 /// with `{` (`has_holes`), so a crate or a trunk in that mode is as solid as a
-/// wall; adding to what's behind never hides it; the other modes blend, and
+/// wall, but at amount 0 it isn't drawn at all; adding to what's behind never hides it; the other modes blend, and
 /// near full amount nothing shows behind them.
 fn see_through(rendermode: i32, renderamt: i32, has_holes: impl FnOnce() -> bool) -> bool {
     match rendermode {
         RENDER_NORMAL => false,
-        RENDER_TRANS_ALPHA => has_holes(),
+        RENDER_TRANS_ALPHA => renderamt <= 0 || has_holes(),
         RENDER_TRANS_ADD => true,
         _ => renderamt < OPAQUE,
     }
 }
 
 /// Whether a texture in the alpha mode is one with holes. A line that starts
-/// inside the brush crosses no surface to name one; from in there the eye sees
-/// out, since the inside of a brush isn't drawn.
+/// deep inside the brush has no surface near to name one, and from in there
+/// the eye sees out, since the inside of a brush isn't drawn; within a few
+/// units of a surface, that one's texture decides.
 fn has_holes(texture: Option<&[u8]>, fraction: f32) -> bool {
     texture.map_or(fraction <= 0.0, |name| name.starts_with(b"{"))
 }
@@ -355,6 +357,7 @@ mod tests {
         assert!(plain(5, 255), "additive");
         assert!(see_through(4, 255, || true), "a fence or foliage texture");
         assert!(!plain(4, 255), "a crate in the same mode");
+        assert!(plain(4, 0), "an invisible clip");
     }
 
     #[test]
