@@ -291,7 +291,8 @@ fn learn_contents(
             Some((head, tail)) => {
                 // An entry without its tail keeps its place and what else it
                 // holds.
-                if cache.sure_entry(&file.canonical, stamp).is_none() {
+                let entry = cache.sure_entry(&file.canonical, stamp);
+                if entry.is_none_or(|e| e.head != head) {
                     cache.put(&file.canonical, stamp, head);
                 }
                 cache.set_tail(&file.canonical, stamp, tail);

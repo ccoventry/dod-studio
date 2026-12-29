@@ -905,6 +905,33 @@ fn a_bad_backup_is_saved_before_the_next_demo_is_read() {
     assert!(!report.not_saved);
 }
 
+/// The demo's record goes, so a Studio that starts again doesn't trust it.
+#[test]
+fn a_demo_that_went_bad_is_saved_before_the_next_one_is_read() {
+    let f = Folders::new("again_saves_demo");
+    let pairs = [1, 2].map(|i| {
+        let demo = f.write(&format!("demos/{i}.dem"), &long_demo(i));
+        let copy = f.write(&format!("backup/{i}.dem"), &long_demo(i));
+        with_copies(&demo, &[&copy])
+    });
+    read_again(&f, &pairs);
+    let (demo, copy) = (f.path("demos/1.dem"), f.path("backup/1.dem"));
+    spoil(&demo, &damaged());
+    let mut read =
+        |path: &Path, cancel: &AtomicBool, on_bytes: &mut dyn FnMut(u64)| match path == copy {
+            true => Err(ReadError::InUse(path.to_path_buf())),
+            false => ReadWhole::from_drive(path, cancel, on_bytes),
+        };
+    let mut known = None;
+    read_again_by(&f, &pairs, &mut read, &mut |p| {
+        if p.demo == 2 && known.is_none() {
+            let cache = audit_keys::load(&f.cache_file());
+            known = Some(ReadWhole::remembered(&demo, &cache).is_some());
+        }
+    });
+    assert_eq!(known, Some(false));
+}
+
 #[test]
 fn a_job_says_when_its_memory_was_not_saved() {
     let f = Folders::new("again_not_saved");
@@ -1014,4 +1041,51 @@ fn where_both_went_bad_neither_is_called_the_good_one() {
     assert_eq!(found(&report), [Found::Different]);
     assert!(whys(&report)[0].contains("Keep both"));
     assert_eq!(report.went_bad, Vec::<String>::new());
+}
+
+/// A bad sector that a repair of the drive replaced.
+#[test]
+fn a_copy_whose_start_went_bad_is_no_backup_at_any_later_check() {
+    let f = Folders::new("again_bad_start");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    read_again(&f, &pair);
+    read_again_by(&f, &pair, &mut bad_sector_in(&copy), &mut |_| {});
+    let mut start = long_demo(1);
+    start[100] ^= 1;
+    spoil(&copy, &start);
+    for _ in 0..2 {
+        assert_eq!(f.scan().demos[0].copies, []);
+    }
+}
+
+#[test]
+fn a_demo_and_copy_replaced_by_the_same_new_file_are_a_backup() {
+    let f = Folders::new("again_both_new");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    read_again(&f, &pair);
+    spoil(&demo, &damaged());
+    spoil(&copy, &damaged());
+    let report = read_again(&f, &pair);
+    assert_eq!(found(&report), [Found::Same]);
+    assert_eq!(report.went_bad, Vec::<String>::new());
+}
+
+/// Its drives don't tell the two apart, so that Studio made it is the proof.
+#[test]
+fn a_copy_studio_made_that_can_not_be_read_stays_its_own() {
+    let f = Folders::new("again_own_copy");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.copy(&[&demo]);
+    let copy = f.path("backup/demos/a.dem");
+    let pair = [with_copies(&demo, &[&copy])];
+    let report = read_again_by(&f, &pair, &mut bad_sector_in(&copy), &mut |_| {});
+    assert_eq!(found(&report), [Found::Unreadable]);
+    let cancel = AtomicBool::new(false);
+    let on_disk = &mut |_: &Path| false;
+    let report = compare_with(&f, &pair, Answer::CantTell, on_disk, &cancel, &mut |_| {});
+    assert_eq!(found(&report), [Found::Same]);
 }

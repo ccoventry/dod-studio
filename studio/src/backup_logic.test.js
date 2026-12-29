@@ -257,7 +257,7 @@ describe('Read Backups Again', () => {
     });
     expect([demoState(a), a.no_backup, demosToCopy([a])]).toEqual(['missing', ['Keep that copy.', 'Keep that copy.'], []]);
     expect(backupTotals([a]).wentBad).toBe(1);
-    expect(a.failed).toBeUndefined();
+    expect(a.went_bad_note).toBeFalsy();
     const report = { compared: ['x', 'y'].map((copy) => ({ demo: 'a', copy, found: 'demo_went_bad' })), went_bad: ['a'], failed: [] };
     expect(compareResultLine(report, '1.0 s', true)).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep its backup (see the list).');
   });
@@ -265,7 +265,14 @@ describe('Read Backups Again', () => {
   it('names a demo that went bad also when no backup was read after it', () => {
     const report = { compared: [], failed: [], in_cloud: [], went_bad: ['a'], cancelled: true, stopped: null };
     const [cut] = afterCompare([demo('a', [early])], report);
-    expect([demoState(cut), cut.went_bad, cut.failed]).toEqual(['whole', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    expect([demoState(cut), cut.went_bad, cut.went_bad_note]).toEqual(['whole', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    // It is listed first, and says so until it was repaired.
+    expect(listedDemos([demo('b'), cut]).map((d) => d.path)).toEqual(['a', 'b']);
+    const [later] = afterCompare([cut], { compared: [], failed: [], in_cloud: [], went_bad: [] });
+    expect([later.went_bad, later.went_bad_note]).toEqual([true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    const same = { demo: 'a', copy: early.path, found: 'same', read_whole_at: 9, why: null };
+    const [good] = afterCompare([cut], { compared: [same], failed: [], in_cloud: [], went_bad: [] });
+    expect([good.went_bad, good.went_bad_note, backupTotals([good]).wentBad]).toEqual([false, '', 0]);
     expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep its backup (see the list).');
     const [unread] = afterCompare([demo('a', [early])], { ...report, compared: [{ demo: 'a', copy: early.path, found: 'unreadable', why: 'x' }] });
     expect([demoState(unread), demosToCopy([unread])]).toEqual(['missing', []]);

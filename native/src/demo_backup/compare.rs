@@ -251,7 +251,7 @@ pub(super) fn compare_demos_with(
         job.at.file = file_name_of(Path::new(&demo.demo));
         job.at.done_bytes = job.finished_bytes;
         (job.tools.progress)(&job.at);
-        let compared = job.report.compared.len();
+        let (compared, went_bad) = (job.report.compared.len(), job.report.went_bad.len());
         match job.compare_one(demo, size) {
             Ok(()) => {}
             Err(Ended::Cancelled) => {
@@ -265,9 +265,10 @@ pub(super) fn compare_demos_with(
             }
         }
         job.finished_bytes += size;
-        // Unknown to a Studio that starts again, a bad copy counts as good.
+        // Unknown to a Studio that starts again, a bad file counts as good.
         let mut new = job.report.compared[compared..].iter();
-        if (i + 1) % DEMOS_PER_SAVE == 0 || new.any(|c| c.found != Found::Same) {
+        let is_bad = new.any(|c| c.found != Found::Same) || job.report.went_bad.len() > went_bad;
+        if is_bad || (i + 1) % DEMOS_PER_SAVE == 0 {
             job.save_cache();
         }
     }

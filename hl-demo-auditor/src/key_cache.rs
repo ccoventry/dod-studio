@@ -13,7 +13,7 @@
 //! missing or from another version starts it empty, and that costs the next
 //! scan time. For a backup that is only in the cloud by now it is the only
 //! proof there is (#1331), so what is remembered of a whole file stays until
-//! that file is known to be gone, and a file of this cache that can't be read
+//! that file is known to be gone, or not to be that any more, and a file of this cache that can't be read
 //! is never written over.
 
 use crate::volumes::Volumes;
@@ -578,7 +578,11 @@ impl KeyCache {
         };
         for key in gone_demos {
             if let Some(entry) = self.entries.remove(&key) {
-                self.changes.entries.insert(key, Change::Pruned(entry));
+                let change = match self.changes.entries.get(&key) {
+                    Some(Change::Replaced(_)) => Change::Forgot,
+                    _ => Change::Pruned(entry),
+                };
+                self.changes.entries.insert(key, change);
             }
         }
         for key in gone_zips {
@@ -1234,6 +1238,44 @@ mod tests {
         }
     }
 
+    /// The next job's walk missed the file.
+    #[test]
+    fn a_prune_leaves_nothing_of_what_was_forgotten() {
+        let dir = scratch("forgotten_pruned");
+        let file = dir.join("audit_keys.json");
+        let demos = ["a.dem", "b.dem"].map(|name| {
+            std::fs::write(dir.join(name), b"x").unwrap();
+            std::fs::canonicalize(dir.join(name)).unwrap()
+        });
+        let mut job = KeyCache::default();
+        job.remember_contents(&demos[0], STAMP, WHOLE);
+        job.save(&file).unwrap();
+        job.forget_contents(&demos[0]);
+        job.mark_seen(&demos[1]);
+        job.prune_unseen_under(std::slice::from_ref(&dir), &[], false);
+        job.save(&file).unwrap();
+        assert_eq!(KeyCache::load(&file).entry(&demos[0], STAMP), None);
+    }
+
+    #[test]
+    fn a_key_put_after_an_older_one_that_replaced_learns_from_that_one_only() {
+        let demo = Path::new("a.dem");
+        let file = scratch("replaced_older").join("audit_keys.json");
+        let mut saved = KeyCache::default();
+        saved.remember_contents(demo, STAMP, WHOLE);
+        saved.save(&file).unwrap();
+        let mut older = KeyCache::load(&file);
+        older.forget(demo);
+        older.put(demo, STAMP, 1);
+        older.set_tail(demo, STAMP, 7);
+        let mut job = KeyCache::default();
+        job.put(demo, STAMP, 1);
+        job.take_in(older.unsaved());
+        job.save(&file).unwrap();
+        let entry = KeyCache::load(&file).entry(demo, STAMP).unwrap();
+        assert_eq!((entry.tail, entry.full), (Some(7), None));
+    }
+
     #[test]
     fn a_copy_whose_contents_are_forgotten_is_still_the_one_studio_made() {
         let copy = Path::new("a.dem");
@@ -1241,7 +1283,10 @@ mod tests {
         job.remember_copy_of(copy, STAMP, WHOLE, Path::new("of.dem"));
         job.forget_contents(copy);
         let entry = job.entry(copy, STAMP).unwrap();
-        assert_eq!((entry.head, entry.full), (WHOLE.head, None));
+        assert_eq!(
+            (entry.head, entry.tail, entry.full),
+            (WHOLE.head, None, None)
+        );
         assert_eq!(entry.copy_of, Some(PathBuf::from("of.dem")));
         // Read again, it is remembered again.
         job.remember_contents(copy, STAMP, WHOLE);

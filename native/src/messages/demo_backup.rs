@@ -509,6 +509,7 @@ mod tests {
                 why: "why".into(),
             }],
             from_memory: 1,
+            went_bad: vec!["D:/c.dem".into()],
             ..CompareReport::default()
         };
         assert_eq!(
@@ -516,6 +517,7 @@ mod tests {
             [
                 "[demo backup] no sure backup: of D:/a.dem: E:/1.dem is bad",
                 "[demo backup] no sure backup: of D:/a.dem: E:/2.dem is bad",
+                "[demo backup] damaged, or changed with its old date: D:/c.dem",
                 "[demo backup] not compared: why",
                 "[demo backup] 1 file could only be compared with what Windows holds in memory: the drive takes no other read",
                 "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 unreadable or in doubt, 1 file not compared",

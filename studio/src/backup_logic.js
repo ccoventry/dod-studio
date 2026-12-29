@@ -70,9 +70,10 @@ export function countToReadAgain(demos) {
   return new Set(demosToReadAgain(demos).flatMap((d) => d.copies)).size;
 }
 
-/// The demos as the table lists them: by state, then as they were found.
+/// The demos as the table lists them: the ones that went bad, the others by
+/// state, then as they were found.
 export function listedDemos(demos) {
-  const rank = (d) => STATE_ORDER.indexOf(demoState(d));
+  const rank = (d) => (d.went_bad ? -1 : STATE_ORDER.indexOf(demoState(d)));
   return demos
     .map((demo, i) => ({ demo, i }))
     .sort((a, b) => rank(a.demo) - rank(b.demo) || a.i - b.i)
@@ -181,7 +182,8 @@ const WENT_BAD = 'demo_went_bad';
 /// The demos after a compare job: a copy with every byte the same counts as
 /// whole and comes first, one that may be the demo is in doubt, and one that is
 /// no backup is taken off, with its reason. A demo that went bad says so
-/// (`went_bad`) until the next check, which can't know it any more.
+/// (`went_bad`, with `went_bad_note` where no copy's line tells it) until it has
+/// a copy that is the same, or the next check, which can't know it any more.
 export function afterCompare(demos, report) {
   const failures = new Map();
   report.failed.forEach((f) => failures.set(f.path, [...(failures.get(f.path) ?? []), f.why]));
@@ -191,18 +193,18 @@ export function afterCompare(demos, report) {
   const wentBad = new Set(report.went_bad);
   return demos.map((demo) => {
     const compared = byDemo.get(demo.path) ?? [];
-    const went_bad = demo.went_bad || wentBad.has(demo.path);
-    const notes = [
-      wentBad.has(demo.path) && !compared.some((c) => c.found === WENT_BAD) && S.DEMO_WENT_BAD,
-      failures.has(demo.path) && S.notCompared(failures.get(demo.path).join(' ')),
-    ].filter(Boolean);
-    const failed = notes.length ? notes.join(' ') : demo.failed;
-    if (!compared.length) return { ...demo, went_bad, failed };
+    const has = (found) => compared.some((c) => c.found === found);
+    const isRepaired = has('same');
+    const went_bad = !isRepaired && (demo.went_bad || wentBad.has(demo.path));
+    const isUntold = wentBad.has(demo.path) && !has(WENT_BAD);
+    const went_bad_note = isRepaired ? '' : (isUntold && S.DEMO_WENT_BAD) || demo.went_bad_note;
+    const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path).join(' ')) : demo.failed;
+    if (!compared.length) return { ...demo, went_bad, went_bad_note, failed };
     const found = new Map(compared.map((c) => [c.copy, c]));
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
+    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, went_bad_note, failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
   });
 }
 
