@@ -169,8 +169,9 @@ is the complete list):
   name, 2 health bar, 3 both): while an HLTV demo plays (not POV), a
   name and/or a health bar over each player the game draws, from the record
   `client.dll` keeps per player (`g_PlayerExtraInfo`, `src/player_info.rs`).
-  A prototype (#1130); see `src/nameplates.rs` and
-  `docs/goldsrc_player_info.md`.
+  Through walls, or with `ds_spec_hide_info_behind_walls 1` only over the
+  players the camera has a clear line to (`src/player_sight.rs`). See
+  `src/nameplates.rs` and `docs/goldsrc_player_info.md` (#1130).
 - **Spectator target** (`ds_spec_target <player>`): puts the camera on
   a player by number, the one `ds_hud_deathmsg players` lists. Same doc.
 - **Spectator bars** (`ds_spec_hide_bars 1`): hides the two dark

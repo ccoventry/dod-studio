@@ -202,6 +202,11 @@ pub const AREAS: &[Area] = &[
                 "what to show over each player's head in an HLTV demo.",
                 PLAYER_INFO,
             ),
+            check(
+                console_name!("spec_hide_info_behind_walls"),
+                "Only over players in sight",
+                "no name or health over a player behind a wall, a door or a crate.",
+            ),
             choice(
                 console_name!("spec_xray_show"),
                 "X-ray",

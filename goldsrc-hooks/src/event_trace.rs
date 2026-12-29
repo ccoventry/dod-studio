@@ -40,6 +40,8 @@ const POINT_HULL: i32 = 2;
 /// `PM_STUDIO_IGNORE` (`pm_defs.h`): players and other studio models don't
 /// stop the line.
 const PM_STUDIO_IGNORE: i32 = 1;
+/// `PM_GLASS_IGNORE`: nor does anything in a render mode but the normal one.
+const PM_GLASS_IGNORE: i32 = 4;
 /// `EV_PlayerTrace`'s `ignore` for "every physent counts".
 const IGNORE_NONE: i32 = -1;
 /// See [`around`]: less than the 16-unit grid that texture extents snap to.
@@ -66,6 +68,28 @@ pub struct Stop {
     pub point: [f32; 3],
     /// The physent it stopped on; 0 is the world.
     pub physent: i32,
+}
+
+/// What a [`line`] goes past.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Past {
+    /// Players and other studio models, which it always goes past.
+    Models,
+    /// And this physent.
+    Physent(i32),
+    /// And every brush entity drawn in a render mode but the normal one.
+    RenderModes,
+}
+
+impl Past {
+    /// `EV_PlayerTrace`'s flags and `ignore`.
+    fn arguments(self) -> (i32, i32) {
+        match self {
+            Past::Models => (PM_STUDIO_IGNORE, IGNORE_NONE),
+            Past::Physent(physent) => (PM_STUDIO_IGNORE, physent),
+            Past::RenderModes => (PM_STUDIO_IGNORE | PM_GLASS_IGNORE, IGNORE_NONE),
+        }
+    }
 }
 
 /// One `event_api_s` slot as a function, or `None` while it is null.
@@ -105,11 +129,11 @@ pub fn drawn_view() -> Option<([f32; 3], [f32; 3])> {
     (length > 0.5).then_some((origin, forward))
 }
 
-/// Traces from `start` to `end`, past players and other studio models.
+/// Traces from `start` to `end`, going past what `past` says.
 ///
 /// `Ok(None)` when nothing is in the way; `Err(NoEngine)` when the engine's
 /// functions aren't there to ask.
-pub fn line(start: [f32; 3], end: [f32; 3]) -> Result<Option<Stop>, NoEngine> {
+pub fn line(start: [f32; 3], end: [f32; 3], past: Past) -> Result<Option<Stop>, NoEngine> {
     let api = api().ok_or(NoEngine)?;
     // Safety: the engine's live event API, slots pinned above.
     let (set_hull, player_trace) = unsafe {
@@ -119,6 +143,7 @@ pub fn line(start: [f32; 3], end: [f32; 3]) -> Result<Option<Stop>, NoEngine> {
         )
     };
     let (mut start, mut end) = (start, end);
+    let (flags, ignore) = past.arguments();
     let mut tr = [0u8; TR_SIZE];
     // Safety: the client's own call sequence (see the module doc); `tr` is
     // bigger than a `pmtrace_t`.
@@ -127,8 +152,8 @@ pub fn line(start: [f32; 3], end: [f32; 3]) -> Result<Option<Stop>, NoEngine> {
         player_trace(
             start.as_mut_ptr(),
             end.as_mut_ptr(),
-            PM_STUDIO_IGNORE,
-            IGNORE_NONE,
+            flags,
+            ignore,
             tr.as_mut_ptr(),
         );
     }
@@ -248,6 +273,13 @@ mod tests {
             let stop = read_stop(&trace(0.0, ent)).unwrap();
             assert_eq!((stop.fraction, stop.physent), (0.0, 0));
         }
+    }
+
+    #[test]
+    fn each_line_goes_past_what_it_is_told_to() {
+        assert_eq!(Past::Models.arguments(), (1, -1));
+        assert_eq!(Past::Physent(7).arguments(), (1, 7));
+        assert_eq!(Past::RenderModes.arguments(), (5, -1));
     }
 
     #[test]

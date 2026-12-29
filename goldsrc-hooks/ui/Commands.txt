@@ -23,6 +23,8 @@ SPECTATING (HLTV demos)
       Hide the HLTV proxy's on-screen messages.
   ds_spec_show_player_info 0-3
       What to show over each player's head while an HLTV demo plays (nothing in POV demos) (the players the game draws, so through walls too): 0 off, 1 the name, 2 a health bar, 3 both.
+  ds_spec_hide_info_behind_walls 0/1
+      With ds_spec_show_player_info on: only over the players the camera can see, not the ones behind a wall, a door or a crate. Glass, fences and foliage don't hide them. Default 0: through walls.
   ds_spec_xray_show 0-2
       X-ray, like CS:GO's GOTV, while a demo plays: 0 off, 1 players behind walls, crates and doors show through them as soft shapes in their team's colour, shaded and a little see-through (not behind fences, grates or foliage), 2 and players in view get a thin outline in their team's colour too (HLTV demos: everyone; POV demos: the players the recording carries).
   ds_spec_xray_allies_color "R G B"

@@ -37,7 +37,7 @@ use std::path::Path;
 
 use crate::commands::console_print;
 use crate::engine;
-use crate::event_trace;
+use crate::event_trace::{self, Past};
 use crate::names::console_name;
 use crate::texture_hires::{self, WorldHd};
 
@@ -187,7 +187,7 @@ fn shown_path(folder: &str, file: &str) -> String {
 fn trace() -> Option<Hit> {
     let (eye, forward) = event_trace::drawn_view()?;
     let end = std::array::from_fn(|i| eye[i] + forward[i] * REACH);
-    let stop = event_trace::line(eye, end).ok()??;
+    let stop = event_trace::line(eye, end, Past::Models).ok()??;
     let texture = event_trace::texture(stop, forward).map(|t| t.to_string_lossy().into_owned());
     let entity = (stop.physent != 0).then(|| {
         event_trace::physent(stop.physent).map_or_else(
