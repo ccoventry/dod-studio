@@ -145,7 +145,7 @@ What is still allowed:
 **The engine can't restart itself either** (#2354): a change of video mode ends
 in `_restart`, which starts the engine again inside the same `hl.exe`. On the
 pre-Anniversary build that game came back with none of our commands, so most
-likely without this refusal, while both DLLs were most likely still loaded.
+likely without this refusal, while both DLLs were still loaded.
 `src/restart_guard.rs` makes `_restart` do nothing and says what to do instead.
 
 Limits:

@@ -1,19 +1,19 @@
 //! Refuses `_restart`, the engine's restart of itself inside the running
 //! `hl.exe` (#2353, #2354, #2355).
 //!
-//! By the strings in `GameUI.dll`, Options > Video ends in it when the player
-//! picks another size or renderer: `_setvideomode`, `_setrenderer` and then
-//! this. The engine shuts down and starts again in the same process, with
-//! this DLL and HLAE's most likely still loaded but their changes gone. Seen
-//! in the 2026-12-24 tests, which typed those three commands, every time:
+//! Options > Video ends in it when the player picks another size or renderer:
+//! `_setvideomode`, `_setrenderer` and then this. The engine shuts down and
+//! starts again in the same process, with this DLL and HLAE's still loaded
+//! but their changes gone. Without this module, every time:
 //!
 //! - **pre-Anniversary:** the game comes back with no `ds_` and no `mirv_`
 //!   command, and nothing says so. `connect_guard` most likely goes with
 //!   them, and then nothing of ours stops that game from joining a server
 //!   (`docs/vac_safety.md`).
 //! - **25th Anniversary:** it crashes in this DLL about 2 seconds later.
-//! - **On a map (pre-Anniversary):** the engine saves the game, restarts and
-//!   stops on its own save with `Host_Error: PF_precache_model_I`.
+//! - **On a map, both builds:** the engine saves the game, restarts and stops
+//!   on its own save with `Host_Error: PF_precache_model_I`. The game does
+//!   this by itself too.
 //!
 //! Putting our changes back would not be enough: HLAE doesn't put its own
 //! back, so the game could neither record nor be told apart from one that
