@@ -176,10 +176,10 @@ impl ObsSession {
         // output resolution, FPS), so switching it changes exactly what
         // preflight is about to validate. From here every way out ends the
         // loan, a failed start's included, and OBS gets the user's setup back.
-        let loan = Loan::take(&cfg.address(), &cfg.password);
+        let mut loan = Loan::take_waiting(&cfg.address(), &cfg.password, &cancel)?;
         provision::ensure_dod_studio_setup(
             &mut client,
-            &loan,
+            &mut loan,
             game_width,
             game_height,
             capture_fps,
@@ -690,11 +690,11 @@ impl ObsSession {
     }
 
     /// Stops anything still recording and gives the user their own OBS setup
-    /// back ([`Loan`]).
-    pub fn finish(&mut self) {
+    /// back ([`Loan`]). Gives the warning for the user when that has to wait.
+    pub fn finish(&mut self) -> Option<String> {
         self.end_block();
         *lock_or_recover(&self.client) = None;
-        self.loan = None;
+        self.loan.take()?.give_back()
     }
 }
 

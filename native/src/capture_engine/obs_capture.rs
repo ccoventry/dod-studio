@@ -120,9 +120,12 @@ pub(super) fn finish(
     for marker in &rest {
         feed_marker(&mut session, marker, tx);
     }
-    session.finish();
+    let setup_waits = session.finish();
     for folder in session.take_salvaged() {
         let _ = tx.send(EngineEvent::ObsSalvaged(folder));
+    }
+    if let Some(warning) = setup_waits {
+        let _ = tx.send(EngineEvent::ObsSetupWaits(warning));
     }
     // Before the batch reports it ended, so the last clip's
     // totals reach the Last Batch panel.

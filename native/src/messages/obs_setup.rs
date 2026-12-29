@@ -3,6 +3,15 @@
 
 use std::fmt::Display;
 
+/// Why OBS can't be put back while an output runs.
+pub const BUSY: &str = "OBS is recording or streaming";
+
+/// `ObsError::InUse`.
+pub const IN_USE: &str = "another DoD Studio is using this OBS. Wait until it is done, or close it";
+
+pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — another DoD Studio is using this OBS, and puts \
+     your own profile, scene and sound back when it is done.";
+
 pub fn given_back(what: impl Display) -> String {
     format!("🎬 **OBS** — put your own setup back: {what}.")
 }
@@ -19,18 +28,39 @@ pub fn given_sound(input: &str) -> String {
     format!("`{input}` unmuted")
 }
 
-pub fn not_given_back_yet(e: impl Display) -> String {
+/// The log's line for the warnings below, which the window shows too.
+pub fn warning_line(warning: &str) -> String {
+    format!("⚠️ **OBS** — {warning}")
+}
+
+pub fn not_given_back_yet(why: impl Display) -> String {
     format!(
-        "⚠️ **OBS** — couldn't put your own profile, scene and sound back yet ({e}). DoD Studio \
-         does it the next time it connects to OBS. Before you stream or record with OBS, check \
-         that it is on your profile and scene and that your sound isn't muted."
+        "Couldn't put your own OBS profile, scene and sound back yet ({why}). DoD Studio does it \
+         the next time it uses OBS. Before you stream or record with OBS, check that it is on \
+         your profile and scene and that your sound isn't muted."
     )
 }
 
 pub fn waits_for_collection(collection: &str) -> String {
     format!(
-        "🎬 **OBS** — the scene and sound of your scene collection `{collection}` go back the \
-         next time DoD Studio connects with that collection open."
+        "The scene and sound of your OBS scene collection \"{collection}\" go back the next time \
+         DoD Studio uses OBS with that collection open."
+    )
+}
+
+/// OBS was found on DoD Studio's profile with nothing written down.
+pub fn already_on_ours(profile: &str) -> String {
+    format!(
+        "🎬 **OBS** — was already on DoD Studio's profile `{profile}`, probably since an earlier \
+         version, so DoD Studio can't put your own back. Pick your profile and scene in OBS once, \
+         and unmute your sound and mic if they are muted."
+    )
+}
+
+pub fn left_muted(inputs: impl Display) -> String {
+    format!(
+        "🎬 **OBS** — you set OBS back yourself since DoD Studio used it, so what is muted now \
+         stays muted: {inputs}."
     )
 }
 
@@ -41,6 +71,7 @@ pub fn part_refused(e: impl Display) -> String {
 pub fn file_failed(file: impl Display, err: impl Display) -> String {
     format!(
         "⚠️ **OBS** — couldn't use `{file}` ({err}), which holds your own OBS profile, scene and \
-         sound while DoD Studio uses OBS, so they may not be put back."
+         sound while DoD Studio uses OBS. If DoD Studio closes before it is done with OBS, they \
+         may not be put back."
     )
 }

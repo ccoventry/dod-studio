@@ -59,23 +59,24 @@ impl ObsConnectionReport {
     }
 }
 
-/// Tests the OBS connection, provisions dod-studio' own profile and scene,
-/// reports everything the settings panel shows, and puts OBS back on the
-/// user's own setup (`native::obs::Loan`).
+/// Tests the OBS connection and reports everything the settings panel shows.
 ///
-/// **Not read-only**, unlike its old contract — this is the "validated" hook
-/// point `obs::provision::ensure_dod_studio_setup` runs from (see that
-/// module's docs): creates/repairs the dod-studio profile, scene and sources
-/// if needed, switching into them while it does. Refuses first if OBS is already
-/// recording or streaming under whatever the user's own profile is, so this
-/// never mutates live state out from under something unrelated. Called on
-/// every proactive check (mode switch, startup, manual Test Connection
-/// click) as well as before a real batch — see main.js's
-/// `runObsConnectionTest`.
+/// **Not read-only with `set_up`** (Test Connection): it then creates or
+/// repairs the dod-studio profile, scene and sources, switches into them and
+/// puts OBS back (`obs::provision::try_setup`). Without it, only whether OBS
+/// can be reached and driven is asked: the check before a batch, which sets
+/// OBS up itself, so that OBS switches there and back once, not twice.
+/// Refuses first if OBS is already recording or streaming under whatever the
+/// user's own profile is, so this never mutates live state out from under
+/// something unrelated.
 ///
 /// `game_width`/`game_height`/`obs_capture_fps` are what the profile's video
 /// settings get set to.
 #[tauri::command]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is one the page sends by name"
+)]
 pub async fn obs_test_connection(
     host: String,
     port: u16,
@@ -84,6 +85,7 @@ pub async fn obs_test_connection(
     game_height: i32,
     obs_capture_fps: i32,
     obs_recording_quality: Option<String>,
+    set_up: bool,
 ) -> Result<ObsConnectionReport, String> {
     let quality = native::patch::ObsRecordingQuality::from_str_id(
         obs_recording_quality.as_deref().unwrap_or_default(),
@@ -128,20 +130,17 @@ pub async fn obs_test_connection(
             Ok(_) => {}
             Err(e) => return ObsConnectionReport::failed(e),
         }
-        // Ends with the check: OBS is back on the user's own setup when the
-        // report comes, unless a batch is using it.
-        let loan = native::obs::Loan::take(&url, &password);
-        if let Err(e) = native::obs::provision::ensure_dod_studio_setup(
-            &mut client,
-            &loan,
-            game_width,
-            game_height,
-            obs_capture_fps,
-            quality,
-        ) {
-            return ObsConnectionReport::failed(e);
-        }
-        let preflight = match client.preflight(game_width, game_height) {
+        let checked = if set_up {
+            native::obs::provision::try_setup(
+                &mut client,
+                (&url, &password),
+                (game_width, game_height, obs_capture_fps),
+                quality,
+            )
+        } else {
+            client.preflight(game_width, game_height)
+        };
+        let preflight = match checked {
             Ok(p) => p,
             Err(e) => return ObsConnectionReport::failed(e),
         };

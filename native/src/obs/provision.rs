@@ -31,8 +31,8 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::borrowed::{Books, Loan};
-use super::client::{ObsClient, ObsError};
+use super::borrowed::Loan;
+use super::client::{ObsClient, ObsError, ObsPreflight};
 use super::encoder::{self, AdvancedEncoder, ObsRecordingQuality};
 use crate::log_markdown;
 
@@ -62,10 +62,35 @@ const HL_WINDOW: &str = "Day of Defeat:SDL_app:hl.exe";
 /// every scene and would be mixed into the clips: muted while OBS is on loan.
 const USERS_SOUND_INPUTS: [&str; 2] = ["Desktop Audio", "Mic/Aux"];
 
+/// The profile settings OBS asks for a restart over when it switches between
+/// two profiles that differ in them (known from OBS, not measured here).
+const SOUND_SETTINGS: [&str; 2] = ["SampleRate", "ChannelSetup"];
+
+/// Test Connection: sets OBS up as a batch does, says what it found, and puts
+/// OBS back. While another [`Loan`] has OBS (a batch is running), it only
+/// says what it finds.
+///
+/// Callers must call `ObsClient::refuse_if_busy` first, as for
+/// [`ensure_dod_studio_setup`].
+pub fn try_setup(
+    client: &mut ObsClient,
+    (address, password): (&str, &str),
+    (width, height, fps): (i32, i32, i32),
+    quality: ObsRecordingQuality,
+) -> Result<ObsPreflight, ObsError> {
+    let Some(mut loan) = Loan::take(address, password) else {
+        return client.preflight(width, height);
+    };
+    ensure_dod_studio_setup(client, &mut loan, width, height, fps, quality)?;
+    let mut found = client.preflight(width, height)?;
+    found.warnings.extend(loan.give_back());
+    Ok(found)
+}
+
 /// Ensures the dod-studio-owned profile, scene, sources, video settings and
 /// mute state all exist and are correct — creating anything missing,
 /// repairing anything drifted — then switches into the profile and scene.
-/// What it changes of the user's is put back when the last `loan` ends.
+/// What it changes of the user's is put back when `loan` ends.
 ///
 /// `width`/`height`/`fps` are the game's own capture
 /// resolution and the OBS-mode output rate (the same "Capture FPS" field
@@ -78,7 +103,7 @@ const USERS_SOUND_INPUTS: [&str; 2] = ["Desktop Audio", "Mic/Aux"];
 /// unconditionally.
 pub fn ensure_dod_studio_setup(
     client: &mut ObsClient,
-    loan: &Loan,
+    loan: &mut Loan,
     width: i32,
     height: i32,
     fps: i32,
@@ -92,15 +117,18 @@ pub fn ensure_dod_studio_setup(
 /// `roots` (tests point it at a temporary folder).
 fn setup_with_config_roots(
     client: &mut ObsClient,
-    loan: &Loan,
+    loan: &mut Loan,
     width: i32,
     height: i32,
     fps: i32,
     quality: ObsRecordingQuality,
     roots: &[PathBuf],
 ) -> Result<(), ObsError> {
-    let mut books = loan.books();
-    let previous_profile = ensure_profile(client, &mut books)?;
+    // First, while nothing has changed: without the collection's name, its
+    // scene and mutes could not be put back.
+    let (_, collection) = client.scene_collections()?;
+    loan.drop_mutes_taken_back(client, &collection)?;
+    let previous_profile = ensure_profile(client, loan)?;
     // Before the video settings: rebuilding the outputs (see
     // ensure_recording_settings) switches profiles, which reloads the
     // profile's own canvas and frame rate. Best-effort: OBS still records if
@@ -116,15 +144,12 @@ fn setup_with_config_roots(
         ensure_on_own_profile(client)?;
     }
     client.set_video_settings(width, height, fps, 1)?;
-    // Only a key for what is put back: an OBS that won't tell gives the same
-    // empty one each time.
-    let (_, collection) = client.scene_collections().unwrap_or_default();
-    ensure_scene_and_sources(client, &mut books, &collection, width, height)?;
+    ensure_scene_and_sources(client, loan, &collection, width, height)?;
     for input in USERS_SOUND_INPUTS {
         // One already muted is the user's own doing, or is written down. One
         // that can't be asked isn't there (renamed or removed).
         if let Ok(false) = client.input_muted(input) {
-            books.muting(&collection, input);
+            loan.muting(&collection, input);
             // Best-effort — see set_input_mute's own doc comment.
             let _ = client.set_input_mute(input, true);
         }
@@ -134,12 +159,18 @@ fn setup_with_config_roots(
 
 /// Puts OBS on our profile, made first if it isn't there, and gives the one
 /// it was on when that was another.
-fn ensure_profile(client: &mut ObsClient, books: &mut Books) -> Result<Option<String>, ObsError> {
+fn ensure_profile(client: &mut ObsClient, loan: &mut Loan) -> Result<Option<String>, ObsError> {
     let (profiles, current) = client.profile_list()?;
     // Ahead of the create, which switches OBS to the new profile itself.
-    if current != PROFILE_NAME {
-        books.leaving_profile(&current);
-    }
+    let users_sound = if current != PROFILE_NAME {
+        loan.leaving_profile(&current);
+        sound_settings(client)
+    } else {
+        if !loan.owes_profile() {
+            log_markdown(&crate::messages::obs_setup::already_on_ours(PROFILE_NAME));
+        }
+        Vec::new()
+    };
     if !profiles.iter().any(|p| p == PROFILE_NAME) {
         client.create_profile(PROFILE_NAME)?;
         log_markdown(&crate::messages::obs_profile_created(PROFILE_NAME));
@@ -149,7 +180,34 @@ fn ensure_profile(client: &mut ObsClient, books: &mut Books) -> Result<Option<St
     }
     client.set_profile(PROFILE_NAME)?;
     log_markdown(&crate::messages::obs_profile_switched(PROFILE_NAME));
+    // OBS's question holds the switch up until the user answers it, which
+    // fails the check or batch. With the user's own sound settings in our
+    // profile, only the very first switch can ask, not the way back or any
+    // later one. Best-effort: at worst OBS asks.
+    let ours = sound_settings(client);
+    for (name, (users, ours)) in SOUND_SETTINGS.iter().zip(users_sound.iter().zip(&ours)) {
+        if users != ours {
+            let _ = client.set_profile_parameter("Audio", name, users);
+        }
+    }
     Ok(Some(current))
+}
+
+/// The current profile's [`SOUND_SETTINGS`], none when OBS won't tell.
+fn sound_settings(client: &mut ObsClient) -> Vec<String> {
+    let mut read = |name| effective_setting(client, "Audio", name);
+    let read: Result<_, _> = SOUND_SETTINGS.iter().map(|name| read(name)).collect();
+    read.unwrap_or_default()
+}
+
+/// A setting of the current profile: OBS's default where none is set.
+fn effective_setting(
+    client: &mut ObsClient,
+    category: &str,
+    name: &str,
+) -> Result<String, ObsError> {
+    let (current, default) = client.profile_parameter(category, name)?;
+    Ok(if current.is_empty() { default } else { current })
 }
 
 /// Switches back to `PROFILE_NAME` if OBS is on any other profile, and fails
@@ -263,8 +321,7 @@ fn ensure_recording_settings(
         .and_then(|enc| write_encoder_file(client, &enc, roots, &mut changed).then_some(enc));
     for (category, name, value) in recording_settings(&version, &default_encoder, advanced.as_ref())
     {
-        let (current, default) = client.profile_parameter(category, name)?;
-        let effective = if current.is_empty() { default } else { current };
+        let effective = effective_setting(client, category, name)?;
         if effective != value {
             client.set_profile_parameter(category, name, &value)?;
             changed.push(format!("{name} {effective} → {value}"));
@@ -343,7 +400,7 @@ fn write_encoder_file(
 
 fn ensure_scene_and_sources(
     client: &mut ObsClient,
-    books: &mut Books,
+    loan: &mut Loan,
     collection: &str,
     width: i32,
     height: i32,
@@ -361,7 +418,7 @@ fn ensure_scene_and_sources(
     if current == SCENE_NAME {
         return Ok(());
     }
-    books.leaving_scene(collection, &current);
+    loan.leaving_scene(collection, &current);
     client.set_scene(SCENE_NAME)?;
     log_markdown(&crate::messages::obs_scene_switched(SCENE_NAME));
     Ok(())
@@ -466,12 +523,10 @@ mod tests {
         roots: &[PathBuf],
     ) -> Result<Option<String>, ObsError> {
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        let loan = Loan::take(&obs.url, "");
-        let done = setup_with_config_roots(&mut client, &loan, 2560, 1440, 120, quality, roots);
-        let previous_profile = borrowed::owed_profile(&obs.url);
-        // Nothing owed any more, so the loan's end leaves the fake alone.
+        let mut loan = Loan::take(&obs.url, "").expect("nothing else uses the fake");
+        let done = setup_with_config_roots(&mut client, &mut loan, 2560, 1440, 120, quality, roots);
+        let previous_profile = loan.owed_profile_of_test();
         borrowed::remove_files(&obs.url);
-        drop(loan);
         done.map(|()| previous_profile)
     }
 

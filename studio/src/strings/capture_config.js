@@ -134,7 +134,7 @@ export const CAPTURE_CONFIG_STRINGS = {
         `Connected — OBS ${obsVersion} (obs-websocket ${websocketVersion})`,
     // Read-only — DoD Studio always targets its own fixed profile/scene, there
     // is nothing here for the user to change.
-    obsUsingSummary: (profile, scene) => `Using OBS profile "${profile}", scene "${scene}"`,
+    obsUsingSummary: (profile, scene) => `Records with OBS profile "${profile}", scene "${scene}"`,
     obsCanvasSummary: (canvas, output, fps) => `Canvas ${canvas}, output ${output} @ ${Math.round(fps)} fps`,
     obsRecordingToSummary: (directory) => `Recording to ${directory}`,
     obsMissingRequests: (requests) => `This OBS is missing: ${requests.join(', ')} — capture cannot run.`,

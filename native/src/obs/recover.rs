@@ -72,7 +72,7 @@ pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
     let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
     let recording = client.is_recording()?;
     if !recording {
-        give_back_leftovers(&cfg.address(), &cfg.password);
+        give_back_leftovers(&mut client, &cfg.address(), &cfg.password);
         return Ok(OrphanReport {
             recording: false,
             directory: String::new(),
@@ -111,12 +111,13 @@ pub fn recover(cfg: &ObsConfig) -> Result<Option<PathBuf>, ObsError> {
         });
     }
     let path = client.stop_record()?;
-    give_back_leftovers(&cfg.address(), &cfg.password);
     let video = fold_into_take(Path::new(&path), &dest).map_err(|detail| ObsError::Request {
         request: "StopRecord".into(),
         detail,
-    })?;
-    Ok(Some(video))
+    });
+    // After the user's video has its name, since this can wait on OBS.
+    give_back_leftovers(&mut client, &cfg.address(), &cfg.password);
+    video.map(Some)
 }
 
 #[cfg(test)]

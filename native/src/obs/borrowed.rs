@@ -3,10 +3,10 @@
 //! Recording needs OBS on DoD Studio's profile and scene, with the desktop
 //! sound and the microphone muted (`provision`). All three are the user's
 //! live setup: left that way, their next stream has no sound and the wrong
-//! picture. So whoever sets OBS up holds a [`Loan`] while OBS is in use, a
-//! connection check for a moment and a batch until it ends, and what was
-//! changed is written down as it is changed ([`Books`]). When the last loan
-//! ends, however it ends, OBS gets back what was written down.
+//! picture. So whoever sets OBS up holds a [`Loan`] while OBS is in use, Test
+//! Connection for a moment and a batch until it ends. What is changed is
+//! written down in it as it is changed, and OBS gets it back when the loan
+//! ends, however it ends.
 //!
 //! **Only what is still ours is put back.** The user can change OBS at any
 //! time. A profile or scene goes back only while OBS is still on DoD
@@ -19,18 +19,26 @@
 //! killed and ran none of this.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard};
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use lock_recover::lock_or_recover;
 use serde::{Deserialize, Serialize};
 
 use super::client::{ObsClient, ObsError};
 use super::provision::{PROFILE_NAME, SCENE_NAME};
 use crate::log_markdown;
 use crate::messages::obs_setup;
+
+/// How long putting OBS back may take. A batch ends only after it, and
+/// closing Studio waits 15 s for that (`CANCEL_WAIT_MS` in
+/// `batch_close_prompt.js`). What is left then stays owed.
+const GIVE_BACK_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long a batch waits for a Test Connection that is still putting OBS
+/// back, or for another Studio's.
+const TAKE_WAIT: Duration = Duration::from_secs(12);
 
 /// What one OBS is owed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -51,139 +59,199 @@ struct OwedCollection {
     muted: BTreeSet<String>,
 }
 
-/// The loans of one OBS.
-struct InUse {
-    loans: usize,
-    /// Held while there are any: another Studio's word that this one is
-    /// using OBS ([`hold_shared`]).
-    _held: Option<File>,
-}
-
-/// The OBS instances in use, by address. Locked for as long as OBS is being
-/// set up or put back, so the two never cross: a check that ends as a batch
-/// starts would otherwise switch OBS away under it.
-static IN_USE: Mutex<BTreeMap<String, InUse>> = Mutex::new(BTreeMap::new());
-
-/// One use of the user's OBS. The last one dropped puts OBS back, over a
-/// connection of its own, since the caller's may be gone while OBS is not.
-/// It logs what it did, or that it has to wait.
+/// The one use of the user's OBS, this Studio's or another's (an installed one
+/// beside a dev build). Dropping it puts OBS back, over a connection of its
+/// own, since the caller's may be gone while OBS is not, and logs what it did.
 pub struct Loan {
     address: String,
     password: String,
+    /// What OBS gets back. The file holds it too, for the next loan.
+    owed: Owed,
+    /// The lock that keeps OBS to this loan. `None` when the file can't be
+    /// made, which only costs that.
+    lock: Option<File>,
 }
 
 impl Loan {
-    /// Starts using the OBS at `address` (`ObsConfig::address`).
-    pub fn take(address: &str, password: &str) -> Self {
-        lock_or_recover(&IN_USE)
-            .entry(address.to_string())
-            .or_insert_with(|| InUse {
-                loans: 0,
-                _held: hold_shared(address),
-            })
-            .loans += 1;
-        Self {
+    /// Starts using the OBS at `address` (`ObsConfig::address`), `None` while
+    /// another loan has it.
+    pub fn take(address: &str, password: &str) -> Option<Self> {
+        let lock = match lock_file(address) {
+            Ok(lock) => match lock.try_lock() {
+                Err(TryLockError::WouldBlock) => return None,
+                _ => Some(lock),
+            },
+            Err(_) => None,
+        };
+        Some(Self {
             address: address.to_string(),
             password: password.to_string(),
+            owed: read_owed(address),
+            lock,
+        })
+    }
+
+    /// [`Self::take`], waiting for another loan to end.
+    pub(super) fn take_waiting(
+        address: &str,
+        password: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Self, ObsError> {
+        let since = Instant::now();
+        loop {
+            if let Some(loan) = Self::take(address, password) {
+                return Ok(loan);
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ObsError::Cancelled);
+            }
+            if since.elapsed() >= TAKE_WAIT {
+                return Err(ObsError::InUse);
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
-    /// Where to write down each change while setting OBS up. Nothing else
-    /// sets this process's OBS up or puts it back until it is dropped.
-    pub(super) fn books(&self) -> Books<'_> {
-        Books {
-            address: &self.address,
-            _one_at_a_time: lock_or_recover(&IN_USE),
+    /// OBS is about to leave the profile `from`. It replaces an older one
+    /// still owed: the user has moved OBS on since.
+    pub(super) fn leaving_profile(&mut self, from: &str) {
+        self.owed.profile = Some(from.to_string());
+        save_owed(&self.address, &self.owed);
+    }
+
+    /// Whether the profile OBS was on is known.
+    pub(super) fn owes_profile(&self) -> bool {
+        self.owed.profile.is_some()
+    }
+
+    /// OBS is about to leave the scene `from`, as [`Self::leaving_profile`].
+    pub(super) fn leaving_scene(&mut self, collection: &str, from: &str) {
+        self.owed_in(collection).scene = Some(from.to_string());
+        save_owed(&self.address, &self.owed);
+    }
+
+    /// `input`, not muted until now, is about to be.
+    pub(super) fn muting(&mut self, collection: &str, input: &str) {
+        self.owed_in(collection).muted.insert(input.to_string());
+        save_owed(&self.address, &self.owed);
+    }
+
+    fn owed_in(&mut self, collection: &str) -> &mut OwedCollection {
+        self.owed
+            .collections
+            .entry(collection.to_string())
+            .or_default()
+    }
+
+    /// Drops the mutes an earlier loan left owed when OBS is on neither our
+    /// profile nor our scene: the user has set OBS right by hand since, and
+    /// an input that is muted now may be muted by them. The log names those.
+    pub(super) fn drop_mutes_taken_back(
+        &mut self,
+        client: &mut ObsClient,
+        collection: &str,
+    ) -> Result<(), ObsError> {
+        let here = self.owed.collections.get_mut(collection);
+        let Some(here) = here.filter(|here| !here.muted.is_empty()) else {
+            return Ok(());
+        };
+        if client.profile_list()?.1 == PROFILE_NAME || client.current_scene()? == SCENE_NAME {
+            return Ok(());
         }
+        let mut muted = std::mem::take(&mut here.muted);
+        save_owed(&self.address, &self.owed);
+        muted.retain(|input| client.input_muted(input).unwrap_or(false));
+        if !muted.is_empty() {
+            let inputs: Vec<_> = muted.into_iter().collect();
+            log_markdown(&obs_setup::left_muted(inputs.join(", ")));
+        }
+        Ok(())
+    }
+
+    /// Puts OBS back now, and gives the warning for the user when that has
+    /// to wait.
+    pub fn give_back(mut self) -> Option<String> {
+        self.give_back_within(GIVE_BACK_LIMIT)
+    }
+
+    fn give_back_within(&mut self, limit: Duration) -> Option<String> {
+        let mut owed = std::mem::take(&mut self.owed);
+        if owed == Owed::default() {
+            return None;
+        }
+        let give_up_at = Some(Instant::now() + limit);
+        let mut given = Vec::new();
+        let done = ObsClient::connect_until(&self.address, &self.password, give_up_at)
+            .map_err(|e| e.to_string())
+            .and_then(|mut client| give_back(&mut client, &mut owed, &mut given));
+        save_owed(&self.address, &owed);
+        if !given.is_empty() {
+            log_markdown(&obs_setup::given_back(given.join(", ")));
+        }
+        let warning = match done {
+            Err(why) => obs_setup::not_given_back_yet(why),
+            Ok(()) => obs_setup::waits_for_collection(owed.collections.keys().next()?),
+        };
+        log_markdown(&obs_setup::warning_line(&warning));
+        Some(warning)
     }
 }
 
 impl Drop for Loan {
     fn drop(&mut self) {
-        let mut in_use = lock_or_recover(&IN_USE);
-        if let Some(here) = in_use.get_mut(&self.address) {
-            here.loans -= 1;
-            if here.loans > 0 {
-                return;
-            }
-            in_use.remove(&self.address);
-        }
-        let mut owed = read_owed(&self.address);
-        if owed == Owed::default() {
-            return;
-        }
-        let Some(_alone) = hold_alone(&self.address) else {
-            return; // Another Studio is using this OBS, and puts it back.
-        };
-        let given = ObsClient::connect(&self.address, &self.password)
-            .and_then(|mut client| give_back(&mut client, &mut owed));
-        save_owed(&self.address, &owed);
-        let given = match given {
-            Ok(given) => given,
-            Err(e) => return log_markdown(&obs_setup::not_given_back_yet(e)),
-        };
-        if !given.is_empty() {
-            log_markdown(&obs_setup::given_back(given.join(", ")));
-        }
-        for collection in owed.collections.keys() {
-            log_markdown(&obs_setup::waits_for_collection(collection));
+        self.give_back_within(GIVE_BACK_LIMIT);
+        if let Some(lock) = &self.lock {
+            // Windows may let go of a closed file's lock late.
+            let _ = lock.unlock();
         }
     }
 }
 
 /// Puts back what a Studio that was killed left changed, if anything: asked
 /// at start-up, once OBS is known not to be recording.
-pub(super) fn give_back_leftovers(address: &str, password: &str) {
-    drop(Loan::take(address, password));
-}
-
-/// Writes down what setting OBS up changes, each just before it changes, so
-/// a Studio killed in between leaves nothing unwritten.
-pub(super) struct Books<'a> {
-    address: &'a str,
-    _one_at_a_time: MutexGuard<'static, BTreeMap<String, InUse>>,
-}
-
-impl Books<'_> {
-    /// OBS is about to leave the profile `from`. It replaces an older one
-    /// still owed: the user has moved OBS on since.
-    pub(super) fn leaving_profile(&mut self, from: &str) {
-        self.write_down(|owed| owed.profile = Some(from.to_string()));
+pub(super) fn give_back_leftovers(client: &mut ObsClient, address: &str, password: &str) {
+    let Some(mut loan) = Loan::take(address, password) else {
+        return log_markdown(obs_setup::LEFT_TO_OTHER_LOAN);
+    };
+    if loan.owed == Owed::default() {
+        return;
     }
-
-    /// OBS is about to leave the scene `from`, as [`Self::leaving_profile`].
-    pub(super) fn leaving_scene(&mut self, collection: &str, from: &str) {
-        self.write_down(|owed| {
-            let here = owed.collections.entry(collection.to_string());
-            here.or_default().scene = Some(from.to_string());
-        });
-    }
-
-    /// `input`, not muted until now, is about to be.
-    pub(super) fn muting(&mut self, collection: &str, input: &str) {
-        self.write_down(|owed| {
-            let here = owed.collections.entry(collection.to_string());
-            here.or_default().muted.insert(input.to_string());
-        });
-    }
-
-    fn write_down(&mut self, change: impl FnOnce(&mut Owed)) {
-        let mut owed = read_owed(self.address);
-        change(&mut owed);
-        save_owed(self.address, &owed);
+    let checked = client
+        .scene_collections()
+        .and_then(|(_, collection)| loan.drop_mutes_taken_back(client, &collection));
+    if let Err(e) = checked {
+        // Not known whose the mutes are now: all of it waits, in the file.
+        loan.owed = Owed::default();
+        log_markdown(&obs_setup::warning_line(&obs_setup::not_given_back_yet(e)));
     }
 }
 
 /// Puts back what `owed` says, taking each part off it once that part is
 /// settled: put back, changed by the user since, or refused by OBS (a scene
-/// deleted since). Says what it put back. An error means OBS is busy or
-/// gone, and leaves the rest in `owed`.
-fn give_back(client: &mut ObsClient, owed: &mut Owed) -> Result<Vec<String>, ObsError> {
+/// deleted since). `given` gets what it put back. An error means OBS is busy
+/// or gone, and leaves the rest in `owed`.
+fn give_back(
+    client: &mut ObsClient,
+    owed: &mut Owed,
+    given: &mut Vec<String>,
+) -> Result<(), String> {
     // OBS doesn't apply a profile's canvas while an output runs, and the last
     // clip's can still be finishing (#2027). Not the batch's own cancel: a
     // cancelled batch gives OBS back too.
-    client.refuse_if_busy(&AtomicBool::new(false))?;
-    let mut given = Vec::new();
+    if let Err(e) = client.refuse_if_busy(&AtomicBool::new(false)) {
+        return Err(match e {
+            ObsError::Request { .. } => obs_setup::BUSY.to_string(),
+            e => e.to_string(),
+        });
+    }
+    give_back_parts(client, owed, given).map_err(|e| e.to_string())
+}
+
+fn give_back_parts(
+    client: &mut ObsClient,
+    owed: &mut Owed,
+    given: &mut Vec<String>,
+) -> Result<(), ObsError> {
     let (collections, collection) = client.scene_collections()?;
     if let Some(here) = owed.collections.get_mut(&collection) {
         if let Some(scene) = &here.scene {
@@ -211,7 +279,7 @@ fn give_back(client: &mut ObsClient, owed: &mut Owed) -> Result<Vec<String>, Obs
         }
         owed.profile = None;
     }
-    Ok(given)
+    Ok(())
 }
 
 /// Whether OBS did it. A refusal is an answer, logged; only a lost
@@ -233,7 +301,7 @@ fn refused_as<T>(answer: T) -> impl FnOnce(ObsError) -> Result<T, ObsError> {
 
 /// `%APPDATA%\dod-studio\obs_borrowed\<host>_<port>.<ext>`: `json` for what
 /// that OBS is owed, there only while it is owed something, and `lock` for
-/// the Studios using it.
+/// the loan that has it.
 fn file(address: &str, ext: &str) -> PathBuf {
     let base = if cfg!(test) {
         std::env::temp_dir().join("dod_studio_test_obs")
@@ -254,18 +322,21 @@ fn file(address: &str, ext: &str) -> PathBuf {
     base.join("obs_borrowed").join(format!("{name}.{ext}"))
 }
 
+/// A file that can't be parsed says nothing, and is deleted.
 fn read_owed(address: &str) -> Owed {
     let path = file(address, "json");
-    let read = match std::fs::read(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Owed::default(),
-        read => read.and_then(|bytes| Ok(serde_json::from_slice(&bytes)?)),
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Owed::default();
     };
-    read.unwrap_or_else(|e| {
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| {
         log_markdown(&obs_setup::file_failed(path.display(), e));
+        let _ = std::fs::remove_file(&path);
         Owed::default()
     })
 }
 
+/// Writes the file beside itself first, so a Studio killed meanwhile leaves
+/// the old one or the new one.
 fn save_owed(address: &str, owed: &Owed) {
     let path = file(address, "json");
     let saved = if *owed == Owed::default() {
@@ -274,21 +345,23 @@ fn save_owed(address: &str, owed: &Owed) {
             _ => Ok(()),
         }
     } else {
+        let part = file(address, "part");
         make_folder(&path)
             .and_then(|()| Ok(serde_json::to_vec_pretty(owed)?))
-            .and_then(|json| std::fs::write(&path, json))
+            .and_then(|json| std::fs::write(&part, json))
+            .and_then(|()| std::fs::rename(&part, &path))
     };
     if let Err(e) = saved {
         log_markdown(&obs_setup::file_failed(path.display(), e));
     }
 }
 
-fn make_folder(path: &std::path::Path) -> std::io::Result<()> {
+fn make_folder(path: &Path) -> std::io::Result<()> {
     path.parent().map_or(Ok(()), std::fs::create_dir_all)
 }
 
-/// The lock file, opened. Windows lets go of its locks when the process ends,
-/// however it ends.
+/// The lock file, opened. The system lets go of its lock when the process
+/// ends, however it ends.
 fn lock_file(address: &str) -> std::io::Result<File> {
     let path = file(address, "lock");
     make_folder(&path)?;
@@ -299,40 +372,21 @@ fn lock_file(address: &str) -> std::io::Result<File> {
         .open(path)
 }
 
-/// Marks the OBS at `address` as in use by this Studio, for another one
-/// (an installed one beside a dev build). Waits while another Studio is
-/// putting it back. `None` when the mark can't be made, which only costs
-/// that other Studio's word.
-fn hold_shared(address: &str) -> Option<File> {
-    let file = lock_file(address).ok()?;
-    file.lock_shared().ok()?;
-    Some(file)
-}
-
-/// Keeps other Studios from using the OBS at `address` while it is put back:
-/// `None` when one is using it now.
-fn hold_alone(address: &str) -> Option<Option<File>> {
-    let Ok(file) = lock_file(address) else {
-        return Some(None);
-    };
-    match file.try_lock() {
-        Err(std::fs::TryLockError::WouldBlock) => None,
-        _ => Some(Some(file)),
-    }
-}
-
 /// Deletes both files of the OBS at `address`: a test's fake one.
 #[cfg(test)]
 pub(super) fn remove_files(address: &str) {
-    for ext in ["json", "lock"] {
+    for ext in ["json", "part", "lock"] {
         let _ = std::fs::remove_file(file(address, ext));
     }
 }
 
-/// The profile the OBS at `address` is to go back to.
 #[cfg(test)]
-pub(super) fn owed_profile(address: &str) -> Option<String> {
-    read_owed(address).profile
+impl Loan {
+    /// Ends the loan with nothing put back, and gives the profile OBS was to
+    /// go back to.
+    pub(super) fn owed_profile_of_test(mut self) -> Option<String> {
+        std::mem::take(&mut self.owed).profile
+    }
 }
 
 #[cfg(test)]

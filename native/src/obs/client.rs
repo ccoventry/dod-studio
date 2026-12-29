@@ -14,7 +14,7 @@
 //! steers the standard recording output (though *not* Custom Output (FFmpeg),
 //! which keeps its own path — see `docs/archive/obs_alternate_capture_design.md`).
 
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -125,6 +125,10 @@ pub(super) fn still_stopping(waited: Duration) -> ObsError {
 pub const START_REFUSED: &str = "OBS did not start recording. OBS's own window says why \
      (often the recording encoder or folder); fix it in OBS and run the batch again";
 
+/// How long opening the connection may take: OBS on another PC that has gone
+/// away answers nothing, and Windows' own limit is about 21 s.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// How long the websocket upgrade handshake may wait for OBS's answer.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -156,6 +160,8 @@ pub enum ObsError {
     Transport(String),
     /// The batch was cancelled while a request waited on OBS.
     Cancelled,
+    /// Another use of this OBS didn't end in time (`borrowed::Loan`).
+    InUse,
 }
 
 impl std::fmt::Display for ObsError {
@@ -178,6 +184,7 @@ impl std::fmt::Display for ObsError {
             Self::Request { request, detail } => write!(f, "OBS refused {request}: {detail}"),
             Self::Transport(d) => write!(f, "lost contact with OBS: {d}"),
             Self::Cancelled => f.write_str(crate::messages::OBS_START_CANCELLED),
+            Self::InUse => f.write_str(crate::messages::obs_setup::IN_USE),
         }
     }
 }
@@ -250,6 +257,8 @@ pub struct ObsClient {
     ws: tungstenite::WebSocket<TcpStream>,
     next_id: u64,
     last_close: Option<String>,
+    /// When every wait of this connection ends, whatever its own limit.
+    give_up_at: Option<Instant>,
 }
 
 impl ObsClient {
@@ -258,14 +267,24 @@ impl ObsClient {
     /// `password` may be empty when OBS has authentication switched off; it is
     /// only used if the server's Hello asks for it.
     pub fn connect(url: &str, password: &str) -> Result<Self, ObsError> {
+        Self::connect_until(url, password, None)
+    }
+
+    /// [`Self::connect`] for a caller that can't wait on OBS past
+    /// `give_up_at`: neither the connecting nor any later request does.
+    pub(super) fn connect_until(
+        url: &str,
+        password: &str,
+        give_up_at: Option<Instant>,
+    ) -> Result<Self, ObsError> {
         let host = url.trim_start_matches("ws://");
         let stream =
-            TcpStream::connect(host).map_err(|e| ObsError::Connect(format!("{host}: {e}")))?;
+            open_socket(host, give_up_at).map_err(|e| ObsError::Connect(format!("{host}: {e}")))?;
         // The upgrade handshake is one blocking read: the short polling
         // timeout would fail it whenever OBS (or a loaded machine) takes
         // longer than that to answer.
         stream
-            .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
+            .set_read_timeout(Some(until(give_up_at, HANDSHAKE_TIMEOUT)))
             .map_err(|e| ObsError::Connect(e.to_string()))?;
         let uri = url
             .parse::<tungstenite::http::Uri>()
@@ -280,6 +299,7 @@ impl ObsClient {
             ws,
             next_id: 0,
             last_close: None,
+            give_up_at,
         };
 
         let hello = client
@@ -1170,7 +1190,7 @@ impl ObsClient {
         timeout: Duration,
         mut f: impl FnMut(&Value) -> Option<T>,
     ) -> Option<T> {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + until(self.give_up_at, timeout);
         while Instant::now() < deadline {
             let msg = match self.ws.read() {
                 Ok(m) => m,
@@ -1225,9 +1245,7 @@ impl ObsClient {
                 }
                 Some(m["d"].clone())
             })
-            .ok_or_else(|| {
-                ObsError::Transport(format!("{request_type}: no response within 15s"))
-            })?;
+            .ok_or_else(|| ObsError::Transport(format!("{request_type}: no response")))?;
 
         let status = &response["requestStatus"];
         if status["result"].as_bool() == Some(true) {
@@ -1257,6 +1275,25 @@ impl ObsClient {
             (d["outputState"].as_str() == Some(want.as_str())).then(|| d.clone())
         })
     }
+}
+
+/// `wait`, cut short to end at `give_up_at`. Never zero, which a socket
+/// refuses as a timeout.
+fn until(give_up_at: Option<Instant>, wait: Duration) -> Duration {
+    let left = give_up_at.map_or(wait, |at| at.saturating_duration_since(Instant::now()));
+    wait.min(left).max(Duration::from_millis(1))
+}
+
+/// Opens `host` (`name:port`), trying each of its addresses.
+fn open_socket(host: &str, give_up_at: Option<Instant>) -> std::io::Result<TcpStream> {
+    let mut failed = std::io::ErrorKind::AddrNotAvailable.into();
+    for address in host.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, until(give_up_at, CONNECT_TIMEOUT)) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
 }
 
 /// obs-websocket v5 authentication.
