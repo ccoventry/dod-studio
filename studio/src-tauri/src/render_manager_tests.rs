@@ -3165,11 +3165,14 @@ fn a_batch_another_open_studio_has_is_not_offered_or_recovered_here() {
         Some(crate::messages::render::RECOVERED_ELSEWHERE)
     );
     assert!(!second.holds_batch());
+    discard_autosave_at(&path).expect("a Discard leaves it alone");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
 
     drop(other); // That Studio closed or crashed mid-batch.
     let offer = next_start_offer(&path).expect("offered again");
     assert_eq!((offer.completed_count, offer.pending_count), (1, 1));
+    discard_autosave_at(&path).expect("discards");
+    assert!(!path.exists());
 }
 
 /// Two windows with the dialog up for one old batch: the other one's Discard,

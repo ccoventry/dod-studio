@@ -280,6 +280,20 @@ pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
     }
 }
 
+/// How long a start's recovery check waits for another Studio to let go of the
+/// recovery file: after "Stop renders and close" the old one can hold it for
+/// about 2 s with its window already gone.
+const CLOSING_STUDIO_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The dialog's Discard: removes the recovery file at `path`. Another open
+/// Studio that recovered the batch meanwhile keeps it.
+pub(super) fn discard_autosave_at(path: &Path) -> std::io::Result<()> {
+    if !autosave_lock::take(path) {
+        return Ok(());
+    }
+    autosave_lock::remove(path)
+}
+
 fn read_autosave(path: &Path) -> Result<RenderSessionData, String> {
     let json = std::fs::read_to_string(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => crate::messages::render::RECOVERY_GONE.to_string(),
@@ -305,6 +319,14 @@ impl RenderManager {
         }
         let session = read_autosave(path).inspect_err(|_| autosave_lock::release(path))?;
         Ok(self.install_recovered(session, settings))
+    }
+
+    /// The app's recovery check at a start: [`Self::recovery_offer_in`] once a
+    /// Studio that is still closing has let go of the file.
+    pub(super) fn recovery_offer_at_start(&self) -> Option<RenderAutosaveSummary> {
+        let path = autosave_path();
+        autosave_lock::wait_while_held_elsewhere(&path, CLOSING_STUDIO_WAIT);
+        self.recovery_offer_in(&path)
     }
 
     /// What a start's recovery check offers from the file at `path`: nothing

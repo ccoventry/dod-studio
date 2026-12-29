@@ -58,8 +58,8 @@ mod job_view;
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_path, is_stub_clip, mark_finished_in_autosave_to, recovered_config,
-    recovered_jobs, stub_needs_scan,
+    RecoverySettings, autosave_path, discard_autosave_at, is_stub_clip,
+    mark_finished_in_autosave_to, recovered_config, recovered_jobs, stub_needs_scan,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -2009,11 +2009,6 @@ fn export_pool_free_gb(directories: &[String]) -> f64 {
     native::sys::disk::pool_free_bytes(&paths) as f64 / 1_073_741_824.0
 }
 
-/// How long a start's recovery check waits for another Studio to let go of the
-/// recovery file: after "Stop renders and close" the old one can hold it for
-/// about 2 s with its window already gone.
-const CLOSING_STUDIO_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-
 #[tauri::command(async)]
 pub fn check_render_autosave(
     state: tauri::State<'_, RenderManager>,
@@ -2026,19 +2021,13 @@ pub fn check_render_autosave(
     // Only treat it as a real interruption when nothing is actively running,
     // and nothing is queued either (#771): a reload over a staged batch
     // leaves the file there too, and Recover would replace the live queue.
-    let path = autosave_path();
-    autosave_lock::wait_while_held_elsewhere(&path, CLOSING_STUDIO_WAIT);
-    state.recovery_offer_in(&path)
+    state.recovery_offer_at_start()
 }
 
 #[tauri::command(async)]
 pub fn discard_render_autosave() -> Result<(), String> {
-    let path = autosave_path();
-    // Another open Studio that recovered it meanwhile keeps it.
-    if !autosave_lock::take(&path) {
-        return Ok(());
-    }
-    autosave_lock::remove(&path).map_err(crate::messages::failed_to_discard_render_autosave)
+    discard_autosave_at(&autosave_path())
+        .map_err(crate::messages::failed_to_discard_render_autosave)
 }
 
 /// Repopulates the job table from `.render_autosave.json` — Completed jobs
