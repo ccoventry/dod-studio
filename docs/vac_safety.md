@@ -158,8 +158,10 @@ Limits:
   game server from a game DoD Studio started. Setup opens by itself on a new
   install, before the first launch of the game.
 - **Configuration → Paths:** a warning under *Half-Life Executable* when the
-  chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder, which
-  is normally the copy people play online with.
+  chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder and the
+  Game Folder is `dod` (or blank, which means `dod`), normally the pair people
+  play online with. Another Game Folder beside it, such as `dod_movies`, shows
+  no warning.
 - **`goldsrc-hooks/README.md`, manual testing:** never load the DLL into a
   game you play online with, and load it only through HLAE's launch line.
 - **`goldsrc-hooks/tools/hd/README.md`:** the HD images are plain files, but

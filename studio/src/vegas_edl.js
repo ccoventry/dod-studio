@@ -55,7 +55,7 @@ export function edlDefaultPath(clips) {
 }
 
 /** The job's `stream` for a HUD-only render. */
-const HUD_STREAM = 'HUD ONLY';
+export const HUD_STREAM = 'HUD ONLY';
 
 /** The frame rate in a job's settings line (`ProRes @ 300fps (Render
  *  Settings)`), or null when the line has none (a copy, a captured video). */

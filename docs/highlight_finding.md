@@ -21,7 +21,9 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   everyone's (#247's D18). `native::patch::scanner::capture_streaks` turns them into the Highlights
   page's rows.
 - **Picking:** the owner reviews the rows and marks each Keep, Maybe or Skip. Nothing ranks
-  lives; the tags on a highlight's card (#621, `studio/src/highlight_tags.js`) only describe it. The rest
+  lives; the tags on a highlight's card (#621, `studio/src/highlight_tags.js`) only describe it. A
+  review can play the unmarked ones of a few ticked kinds first (Likely Keeps,
+  `studio/src/likely_keeps.js`, the unfinished new look only); the rest stay listed and unmarked. The rest
   of the Highlight Finder (#621) is parked.
 
 ## What the 2026-12-17 review measured
