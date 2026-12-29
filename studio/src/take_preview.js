@@ -27,6 +27,12 @@ export const RECHECK_MS = 60_000;
 export const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
 
+/** How long a take whose picture or check failed `failures` times in a row
+ *  waits for another try. */
+export function retryWaitMs(failures) {
+  return Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, failures - 1));
+}
+
 /** One picture per take stream; '' for a row that has none to show. */
 export function previewKey(job) {
   return job?.take_folder && job?.stream_folder ? `${job.take_folder}|${job.stream_folder}` : '';
@@ -112,10 +118,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
     if (state.recheck || job.status === 'Rendering') return false;
     const waited = now() - (state.checkedAt ?? 0);
     if (state.status === PREVIEW_STATE.DONE) return waited >= RECHECK_MS;
-    if (state.status === PREVIEW_STATE.FAILED) {
-      return waited >= Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, state.failures - 1));
-    }
-    return false;
+    return state.status === PREVIEW_STATE.FAILED && waited >= retryWaitMs(state.failures);
   }
 
   async function run() {

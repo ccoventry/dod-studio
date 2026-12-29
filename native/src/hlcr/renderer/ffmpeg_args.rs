@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
 /// The HUD pass's merge: the HUD's colour (input 0) with the matte HLAE
 /// writes into the red channel of `hudalpha` (input 1).
@@ -14,9 +15,13 @@ use crate::hlcr::scanner::{ClipData, ClipType};
 /// from a YUV picture and FFmpeg stops the render. Takes captured with the
 /// old "x264 lossless" option have a `yuv444p` `hudalpha` (#1662); for RGB
 /// input (BMP, Ut Video, FFV1, x264 RGB) the conversion changes no pixel.
+///
+/// `shortest=1`, because the merge otherwise holds the last frame of whichever
+/// input ends first: a HUD that stands still in a video of full length, which
+/// no frame count shows (`stops_short`).
 macro_rules! hud_alpha_merge {
     () => {
-        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge"
+        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1"
     };
 }
 pub(super) const HUD_ALPHA_MERGE: &str = hud_alpha_merge!();
@@ -216,19 +221,15 @@ pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
 
 /// How long a take with no sound's silent track may run: its picture's
 /// length plus a second, which `-shortest` then trims to the picture.
-/// The length is the larger of the row's frame count and the frames on disk
-/// now: a scan can stage a take that is still being written, and a Queued
-/// row keeps its count across later scans, so the row's count alone could
-/// cut the render short. The picture's rate is the one a frame sequence is
-/// read at, or a video's own from its AVI header (HLAE writes a video take
-/// as an AVI). `None` where either is unknown: no frames counted (an
-/// autosave-recovered stub whose take is gone) or an unreadable header, and
-/// `-shortest` alone ends the track.
+/// The length is the frames it has now (`scanner::frames_now`). The
+/// picture's rate is the one a frame sequence is read at, or a video's own
+/// from its AVI header (HLAE writes a video take as an AVI). `None` where
+/// either is unknown: no frames counted (an autosave-recovered stub whose
+/// take is gone) or an unreadable header, and `-shortest` alone ends the
+/// track.
 fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
     let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
-    let frames = clip
-        .frame_count
-        .max(crate::hlcr::scanner::stream_frame_count(&stream));
+    let frames = crate::hlcr::scanner::frames_now(clip);
     if frames == 0 {
         return None;
     }
@@ -327,8 +328,8 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
             reason = "the clip was checked for a wav file or no sound earlier in this build"
         )]
         let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
-        let hud_color_input = format!("{}/%05d.bmp", clip.img_folder);
-        let hud_alpha_input = format!("{}/%05d.bmp", alpha_folder);
+        let hud_color_input = sequence_pattern(&clip.img_folder, 5, "bmp");
+        let hud_alpha_input = sequence_pattern(alpha_folder, 5, "bmp");
         push(&[
             // Skip probe/analyze on known BMP sequences. No input
             // `-thread_queue_size`: FFmpeg 9 refuses it on an input.
@@ -365,7 +366,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         )]
         let sound =
             sound.expect("admitted by take_shape_is_renderable: BMP takes have a wav or no sound");
-        let img_input = format!("{}/%05d.bmp", clip.img_folder);
+        let img_input = sequence_pattern(&clip.img_folder, 5, "bmp");
         push(&[
             // Skip probe/analyze on known BMP sequences.
             "-probesize",

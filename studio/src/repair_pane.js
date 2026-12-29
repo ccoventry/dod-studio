@@ -14,6 +14,7 @@ import {
   findDamagedDemos, cancelDamagedScan, repairDemo, cancelDemoRepair, revealInExplorer, logFrontendEvent,
 } from './ipc_bridge.js';
 import { escapeHtml } from './html.js';
+import { mapNames } from './several_maps.js';
 import { STRINGS } from './strings.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
@@ -161,7 +162,7 @@ export function createRepairPane() {
     tr.dataset.demoPath = d.path;
     const name = fileNameOf(d.path);
     const maps = (d.maps || []).length > 1
-      ? `<span class="split-demo-meta" title="${escapeHtml(d.maps.join(', '))}">${escapeHtml(R.mapsCount(d.maps.length))}</span> `
+      ? `<span class="split-demo-meta" title="${escapeHtml(mapNames(d.maps))}">${escapeHtml(R.mapsCount(d.maps.length))}</span> `
       : '';
     const before = d.repaired
       ? `<span class="split-done-chip" title="${escapeHtml(R.alreadyRepairedTitle(fileNameOf(d.repaired)))}">${escapeHtml(R.ALREADY_REPAIRED_CHIP)}</span>`
