@@ -13,11 +13,13 @@ binaries can prove:
      of sight, with the stack where it was at the loop's top. At the jump one
      argument is still on it, which is the `add esp, 4` of the stub.
      Before its top, the loop puts `esi` `NAME_BACK` past the first model's
-     start and the number of models in `ebx`.
+     start and the number of models in `ebx`, which `AddEnvModel` keeps to
+     the `MAX_MODELS` the stub's list has room for.
   4. Nothing branches into the bytes the jump replaces, and no relocated
      address points into them.
 
-Constants are read out of `map_model_guard.rs` rather than restated.
+Constants are read out of `map_model_guard.rs` and `env_models.rs` rather than
+restated.
 
 Usage:
     python -I goldsrc-hooks/tools/verify_map_model_guard.py [client.dll ...]
@@ -48,6 +50,8 @@ RUST = Path(__file__).resolve().parent.parent / "src" / "map_model_guard.rs"
 # ... mov ecx, 0x2e; rep movsd. Mod_Extradata is its fifth function.
 STUDIO_TABLE = re.compile(rb"\xbf(.{4})\xc7\x01.{4}\x8b\x74\x24.\xb9\x2e\x00\x00\x00\xf3\xa5", re.S)
 MOD_EXTRADATA = 4 * 4
+# AddEnvModel: mov eax, [ebx + count]; cmp eax, <limit>; jl.
+ADD_LIMIT = re.compile(rb"\x83\xec\x50\x53\x8b\xd9\x8b\x83\x18\x84\x00\x00\x3d(.{4})\x7c", re.S)
 
 
 def constants():
@@ -58,6 +62,10 @@ def constants():
         if not m:
             sys.exit(f"{name} not found in {RUST}")
         out[name] = int(m.group(1), 16)
+    m = re.search(r"const MAX_MODELS: i32 = (\d+);", (RUST.parent / "env_models.rs").read_text(encoding="utf-8"))
+    if not m:
+        sys.exit("MAX_MODELS not found in env_models.rs")
+    out["MAX_MODELS"] = int(m.group(1))
     m = re.search(r'const PATTERN: &str =\s*"([0-9A-F? ]+)";', text)
     if not m:
         sys.exit(f"PATTERN not found in {RUST}")
@@ -128,6 +136,9 @@ def check(path, c):
     # lea esi, [ecx + NAME_BACK]; mov ebx, eax
     if img[top - 8 : top] != b"\x8d\xb1" + struct.pack("<I", c["NAME_BACK"]) + b"\x8b\xd8":
         problems.append("the loop does not start with esi at NAME_BACK and the count in ebx")
+    limits = [struct.unpack("<I", m.group(1))[0] for m in ADD_LIMIT.finditer(img[t0:t1])]
+    if limits != [c["MAX_MODELS"]]:
+        problems.append(f"AddEnvModel's limits are {limits}, not MAX_MODELS")
     if img[target - 6 : target - 4] != b"\xff\x15":
         problems.append(f"no call through an address just before +{target:#x}")
     tables = {struct.unpack("<I", m.group(1))[0] for m in STUDIO_TABLE.finditer(img[t0:t1])}

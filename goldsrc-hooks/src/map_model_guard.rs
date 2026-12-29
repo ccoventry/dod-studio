@@ -1,5 +1,5 @@
-//! Stops DoD 1.3's client crashing on a map model the demo never loaded
-//! (issue #1495).
+//! Stops DoD 1.3's client crashing on a map model that isn't loaded (issue
+//! #1495).
 //!
 //! ## The bug
 //!
@@ -68,13 +68,15 @@ static LOOKED_AT: AtomicU32 = AtomicU32::new(0);
 /// `esi` at each skipped model since [`poll`] last looked, by the loop's own
 /// count of models left in `ebx`: 1 to 192, where `AddEnvModel` stops.
 static MISSING: [AtomicUsize; MAX_MODELS + 1] = [const { AtomicUsize::new(0) }; MAX_MODELS + 1];
-const MAX_MODELS: usize = 192;
+const MAX_MODELS: usize = crate::env_models::MAX_MODELS as usize;
 /// The `client.dll` base the jump was written into, or 0.
 static INSTALLED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// See [`detour::Detour`] on why it is never undone.
 static DETOUR: Mutex<Option<detour::Detour>> = Mutex::new(None);
-/// The models [`poll`] has named on this map.
+/// The models [`poll`] has named since the last level load, and which load
+/// that was ([`crate::hud_sprites::hud_generation`]).
 static NAMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static LOAD: AtomicU32 = AtomicU32::new(0);
 
 /// The stub, hand-assembled.
 ///
@@ -185,7 +187,7 @@ pub fn install() {
         Ok(detour) => {
             *lock_recover::lock_or_recover(&DETOUR) = Some(detour);
             INSTALLED_BASE.store(base, Ordering::Release);
-            "map_model_guard: a map model the demo never loaded is left out instead of crashing the game (#1495)"
+            "map_model_guard: a map model that isn't loaded is left out instead of crashing the game (#1495)"
                 .to_string()
         }
         Err(why) => format!(
@@ -205,18 +207,27 @@ fn name_of(stored: &[u8]) -> String {
     String::from_utf8_lossy(&stored[..end]).into_owned()
 }
 
-/// Starts over with the next map, whose models are named again.
-pub fn forget_map() {
+/// Starts over, so the next demo's models are named again.
+fn forget_map() {
     for slot in &MISSING {
         slot.store(0, Ordering::Release);
     }
     lock_recover::lock_or_recover(&NAMED).clear();
 }
 
-/// Logs each model that was left out, once for a map. Runs every frame from
-/// `commands::poll`, on the engine's thread as the draws do; two atomic loads
-/// while none is.
+/// Logs each model that was left out, once for each level load. Runs every
+/// frame from `commands::poll`, on the engine's thread as the draws do; a few
+/// atomic loads while none is.
 pub fn poll() {
+    look(crate::hud_sprites::hud_generation());
+}
+
+/// [`poll`], during the level load numbered `load`.
+fn look(load: u32) {
+    if LOAD.load(Ordering::Relaxed) != load {
+        LOAD.store(load, Ordering::Relaxed);
+        forget_map();
+    }
     let skipped = SKIPPED.load(Ordering::Acquire);
     if LOOKED_AT.load(Ordering::Relaxed) == skipped {
         return;
@@ -259,7 +270,7 @@ pub fn status_line() -> Option<String> {
 fn status_text(skipped: u32, named: &[String]) -> String {
     let on_this_map = match named {
         [] => String::new(),
-        names => format!("; left out on this map: {}", names.join(", ")),
+        names => format!("; left out since the map loaded: {}", names.join(", ")),
     };
     format!("map model crash guard: on, draws skipped: {skipped}{on_this_map}")
 }
@@ -320,7 +331,7 @@ mod tests {
         );
         assert_eq!(
             status_text(6, &["models/a.mdl".to_string(), "models/b.mdl".to_string()]),
-            "map model crash guard: on, draws skipped: 6; left out on this map: models/a.mdl, models/b.mdl"
+            "map model crash guard: on, draws skipped: 6; left out since the map loaded: models/a.mdl, models/b.mdl"
         );
     }
 
@@ -392,21 +403,39 @@ mod tests {
         let draw: extern "C" fn(usize, usize) = unsafe { std::mem::transmute(at) };
         let first = table.as_ptr() as usize + NAME_BACK;
 
+        look(1);
         draw(first, renderer.as_mut_ptr() as usize);
         assert_eq!(DRAWN.load(Ordering::Relaxed), 2);
         assert_eq!(SKIPPED.load(Ordering::Relaxed), 1);
-        poll();
+        look(1);
         assert_eq!(*NAMED.lock().unwrap(), ["models/b.mdl"]);
+        // The next frame names nothing new, nor a frame without a skip.
+        draw(first, renderer.as_mut_ptr() as usize);
+        look(1);
+        look(1);
+        assert_eq!(*NAMED.lock().unwrap(), ["models/b.mdl"]);
+        assert_eq!(LOOKED_AT.load(Ordering::Relaxed), 2);
 
-        // The next map, with two missing, the last one among them: both are
-        // named, and the renderer keeps the header it had.
-        forget_map();
+        // A load since the last skip: what it left is not this demo's.
+        draw(first, renderer.as_mut_ptr() as usize);
+        look(2);
+        assert!(NAMED.lock().unwrap().is_empty());
+
+        // Now two are missing, the last one among them: both are named, and
+        // the renderer keeps the header it had.
         table[2 * 0xb0 + 0xac..][..4].fill(0);
         draw(first, renderer.as_mut_ptr() as usize);
-        assert_eq!(DRAWN.load(Ordering::Relaxed), 3);
-        assert_eq!(SKIPPED.load(Ordering::Relaxed), 3);
+        assert_eq!(DRAWN.load(Ordering::Relaxed), 7);
+        assert_eq!(SKIPPED.load(Ordering::Relaxed), 5);
         assert_eq!(renderer[0x4c..0x50], (header.as_ptr() as u32).to_le_bytes());
-        poll();
+        look(2);
         assert_eq!(*NAMED.lock().unwrap(), ["models/c.mdl", "models/b.mdl"]);
+
+        // The same model placed twice is named once.
+        look(3);
+        table.copy_within(0xb0..0xb0 + 12, 2 * 0xb0);
+        draw(first, renderer.as_mut_ptr() as usize);
+        look(3);
+        assert_eq!(*NAMED.lock().unwrap(), ["models/b.mdl"]);
     }
 }
