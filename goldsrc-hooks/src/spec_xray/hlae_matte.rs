@@ -25,6 +25,7 @@
 //! `mirv_matte_entities` list it has those not on the list, over real walls,
 //! where they stay see-through.
 
+use std::ffi::CStr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -54,14 +55,12 @@ unsafe impl Send for Cvars {}
 unsafe impl Sync for Cvars {}
 
 impl Cvars {
-    /// The cvars, or `None` when one is missing.
-    ///
-    /// Safety: on the engine's thread.
-    unsafe fn look_up(engfuncs: &ClEngineFuncsPartial) -> Option<Self> {
-        let find = |name: &std::ffi::CStr| {
-            // Safety: the engine's own lookup; null when there is no such cvar.
-            let cvar = unsafe { (engfuncs.pfn_get_cvar_pointer)(name.as_ptr()) };
-            (!cvar.is_null()).then_some(cvar.cast_const())
+    /// The cvars by `cvar`, the engine's lookup (null when there is no such
+    /// one), or `None` when one is missing.
+    fn look_up(cvar: impl Fn(&CStr) -> *mut CvarSPartial) -> Option<Self> {
+        let find = |name| {
+            let found = cvar(name);
+            (!found.is_null()).then_some(found.cast_const())
         };
         Some(Self {
             split_streams: find(c"mirv_movie_splitstreams")?,
@@ -135,8 +134,10 @@ pub(super) fn draw_held_in_view(draw: impl FnOnce()) {
 /// The cvars are looked up once: HLAE registers its own as the client starts,
 /// long before a demo draws a player.
 pub(super) fn draws_solid(engfuncs: &ClEngineFuncsPartial) -> bool {
-    // Safety: called from a player's draw, on the engine's thread.
-    let cvars = CVARS.get_or_init(|| unsafe { Cvars::look_up(engfuncs) });
+    let cvars = CVARS.get_or_init(|| {
+        // Safety: the engine's own lookup, from a player's draw on its thread.
+        Cvars::look_up(|name| unsafe { (engfuncs.pfn_get_cvar_pointer)(name.as_ptr()) })
+    });
     solid_now(cvars.as_ref().map(Cvars::settings))
 }
 
@@ -204,7 +205,7 @@ mod tests {
             solid
         };
         assert!(
-            !held_in_next_view(key) && !held_in_next_view(key),
+            (1..=3).all(|_| !held_in_next_view(key)),
             "no count before the engine set a view up"
         );
         for _ in 0..2 {
@@ -224,6 +225,37 @@ mod tests {
             assert!(!held_in_next_view(other), "{what}");
         }
         VIEWS.store(NEVER_SET_UP, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn each_setting_is_read_from_its_own_cvar() {
+        // HLAE's names (`REGISTER_CVAR` in its filming.cpp, `mirv_` in front).
+        let names = [
+            c"mirv_movie_splitstreams",
+            c"mirv_matte_method",
+            c"mirv_movie_separate_hud",
+        ];
+        let mut cvars = [3.0, 1.0, 2.0].map(|value| {
+            // Safety: plain data, all zero but the value.
+            let mut cvar: CvarSPartial = unsafe { std::mem::zeroed() };
+            cvar.value = value;
+            cvar
+        });
+        let base = cvars.as_mut_ptr();
+        let known = |count: usize| {
+            move |name: &CStr| match names[..count].iter().position(|n| *n == name) {
+                // Safety: inside `cvars`.
+                Some(at) => unsafe { base.add(at) },
+                None => std::ptr::null_mut(),
+            }
+        };
+        let now = Cvars::look_up(known(3)).unwrap().settings();
+        assert_eq!(
+            (now.split_streams, now.matte_method, now.separate_hud),
+            (3.0, 1.0, 2.0)
+        );
+        assert!(Cvars::look_up(known(2)).is_none(), "one missing");
+        assert!(Cvars::look_up(known(0)).is_none(), "no HLAE");
     }
 
     #[test]

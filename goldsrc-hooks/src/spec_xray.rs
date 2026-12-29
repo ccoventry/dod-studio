@@ -593,6 +593,17 @@ mod tests {
     }
 
     #[test]
+    fn each_view_the_engine_sets_up_starts_hlaes_view_count() {
+        let source = include_str!("spec_xray.rs");
+        let body = source
+            .split("pub fn before_calc_refdef() {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .unwrap();
+        assert!(body.contains("hlae_matte::view_set_up();"), "{body}");
+    }
+
+    #[test]
     fn two_outlines_the_players_in_view_too() {
         assert!(!outlines_in_view(None));
         assert!(!outlines_in_view(Some(0.0)));

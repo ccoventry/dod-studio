@@ -377,6 +377,8 @@ entity stream, or the second and the third when the HUD is recorded separately
 (`mirv_movie_separate_hud`). In the entity stream's, silhouettes are solid when
 `mirv_movie_splitstreams` is 2 or 3 and `mirv_matte_method` is not 2. Outside a
 recording there is no second view, so the preview is as see-through as ever.
+Only players held back from the solid entities are drawn solid: one in a
+transparent render mode is not held back and stays see-through.
 
 **Alpha matte** (`mirv_matte_method 2`). The entity stream is a mask, and
 silhouettes are white in it, like the players (#1759). HLAE whitens an entity
