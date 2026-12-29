@@ -35,15 +35,15 @@
 //! While Studio reads the events pipe, which it does for a whole batch, a
 //! problem also goes to it as [`LABEL`], for the activity log and the Capture
 //! page (`native`'s `capture_engine/markers/game_problem.rs`): each once
-//! per connection, since a batch can meet the same one in every demo. With
-//! no reader nothing is queued, or the next batch would get this game's old
-//! ones.
+//! per connection, since a batch can meet the same one in every demo. One
+//! said with no reader waits [`READER_WAIT`] for one and no longer, or the
+//! next batch would get this game's old ones.
 
 mod draw;
 mod queue;
 
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use lock_recover::lock_or_recover;
 
@@ -56,11 +56,16 @@ pub static SETTING: Setting = Setting::new(console_name!("ui_show_problems"), tr
 /// Studio's parser reads it out of this file in its test.
 const LABEL: &str = "GAME_PROBLEM";
 
+/// How long a problem said with no reader waits for one: a game Studio has
+/// just started says some before Studio has found its pipe. Longer, and a
+/// batch would be told of what came up before it.
+const READER_WAIT: Duration = Duration::from_secs(30);
+
 /// The notices. Only the engine's thread takes this.
 static QUEUE: Mutex<queue::Queue> = Mutex::new(queue::Queue::new());
 /// What Studio has been told since it began to read the pipe. Only the
 /// engine's thread takes this.
-static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TOLD: Mutex<Told> = Mutex::new(Told::new());
 
 /// Says `text`, a problem the hook found on its own, in the console, to a
 /// listening Studio and on the screen. On the engine's thread.
@@ -72,9 +77,10 @@ pub(crate) fn warn(text: &str) {
 /// Says `text` to a listening Studio and on the screen: the console line is
 /// the caller's own. On the engine's thread.
 pub(crate) fn tell(text: &str) {
-    if crate::events::studio_connected()
-        && let Some(label) = first_time(&mut lock_or_recover(&TOLD), &one_line(text))
-    {
+    let connected = crate::events::studio_connected();
+    let now = Instant::now();
+    let label = lock_or_recover(&TOLD).say(&one_line(text), connected, now);
+    if let Some(label) = label {
         crate::events::send(&label);
     }
     on_screen(text);
@@ -93,13 +99,52 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The line that tells Studio of `text`, the first time only.
-fn first_time(told: &mut Vec<String>, text: &str) -> Option<String> {
-    if told.iter().any(|t| t == text) {
-        return None;
+/// What Studio has been told, and what waits for it to listen.
+#[derive(Debug)]
+struct Told {
+    /// Said since the reader connected.
+    sent: Vec<String>,
+    /// Said with no reader, and when.
+    waiting: Vec<(Instant, String)>,
+}
+
+impl Told {
+    const fn new() -> Self {
+        Self {
+            sent: Vec::new(),
+            waiting: Vec::new(),
+        }
     }
-    told.push(text.to_string());
-    Some(format!("{LABEL}\t{text}"))
+
+    /// The line that tells a `connected` Studio of `text`, the first time
+    /// only; with no reader `text` waits for one.
+    fn say(&mut self, text: &str, connected: bool, now: Instant) -> Option<String> {
+        if !connected {
+            self.waiting.retain(|(_, t)| t != text);
+            self.waiting.push((now, text.to_string()));
+            return None;
+        }
+        if self.sent.iter().any(|t| t == text) {
+            return None;
+        }
+        self.sent.push(text.to_string());
+        Some(format!("{LABEL}\t{text}"))
+    }
+
+    /// Each frame: the lines for a reader that has come, of what has waited
+    /// no longer than [`READER_WAIT`].
+    fn look(&mut self, connected: bool, now: Instant) -> Vec<String> {
+        self.waiting
+            .retain(|(at, _)| now.saturating_duration_since(*at) < READER_WAIT);
+        if !connected {
+            self.sent.clear();
+            return Vec::new();
+        }
+        std::mem::take(&mut self.waiting)
+            .into_iter()
+            .filter_map(|(_, text)| self.say(&text, true, now))
+            .collect()
+    }
 }
 
 /// Says why a button or key of the window `name` opens did nothing: in the
@@ -113,8 +158,10 @@ pub(crate) fn press_failed(name: &str, why: &str) {
 
 /// Every frame, on the engine's thread.
 pub fn poll() {
-    if !crate::events::studio_connected() {
-        lock_or_recover(&TOLD).clear();
+    let connected = crate::events::studio_connected();
+    let labels = lock_or_recover(&TOLD).look(connected, Instant::now());
+    for label in &labels {
+        crate::events::send(label);
     }
     let mut queue = lock_or_recover(&QUEUE);
     if queue.is_empty() {
@@ -147,14 +194,18 @@ pub(crate) unsafe fn draw() {
 
 /// A `ds_debug_status` line, or `None` while on and able to show.
 pub fn status_line() -> Option<String> {
-    if !SETTING.on() {
-        return Some(format!(
-            "{} = 0 (problems only in the console)",
-            SETTING.name
-        ));
+    let waiting = lock_or_recover(&QUEUE).len();
+    status(SETTING.on(), crate::capturing::why_not(), waiting)
+}
+
+/// [`status_line`] with the setting `on`, nothing shown because of
+/// `why_not`, and `waiting` notices to show.
+fn status(on: bool, why_not: Option<&str>, waiting: usize) -> Option<String> {
+    let name = SETTING.name;
+    if !on {
+        return Some(format!("{name} = 0 (problems only in the console)"));
     }
-    crate::capturing::never_clear()
-        .map(|why| format!("{} = 1 but nothing shows: {why}", SETTING.name))
+    why_not.map(|why| format!("{name} = 1 but nothing shows now, {waiting} waiting: {why}"))
 }
 
 #[cfg(test)]
@@ -173,19 +224,48 @@ mod tests {
     /// log, not one per demo.
     #[test]
     fn studio_is_told_of_a_problem_once() {
-        let mut told = Vec::new();
+        let (mut told, now) = (Told::new(), Instant::now());
         assert_eq!(
-            first_time(&mut told, "a b").as_deref(),
+            told.say("a b", true, now).as_deref(),
             Some("GAME_PROBLEM\ta b")
         );
-        assert_eq!(first_time(&mut told, "a b"), None);
-        assert!(first_time(&mut told, "c").is_some());
+        assert_eq!(told.say("a b", true, now), None);
+        assert!(told.say("c", true, now).is_some());
+        // The next reader is told again.
+        assert!(told.look(false, now).is_empty());
+        assert!(told.say("a b", true, now).is_some());
+    }
+
+    /// A game Studio starts says its first problems before Studio listens.
+    #[test]
+    fn a_problem_said_just_before_studio_listens_reaches_it() {
+        let (mut told, now) = (Told::new(), Instant::now());
+        let later = now + READER_WAIT / 2;
+        assert_eq!(told.say("old", false, now), None);
+        assert_eq!(told.say("new", false, later), None);
+        assert_eq!(told.say("new", false, later), None);
+        assert!(told.look(false, later).is_empty());
+        let heard = now + READER_WAIT;
+        assert_eq!(told.look(true, heard), ["GAME_PROBLEM\tnew"]);
+        assert!(told.look(true, heard).is_empty());
+        assert_eq!(told.say("new", true, heard), None);
+    }
+
+    #[test]
+    fn the_status_says_why_nothing_shows() {
+        assert_eq!(status(true, None, 2), None);
+        let off = status(false, Some("HLAE records"), 0).unwrap();
+        assert!(off.contains("= 0"), "{off}");
+        let held = status(true, Some("HLAE records"), 2).unwrap();
+        assert!(held.ends_with("2 waiting: HLAE records"), "{held}");
     }
 
     /// The label is a marker of its own on the pipe, tabs and all.
     #[test]
     fn a_problem_goes_over_the_pipe_whole() {
-        let label = first_time(&mut Vec::new(), &one_line("Spray a.png not used\n")).unwrap();
+        let label = Told::new()
+            .say(&one_line("Spray a.png not used\n"), true, Instant::now())
+            .unwrap();
         assert_eq!(
             crate::events::wire_line(&label).as_deref(),
             Some("[dod-studio] GAME_PROBLEM\tSpray a.png not used")

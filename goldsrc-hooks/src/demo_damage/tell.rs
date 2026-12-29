@@ -12,11 +12,11 @@
 //! - **On screen**: the engine's own centre print (`pfnCenterPrint`), unless
 //!   something is being captured ([`crate::capturing`]); then the notice
 //!   waits with the others for the capture's end (`notice.rs`, #1602). A
-//!   recording started by hand while the print is up takes it down
+//!   capture that begins while the print may be up takes it down
 //!   ([`take_down`]).
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The window's line, the demo it is about (as played), and the line.
 static STRIP: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -75,18 +75,19 @@ pub(super) fn on_screen(at_text: &str) -> bool {
     }
 }
 
-/// When the last centre print went up. Only the engine's thread takes this.
-static PRINTED: Mutex<Option<Instant>> = Mutex::new(None);
-/// How long after a centre print one may still be up: the engine keeps it
-/// for `scr_centertime`, 2 s by default.
-const MAY_BE_UP: Duration = Duration::from_secs(10);
+/// Whether a centre print of ours went up since the last [`take_down`]. No
+/// time limit: the engine counts `scr_centertime` down by the frames that
+/// draw the print, which a load or a menu holds. Only the engine's thread
+/// uses it.
+static PRINTED: AtomicBool = AtomicBool::new(false);
 
-/// Ends a centre print of ours that may still be up, as a recording starts:
+/// Ends a centre print of ours that may still be up, as a capture begins:
 /// the engine would go on drawing it into the clip's first frames (#1602).
-/// On the engine's thread.
+/// Called by `capturing::poll` for any kind, and before HLAE's own start
+/// command, whose first frame may come before the next poll. On the engine's
+/// thread.
 pub(crate) fn take_down() {
-    let printed = lock_recover::lock_or_recover(&PRINTED).take();
-    if printed.is_some_and(|at| at.elapsed() < MAY_BE_UP) {
+    if PRINTED.swap(false, Ordering::Relaxed) {
         // An empty print takes the last one's place. A failure leaves none
         // to end: the same check let that one up.
         let _ = engine_center_print("");
@@ -100,7 +101,7 @@ pub(crate) fn center_print(text: &str) -> Result<&'static str, String> {
         return Err("something is being captured, or was a moment ago".to_string());
     }
     let build = engine_center_print(text)?;
-    *lock_recover::lock_or_recover(&PRINTED) = Some(Instant::now());
+    PRINTED.store(true, Ordering::Relaxed);
     Ok(build)
 }
 
@@ -182,6 +183,24 @@ mod tests {
             studio_line(None, "bad_frame", r"C:\x.dem"),
             "damaged - bad_frame C:\\x.dem\n"
         );
+    }
+
+    /// Without the check a print would go into a clip, and without the
+    /// take-down one that is up would stay for its first frames (#1602).
+    #[test]
+    fn a_centre_print_is_kept_out_of_captures() {
+        let own = include_str!("tell.rs").split("mod tests").next().unwrap();
+        let (_, print) = own.split_once("fn center_print(text: &str)").unwrap();
+        let checked = print.find("if !crate::capturing::clear() {").unwrap();
+        assert!(checked < print.find("engine_center_print(text)?").unwrap());
+        let calls = own.matches("engine_center_print(").count();
+        assert_eq!(calls, 3, "the print, the empty one and the function itself");
+        let hlae = include_str!("../hlae_recording.rs");
+        let (_, wrapped) = hlae.split_once("fn wrapped<const I: usize>()").unwrap();
+        let down = wrapped
+            .find("crate::demo_damage::tell::take_down();")
+            .unwrap();
+        assert!(down < wrapped.find("call_real(").unwrap());
     }
 
     #[test]

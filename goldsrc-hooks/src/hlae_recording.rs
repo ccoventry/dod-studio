@@ -140,6 +140,12 @@ fn poll_wrap() {
     unsafe { crate::debug::report(line) };
 }
 
+/// Looks once as the hook's own commands go in, before the first frame: a
+/// config or the launch line may start a recording.
+pub fn install() {
+    poll_wrap();
+}
+
 /// Wraps what is there; true once every command is. Without HLAE `startmovie`
 /// and `endmovie` are the engine's own and record nothing of HLAE's, so they
 /// wait for HLAE's commands.
@@ -285,6 +291,8 @@ mod tests {
 
     #[test]
     fn hlaes_recording_commands_are_polled() {
+        // And before the first frame, for a recording a config starts.
+        assert!(include_str!("commands/install.rs").contains("crate::hlae_recording::install();"));
         assert!(include_str!("commands/poll.rs").contains("crate::hlae_recording::poll();"));
         let source = include_str!("hlae_recording.rs");
         let (_, poll) = source.split_once("pub fn poll() {").unwrap();

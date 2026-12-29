@@ -436,9 +436,13 @@ fails CI on a raw print in a file whose every line is a notice. The batch
 markers Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not
 notices and keep their own lower-case tag.
 
-Nothing the hook adds to the picture to tell the player something may end up
-in a clip: whatever draws or prints on the screen asks `capturing::clear`
-first.
+A notice may not end up in a clip: whatever puts one on the screen
+(`notice.rs`, and the centre prints of `demo_damage/tell.rs`) asks
+`capturing::clear` first, and a new one does too. That is false during a
+capture batch and Watch in Game, while HLAE records or `host_framerate` is
+set, for a moment after each, and always while a capture could go unseen.
+What the player turns on to see while they play, such as the review's box and
+its keys, doesn't ask, so a recording made by hand during a review has it.
 
 ## Engine builds
 

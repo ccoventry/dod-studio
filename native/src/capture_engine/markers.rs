@@ -17,16 +17,10 @@ use crate::log_markdown;
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool, mpsc::Sender};
 
-/// Whether `label` is the hook's word that the game froze or came back
-/// (#2388): news about the game, never a sign of the batch's progress.
-pub(crate) fn is_game_freeze(label: &str) -> bool {
-    game_freeze::parse(label).is_some()
-}
-
 /// Whether `label` is news about the game, never a sign of the batch's
 /// progress: a freeze or its end (#2388), or a problem the hook met (#1602).
-pub(super) fn is_game_news(label: &str) -> bool {
-    is_game_freeze(label) || game_problem::parse(label).is_some()
+pub(crate) fn is_game_news(label: &str) -> bool {
+    game_freeze::parse(label).is_some() || game_problem::parse(label).is_some()
 }
 
 /// The listener's event for one console marker, if it has one: progress,

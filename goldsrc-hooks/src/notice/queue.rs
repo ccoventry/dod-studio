@@ -65,6 +65,11 @@ impl Queue {
         self.notices.is_empty()
     }
 
+    /// How many are on the screen or wait for it.
+    pub(super) fn len(&self) -> usize {
+        self.notices.len()
+    }
+
     /// Adds `text`. One already here is counted instead, and stands again,
     /// as the newest.
     pub(super) fn add(&mut self, text: &str, now: Instant) {

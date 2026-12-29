@@ -1,6 +1,6 @@
 # Show problems on the game screen
 
-When something goes wrong, like a refused command, a spray that can't be used or a damaged demo, a line shows on the game screen for a few seconds. It never shows in a capture.
+When something goes wrong, like a refused command, a spray that can't be used or a damaged demo, a line shows on the game screen for a few seconds. It never shows in an HLAE or batch capture.
 
 Turn it off:
 
@@ -13,7 +13,7 @@ ds_ui_show_problems 0
 
 ## Good to know
 
-- Nothing shows while DoD Studio or HLAE captures. What came up meanwhile shows afterwards.
+- Nothing shows while DoD Studio or HLAE captures, or during Watch in Game. What came up meanwhile shows afterwards.
 - The game can't see OBS or the NVIDIA app recording by its own hotkey. Set `0` before you record that way.
 - Off, the lines still go to the console.
 

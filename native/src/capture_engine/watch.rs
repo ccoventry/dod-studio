@@ -610,13 +610,13 @@ impl<'a> BatchWatch<'a> {
         sorted.markers
     }
 
-    /// The freeze lines an open game's sources still hold behind lines with
+    /// The news lines (a freeze, a problem) an open game's sources still hold behind lines with
     /// no echo yet, for the stop to send on
-    /// ([`GameHandoff::take_held_freezes`]).
-    pub(super) fn take_held_freezes(&mut self) -> Vec<crate::obs::Marker> {
+    /// ([`GameHandoff::take_held_news`]).
+    pub(super) fn take_held_news(&mut self) -> Vec<crate::obs::Marker> {
         self.handoff
             .as_mut()
-            .map(GameHandoff::take_held_freezes)
+            .map(GameHandoff::take_held_news)
             .unwrap_or_default()
     }
 

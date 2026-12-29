@@ -261,8 +261,14 @@ struct Seen {
 #[derive(Debug, PartialEq)]
 enum Decision {
     Nothing,
+    /// What the value does here, with nothing wrong.
     Say(String),
-    Switch { to: bool, recorder: Option<i32> },
+    /// Why it can't be done now.
+    Problem(String),
+    Switch {
+        to: bool,
+        recorder: Option<i32>,
+    },
 }
 
 fn decide(s: &Seen) -> Decision {
@@ -280,7 +286,7 @@ fn decide(s: &Seen) -> Decision {
     }
     let value = u8::from(wanted);
     if s.review || s.batch {
-        return Decision::Say(busy_note(value, s.review));
+        return Decision::Problem(busy_note(value, s.review));
     }
     if loaded_with == Some(false) && s.spectate_only {
         return Decision::Say(format!(
@@ -475,10 +481,11 @@ pub fn other_demo_command() {
     }
 }
 
-/// Says a switch was given up, unless it never went out.
+/// Says a switch was given up, unless it never went out: news, since the
+/// player loaded another demo.
 fn dropped(stage: &Stage, why: &str) {
     if !matches!(stage, Stage::Noticed { .. }) {
-        say_problem(&format!("dem_forcehltv: stopped the switch ({why})"));
+        say(&format!("dem_forcehltv: stopped the switch ({why})"));
     }
 }
 
@@ -522,7 +529,8 @@ unsafe extern "C" fn wrapped() {
                 *stage = None;
             }
         }
-        Decision::Say(line) => say_problem(&line),
+        Decision::Say(line) => say(&line),
+        Decision::Problem(line) => say_problem(&line),
         Decision::Switch { to, recorder } => {
             let mut stage = lock_or_recover(&STAGE);
             let carry = stage.as_ref().and_then(Stage::carry);

@@ -213,6 +213,12 @@ pub fn studio_connected() -> bool {
     server::CONNECTED.load(Ordering::Relaxed)
 }
 
+/// Whether the hook sees the pipeline's markers: `echo` is wrapped. It isn't
+/// with `GOLDSRC_HOOKS_EVENTS=0`, or when the engine's list has no `echo`.
+pub(crate) fn markers_seen() -> bool {
+    WRAPPED.load(Ordering::Relaxed)
+}
+
 /// Whether markers go to Studio over the events pipe at all (`echo` is
 /// wrapped and the pipe is served), so [`studio_connected`] means something.
 /// When it isn't, Studio reads `qconsole.log` and nothing here can tell
