@@ -8,7 +8,7 @@
 //! so the probe checks the hook's own code). This prints, per frame, the
 //! numbers that rebuild reads from the recorded `ref_params_s`: the server
 //! clock (`svc_time`, the viewdemo bar), the frame's own time, the client
-//! time, `simorg` z, `viewheight` z, `vieworg` z, the eye offset `vieworg -
+//! time, `simorg`, `viewheight` z, `vieworg` z, the eye offset `vieworg -
 //! simorg - viewheight - 1/32` (horizontal size and up), `onground`, the
 //! duck key and whether a `ScreenShake` (1 s) is running.
 //!
@@ -40,6 +40,13 @@
 //! fallback (what the hook draws). It counts the misses of more than 4 units
 //! (a run of rendered frames counts once) and the respawns inside a window
 //! each one misses.
+//!
+//! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
+//! 1` wrote while the demo played, and says for each render where on the
+//! recorded path its body was: how many recorded frames from the one whose
+//! time it carries, and how far off the line there, across and up. Renders
+//! the lookup missed (`rendered`) and found (`recorded`) are summed up apart
+//! (#1765: under `playdemo` many are missed). `SHOW=1` prints every render.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -475,6 +482,171 @@ fn hook_survey(paths: &[&String], fps_list: &[f32]) {
     }
 }
 
+/// One `shake` line of the hook's log.
+struct Render {
+    time: f32,
+    body: [f32; 3],
+    drawn: f32,
+    source: String,
+}
+
+/// The number (or word) after `key` in a log line.
+fn after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.split_once(key)?.1.split_whitespace().next()
+}
+
+fn render(line: &str) -> Option<Render> {
+    let mut numbers = line.split_once(" body ")?.1.split_whitespace();
+    let mut next = || numbers.next()?.parse::<f32>().ok();
+    let body = [next()?, next()?, next()?];
+    Some(Render {
+        time: after(line, "shake t ")?.parse().ok()?,
+        body,
+        drawn: after(line, " stair ")?.parse().ok()?,
+        source: line.split_once('(')?.1.split_once(')')?.0.to_string(),
+    })
+}
+
+/// The log rounds the time to 6 decimals; two recorded frames are at least
+/// a few milliseconds apart.
+const SAME_TIME: f32 = 1e-4;
+/// How many recorded frames either way a render's body is looked for.
+const REACH: usize = 24;
+
+/// A place on the recorded path.
+struct Place {
+    /// Recorded frames from the one the render's time names, along the path.
+    frames: f32,
+    /// How far the body is off the path there, across and up.
+    across: f32,
+    up: f32,
+    /// The recorder's stair smoothing there.
+    stair: f32,
+}
+
+/// The place on the line from frame `a` to frame `b` nearest to `body`.
+fn place_on(
+    rows: &[Row],
+    each: &[f32],
+    (a, b): (usize, usize),
+    at: usize,
+    body: [f32; 3],
+) -> Place {
+    let (from, to) = (rows[a].sim, rows[b].sim);
+    let along = [0, 1, 2].map(|i| to[i] - from[i]);
+    let length: f32 = along.iter().map(|v| v * v).sum();
+    let f = if length > 1e-6 {
+        let dot: f32 = (0..3).map(|i| (body[i] - from[i]) * along[i]).sum();
+        (dot / length).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let off = [0, 1, 2].map(|i| body[i] - (from[i] + along[i] * f));
+    Place {
+        frames: a as f32 + (b - a) as f32 * f - at as f32,
+        across: off[0].hypot(off[1]),
+        up: off[2],
+        stair: each[a] + (each[b] - each[a]) * f,
+    }
+}
+
+/// The nearest place on the recorded path within [`REACH`] frames of `at`,
+/// frame to frame when `straight` is false, or on the line from any frame
+/// straight to `at` (the frames between them skipped).
+fn nearest(rows: &[Row], each: &[f32], at: usize, body: [f32; 3], straight: bool) -> Option<Place> {
+    let from = at.saturating_sub(REACH);
+    let to = (at + REACH).min(rows.len() - 1);
+    // To 0.01 unit, so places a standing body can't tell apart go to the one
+    // nearest the render's own frame.
+    let off = |p: &Place| (p.across.hypot(p.up) * 100.0).round();
+    let lines = (from..to).map(|a| {
+        if straight {
+            (a.min(at), at)
+        } else {
+            (a, a + 1)
+        }
+    });
+    lines
+        .filter(|(a, b)| a < b)
+        .map(|line| place_on(rows, each, line, at, body))
+        .min_by(|x, y| {
+            off(x)
+                .total_cmp(&off(y))
+                .then(x.frames.abs().total_cmp(&y.frames.abs()))
+        })
+}
+
+fn log_places(demo: &str, log: &str) {
+    let rows = rows(demo).0;
+    let each = client_offsets(&rows);
+    let text = String::from_utf8_lossy(&std::fs::read(log).expect("read log")).into_owned();
+    let mut groups: std::collections::BTreeMap<String, Vec<(Place, Place, f32)>> =
+        std::collections::BTreeMap::new();
+    let mut unknown = 0;
+    for render in text.lines().filter_map(render) {
+        // The frames with this time; where the clock started over, the one
+        // whose body is nearest.
+        let distance =
+            |r: &Row| -> f32 { (0..3).map(|i| (r.sim[i] - render.body[i]).powi(2)).sum() };
+        let Some(at) = (0..rows.len())
+            .filter(|i| (rows[*i].rtime - render.time).abs() <= SAME_TIME)
+            .min_by(|a, b| distance(&rows[*a]).total_cmp(&distance(&rows[*b])))
+        else {
+            unknown += 1;
+            continue;
+        };
+        let (Some(path), Some(skip)) = (
+            nearest(&rows, &each, at, render.body, false),
+            nearest(&rows, &each, at, render.body, true),
+        ) else {
+            unknown += 1;
+            continue;
+        };
+        if std::env::var_os("SHOW").is_some() {
+            println!(
+                "{:.6} {:<8} drawn {:+.2} | on the path: {:+.2} frames, off {:.2} across {:+.2} up, stair {:+.2} | \
+                 straight to its frame: from {:+.2}, off {:.2} across {:+.2} up, stair {:+.2}",
+                render.time,
+                render.source,
+                render.drawn,
+                path.frames,
+                path.across,
+                path.up,
+                path.stair,
+                skip.frames,
+                skip.across,
+                skip.up,
+                skip.stair
+            );
+        }
+        groups
+            .entry(render.source)
+            .or_default()
+            .push((path, skip, render.drawn));
+    }
+    println!("{unknown} renders carry a time no recorded frame has");
+    for (source, places) in &groups {
+        let median = |of: &dyn Fn(&(Place, Place, f32)) -> f32| {
+            let mut values: Vec<f32> = places.iter().map(of).collect();
+            values.sort_by(f32::total_cmp);
+            (values[values.len() / 2], values[values.len() * 95 / 100])
+        };
+        let (frames, frames95) = median(&|p| p.0.frames);
+        let (off, off95) = median(&|p| p.0.across.hypot(p.0.up));
+        let (skip, skip95) = median(&|p| p.1.across.hypot(p.1.up));
+        let wrong = places
+            .iter()
+            .filter(|p| (p.2 - p.0.stair).abs() > MISS)
+            .count();
+        println!(
+            "{source}: {} renders; on the path {frames:+.2} frames from their own (p95 {frames95:+.2}), \
+             off it {off:.2} (p95 {off95:.2}); off the straight line {skip:.2} (p95 {skip95:.2}); \
+             {wrong} drawn more than {MISS} units off the stair there",
+            places.len()
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let fps_at = args.iter().position(|a| a == "--fps");
@@ -484,6 +656,12 @@ fn main() {
         .filter(|(i, a)| !a.starts_with("--") && fps_at.is_none_or(|f| *i != f + 1))
         .map(|(_, a)| a)
         .collect();
+    if let [demo, log] = paths.as_slice()
+        && args.iter().any(|a| a == "--log")
+    {
+        log_places(demo, log);
+        return;
+    }
     if args.iter().any(|a| a == "--hook") {
         let fps: Vec<f32> = fps_at
             .and_then(|i| args.get(i + 1))
@@ -508,13 +686,17 @@ fn main() {
     let path = &args[0];
     let from: f32 = args[1].parse().expect("from");
     let to: f32 = args[2].parse().expect("to");
-    println!("svc\ttime\tclient\tsim_z\tvh_z\torg_z\teye_h\teye_up\tground\tduck\thp\tshake");
+    println!(
+        "svc\ttime\tclient\tsim_x\tsim_y\tsim_z\tvh_z\torg_z\teye_h\teye_up\tground\tduck\thp\tshake"
+    );
     for r in rows(path).0.iter().filter(|r| r.svc >= from && r.svc <= to) {
         println!(
-            "{:.3}\t{:.3}\t{:.6}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:+.2}\t{}\t{}\t{}\t{}",
+            "{:.3}\t{:.3}\t{:.6}\t{:.3}\t{:.3}\t{:.3}\t{:.2}\t{:.2}\t{:.2}\t{:+.2}\t{}\t{}\t{}\t{}",
             r.svc,
             r.time,
             r.rtime,
+            r.sim[0],
+            r.sim[1],
             r.sim[2],
             r.vh_z,
             r.org_z,

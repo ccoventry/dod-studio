@@ -403,3 +403,26 @@ fn roll_wraps() {
     assert!((wrap(-190.0) - 170.0).abs() < 1e-4);
     assert!((wrap(3.0) - 3.0).abs() < 1e-6);
 }
+
+#[test]
+fn the_log_says_what_became_of_a_shake_message() {
+    let open = [10.0, 11.0, 16.0];
+    let opened = window_notes(Some(1), ([0.0; 3], open), (9.99, 10.0));
+    assert_eq!(
+        opened,
+        ["shake window 10.000 to 11.000 at 10.000, the message waited 1 views"]
+    );
+    let late = window_notes(Some(PENDING_RUNS + 1), ([0.0; 3], [0.0; 3]), (9.99, 10.0));
+    assert_eq!(
+        late,
+        ["shake message dropped at 10.000: it waited 17 views"]
+    );
+    // A clock that jumps shuts an open window; a shut one says nothing.
+    let shut = window_notes(None, (open, [0.0; 3]), (10.4, 12.0));
+    assert_eq!(
+        shut,
+        ["shake window shut: the clock went from 10.400 to 12.000"]
+    );
+    assert!(window_notes(None, ([0.0; 3], [0.0; 3]), (10.4, 12.0)).is_empty());
+    assert!(window_notes(None, (open, open), (10.4, 10.41)).is_empty());
+}

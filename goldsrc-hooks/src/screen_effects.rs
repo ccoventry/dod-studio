@@ -381,7 +381,8 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
     // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
     // theirs while `simorg` is still the recorder's body, so neither the bob
     // nor a shake can be measured from it (as `pov_live_bob::decide`).
-    let spectating = crate::spectator_target::mode().is_some_and(|mode| mode != 0);
+    let mode = crate::spectator_target::mode();
+    let spectating = mode.is_some_and(|mode| mode != 0);
     // Asked every frame, so the demo is read before its first shake.
     let timeline = crate::lookahead::recorded(f64::from(now));
     let stair = carry_recorders_stair(StairFrame {
@@ -392,6 +393,9 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         shaking,
     });
     if spectating {
+        if shaking && crate::pov_live_bob::logging() {
+            log_left_alone(live, view, mode);
+        }
         return;
     }
     let Some((stair, source)) = stair else {
@@ -413,29 +417,56 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
 /// last frame added, stored for the next; and whether the clock carries on
 /// from the last frame (else the window starts over).
 fn shake_window(now: f32) -> ([f32; 3], bool) {
-    let pending = PENDING.swap(0, Ordering::Relaxed);
-    let pending = if fresh(
-        CALCS.load(Ordering::Relaxed),
-        PENDING_AT.load(Ordering::Relaxed),
-    ) {
-        pending
-    } else {
-        0
-    };
+    let message = PENDING.swap(0, Ordering::Relaxed);
+    let calcs = CALCS.load(Ordering::Relaxed);
+    let at = PENDING_AT.load(Ordering::Relaxed);
+    let pending = if fresh(calcs, at) { message } else { 0 };
     let last = f32::from_bits(LAST_NOW.swap(now.to_bits(), Ordering::Relaxed));
     let same_demo = continues(last, now);
-    let window = if same_demo {
-        WINDOW
-            .each_ref()
-            .map(|w| f32::from_bits(w.load(Ordering::Relaxed)))
-    } else {
-        [0.0; 3]
-    };
+    let before = WINDOW
+        .each_ref()
+        .map(|w| f32::from_bits(w.load(Ordering::Relaxed)));
+    let window = if same_demo { before } else { [0.0; 3] };
     let window = advance(window, now, (pending != 0).then(|| decode(pending)));
     for (slot, value) in WINDOW.iter().zip(window) {
         slot.store(value.to_bits(), Ordering::Relaxed);
     }
+    if crate::pov_live_bob::logging() {
+        let waited = (message != 0).then(|| calcs.wrapping_sub(at));
+        for note in window_notes(waited, (before, window), (last, now)) {
+            crate::pov_live_bob::log(&format!("{}: {note}", crate::pov_live_bob::LOG_NAME));
+        }
+    }
     (window, same_demo)
+}
+
+/// What happened to the shake window on a frame, for the log: a shake
+/// message that waited `waited` views opened it or came too late, and a
+/// clock that jumped shut it. `windows` and `clock` are (before, now).
+fn window_notes(
+    waited: Option<u32>,
+    windows: ([f32; 3], [f32; 3]),
+    clock: (f32, f32),
+) -> Vec<String> {
+    let (before, window) = windows;
+    let (last, now) = clock;
+    let mut notes = Vec::new();
+    if !continues(last, now) && in_window(before, last) {
+        notes.push(format!(
+            "shake window shut: the clock went from {last:.3} to {now:.3}"
+        ));
+    }
+    match waited {
+        Some(views) if views <= PENDING_RUNS => notes.push(format!(
+            "shake window {:.3} to {:.3} at {now:.3}, the message waited {views} views",
+            window[0], window[1]
+        )),
+        Some(views) => notes.push(format!(
+            "shake message dropped at {now:.3}: it waited {views} views"
+        )),
+        None => {}
+    }
+    notes
 }
 
 /// The learnt bob sums ([`learn`]), cleared when the clock did not carry on.
@@ -480,11 +511,33 @@ fn take_out(
     }
 }
 
-/// `ds_debug_log_view_bob`'s line for a frame inside a shake: the eye's
-/// height over `simorg + viewheight` as recorded (shaken), as the live view
-/// has it (a frame off the recorded body, #1745), the recorder's stair
-/// smoothing and where it came from (`recorded` frames or `rendered` ones),
-/// and the rebuilt height (`none` when the frame was left alone).
+/// `ds_debug_log_view_bob`'s line for a frame inside a shake that is left
+/// alone because the camera is a spectator's: `g_iUser1`, and what the
+/// recorded and the live view say about whose eye it is.
+fn log_left_alone(live: &View, recorded: &View, mode: Option<i32>) {
+    let side = eye_offset(recorded);
+    crate::pov_live_bob::log(&format!(
+        "{}: shake t {:.6} clock {:.6} left alone (g_iUser1 {}) health {} live {} spectator {} live {} eye from body {:.1} across {:+.1} up",
+        crate::pov_live_bob::LOG_NAME,
+        recorded.time,
+        live.time,
+        mode.unwrap_or(-1),
+        recorded.health,
+        live.health,
+        recorded.spectator,
+        live.spectator,
+        side[0].hypot(side[1]),
+        side[2] - NUDGE,
+    ));
+}
+
+/// `ds_debug_log_view_bob`'s line for a frame inside a shake: the recorded
+/// time and body, exact enough to find the frame in the demo file
+/// (`analysis/examples/shake_step_probe.rs --log`), the eye's height over
+/// `simorg + viewheight` as recorded (shaken), as the live view has it (a
+/// frame off the recorded body, #1745), the recorder's stair smoothing and
+/// where it came from (`recorded` frames or `rendered` ones), and the rebuilt
+/// height (`none` when the frame was left alone).
 fn log_frame(
     live: &View,
     recorded: &View,
@@ -498,9 +551,11 @@ fn log_frame(
         StairSource::Rendered => "rendered",
     };
     crate::pov_live_bob::log(&format!(
-        "{}: shake t {:.3} body {:.2} viewheight {:.2} onground {} health {} eye recorded {:+.2} live {:+.2} stair {stair:+.2} ({source}) drawn {drawn}",
+        "{}: shake t {:.6} body {:.3} {:.3} {:.3} viewheight {:.2} onground {} health {} eye recorded {:+.2} live {:+.2} stair {stair:+.2} ({source}) drawn {drawn}",
         crate::pov_live_bob::LOG_NAME,
         recorded.time,
+        recorded.simorg[0],
+        recorded.simorg[1],
         recorded.simorg[2],
         recorded.viewheight[2],
         recorded.onground,
@@ -589,6 +644,13 @@ unsafe extern "C" fn hooked_shake(name: *const c_char, size: i32, buf: *mut c_vo
             let head = unsafe { std::ptr::read_unaligned(buf as *const [u8; 4]) };
             PENDING_AT.store(CALCS.load(Ordering::Relaxed), Ordering::Relaxed);
             PENDING.store(u32::from_le_bytes(head), Ordering::Relaxed);
+            if crate::pov_live_bob::logging() {
+                let (amplitude, duration) = decode(u32::from_le_bytes(head));
+                crate::pov_live_bob::log(&format!(
+                    "{}: shake message, amplitude {amplitude:.1} for {duration:.2} s",
+                    crate::pov_live_bob::LOG_NAME
+                ));
+            }
         }
         return 1;
     }
