@@ -17,9 +17,10 @@ the way the HUD would:
   3. `SPR_Load` sites push literal paths ending in `.spr` (`68 imm32` just
      before the call), and `SPR_Set` sites clean up four cdecl arguments
      (`add esp, 0x10` right after).
-  4. `GetSpritePointer` (slot 62, `hud_sprite_guard.rs`) has call sites too,
-     at least one with a `push` just before the call: DoD's particles ask it for their
-     sprite's model.
+  4. Slot 62 (`GetSpritePointer`, `hud_sprite_guard.rs`) is called too, at
+     least once with a `push` within the 8 bytes before the call. That shows a
+     slot in use that takes an argument, not which function it is: that comes
+     from the SDK's order, tied to `pfnWeaponAnim` at compile time.
 
 Usage:
     python goldsrc-hooks/tools/verify_hud_sprite_slots.py [client.dll ...]
@@ -144,17 +145,19 @@ def verify(path, slots, sprite_pointer):
     check(four >= 1,
           f"{four} of {len(sites['SPR_SET'])} SPR_Set site(s) clean up four or more cdecl arguments right after the call")
 
-    # 4. GetSpritePointer: `push reg` (50..57) right before `ff 15 imm32`.
+    # 4. slot 62: a byte 50..57 (`push reg`) just before `ff 15 imm32`.
     needle = b"\xff\x15" + (gengfuncs + 4 * sprite_pointer).to_bytes(4, "little")
     asks = find_all(img, needle, t0, t1)
     pushed = sum(1 for at in asks if any(0x50 <= b <= 0x57 for b in img[at - 8:at]))
     check(pushed > 0,
-          f"slot {sprite_pointer} (GetSpritePointer) is called {len(asks)} time(s), {pushed} with a push just before")
+          f"slot {sprite_pointer} (GetSpritePointer by the SDK's order) is called {len(asks)} time(s), {pushed} with an argument")
     return ok
 
 
 def main():
     paths = [Path(a) for a in sys.argv[1:]] or [p for p in DEFAULT_DLLS if p.is_file()]
+    if not paths:
+        sys.exit("no client.dll found: give its path")
     slots = rust_slots(RUST.read_text(encoding="utf-8"))
     sprite_pointer = guard_slot(GUARD_RUST.read_text(encoding="utf-8"))
     ok = all([verify(p, slots, sprite_pointer) for p in paths])
