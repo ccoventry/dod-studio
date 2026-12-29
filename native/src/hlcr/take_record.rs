@@ -114,8 +114,9 @@ fn read_kept_checked(block_folder: &Path) -> std::io::Result<Option<KeptRecord>>
         Ok(bytes) => bytes,
         Err(e) => match std::fs::read(partial_path(&path)) {
             Ok(bytes) => bytes,
-            Err(_) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(e),
+            Err(_) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            Err(partial) if partial.kind() != std::io::ErrorKind::NotFound => return Err(partial),
+            Err(_) => return Ok(None),
         },
     };
     let kept: KeptRecord = serde_json::from_slice(&bytes)?;

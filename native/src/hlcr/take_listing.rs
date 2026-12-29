@@ -34,7 +34,8 @@ pub(super) enum EntryKind {
 
 /// The streams HLAE records, by the folder it writes each to; OBS mode writes
 /// to `all` too. One of these without a video is a part of the take that is
-/// missing. A folder of any other name is a stream only when it holds one.
+/// missing. A folder of any other name is a stream only when it holds a video
+/// or frames.
 const STREAM_NAMES: [&str; 3] = ["all", "hudcolor", "hudalpha"];
 
 /// How a folder is listed and a drive asked: the disk's own answers

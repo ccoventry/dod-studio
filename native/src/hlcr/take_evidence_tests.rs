@@ -656,11 +656,13 @@ fn a_kept_record_that_cannot_be_read_is_untold() {
     take_record::keep(&block, &SessionMeta::new("s", FPS)).unwrap();
     let kept = crate::sys::folder_walk::Walker::new().files(&store);
     assert_eq!(kept.len(), 1);
+    let untold = Answer::CantTell(vec![Unread::TakeRecord]);
     std::fs::write(&kept[0], b"{").unwrap();
-    assert_eq!(
-        gather_unprobed(&direct).answer(),
-        Answer::CantTell(vec![Unread::TakeRecord])
-    );
+    assert_eq!(gather_unprobed(&direct).answer(), untold);
+    // Only the half-moved copy is there, and it can't be opened either.
+    std::fs::remove_file(&kept[0]).unwrap();
+    std::fs::create_dir(kept[0].with_extension("json.partial")).unwrap();
+    assert_eq!(gather_unprobed(&direct).answer(), untold);
 }
 
 /// A crash mid-write leaves it cut off, and it is all a rendered and deleted
