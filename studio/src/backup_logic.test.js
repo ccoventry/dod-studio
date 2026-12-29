@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, demoState, demosToCompare, countToReadAgain, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  copyQuestion, copyResultLine, demoState, demosToCompare, countToReadAgain, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder, wentBadNote,
 } from './backup_logic.js';
 
 const MB = 1024 * 1024;
@@ -257,7 +257,7 @@ describe('Read Backups Again', () => {
     });
     expect([demoState(a), a.no_backup, demosToCopy([a])]).toEqual(['missing', ['Keep that copy.', 'Keep that copy.'], []]);
     expect(backupTotals([a]).wentBad).toBe(1);
-    expect(a.went_bad_note).toBeFalsy();
+    expect([wentBadNote(a), stateTitle(a)]).toEqual(['', STRINGS.BACKUPS.WENT_BAD_TITLE]);
     const report = { compared: ['x', 'y'].map((copy) => ({ demo: 'a', copy, found: 'demo_went_bad' })), went_bad: ['a'], failed: [] };
     expect(compareResultLine(report, '1.0 s', true)).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep its backup (see the list).');
   });
@@ -265,16 +265,16 @@ describe('Read Backups Again', () => {
   it('names a demo that went bad also when no backup was read after it', () => {
     const report = { compared: [], failed: [], in_cloud: [], went_bad: ['a'], cancelled: true, stopped: null };
     const [cut] = afterCompare([demo('a', [early])], report);
-    expect([demoState(cut), cut.went_bad, cut.went_bad_note]).toEqual(['missing', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    expect([demoState(cut), cut.went_bad, wentBadNote(cut)]).toEqual(['missing', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
     // The day would be the good copy's, which this demo isn't.
     expect([lastReadOn(cut), copyNote(cut, cut.copies[0])]).toEqual(['', '']);
     // It is listed first, and says so until it was repaired.
     expect(listedDemos([demo('b'), cut]).map((d) => d.path)).toEqual(['a', 'b']);
     const [later] = afterCompare([cut], { compared: [], failed: [], in_cloud: [], went_bad: [] });
-    expect([later.went_bad, later.went_bad_note]).toEqual([true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    expect([later.went_bad, wentBadNote(later)]).toEqual([true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
     const same = { demo: 'a', copy: early.path, found: 'same', read_whole_at: 9, why: null };
     const [good] = afterCompare([cut], { compared: [same], failed: [], in_cloud: [], went_bad: [] });
-    expect([good.went_bad, good.went_bad_note, backupTotals([good]).wentBad]).toEqual([false, '', 0]);
+    expect([good.went_bad, wentBadNote(good), backupTotals([good]).wentBad]).toEqual([false, '', 0]);
     // One copy went the same way as the demo: the other one is still the good one.
     const mixed = [same, { ...same, copy: late.path, found: 'demo_went_bad', why: 'Keep that copy.' }];
     const [both] = afterCompare([demo('a', [early, late])], { compared: mixed, failed: [], in_cloud: [], went_bad: ['a'] });
@@ -283,6 +283,15 @@ describe('Read Backups Again', () => {
     expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep its backup (see the list).');
     const [unread] = afterCompare([demo('a', [early])], { ...report, compared: [{ demo: 'a', copy: early.path, found: 'unreadable', why: 'x' }] });
     expect([demoState(unread), demosToCopy([unread])]).toEqual(['missing', []]);
+  });
+
+  it('goes on saying so after the next check, and compares it once it may be repaired', () => {
+    const checked = demo('a', [ends], { went_bad: true });
+    expect([demoState(checked), wentBadNote(checked), demosToCopy([checked])]).toEqual(['missing', STRINGS.BACKUPS.DEMO_WENT_BAD, []]);
+    expect(demosToCompare([checked])).toEqual([{ demo: 'a', copies: [ends.path] }]);
+    const same = { demo: 'a', copy: ends.path, found: 'same', read_whole_at: 9, why: null };
+    const [repaired] = afterCompare([checked], { compared: [same], failed: [], in_cloud: [], went_bad: [] });
+    expect([demoState(repaired), wentBadNote(repaired)]).toEqual(['whole', '']);
   });
 
   it('names each file that was not read', () => {

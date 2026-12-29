@@ -55,11 +55,23 @@ pub struct DemoStatus {
     pub size: u64,
     /// The surest match first, then by path.
     pub copies: Vec<FolderCopy>,
-    /// Files that start and end as the demo does and differ in between, as an
-    /// earlier read of all of both found: one of the two is damaged.
-    pub differ_inside: Vec<PathBuf>,
+    /// Files that an earlier read of all of both found different from the demo,
+    /// though they start and end as it does or were the same once.
+    pub different: Vec<DifferentFile>,
+    /// A compare with its backup found the demo damaged, and all of it wasn't
+    /// read since ([`KeyCache::demo_went_bad`]).
+    pub went_bad: bool,
     /// The demo can't be read, so whether it is backed up can't be told.
     pub unreadable: bool,
+}
+
+/// See [`DemoStatus::different`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DifferentFile {
+    pub path: PathBuf,
+    /// It was the same as the demo at an earlier read, so it is the damaged one.
+    /// Else either of the two can be.
+    pub went_bad: bool,
 }
 
 /// What [`find_folder_backups`] found, one entry per demo in their order.
@@ -79,6 +91,8 @@ pub struct FolderBackups {
 struct WholeFile {
     hash: u64,
     read_at: Option<u64>,
+    /// [`crate::KeyEntry::was`].
+    was: Option<u64>,
 }
 
 /// What is known of a file's contents.
@@ -113,6 +127,7 @@ struct Side {
     contents: Contents,
     /// The demo Studio made it from.
     copy_of: Option<PathBuf>,
+    went_bad: bool,
 }
 
 impl Side {
@@ -179,15 +194,17 @@ pub fn find_folder_backups(
         .map(|demo| {
             let size = demo.size().unwrap_or(0);
             let same_size = by_size.get(&size).map(Vec::as_slice).unwrap_or_default();
+            let copies = copies_among(demo, same_size, crowded.contains(&size));
             DemoStatus {
                 path: demo.path.clone(),
                 size,
-                copies: copies_among(demo, same_size, crowded.contains(&size)),
-                differ_inside: same_size
+                different: same_size
                     .iter()
-                    .filter(|file| differ_inside(&demo.contents, &file.contents))
-                    .map(|file| file.path.clone())
+                    .filter_map(|file| different(demo, file))
                     .collect(),
+                // One so short that its ends are all of it shows its repair.
+                went_bad: demo.went_bad && copies.iter().all(|c| c.likeness != Likeness::Whole),
+                copies,
                 unreadable: demo.stamp.is_none() || demo.contents == Contents::Unreadable,
             }
         })
@@ -218,6 +235,7 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
             stamp: stamp_unopened(path),
             contents: Contents::NotNeeded,
             copy_of: None,
+            went_bad: false,
         },
     );
     // A file is missing only when the cancel came first.
@@ -250,6 +268,9 @@ fn learn_contents(
         };
         // Another stick at this letter must not pass for the one it was.
         let remembered = cache.sure_entry(&file.canonical, stamp);
+        file.went_bad = remembered.as_ref().is_some_and(|e| e.went_bad);
+        // Its good backup, put over it, gives it the same size and time.
+        let remembered = remembered.filter(|e| !e.went_bad);
         if let Some((entry, tail)) = remembered.and_then(|e| e.tail.map(|tail| (e, tail))) {
             file.contents = Contents::Known {
                 head: entry.head,
@@ -257,6 +278,7 @@ fn learn_contents(
                 full: entry.full.map(|hash| WholeFile {
                     hash,
                     read_at: entry.full_at,
+                    was: entry.was,
                 }),
             };
             file.copy_of = entry.copy_of;
@@ -345,6 +367,18 @@ fn have_the_same_ends(a: &Contents, b: &Contents) -> bool {
 fn differ_inside(a: &Contents, b: &Contents) -> bool {
     let whole_files = a.whole_file().zip(b.whole_file());
     have_the_same_ends(a, b) && whole_files.is_some_and(|(a, b)| a.hash != b.hash)
+}
+
+/// `file`, of `demo`'s size, where it is known to be another one than `demo`
+/// and to say so of.
+fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
+    let (of_demo, of_file) = demo.contents.whole_file().zip(file.contents.whole_file())?;
+    let went_bad = of_file.was == Some(of_demo.hash);
+    let is_told = went_bad || have_the_same_ends(&demo.contents, &file.contents);
+    (of_demo.hash != of_file.hash && is_told).then(|| DifferentFile {
+        path: file.path.clone(),
+        went_bad,
+    })
 }
 
 /// Whether two files of one size hold the same demo, as far as both are read.

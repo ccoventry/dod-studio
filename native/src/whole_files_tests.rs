@@ -155,3 +155,34 @@ fn a_cancel_ends_the_read_under_way_and_nothing_is_remembered() {
     assert_eq!((reads.files, reads.bytes), (1, MIB as u64));
     assert_eq!(none_in_cloud(&dir).remembered(&a), None);
 }
+
+/// A backup that a job found bad while the memory file couldn't be written.
+#[test]
+fn what_a_job_could_not_save_outlives_the_save_here() {
+    for closed_first in [false, true] {
+        let dir = Scratch::new("whole_files_unsaved");
+        let keys = dir.path().join("keys.json");
+        let [a, b, bad] = ["a.dem", "b.dem", "bad.dem"].map(|name| file(&dir, name, &whole()));
+        let mut files = none_in_cloud(&dir);
+        assert_eq!(files.compare(&a, &bad), Some(Held::Same));
+        files.finish();
+
+        let good = std::fs::read(&keys).unwrap();
+        let mut job = audit_keys::load(&keys);
+        std::fs::remove_file(&keys).unwrap();
+        std::fs::create_dir_all(keys.join("in the way")).unwrap();
+        job.forget_contents(&hl_demo_auditor::canonical_unopened(&bad));
+        audit_keys::save(&mut job, &keys);
+        std::fs::remove_dir_all(&keys).unwrap();
+        std::fs::write(&keys, good).unwrap();
+
+        if closed_first {
+            audit_keys::start_anew(&keys);
+        }
+        let mut files = none_in_cloud(&dir);
+        assert_eq!(files.compare(&a, &b), Some(Held::Same));
+        assert_eq!(files.finish().files, 1);
+        audit_keys::start_anew(&keys);
+        assert_eq!(none_in_cloud(&dir).remembered(&bad), None);
+    }
+}

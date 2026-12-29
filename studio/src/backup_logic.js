@@ -18,7 +18,7 @@ const STATE_ORDER = ['missing', 'unreadable', 'doubt', 'size', 'ends', 'whole'];
 /// file that may be the demo itself, `size` one matched by its size, `ends` one
 /// matched by its size, start and end, and only `whole` one with every byte the
 /// same, which alone is called backed up.
-/// One that went bad (afterCompare) isn't what its copies are, so it has none.
+/// One that went bad (`went_bad`) isn't what its copies are, so it has none.
 export function demoState(demo) {
   if (demo.went_bad) return 'missing';
   const copies = demo.copies.filter((c) => !c.may_be_demo);
@@ -44,7 +44,13 @@ export function lastReadOn(demo) {
 /// What a row's state means, for its tooltip.
 export function stateTitle(demo) {
   const state = demoState(demo);
+  if (demo.went_bad) return S.WENT_BAD_TITLE;
   return state === 'whole' ? S.comparedWhole(lastReadOn(demo)) : S.STATE_TITLE[state];
+}
+
+/// What to say of a demo that went bad where no line of a copy does, or ''.
+export function wentBadNote(demo) {
+  return demo.went_bad && !demo.told_by_copy ? S.DEMO_WENT_BAD : '';
 }
 
 /// The demos Back Up copies, in the order they were found: the ones with no
@@ -55,9 +61,10 @@ export function demosToCopy(demos, sizeToo = false) {
   return demos.filter((d) => states.includes(demoState(d)) && !d.went_bad);
 }
 
-/// The demos Compare in Full compares, each with the copies it tries.
+/// The demos Compare in Full compares, each with the copies it tries: the ones
+/// that look backed up, and those that went bad and may be repaired by now.
 export function demosToCompare(demos) {
-  return demos.filter((d) => demoState(d) === 'ends').map((d) => ({
+  return demos.filter((d) => demoState({ ...d, went_bad: false }) === 'ends').map((d) => ({
     demo: d.path,
     copies: d.copies.filter((c) => c.likeness === 'ends' && !c.may_be_demo).map((c) => c.path),
   }));
@@ -190,8 +197,7 @@ const WENT_BAD = 'demo_went_bad';
 /// The demos after a compare job: a copy with every byte the same counts as
 /// whole and comes first, one that may be the demo is in doubt, and one that is
 /// no backup is taken off, with its reason. A demo that went bad says so
-/// (`went_bad`, with `went_bad_note` where no copy's line tells it) until it has
-/// a copy that is the same, or the next check, which can't know it any more.
+/// (`went_bad`) until it has a copy that is the same.
 export function afterCompare(demos, report) {
   const failures = new Map();
   report.failed.forEach((f) => failures.set(f.path, [...(failures.get(f.path) ?? []), f.why]));
@@ -204,15 +210,13 @@ export function afterCompare(demos, report) {
     const has = (found) => compared.some((c) => c.found === found);
     const isRepaired = has('same') && !wentBad.has(demo.path);
     const went_bad = !isRepaired && (demo.went_bad || wentBad.has(demo.path));
-    const isUntold = wentBad.has(demo.path) && !has(WENT_BAD);
-    const went_bad_note = isRepaired ? '' : (isUntold && S.DEMO_WENT_BAD) || demo.went_bad_note;
     const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path).join(' ')) : demo.failed;
-    if (!compared.length) return { ...demo, went_bad, went_bad_note, failed };
+    if (!compared.length) return { ...demo, went_bad, failed };
     const found = new Map(compared.map((c) => [c.copy, c]));
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, went_bad_note, failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
+    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, told_by_copy: demo.told_by_copy || has(WENT_BAD), failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
   });
 }
 

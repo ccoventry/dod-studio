@@ -25,7 +25,8 @@ use std::time::Instant;
 
 use hl_demo_auditor::test_demos::TestDemoFilter;
 use hl_demo_auditor::{
-    AuditProgress, BackupSearch, DemoStatus, Likeness, find_folder_backups, scan_roots_and_left_out,
+    AuditProgress, BackupSearch, DemoStatus, DifferentFile, Likeness, find_folder_backups,
+    scan_roots_and_left_out,
 };
 use serde::Serialize;
 
@@ -150,9 +151,11 @@ pub struct ScannedDemo {
     pub path: String,
     pub size_bytes: u64,
     pub copies: Vec<BackupCopy>,
-    /// Why files that start and end as the demo does are no backup of it: a
+    /// Why files that look like a copy, or were one, are no backup of it: a
     /// compare found them different.
     pub no_backup: Vec<String>,
+    /// A compare found the demo itself damaged, and it wasn't compared since.
+    pub went_bad: bool,
     /// Not surely backed up, and copying it downloads it from the cloud first.
     pub in_cloud: bool,
     /// It couldn't be read, so it can't be compared.
@@ -350,14 +353,16 @@ fn judge_copies(
                 may_be_demo: false,
             });
         }
-        let differ = demo.differ_inside.iter();
+        let no_backup = |file: &DifferentFile| match file.went_bad {
+            true => messages::copy_went_bad(file.path.display()),
+            false => messages::differs_in_the_middle(file.path.display()),
+        };
         judged.push(ScannedDemo {
             path: text(&demo.path),
             size_bytes: demo.size,
             copies,
-            no_backup: differ
-                .map(|copy| messages::differs_in_the_middle(copy.display()))
-                .collect(),
+            no_backup: demo.different.iter().map(no_backup).collect(),
+            went_bad: demo.went_bad,
             in_cloud: false,
             unreadable: demo.unreadable,
         });

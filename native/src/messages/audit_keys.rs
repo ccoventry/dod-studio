@@ -27,11 +27,21 @@ pub fn kept_beside(file: impl Display, beside: impl Display, err: impl Display) 
     )
 }
 
-pub fn unsaved_not_read(beside: impl Display, err: impl Display) -> String {
+/// Its loss would cost what a check found last.
+pub fn unsaved_held(beside: impl Display, err: impl Display) -> String {
     format!(
-        "[audit] {beside} could not be read. It says what a check found last and couldn't save, so no backup counts as compared in full until it is compared again: {err}"
+        "[audit] {beside} can't be read now, and has what Studio couldn't save before. Until it can, no backup counts as compared in full: {err}"
     )
 }
+
+pub fn unsaved_damaged(beside: impl Display, err: impl Display) -> String {
+    format!(
+        "[audit] {beside} is damaged, and had what Studio couldn't save before, so no backup counts as compared in full until it is compared again: {err}"
+    )
+}
+
+/// Why a new one isn't written over it.
+pub const UNSAVED_STILL_UNREAD: &str = "it is there and can't be read";
 
 #[cfg(test)]
 mod tests {

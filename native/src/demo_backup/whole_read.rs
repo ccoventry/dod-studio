@@ -157,7 +157,7 @@ impl ReadWhole {
     /// Keeps it in `cache` for the next scan, under the name the scan looks
     /// `path` up by.
     pub(super) fn remember(self, path: &Path, cache: &mut KeyCache) {
-        cache.remember_contents(&canonical_unopened(path), self.stamp, self.hashes);
+        cache.remember_compared(&canonical_unopened(path), self.stamp, self.hashes);
     }
 }
 

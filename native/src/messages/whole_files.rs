@@ -1,7 +1,5 @@
 //! What comparing whole demos says (`whole_files.rs`).
 
-use std::fmt::Display;
-
 use crate::utils::plural::counted;
 use crate::whole_files::Reads;
 
@@ -13,12 +11,6 @@ pub fn read_whole(reads: &Reads) -> String {
         counted(reads.files, "demo", "demos"),
         reads.bytes / 1_000_000,
         reads.time.as_millis()
-    )
-}
-
-pub fn not_saved(file: impl Display, err: impl Display) -> String {
-    format!(
-        "[whole demos] {file} could not be saved, so these demos are read again next time: {err}"
     )
 }
 

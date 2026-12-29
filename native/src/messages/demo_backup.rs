@@ -294,14 +294,14 @@ pub fn differs_since_the_check(copy: impl Display) -> String {
 /// Read again, a copy isn't what it was, and its demo is.
 pub fn copy_went_bad(copy: impl Display) -> String {
     format!(
-        "{copy} is not what it was when Studio last read it, and this demo still is: the copy was damaged on its drive, or changed. Keep the demo, and back it up again."
+        "{copy} is not what it was when Studio compared it before, and this demo is: the copy was damaged on its drive, or changed. Keep the demo, and back it up again."
     )
 }
 
 /// Read again, a demo isn't what it was, and its copy is.
 pub fn demo_went_bad(copy: impl Display) -> String {
     format!(
-        "This demo is not what it was when Studio last read it, and {copy} still is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it."
+        "This demo is not what it was when Studio compared it before, and {copy} is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it."
     )
 }
 
@@ -310,10 +310,11 @@ pub fn keep_backups(why: impl Display) -> String {
     format!("{why}. Keep this demo's backups.")
 }
 
-/// The disk of Studio's own folder takes no file.
-pub fn cant_note(err: impl Display) -> String {
+/// Studio's own `file` can't be written: another program has it, or its drive
+/// is full.
+pub fn cant_note(file: impl Display, err: impl Display) -> String {
     format!(
-        "Studio can't write in its own folder ({err}), and would forget a backup it finds bad, so the job stopped."
+        "Studio can't write {file} ({err}), and would forget a backup it finds bad, so the job stopped. Try again in a moment, and check that its drive has room."
     )
 }
 
@@ -424,6 +425,7 @@ mod tests {
                 })
                 .collect(),
             no_backup: Vec::new(),
+            went_bad: false,
             in_cloud: false,
             unreadable: false,
         };

@@ -22,7 +22,7 @@ import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, countToReadAgain, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  copyQuestion, copyResultLine, countToReadAgain, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder, wentBadNote,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
 import { createFolderList } from './folder_list.js';
@@ -178,7 +178,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     checkBtn.title = canCheck ? S.CHECK_TITLE : S.CHECK_NEEDS_FOLDERS;
     cancelBtn.disabled = !job || cancelling;
     renderTarget();
-    const { sizeOnly, looks } = backupTotals(demos ?? []);
+    const { sizeOnly } = backupTotals(demos ?? []);
+    const looks = demosToCompare(demos ?? []).length;
     sizeWrap.hidden = sizeOnly === 0;
     sizeBox.disabled = !!job;
     compareBtn.hidden = looks === 0;
@@ -263,7 +264,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
       el.textContent = text;
       where.append(el);
     };
-    if (demo.went_bad_note) note(demo.went_bad_note, 'backup-failed');
+    if (wentBadNote(demo)) note(wentBadNote(demo), 'backup-failed');
     (demo.no_backup ?? []).forEach((why) => note(shownPath(why), 'backup-failed'));
     if (demo.failed) note(demo.failed, 'backup-failed');
     else if (copied && demo.in_cloud) note(S.IN_CLOUD_NOTE, 'text-muted');

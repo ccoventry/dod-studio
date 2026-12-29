@@ -29,95 +29,147 @@ use crate::sys::file_in_use::{rename_over, retry_replace_in_use, retry_while_in_
 const UNSAVED_NAME: &str = "audit_keys.unsaved.json";
 
 /// What the memory file doesn't have yet.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Unsaved {
-    /// What the saves that failed left, as of `at`. A file saved later
-    /// ([`KeyCache::saved_at`]) has it.
+    /// What the saves that failed left, and what names that: a memory file that
+    /// has taken it in ([`KeyCache::has_taken_in`]) says the same.
     changes: Changes,
-    at: u64,
+    id: u64,
     /// The files that are being read again.
     reading: Vec<PathBuf>,
-    /// What an earlier Studio left here couldn't be read, so no proof counts.
+    /// Files that nothing remembered of counts: an earlier Studio ended while it
+    /// read them again, or what it left of them came too late.
+    #[serde(default)]
+    doubted: Vec<PathBuf>,
+    /// No proof from before `changes` counts: the second file was damaged.
     #[serde(default)]
     all_in_doubt: bool,
+    /// How far this Studio is with what an earlier one left. Until all of it is
+    /// known, nothing remembered is a proof.
+    #[serde(skip)]
+    left: Left,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    #[default]
+    Known,
+    /// The second file can't be read just now, and has to stay. `is_late` once
+    /// the memory file was saved without it.
+    Unread { is_late: bool },
+    /// The memory file can't be read just now.
+    Unsettled,
 }
 
 /// [`Unsaved`] of each memory file, for the jobs of this Studio.
 static UNSAVED: LazyLock<Mutex<HashMap<PathBuf, Unsaved>>> = LazyLock::new(Mutex::default);
 
-/// Runs `with` on what isn't saved of `file`. The first time that is what an
-/// earlier Studio left.
+/// Runs `with` on what isn't saved of `file`, with what an earlier Studio left.
 fn with_unsaved<T>(file: &Path, with: impl FnOnce(&mut Unsaved) -> T) -> T {
     let mut all = lock_or_recover(&UNSAVED);
-    let unsaved = all
-        .entry(file.to_path_buf())
-        .or_insert_with(|| Unsaved::left_beside(file));
-    if unsaved.all_in_doubt {
+    let unsaved = all.entry(file.to_path_buf()).or_insert_with(|| Unsaved {
+        left: Left::Unread { is_late: false },
+        ..Unsaved::default()
+    });
+    if let Left::Unread { is_late } = unsaved.left {
+        unsaved.read_what_was_left(file, is_late);
+    }
+    if unsaved.left == Left::Unsettled {
         unsaved.settle(file);
     }
     with(unsaved)
 }
 
+/// The file beside `file` with what couldn't be saved there.
+pub fn unsaved_file(file: &Path) -> PathBuf {
+    file.with_file_name(UNSAVED_NAME)
+}
+
 impl Unsaved {
-    fn left_beside(file: &Path) -> Self {
-        let beside = file.with_file_name(UNSAVED_NAME);
-        let read = retry_while_in_use(|| match std::fs::read(&beside) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            read => read.map(Some),
-        });
-        let left = read.and_then(|bytes| match bytes {
-            Some(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(Into::into),
-            None => Ok(None),
-        });
-        let mut left: Self = match left {
-            Ok(None) => return Self::default(),
-            Ok(Some(left)) => left,
-            Err(e) => {
-                log_markdown(&messages::unsaved_not_read(beside.display(), e));
-                Self {
-                    all_in_doubt: true,
-                    ..Self::default()
-                }
+    fn read_what_was_left(&mut self, file: &Path, is_late: bool) {
+        let beside = unsaved_file(file);
+        let bytes = match retry_while_in_use(|| std::fs::read(&beside)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.left = Left::Known;
+                return;
             }
+            Err(e) => return log_markdown(&messages::unsaved_held(beside.display(), e)),
+            Ok(bytes) => bytes,
         };
-        left.settle(file);
-        left
+        let left: Self = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            log_markdown(&messages::unsaved_damaged(beside.display(), e));
+            Self {
+                all_in_doubt: true,
+                ..Self::default()
+            }
+        });
+        self.all_in_doubt = left.all_in_doubt;
+        self.doubted = [left.doubted, left.reading].concat();
+        if is_late {
+            self.doubted.extend(left.changes.paths());
+        } else {
+            (self.changes, self.id) = (left.changes, left.id);
+        }
+        self.left = Left::Unsettled;
     }
 
-    /// Turns what an earlier Studio left into changes for the next save. Where
-    /// `file` can't be read now and all is in doubt, a later call does.
+    /// Turns what an earlier Studio left into changes for the next save.
     fn settle(&mut self, file: &Path) {
         let mut cache = match KeyCache::read(file) {
             Ok(cache) => cache,
-            Err(_) if self.all_in_doubt => return,
-            Err(_) => KeyCache::default(),
+            // The next save starts a new one.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => KeyCache::default(),
+            Err(_) => return,
         };
-        if self.at > cache.saved_at() {
+        if cache.has_taken_in(self.id) {
+            self.changes = Changes::default();
+        }
+        if std::mem::take(&mut self.all_in_doubt) {
+            self.changes.add_older(cache.all_contents_forgotten());
+        }
+        if !self.doubted.is_empty() {
             cache.take_in(std::mem::take(&mut self.changes));
+            for path in self.doubted.drain(..) {
+                cache.forget_contents(&path);
+            }
+            self.changes = cache.unsaved();
         }
-        if self.all_in_doubt {
-            cache.forget_all_contents();
+        self.left = Left::Known;
+    }
+
+    /// Before a save that knows nothing of what an earlier Studio left: which of
+    /// the two is the newer can't be told any more.
+    fn let_a_save_pass(&mut self) {
+        match &mut self.left {
+            Left::Known => {}
+            Left::Unread { is_late } => *is_late = true,
+            Left::Unsettled => {
+                self.doubted.extend(self.changes.paths());
+                self.changes = Changes::default();
+            }
         }
-        for path in self.reading.drain(..) {
-            cache.forget_contents(&path);
-        }
-        self.all_in_doubt = false;
-        self.has(&cache);
     }
 
     /// Takes over what `cache` couldn't save.
     fn has(&mut self, cache: &KeyCache) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| u64::try_from(now.as_nanos()).unwrap_or(0));
-        self.at = now.max(cache.saved_at() + 1);
+        self.id = now.max(self.id + 1);
         self.changes = cache.unsaved();
     }
 
     /// Writes it beside `file`, or takes the one there away when nothing is
     /// left.
     fn write_beside(&self, file: &Path) -> io::Result<()> {
-        let beside = file.with_file_name(UNSAVED_NAME);
-        if self.changes.is_empty() && self.reading.is_empty() && !self.all_in_doubt {
+        let beside = unsaved_file(file);
+        if matches!(self.left, Left::Unread { .. }) {
+            return Err(io::Error::other(messages::UNSAVED_STILL_UNREAD));
+        }
+        let is_empty = self.changes.is_empty()
+            && self.reading.is_empty()
+            && self.doubted.is_empty()
+            && !self.all_in_doubt;
+        if is_empty {
             return match retry_while_in_use(|| std::fs::remove_file(&beside)) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
                 removed => removed,
@@ -136,8 +188,8 @@ impl Unsaved {
 }
 
 /// The cache saved at `file`, which knows another stick at the same letter from
-/// the one it read; empty when there is none, or none that can be read. With
-/// what an earlier job, of this Studio or the last one, couldn't save there.
+/// the one it read; empty when there is none, or none that can be read. It goes
+/// by what an earlier job, of this Studio or the last one, couldn't save there.
 pub fn load(file: &Path) -> KeyCache {
     let mut cache = retry_while_in_use(|| KeyCache::read(file))
         .unwrap_or_else(|e| {
@@ -145,7 +197,12 @@ pub fn load(file: &Path) -> KeyCache {
             KeyCache::default()
         })
         .by_drive(crate::sys::volume::serial_of);
-    with_unsaved(file, |unsaved| cache.take_in(unsaved.changes.clone()));
+    with_unsaved(file, |unsaved| {
+        if unsaved.left != Left::Known {
+            cache.go_by(&cache.all_contents_forgotten());
+        }
+        cache.go_by(&unsaved.changes);
+    });
     cache
 }
 
@@ -154,13 +211,17 @@ pub fn load(file: &Path) -> KeyCache {
 /// Studio that starts again will know it.
 pub fn save(cache: &mut KeyCache, file: &Path) -> bool {
     with_unsaved(file, |unsaved| {
+        unsaved.let_a_save_pass();
         cache.take_in(std::mem::take(&mut unsaved.changes));
+        if unsaved.left == Left::Known && unsaved.id != 0 {
+            cache.mark_taken_in(unsaved.id);
+        }
         let error = match retry_replace_in_use(|| cache.save(file)) {
             Ok(aside) => {
                 if let Some(aside) = aside {
                     log_markdown(&messages::set_aside(file.display(), aside.display()));
                 }
-                // One that stays is older than the save, and says nothing then.
+                // One that stays has nothing that `file` hasn't.
                 let _ = unsaved.write_beside(file);
                 return true;
             }
@@ -191,7 +252,7 @@ pub fn note_reading(file: &Path, files: &[PathBuf]) -> io::Result<()> {
 pub fn end_reading(file: &Path) {
     with_unsaved(file, |unsaved| {
         unsaved.reading.clear();
-        // Then they are read anew by the next Studio.
+        // Where the note stays, the next Studio trusts them less than it could.
         let _ = unsaved.write_beside(file);
     });
 }
@@ -354,6 +415,134 @@ mod tests {
         assert!(!dir.join(UNSAVED_NAME).exists());
         start_anew(&file);
         assert!(!is_known_whole(&file, &demo));
+    }
+
+    /// Has a job forget `demo` while `file` can't be written, as when a bad
+    /// sector is found, and gives `file` back as it was.
+    fn forget_unsaved(file: &Path, demo: &Path) {
+        let good = std::fs::read(file).unwrap();
+        let mut job = load(file);
+        std::fs::remove_file(file).unwrap();
+        block(file);
+        job.forget_contents(demo);
+        assert!(save(&mut job, file));
+        std::fs::remove_dir_all(file).unwrap();
+        std::fs::write(file, good).unwrap();
+    }
+
+    /// Another program of Studio's, or an older one.
+    #[test]
+    fn a_save_that_knows_nothing_of_the_second_file_does_not_put_it_out_of_date() {
+        let (dir, file, [demo, _]) = remembered("audit_keys_other_save");
+        forget_unsaved(&file, &demo);
+        let mut other = KeyCache::load(&file);
+        other.put(&dir.join("c.dem"), STAMP, 1);
+        other.save(&file).unwrap();
+        start_anew(&file);
+        assert!(!is_known_whole(&file, &demo));
+    }
+
+    /// A second file that could not be taken away after a save, and a memory
+    /// file that is held at the start.
+    #[test]
+    fn an_old_second_file_waits_for_the_memory_file() {
+        let (dir, file, [demo, _]) = remembered("audit_keys_old_waits");
+        forget_unsaved(&file, &demo);
+        let old = std::fs::read(dir.join(UNSAVED_NAME)).unwrap();
+        let mut job = load(&file);
+        job.remember_contents(&demo, STAMP, WHOLE);
+        assert!(save(&mut job, &file));
+        std::fs::write(dir.join(UNSAVED_NAME), old).unwrap();
+        start_anew(&file);
+        let saved = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        block(&file);
+        assert!(!is_known_whole(&file, &demo));
+        std::fs::remove_dir_all(&file).unwrap();
+        std::fs::write(&file, saved).unwrap();
+        assert!(is_known_whole(&file, &demo));
+    }
+
+    /// A long scan began before the other job found the file bad.
+    #[test]
+    fn a_job_that_ends_later_does_not_bring_back_what_it_began_with() {
+        let (dir, file, [demo, _]) = remembered("audit_keys_two_jobs");
+        // A good read that is not saved yet, which the scan begins with.
+        let good = std::fs::read(&file).unwrap();
+        let mut job = load(&file);
+        std::fs::remove_file(&file).unwrap();
+        block(&file);
+        job.put(&dir.join("c.dem"), STAMP, 1);
+        job.set_tail(&dir.join("c.dem"), STAMP, 2);
+        job.forget(&demo);
+        job.remember_contents(&demo, STAMP, WHOLE);
+        assert!(save(&mut job, &file));
+        let mut scan = load(&file);
+        assert!(scan.entry(&demo, STAMP).unwrap().full.is_some());
+        std::fs::remove_dir_all(&file).unwrap();
+        std::fs::write(&file, good).unwrap();
+
+        let mut job = load(&file);
+        job.forget_contents(&demo);
+        assert!(save(&mut job, &file));
+        scan.put(&dir.join("d.dem"), STAMP, 1);
+        assert!(save(&mut scan, &file));
+        assert!(!is_known_whole(&file, &demo));
+    }
+
+    #[test]
+    fn a_second_file_that_is_held_puts_all_in_doubt_until_it_is_free() {
+        let (dir, file, [demo, other]) = remembered("audit_keys_second_held");
+        forget_unsaved(&file, &demo);
+        let beside = dir.join(UNSAVED_NAME);
+        let left = std::fs::read(&beside).unwrap();
+        for is_saved_meanwhile in [false, true] {
+            std::fs::remove_file(&beside).unwrap();
+            block(&beside);
+            start_anew(&file);
+            assert!(!is_known_whole(&file, &other));
+            // Its name would go with a note written over it.
+            assert!(note_reading(&file, std::slice::from_ref(&other)).is_err());
+            if is_saved_meanwhile {
+                let mut job = load(&file);
+                job.put(&dir.join("c.dem"), STAMP, 1);
+                assert!(save(&mut job, &file));
+            }
+            std::fs::remove_dir_all(&beside).unwrap();
+            std::fs::write(&beside, &left).unwrap();
+            assert!(!is_known_whole(&file, &demo));
+            assert!(is_known_whole(&file, &other));
+        }
+    }
+
+    /// What was found then is newer than the doubt.
+    #[test]
+    fn a_compare_made_while_all_is_in_doubt_counts() {
+        for is_damaged in [false, true] {
+            let name = format!("audit_keys_doubt_{is_damaged}");
+            let (dir, file, [demo, other]) = remembered(&name);
+            let good = std::fs::read(&file).unwrap();
+            std::fs::write(dir.join(UNSAVED_NAME), b"{").unwrap();
+            start_anew(&file);
+            if is_damaged {
+                std::fs::write(&file, b"{").unwrap();
+            } else {
+                std::fs::remove_file(&file).unwrap();
+                block(&file);
+            }
+            let mut job = load(&file);
+            job.remember_contents(&demo, STAMP, WHOLE);
+            assert!(save(&mut job, &file));
+            if !is_damaged {
+                std::fs::remove_dir_all(&file).unwrap();
+                std::fs::write(&file, good).unwrap();
+            }
+            assert!(is_known_whole(&file, &demo));
+            assert!(!is_known_whole(&file, &other));
+            start_anew(&file);
+            assert!(is_known_whole(&file, &demo));
+            assert!(!is_known_whole(&file, &other));
+        }
     }
 
     #[test]

@@ -132,7 +132,7 @@ enum CompareError {
     /// The listed folder it is in isn't there any more.
     FolderGone(String),
     /// A bad file couldn't be kept in mind ([`audit_keys::note_reading`]).
-    CantNote(std::io::Error),
+    CantNote(PathBuf, std::io::Error),
 }
 
 impl std::fmt::Display for CompareError {
@@ -142,7 +142,7 @@ impl std::fmt::Display for CompareError {
             Self::InCloud(path) => messages::only_in_the_cloud(path),
             Self::NotFromScan(path) => messages::not_from_scan(path),
             Self::FolderGone(folder) => messages::folder_gone(folder),
-            Self::CantNote(e) => messages::cant_note(e),
+            Self::CantNote(file, e) => messages::cant_note(file.display(), e),
         };
         f.write_str(&text)
     }
@@ -152,7 +152,7 @@ impl std::error::Error for CompareError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Read(e) => std::error::Error::source(e),
-            Self::CantNote(e) => Some(e),
+            Self::CantNote(_, e) => Some(e),
             _ => None,
         }
     }
@@ -256,7 +256,9 @@ pub(super) fn compare_demos_with(
         job.at.file = file_name_of(Path::new(&demo.demo));
         job.at.done_bytes = job.finished_bytes;
         (job.tools.progress)(&job.at);
-        let (compared, went_bad) = (job.report.compared.len(), job.report.went_bad.len());
+        let compared = job.report.compared.len();
+        let troubles = |report: &CompareReport| report.went_bad.len() + report.failed.len();
+        let troubles_before = troubles(&job.report);
         match job.compare_one(demo, size) {
             Ok(()) => {}
             Err(Ended::Cancelled) => {
@@ -268,15 +270,15 @@ pub(super) fn compare_demos_with(
                 job.report.stopped = Some(messages::backup_folder_gone(gone.join(", ")));
                 break;
             }
-            Err(Ended::CantNote(e)) => {
-                job.report.stopped = Some(messages::cant_note(e));
+            Err(Ended::CantNote(why)) => {
+                job.report.stopped = Some(why);
                 break;
             }
         }
         job.finished_bytes += size;
         // Unknown to a Studio that starts again, a bad file counts as good.
         let mut new = job.report.compared[compared..].iter();
-        let is_bad = new.any(|c| c.found != Found::Same) || job.report.went_bad.len() > went_bad;
+        let is_bad = new.any(|c| c.found != Found::Same) || troubles(&job.report) > troubles_before;
         if is_bad || (i + 1) % DEMOS_PER_SAVE == 0 {
             job.save_cache();
         }
@@ -298,7 +300,7 @@ enum Ended {
     /// A drive pulled out would fail every demo after this one.
     NoBackupFolder,
     /// A bad file found from here on could count as good again.
-    CantNote(std::io::Error),
+    CantNote(String),
 }
 
 /// What was learned of a copy that isn't the same, with what to say of it.
@@ -338,7 +340,7 @@ struct CompareJob<'a, 't> {
     /// The sizes of the demos before this one.
     finished_bytes: u64,
     /// The files this job read itself, with what was remembered of each before.
-    read_now: HashMap<PathBuf, Option<ReadWhole>>,
+    read_now: HashMap<PathBuf, Option<u64>>,
     /// The files of the demo at hand that were or are read again.
     reading: Vec<PathBuf>,
 }
@@ -377,9 +379,7 @@ impl CompareJob<'_, '_> {
         let is_unexplained = !has(Found::Same) && !has(Found::Different) && self.has_changed(path);
         if has(Found::DemoWentBad) || is_unexplained {
             self.report.went_bad.push(demo.demo.clone());
-            // Repaired from its copy it has the same size and date, and would
-            // go by what was read now.
-            self.tools.cache.forget(&canonical_unopened(path));
+            self.tools.cache.demo_went_bad(&canonical_unopened(path));
         }
         ended
     }
@@ -406,9 +406,9 @@ impl CompareJob<'_, '_> {
                     ..
                 }) => return Err(Ended::Cancelled),
                 Err(NotCompared {
-                    why: CompareError::CantNote(e),
+                    why: why @ CompareError::CantNote(..),
                     ..
-                }) => return Err(Ended::CantNote(e)),
+                }) => return Err(Ended::CantNote(why.to_string())),
                 Err(NotCompared {
                     why: CompareError::FolderGone(_),
                     ..
@@ -450,11 +450,13 @@ impl CompareJob<'_, '_> {
         Ok(())
     }
 
-    /// What was remembered of all of `path` before this job read it.
-    fn before(&self, path: &Path) -> Option<ReadWhole> {
+    /// The hash of `path` at a read before this job's own ([`KeyEntry::was`]).
+    ///
+    /// [`KeyEntry::was`]: hl_demo_auditor::KeyEntry::was
+    fn before(&self, path: &Path) -> Option<u64> {
         match self.read_now.get(path) {
             Some(before) => *before,
-            None => ReadWhole::remembered(path, self.tools.cache),
+            None => held_before(path, self.tools.cache),
         }
     }
 
@@ -464,7 +466,7 @@ impl CompareJob<'_, '_> {
         let now = ReadWhole::remembered(path, self.tools.cache);
         before
             .zip(now)
-            .is_some_and(|(was, now)| was.hashes != now.hashes)
+            .is_some_and(|(was, now)| was != now.hashes.full)
     }
 
     fn read_whole_at(&self, copy: &Path) -> Option<u64> {
@@ -473,7 +475,7 @@ impl CompareJob<'_, '_> {
             .tools
             .cache
             .sure_entry(&canonical_unopened(copy), stamp)?;
-        entry.full_at
+        entry.full.and(entry.full_at)
     }
 
     /// Compares every byte of `copy` with `demo`'s.
@@ -522,11 +524,10 @@ impl CompareJob<'_, '_> {
         if original.hashes == there.hashes {
             return Ok(Ok(()));
         }
-        let was = |path| self.before(path).map(|read| read.hashes);
         Ok(Err(why_different(
             copy,
             (original.hashes, there.hashes),
-            was(demo).zip(was(copy)),
+            (self.before(demo), self.before(copy)),
         )))
     }
 
@@ -545,8 +546,9 @@ impl CompareJob<'_, '_> {
             return Ok(());
         }
         self.reading.push(path.to_path_buf());
-        audit_keys::note_reading(self.tools.cache_file, &self.reading)
-            .map_err(CompareError::CantNote)
+        let cache_file = self.tools.cache_file;
+        audit_keys::note_reading(cache_file, &self.reading)
+            .map_err(|e| CompareError::CantNote(audit_keys::unsaved_file(cache_file), e))
     }
 
     /// Refuses a file whose data is only in the cloud, unless its contents are
@@ -597,7 +599,7 @@ impl CompareJob<'_, '_> {
             progress,
             ..
         } = &mut *self.tools;
-        let before = ReadWhole::remembered(path, cache);
+        let before = held_before(path, cache);
         let finished = self.finished_bytes;
         let at = &mut self.at;
         let mut on_bytes = |bytes: u64| {
@@ -613,22 +615,25 @@ impl CompareJob<'_, '_> {
     }
 }
 
+fn held_before(path: &Path, cache: &KeyCache) -> Option<u64> {
+    let entry = cache.sure_entry(&canonical_unopened(path), stamp_unopened(path)?)?;
+    entry.held_before()
+}
+
 /// What to say of `copy`, whose contents aren't its demo's (`now`: the demo's
-/// and its own). `before` is what an earlier read of each found: where those
-/// were the same, the file that still is so is the good one.
+/// and its own). `before` is the hash of each at an earlier read: where one of
+/// the two holds what the other did then, that other one changed.
 fn why_different(
     copy: &Path,
     now: (ContentHashes, ContentHashes),
-    before: Option<(ContentHashes, ContentHashes)>,
+    before: (Option<u64>, Option<u64>),
 ) -> NotTheSame {
     let copy = copy.display();
-    let was = before
-        .filter(|(demo, copy)| demo == copy)
-        .map(|(demo, _)| demo);
-    if was == Some(now.0) {
+    let (demo_changed, copy_changed) = (before.0 == Some(now.1.full), before.1 == Some(now.0.full));
+    if copy_changed && !demo_changed {
         return (Found::Different, messages::copy_went_bad(copy));
     }
-    if was == Some(now.1) {
+    if demo_changed && !copy_changed {
         return (Found::DemoWentBad, messages::demo_went_bad(copy));
     }
     // What the scan matched them by.

@@ -88,13 +88,14 @@ export const BACKUPS_STRINGS = {
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
+    WENT_BAD_TITLE: 'This demo went bad since its backup was compared, so the backup is no copy of it as it is now. Keep the backup: it is the good one.',
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     // Under "Backed up".
     readOn: (on) => `read in full ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
-    DEMO_WENT_BAD: 'This demo is not what it was when Studio last read it: it was damaged on its drive, or changed. Its backups were not read after it, so keep them.',
+    DEMO_WENT_BAD: 'This demo is not what it was when Studio compared it before: it was damaged on its drive, or changed. Keep its backups. Once you have copied one over it, compare it in full.',
     notCompared: (why) => `Not compared: ${why}`,
     // Under a copy's path, where the row's state doesn't say it.
     COPY_NOTE: {
