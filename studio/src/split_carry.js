@@ -31,6 +31,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
 import { isPicked } from './capture_pick.js';
+import { dispatches } from './capture_pane_logic.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
@@ -53,6 +54,12 @@ export function hasWork(streak) {
   if (streak.notes && streak.notes.trim()) return true;
   if (streak.clipName && streak.clipName.trim()) return true;
   return isRangeModified(streak);
+}
+
+/** Of `streaks`, those with no work on them that a batch still follows: the clip it is
+ *  being checked for alone, and what one that was sent captures. */
+export function followedWithoutWork(streaks) {
+  return (streaks || []).filter((s) => !hasWork(s) && (isPicked(s) || dispatches.has(s)));
 }
 
 /** Same player: SteamID when both have one, else name, else slot. */
@@ -155,12 +162,11 @@ export function firstMapPieceIn(written, demos) {
  * addSetAside's lists, and the piece to keep `setAside` with, the one that
  * holds the original's highlights. With no such piece (`holder` null) every
  * worked-on highlight is `uncarried` and nothing is set aside. `pick` is where the
- * clip being captured alone went when it has no work on it, so no count names it.
+ * highlights a batch follows went that have no work on them, so no count names them.
  */
 export function matchSplitHighlights(original, pieces) {
   const own = (original?.streaks || []).filter(hasWork);
-  // The clip a batch is being checked for alone may have no work on it.
-  const pick = (original?.streaks || []).filter((s) => isPicked(s) && !hasWork(s));
+  const pick = followedWithoutWork(original?.streaks);
   const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {

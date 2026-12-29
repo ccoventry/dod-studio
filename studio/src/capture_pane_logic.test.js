@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { markBlockCaptured, streakUid } from './take_index.js';
+import { markBlockCaptured } from './take_index.js';
 import { batchMarkedText, createDispatches, pointAtQueue } from './capture_pane_logic.js';
 
 describe('createDispatches', () => {
@@ -24,9 +24,9 @@ describe('pointAtQueue', () => {
   it('follows a highlight through a repair and then a split', () => {
     const [first, repaired, piece] = ['a.dem', 'a_repaired.dem', 'a_map1.dem'].map((path) => ({ path, streaks: [highlight(5)] }));
     const { dispatches, dispatch } = sentFrom(first);
-    [[first, repaired], [repaired, piece]].forEach(([from, to]) => {
-      dispatches.follow(new Map([[streakUid(from.path, from.streaks[0]), streakUid(to.path, to.streaks[0])]]));
-    });
+    dispatches.follow(first.streaks[0], repaired.streaks[0]);
+    dispatches.follow(repaired.streaks[0], piece.streaks[0]);
+    expect([first, repaired, piece].map((demo) => dispatches.has(demo.streaks[0]))).toEqual([false, false, true]);
     pointAtQueue(dispatch, [piece]);
     expect(dispatch.streaks[0]).toBe(piece.streaks[0]);
     expect(dispatch.demoPaths).toEqual(['a_map1.dem']);
@@ -40,7 +40,7 @@ describe('pointAtQueue', () => {
     expect(dispatch.streaks[0]).toBe(aside);
   });
 
-  it('leaves highlights still in the queue, and those gone from it, as they are', () => {
+  it('leaves highlights still in the queue, and those gone from it, as they are, and says where a demo is now', () => {
     const demo = { path: 'a.dem', streaks: [highlight(5), highlight(9)] };
     const { dispatch } = sentFrom(demo);
     const [kept, gone] = demo.streaks;
@@ -48,7 +48,7 @@ describe('pointAtQueue', () => {
     pointAtQueue(dispatch, [{ path: 'moved/a.dem', streaks: [kept] }]);
     expect(dispatch.streaks).toEqual([kept, gone]);
     expect(dispatch.streaks[0]).toBe(kept);
-    expect(dispatch.demoPaths).toEqual(['a.dem', 'a.dem']);
+    expect(dispatch.demoPaths).toEqual(['moved/a.dem', 'a.dem']);
     expect(() => pointAtQueue(null, [demo])).not.toThrow();
   });
 });

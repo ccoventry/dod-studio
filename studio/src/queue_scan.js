@@ -12,7 +12,6 @@ import { renderMasterList } from './master_pane.js';
 import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
-import { dispatches } from './capture_pane_logic.js';
 import { scanIsCurrent } from './scan_version.js';
 import { fillFileTails, queuedDemo } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
@@ -309,9 +308,7 @@ export function createQueueScan({
           // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
           const result = matchRescanHighlights(previous, demo);
-          const renames = applyRescanWork(previous, result);
-          renameUidsInTakeIndex(getTakeIndex(), renames);
-          dispatches.follow(renames); // a batch may be capturing them
+          renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
           [...result.carried, ...result.joined].forEach((c) => { if (!c.exact || c.behind) updateStreakVisuals(c.to); });
           keepSetAside(demo, result.setAside);
           rescans.push({ previous, result });

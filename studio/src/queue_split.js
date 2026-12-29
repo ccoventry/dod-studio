@@ -20,7 +20,6 @@ import { carryReport, firstMapPieceIn, keepQueuedPieceWork, matchSplitHighlights
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
-import { dispatches } from './capture_pane_logic.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
@@ -63,7 +62,6 @@ export function createQueueSplit({
     // Beside what a rescan set aside with a piece that was queued (#2368).
     if (holder) keepSetAside(holder, [...highlightsSetAside(holder), ...result.setAside]);
     renameUidsInTakeIndex(getTakeIndex(), renames);
-    dispatches.follow(renames); // a batch may be capturing them
     const report = carryReport(original, result, written.map((w) => w.path));
     report.log.forEach((line) => logFrontendEvent(line));
     if (report.toast) showToast(report.toast.text, report.toast.type, 10000);

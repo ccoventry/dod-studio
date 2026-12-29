@@ -39,10 +39,11 @@ globalThis.document = {
 };
 globalThis.window = { addEventListener() {} };
 
-const { initCaptureUI, isCaptureBusy, isCaptureCancelled, isCaptureRunning } = await import('./capture_pane.js');
+const { initCaptureUI, isCaptureBusy, isCaptureCancelled, isCaptureRunning, markClipCaptured } = await import('./capture_pane.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueScan } = await import('./queue_scan.js');
+const { createProjectDemos } = await import('./project_demos.js');
 const { streakUid } = await import('./take_index.js');
 
 const send = async (name, payload) => { for (const handler of ipc.handlers[name] || []) await handler({ payload }); };
@@ -87,22 +88,77 @@ beforeEach(async () => {
 });
 
 describe('a demo whose row was swapped while its batch ran', () => {
-  it('split: the take marks the highlight on the piece, and unticks it', async () => {
-    const PIECE = 'C:\\demos\\two_maps_map1.dem';
-    await startBatch();
+  const PIECE = 'C:\\demos\\two_maps_map1.dem';
+  /** Presses Split on the queue's one demo; `scanned` runs before its piece is in the queue. */
+  function splitDemo(scanned = async () => {}) {
     ipc.answers.split_demo_auto = () => ({ written: [{ path: PIECE, index: 0 }], already: [], left_out: [], cut_short: [] });
-    const split = createQueueSplit({
+    return createQueueSplit({
       getDemos: () => demos, removeDemo: (demo) => { demos = demos.filter((d) => d !== demo); },
-      scan: async () => { demos.push({ path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio', streaks: [highlight()] }); },
+      scan: async () => {
+        await scanned();
+        demos.push({ path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio', streaks: [highlight({ status: undefined })] });
+      },
       getTakeIndex: () => takeIndex, refreshQueue() {}, pickedDemosPresent: async () => true,
-    });
-    expect(await split.splitQueuedDemo(demos[0])).toBe(true);
-    await endBatch();
+    }).splitQueuedDemo(demos[0]);
+  }
+  /** The piece's highlight is the one captured: marked, unticked, and its take recorded under its id. */
+  function expectPieceCaptured() {
     const [now] = demos[0].streaks;
     expect(demos[0].path).toBe(PIECE);
-    expect(now.status).toBe('Captured');
-    expect(now.selected).toBe(false);
+    expect(now).toMatchObject({ status: 'Captured', selected: false });
     expect(Object.values(takeIndex)).toEqual([[streakUid(PIECE, now)]]);
+  }
+
+  /** Adds the queue's demo again, whose scan now has `fresh`. */
+  function scanAgain(fresh) {
+    ipc.answers.scan_directory = () => ({ demos: [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [fresh] }], unchanged: 0 });
+    return createQueueScan({
+      getDemos: () => demos, setSelectedDemoIdx() {}, selectDemoAndRenderDetail() {}, updateDemoFooter() {}, markProjectDirty() {},
+      readScanWorkers: () => 1, offerIdenticalCopies() {}, persistAppSettings() {}, getTakeIndex: () => takeIndex,
+    }).triggerAutoScan([DEMO]);
+  }
+
+  it('split: the take marks the highlight on the piece, and unticks it', async () => {
+    await startBatch();
+    expect(await splitDemo()).toBe(true);
+    await endBatch();
+    expectPieceCaptured();
+  });
+
+  it('split still scanning when the batch ends: the piece comes out Captured and unticked', async () => {
+    await startBatch();
+    await splitDemo(endBatch);
+    expectPieceCaptured();
+  });
+
+  it('split: a highlight unticked meanwhile, with no other work on it, is still marked', async () => {
+    const own = highlight({ selected: true, status: undefined });
+    await startBatch(own);
+    own.selected = false;
+    await splitDemo();
+    await endBatch();
+    expect(demos[0].streaks[0].status).toBe('Captured');
+    expect(Object.values(takeIndex)).toEqual([[streakUid(PIECE, demos[0].streaks[0])]]);
+  });
+
+  it('pointed at another file and then split: the take marks the highlight on the piece', async () => {
+    await startBatch();
+    const [demo] = demos;
+    createProjectDemos({ getDemos: () => demos, getTakeIndex: () => takeIndex, refreshQueue() {}, renameDemoPath() {} })
+      .useLocalCopies([{ demo, from: DEMO, to: 'C:\\moved\\two_maps.dem' }]);
+    expect(demo.path).toBe('C:\\moved\\two_maps.dem');
+    await splitDemo();
+    await endBatch();
+    expectPieceCaptured();
+  });
+
+  it('split, then a clip is ready (Render While Capturing): the take is recorded under the id on the piece', async () => {
+    await startBatch();
+    await splitDemo();
+    markClipCaptured({ session_id: sessionOf(), take_key: 's/chain_01_b0', source_streak_indices: [0] });
+    const [now] = demos[0].streaks;
+    expect(now.status).toBe('Captured');
+    expect(takeIndex['s/chain_01_b0']).toEqual([streakUid(PIECE, now)]);
   });
 
   it('repaired: the take marks the highlight in the repaired copy, and unticks it', async () => {
@@ -124,17 +180,43 @@ describe('a demo whose row was swapped while its batch ran', () => {
     await startBatch();
     // A newer Studio's scan has the life's last kill as well.
     const fresh = highlight({ status: undefined, end_index: 2, end_tick: 9600, kill_count: 3, kills: [...highlight().kills, [9600, 96, 'BAR']] });
-    ipc.answers.scan_directory = () => ({ demos: [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [fresh] }], unchanged: 0 });
-    const queue = createQueueScan({
-      getDemos: () => demos, setSelectedDemoIdx() {}, selectDemoAndRenderDetail() {}, updateDemoFooter() {}, markProjectDirty() {},
-      readScanWorkers: () => 1, offerIdenticalCopies() {}, persistAppSettings() {}, getTakeIndex: () => takeIndex,
-    });
-    expect(await queue.triggerAutoScan([DEMO])).toBe(true);
+    expect(await scanAgain(fresh)).toBe(true);
     expect(demos[0].streaks[0]).toBe(fresh);
     await endBatch();
     expect(fresh.status).toBe('Captured');
     expect(fresh.selected).toBe(false);
     expect(Object.values(takeIndex)).toEqual([[streakUid(DEMO, fresh)]]);
+  });
+
+  it('scanned again with the highlight unticked and no other work on it: the take still marks it', async () => {
+    const own = highlight({ selected: true, status: undefined });
+    await startBatch(own);
+    own.selected = false;
+    const fresh = highlight({ status: undefined, end_index: 2, end_tick: 9600, kill_count: 3, kills: [...highlight().kills, [9600, 96, 'BAR']] });
+    await scanAgain(fresh);
+    await endBatch();
+    expect(fresh.status).toBe('Captured');
+  });
+
+  it('taken out and added again: the take marks the highlight that has its id', async () => {
+    await startBatch();
+    demos = [{ ...demos[0], streaks: [highlight({ status: undefined })] }];
+    await endBatch();
+    expect(demos[0].streaks[0].status).toBe('Captured');
+  });
+
+  it.each([
+    ['the batch ends', endBatch],
+    ['a clip is ready', () => markClipCaptured({ session_id: sessionOf(), take_key: 's/chain_01_b0', source_streak_indices: [0] })],
+  ])('pointed at another file, then %s: the take is recorded under the id it has there', async (_name, report) => {
+    const own = highlight({ selected: true });
+    await startBatch(own);
+    demos[0].path = 'C:\\moved\\two_maps.dem';
+    own.uid = undefined;
+    await report();
+    expect(own.status).toBe('Captured');
+    expect(Object.values(takeIndex)).toEqual([[streakUid(demos[0].path, own)]]);
+    expect(Object.values(takeIndex)[0][0]).toMatch(/^C:\\moved\\/);
   });
 
   it('left alone: the take marks the highlight it was sent for', async () => {

@@ -1149,10 +1149,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       batchChecked();
       if (total === 0) return;
 
-      // The captured highlights are done: untick them (short ones stay).
+      // The captured highlights are done: untick them (short ones stay), one in no row while a Split moves it too.
       if (dispatch && !dispatch.oneAlone) {
         createBatchUntick({
-          getDemos: () => (currentGetState ? currentGetState() : null)?.currentScannedDemos || [],
+          getDemos: () => dispatch.streaks.map((streak, i) => ({ path: dispatch.demoPaths[i], streaks: [streak] })),
           onSelectionChange: () => { if (currentOnStatusChange) currentOnStatusChange(); },
         }).apply({
           streak_uids: dispatch.streaks.map((streak, i) => streakUid(dispatch.demoPaths[i], streak)),
