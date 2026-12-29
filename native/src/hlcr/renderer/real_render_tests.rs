@@ -1,5 +1,5 @@
 //! Small takes made by a real FFmpeg and rendered as Studio renders them, for
-//! the tests that look at the finished file.
+//! the test files that look at the finished one. Holds no test itself.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

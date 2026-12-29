@@ -16,6 +16,7 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
+use super::renderer::colour_matrix::BT709;
 use super::{clip_id, kill_times};
 
 /// What `ffmpeg -i` says about one clip.
@@ -28,6 +29,9 @@ pub struct ClipInfo {
     /// "apcn" for 422, "apcs" for LT), when it prints one.
     pub video_tag: Option<String>,
     pub pix_fmt: String,
+    /// Whether FFmpeg says the picture is BT.709, as renders are since #2128
+    /// unless "Colours" says otherwise. An AVI can't say.
+    pub bt709: bool,
     /// Whether an AVI's raw RGB picture is stored bottom row first, as
     /// Uncompressed RGB renders are since #2068; false for any other clip.
     pub bottom_up: bool,
@@ -97,9 +101,9 @@ pub fn parse_report(path: &str, report: &str) -> Option<ClipInfo> {
             let fields: Vec<&str> = split_fields(&line[at + 9..]);
             info.video_codec = first_word(fields.first()?);
             info.video_tag = codec_tag(fields.first()?);
-            info.pix_fmt = first_word(fields.get(1).copied().unwrap_or(""))
-                .trim_end_matches('(')
-                .to_string();
+            let format = fields.get(1).copied().unwrap_or("");
+            info.pix_fmt = first_word(format).trim_end_matches('(').to_string();
+            info.bt709 = format.contains("bt709");
             let (w, h) = fields.iter().find_map(|f| size_of(f))?;
             info.width = w;
             info.height = h;
@@ -185,7 +189,9 @@ fn parse_clock(text: &str) -> Option<f64> {
 /// video codec and tag, size, frame rate and pixel format, and the same
 /// audio (or none on all of them). The tag keeps ProRes HQ and 422 clips,
 /// which share a codec and pixel format, out of one copied stream that the
-/// file would label with only the first clip's profile. Raw clips stored top
+/// file would label with only the first clip's profile. So do clips that say
+/// BT.709 and ones that don't: the first one's colours would be claimed for
+/// all of them. Raw clips stored top
 /// row first and bottom row first are kept apart too: the file has one
 /// height, so one of them would play upside down.
 pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
@@ -204,6 +210,7 @@ pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
             && (c.width, c.height) == (first.width, first.height)
             && c.fps == first.fps
             && c.pix_fmt == first.pix_fmt
+            && c.bt709 == first.bt709
             && c.bottom_up == first.bottom_up
             && c.audio_codec == first.audio_codec
             && c.sample_rate == first.sample_rate
@@ -285,12 +292,20 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
         } else {
             first.fps.as_str()
         };
+        // One BT.709 clip makes the video BT.709: FFmpeg would join the
+        // others' BT.601 numbers to it as they are, under one label. It takes
+        // a clip that says nothing for BT.601, what Studio's old ones are.
+        let colours = if plan.clips.iter().any(|clip| clip.bt709) {
+            format!("{BT709},")
+        } else {
+            String::new()
+        };
         let mut filter = String::new();
         for (i, clip) in plan.clips.iter().enumerate() {
             args.push("-i".into());
             args.push(clip.path.clone());
             filter.push_str(&format!(
-                "[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p[v{i}];",
+                "[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},{colours}format=yuv420p[v{i}];",
                 w = first.width,
                 h = first.height,
             ));
@@ -534,6 +549,7 @@ mod tests {
                 video_codec: "h264".into(),
                 video_tag: Some("avc1".into()),
                 pix_fmt: "yuv420p".into(),
+                bt709: true,
                 bottom_up: false,
                 width: 1920,
                 height: 1080,
@@ -573,6 +589,13 @@ mod tests {
             ..a2
         };
         assert!(!can_stream_copy(&[a.clone(), other_box]));
+        // A clip rendered before the switch to BT.709 and one after (#2128).
+        let old_colours = ClipInfo {
+            bt709: false,
+            ..a.clone()
+        };
+        assert!(!can_stream_copy(&[a.clone(), old_colours.clone()]));
+        assert!(can_stream_copy(&[old_colours.clone(), old_colours]));
         // An Uncompressed RGB clip from before #2068 and one from after.
         let bottom_up = ClipInfo {
             bottom_up: true,
@@ -706,6 +729,52 @@ mod tests {
             "{}",
             joined.duration_secs
         );
+    }
+
+    /// A red clip in the old colours and one in BT.709 (#2128) come out the
+    /// same red, whichever is first, and the video says BT.709.
+    #[tokio::test]
+    #[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+    async fn joins_old_and_bt709_clips_in_the_same_colours() {
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
+        let dir = crate::test_support::Scratch::new("combine_colours");
+        let make = |name: &str, filter: &str| {
+            let out = dir.join(name);
+            let made = std::process::Command::new(&ffmpeg)
+                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg("color=0xff0000:duration=1:size=64x48:rate=10,format=gbrp")
+                .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest"])
+                .args(["-vf", filter, "-c:v", "prores_aw"])
+                .args(["-pix_fmt", "yuv422p10le"])
+                .arg(&out)
+                .status()
+                .unwrap();
+            assert!(made.success());
+            out
+        };
+        let old = make("old.mov", "null");
+        let new = make("new.mov", BT709);
+        for clips in [[old.clone(), new.clone()], [new, old]] {
+            let plan = plan(&ffmpeg, &clips).await.unwrap();
+            assert!(!plan.stream_copy);
+            let out = dir.join("joined.mp4");
+            let cancel = Arc::new(AtomicBool::new(false));
+            combine(&ffmpeg, &plan, &out, cancel, |_| {}).await.unwrap();
+            assert!(probe(&ffmpeg, &out).await.unwrap().bt709);
+            let brightness = std::process::Command::new(&ffmpeg)
+                .args(["-loglevel", "error", "-i"])
+                .arg(&out)
+                .args(["-map", "0:v", "-vf", "extractplanes=y", "-f", "rawvideo"])
+                .arg("-")
+                .output()
+                .unwrap();
+            let frames: Vec<&[u8]> = brightness.stdout.chunks(64 * 48).collect();
+            assert!(frames.len() >= 19, "{} frames", frames.len());
+            // Red is 63 in BT.709 and 81 in BT.601.
+            for frame in frames {
+                assert!(frame[0].abs_diff(63) <= 2, "{}", frame[0]);
+            }
+        }
     }
 
     /// Uncompressed RGB clips from before #2068 (top row first) and since: two

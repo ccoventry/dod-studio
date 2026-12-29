@@ -12,20 +12,21 @@ use lock_recover::lock_or_recover;
 pub(crate) mod bottom_up_rows;
 mod chroma_siting;
 mod clip_frames;
-mod colour_matrix;
+// Also a combine's, for clips of both colours (#2128).
+pub(crate) mod colour_matrix;
 mod ffmpeg_args;
 mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
 mod picture_filter;
+#[cfg(test)]
+mod real_render_tests;
 mod segment_board;
 mod segment_plan;
 pub mod segment_runners;
 mod segment_runs;
 mod segmented;
-#[cfg(test)]
-mod test_renders;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.

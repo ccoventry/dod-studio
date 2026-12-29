@@ -104,7 +104,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // by #1819: the hints notice's saved flag, one more field of that struct.
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more.
-    ("studio/src-tauri/src/settings_manager.rs", 890),
+    // Raised to 899 by #2128: the render colours setting, its fresh default and
+    // the one an existing install keeps.
+    ("studio/src-tauri/src/settings_manager.rs", 899),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
@@ -174,7 +176,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1229 by #1680: the job carries its picture's filter (which one
     // is decided in renderer/chroma_siting.rs), and stops there when it was
     // cancelled, or Studio closed, while FFmpeg was asked about it.
-    ("native/src/hlcr/renderer.rs", 1229),
+    // Raised to 1232 by #2128 and #2068: the modules of the picture's filter
+    // (what each does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
+    ("native/src/hlcr/renderer.rs", 1232),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

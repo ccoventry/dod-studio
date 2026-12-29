@@ -11,8 +11,9 @@ use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 /// The conversion and its four tags. `scale` does the conversion itself, into
 /// the encoder's pixel format, where FFmpeg would otherwise add one of its
 /// own. `setparams` tags the frames: given as output options,
-/// `-color_primaries` and `-color_trc` don't reach the file.
-const BT709: &str = "scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+/// `-color_primaries` and `-color_trc` don't reach the file. A combine that has
+/// a BT.709 clip takes it too.
+pub(crate) const BT709: &str = "scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 
 /// The filter that gives a render of `config` its colours: the last step on
 /// its picture before the encoder, after the HUD pass's merge too. `None` for

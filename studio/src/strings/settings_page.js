@@ -69,6 +69,7 @@ export const SETTINGS_PAGE_STRINGS = {
       timeline: { label: 'How that plays out' },
 
       codec: { label: 'Codec' },
+      colours: { label: 'Colours' },
       sourceFps: { label: "Older takes' frame rate", hint: "Only for takes that don't say what they were captured at" },
       renderCount: { label: 'Renders at once' },
       preset: { label: 'Preset', hint: 'A saved codec, frame rate and number of renders' },

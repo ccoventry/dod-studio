@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::hlcr::config::RenderColours;
-use crate::hlcr::renderer::test_renders::{ONE_PIECE, SEGMENTED, SIZE, TestTake, ffmpeg};
+use crate::hlcr::renderer::real_render_tests::{ONE_PIECE, SEGMENTED, SIZE, TestTake, ffmpeg};
 use crate::test_support::{Scratch, required_test_ffmpeg};
 
 fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {

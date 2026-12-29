@@ -79,6 +79,7 @@ const LENGTH = [
 
 const RENDER = [
   { id: 'codec', field: '#render-codec-select', nodes: [['#render-codec-select', GROUP], '#render-custom-codec-group'], keep: ['#render-custom-codec-group label'] },
+  { id: 'colours', field: '#render-colours-select', nodes: [['#render-colours-select', GROUP]] },
   { id: 'sourceFps', field: '#render-fps-input', nodes: [['#render-fps-input', GROUP]] },
   { id: 'renderCount', field: '#render-max-concurrent-input', nodes: [['#render-max-concurrent-input', GROUP]] },
   { id: 'preset', field: '#render-preset-select', nodes: [['#render-preset-select', INPUT_ROW]] },
