@@ -26,7 +26,8 @@ pub(crate) mod http_server;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lock_recover::lock_or_recover;
 
@@ -277,15 +278,36 @@ fn missing_test_ffmpeg_message() -> String {
     format!("no FFmpeg: set {TEST_FFMPEG_VAR} to ffmpeg.exe's path, or put ffmpeg on PATH")
 }
 
+/// The longest one FFmpeg step of a test may take: each takes seconds. FFmpeg
+/// 8.1 has hung in some of them on CI, and past this the test says which
+/// instead of holding the runner for its 30 minutes.
+pub(crate) const FFMPEG_TEST_LIMIT: Duration = Duration::from_secs(120);
+
 /// Runs `cmd` with nothing on its stdin and expects it to succeed. One that is
 /// still going after `limit` is ended and named, so a hung FFmpeg fails its
 /// test instead of holding the whole run.
-pub(crate) fn run_in_time(cmd: &mut std::process::Command, limit: std::time::Duration) {
+pub(crate) fn run_in_time(cmd: &mut std::process::Command, limit: Duration) {
+    let out = output_in_time(cmd, limit);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}: {cmd:?}: {said}", out.status);
+}
+
+/// [`run_in_time`] for a test that wants what `cmd` printed, or takes any
+/// exit. The panic that names a hung one has its last line and its time.
+pub(crate) fn output_in_time(
+    cmd: &mut std::process::Command,
+    limit: Duration,
+) -> std::process::Output {
+    use std::process::Stdio;
     let started = std::time::Instant::now();
     let mut child = cmd
-        .stdin(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|e| panic!("{cmd:?} didn't start: {e}"));
+    let stdout = read_aside(child.stdout.take().expect("stdout is piped"));
+    let stderr = read_aside(child.stderr.take().expect("stderr is piped"));
     let status = loop {
         if let Some(status) = child.try_wait().expect("the child's state can be read") {
             break status;
@@ -293,11 +315,67 @@ pub(crate) fn run_in_time(cmd: &mut std::process::Command, limit: std::time::Dur
         if started.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("still running after {} s: {cmd:?}", limit.as_secs());
+            let last_line = |(said, _): &Aside| {
+                let said = lock_or_recover(said);
+                let text = String::from_utf8_lossy(&said).trim_end().to_string();
+                text.lines().last().unwrap_or("nothing").to_string()
+            };
+            panic!(
+                "still running after {:.1} s (the limit is {limit:?}): {cmd:?}, last printed {} and as errors {}",
+                started.elapsed().as_secs_f64(),
+                last_line(&stdout),
+                last_line(&stderr)
+            );
         }
-        std::thread::sleep(std::time::Duration::from_millis(16));
+        std::thread::sleep(Duration::from_millis(16));
     };
-    assert!(status.success(), "{status}: {cmd:?}");
+    let all = |(said, reader): Aside| {
+        reader.join().expect("the pipe's reader doesn't panic");
+        std::mem::take(&mut *lock_or_recover(&said))
+    };
+    std::process::Output {
+        status,
+        stdout: all(stdout),
+        stderr: all(stderr),
+    }
+}
+
+/// What a pipe has given so far, and the thread that reads it to its end.
+type Aside = (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>);
+
+fn read_aside(mut pipe: impl std::io::Read + Send + 'static) -> Aside {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&said);
+    let reader = std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = pipe.read(&mut chunk) {
+            if n == 0 {
+                return;
+            }
+            lock_or_recover(&into).extend_from_slice(&chunk[..n]);
+        }
+    });
+    (said, reader)
+}
+
+/// Awaits `work`, Studio's own FFmpeg runs, for [`FFMPEG_TEST_LIMIT`] at most.
+/// The panic past it names the FFmpegs still going (a render, which segment,
+/// the join) with their last report and how long each has run.
+pub(crate) async fn ends_in_time<T>(work: impl Future<Output = T>) -> T {
+    ends_within(FFMPEG_TEST_LIMIT, work).await
+}
+
+/// [`ends_in_time`] with its limit.
+pub(crate) async fn ends_within<T>(limit: Duration, work: impl Future<Output = T>) -> T {
+    // Pinned here, not given away: the runs are on the list until it drops.
+    let mut work = std::pin::pin!(work);
+    match tokio::time::timeout(limit, work.as_mut()).await {
+        Ok(done) => done,
+        Err(_) => panic!(
+            "not over after {limit:?}; still going: {}",
+            crate::hlcr::ffmpeg_stall::for_tests::still_going()
+        ),
+    }
 }
 
 /// Whether `ffmpeg -encoders` lists `name`, for a test whose encoder only
@@ -351,18 +429,33 @@ fn choose_test_ffmpeg(
 mod tests {
     use super::*;
 
-    /// A child that never ends fails its test by name, and is ended.
+    /// A child that never ends fails its test by name, with what it said last,
+    /// and is ended: its pipes close, which its reader threads wait for.
     #[test]
-    #[should_panic(expected = "still running after 0 s")]
     fn a_child_that_hangs_is_ended_and_named() {
-        let (program, args): (&str, &[&str]) = if cfg!(windows) {
-            ("ping", &["-n", "60", "127.0.0.1"])
+        let mut cmd = if cfg!(windows) {
+            let mut cmd = std::process::Command::new("ping");
+            cmd.args(["-n", "60", "127.0.0.1"]);
+            cmd
         } else {
-            ("sleep", &["60"])
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", "echo $$; exec sleep 60"]);
+            cmd
         };
-        let mut cmd = std::process::Command::new(program);
-        cmd.args(args).stdout(std::process::Stdio::null());
-        run_in_time(&mut cmd, std::time::Duration::from_millis(300));
+        let limit = Duration::from_secs(2);
+        let started = std::time::Instant::now();
+        let run = std::panic::AssertUnwindSafe(|| run_in_time(&mut cmd, limit));
+        let panic = std::panic::catch_unwind(run).unwrap_err();
+        let said = panic.downcast_ref::<String>().unwrap();
+        assert!(said.contains("still running after 2."), "{said}");
+        assert!(said.contains(if cfg!(windows) { "ping" } else { "sleep 60" }));
+        assert!(started.elapsed() < Duration::from_secs(50));
+        #[cfg(target_os = "linux")]
+        {
+            let pid = said.split("last printed ").nth(1).unwrap();
+            let pid = pid.split(' ').next().unwrap();
+            assert!(!Path::new("/proc").join(pid).exists(), "{pid} still runs");
+        }
     }
 
     /// The builder tests' game folders hold route junctions to capture

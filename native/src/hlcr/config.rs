@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use super::ffmpeg_stall::StallLimit;
 use super::renderer::segment_runners::SegmentRunners;
 use super::renderer::thread_share::LiveThreadShare;
 
@@ -100,6 +101,10 @@ pub struct RenderConfig {
     /// runs one segment at a time.
     #[serde(skip)]
     pub segment_runners: SegmentRunners,
+    /// How long the render's FFmpeg may stand still before it is ended
+    /// (`ffmpeg_stall`). Not a setting: only tests give another figure.
+    #[serde(skip)]
+    pub stall_limit: StallLimit,
 }
 
 /// `RenderConfig::resumable_renders` for a config saved before it existed.
@@ -213,6 +218,7 @@ impl Default for RenderConfig {
             resumable_renders: true,
             live_thread_share: LiveThreadShare::default(),
             segment_runners: SegmentRunners::default(),
+            stall_limit: StallLimit::default(),
         }
     }
 }

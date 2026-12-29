@@ -7,6 +7,7 @@
 //! H.264) and frame rate and the whole video is re-encoded to H.264 and AAC;
 //! a clip with no sound gets silence for its length.
 
+mod ffmpeg_pass;
 mod joined_length;
 
 use std::path::{Path, PathBuf};
@@ -15,9 +16,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::Serialize;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
+use self::ffmpeg_pass::{Ffmpeg, Pass};
+use super::ffmpeg_stall::StallLimit;
 use super::{clip_id, kill_times};
 
 /// What `ffmpeg -i` says about one clip.
@@ -53,8 +55,19 @@ pub struct CombinePlan {
     pub total_secs: f64,
 }
 
-/// Reads one clip's streams from `ffmpeg -i <clip>`'s report.
+/// Reads one clip's streams from `ffmpeg -i <clip>`'s report, which reads
+/// only the start of it and takes a moment. An error, naming the clip, when
+/// FFmpeg hasn't answered in the time a run may stand still.
 pub async fn probe(ffmpeg: &Path, clip: &Path) -> Result<ClipInfo, String> {
+    probe_within(ffmpeg, clip, StallLimit::default().0).await
+}
+
+/// [`probe`] with its limit.
+async fn probe_within(
+    ffmpeg: &Path,
+    clip: &Path,
+    limit: std::time::Duration,
+) -> Result<ClipInfo, String> {
     let mut cmd = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
@@ -66,12 +79,12 @@ pub async fn probe(ffmpeg: &Path, clip: &Path) -> Result<ClipInfo, String> {
         .stderr(Stdio::piped());
     // `ffmpeg -i` with no output exits 1 after printing the report; that is
     // expected, so only the text matters.
-    let out = crate::sys::child_job::output_ending_with_studio(
-        &mut cmd,
-        crate::messages::FFMPEG_CLIP_PROBE,
-    )
-    .await
-    .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
+    let what = crate::messages::FFMPEG_CLIP_PROBE;
+    let answer = crate::sys::child_job::output_ending_with_studio(&mut cmd, what);
+    let out = tokio::time::timeout(limit, answer)
+        .await
+        .map_err(|_| crate::messages::ffmpeg_stall::clip_not_read_in_time(clip.display(), limit))?
+        .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
     let report = String::from_utf8_lossy(&out.stderr);
     parse_report(&clip.to_string_lossy(), &report)
         .ok_or_else(|| crate::messages::combine_unreadable_clip(&clip.to_string_lossy()))
@@ -215,21 +228,28 @@ pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
 
 /// Probes every clip and says how they would be joined.
 pub async fn plan(ffmpeg: &Path, clips: &[PathBuf]) -> Result<CombinePlan, String> {
-    plan_with_progress(ffmpeg, clips, |_, _| {}).await
+    plan_with_progress(ffmpeg, clips, &AtomicBool::new(false), |_, _| {}).await
 }
 
 /// `plan`, calling `checked(done, total)` before the first clip is read and
 /// after each one, so the window can say "Checking the clips (3 of 8)" (#955).
-/// One call per clip: each is an FFmpeg run, far longer than 33 ms.
+/// One call per clip: each is an FFmpeg run, far longer than 33 ms. `cancel`
+/// ends it with [`cancelled_error`].
 pub async fn plan_with_progress(
     ffmpeg: &Path,
     clips: &[PathBuf],
+    cancel: &AtomicBool,
     mut checked: impl FnMut(usize, usize),
 ) -> Result<CombinePlan, String> {
+    let ffmpeg = Ffmpeg {
+        path: ffmpeg,
+        cancel,
+        limit: StallLimit::default(),
+    };
     let mut infos = Vec::with_capacity(clips.len());
     checked(0, clips.len());
     for clip in clips {
-        infos.push(probe(ffmpeg, clip).await?);
+        infos.push(ffmpeg.probe(clip).await?);
         checked(infos.len(), clips.len());
     }
     Ok(CombinePlan {
@@ -349,16 +369,32 @@ fn out_time_us(line: &str) -> Option<u64> {
     line.strip_prefix("out_time_us=")?.trim().parse().ok()
 }
 
-/// Joins `plan`'s clips into `output`. `progress` gets the fraction joined, at
-/// most every 33 ms, and each clip that is read again when the video may lack
-/// one (`joined_length`); `cancel` stops FFmpeg and removes the half-written
-/// file. A file already at `output` is replaced only once the
-/// join has finished and holds every clip.
+/// Joins `plan`'s clips into `output`. `progress` gets the fraction joined, as
+/// often as FFmpeg reports it (twice a second), and each clip that is read
+/// again when the video may lack one (`joined_length`); `cancel` stops FFmpeg
+/// and removes the half-written file. A file already at `output` is replaced
+/// only once the join has finished and holds every clip. A join that stands
+/// still is ended and run once more.
 pub async fn combine(
     ffmpeg: &Path,
     plan: &CombinePlan,
     output: &Path,
     cancel: Arc<AtomicBool>,
+    progress: impl FnMut(CombineProgress),
+) -> Result<(), String> {
+    let ffmpeg = Ffmpeg {
+        path: ffmpeg,
+        cancel: &cancel,
+        limit: StallLimit::default(),
+    };
+    combine_with(ffmpeg, plan, output, progress).await
+}
+
+/// [`combine`] with its FFmpeg, its Cancel and how long it may stand still.
+async fn combine_with(
+    ffmpeg: Ffmpeg<'_>,
+    plan: &CombinePlan,
+    output: &Path,
     mut progress: impl FnMut(CombineProgress),
 ) -> Result<(), String> {
     if plan.clips.len() < 2 {
@@ -389,81 +425,7 @@ pub async fn combine(
         std::fs::write(list, concat_list(&plan.clips))
             .map_err(|e| crate::messages::labeled(list.display(), e))?;
     }
-    let mut cmd = Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
-    cmd.kill_on_drop(true)
-        .args(combine_args(plan, list, &held.partial))
-        // As in the renderer's `ffmpeg_command`: FFmpeg watches its stdin.
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child =
-        crate::sys::child_job::spawn_ending_with_studio(&mut cmd, crate::messages::FFMPEG_COMBINE)
-            .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
-
-    let done_us = Arc::new(AtomicU64::new(0));
-    let stdout = child.stdout.take();
-    let reader_done = Arc::clone(&done_us);
-    let times = tokio::spawn(async move {
-        let Some(stdout) = stdout else { return };
-        let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(us) = out_time_us(&line) {
-                reader_done.store(us, Ordering::Relaxed);
-            }
-        }
-    });
-    let mut stderr = child.stderr.take();
-    let errors = tokio::spawn(async move {
-        let mut text = String::new();
-        if let Some(stderr) = stderr.as_mut() {
-            let _ = stderr.read_to_string(&mut text).await;
-        }
-        text
-    });
-
-    let total_us = (plan.total_secs * 1_000_000.0).max(1.0);
-    let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    let status = loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill().await;
-            let _ = std::fs::remove_file(&held.partial);
-            return Err(cancelled_error());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(e) => {
-                let _ = std::fs::remove_file(&held.partial);
-                return Err(crate::messages::labeled("FFmpeg", e));
-            }
-        }
-        if last.elapsed() >= std::time::Duration::from_millis(33) {
-            last = std::time::Instant::now();
-            let fraction = (done_us.load(Ordering::Relaxed) as f64 / total_us).min(1.0);
-            progress(CombineProgress::Joining { fraction });
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(16)).await;
-    };
-    let log = errors.await.unwrap_or_default();
-    let log = log.trim();
-    if !status.success() {
-        let _ = std::fs::remove_file(&held.partial);
-        return Err(crate::messages::combine_failed(log));
-    }
-    // For FFmpeg's last word on how far it got. Only a panic in the reader
-    // fails this, and the file's own length is there too.
-    let _ = times.await;
-    let reported_secs = done_us.load(Ordering::Relaxed) as f64 / 1_000_000.0;
-    let written_secs = joined_length::written_secs(ffmpeg, &held.partial, reported_secs).await;
-    let whole = joined_length::check(ffmpeg, &plan.clips, written_secs, log, &cancel, |done| {
-        progress(CombineProgress::Checking {
-            done,
-            total: plan.clips.len(),
-        })
-    })
-    .await;
+    let whole = join_whole(ffmpeg, plan, list, &held.partial, &mut progress).await;
     if let Err(e) = whole {
         let _ = std::fs::remove_file(&held.partial);
         return Err(e);
@@ -475,9 +437,46 @@ pub async fn combine(
     Ok(())
 }
 
+/// Joins `plan`'s clips into `partial` and checks that it holds them all. An
+/// error leaves whatever is in `partial` for the caller to remove.
+async fn join_whole(
+    ffmpeg: Ffmpeg<'_>,
+    plan: &CombinePlan,
+    list: &Path,
+    partial: &Path,
+    progress: &mut impl FnMut(CombineProgress),
+) -> Result<(), String> {
+    let pass = Pass {
+        args: &combine_args(plan, list, partial),
+        who: crate::messages::ffmpeg_stall::COMBINE.to_string(),
+        what: crate::messages::FFMPEG_COMBINE,
+        output: Some(partial.to_path_buf()),
+    };
+    let total_us = (plan.total_secs * 1_000_000.0).max(1.0);
+    progress(CombineProgress::Joining { fraction: 0.0 });
+    let joined = ffmpeg
+        .run(pass, |us| {
+            let fraction = (us as f64 / total_us).min(1.0);
+            progress(CombineProgress::Joining { fraction });
+        })
+        .await?;
+    if !joined.status.success() {
+        return Err(crate::messages::combine_failed(&joined.log));
+    }
+    let written_secs = joined_length::written_secs(ffmpeg, partial, joined.reported_secs).await?;
+    joined_length::check(ffmpeg, &plan.clips, written_secs, &joined.log, |done| {
+        progress(CombineProgress::Checking {
+            done,
+            total: plan.clips.len(),
+        })
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{FFMPEG_TEST_LIMIT, ends_in_time, run_in_time};
 
     thread_local! {
         /// The list file the last `combine` on this thread named.
@@ -542,6 +541,7 @@ mod tests {
         let result = plan_with_progress(
             Path::new("Z:/no/such/ffmpeg.exe"),
             &[PathBuf::from("a.mp4"), PathBuf::from("b.mp4")],
+            &AtomicBool::new(false),
             |done, total| seen.push((done, total)),
         )
         .await;
@@ -689,8 +689,8 @@ mod tests {
         let dir = crate::test_support::Scratch::new("combine_real");
         let make = |name: &str, size: &str, rate: &str| {
             let out = dir.join(name);
-            let status = std::process::Command::new(&ffmpeg)
-                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            let mut cmd = std::process::Command::new(&ffmpeg);
+            cmd.args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
                 .arg(format!("testsrc=duration=1:size={size}:rate={rate}"))
                 .args([
                     "-f",
@@ -701,50 +701,48 @@ mod tests {
                     "-pix_fmt",
                     "yuv420p",
                 ])
-                .arg(&out)
-                .status()
-                .unwrap();
-            assert!(status.success());
+                .arg(&out);
+            run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
             out
         };
         let a = make("a.mp4", "320x240", "30");
         let b = make("b.mp4", "320x240", "30");
         let c = make("c.mp4", "160x120", "25");
 
-        let same = plan(&ffmpeg, &[a.clone(), b]).await.unwrap();
+        let same = ends_in_time(plan(&ffmpeg, &[a.clone(), b])).await.unwrap();
         assert!(same.stream_copy);
         let out = dir.join("copy.mp4");
-        combine(
+        ends_in_time(combine(
             &ffmpeg,
             &same,
             &out,
             Arc::new(AtomicBool::new(false)),
             |_| {},
-        )
+        ))
         .await
         .unwrap();
-        let joined = probe(&ffmpeg, &out).await.unwrap();
+        let joined = ends_in_time(probe(&ffmpeg, &out)).await.unwrap();
         assert!(
             (joined.duration_secs - 2.0).abs() < 0.2,
             "{}",
             joined.duration_secs
         );
 
-        let mixed = plan(&ffmpeg, &[a, c]).await.unwrap();
+        let mixed = ends_in_time(plan(&ffmpeg, &[a, c])).await.unwrap();
         assert!(!mixed.stream_copy);
         let out = dir.join("encode.mp4");
         let mut last = None;
-        combine(
+        ends_in_time(combine(
             &ffmpeg,
             &mixed,
             &out,
             Arc::new(AtomicBool::new(false)),
             |p| last = Some(p),
-        )
+        ))
         .await
         .unwrap();
         assert_eq!(last, Some(CombineProgress::Joining { fraction: 1.0 }));
-        let joined = probe(&ffmpeg, &out).await.unwrap();
+        let joined = ends_in_time(probe(&ffmpeg, &out)).await.unwrap();
         assert_eq!((joined.width, joined.height), (320, 240));
         assert!(
             (joined.duration_secs - 2.0).abs() < 0.2,
@@ -764,33 +762,31 @@ mod tests {
         let dir = crate::test_support::Scratch::new("combine_prores_ks_aw");
         let make = |name: &str, encoder: [&str; 4]| {
             let out = dir.join(name);
-            let status = std::process::Command::new(&ffmpeg)
-                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            let mut cmd = std::process::Command::new(&ffmpeg);
+            cmd.args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
                 .arg("testsrc2=duration=1:size=320x240:rate=300")
                 .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest"])
                 .args(encoder)
                 .args(["-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"])
-                .arg(&out)
-                .status()
-                .unwrap();
-            assert!(status.success());
+                .arg(&out);
+            run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
             out
         };
         let old = make("ks.mov", ["-c:v", "prores_ks", "-profile:v", "standard"]);
         let new = make("aw.mov", ["-c:v", "prores_aw", "-profile:v", "2"]);
-        let joined_plan = plan(&ffmpeg, &[old, new]).await.unwrap();
+        let joined_plan = ends_in_time(plan(&ffmpeg, &[old, new])).await.unwrap();
         assert!(joined_plan.stream_copy);
         let out = dir.join("joined.mov");
-        combine(
+        ends_in_time(combine(
             &ffmpeg,
             &joined_plan,
             &out,
             Arc::new(AtomicBool::new(false)),
             |_| {},
-        )
+        ))
         .await
         .unwrap();
-        let joined = probe(&ffmpeg, &out).await.unwrap();
+        let joined = ends_in_time(probe(&ffmpeg, &out)).await.unwrap();
         assert_eq!(joined.video_tag.as_deref(), Some("apcn"));
         assert!(
             (joined.duration_secs - 2.0).abs() < 0.1,
@@ -799,3 +795,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod stall_tests;

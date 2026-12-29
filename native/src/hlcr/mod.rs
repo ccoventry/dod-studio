@@ -5,6 +5,9 @@ pub mod capture_room;
 pub mod clip_id;
 pub mod combine;
 pub mod config;
+pub mod ffmpeg_stall;
+#[cfg(test)]
+mod ffmpeg_stand_in;
 pub mod kill_list;
 pub mod kill_times;
 pub mod render_locate;

@@ -11,8 +11,9 @@
 //! folder walk never takes one for a clip. Each is written under its partial
 //! name (`0003.partial.seg`) and renamed once FFmpeg has finished it and its
 //! frames are counted, so a file under a finished name is always whole. They
-//! survive Studio closing or crashing, which is the point; a cancel, a
-//! failure or the join removes them. Beside them, `take.txt` names the take,
+//! survive Studio closing or crashing, which is the point, and an FFmpeg that
+//! stood still (`ffmpeg_stall`); a cancel, another failure or the join
+//! removes them. Beside them, `take.txt` names the take,
 //! so a folder whose take was deleted is found and removed by the next
 //! render.
 //!
@@ -642,7 +643,7 @@ pub(super) enum SegmentedEnd {
 /// like `ffmpeg_run::run_ffmpeg`: the segments a stopped render finished are
 /// kept, the rest rendered with one progress bar across them, then all
 /// joined into `render.output` and removed. A cancel or a failure removes
-/// them too; Studio closing leaves the finished ones for the next start's
+/// them too, but not an FFmpeg that stood still twice; Studio closing leaves the finished ones for the next start's
 /// recovery to resume from. `RenderWhole`, with nothing sent, when a segment
 /// comes out short.
 ///
@@ -790,7 +791,8 @@ pub(super) fn whole_render_speed(
 }
 
 /// Ends a render that stopped before its clip was joined: removes its
-/// segments and sends the job's last updates for how `end` went.
+/// segments, unless FFmpeg stood still, and sends the job's last updates for
+/// how `end` went.
 async fn end_without_clip(job: &RenderJob, render: &SegmentedRender<'_>, end: RunEnd) {
     match end {
         RunEnd::Cancelled => {
@@ -805,6 +807,8 @@ async fn end_without_clip(job: &RenderJob, render: &SegmentedRender<'_>, end: Ru
             render.folder.remove_for(job, msg::SEGMENTS_FAILED).await;
             job.finish_error(message);
         }
+        // FFmpeg's fault, not the segments': a Retry carries on from them.
+        RunEnd::Stalled(message) => job.finish_error(message),
         RunEnd::Succeeded { .. } | RunEnd::Exiting => {}
     }
 }
@@ -914,3 +918,7 @@ async fn join_segments(
 #[cfg(test)]
 #[path = "segmented_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "render_stall_tests.rs"]
+mod stall_tests;

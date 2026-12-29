@@ -13,13 +13,9 @@
 //! doesn't use (a second sound track, subtitles), and that video is whole.
 
 use std::path::Path;
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
-use tokio::process::Command;
-
-use super::{ClipInfo, cancelled_error, out_time_us, probe};
+use super::ffmpeg_pass::{Ffmpeg, Pass};
+use super::{ClipInfo, is_cancelled};
 
 /// How far short of its clips a whole join may be: `SLACK_SECS`, and
 /// `SLACK_PER_CLIP_SECS` more for each clip, whose length FFmpeg prints to
@@ -52,11 +48,10 @@ fn said_secs(clip: &ClipInfo) -> f64 {
 /// video hold all of `clips`. `log` is what FFmpeg printed as it joined them.
 /// `checked(done)` is called around each clip that has to be read again.
 pub(super) async fn check(
-    ffmpeg: &Path,
+    ffmpeg: Ffmpeg<'_>,
     clips: &[ClipInfo],
     written_secs: f64,
     log: &str,
-    cancel: &AtomicBool,
     mut checked: impl FnMut(usize),
 ) -> Result<(), String> {
     let said: f64 = clips.iter().map(said_secs).sum();
@@ -66,10 +61,7 @@ pub(super) async fn check(
     let mut whole = 0.0;
     for (i, clip) in clips.iter().enumerate() {
         checked(i);
-        let read = tokio::select! {
-            read = read_through(ffmpeg, clip) => read,
-            () = cancelled(cancel) => return Err(cancelled_error()),
-        };
+        let read = read_through(ffmpeg, clip).await?;
         if read.damaged && (read.secs == 0.0 || !holds(said_secs(clip), 1, read.secs)) {
             return Err(crate::messages::combine_clip_cut_short(
                 &clip.path,
@@ -91,12 +83,6 @@ pub(super) async fn check(
     ))
 }
 
-async fn cancelled(cancel: &AtomicBool) {
-    while !cancel.load(Ordering::Relaxed) {
-        tokio::time::sleep(Duration::from_millis(16)).await;
-    }
-}
-
 /// What reading a clip from end to end gave.
 struct Read {
     /// The length of the picture and sound a join takes from it.
@@ -106,55 +92,61 @@ struct Read {
     damaged: bool,
 }
 
-async fn read_through(ffmpeg: &Path, clip: &ClipInfo) -> Read {
-    let gone = Read {
-        secs: 0.0,
-        damaged: true,
-    };
+/// Reads `clip` from end to end. An error only when that says nothing about
+/// the clip: cancelled, or an FFmpeg that can't be started or stood still.
+async fn read_through(ffmpeg: Ffmpeg<'_>, clip: &ClipInfo) -> Result<Read, String> {
     let path = Path::new(&clip.path);
-    let Ok(now) = probe(ffmpeg, path).await else {
-        return gone;
+    let now = match ffmpeg.probe(path).await {
+        Ok(now) => now,
+        Err(e) if is_cancelled(&e) => return Err(e),
+        Err(_) => {
+            return Ok(Read {
+                secs: 0.0,
+                damaged: true,
+            });
+        }
     };
-    let mut cmd = Command::new(ffmpeg);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
-    cmd.kill_on_drop(true)
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
-        .arg(path)
-        .args(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"])
-        .args(["-progress", "pipe:1", "-f", "null", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let what = crate::messages::FFMPEG_CLIP_PROBE;
-    let Ok(out) = crate::sys::child_job::output_ending_with_studio(&mut cmd, what).await else {
-        return gone;
+    let mut args = ["-hide_banner", "-loglevel", "error", "-i", &clip.path].to_vec();
+    args.extend(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]);
+    args.extend(["-progress", "pipe:1", "-f", "null", "-"]);
+    let args: Vec<String> = args.into_iter().map(String::from).collect();
+    let pass = Pass {
+        args: &args,
+        who: crate::messages::ffmpeg_stall::clip_read(path.display()),
+        what: crate::messages::FFMPEG_CLIP_PROBE,
+        output: None,
     };
-    let progress = String::from_utf8_lossy(&out.stdout);
-    let us = progress.lines().rev().find_map(out_time_us).unwrap_or(0);
-    Read {
-        secs: us as f64 / 1_000_000.0,
-        damaged: !out.stderr.is_empty() || !holds(said_secs(clip), 1, said_secs(&now)),
-    }
+    let read = ffmpeg.run(pass, |_| {}).await?;
+    Ok(Read {
+        secs: read.reported_secs,
+        damaged: !read.log.is_empty() || !holds(said_secs(clip), 1, said_secs(&now)),
+    })
 }
 
 /// How long the video in `file` is: the longer of what the file says and what
 /// FFmpeg reported as it wrote it (`reported_secs`). An AVI says only its
-/// picture's length, though the last clip's sound may run on.
-pub(super) async fn written_secs(ffmpeg: &Path, file: &Path, reported_secs: f64) -> f64 {
-    let said = probe(ffmpeg, file).await.map(|info| info.duration_secs);
-    said.unwrap_or(0.0).max(reported_secs)
+/// picture's length, though the last clip's sound may run on. An error only
+/// when it is cancelled.
+pub(super) async fn written_secs(
+    ffmpeg: Ffmpeg<'_>,
+    file: &Path,
+    reported_secs: f64,
+) -> Result<f64, String> {
+    match ffmpeg.probe(file).await {
+        Ok(info) => Ok(info.duration_secs.max(reported_secs)),
+        Err(e) if is_cancelled(&e) => Err(e),
+        Err(_) => Ok(reported_secs),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ClipInfo, CombineProgress, combine, is_cancelled, plan, probe};
-    use super::{holds, said_secs};
-    use crate::test_support::Scratch;
+    use super::super::{ClipInfo, CombineProgress, combine, plan, probe};
+    use super::{holds, is_cancelled, said_secs};
+    use crate::test_support::{FFMPEG_TEST_LIMIT, Scratch, ends_in_time};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
 
     const H264: &[&str] = &["-c:v", "libx264", "-pix_fmt", "yuv420p"];
     const PRORES: &[&str] = &["-c:v", "prores_aw", "-pix_fmt", "yuv422p10le"];
@@ -217,14 +209,9 @@ mod tests {
                 .arg(format!("sine=duration={sound}"));
         }
         cmd.args(encoder).arg(&out);
-        crate::test_support::run_in_time(&mut cmd, STEP_LIMIT);
+        crate::test_support::run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
         out
     }
-
-    /// The longest one FFmpeg step of these tests may take: each takes a
-    /// second or two. FFmpeg 8.1 has hung in one of them on CI, and past this
-    /// the test says which instead of holding the runner for its 30 minutes.
-    const STEP_LIMIT: Duration = Duration::from_secs(120);
 
     /// Joins `clips` into `output` after `meanwhile` has run, as a drive
     /// dropping out between the check and the join would.
@@ -234,18 +221,10 @@ mod tests {
         output: &Path,
         meanwhile: impl FnOnce(),
     ) -> (bool, Result<(), String>) {
-        let plan = tokio::time::timeout(STEP_LIMIT, plan(ffmpeg, clips))
-            .await
-            .unwrap_or_else(|_| panic!("FFmpeg hung reading one of {clips:?}"))
-            .unwrap();
+        let plan = ends_in_time(plan(ffmpeg, clips)).await.unwrap();
         meanwhile();
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut reached = None;
-        let joining = combine(ffmpeg, &plan, output, cancel, |p| reached = Some(p));
-        let result = tokio::time::timeout(STEP_LIMIT, joining).await;
-        let result = result.unwrap_or_else(|_| {
-            panic!("FFmpeg hung joining {clips:?} into {output:?}, last at {reached:?}")
-        });
+        let result = ends_in_time(combine(ffmpeg, &plan, output, cancel, |_| {})).await;
         (plan.stream_copy, result)
     }
 
@@ -368,15 +347,15 @@ mod tests {
         let clips =
             ["a.mkv", "b.mkv"].map(|name| make(&ffmpeg, &dir, name, (2.0, Some(2.0)), H264));
         let output = dir.join("joined.mkv");
-        let plan = plan(&ffmpeg, &clips).await.unwrap();
+        let plan = ends_in_time(plan(&ffmpeg, &clips)).await.unwrap();
         halve(&clips[0]);
         let cancel = Arc::new(AtomicBool::new(false));
-        let result = combine(&ffmpeg, &plan, &output, Arc::clone(&cancel), |p| {
+        let joining = combine(&ffmpeg, &plan, &output, Arc::clone(&cancel), |p| {
             if matches!(p, CombineProgress::Checking { .. }) {
                 cancel.store(true, Ordering::Relaxed);
             }
-        })
-        .await;
+        });
+        let result = ends_in_time(joining).await;
         assert!(is_cancelled(&result.unwrap_err()));
         assert!(!output.exists());
         assert!(!dir.join("joined.partial.mkv").exists());
@@ -452,7 +431,7 @@ mod tests {
             let (copied, result) = join(&ffmpeg, &clips, &output, || {}).await;
             assert!(!copied, "{clips:?}");
             assert_eq!(result, Ok(()), "{clips:?}");
-            let joined = probe(&ffmpeg, &output).await.unwrap();
+            let joined = ends_in_time(probe(&ffmpeg, &output)).await.unwrap();
             let whole = 2.0 * clips.len() as f64;
             assert!((joined.duration_secs - whole).abs() < 0.2, "{joined:?}");
         }
