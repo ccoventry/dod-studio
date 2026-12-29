@@ -3,8 +3,8 @@
 //! and what it says of a damaged or an unfinished one, on copies of
 //! `ci_fixture.dem`, which CI runs.
 
-use crate::demo_parser::zeros_from_a_stopped_copy;
-use crate::types::{Demo, FrameData, MessageDataParseMode};
+use crate::demo_parser::{ParseDamage, zeros_from_a_stopped_copy};
+use crate::types::{Demo, Frame, FrameData, MessageDataParseMode};
 use crate::{fixtures::unfinished_recording, open_demo_from_bytes};
 use std::io::Write;
 
@@ -137,16 +137,25 @@ fn round_trip_unfinished(source: &[u8]) -> RoundTrip {
     };
     let read_to = match damage {
         None => zeros_from_a_stopped_copy(source, 0).unwrap_or(source.len()),
-        Some(cut)
-            if cut.reason.contains("the file ends") || cut.reason.contains("end of the file") =>
-        {
-            cut.byte_offset
-        }
+        Some(damage) if is_the_cut(&damage, source) => damage.byte_offset,
         Some(damage) => return RoundTrip::Unreadable(damage.reason),
     };
     outcome(&demo, |written| {
-        assert_same_unfinished(written, source, read_to, ends_with_next_section(&demo))
+        assert_same_unfinished(written, source, read_to, writer_closes(&demo))
     })
+}
+
+/// Whether an unfinished recording was read as far as it goes: what is left is
+/// one frame that the file ends in, or zeros. A damaged length halfway also
+/// says that the file ends, with more left than a frame holds.
+fn is_the_cut(damage: &ParseDamage, source: &[u8]) -> bool {
+    /// A network frame's header, `demo_info`, sequence info and message
+    /// length, and the most message bytes the parser takes.
+    const LONGEST_FRAME: usize = 9 + 464 + 4 + 65_536;
+    let file_ends = damage.reason.contains("the file ends partway")
+        || damage.reason.contains("runs past the end of the file");
+    (file_ends && damage.bytes_unread <= LONGEST_FRAME)
+        || source[damage.byte_offset..].iter().all(|&b| b == 0)
 }
 
 /// Writes `demo` back and says what `compare` makes of it.
@@ -168,15 +177,19 @@ fn directory_offset(demo: &[u8]) -> usize {
     i32::from_le_bytes(demo[540..544].try_into().unwrap()) as usize
 }
 
-fn ends_with_next_section(demo: &Demo) -> bool {
-    let last = demo.directory.entries.iter().flat_map(|e| &e.frames).last();
-    last.is_some_and(|f| matches!(f.frame_data, FrameData::NextSection))
+/// Whether the writer closes `demo`'s last entry with a `NextSection` of its
+/// own, which it does for an entry that holds none.
+fn writer_closes(demo: &Demo) -> bool {
+    let last = demo.directory.entries.last();
+    last.is_some_and(|entry| {
+        let closes = |f: &Frame| matches!(f.frame_data, FrameData::NextSection);
+        !entry.frames.iter().any(closes)
+    })
 }
 
 /// `written` against an unfinished `source` whose whole frames end at
 /// `read_to`: the header but its directory offset, and every frame. The writer
-/// adds a directory, and before it a `NextSection` when the recording has none
-/// (`closed` is false).
+/// adds a directory, and before it a `NextSection` when `closed` says so.
 fn assert_same_unfinished(
     written: &[u8],
     source: &[u8],
@@ -190,7 +203,7 @@ fn assert_same_unfinished(
         ));
     }
     let directory = directory_offset(written);
-    let added = if closed { 0 } else { NEXT_SECTION };
+    let added = if closed { NEXT_SECTION } else { 0 };
     let (frames, recorded) = (&written[544..directory - added], &source[544..read_to]);
     match first_difference(frames, recorded) {
         Some(at) => Err(format!("frames: {at:?}")),
@@ -316,7 +329,7 @@ mod outcomes {
             .unwrap();
         let directory = directory_offset(&written);
         edit(&mut written, directory);
-        assert_same_unfinished(&written, &source, source.len(), true).unwrap_err()
+        assert_same_unfinished(&written, &source, source.len(), false).unwrap_err()
     }
 
     /// Where the last network frame but `back` starts in the fixture, where its
@@ -374,9 +387,62 @@ mod outcomes {
 
     #[test]
     fn an_unfinished_recording_with_a_tail_of_zeros_is_the_same_before_them() {
-        let mut source = unfinished_recording(0);
-        source.resize(source.len() + 200_000, 0);
+        // A few read as a frame that breaks, many as a copy that stopped.
+        for zeros in [100, 200_000] {
+            let mut source = unfinished_recording(0);
+            source.resize(source.len() + zeros, 0);
+            assert!(same(&source).contains("compared up to"), "{zeros}");
+        }
+    }
+
+    /// Where the fixture's playback starts.
+    fn playback_offset() -> usize {
+        let demo = open_demo_from_bytes(&ci_fixture()).unwrap();
+        demo.directory.entries.last().unwrap().frame_offset as usize
+    }
+
+    #[test]
+    fn a_recording_that_ends_with_its_loading_entry_is_the_same() {
+        // And one cut off in the first playback frame.
+        for left in [0, 5] {
+            let mut source = unfinished_recording(0);
+            source.truncate(playback_offset() + left);
+            assert!(
+                same(&source).contains(&format!(", {left} bytes before")),
+                "{left}"
+            );
+        }
+    }
+
+    /// `ktps8w7-warchyld_over_harr_h1.dem`'s LOADING has two; unfinished, the
+    /// second is read as the playback's.
+    #[test]
+    fn an_unfinished_recording_with_a_second_next_section_is_the_same() {
+        let playback = playback_offset();
+        let mut source = unfinished_recording(20);
+        let next_section = source[playback - NEXT_SECTION..playback].to_vec();
+        source.splice(playback..playback, next_section);
         assert!(same(&source).contains("compared up to"));
+    }
+
+    #[test]
+    fn an_unfinished_recording_with_a_wild_sound_length_is_unreadable() {
+        let source = unfinished_recording(0);
+        let mut demo = open_demo_from_bytes(&source).unwrap();
+        let playback = demo.directory.entries.last_mut().unwrap();
+        let is_sound = |f: &Frame| matches!(f.frame_data, FrameData::Sound(_));
+        let index = playback.frames.iter().position(is_sound).unwrap();
+        playback.frames.truncate(index);
+        let sound = directory_offset(&demo.write_to_bytes().unwrap()) - NEXT_SECTION;
+        // The frame's header and its channel, then the length.
+        let length_at = sound + 9 + 4;
+        let mut damaged = source.clone();
+        damaged[length_at + 3] ^= 0x40;
+        assert!(source.len() - sound > 1_000_000, "well before the end");
+        let RoundTrip::Unreadable(why) = round_trip(&damaged) else {
+            panic!("the rest of the file was taken for a cut-off frame");
+        };
+        assert!(why.contains("the file ends partway"), "{why}");
     }
 
     #[test]
