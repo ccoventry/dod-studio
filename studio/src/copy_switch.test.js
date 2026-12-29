@@ -342,7 +342,7 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
   describe('with saved marks on the copy that came in', () => {
     // review_library.js itself, with a note saved for the first highlight and a mark for the second.
     // The scan goes on in the turn that has it look them up, as queue_scan.js does.
-    async function broughtWithMarks(change = () => {}) {
+    async function broughtWithMarks(change = () => {}, { ask = null } = {}) {
       const stick = stickOf([marked(1, { curation: 'Keep', notes: 'mine' })]);
       const whole = wholeOf([1, 2]);
       [stick, whole].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));
@@ -355,12 +355,13 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
         update: async (key, name, entries) => { store[key] = { highlights: { ...store[key]?.highlights, ...structuredClone(entries) } }; },
       };
       let t = null;
-      const library = createReviewLibrary({ getDemos: () => t.demos, hasProjectFile: () => false, bridge, saveDelayMs: 0, log: () => {} });
+      const library = createReviewLibrary({ getDemos: () => t.demos, hasProjectFile: () => !!ask, ask, bridge, saveDelayMs: 0, log: () => {} });
       t = bring(stick, whole, { isBroughtIn: library.isBroughtIn, lookedUp: library.lookedUp, markDirty: () => library.sync() });
       library.noteLoaded();
       t.onLook = () => { library.sync(); };
       await t.copies.switchCopy(stick);
-      expect(whole.streaks.map((s) => [s.curation, s.notes])).toEqual([['Keep', expect.stringMatching(/saved note[^]*mine/)], ['Keep', undefined]]);
+      const came = ask && !(await ask()) ? [['Keep', 'mine'], [undefined, undefined]] : [['Keep', expect.stringMatching(/saved note[^]*mine/)], ['Keep', undefined]];
+      expect(whole.streaks.map((s) => [s.curation, s.notes])).toEqual(came);
       library.sync();
       await library.flush();
       expect(store['200-whole'].highlights[highlightId(saved[0])].notes).toMatch(/mine/);
@@ -372,6 +373,43 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
 
     it('Undo takes it out again, and they are saved as they were', async () => {
       expect(await broughtWithMarks()).toEqual({ names: ['other.dem', 'stick.dem'], notes: [[undefined, 'saved note'], ['Keep', undefined]] });
+    });
+
+    it('waits for the answer when the user is asked about them, and then opens it', async () => {
+      for (const yes of [true, false]) {
+        const done = await broughtWithMarks((streak, t) => expect(t.opened).toEqual(['whole.dem']), { ask: async () => yes });
+        expect(done.names).toEqual(['other.dem', 'stick.dem']);
+        if (yes) expect(done.notes).toEqual([[undefined, 'saved note'], ['Keep', undefined]]);
+      }
+    });
+
+    it('lets the scan end meanwhile, and does nothing once the demos are in use or the copy is gone', async () => {
+      const stick = stickOf([1]);
+      const ways = [
+        [() => {}, ['other.dem', 'whole.dem'], ['whole.dem'], /^Switched to whole\.dem/],
+        [(t) => { t.held = true; }, ['other.dem', 'stick.dem', 'whole.dem'], [], /^Not now: a batch/],
+        [(t) => { t.demos = t.demos.filter((d) => d.name !== 'whole.dem'); }, ['other.dem', 'stick.dem'], ['stick.dem'], /^Nothing was switched/],
+        [(t) => { t.demos = t.demos.filter((d) => d !== stick); }, ['other.dem'], [], /^Nothing was switched: the demo left/],
+      ];
+      for (const [meanwhile, names, opened, said] of ways) {
+        let answer = null;
+        const t = bring(stick, wholeOf([1, 2]), { lookedUp: async () => ({ answered: new Promise((resolve) => { answer = resolve; }) }) });
+        const run = t.copies.switchCopy(stick);
+        await vi.waitFor(() => expect(t.settled).toEqual({ leftOut: [], replaced: [] }));
+        expect([t.names(), t.toasts]).toEqual([['other.dem', 'stick.dem', 'whole.dem'], []]);
+        meanwhile(t);
+        answer();
+        await run;
+        expect([t.names(), t.opened, t.refused]).toEqual([names, opened, []]);
+        expect(t.said()).toMatch(said);
+      }
+    });
+
+    it('takes neither out when the copy left while its marks were looked up', async () => {
+      const stick = stickOf([], { damage: null });
+      const t = bring(stick, wholeOf([1, 2]), { lookedUp: async () => { t.demos = t.demos.filter((d) => d.name !== 'whole.dem'); return null; } });
+      expect(await t.copies.switchCopy(stick)).toBe(false);
+      expect([t.names(), t.refused]).toEqual([['other.dem', 'stick.dem'], []]);
     });
 
     it('Undo leaves the marks saved that the two share, having one size and start', async () => {
