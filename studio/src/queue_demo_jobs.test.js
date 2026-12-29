@@ -176,7 +176,7 @@ describe('whether the project can be replaced', () => {
       renameDemoJobs('C:/demos/damaged.dem', 'D:/copies/found.dem');
       expect(refuseDuringDemoJobs()).toBe(true);
       expect(showToast).toHaveBeenCalledExactlyOnceWith(
-        '"found.dem" is being repaired: this project stays open until the repair ends.', 'warning', 8000);
+        '"found.dem" is being repaired or its repair is added: this project stays open until that ends.', 'warning', 8000);
     } finally {
       end();
     }
@@ -226,7 +226,7 @@ describe('a Split all or Repair all run', () => {
     const endJob = beginDemoJob('C:/demos/damaged.dem', DEMO_JOB.REPAIR);
     expect(refuseDuringDemoJobs()).toBe(true);
     expect(showToast).toHaveBeenLastCalledWith(
-      '"damaged.dem" is being repaired: this project stays open until the repair ends.', 'warning', 8000);
+      '"damaged.dem" is being repaired or its repair is added: this project stays open until that ends.', 'warning', 8000);
     endJob();
     endRun();
     expect(refuseDuringDemoJobs()).toBe(false);

@@ -68,6 +68,10 @@ export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repair
   let notice = damageNotice(report, known());
   el.hidden = !notice;
   el.dataset.path = path;
+  // Which draw this is: a check still running for an earlier one, of this demo
+  // or another, must not put that one's buttons back.
+  const draw = String(Number(el.dataset.draw || 0) + 1);
+  el.dataset.draw = draw;
   if (!notice || !onRepair) {
     el.textContent = notice || '';
     return;
@@ -92,7 +96,7 @@ export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repair
   if (isAlreadySplit(lastSplit)) renderAlreadySplit(el, notice, alreadySplitNote(own, mapsFor(scannedMaps), lastSplit));
   else renderRepairButtons(el, { notice, both, onRepair, onRepairSplit });
   if (!path) return;
-  const stillOurs = () => el.dataset.path === path && !el.querySelector('button:disabled');
+  const stillOurs = () => el.dataset.draw === draw && !el.querySelector('button:disabled');
   repairable.checkMaps(path, own).then((scanned) => {
     if (!stillOurs()) return;
     // The check's answer says whether the file was cut off before its end.

@@ -146,8 +146,8 @@ export const WORKSPACE_STRINGS = {
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
     // Open Project, Open Recent, an open from Explorer and New Session
     // refused while a queued demo's job runs (#2262, queue_demo_jobs.js).
-    projectWhileSplitRefused: (name) => `"${name}" is being split: this project stays open until the split ends.`,
-    projectWhileRepairRefused: (name) => `"${name}" is being repaired: this project stays open until the repair ends.`,
+    projectWhileSplitRefused: (name) => `"${name}" is being split or its maps are added: this project stays open until that ends.`,
+    projectWhileRepairRefused: (name) => `"${name}" is being repaired or its repair is added: this project stays open until that ends.`,
     projectWhileRepairSplitRefused: (name) => `"${name}" is being repaired and split: this project stays open until that ends.`,
     projectWhileJobsRefused: (count) => `${counted(count, 'demo is', 'demos are')} being split or repaired: this project stays open until that ends.`,
     // The same, between two demos of a Split all or Repair all run.
