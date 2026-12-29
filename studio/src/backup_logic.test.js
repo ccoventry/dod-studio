@@ -148,7 +148,7 @@ describe('Compare in Full', () => {
   });
 
   const result = (d, copy, found, more = {}) => ({ demo: d, copy: copy.path, found, read_whole_at: 5, why: found === 'same' ? null : `${copy.path} ${found}`, ...more });
-  const report = (compared, more = {}) => ({ compared, failed: [], cancelled: false, stopped: null, ...more });
+  const report = (compared, more = {}) => ({ compared, failed: [], in_cloud: [], cancelled: false, stopped: null, ...more });
 
   it('turns a demo to backed up only for a copy that was the same, listed first', () => {
     const done = report([result('a', ends, 'different'), result('a', other, 'same')]);
@@ -167,6 +167,17 @@ describe('Compare in Full', () => {
     }
     const [doubt] = afterCompare([demo('a', [ends])], report([result('a', ends, 'may_be_demo')]));
     expect([demoState(doubt), doubt.noBackup]).toEqual(['doubt', []]);
+  });
+
+  it('asks before it downloads a demo whose copy turned out to be none', () => {
+    const [a, b] = afterCompare([demo('a', [ends]), demo('b', [ends])], report([result('a', ends, 'unreadable'), result('b', ends, 'unreadable')], { in_cloud: ['a'] }));
+    expect([a.in_cloud, b.in_cloud]).toEqual([true, false]);
+    expect(copyQuestion([a, b], [])).toMatch(/^1 demo \(100\.0 MB\) is only in the cloud/);
+  });
+
+  it('never takes an answer it does not know for a sure copy', () => {
+    const [a] = afterCompare([demo('a', [ends])], report([result('a', ends, undefined)]));
+    expect(demoState(a)).toBe('ends');
   });
 
   it('keeps the reasons of two compares, and one that failed beside one that differed', () => {
@@ -221,7 +232,7 @@ describe('after a copy', () => {
     expect(copyResultLine(report, '2.1 s')).toBe('1 demo copied and checked in 2.1 s, 1 already there, 1 not copied (see the list).');
     expect(copyResultLine({ ...report, cancelled: true }, '2.1 s')).toBe('Cancelled. The demo that was finished stays in the backup folder.');
     expect(copyResultLine({ ...report, copied: [], cancelled: true }, '2.1 s')).toBe('Cancelled. Nothing was copied.');
-    expect(copyResultLine({ ...report, stopped: "E:\\b can't be reached any more, so the backup stopped." }, '2.1 s'))
-      .toBe("E:\\b can't be reached any more, so the backup stopped. 1 demo was copied before that.");
+    expect(copyResultLine({ ...report, stopped: "E:\\b can't be reached any more, so the job stopped." }, '2.1 s'))
+      .toBe("E:\\b can't be reached any more, so the job stopped. 1 demo was copied before that.");
   });
 });

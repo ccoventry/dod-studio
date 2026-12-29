@@ -162,6 +162,7 @@ export function afterCompare(demos, report) {
   const failures = new Map(report.failed.map((f) => [f.path, f.why]));
   const byDemo = new Map();
   report.compared.forEach((c) => byDemo.set(c.demo, [...(byDemo.get(c.demo) ?? []), c]));
+  const inCloud = new Set(report.in_cloud);
   return demos.map((demo) => {
     const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path)) : demo.failed;
     const compared = byDemo.get(demo.path);
@@ -170,7 +171,7 @@ export function afterCompare(demos, report) {
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    return { ...demo, failed, copies, noBackup: [...(demo.noBackup ?? []), ...noBackup] };
+    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), failed, copies, noBackup: [...(demo.noBackup ?? []), ...noBackup] };
   });
 }
 
@@ -178,8 +179,8 @@ export function afterCompare(demos, report) {
 function compareResult(copy, result) {
   if (!result) return copy;
   if (NO_BACKUP.includes(result.found)) return null;
-  if (result.found === 'may_be_demo') return { ...copy, may_be_demo: true };
-  return { ...copy, likeness: 'whole', read_whole_at: result.read_whole_at };
+  if (result.found === 'same') return { ...copy, likeness: 'whole', read_whole_at: result.read_whole_at };
+  return result.found === 'may_be_demo' ? { ...copy, may_be_demo: true } : copy;
 }
 
 /// The status line of a finished compare job.

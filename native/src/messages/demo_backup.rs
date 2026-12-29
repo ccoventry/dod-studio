@@ -141,7 +141,7 @@ pub fn copy_differs(path: impl Display) -> String {
 
 /// The backup folder went away while demos were copied to it or compared.
 pub fn backup_folder_gone(folder: impl Display) -> String {
-    format!("{folder} can't be reached any more, so Studio stopped.")
+    format!("{folder} can't be reached any more, so the job stopped.")
 }
 
 pub fn scan_started(folders: usize, backups: usize) -> String {
@@ -274,6 +274,11 @@ pub fn differs_in_the_middle(copy: impl Display) -> String {
     format!(
         "{copy} starts and ends as this demo does but is not the same in between: one of the two is damaged or was changed. Keep both until you know which."
     )
+}
+
+/// A match no longer has the demo's size, start and end.
+pub fn is_another_file_now(copy: impl Display) -> String {
+    format!("{copy} is not what it was when the backups were checked, and it isn't this demo.")
 }
 
 pub fn compare_started(count: usize) -> String {

@@ -117,14 +117,22 @@ impl ReadWhole {
     ) -> Result<Self, ReadError> {
         let changed = || ReadError::Changed(path.to_path_buf());
         let stamp = stamp_unopened(path).ok_or_else(changed)?;
-        let hashes = hash_file(file, size, path, cancel, on_bytes)?;
-        match stamp_unopened(path) == Some(stamp) {
-            true => Ok(Self {
+        let hashes = hash_file(file, size, path, cancel, on_bytes);
+        let now = stamp_unopened(path);
+        match hashes {
+            Ok(hashes) if now == Some(stamp) => Ok(Self {
                 stamp,
                 hashes,
                 from_memory: false,
             }),
-            false => Err(changed()),
+            Ok(_) => Err(changed()),
+            // One that got shorter fails too. A drive that is gone tells no
+            // stamp, and stays a failed read.
+            Err(ReadError::Failed { .. }) if now.is_some_and(|now| now != stamp) => Err(changed()),
+            Err(ReadError::Failed { source, .. }) if is_in_use(&source) => {
+                Err(ReadError::InUse(path.to_path_buf()))
+            }
+            Err(e) => Err(e),
         }
     }
 

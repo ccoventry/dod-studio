@@ -169,6 +169,84 @@ fn a_backup_folder_that_goes_away_stops_the_compare() {
     assert_eq!((last, report.failed), (2, vec![]));
 }
 
+/// A drive pulled out while a copy on it is read, with minutes gone into the
+/// demo: that is no word on the copy.
+#[test]
+fn a_backup_folder_that_goes_away_during_a_read_says_nothing_of_the_copy() {
+    let f = Folders::new("compare_pulled_mid");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let mut gone = false;
+    let report = compare_with(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| {
+            // The demo is read, its copy not opened yet.
+            if p.done_bytes == long_demo(1).len() as u64 / 2 && !gone {
+                gone = true;
+                fs::remove_dir_all(f.path("backup")).unwrap();
+            }
+        },
+    );
+    assert!(gone);
+    assert_eq!((report.compared, report.failed), (vec![], vec![]));
+    assert!(report.stopped.is_some());
+}
+
+/// Its demo can be gigabytes on a slow drive.
+#[test]
+fn a_demo_is_not_read_for_a_copy_that_is_gone() {
+    let f = Folders::new("compare_gone_first");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let mut reads = 0;
+    let report = compare_with(
+        &f,
+        &[with_copies(&demo, &[&f.path("backup/gone.dem")])],
+        Answer::Apart,
+        &mut |_| false,
+        &AtomicBool::new(false),
+        &mut |p| reads += usize::from(!p.done_bytes.is_multiple_of(p.total_bytes)),
+    );
+    assert_eq!(found(&report), [Found::Unreadable]);
+    assert_eq!(reads, 0);
+}
+
+#[test]
+fn a_file_replaced_since_the_check_is_not_called_damaged() {
+    let f = Folders::new("compare_replaced");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(2));
+    let report = compare(&f, &[with_copies(&demo, &[&copy])]);
+    assert_eq!(found(&report), [Found::Different]);
+    let why = report.compared[0].why.as_deref().unwrap();
+    assert!(why.contains("is not what it was"), "{why}");
+    let copy = f.write("backup/b.dem", &damaged());
+    let report = compare(&f, &[with_copies(&demo, &[&copy])]);
+    let why = report.compared[0].why.as_deref().unwrap();
+    assert!(why.contains("Keep both"), "{why}");
+}
+
+/// Windows keeps a writer out while a file is read.
+#[cfg(unix)]
+#[test]
+fn a_file_that_gets_shorter_while_it_is_read_changed() {
+    let f = Folders::new("compare_shrinks");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let mut cut = false;
+    let read = ReadWhole::of(&demo, &AtomicBool::new(false), &mut |_| {
+        if !cut {
+            cut = true;
+            let file = fs::File::options().write(true).open(&demo).unwrap();
+            file.set_len(100).unwrap();
+        }
+    });
+    let why = read.unwrap_err().to_string();
+    assert!(why.contains("changed while"), "{why}");
+}
+
 #[test]
 fn a_copy_whose_folder_is_gone_says_so() {
     let f = Folders::new("compare_folder_gone");
@@ -246,7 +324,7 @@ fn a_remembered_copy_keeps_the_day_it_was_read() {
     let mut saved: serde_json::Value =
         serde_json::from_slice(&fs::read(f.cache_file()).unwrap()).unwrap();
     for (path, entry) in saved["entries"].as_object_mut().unwrap() {
-        if path.contains("backup") {
+        if Path::new(path).ends_with("backup/a.dem") {
             assert_eq!(entry["full_at"], read_now);
             entry["full_at"] = 1000.into();
         }
@@ -356,6 +434,8 @@ fn a_file_only_in_the_cloud_is_not_read() {
         );
         assert_eq!(report.compared, []);
         assert!(report.failed[0].why.contains("only in the cloud"));
+        // Back Up asks before it downloads one.
+        assert_eq!(report.in_cloud.len(), usize::from(far == &demo));
     }
 }
 

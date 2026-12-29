@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use hl_demo_auditor::{KeyCache, canonical_unopened, stamp_unopened};
+use hl_demo_auditor::{ContentHashes, KeyCache, canonical_unopened, stamp_unopened};
 use serde::{Deserialize, Serialize};
 
 use super::copy::FailedDemo;
@@ -82,6 +82,9 @@ pub struct CompareReport {
     /// The demos with no copy known to be the same, and one of which nothing was
     /// learned: in use, only in the cloud, its folder gone.
     pub failed: Vec<FailedDemo>,
+    /// The demos with no copy known to be the same that are only in the cloud:
+    /// backing one up downloads it first.
+    pub in_cloud: Vec<String>,
     pub cancelled: bool,
     /// Why the job stopped before its last demo: no backup folder is there now.
     pub stopped: Option<String>,
@@ -145,9 +148,9 @@ impl From<ReadError> for CompareError {
 /// Compares each of `request`'s demos with its copies until one is the same
 /// (see the module docs). A file that can't be read is reported and the rest go
 /// on, unless no backup folder is there any more; `cancel` ends the job at the
-/// next chunk. What was read goes in
-/// `cache_file`. Every chunk goes to `progress`; throttle it at the caller. Logs
-/// the start, the end, the copies that differ and the failures.
+/// next chunk. What was read goes in `cache_file`. Every chunk goes to
+/// `progress`; throttle it at the caller. Logs the start, the end, the copies
+/// that aren't the same and the failures.
 pub fn compare_demos(
     request: &CompareRequest,
     cache_file: &Path,
@@ -298,6 +301,9 @@ impl CompareJob<'_, '_> {
             path: demo.demo.clone(),
             why,
         }));
+        if (self.tools.in_cloud)(Path::new(&demo.demo)) {
+            self.report.in_cloud.push(demo.demo.clone());
+        }
         Ok(())
     }
 
@@ -342,13 +348,17 @@ impl CompareJob<'_, '_> {
         if stamp_unopened(demo) != Some(original.stamp) {
             return Err(ReadError::Changed(demo.to_path_buf()).into());
         }
-        Ok(match original.hashes == there.hashes {
-            true => Ok(()),
-            false => Err((
-                Found::Different,
-                messages::differs_in_the_middle(copy.display()),
-            )),
-        })
+        let (demo, copy_of_it) = (original.hashes, there.hashes);
+        if demo == copy_of_it {
+            return Ok(Ok(()));
+        }
+        // What the scan matched them by.
+        let ends = |h: ContentHashes| (h.size, h.head, h.tail);
+        let why = match ends(demo) == ends(copy_of_it) {
+            true => messages::differs_in_the_middle(copy.display()),
+            false => messages::is_another_file_now(copy.display()),
+        };
+        Ok(Err((Found::Different, why)))
     }
 
     /// Refuses a file whose data is only in the cloud, unless an earlier read of

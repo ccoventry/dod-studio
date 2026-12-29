@@ -266,6 +266,7 @@ test('a copy that only looks right is backed up once it was compared in full', a
       { demo: kalt.path, copy: kalt.copies[0].path, found: 'different', read_whole_at: 1, why: 'Keep both until you know which.' },
     ],
     failed: [],
+    in_cloud: [],
     cancelled: false,
     stopped: null,
   });
