@@ -388,6 +388,122 @@ html.picking-path * {
   justify-content: flex-end;
 }
 
+/* Add Scripts to VEGAS… (#2067, #1928): one row per script, its tick box,
+   the state of its copy in VEGAS's script menu and any old copies. */
+.vegas-script-install-mark {
+  align-self: center;
+  color: var(--warn);
+  font-size: 12px;
+  cursor: help;
+}
+
+/* Read by a screen reader (the button's aria-describedby), never seen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.vegas-scripts-content {
+  max-width: 620px;
+  padding: 20px;
+}
+
+.vegas-scripts-folder,
+.vegas-scripts-status {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.vegas-scripts-all {
+  display: block;
+  margin-top: 12px;
+}
+
+.vegas-scripts-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.vegas-scripts-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.vegas-scripts-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vegas-scripts-name {
+  font-weight: 600;
+}
+
+/* The state chip: green for this version's copy, amber for one that
+   differs, muted for none. */
+.vegas-scripts-state {
+  align-self: center;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+.vegas-scripts-row.state-current .vegas-scripts-state {
+  color: var(--ok);
+  border-color: var(--ok-border);
+}
+
+.vegas-scripts-row.state-different .vegas-scripts-state {
+  color: var(--warn);
+  border-color: var(--warn-border);
+}
+
+.vegas-scripts-description {
+  grid-column: 1 / -1;
+  margin: 0 0 0 22px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.vegas-scripts-old {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 22px;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.vegas-scripts-remove-old {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.vegas-scripts-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+.vegas-scripts-help {
+  margin-right: auto;
+}
+
 .menu-separator {
   height: 1px;
   margin: 4px 2px;

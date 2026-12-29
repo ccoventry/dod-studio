@@ -13,8 +13,9 @@
 # console_notice, which tags them [DoD Studio] (#2297), the hook's and
 # native's copies of the log's password mask holding the same code (#1955),
 # FFmpeg tests reading DODSTUDIO_TEST_FFMPEG only through test_support
-# (#2019), and no Rust outside this crate reading the hook's Python tools,
-# whose changes run no Rust job (#1798).
+# (#2019), no Rust outside this crate reading the hook's Python tools,
+# whose changes run no Rust job (#1798), and the VEGAS script catalogue
+# agreeing with vegas/, the bundle and the strings (#2067).
 # No dependencies, so CI's `Source checks` job fails a slipped one in about a
 # minute instead of after `native`'s compile.
 [package]

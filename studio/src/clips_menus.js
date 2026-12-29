@@ -46,13 +46,16 @@ function menuOf(toggle, label, ids) {
   });
 }
 
-/** The two menus' buttons, into the header. */
-export function buildClipsMenus(parent) {
+/** The two menus' buttons, into the header, with the mark of Export's Add Scripts to
+ *  VEGAS… beside it: a menu shows its buttons' names only, and only once it is open. */
+export function buildClipsMenus(parent, undo) {
   const more = button('clips-control clips-icon-btn', '⋯', { title: S.MORE_LABEL });
   menuOf(more, S.MORE_LABEL, UPKEEP);
   const exports = button('clips-control', S.EXPORT);
   menuOf(exports, S.EXPORT_MENU_LABEL, EXPORTS);
+  exports.setAttribute('aria-describedby', 'vegas-script-install-mark-text');
   parent.append(more, exports);
+  undo.push(borrow(find('#vegas-script-install-mark'), parent));
 }
 
 /** Marks a status line while it only says that it waits (`idle`), which this page leaves out. */

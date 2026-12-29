@@ -694,11 +694,37 @@ test('Export and ⋯ press today\'s buttons', async ({ page }) => {
   await bootClips(page);
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.locator('.context-menu-item')).toHaveText([
-    'Combine Clips…', 'Export VEGAS EDL…', 'Export Project to VEGAS…', 'Export Marker List…', 'Add Scripts to VEGAS', 'Export VEGAS Relink List…', 'From a Project Backup…',
+    'Combine Clips…', 'Export VEGAS EDL…', 'Export Project to VEGAS…', 'Export Marker List…', 'Add Scripts to VEGAS…', 'Export VEGAS Relink List…', 'From a Project Backup…',
   ]);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'More for clips and takes' }).click();
   await expect(page.locator('.context-menu-item')).toHaveText(['Find Moved Videos', 'Tidy Take Folders…']);
+});
+
+/** A VEGAS script's row, its copy in VEGAS's script menu in the state `installed`. */
+const vegasScript = (id, installed) => ({ id, file_name: `[DoD Studio] ${id}.cs`, installed, old_copies: [] });
+
+test('an out of date VEGAS script is marked beside Export, and beside its own button with the look off (#1928)', async ({ page }) => {
+  await bootClips(page, { vegasScripts: [vegasScript('nameplates', 'different')] });
+  const mark = page.locator('#vegas-script-install-mark');
+  await expect(mark).toBeVisible();
+  await expect(page.locator('.clips-control:text-is("Export") + #vegas-script-install-mark')).toHaveText('⚠ 1');
+  await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveAccessibleDescription(/1 of your VEGAS scripts is out of date/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await page.locator('[data-capture-subtab="render"]').click();
+  await expect(page.locator('#vegas-script-install-btn + #vegas-script-install-mark')).toBeVisible();
+});
+
+test('the VEGAS scripts window opens from Export and gives the focus back to it', async ({ page }) => {
+  await bootClips(page, { vegasScripts: [vegasScript('nameplates', 'different')] });
+  const exports = page.getByRole('button', { name: 'Export', exact: true });
+  await exports.click();
+  await menuItem(page, 'Add Scripts to VEGAS…').click();
+  await expect(page.getByRole('dialog', { name: 'Add Scripts to VEGAS' })).toBeVisible();
+  await expect(page.locator('#vegas-scripts-install-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#vegas-scripts-modal')).toBeHidden();
+  await expect(exports).toBeFocused();
 });
 
 test('no clips yet says where they come from', async ({ page }) => {
