@@ -11,9 +11,9 @@
 //!   them, and then nothing of ours stops that game from joining a server
 //!   (`docs/vac_safety.md`).
 //! - **25th Anniversary:** it crashes in this DLL about 2 seconds later.
-//! - **On a map, both builds:** the engine saves the game, restarts and stops
-//!   on its own save with `Host_Error: PF_precache_model_I`. The game does
-//!   this by itself too.
+//! - **On a map:** the engine saves the game, restarts and stops on its own
+//!   save with `Host_Error: PF_precache_model_I`. The game alone does this on
+//!   both builds.
 //!
 //! Putting our changes back would not be enough: HLAE doesn't put its own
 //! back, so the game could neither record nor be told apart from one that
