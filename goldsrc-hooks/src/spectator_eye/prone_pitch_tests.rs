@@ -537,6 +537,30 @@ fn a_hundred_updates_a_second_and_a_long_interp_keep_enough() {
 }
 
 #[test]
+fn the_draw_time_is_read_off_where_the_player_is_drawn() {
+    // Two entries, the engine drawing half way between them with the clock a
+    // third of a snapshot on. The drawn pitch comes 0..360, as sent.
+    let snapshots = [
+        snapshot(0, LOOKING_DOWN, true),
+        snapshot(1, LOOKING_DOWN - 1.0, true),
+    ];
+    let [older, newer] = snapshots.map(|s| f64::from(s.time));
+    let clock = older + (newer - older) * 0.8;
+    let mut frame = Frame {
+        time: clock + INTERP,
+        drawn_origin: [0.5, 0.0, 0.0],
+        history: history_of(&snapshots),
+        ..frame_at(snapshots[1], LOOKING_DOWN - 0.5)
+    };
+    let at = PronePitch::new().draw_time(&frame);
+    assert!((at - f64::midpoint(older, newer)).abs() < 1e-4, "{at}");
+    // Drawn nowhere near either of them, only the clock is left.
+    frame.drawn_origin[2] = 50.0;
+    let at = PronePitch::new().draw_time(&frame);
+    assert!((at - clock).abs() < 1e-9, "{at} for {clock}");
+}
+
+#[test]
 fn a_draw_time_older_than_anything_kept_is_left_alone() {
     let mut hold = PronePitch::new();
     let mut frame = frame_at(snapshot(0, LOOKING_DOWN, true), LOOKING_DOWN);

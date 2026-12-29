@@ -199,7 +199,7 @@ fn play(zeroed: usize, clock: Clock, setting: Setting) -> (Vec<f64>, f64) {
 }
 
 /// Wherever the engine draws from the clock less `ex_interp`: its draw time is
-/// read off the drawn origin.
+/// read off the drawn origin and pitch.
 #[test]
 fn made_up_crawls_are_turned_through_without_a_jump() {
     println!("ex_interp\tzeroed\tdraws off (s)\tmedian\t95%\tmost\tback");

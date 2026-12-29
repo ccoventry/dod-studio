@@ -696,7 +696,8 @@ known to within 0.02 s, the engine drawing from 0.03 s behind the clock less
 
 At `ex_interp 0.1` with the engine on the clock it was up to 5.6 before #1921.
 At 100 updates a second with the history's clock stepping back (`ex_interp
-0.1`), the median is 1.0 to 1.2 and the most 7.0.
+0.1`, crawls of 7 snapshots or more), the median is 1.0 to 1.2 and the most
+7.0; a crawl of 2 to 4 can reach 12.
 
 A drawn pitch that the clock's pair doesn't hold but the pair before or after
 does is taken as drawn from that pair: the engine's draw time runs up to a
@@ -746,7 +747,7 @@ and the one put in its place.
   for a frame (the table above). It is worst for a crawl of 2 or 3 snapshots,
   and where the engine draws ahead of its clock.
 - **An end whose own entry steps back** (100 updates a second): the same, up to
-  7 times the slope.
+  7 times the slope, or 12 for a crawl of 2 to 4 snapshots.
 - **The pitch between the two ends.** The straight line is a guess: a
   player who looks down and back up mid-crawl shows neither (the p99 and
   max above; `solifotw-hopper2` crawls looking far down and turns, 12.02

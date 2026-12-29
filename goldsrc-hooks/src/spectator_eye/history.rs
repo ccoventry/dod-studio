@@ -4,9 +4,9 @@
 //! The engine draws at the frame's clock less `ex_interp`, but the time
 //! worked out that way has been up to a snapshot off in game
 //! ([`super::prone_pitch`]), so it only says where to look: of the pairs of
-//! entries, the one whose line passes nearest the drawn origin is taken, a
-//! pair further from that time counting as further away
-//! ([`CLOCK_UNITS_PER_SECOND`]).
+//! entries, the one whose line passes nearest where the player is drawn (the
+//! origin, and for a crawl the pitch) is taken, a pair further from that time
+//! counting as further away ([`CLOCK_UNITS_PER_SECOND`]).
 
 use crate::engine::ClEntityS;
 
@@ -29,9 +29,9 @@ pub(super) const PAST_NEWEST: f64 = 1.2;
 
 /// How many units off a pair's line a second off the draw time counts as.
 /// Low against how fast a hull step (over 300 units a second) or a slope
-/// moves the origin, so the drawn origin decides wherever it can.
+/// moves the origin, so where the player is drawn decides wherever it can.
 const CLOCK_UNITS_PER_SECOND: f64 = 2.0;
-/// Two origins closer together than this say nothing about how far between
+/// Two entries closer together than this say nothing about how far between
 /// them a drawn one is.
 const STILL_UNITS: f64 = 0.01;
 

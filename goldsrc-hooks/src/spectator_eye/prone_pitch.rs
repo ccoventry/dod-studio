@@ -151,8 +151,8 @@ const TELEPORT_UNITS: f32 = 64.0;
 /// is a seek: under `viewdemo` a seek moves the one and not the other. It
 /// jitters by about a snapshot interval as read.
 const CLOCK_JUMP_SECONDS: f64 = 0.25;
-/// A drawn origin says when the engine draws at only where it lies within this
-/// of the line between two entries...
+/// The drawn origin and pitch say when the engine draws at only where they lie
+/// within this of the line between two entries...
 const ON_THE_LINE_UNITS: f64 = 0.1;
 /// ...and short of where the engine stops past the newest entry, by enough
 /// for the rounding of an origin.
@@ -374,7 +374,7 @@ pub(crate) struct PronePitch {
     /// The newest snapshot's origin across the ground.
     origin: Option<[f32; 2]>,
     /// How far the engine last drew off the frame's clock less `ex_interp`,
-    /// by the drawn origin ([`Self::draw_time`]).
+    /// by the drawn origin and pitch ([`Self::draw_time`]).
     off_the_clock: f64,
     /// The last frame's clock and drawn origin.
     last_frame: Option<(f64, [f32; 3])>,
