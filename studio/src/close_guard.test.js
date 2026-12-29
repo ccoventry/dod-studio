@@ -7,10 +7,10 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 const batchPrompt = vi.hoisted(() => ({ confirmCloseDuringBatch: vi.fn(async () => true) }));
 vi.mock('./batch_close_prompt.js', () => batchPrompt);
-vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
-vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
-vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
-vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
+const capture = vi.hoisted(() => ({ isCaptureRunning: vi.fn(() => false), isBatchHandedOver: vi.fn(() => false) }));
+vi.mock('./capture_pane.js', () => capture);
+const question = vi.hoisted(() => ({ QUIT_WAY: { CLOSE: 'close' }, confirmRunningWork: vi.fn(async () => true) }));
+vi.mock('./quit_question.js', () => question);
 // Counts setClosing(true) calls the way toast.js does, so the still-open
 // timer's generation check runs as it would for real (#2012).
 const closingFlag = vi.hoisted(() => {
@@ -26,6 +26,7 @@ const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.
 vi.mock('./ipc_bridge.js', () => ipc);
 
 const { startCloseGuard } = await import('./close_guard.js');
+const { holdWork, isEnding, resetRunningWork, setEnding } = await import('./running_work.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -45,6 +46,97 @@ function guard(overrides = {}) {
 describe('close guard (#1747)', () => {
   afterEach(() => {
     vi.useRealTimers();
+    resetRunningWork();
+  });
+
+  it('asks about running work as a close, after the batch and before the unsaved project', async () => {
+    const order = [];
+    batchPrompt.confirmCloseDuringBatch.mockImplementationOnce(async () => { order.push('batch'); return true; });
+    question.confirmRunningWork.mockImplementationOnce(async (way) => { order.push(way); return true; });
+    guard({ requestUnsavedChangesConfirmation: vi.fn(async () => { order.push('unsaved'); return 'discard'; }) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(order).toEqual(['batch', 'close', 'unsaved']);
+  });
+
+  it('stays open, asking nothing more, when the running work is kept', async () => {
+    destroy.mockClear();
+    question.confirmRunningWork.mockResolvedValueOnce(false);
+    const app = guard();
+    await closeHandler({ preventDefault: () => {} });
+    expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('lets work start again when the user cancels at the unsaved project', async () => {
+    question.confirmRunningWork.mockImplementationOnce(async () => { setEnding(true); return true; });
+    guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(isEnding()).toBe(false);
+  });
+
+  it('a second press of the X while the first still waits lets nothing start again', async () => {
+    let answerFirst;
+    question.confirmRunningWork.mockImplementationOnce(() => { setEnding(true); return new Promise((resolve) => { answerFirst = resolve; }); });
+    question.confirmRunningWork.mockResolvedValueOnce(false);
+    guard();
+    const first = closeHandler({ preventDefault: () => {} });
+    await vi.waitFor(() => expect(answerFirst).toBeTypeOf('function'));
+    await closeHandler({ preventDefault: () => {} });
+    expect(isEnding()).toBe(true);
+    answerFirst(false);
+    await first;
+    expect(isEnding()).toBe(false);
+  });
+
+  it('a second press at the unsaved project keeps work from starting while it is the one that closes', async () => {
+    const prompts = [];
+    question.confirmRunningWork.mockImplementation(async () => { setEnding(true); return true; });
+    // One prompt: a new one answers the one it replaces as Cancel does.
+    guard({ requestUnsavedChangesConfirmation: () => new Promise((resolve) => { prompts.at(-1)?.(false); prompts.push(resolve); }) });
+    const first = closeHandler({ preventDefault: () => {} });
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const second = closeHandler({ preventDefault: () => {} });
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    await first;
+    expect(isEnding()).toBe(true);
+    prompts[1]('discard');
+    await second;
+    expect(isEnding()).toBe(true);
+    question.confirmRunningWork.mockImplementation(async () => true);
+  });
+
+  it('counts a batch handed over and not reported yet as running', async () => {
+    guard();
+    await closeHandler({ preventDefault: () => {} });
+    const { isRunning } = batchPrompt.confirmCloseDuringBatch.mock.calls.at(-1)[0];
+    expect(isRunning()).toBe(false);
+    capture.isBatchHandedOver.mockReturnValueOnce(true);
+    expect(isRunning()).toBe(true);
+  });
+
+  it('hands over a focused field before it looks for unsaved changes', async () => {
+    let unsaved = false;
+    vi.stubGlobal('document', { activeElement: { blur: () => { unsaved = true; } } });
+    const app = guard({ needsSavePrompt: () => unsaved });
+    await closeHandler({ preventDefault: () => {} });
+    vi.stubGlobal('document', undefined);
+    expect(app.requestUnsavedChangesConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks on a page reload while work runs, and not otherwise', () => {
+    let reload;
+    const app = { needsSavePrompt: () => false, requestUnsavedChangesConfirmation: async () => 'discard', flushReviewLibrary: async () => {}, persistAppSettings: async () => ({}) };
+    vi.stubGlobal('window', { addEventListener: (type, fn) => { reload = fn; } });
+    startCloseGuard(app);
+    const event = () => ({ preventDefault: vi.fn() });
+    const quiet = event();
+    reload(quiet);
+    expect(quiet.preventDefault).not.toHaveBeenCalled();
+    const end = holdWork('split');
+    const busy = event();
+    reload(busy);
+    expect(busy.preventDefault).toHaveBeenCalledTimes(1);
+    end();
   });
 
   it('asks the unsaved-changes prompt with the closing wording', async () => {
@@ -254,6 +346,22 @@ describe('close guard (#1747)', () => {
     destroy.mockClear();
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('a close that went on unsaved and whose window stayed quits at the next close too (#2206)', async () => {
+    vi.useFakeTimers();
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: true, error: 'disk full' })) });
+    destroy.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).not.toHaveBeenCalled();
+    destroy.mockRejectedValueOnce(new Error('window gone wrong'));
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('window gone wrong');
+    vi.advanceTimersByTime(10000);
+    destroy.mockClear();
+    closingFlag.showToast.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
   });
 
   it('a destroy that rejects keeps Studio marked as closing, so its error shows no toast (#2012)', async () => {

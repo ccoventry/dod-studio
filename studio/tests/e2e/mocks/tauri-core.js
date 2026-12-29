@@ -46,9 +46,9 @@ const DEFAULT_HANDLERS = {
   hd_status: () => Promise.reject('hd_status is not stubbed'),
 };
 
-export function invoke(cmd, args) {
+export function invoke(cmd, args, options) {
   refuseUnknownHandlers();
-  window.__mockInvocations.push({ cmd, args });
+  window.__mockInvocations.push(options === undefined ? { cmd, args } : { cmd, args, options });
   const handler = window.__mockInvokeHandlers[cmd] || DEFAULT_HANDLERS[cmd];
   if (handler) {
     const result = handler(args);

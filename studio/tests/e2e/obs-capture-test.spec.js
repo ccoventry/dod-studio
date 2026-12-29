@@ -139,6 +139,65 @@ test("on the player's own demo the ladder recommends the highest steady rate its
   await expect(page.locator('#obs-test-long')).not.toBeChecked();
 });
 
+test('Stop during the checks starts no game', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.obs_test_watch_start = () => new Promise((resolve) => { window.__watching = resolve; });
+  });
+  await page.click('#obs-capture-test-btn');
+  await page.waitForFunction(() => typeof window.__watching === 'function');
+  await page.click('#obs-test-stop-btn');
+  await page.evaluate(() => window.__watching());
+  await expect(page.locator('#obs-capture-test-btn')).toBeEnabled();
+  expect(await invocations(page, 'start_capture_batch')).toEqual([]);
+});
+
+test('Stop while OBS is being checked does not start OBS', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.obs_test_connection = () => new Promise((resolve, reject) => { window.__refuseObs = () => reject('connection refused'); });
+    // With OBS's own path known, the test would start it when it isn't reachable.
+    document.body.insertAdjacentHTML('beforeend', '<input id="config-obs-exe-path" value="C:\\\\obs\\\\obs64.exe" />');
+  });
+  await page.click('#obs-capture-test-btn');
+  await page.waitForFunction(() => typeof window.__refuseObs === 'function');
+  await page.click('#obs-test-stop-btn');
+  await page.evaluate(() => window.__refuseObs());
+  await expect(page.locator('#obs-capture-test-btn')).toBeEnabled();
+  await expect(page.locator('#obs-test-result')).toHaveText('Test stopped.');
+  const commands = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  for (const command of ['launch_obs', 'start_capture_batch']) expect(commands).not.toContain(command);
+});
+
+test('Stop while Studio looks for an open game does not go on to Steam', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.check_engine_processes = () => new Promise((resolve) => { window.__noGame = () => resolve(false); });
+  });
+  await page.click('#obs-capture-test-btn');
+  await page.waitForFunction(() => typeof window.__noGame === 'function');
+  await page.click('#obs-test-stop-btn');
+  await page.evaluate(() => window.__noGame());
+  await expect(page.locator('#obs-test-result')).toHaveText('Test stopped.');
+  expect(await invocations(page, 'steam_state')).toEqual([]);
+});
+
+test('Stop while the clip records still deletes the clip', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.start_capture_batch = ({ payload }) => { window.__session = payload.session_id; };
+  });
+  await page.click('#obs-capture-test-btn');
+  await page.waitForFunction(() => !!window.__session);
+  await page.click('#obs-test-stop-btn');
+  await page.evaluate(() => {
+    window.__mockEmit('capture_status', { running: false, status: 'Cancelled' });
+    window.__mockEmit('obs_test_takes_verified', { session_id: window.__session, blocks: [{ take_folder: 'D:\\captures\\t\\anzio_b0', captured: true }] });
+  });
+  await expect(page.locator('#obs-capture-test-btn')).toBeEnabled();
+  expect(await invocations(page, 'obs_test_delete_take')).toHaveLength(1);
+});
+
 test('an open game stops the test before any batch', async ({ page }) => {
   await gotoHarness(page, { gameOpen: true });
   await page.click('#obs-capture-test-btn');

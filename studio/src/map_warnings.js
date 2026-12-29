@@ -18,6 +18,7 @@ import { listen } from '@tauri-apps/api/event';
 import { cancelMapDownload, checkDemoMaps, downloadMap } from './ipc_bridge.js';
 import { downloadJobId, mapDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showToast } from './toast.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
@@ -450,6 +451,9 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
   listen('map_download_progress', (event) => {
     if (active && event.payload?.map === active.map) showStep(event.payload);
   }).catch((err) => console.error('Failed to listen for map_download_progress:', err));
+
+  // The whole click: between two maps no download is running.
+  watchWork('mapDownload', () => bannerRun !== null, () => el.querySelector('#map-download-cancel-btn')?.click());
 
   el.addEventListener('click', async (event) => {
     const target = event.target;

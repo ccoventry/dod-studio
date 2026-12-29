@@ -19,6 +19,7 @@ import { askMovedDemos, movedDemoEntry } from './moved_demos_dialog.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { isPickingPath } from './pick_path.js';
 import { showToast } from './toast.js';
+import { watchWork } from './running_work.js';
 import { toastReadMs } from './toast_time.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -300,6 +301,8 @@ export function createMissingDemosLook({
       if (unfound.some((m) => m.search_stopped_early)) toastToRead(S.OTHERS_STOPPED, 'warning');
     });
   }
+
+  watchWork('findMissing', () => running !== null);
 
   return {
     lookAgain,

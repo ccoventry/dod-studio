@@ -126,6 +126,20 @@ test('a click colours an area and the edit is saved', async ({ page }) => {
   await expect.poll(async () => (await calls(page, 'overview_save_edits')).at(-1).args.edits.colours.colours?.areas ?? []).toEqual([]);
 });
 
+test('an edit still waiting for its save is saved at once when Studio is about to end (#2273)', async ({ page }) => {
+  await loadHarness(page);
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.click('.ov-mode[data-mode="hide"]');
+  await clickPixel(page, 700, 250);
+  // The timer would save on its own 400 ms after the edit; this doesn't wait.
+  const edits = await page.evaluate(async () => {
+    const { saveTyped } = await import('/src/running_work.js');
+    await saveTyped();
+    return window.__savedEdits?.dod_test;
+  });
+  expect(edits.areas[0].hidden).toBe(true);
+});
+
 test('hide area hides it, and a second click shows it again', async ({ page }) => {
   await loadHarness(page);
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
@@ -838,6 +852,9 @@ test('Save says which of its two steps it is on, with the sliding block (#958)',
   await expect.poll(() => page.evaluate(() => typeof window.__finishHd)).toBe('function');
   await page.evaluate(() => window.__finishHd());
   await expect(page.locator('#ov-save-status')).toContainText('Saved the overview');
+  // The drawing goes as raw bytes, so what it is of goes in the header.
+  const header = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'overview_export_hd').options.headers['x-overview']);
+  expect(JSON.parse(decodeURIComponent(header))).toMatchObject({ map: 'dod_test' });
   await expect(bar).toHaveJSProperty('hidden', true);
   await expect(page.locator('#ov-save-btn')).toBeEnabled();
 });

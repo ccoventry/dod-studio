@@ -25,6 +25,7 @@ import { listen } from '@tauri-apps/api/event';
 import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
+import { holdWork } from './running_work.js';
 import { captureOf } from './take_record.js';
 import { captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
 import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
@@ -287,7 +288,11 @@ export function createBatchCatchUp({
     try {
       let unfinished = null;
       for (const batch of batches || []) {
-        const result = await applyBatch(batch);
+        // Studio has taken the batch off its list by now, so a mark not saved
+        // is not caught up again. Held per batch: the offer below waits for
+        // the user, and loses nothing.
+        const endWork = holdWork('catchUp');
+        const result = await applyBatch(batch).finally(endWork);
         io.showResult?.(batch, getDemos());
         if (result && result.captured < result.total) unfinished = { batch, result };
       }

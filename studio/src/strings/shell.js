@@ -24,6 +24,10 @@ export const SHELL_STRINGS = {
   CLOSE_SETTINGS_SAVE_THREW_LOG: (message, stack) => `[settings] The save on close threw: ${message}\n${stack}`,
   // Activity log: the save failed again on the close after that, so Studio closed anyway (close_guard.js, #2012).
   CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG: (err) => `[settings] Closed without saving the settings: the save failed again (${err}).`,
+  // The same for Download & Install and Restart to Apply, which end Studio too (close_guard.js, #2206).
+  UPDATE_SETTINGS_NOT_SAVED: (saveFailed) => `${saveFailed}. DoD Studio stayed open so your settings aren't lost. Fix that and press the update button again, or press it again to go on without saving them.`,
+  // Activity log: the save failed again on the press after that, so the update went on anyway (close_guard.js, #2206).
+  UPDATE_SETTINGS_NOT_SAVED_LOG: (err) => `[settings] Going on with the update without saving the settings: the save failed again (${err}).`,
   // Activity log: writing the review marks still queued failed on close; Studio goes on to save the settings and close (close_guard.js, #2012).
   CLOSE_REVIEW_FLUSH_FAILED_LOG: (message, stack) => `[review] Writing the review marks on close failed: ${message}\n${stack}`,
   // ── Top Navigation / Header ─────────────────────────────────────────────
@@ -248,6 +252,9 @@ export const SHELL_STRINGS = {
     STATUS_UP_TO_DATE: 'Up to date.',
     STATUS_AVAILABLE: (v) => `Update available: v${v}`,
     STATUS_DOWNLOADING: 'Downloading the update…',
+    // "Install later" or Cancel on a question after the download, or a settings
+    // save that failed then: nothing installs.
+    STATUS_DOWNLOADED_NOT_INSTALLED: 'Downloaded, not installed. Press Download & Install when you are ready to install it.',
     statusDownloadingBytes: (bytes) => `Downloading the update: ${bytes}`,
     // On Windows the installer closes Studio and takes over from here.
     STATUS_INSTALLING: 'Installing the update… DoD Studio closes while it installs.',

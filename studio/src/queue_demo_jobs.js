@@ -14,11 +14,15 @@
 
 import { showToast } from './toast.js';
 import { fileNameOf, pathKey } from './path_display.js';
+import { holdWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 
 /** The kind of job running for a demo, as the refusal names it: a Repair &
  *  Split is one job, held through its repair, its split and its pieces' scan. */
 export const DEMO_JOB = { SPLIT: 'split', REPAIR: 'repair', REPAIR_SPLIT: 'repair-split' };
+
+/** The line a job is under when Studio is about to end (work_commands.js). */
+const workKind = (kind) => (kind === DEMO_JOB.SPLIT ? 'split' : 'repair');
 
 /** The jobs running, in the order they began: `{ key, path, kind }`, `key`
  *  being the pathKey of the demo's file and `path` the file as given (for a
@@ -39,24 +43,35 @@ let rescans = 0;
 
 /**
  * Notes that a `kind` job runs for the demo at `path`. Returns the function
- * that notes its end; call it once, in a `finally`.
+ * that notes its end; call it once, in a `finally`. The job is on the list
+ * closing and updating ask from too, until the demo's marks are on what it
+ * wrote: a project saved before that would have neither.
  */
 export function beginDemoJob(path, kind) {
   const job = { key: pathKey(path), path, kind };
   running.push(job);
-  return () => { running = running.filter((j) => j !== job); };
+  const endWork = holdWork(workKind(kind), { name: fileNameOf(path) });
+  return () => {
+    running = running.filter((j) => j !== job);
+    endWork();
+  };
 }
 
 /**
  * Notes that a Split all (`kind` DEMO_JOB.SPLIT) or Repair all
  * (DEMO_JOB.REPAIR) run is under way, so the project stays open for the
- * whole run and not only while each demo's job runs. Returns the function
- * that notes its end; call it once, in a `finally`.
+ * whole run and not only while each demo's job runs, and closing asks about it
+ * in between too. Returns the function that notes its end; call it once, in a
+ * `finally`.
  */
 export function beginDemoJobRun(kind) {
   const run = { kind };
   runs.push(run);
-  return () => { runs = runs.filter((r) => r !== run); };
+  const endWork = holdWork(workKind(kind));
+  return () => {
+    runs = runs.filter((r) => r !== run);
+    endWork();
+  };
 }
 
 /**

@@ -19,6 +19,7 @@ import { ensureSteamReady } from './steam_guard.js';
 import { setObsTestBatch } from './obs_test_flag.js';
 import { numberField } from './number_field.js';
 import { pickPath } from './pick_path.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import {
   FPS_LADDER, CLIP_SECONDS, pct, levelName, ladderStops, recommendedRate, ladderSummary, stepLines, testSessionId,
@@ -111,6 +112,8 @@ export function createObsCaptureTest({ getState, persist }) {
     if (isCaptureRunning()) return STRINGS.OBS_TEST.BATCH_RUNNING;
     step(STRINGS.OBS_TEST.CHECKING_OBS);
     await runObsConnectionTest({ auto: true });
+    // Stop, before each check that would start OBS or Steam.
+    if (stopRequested) return STRINGS.OBS_TEST.STOPPED;
     if (!isObsConnected() && !(await launchObsAndRetry())) return STRINGS.OBS_TEST.OBS_NOT_CONNECTED;
     step(STRINGS.OBS_TEST.CHECKING_GAME);
     let gameOpen = false;
@@ -119,6 +122,7 @@ export function createObsCaptureTest({ getState, persist }) {
     } catch {
       // Toasted by ipc_bridge.js; the batch's own check still runs.
     }
+    if (stopRequested) return STRINGS.OBS_TEST.STOPPED;
     if (gameOpen) return STRINGS.OBS_TEST.GAME_OPEN;
     if (!(await ensureSteamReady())) return STRINGS.STEAM.BATCH_NOT_STARTED_STATUS;
     return null;
@@ -149,6 +153,8 @@ export function createObsCaptureTest({ getState, persist }) {
           grace = setTimeout(() => finish(null), TAKES_GRACE_MS);
         }
       }));
+      // Stop pressed during the checks: no game starts.
+      if (stopRequested) return {};
       setObsTestBatch(true);
       batchActive = true;
       await startCaptureBatch(payload);
@@ -196,9 +202,10 @@ export function createObsCaptureTest({ getState, persist }) {
       const conn = obsConnection();
       await obsTestWatchStart(conn.host, conn.port, conn.password);
       const { status, takes } = await runBatch(payload, rate, prefix);
-      if (stopRequested) return { rate, error: STRINGS.OBS_TEST.STOPPED };
+      // Before the stop is looked at, so a stopped test's clip is deleted too.
       const block = (takes?.blocks || [])[0];
       takeFolder = block?.take_folder || null;
+      if (stopRequested) return { rate, error: STRINGS.OBS_TEST.STOPPED };
       if (!block?.captured) {
         return { rate, error: takes ? STRINGS.OBS_TEST.NO_TAKE : STRINGS.OBS_TEST.batchEnded(status?.status || '') };
       }
@@ -324,6 +331,9 @@ export function createObsCaptureTest({ getState, persist }) {
     delete panel.dataset.demo;
     showDemo();
   });
+
+  // The whole test: it also deletes its clips and sets OBS back to the user's rate.
+  watchWork('obsTest', () => running, () => stopBtn.click());
 
   stopBtn.addEventListener('click', () => {
     stopRequested = true;

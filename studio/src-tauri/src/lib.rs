@@ -504,7 +504,8 @@ pub fn run() {
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
-            updater_manager::download_and_install_update,
+            updater_manager::download_update,
+            updater_manager::install_update,
             updater_manager::restart_app,
             updater_manager::release_history,
             updater_manager::is_debug_build,
@@ -530,15 +531,22 @@ pub fn run() {
         }
     };
     app.run(|_app, event| {
-        // Every FFmpeg Studio starts (renders, combines, take checks, the
-        // OBS benchmark) ends with Studio's process anyway (their job
-        // object, #1496); this ends them first and removes the unfinished
-        // renders and combines they were writing (#1439).
         if let tauri::RunEvent::Exit = event {
-            native::hlcr::renderer::stop_renders_for_exit();
-            // Map builds in place for a game that has closed come out now;
-            // with a game running they stay for the next start (#1547).
-            native::maps::build_placement::release_at_exit();
+            clean_up_before_exit();
         }
     });
+}
+
+/// What Studio does last before it ends. A closed window gets here through
+/// `RunEvent::Exit`; a restart ends the process without that event, so
+/// `updater_manager::restart_app` calls it itself.
+pub(crate) fn clean_up_before_exit() {
+    // Every FFmpeg Studio starts (renders, combines, take checks, the
+    // OBS benchmark) ends with Studio's process anyway (their job
+    // object, #1496); this ends them first and removes the unfinished
+    // renders and combines they were writing (#1439).
+    native::hlcr::renderer::stop_renders_for_exit();
+    // Map builds in place for a game that has closed come out now;
+    // with a game running they stay for the next start (#1547).
+    native::maps::build_placement::release_at_exit();
 }

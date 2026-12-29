@@ -25,6 +25,7 @@ import { isDialogOpenBesides, themedConfirm } from './themed_confirm.js';
 import { isDemoTracked } from './take_index.js';
 import { DEMO_JOB, beginDemoJobRun, refuseBusyDemos } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
+import { isEnding } from './running_work.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { DECISION } from './demo_groups_logic.js';
@@ -134,7 +135,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   /** Runs one job per demo of the section, one after the other: each demo is
    *  checked again just before its turn, a throw ends only its own job. The
    *  project stays open for the whole run, the checks between two demos
-   *  included, since the run goes on with this project's list (#2262). */
+   *  included, since the run goes on with this project's list (#2262). Ending
+   *  Studio stops the run after the demo it is on. */
   async function runAll(kind, items) {
     const { what, job, eligible, start } = ALL[kind];
     const started = Date.now();
@@ -147,7 +149,10 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     try {
       for (const { demos: [demo] } of items) {
         // Another job may have taken this demo since the list was made.
-        if (!(await eligible(demo))) {
+        const isEligible = await eligible(demo);
+        // After the check, which the user can close Studio during.
+        if (isEnding()) break;
+        if (!isEligible) {
           tally.skipped += 1;
           continue;
         }

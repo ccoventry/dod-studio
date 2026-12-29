@@ -161,7 +161,7 @@ describe('when the batch ends', () => {
 describe('while Start Capture runs its checks', () => {
   it('is what main.js wires in, or the hold would start at the first report', () => {
     const main = readFileSync(new URL('./main.js', import.meta.url), 'utf8');
-    expect(main).toContain('createBatchGuard({ isStarting: isCaptureStarting })');
+    expect(main).toContain('createBatchGuard({ isStarting: () => isCaptureStarting() || isBatchHandedOver() })');
   });
 
   it('refuses a project change before the batch\'s first report', () => {

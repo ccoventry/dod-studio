@@ -178,6 +178,13 @@ export function dismissThemedConfirm(result) {
   if (pendingResolve) resolveAndClose(result);
 }
 
+/** Whether the open dialog's caller would never hear back if another took its
+ *  place now: it gave no `replacedAnswer`. A question that can't wait (Studio
+ *  is closing) answers such a one no first; the others see to it themselves. */
+export function wouldStayUnanswered() {
+  return pendingResolve !== null && pendingReplacedAnswer === undefined;
+}
+
 /** Whether a dialog is open now. A second `themedConfirm` replaces the open
  *  one, whose caller never hears back unless it gave a `replacedAnswer`, so a
  *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js,

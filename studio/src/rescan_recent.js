@@ -18,6 +18,7 @@ import { localDate, writeProjectBackup } from './project_file.js';
 import { fileNameOf } from './path_display.js';
 import { showToast } from './toast.js';
 import { holdDemoJobsForRescan } from './queue_demo_jobs.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
@@ -365,6 +366,8 @@ export function createRescanRecent({
       if (stepEl) stepEl.textContent = `${stepEl.textContent.replace(/:.*$/, '')}: ${S.STOPPING}`;
     }
   });
+
+  watchWork('rescanRecent', () => running, () => cancelBtn?.click());
 
   async function backup(path) {
     const date = localDate(new Date(now()));

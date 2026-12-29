@@ -8,7 +8,7 @@ import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
-import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
+import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, isBatchHandedOver, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
@@ -55,7 +55,7 @@ import { createDemoFolders } from './demo_folders.js';
 import { createLayoutSplits } from './layout_splits.js';
 import { startNavTabs } from './nav_tabs.js';
 import { startNewUi } from './new_ui_switch.js';
-import { startCloseGuard } from './close_guard.js';
+import { startCloseGuard, createPrepareToQuit } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
@@ -159,7 +159,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Save / Load / New Session, the unsaved-changes prompt and the header's
   // session indicator: project_session.js. checkMissingDemos is declared
   // further down this scope, so it's reached through a closure.
-  const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
+  const batchGuard = createBatchGuard({ isStarting: () => isCaptureStarting() || isBatchHandedOver() });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
   const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
   const queueAttention = createQueueAttention({ getDemos: queue.getDemos, groups: demoGroups }); // the needs-attention bar and window (#2065)
@@ -281,7 +281,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
-  initUpdater(settings, persistAppSettings, batchGuard);
+  initUpdater({ settings, persistSettings: persistAppSettings, batchGuard,
+    prepareToQuit: createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary: reviewLibrary.flush, persistAppSettings }) });
   startWhatsNew();
   startCrashNotice(startProblemReport());
   initAppMenu();

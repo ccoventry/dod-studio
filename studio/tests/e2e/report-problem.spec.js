@@ -62,6 +62,21 @@ test("the game's console log is ticked for the game and a capture, not for Studi
   }
 });
 
+test('text not saved or sent yet is asked about before Studio ends, and saved text is not', async ({ page }) => {
+  await openDialog(page);
+  const asked = () => page.evaluate(async () => {
+    const { runningWork } = await import('/src/running_work.js');
+    return runningWork().some(({ kind }) => kind === 'reportText');
+  });
+  await page.locator('#report-description').fill('   ');
+  expect(await asked()).toBe(false);
+  await page.locator('#report-description').fill('Capture stops at clip 3');
+  expect(await asked()).toBe(true);
+  await page.locator('#report-save-btn').click();
+  await expect.poll(() => calls(page, 'save_problem_report').then((c) => c.length)).toBe(1);
+  await expect.poll(asked).toBe(false);
+});
+
 test('a suggestion ticks nothing and offers no crash dump', async ({ page }) => {
   await openDialog(page);
   await page.locator('input[name="report-kind"][value="suggestion"]').check();
@@ -338,6 +353,11 @@ test('a crash found at start asks to report it; Review opens the report filled i
   await expect(page.locator('#report-save-btn')).toBeEnabled();
   const [dismissed] = await calls(page, 'dismiss_crash_notice');
   expect(dismissed.args.id).toBe('crash_20261220_214200_42.dmp');
+  // Text Studio filled in is nobody's to lose; the user's own is asked about.
+  const asked = () => page.evaluate(async () => (await import('/src/running_work.js')).runningWork().some(({ kind }) => kind === 'reportText'));
+  expect(await asked()).toBe(false);
+  await page.locator('#report-description').pressSequentially(' while capturing');
+  expect(await asked()).toBe(true);
   expect(await calls(page, 'save_problem_report')).toEqual([]);
 });
 

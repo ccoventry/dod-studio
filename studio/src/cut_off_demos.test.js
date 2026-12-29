@@ -6,6 +6,7 @@ vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs, copiesInQueue, cutOffStopLine, stalledAmong } = await import('./cut_off_demos.js');
 const { runRepairJob } = await import('./queue_repair_hint.js');
 const { ALREADY_REPAIRING } = await import('./repair_error.js');
+const { setEnding } = await import('./running_work.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
 
@@ -50,6 +51,14 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(options.title).toBe('1 demo was cut off before its end');
     expect(options.choices).toEqual([{ id: 'repair', label: 'Repair first' }, { id: 'anyway', label: 'Start anyway' }]);
     expect(options.details).toEqual([{ primary: 'cut_match.dem', secondary: 'Plays up to the cut' }]);
+  });
+
+  it('repairs no further demo once Studio is on its way out', async () => {
+    const repair = vi.fn(async () => { setEnding(true); return { path: 'C:/demos/cut_match_repaired.dem' }; });
+    const { result } = run([CUT, CUT2], { found: [CUT, CUT2], answer: 'repair', repair });
+    await result;
+    setEnding(false);
+    expect(repair).toHaveBeenCalledTimes(1);
   });
 
   it('never says the game plays none of it or that its clips come out empty', () => {

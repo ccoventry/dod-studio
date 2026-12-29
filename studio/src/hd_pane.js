@@ -14,6 +14,7 @@ import {
   hdPreview, hdSaveMapList, hdWorldCoverage,
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { durationText } from './time_format.js';
@@ -656,6 +657,16 @@ export function initHdPane() {
     return { name, def, problem };
   }
 
+  // A style in the form that could be saved and that my_styles.txt doesn't
+  // hold as it is there.
+  function styleUnsaved() {
+    const { name, def, problem } = formStyle();
+    if (problem) return false;
+    const saved = lastStatus?.my_styles?.styles.find((style) => style.name === name);
+    return !saved || styleValue(saved) !== styleValue(def);
+  }
+  if (styleName) watchWork('hdStyle', styleUnsaved);
+
   // my_styles.txt's line for a style: what native::hd::my_styles writes.
   function styleValue(def) {
     if (def.kind === 'ai') return def.model;
@@ -719,6 +730,8 @@ export function initHdPane() {
     try {
       await hdRemoveStyle(gamePath(), name);
       styleMessage.textContent = STRINGS.HD.styleRemoved(name);
+      // Left in the form, the style just removed would read as one not saved yet.
+      if (styleName.value.trim().toLowerCase() === name) styleName.value = '';
     } catch (err) {
       styleMessage.textContent = String(err);
       return;
@@ -793,6 +806,7 @@ export function initHdPane() {
 
   const mapsDirty = () => !!mapFile
     && ((mapMode === 'some') !== mapFile.active || (mapMode === 'some' && mapText !== mapFile.text));
+  watchWork('hdMapList', mapsDirty);
 
   function renderMapList(status) {
     const fresh = status?.map_list;

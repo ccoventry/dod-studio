@@ -713,6 +713,35 @@ test('my styles: Edit fills the form, Remove asks the backend', async ({ page })
   await expect(page.locator('#hd-style-message')).toContainText('Removed crisp');
 });
 
+test('my styles: a style that could be saved and is not is asked about before Studio ends', async ({ page }) => {
+  await loadHarness(page, { status: WITH_MY_STYLES });
+  await page.click('#hd-refresh-btn');
+  const asked = () => page.evaluate(async () => {
+    const { runningWork } = await import('/src/running_work.js');
+    return runningWork().some(({ kind }) => kind === 'hdStyle');
+  });
+  expect(await asked()).toBe(false);
+  // Names it could not be saved under.
+  await page.fill('#hd-style-name', 'plain');
+  expect(await asked()).toBe(false);
+  await page.fill('#hd-style-name', 'Soft!');
+  expect(await asked()).toBe(false);
+  await page.fill('#hd-style-name', 'soft');
+  expect(await asked()).toBe(true);
+
+  // As it is in the file, then changed.
+  await page.locator('#hd-my-styles-list li').nth(0).getByRole('button', { name: 'Edit' }).click();
+  expect(await asked()).toBe(false);
+  await page.fill('#hd-style-sharpening', '20');
+  expect(await asked()).toBe(true);
+
+  // Removed, it is not one still to be saved.
+  await page.locator('#hd-my-styles-list li').nth(0).getByRole('button', { name: 'Remove' }).click();
+  await expect(page.locator('#hd-style-message')).toContainText('Removed crisp');
+  await expect(page.locator('#hd-style-name')).toHaveValue('');
+  expect(await asked()).toBe(false);
+});
+
 test('my styles: a file the scripts would refuse is reported, and Build waits for a fix', async ({ page }) => {
   const broken = { ...STATUS, my_styles: { ...STATUS.my_styles, exists: true, error: 'my_styles.txt line 3: expected `name = ...`, got "crisp plain"' } };
   await loadHarness(page, { status: broken });
@@ -845,10 +874,14 @@ test('map list: ticking and adding change the text, and Save sends it whole', as
   await loadHarness(page, { status: { ...STATUS, map_list: MAP_LIST } });
   await page.click('#hd-refresh-btn');
 
+  // What closing Studio asks about: a changed list, until it is saved.
+  const asked = () => page.evaluate(async () => (await import('/src/running_work.js')).runningWork().some(({ kind }) => kind === 'hdMapList'));
+  expect(await asked()).toBe(false);
   await mapRow(page, 'dod_caen').locator('input').check();
   await mapRow(page, 'dod_anzio').locator('input').uncheck();
   await expect(page.locator('#hd-maps-summary')).toContainText('3 of 4 maps');
   await expect(page.locator('#hd-maps-summary')).toContainText('Not saved yet');
+  expect(await asked()).toBe(true);
 
   // The search box is the Add box: the filtered list is the preview.
   await page.fill('#hd-maps-search', 'DOD_C*.bsp');

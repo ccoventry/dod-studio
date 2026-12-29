@@ -9,6 +9,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { cacheDemos, cancelDemoCache } from './ipc_bridge.js';
 import { cacheRunView, parseClock } from './scan_progress.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -26,6 +27,7 @@ export function initDemoCache({ getDemoPaths }) {
   if (!button || !status) return api;
   let running = false;
   const parses = parseClock();
+  watchWork('cacheAll', () => running, () => cancelDemoCache());
 
   const setRunning = (on) => {
     running = on;
