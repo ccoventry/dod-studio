@@ -236,7 +236,7 @@ fn a_test_made_demo_picked_by_hand_is_not_left_out() {
     std::fs::write(&picked, b"").unwrap();
     let mut list = vec![picked.clone()];
     let listing = list_scan_demos(&[], true, &mut list, &|| false, &mut |_, _| {});
-    assert_eq!(list, [picked.clone()]);
+    assert_eq!(list, std::slice::from_ref(&picked));
     assert_eq!(listing.test_demos, 0);
 
     // Dropped together with its folder: added, so not counted as left out.

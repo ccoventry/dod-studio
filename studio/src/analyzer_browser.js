@@ -15,6 +15,7 @@ import { initDemoCache } from './demo_cache.js';
 import { createFolderPlayers } from './folder_players.js';
 import { unloadedOpenNodes } from './tree_loads.js';
 import { escapeHtml as esc } from './html.js';
+import { placesNow } from './place_names.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { isPageCovered } from './nav.js';
 import { shortenPath, isFolderPath, parentDirOf, ancestorChain, isAncestorOf, demoDateISO } from './analyzer_browser_logic.js';
@@ -562,7 +563,7 @@ function renderDemoTable() {
     return;
   }
   const testDemosRow = currentFolderTestDemos > 0
-    ? `<tr><td colspan="4" class="table-empty">${esc(STRINGS.ANALYZER.testDemosNote(currentFolderTestDemos))}</td></tr>`
+    ? `<tr><td colspan="4" class="table-empty">${esc(placesNow(STRINGS.ANALYZER.testDemosNote(currentFolderTestDemos)))}</td></tr>`
     : '';
   if (currentFolderDemos.length === 0) {
     tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_IN_FOLDER}</td></tr>${testDemosRow}`;

@@ -216,7 +216,7 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
                 continue;
             }
             if test_filter.hides_folder(&entry_path) {
-                test_demos += count_demo_files(&entry_path);
+                test_demos += Walker::new().demos(&entry_path).len();
                 continue;
             }
             let demo_count = count_demo_files(&entry_path);
@@ -328,8 +328,13 @@ mod tests {
     fn a_listing_leaves_test_made_demos_out_and_counts_them() {
         let scratch = crate::test_support::Scratch::new("dir_browser_test_demos");
         let dir = scratch.path();
-        std::fs::create_dir_all(dir.join("dstest")).unwrap();
-        for f in ["match_split1_anzio.dem", "dstest_a.dem", "dstest/b.dem"] {
+        std::fs::create_dir_all(dir.join("dstest/run1")).unwrap();
+        for f in [
+            "match_split1_anzio.dem",
+            "dstest_a.dem",
+            "dstest/b.dem",
+            "dstest/run1/c.dem",
+        ] {
             std::fs::write(dir.join(f), b"").unwrap();
         }
         let names = |listing: &DirListing| -> Vec<String> {
@@ -337,7 +342,7 @@ mod tests {
         };
         let listing = list_directory(Some(dir.to_string_lossy().into_owned())).unwrap();
         assert_eq!(names(&listing), ["match_split1_anzio.dem"]);
-        assert_eq!(listing.test_demos, 2);
+        assert_eq!(listing.test_demos, 3);
         assert!(listing.subdirs.is_empty(), "the test folder isn't listed");
         assert_eq!(count_demo_files(dir), 1);
         let hits = demo_folders_under(dir);
