@@ -13,6 +13,7 @@ mod keys;
 mod lanes;
 pub mod messages;
 pub mod repair;
+pub mod test_demos;
 #[cfg(test)]
 mod test_support;
 mod volumes;
