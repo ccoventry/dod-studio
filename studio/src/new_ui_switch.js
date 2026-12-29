@@ -8,7 +8,11 @@ import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createClipsPage } from './clips_page.js';
 import { countPageClips } from './clips_page_logic.js';
 import { createDemosPage } from './demos_page.js';
+import { createHelpPage } from './help_page.js';
 import { createPageShell } from './page_shell.js';
+import { renamePlaces } from './place_names.js';
+import { createSettingsPage } from './settings_page.js';
+import { createSetupPage } from './setup_page.js';
 import { STRINGS } from './strings.js';
 
 const BOX = '#config-new-ui';
@@ -53,15 +57,24 @@ export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, 
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
   const demosPage = createDemosPage({ getDemos, reviewMode, persist });
-  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips })];
-  const show = () => pages.forEach((page) => page.show());
+  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips }), createSettingsPage(), createHelpPage(), createSetupPage(shell)];
+  const show = () => {
+    pages.forEach((page) => page.show());
+    renamePlaces();
+  };
   // The frame last: the pages stand in it.
-  const hide = () => pages.toReversed().forEach((page) => page.hide());
+  const hide = () => {
+    pages.toReversed().forEach((page) => page.hide());
+    renamePlaces();
+  };
   if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
+    // The switch itself moves, and takes the keyboard along.
+    const focused = document.activeElement === box;
     if (saved) show();
     else hide();
+    if (focused) box.focus();
     logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
     persist();
   });
