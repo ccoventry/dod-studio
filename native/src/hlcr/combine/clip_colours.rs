@@ -8,15 +8,16 @@
 use crate::hlcr::renderer::colour_matrix::{AVI_MARK, BT709};
 
 /// What is known of one clip's colours.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipColours {
     /// RGB: exact as it is, with no matrix to know.
     Rgb,
     /// BT.709, by its tags or by Studio's mark.
     Bt709,
-    /// Tagged with another matrix, which FFmpeg converts from by itself.
-    OtherTagged,
+    /// Tagged with another matrix, this one, which FFmpeg converts from by
+    /// itself.
+    OtherTagged(String),
     /// Written by FFmpeg with no tags: converted from RGB with its default,
     /// the BT.601 matrix, as Studio's renders in the old colours are. An OBS
     /// take's AVI from before [`AVI_MARK`] reads as this too, though it holds
@@ -52,7 +53,7 @@ impl ClipColours {
             // was converted with. A render that is says all three.
             Some(("bt709", false)) if codec == "dnxhd" && by_ffmpeg => Self::FfmpegDefault,
             Some(("bt709", _)) => Self::Bt709,
-            Some((matrix, _)) if matrix != "unknown" => Self::OtherTagged,
+            Some((matrix, _)) if matrix != "unknown" => Self::OtherTagged(matrix.to_string()),
             _ if value_of(report, "comment").any(|v| v == AVI_MARK) => Self::Bt709,
             _ if by_ffmpeg => Self::FfmpegDefault,
             _ => Self::NotSaid,
@@ -63,13 +64,9 @@ impl ClipColours {
     /// says one thing about all of them. Two that say nothing may, since the
     /// joined file says nothing either; FFmpeg writes that file, so another
     /// program's clips joined this way read as `FfmpegDefault` from then on.
-    /// Two tagged with other matrices may not: they can be different ones.
-    pub(super) fn copies_with(self, other: Self) -> bool {
-        let silent = |c| matches!(c, Self::FfmpegDefault | Self::NotSaid);
-        match self {
-            Self::OtherTagged => false,
-            _ => self == other || (silent(self) && silent(other)),
-        }
+    pub(super) fn copies_with(&self, other: &Self) -> bool {
+        let silent = |c: &Self| matches!(c, Self::FfmpegDefault | Self::NotSaid);
+        self == other || (silent(self) && silent(other))
     }
 }
 
@@ -89,12 +86,14 @@ fn value_of<'a>(report: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> 
 
 /// The steps that give each clip of a re-encoded video the same colours, one
 /// pair per clip: before anything else touches the picture, and last. BT.709
-/// as soon as one clip is BT.709 or RGB; otherwise none, and the clips'
+/// as soon as one clip says what it is in; when none does, no step, and their
 /// numbers stay as they are, under no label.
-pub(super) fn steps(clips: impl Iterator<Item = ClipColours> + Clone) -> Vec<(String, String)> {
+pub(super) fn steps<'a>(
+    clips: impl Iterator<Item = &'a ClipColours> + Clone,
+) -> Vec<(String, String)> {
     let to_bt709 = clips
         .clone()
-        .any(|c| matches!(c, ClipColours::Bt709 | ClipColours::Rgb));
+        .any(|c| !matches!(c, ClipColours::FfmpegDefault | ClipColours::NotSaid));
     clips
         .map(|c| {
             if !to_bt709 {
@@ -105,7 +104,7 @@ pub(super) fn steps(clips: impl Iterator<Item = ClipColours> + Clone) -> Vec<(St
             let first = match c {
                 ClipColours::Bt709 | ClipColours::NotSaid => "setparams=colorspace=bt709,",
                 ClipColours::FfmpegDefault => "setparams=colorspace=smpte170m,",
-                ClipColours::Rgb | ClipColours::OtherTagged => "",
+                ClipColours::Rgb | ClipColours::OtherTagged(_) => "",
             };
             (first.to_string(), format!("{BT709},"))
         })
@@ -122,6 +121,7 @@ mod tests {
     #[test]
     fn a_clips_colours_come_from_its_format_its_mark_or_its_writer() {
         use ClipColours::*;
+        let other = |matrix: &str| OtherTagged(matrix.to_string());
         let marked = format!("{AVI_BY_FFMPEG}    comment         : {AVI_MARK}\n");
         for (codec, format, report, expected) in [
             ("rawvideo", "bgr24", AVI_BY_FFMPEG, Rgb),
@@ -136,8 +136,13 @@ mod tests {
                 FfmpegDefault,
             ),
             // The matrix is what counts.
-            ("h264", "yuv420p(tv, bt470bg/bt709/bt709)", "", OtherTagged),
-            ("h264", "yuv420p(tv, smpte170m)", "", OtherTagged),
+            (
+                "h264",
+                "yuv420p(tv, bt470bg/bt709/bt709)",
+                "",
+                other("bt470bg"),
+            ),
+            ("h264", "yuv420p(tv, smpte170m)", "", other("smpte170m")),
             (
                 "h264",
                 "yuv420p(tv, unknown/bt709/bt709)",
@@ -169,23 +174,31 @@ mod tests {
     #[test]
     fn only_clips_that_say_the_same_are_copied_together() {
         use ClipColours::*;
-        assert!(Bt709.copies_with(Bt709));
-        assert!(FfmpegDefault.copies_with(NotSaid));
-        assert!(!Bt709.copies_with(FfmpegDefault));
-        assert!(!NotSaid.copies_with(Bt709));
-        assert!(!OtherTagged.copies_with(NotSaid));
-        assert!(!OtherTagged.copies_with(OtherTagged));
+        let other = |matrix: &str| OtherTagged(matrix.to_string());
+        for (one, two, copied) in [
+            (Bt709, Bt709, true),
+            (FfmpegDefault, NotSaid, true),
+            (Bt709, FfmpegDefault, false),
+            (Bt709, NotSaid, false),
+            (other("smpte170m"), NotSaid, false),
+            (other("smpte170m"), other("smpte170m"), true),
+            (other("smpte170m"), other("smpte240m"), false),
+        ] {
+            assert_eq!(one.copies_with(&two), copied, "{one:?} {two:?}");
+            assert_eq!(two.copies_with(&one), copied, "{two:?} {one:?}");
+        }
     }
 
     #[test]
     fn each_clip_is_converted_from_what_its_numbers_are_in() {
         use ClipColours::*;
         let first = |clips: &[ClipColours]| -> Vec<String> {
-            let steps = steps(clips.iter().copied());
+            let steps = steps(clips.iter());
             steps.into_iter().map(|(first, _)| first).collect()
         };
+        let other = || OtherTagged("smpte170m".to_string());
         assert_eq!(
-            first(&[Bt709, FfmpegDefault, NotSaid, OtherTagged, Rgb]),
+            first(&[Bt709, FfmpegDefault, NotSaid, other(), Rgb]),
             [
                 "setparams=colorspace=bt709,",
                 "setparams=colorspace=smpte170m,",
@@ -194,9 +207,13 @@ mod tests {
                 ""
             ]
         );
-        assert_eq!(steps([Rgb, Rgb].into_iter())[1].1, format!("{BT709},"));
-        // Old clips alone stay as they are.
-        let old = steps([FfmpegDefault, NotSaid].into_iter());
+        for clips in [[Rgb, Rgb], [other(), NotSaid], [other(), other()]] {
+            for (_, last) in steps(clips.iter()) {
+                assert_eq!(last, format!("{BT709},"), "{clips:?}");
+            }
+        }
+        // Clips that say nothing stay as they are.
+        let old = steps([FfmpegDefault, NotSaid].iter());
         assert_eq!(old, vec![Default::default(); 2]);
     }
 }

@@ -212,7 +212,7 @@ pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
             && (c.width, c.height) == (first.width, first.height)
             && c.fps == first.fps
             && c.pix_fmt == first.pix_fmt
-            && c.colours.copies_with(first.colours)
+            && c.colours.copies_with(&first.colours)
             && c.bottom_up == first.bottom_up
             && c.audio_codec == first.audio_codec
             && c.sample_rate == first.sample_rate
@@ -300,7 +300,7 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
         } else {
             first.fps.as_str()
         };
-        let colours = clip_colours::steps(plan.clips.iter().map(|clip| clip.colours));
+        let colours = clip_colours::steps(plan.clips.iter().map(|clip| &clip.colours));
         let mut filter = String::new();
         for (i, (clip, (from, to))) in plan.clips.iter().zip(&colours).enumerate() {
             args.push("-i".into());
