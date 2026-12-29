@@ -86,6 +86,11 @@ test('each step sends its own request, for the chosen take, map and style', asyn
   }));
   await expect(page.locator('#blender-progress')).toHaveText('Import: done in 12.0 s.');
   await expect(page.locator('#blender-results li')).toHaveText(['D:/takes/streak_blender/imported.blend']);
+  // Its right-click menu (file_menu.js, #1111).
+  await page.locator('#blender-results li').click({ button: 'right' });
+  await expect(page.locator('.context-menu')).toHaveAccessibleName('Actions for imported.blend');
+  await expect(page.locator('.context-menu-item')).toHaveText(['Show in folder', 'Copy Path']);
+  await page.keyboard.press('Escape');
 
   await page.selectOption('#blender-map-select', 'dod_anzio');
   await page.selectOption('#blender-style-select', 'none');

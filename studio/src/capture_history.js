@@ -9,6 +9,7 @@
 // where their videos are now (locateRenderedVideos).
 
 import { STRINGS } from './strings.js';
+import { markFile, startFileMenu } from './file_menu.js';
 import { streakUid } from './take_index.js';
 import { capturesOf, folderList, describeCapture, videoPathList } from './capture_history_logic.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -56,6 +57,7 @@ function lineElement(line, reveal, videoLabel) {
   row.style.cssText = 'padding:3px 0;';
   // Dim, not hide: a deleted take is still a capture that happened.
   if (line.status === 'gone') row.style.opacity = GONE_OPACITY;
+  if (line.status === 'exists') markFile(row, line.folder);
   row.append(el('span', line.when), ' · ', el('span', line.settings), ' · ', takeCell(line, reveal));
   if (line.shared.length) {
     row.append(' · ', el('span', STRINGS.CAPTURE_HISTORY.sharedWith(line.shared), { title: STRINGS.CAPTURE_HISTORY.SHARED_TITLE }));
@@ -73,6 +75,8 @@ function lineElement(line, reveal, videoLabel) {
       item.dataset.videoMissing = 'true';
       item.style.opacity = GONE_OPACITY;
     }
+    // Marked even without a video, so its menu isn't the take's.
+    item.dataset.filePath = render.videoPath || '';
     if (render.videoPath) item.append(revealButton(videoLabel, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
     renders.append(item);
   });
@@ -132,6 +136,7 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
 
   function showList(card, uid, captures) {
     const list = el('div', null, { className: 'capture-history-list' });
+    startFileMenu(list);
     card.append(list);
     fill(list, uid, captures);
     return list;

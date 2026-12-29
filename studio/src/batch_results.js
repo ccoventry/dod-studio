@@ -31,6 +31,7 @@ import { clockFloor } from './time_format.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { gbOrMbText } from './byte_size.js';
+import { markFile, startFileMenu } from './file_menu.js';
 import { allHighlights } from './set_aside.js';
 import { streakUid } from './take_index.js';
 
@@ -358,6 +359,7 @@ function render() {
         btn.textContent = S.OPEN_FOLDER;
         btn.addEventListener('click', () => revealInExplorer(row.folder).catch(() => {})); // revealInExplorer already toasts and logs the failure
         open.append(btn);
+        markFile(tr, row.folder);
       }
       const cells = [status, label, size];
       if (obsMeasured.length) {
@@ -431,8 +433,10 @@ function takesDeleted(takes) {
   if (state.rows.some((row, i) => row !== before[i])) changed();
 }
 
-/** Listens for the takes Studio deletes, so Last Batch keeps up (#2272). */
+/** Listens for the takes Studio deletes, so Last Batch keeps up (#2272), and
+ *  gives its takes their right-click menu (#1111). */
 export function startLastBatchDeletes() {
+  startFileMenu(panel());
   listen('takes_deleted', (event) => takesDeleted(event?.payload))
     .catch((err) => console.error('Failed to register takes_deleted listener (Last Batch):', err));
 }

@@ -7,6 +7,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { pickPath } from './pick_path.js';
 import { blenderStatus, blenderSetExe, blenderRun, blenderCancel, revealInExplorer } from './ipc_bridge.js';
+import { markFile, startFileMenu } from './file_menu.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
@@ -65,6 +66,7 @@ export function initBlenderPane() {
   const progressBar = $('blender-bar');
   const lineText = $('blender-line');
   const resultsList = $('blender-results');
+  startFileMenu(resultsList);
 
   let agr = load(STORE_AGR);
   let assets = load(STORE_ASSETS);
@@ -158,6 +160,7 @@ export function initBlenderPane() {
     resultsList.replaceChildren(...items.map((path) => {
       const li = document.createElement('li');
       li.textContent = path;
+      markFile(li, path);
       return li;
     }));
   }

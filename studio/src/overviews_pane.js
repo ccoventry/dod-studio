@@ -6,6 +6,7 @@
 // page's own, saved per map as they change. Drawing is overview_draw.js's.
 
 import { themedConfirm } from './themed_confirm.js';
+import { markFile, startFileMenu } from './file_menu.js';
 import { showToast } from './toast.js';
 import { listen } from '@tauri-apps/api/event';
 import { STRINGS } from './strings.js';
@@ -85,6 +86,7 @@ export function initOverviewsPane() {
   const saveBtn = pane.querySelector('#ov-save-btn');
   const resetBtn = pane.querySelector('#ov-reset-btn');
   const saveStatus = pane.querySelector('#ov-save-status');
+  startFileMenu(saveStatus);
   const saveBar = pane.querySelector('#ov-save-bar');
   // Lets the line and bar paint before the drawing below holds the page.
   const nextPaint = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -1007,6 +1009,7 @@ export function initOverviewsPane() {
       title.textContent = name;
       if (footer) footer.textContent = STRINGS.OVERVIEWS.footer(name, scene.areas.length, scene.faces.length);
       const { areas, faces, flagNames } = fit.unplaced;
+      markFile(saveStatus, '');
       saveStatus.textContent = areas + faces + flagNames ? STRINGS.OVERVIEWS.keptAside(fit.unplaced) : '';
     } catch {
       if (token === loadToken) {
@@ -1028,6 +1031,7 @@ export function initOverviewsPane() {
     if (!scene) return;
     saveBtn.disabled = true;
     saveStatus.textContent = STRINGS.OVERVIEWS.SAVING;
+    markFile(saveStatus, '');
     // Neither step can be measured: the block slides.
     showBar(saveBar, { indeterminate: true });
     try {
@@ -1067,6 +1071,7 @@ export function initOverviewsPane() {
       if (kept.length) lines.push(STRINGS.OVERVIEWS.backedUp(kept.length));
       saveStatus.textContent = lines.join(' ');
       saveStatus.title = STRINGS.OVERVIEWS.savedPaths(written, kept);
+      markFile(saveStatus, written[0]);
       showToast(STRINGS.OVERVIEWS.savedToast(scene.map), 'success');
       const entry = maps.find((m) => m.name === scene.map);
       if (entry) {

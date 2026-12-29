@@ -7,6 +7,7 @@
 import { pickPath } from './pick_path.js';
 import { calculateExportPoolSpace, diagnoseCaptureOutputPaths, logFrontendEvent } from './ipc_bridge.js';
 import { createCaptureOutputStatus } from './capture_output_status.js';
+import { startFolderListMenu } from './file_menu.js';
 import { createListEditor } from './list_editor.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { refreshExportPool, refreshRenderButtons } from './render_pane.js';
@@ -90,8 +91,9 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
     },
   });
 
+  const renderListEl = document.querySelector('#render-export-dir-list');
   const renderEditor = createListEditor({
-    container: document.querySelector('#render-export-dir-list'),
+    container: renderListEl,
     getItems: () => renderExportDirs,
     fields: [{ key: 'value', type: 'text', primitive: true, placeholder: STRINGS.RENDER.EXPORT_DIR_ROW_PLACEHOLDER }],
     unique: true,
@@ -105,6 +107,9 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
       renderCaptureSummary();
     },
   });
+
+  startFolderListMenu(captureListEl);
+  startFolderListMenu(renderListEl);
 
   // A typed path is added on Add; Browse adds the picked folder.
   function wireAddAndBrowse(addSel, inputSel, browseSel, editor, pick) {
