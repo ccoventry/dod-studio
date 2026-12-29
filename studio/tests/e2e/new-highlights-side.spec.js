@@ -434,6 +434,9 @@ for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 
   });
 }
 
+/** What a focused box's outline takes around it (highlights_side.css). */
+const RING_PX = 3;
+
 for (const [kind, notes] of [['an empty', ''], ['a long', 'One\nTwo\nThree\nFour\nFive']]) {
   test(`Tab onto ${kind} note's box brings all of it over the bottom line`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 });
@@ -451,7 +454,7 @@ for (const [kind, notes] of [['an empty', ''], ['a long', 'One\nTwo\nThree\nFour
     expect(await under()).toBeGreaterThan(0);
     await page.keyboard.press('Tab');
     await expect(note).toBeFocused();
-    expect(await under()).toBeLessThanOrEqual(0);
+    expect(await under()).toBeLessThanOrEqual(-RING_PX);
   });
 }
 
@@ -468,7 +471,7 @@ test('a note opened by its words has its whole box over the bottom line', async 
   await arrow(line).click();
   await line.locator('.highlights-note').click();
   await expect(note).toBeFocused();
-  expect(await under()).toBeLessThanOrEqual(0);
+  expect(await under()).toBeLessThanOrEqual(-RING_PX);
 });
 
 test('another demo opens at its top, from the list and from a clip', async ({ page }) => {
