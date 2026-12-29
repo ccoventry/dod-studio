@@ -642,6 +642,9 @@ pub struct VerifiedBlock {
     /// FFmpeg never started (#2082, `no_video_takes`). Not captured, not
     /// renderable, and Last Batch and the toasts say why.
     pub no_video: bool,
+    /// The game captured another picture size than asked for (`wrong_size_takes`).
+    /// Not captured, not renderable, and Last Batch and the toasts say why.
+    pub wrong_size: Option<native::hlcr::take_size::WrongSize>,
     /// An OBS take salvaged after OBS's stop failed (#2066,
     /// `salvaged_obs_takes`): cut off where OBS's recording ended. Not
     /// captured, not renderable, and Last Batch and the toasts say why.
@@ -961,6 +964,7 @@ pub(crate) fn verify_capture_takes_settling(
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                wrong_size: None,
                 obs_salvaged: false,
                 obs_not_recorded: false,
                 freeze_secs: Vec::new(),
@@ -983,6 +987,7 @@ pub(crate) fn verify_capture_takes_settling(
             }
         }
     }
+    crate::wrong_size_takes::mark_wrong_size_takes(manifest, &mut verified);
     mark_short_takes(manifest, &mut verified, settle);
     crate::no_video_takes::mark_no_video_takes(manifest, &mut verified);
     crate::salvaged_obs_takes::mark_salvaged_obs_takes(manifest, &mut verified);
@@ -1907,6 +1912,10 @@ pub async fn start_capture_batch_impl(
             Arc::clone(&stop_cause_arc),
             Arc::clone(&cancel_token_arc),
         );
+        let size_watch = crate::wrong_size_takes::SizeWatch {
+            stop_cause: Arc::clone(&stop_cause_arc),
+            cancel: Arc::clone(&cancel_token_arc),
+        };
         // The listener ends the room from here on.
         room_guard.0 = None;
         std::thread::spawn(move || {
@@ -2059,6 +2068,7 @@ pub async fn start_capture_batch_impl(
                                 .emit("capture_clip_started", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::ClipRecorded(tick) => {
+                            size_watch.clip_recorded(&manifest_for_listener, records);
                             records.clip_stopped();
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
@@ -2168,28 +2178,14 @@ pub async fn start_capture_batch_impl(
                             );
                             break;
                         }
-                        EngineEvent::StoppedFor(native::capture_engine::StopReason::Room {
-                            clip,
-                            why,
-                        }) => {
+                        EngineEvent::StoppedFor(reason) => {
                             // Like a cancel, the takes it left are real
                             // (#1081): verify them, and name the stop.
                             finish_batch(
                                 &app_emitter,
                                 &is_running_clone,
                                 &manifest_for_listener,
-                                BatchEnd::stopped_for_room(records, clip, why)
-                                    .with_clips(std::mem::take(&mut clip_evidence)),
-                                room.as_deref(),
-                            );
-                            break;
-                        }
-                        EngineEvent::StoppedFor(native::capture_engine::StopReason::AfterClip) => {
-                            finish_batch(
-                                &app_emitter,
-                                &is_running_clone,
-                                &manifest_for_listener,
-                                BatchEnd::stopped_after_clip(records)
+                                BatchEnd::stopped_for(records, &reason)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
                                 room.as_deref(),
                             );

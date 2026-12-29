@@ -126,6 +126,15 @@ describe('resultsOf', () => {
     expect(STRINGS.BATCH_RESULTS.STATUS.no_video).toContain("ffmpeg.ini");
   });
 
+  it('shows a take of another picture size with both sizes, not Captured', () => {
+    const { rows, totals } = resultsOf({
+      blocks: [block({ captured: false, renderable: false, clip_verdict: null, wrong_size: { asked: [854, 480], got: [640, 480] } })],
+    }, dispatch());
+    expect(rows[0].status).toBe('wrong_size');
+    expect(totals.captured).toBe(0);
+    expect(STRINGS.BATCH_RESULTS.wrongSize(rows[0].wrongSize)).toContain('640x480, not 854x480');
+  });
+
   it("shows an OBS take salvaged after OBS's stop failed as cut off, not Captured (#2066)", () => {
     const { rows, totals } = resultsOf({
       blocks: [

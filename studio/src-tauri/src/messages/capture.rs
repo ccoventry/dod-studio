@@ -81,6 +81,18 @@ pub fn take_verify_no_video(take_key: &str, folder: &str) -> String {
     )
 }
 
+/// A take of another picture size than the batch asked for.
+pub fn take_verify_wrong_size(
+    take_key: &str,
+    size: &native::hlcr::take_size::WrongSize,
+    folder: &str,
+) -> String {
+    format!(
+        "[take-verify] {take_key}: {}: not counted as captured. The take is left at {folder}.",
+        super::capture_size::sizes(size)
+    )
+}
+
 /// An OBS take salvaged after OBS's stop failed at the clip's end (#2066).
 pub fn take_verify_obs_salvaged(take_key: &str, folder: &str) -> String {
     format!(
@@ -500,6 +512,11 @@ pub fn room_clip_stopped_early(clip: usize, folder: impl Display, short: &ShortT
 /// A clip was recorded and its render is queued.
 pub fn room_clip_recorded(clip: usize, size: impl Display) -> String {
     format!("[render-while-capturing] Clip {clip} recorded ({size}); queueing its render")
+}
+
+/// How many picture sizes the screen lists for the game.
+pub fn game_sizes_read(count: usize) -> String {
+    format!("[capture] {count} picture sizes listed for this screen")
 }
 
 /// "Stop after this clip" was pressed. `running`: a batch was there to stop;

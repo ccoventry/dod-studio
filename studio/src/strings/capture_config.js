@@ -422,6 +422,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     HLAE_PATH_EMPTY: 'Set the path to hlae.exe: Start Capture needs it.',
     OUTPUT_DIR_EMPTY: 'Add a Capture Output folder: Start Capture needs somewhere to write.',
     AGR_FPS_EMPTY: 'Set AGR FPS: AGR captures need their own rate.',
+    // A Width and Height the game doesn't have (game_size_check.js).
+    sizeNotInGame: (size, near) => `This screen has no ${size}, so the game will most likely capture 640x480 instead. Nearest it has: ${near.join(' or ')}.`,
   },
   // ── main.js: sessions, settings dialogs, scan status, Clear actions ─────
   // Map library warnings. A demo names the map it was recorded on and stamps

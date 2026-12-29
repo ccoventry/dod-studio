@@ -34,6 +34,7 @@ pub mod audit_delete;
 pub mod batch;
 pub mod blender;
 pub mod capture;
+pub mod capture_size;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;

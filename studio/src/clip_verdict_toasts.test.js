@@ -25,6 +25,11 @@ describe('clipVerdictToasts (#1401)', () => {
     expect(toasts).toEqual([{ type: 'warning', text: expect.stringContaining('demo1 · warchyld · 2 kills') }]);
   });
 
+  it('names the highlight of a clip of another picture size, with both sizes', () => {
+    const toasts = clipVerdictToasts({ blocks: [block(0, { captured: false, wrong_size: { asked: [854, 480], got: [640, 480] } })] }, dispatch);
+    expect(toasts).toEqual([{ type: 'error', text: expect.stringMatching(/^Captured at 640x480 instead of 854x480, not marked Captured: demo0 · m00cat/) }]);
+  });
+
   it("names the highlight of a direct-to-video clip whose FFmpeg never started, and says why (#2082)", () => {
     const toasts = clipVerdictToasts({ blocks: [block(0, { captured: false, no_video: true }), block(1, { captured: true })] }, dispatch);
     expect(toasts).toHaveLength(1);

@@ -53,6 +53,7 @@ import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
+import { startGameSizeCheck, syncGameSize } from './game_size_check.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
@@ -432,6 +433,7 @@ export async function refreshLaunchGuard(state) {
   // AGR has no default to fall back on: an AGR batch needs its own rate. The
   // backend refuses a 0 rate too (start_capture_batch_impl).
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
+  const sizeWarning = syncGameSize();
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
   if (!holdsStart()) {
@@ -490,6 +492,10 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.color = 'var(--warn-orange)';
       const wontBeUsed = problemPaths.length === 1 ? STRINGS.CAPTURE.ENTRY_WONT_BE_USED_SINGULAR : STRINGS.CAPTURE.ENTRY_WONT_BE_USED_PLURAL;
       warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(wontBeUsed);
+      warningEl.style.display = 'block';
+    } else if (sizeWarning) {
+      warningEl.style.color = 'var(--warn-orange)';
+      warningEl.textContent = sizeWarning;
       warningEl.style.display = 'block';
     } else if (willBeCreatedPaths.length > 0) {
       warningEl.style.color = 'var(--info-light)';
@@ -978,6 +984,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // above, but previously not part of AppSettings at all — reset to default
   // every restart.
   refreshLaunchGuard();
+  startGameSizeCheck(() => refreshLaunchGuard());
 
   // An error box shown by the game or HLAE after a preview or Launch Game,
   // read by the backend (native::sys::dialogs). A batch reports its own

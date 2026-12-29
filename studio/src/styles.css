@@ -2287,6 +2287,7 @@ html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
 .batch-results-row-missing td:first-child,
 .batch-results-row-skipped td:first-child,
 .batch-results-row-no_video td:first-child,
+.batch-results-row-wrong_size td:first-child,
 .batch-results-row-failed td:first-child {
   color: var(--danger-light);
 }

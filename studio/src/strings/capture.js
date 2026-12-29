@@ -56,13 +56,15 @@ export const CAPTURE_STRINGS = {
     clipsFailed: (labels, more) => `Failed in the game (nothing usable recorded), not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // The highlights of the direct-to-video clips with no video (#2082).
     clipsNoVideo: (labels, more) => `No video recorded, HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab). Not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    // The highlights of the clips captured at another picture size than asked for.
+    clipsWrongSize: ({ asked, got }, labels, more) => `Captured at ${got.join('x')} instead of ${asked.join('x')}, not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     clipsShort: (labels, more) => `Shorter than planned or missing a kill, marked Captured, check before using: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // A clip the batch's end cut short (#1081) left a partial take: it isn't
     // missing. `cutBy` says what ended it: Cancel, the game closing, or an error.
     // A take whose video stopped early (#1105) is partial too: not missing either.
     // Nor is a clip the batch ended before reaching (#1434): `endedBy` says why.
     // The counts are takes_shortfall_toast.js's `takeShortfall`.
-    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, obsSalvaged = 0, failed = 0, noVideo = 0, notReached = 0, endedBy } = {}) => {
+    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, obsSalvaged = 0, failed = 0, noVideo = 0, wrongSize = 0, notReached = 0, endedBy } = {}) => {
       const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', after_clip: 'when the batch stopped after a clip', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
       const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', after_clip: 'the batch was stopped after a clip', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
       const parts = [];
@@ -78,6 +80,7 @@ export const CAPTURE_STRINGS = {
       if (failed > 0) parts.push(`${failed} failed in the game (not captured)`);
       // A direct-to-video take whose FFmpeg never started (#2082).
       if (noVideo > 0) parts.push(`${noVideo} with no video, HLAE's FFmpeg never started: check HLAE's ffmpeg.ini path (not captured)`);
+      if (wrongSize > 0) parts.push(`${wrongSize} at another picture size than asked for (not captured)`);
       return `${captured}/${counted(total, 'take', 'takes')} found on disk — ${parts.join(', ')}.`;
     },
     takesRenderStudioMiss: (captured, total, missingRender) => `${captured}/${counted(total, 'take', 'takes')} captured, but ${missingRender} won't be seen by Render Studio.`,
@@ -137,6 +140,8 @@ export const CAPTURE_STRINGS = {
       + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
     // Its direct-to-video clips with no video (#2082), not marked Captured.
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
+    // Its clips of another picture size than asked for, not marked Captured.
+    wrongSize: (n) => ` ${n} not marked Captured: the game captured another picture size than Width and Height ask for.`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
@@ -251,6 +256,8 @@ export const CAPTURE_STRINGS = {
     })[endedBy] || 'Not reached: the batch was cancelled first',
     // A clip whose demo the game's batch skipped, with the hook's reason (#2025).
     skippedByGame: (why) => `Not captured: the game skipped this demo: ${why}`,
+    // A take of another picture size than asked for.
+    wrongSize: ({ asked, got }) => `Captured at ${got.join('x')}, not ${asked.join('x')}: the game doesn't have that size (not captured)`,
     // A take whose video FFmpeg stopped writing mid-clip, against its audio (#1105).
     shortTake: (video, audio) => `Video stops early: ${video.toFixed(1)} s of ${audio.toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).
