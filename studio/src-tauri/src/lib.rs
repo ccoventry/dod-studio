@@ -110,6 +110,7 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod takes_recording;
 mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
@@ -196,6 +197,9 @@ pub fn run() {
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
+        render_manager
+            .renders_at_once()
+            .saved(loaded.render_max_concurrent);
     }
 
     let app = tauri::Builder::default()

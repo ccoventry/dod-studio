@@ -20,9 +20,9 @@
 //! this exact bug reintroduced one level up.
 //!
 //! **The render follows it.** A frame sequence is read at the rate the take's
-//! own file records (`render_fps`); Render Settings' Source FPS is only the
-//! fallback for a take without one, and the render row and the activity log
-//! say which was used. #14 first kept this advisory, out of worry that a moved
+//! own file records (`render_fps`). Its batch's rate when Studio knows it,
+//! then Render Settings' Source FPS, stand in for a take without one, and the
+//! render row and the activity log say which was used. #14 first kept this advisory, out of worry that a moved
 //! or hand-assembled folder would carry the wrong number; the file is per take
 //! and the walk stops two folders up, so it describes the frames beside it,
 //! and a fixed 300 made every take captured at another rate the wrong speed.
@@ -152,6 +152,15 @@ pub enum RenderOutcome {
     Cancelled,
 }
 
+/// A video that ends before its take does: the frames it holds, `of` how
+/// many it should. FFmpeg ends the picture at the first frame it can't read
+/// and exits with success, so only the count tells.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopsShort {
+    pub frames: usize,
+    pub of: usize,
+}
+
 /// One render of a take: when, with what, and what came of it (#438).
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct RenderAttempt {
@@ -170,6 +179,12 @@ pub struct RenderAttempt {
     pub output_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_size_bytes: Option<u64>,
+    /// Set on a finished attempt whose video ends before its take does: the
+    /// take could not be read further. Automatic take cleanup keeps such a
+    /// take. Absent for a whole video, and in attempts written before it
+    /// existed, which read as whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops_short: Option<StopsShort>,
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -423,27 +438,16 @@ pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::
     update_history(take_folder, |renders| renders.push(attempt.clone()))
 }
 
-/// Records how the attempt that started at `started_unix_ms` on `stream`
-/// ended.
-pub fn record_render_end(
-    take_folder: &Path,
-    started_unix_ms: u64,
-    stream: &str,
-    outcome: RenderOutcome,
-    output_path: &str,
-    output_size_bytes: Option<u64>,
-    error: Option<String>,
-) -> std::io::Result<()> {
+/// Records how an attempt ended: `ended` takes the place of the one
+/// [`record_render_start`] wrote (same start, same stream).
+pub fn record_render_end(take_folder: &Path, ended: &RenderAttempt) -> std::io::Result<()> {
     update_history(take_folder, |renders| {
         if let Some(attempt) = renders
             .iter_mut()
             .rev()
-            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
+            .find(|a| a.started_unix_ms == ended.started_unix_ms && a.stream == ended.stream)
         {
-            attempt.outcome = outcome;
-            attempt.output_path = output_path.to_string();
-            attempt.output_size_bytes = output_size_bytes;
-            attempt.error = error;
+            *attempt = ended.clone();
         }
     })
 }
@@ -467,8 +471,9 @@ pub fn recorded_fps(take_folder: &Path) -> Option<u32> {
 }
 
 /// The rate a render reads a take's frames at, and whether it is the take's
-/// own: the recorded capture rate when there is one, else `setting` (Render
-/// Settings' Source FPS).
+/// own: the recorded capture rate when there is one, else `setting` (the rate
+/// the render is given: its batch's when known, else Render Settings' Source
+/// FPS).
 pub fn render_fps(take_folder: &Path, setting: u32) -> (u32, bool) {
     match recorded_fps(take_folder) {
         Some(fps) => (fps, true),
@@ -629,6 +634,7 @@ mod tests {
             outcome: RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
         }
     }
@@ -644,33 +650,26 @@ mod tests {
         record_render_start(&take, &attempt_at(10, "hudcolor")).expect("start hud");
         assert_eq!(read_history(&take)[0].outcome, RenderOutcome::Started);
 
-        record_render_end(
-            &take,
-            10,
-            "all",
-            RenderOutcome::Finished,
-            "D:/out/a.mov",
-            Some(42),
-            None,
-        )
-        .expect("end all");
-        record_render_end(
-            &take,
-            10,
-            "hudcolor",
-            RenderOutcome::Failed,
-            "",
-            None,
-            Some("ffmpeg exited 1".to_string()),
-        )
-        .expect("end hud");
+        let ended = RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: "D:/out/a.mov".to_string(),
+            output_size_bytes: Some(42),
+            stops_short: Some(StopsShort {
+                frames: 70,
+                of: 120,
+            }),
+            ..attempt_at(10, "all")
+        };
+        record_render_end(&take, &ended).expect("end all");
+        let failed = RenderAttempt {
+            outcome: RenderOutcome::Failed,
+            error: Some("ffmpeg exited 1".to_string()),
+            ..attempt_at(10, "hudcolor")
+        };
+        record_render_end(&take, &failed).expect("end hud");
 
         let history = read_history(&take);
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].outcome, RenderOutcome::Finished);
-        assert_eq!(history[0].output_size_bytes, Some(42));
-        assert_eq!(history[1].outcome, RenderOutcome::Failed);
-        assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
+        assert_eq!(history, [ended, failed]);
         let meta = read_for_take(&take).expect("meta");
         assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
     }

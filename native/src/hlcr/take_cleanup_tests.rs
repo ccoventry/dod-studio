@@ -1,5 +1,6 @@
 use super::*;
 use crate::hlcr::clip_id::stream_tag::write_stream_tag;
+use crate::hlcr::take_meta::StopsShort;
 use crate::test_support::Scratch;
 
 fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> RenderAttempt {
@@ -12,6 +13,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         outcome,
         output_path: output.to_string(),
         output_size_bytes: None,
+        stops_short: None,
         error: None,
     }
 }
@@ -115,6 +117,76 @@ fn a_take_whose_clip_file_is_gone_is_not_finished() {
         finished_at(&no_path, &streams(&["all"]), EVERY_FILE_EXISTS),
         None
     );
+}
+
+/// An attempt that finished with a video of 70 of the take's 120 frames.
+fn stops_short(stream: &str, started: u64, output: &str) -> RenderAttempt {
+    RenderAttempt {
+        stops_short: Some(StopsShort {
+            frames: 70,
+            of: 120,
+        }),
+        ..attempt(stream, started, RenderOutcome::Finished, output)
+    }
+}
+
+/// The take is the only whole copy, until a later render of it is whole.
+#[test]
+fn a_take_whose_video_stops_short_is_not_finished() {
+    let s = streams(&["all", "hud:hud"]);
+    let mut history = vec![
+        attempt("all", 5, RenderOutcome::Finished, "E:/out/a.mov"),
+        attempt("hud:hud", 6, RenderOutcome::Finished, "E:/out/hud.mov"),
+        stops_short("all", 10, "E:/out/a_1.mov"),
+    ];
+    assert_eq!(finished_at(&history, &s, EVERY_FILE_EXISTS), None);
+    // It stays for that, not because its clip moved.
+    assert!(!clip_moved(&history, &s, |_| false));
+    history.push(attempt(
+        "all",
+        20,
+        RenderOutcome::Finished,
+        "E:/out/a_2.mov",
+    ));
+    assert_eq!(finished_at(&history, &s, EVERY_FILE_EXISTS), Some(20));
+}
+
+/// Neither clean-up takes it, after the clip finished or to make room, and
+/// the first says why. A history written before renders were counted reads
+/// as it did.
+#[test]
+fn a_take_whose_video_stops_short_is_never_cleaned_up() {
+    let capture = Scratch::new("take_cleanup_stops_short");
+    let video = capture.join("a.mov");
+    std::fs::write(&video, b"video").unwrap();
+    let video = video.to_string_lossy().into_owned();
+    let block = capture.join("session_1").join("chain_01_b0");
+    let take = block.join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), b"BM").unwrap();
+    std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+    let started = attempt("all", 100, RenderOutcome::Started, "");
+    take_meta::record_render_start(&take, &started).unwrap();
+    let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
+    // Its end not written: kept as a render that never finished.
+    assert!(to_make_room().is_empty());
+
+    let ended = stops_short("all", 100, &video);
+    take_meta::record_render_end(&take, &ended).unwrap();
+    assert_eq!(
+        kept_after_finish(&take, in_place),
+        ended.stops_short.map(KeptAfterFinish::StopsShort)
+    );
+    assert!(to_make_room().is_empty());
+
+    let file = block.join(take_meta::TAKE_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let render = json["renders"][0].as_object_mut().unwrap();
+    assert!(render.remove("stops_short").is_some());
+    std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(kept_after_finish(&take, in_place), None);
+    assert_eq!(to_make_room().len(), 1);
 }
 
 #[test]
@@ -914,4 +986,46 @@ fn takes_outside_the_destinations_folders_are_never_planned() {
         |_| {},
     );
     assert!(matches!(plan, RoomPlan::Short { .. }), "{plan:?}");
+}
+
+/// A sound file HLAE never finished: its header's `data` size is 0 with sound
+/// after it, as while the game still writes it.
+fn write_unfinished_sound(take: &Path) {
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&[1, 0, 2, 0]);
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&88200u32.to_le_bytes());
+    wav.extend_from_slice(&[4, 0, 16, 0]);
+    wav.extend_from_slice(b"data\0\0\0\0");
+    wav.resize(wav.len() + 88200, 0);
+    std::fs::write(take.join("sound.wav"), wav).unwrap();
+}
+
+/// A take whose sound was never finished is still being recorded, or was cut
+/// short: neither moment of clean-up takes it, whatever its render history
+/// says. It goes once its sound is whole.
+#[test]
+fn a_take_whose_sound_is_unfinished_stays() {
+    let capture = Scratch::new("take_cleanup_unfinished_sound");
+    let a = rendered(&capture, "a.mov");
+    let take = take_with_history(
+        &capture,
+        "chain_01_b0",
+        vec![attempt("all", 100, RenderOutcome::Finished, &a)],
+    );
+    let whole_sound = std::fs::read(take.join("sound.wav")).unwrap();
+    write_unfinished_sound(&take);
+    let dirs = vec![capture.path().to_path_buf()];
+    assert_eq!(
+        kept_after_finish(&take, in_place),
+        Some(KeptAfterFinish::Partial(
+            crate::obs::take_state::PartialTake::SoundUnfinished
+        ))
+    );
+    assert_eq!(finished_takes(&dirs, &HashSet::new()), vec![]);
+
+    std::fs::write(take.join("sound.wav"), whole_sound).unwrap();
+    assert_eq!(kept_after_finish(&take, in_place), None);
+    assert_eq!(finished_takes(&dirs, &HashSet::new()).len(), 1);
 }

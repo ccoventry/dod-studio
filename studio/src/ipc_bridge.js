@@ -1018,7 +1018,7 @@ export async function launchObs() {
 
 /** Configuration's Test OBS Connection (#147): connects with `settings`
  *  (`{ host, port, password, gameWidth, gameHeight, obsCaptureFps,
- *  obsRecordingQuality }`) and resolves the report. Rejects with the
+ *  obsRecordingQuality, setUp }`) and resolves the report. Rejects with the
  *  backend's reason, which the panel shows. */
 export async function obsTestConnection(settings) {
   return invoke("obs_test_connection", settings)
