@@ -151,7 +151,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
     // helper, so what a batch says on its own is tagged [DoD Studio] and a
     // reply to its command is not (9 lines, on top of #1955's 1105).
-    ("goldsrc-hooks/src/batch.rs", 1114),
+    // Raised from 1114 to 1137 by #1765: a phase between a demo's load and
+    // its schedule, for its recorded frames; the wait itself is in
+    // batch/recorded_frames.rs.
+    ("goldsrc-hooks/src/batch.rs", 1137),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
