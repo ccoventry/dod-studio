@@ -534,7 +534,7 @@ function drawDetailView(demo, selectedDemoIdx) {
   container.innerHTML = '';
   if (damageWarning) container.append(damageWarning);
   if (rows.length === 0) {
-    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${noHighlightsText(currentParts)}</p>`);
+    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${escapeHtml(noHighlightsText(currentParts))}</p>`);
     if (after) container.append(after);
     return;
   }
