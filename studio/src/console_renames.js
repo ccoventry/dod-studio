@@ -1,7 +1,7 @@
 /**
  * Every hook console name from before #555, with the name that replaced it
  * (the signed-off table on #555), then the `ds_` names renamed since
- * (`ds_hud_hide_hints`, #1819; `ds_view_use_cl_bob`, #1847; `ds_hud_hide_voice_menus`).
+ * (`ds_hud_hide_hints`, #1819; `ds_view_use_cl_bob`, #1847; `ds_hud_hide_voice_menus`, #2511).
  * The new names put the area second (`ds_hud_hide_scoreboard`), so they come from this table, not from a
  * prefix swap. A copy of `goldsrc-hooks/src/old_names.rs`, which the Rust
  * side shares; `console_renames.test.js` checks the two agree.

@@ -328,9 +328,9 @@
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Hide the command menus"
+		"labelText"		"Hide the command and voice menus"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_hide_command_menus: hide the command menu (X) and the three voice-command menus a POV demo's player opened."
+		"helptext"		"ds_hud_hide_command_menus: hide the command menu (X) and voice menus (C, V, B) in POV demos."
 	}
 	"cvar_ds_hud_hide_mg_hint"
 	{

@@ -17,9 +17,9 @@ pub const CLEAN_CLIPS_PROFILE: &str = "Clean clips";
 const MINE_SUFFIX: &str = "mine";
 
 /// A starter profile for clips without the clutter a recording carries
-/// (scoreboard, voice menus, HLTV messages and bars). Every clip-look hook
-/// setting is set, even where the value is the hook's own default, so applying
-/// it gives the same clip whatever was changed elsewhere. Settings Studio
+/// (scoreboard, command and voice menus, HLTV messages and bars). Every
+/// clip-look hook setting is set, even where the value is the hook's own
+/// default, so applying it gives the same clip whatever was changed elsewhere. Settings Studio
 /// sends itself, the in-game window's `ds_ui_*` and `ds_debug_*` are left out.
 /// `r_decals 256` and `mirv_fov 90` lead it because applying a profile
 /// replaces Initial Commands, and those two are the lines installs before
