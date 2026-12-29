@@ -28,7 +28,9 @@
 // two takes decide a merge (OBS needs a longer gap, so an OBS batch can merge
 // more). Pre-roll and post-roll only decide whether two separate takes are
 // chained: played through with no fast-forward between them. The rule is
-// cut_blocks in builder/blocks.rs.
+// cut_blocks in builder/blocks.rs. A Seek Between Clips batch also measures the
+// gap on the demo player's clock, so it can merge a few more than this lists;
+// this is the frame count's answer, the one a patched batch goes by.
 
 use native::patch::scanner::scan_demo_for_highlights;
 use native::patch::types::CaptureStreak;

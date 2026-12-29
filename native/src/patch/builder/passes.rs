@@ -16,6 +16,7 @@
 //! pass of its own is still open (Q5), so nothing here assumes either.
 
 use super::*;
+use crate::patch::viewdemo_clock::{Clock, clock_for};
 
 /// One load of a demo for one player: its highlights, and the recording
 /// blocks they are cut into.
@@ -44,16 +45,29 @@ pub(super) fn plan_batch<'a>(
 ) -> Vec<Pass<'a>> {
     group_highlights(highlights)
         .into_iter()
-        .map(|group| plan_pass(group, config))
+        .map(|group| {
+            // The clock `runtime_batch` places the batch's lines on, from the
+            // same highlights.
+            let clock = config
+                .hook_runs_batch
+                .then(|| clock_for(group.source_demo, highlights).ok())
+                .flatten();
+            plan_pass(group, config, clock.as_ref())
+        })
         .collect()
 }
 
-/// Cuts one demo and player's highlights into blocks and prices each block.
-fn plan_pass<'a>(group: HighlightGroup<'a>, config: &PatcherConfig) -> Pass<'a> {
+/// Cuts one pass's highlights into blocks, on `clock` too when the hook runs
+/// the batch ([`cut_blocks`]), and prices each block.
+fn plan_pass<'a>(
+    group: HighlightGroup<'a>,
+    config: &PatcherConfig,
+    clock: Option<&Clock>,
+) -> Pass<'a> {
     let demo_fps = Some(group.first().demo_fps)
         .filter(|&fps| fps > 0.0)
         .unwrap_or(FALLBACK_DEMO_FPS);
-    let blocks = cut_blocks(&group.highlights, config, demo_fps);
+    let blocks = cut_blocks(&group.highlights, config, demo_fps, clock);
     let block_bytes = blocks
         .streaks
         .iter()

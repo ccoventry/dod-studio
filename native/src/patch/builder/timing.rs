@@ -341,7 +341,8 @@ pub fn runs_during_fast_forward(
 ///   speed across the gap.
 ///
 /// Public so the `find_overlaps` diagnostic can ask the same questions without
-/// running a capture, and can't drift from the real decision.
+/// running a capture. `cut_blocks` also asks them on the `viewdemo` clock when
+/// the hook runs the batch.
 pub fn blocks_merge(prev_end: i32, next_start: i32, lead_ticks: i32, trail_ticks: i32) -> bool {
     (next_start - lead_ticks).max(0) <= prev_end + trail_ticks
 }

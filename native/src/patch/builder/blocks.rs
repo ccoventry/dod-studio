@@ -3,6 +3,7 @@
 //! block per run of highlights close enough to share a take.
 
 use super::*;
+use crate::patch::viewdemo_clock::Clock;
 
 /// How highlights of one demo and player are ordered (and numbered in the
 /// Event List): first recorded kill, then last recorded kill, then the Kill
@@ -121,8 +122,37 @@ pub(super) struct Blocks {
     pub kill_frames: Vec<Vec<i32>>,
 }
 
+/// Where a block's stages land on the clock the hook's batch runs on, in
+/// seconds: the times `runtime_batch` gives the ticks `schedule_clips`
+/// schedules.
+struct PlacedClip {
+    speed_drop: f64,
+    record_start: f64,
+    record_stop: f64,
+    post_roll_end: f64,
+}
+
+impl PlacedClip {
+    fn of(streak: &CaptureStreak, config: &PatcherConfig, demo_fps: f32, clock: &Clock) -> Self {
+        let window = clip_window(streak, &streak.frame_times, config, demo_fps);
+        PlacedClip {
+            speed_drop: clock.seconds(window.speed_drop_tick),
+            record_start: clock.seconds(window.record_start_tick),
+            record_stop: clock.seconds(window.record_stop_tick),
+            post_roll_end: clock.seconds(window.post_roll_end_tick),
+        }
+    }
+}
+
 /// Cuts one chain job's highlights (sorted by first recorded kill) into
 /// recording blocks, at the demo's `demo_fps`.
+///
+/// A demo's records don't come at an even rate, so two clips that are apart
+/// by its average can still collide on `clock`, the one the hook runs the
+/// batch on; `None` when the batch is patched and plays by ticks. With a
+/// clock, both questions below are asked of the ticks and of the clock, and
+/// either can say the clips are too close: clips whose ticks overlap can't be
+/// scheduled apart, however long the clock says there is between them.
 ///
 /// Two separate questions, deliberately not conflated (they used to be,
 /// which made every roll-window collision collapse into one take full of
@@ -142,11 +172,13 @@ pub(super) fn cut_blocks(
     highlights: &[(usize, &CaptureStreak)],
     config: &PatcherConfig,
     demo_fps: f32,
+    clock: Option<&Clock>,
 ) -> Blocks {
     let dynamic_pre_roll_ticks = (config.pre_roll_seconds * demo_fps) as i32;
     let dynamic_post_roll_ticks = (config.post_roll_seconds * demo_fps) as i32;
     let start_lead_ticks = (config.record_start_lead * demo_fps) as i32;
     let stop_trail_ticks = (config.record_stop_trail * demo_fps) as i32;
+    let min_separation = take_separation_seconds(config);
 
     let mut merged_streaks: Vec<CaptureStreak> = Vec::new();
     let mut merged_sources: Vec<Vec<usize>> = Vec::new();
@@ -170,21 +202,35 @@ pub(super) fn cut_blocks(
             clippy::unwrap_used,
             reason = "past the first highlight the four lists are non-empty"
         )]
-        let prev_stop = last_kill_frame(merged_streaks.last().unwrap());
+        let previous = merged_streaks.last().unwrap();
+        let prev_stop = last_kill_frame(previous);
         let next_start = first_kill_frame(&current);
+        // A clock that starts again between the two (a map change) says
+        // nothing of how far apart they are.
+        let placed = clock
+            .filter(|clock| clock.seconds(prev_stop) <= clock.seconds(next_start))
+            .map(|clock| {
+                (
+                    PlacedClip::of(previous, config, demo_fps, clock),
+                    PlacedClip::of(&current, config, demo_fps, clock),
+                )
+            });
 
         // Recordings overlap, or sit too close for a safe stop/start cycle.
         // OBS needs longer between takes than HLAE does: ~1.065s to
         // finalise a file after `StopRecord` returned, against HLAE's
         // ~0.28s (#9). So each mode brings its own separation, and the
         // HLAE one would ask OBS for a stop/start cycle it cannot service.
-        let min_separation_ticks = (take_separation_seconds(config) * demo_fps) as i32;
-        if blocks_merge(
+        let min_separation_ticks = (min_separation * demo_fps) as i32;
+        let takes_collide = blocks_merge(
             prev_stop,
             next_start,
             start_lead_ticks,
             stop_trail_ticks + min_separation_ticks,
-        ) {
+        ) || placed.as_ref().is_some_and(|(previous, next)| {
+            next.record_start - previous.record_stop < f64::from(min_separation)
+        });
+        if takes_collide {
             #[expect(
                 clippy::unwrap_used,
                 reason = "past the first highlight the four lists are non-empty"
@@ -229,7 +275,9 @@ pub(super) fn cut_blocks(
                 next_start,
                 start_lead_ticks + dynamic_pre_roll_ticks,
                 stop_trail_ticks + dynamic_post_roll_ticks,
-            );
+            ) || placed
+                .as_ref()
+                .is_some_and(|(previous, next)| next.speed_drop <= previous.post_roll_end);
             merged_streaks.push(current);
             merged_sources.push(vec![payload_idx]);
             chained_to_previous.push(rolls_collide);
