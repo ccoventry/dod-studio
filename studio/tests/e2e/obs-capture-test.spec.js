@@ -152,6 +152,20 @@ test('Stop during the checks starts no game', async ({ page }) => {
   expect(await invocations(page, 'start_capture_batch')).toEqual([]);
 });
 
+test('Stop while OBS is being checked starts neither OBS nor Steam', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.obs_test_connection = () => new Promise((resolve, reject) => { window.__refuseObs = () => reject('connection refused'); });
+  });
+  await page.click('#obs-capture-test-btn');
+  await page.waitForFunction(() => typeof window.__refuseObs === 'function');
+  await page.click('#obs-test-stop-btn');
+  await page.evaluate(() => window.__refuseObs());
+  await expect(page.locator('#obs-capture-test-btn')).toBeEnabled();
+  const commands = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  for (const command of ['launch_obs', 'steam_state', 'start_capture_batch']) expect(commands).not.toContain(command);
+});
+
 test('Stop while the clip records still deletes the clip', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => {

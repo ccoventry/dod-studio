@@ -115,6 +115,29 @@ describe('the question before Studio ends, over the real dialog', () => {
     end();
   });
 
+  it('brings back a question asked in turn when the user went ahead and then stayed open', async () => {
+    const end = holdWork('rename');
+    const answered = vi.fn();
+    confirmInTurn('Bring in the saved marks?', { title: 'Saved marks' }).then(answered);
+    await vi.waitFor(() => expect(title()).toBe('Saved marks'));
+    let slow;
+    const wait = (ms) => new Promise((resolve) => { if (ms === 1000) slow = resolve; else setTimeout(resolve, 0); });
+    const done = close({ goAnywayAfterMs: 1000, wait });
+    await vi.waitFor(() => expect(title()).toBe(Q.TITLE.finishes));
+    press('ok');
+    await vi.waitFor(() => expect(message()).toBe(Q.WAYS.close.WAITING));
+    // Longer than its look for a free screen: it must neither open nor give up.
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    slow();
+    await vi.waitFor(() => expect(message()).toBe(Q.SLOW));
+    press('cancel');
+    expect(await done).toBe(false);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(title()).toBe('Saved marks'));
+    press('cancel');
+    end();
+  });
+
   // A queue Split moves the demo's marks onto its pieces only once its scan
   // has asked about identical copies.
   it.each([['open before', true], ['asked during the wait', false]])('does not hold up a Split whose copies question is %s', async (_, before) => {

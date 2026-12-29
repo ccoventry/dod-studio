@@ -5,7 +5,6 @@
 // dialog, and a question it loses is never answered: whatever waits for the
 // answer (opening a project, a scan's saved marks) would wait for good.
 
-import { isEnding } from './running_work.js';
 import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
 
 /** How often a waiting question looks whether the screen is free;
@@ -27,15 +26,13 @@ const defaultIo = {
 
 /**
  * themedConfirm(message, options), in turn. `stillWanted()` is asked each
- * time before it opens: false (what it asks about is gone) drops the question,
- * and so does Studio being on its way out, whose own window it would wait for.
+ * time before it opens: false (what it asks about is gone) drops the question.
  * Resolves the answer, or null when it was dropped. `io` is for tests.
  */
 export async function confirmInTurn(message, options = {}, { stillWanted = () => true, io = defaultIo } = {}) {
-  const wanted = () => !isEnding() && stillWanted();
   for (;;) {
-    while (wanted() && io.dialogOpen()) await io.wait(TURN_POLL_MS);
-    if (!wanted()) return null;
+    while (stillWanted() && io.dialogOpen()) await io.wait(TURN_POLL_MS);
+    if (!stillWanted()) return null;
     const answer = await io.confirm(message, { ...options, replacedAnswer: REPLACED });
     if (answer !== REPLACED) return answer;
   }

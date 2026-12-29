@@ -45,6 +45,8 @@ describe('the list of running work', () => {
     watchWork('review', () => { throw new Error('no page'); });
     watchWork('split', () => true);
     expect(kinds()).toEqual(['split']);
+    // The wait before Studio ends looks ten times a second: logged once.
+    expect(kinds()).toEqual(['split']);
     expect(told).toHaveBeenCalledTimes(1);
     told.mockRestore();
   });
