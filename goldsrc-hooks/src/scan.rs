@@ -125,7 +125,7 @@ pub unsafe fn find_unique(module: usize, pattern: &str) -> Result<usize, String>
 /// included: for a caller that can tell the right one apart itself. A pattern
 /// with few fixed bytes needs that, since code holds absolute addresses: when
 /// Windows loads the module somewhere else, their bytes change, and an
-/// unrelated place can match on that start alone. #2363 may have been one.
+/// unrelated place can match on that start alone, as in #2363.
 ///
 /// Safety: as [`find_unique`].
 pub unsafe fn find_all(module: usize, pattern: &str) -> Result<Vec<usize>, String> {
