@@ -86,10 +86,15 @@ function warning({ text, title }) {
   return node;
 }
 
+function cardText({ outside, better }) {
+  if (!outside) return STRINGS.BETTER_COPY.CARD;
+  return better.driveGone ? STRINGS.BETTER_COPY.CARD_DRIVE_GONE : STRINGS.BETTER_COPY.CARD_OUTSIDE;
+}
+
 /**
  * @param {object} app  crashedMap(demo) `{ text, title }` for a demo on a map the game
- *   crashed on, or null, and betterOf(demo) better_copy.js's answer for one the project
- *   has a better copy of, or null.
+ *   crashed on, or null, and betterOf(demo) better_copy.js's or outside_copy.js's answer for one
+ *   that has a better copy, or null.
  * @returns {{ demoRow: Function, groupRow: Function }}  master_pane.js's setQueueLook's.
  */
 export function createDemoCards({ crashedMap, betterOf }) {
@@ -102,7 +107,7 @@ export function createDemoCards({ crashedMap, betterOf }) {
     line.append(...(crashed ? [warning(crashed)] : []), ...rest);
     // The first part's that has one; the open half names each (better_copy_notice.js).
     const found = demos.map(betterOf).find(Boolean);
-    if (found) line.append(warning({ text: STRINGS.BETTER_COPY.CARD, title: STRINGS.BETTER_COPY.cardTitle(fileNameOf(found.better.path)) }));
+    if (found) line.append(warning({ text: cardText(found), title: STRINGS.BETTER_COPY.cardTitle(fileNameOf(found.better.path)) }));
     const file = el('div', 'demo-card-file');
     file.append(...name);
     wrapAtUnderscores(name.at(-1));

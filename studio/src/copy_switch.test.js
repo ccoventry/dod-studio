@@ -21,8 +21,8 @@ const damage = { read_up_to_secs: 700, bytes_unread: 9_000_000, reason: 'a gap' 
 const stickOf = (ks, extra = {}) => demoOf('stick', ks, { file_key: '200-stick', playback_frames: 40000, damage, ...extra });
 const wholeOf = (ks, extra = {}) => demoOf('whole', ks, { file_key: '200-whole', ...extra });
 
-function setup(demos, { missing = [], checked = [], inGroup = false, markDirty } = {}) {
-  const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [] };
+function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {} } = {}) {
+  const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [], scans: [], tookBack: 0, asked: [] };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
     replaceDemos: (next) => { t.demos = next; t.checked = []; markDirty?.(); },
@@ -41,6 +41,20 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty }
     toast: (text, type, ms, more) => t.toasts.push({ text, undo: more?.action?.onClick }),
     log: (line) => t.logs.push(line),
     now: () => 0,
+    // The better copy at a path outside the project, and what a scan of it reads (`scanned`, by path).
+    outside: {
+      betterOf: (demo) => (outside && demo === outside.of && !t.asked.length ? { better: { path: outside.path }, worse: 'damaged', repaired: false, outside: true } : null),
+      opened: vi.fn(), askAgain: async (demo) => { t.asked.push(demo.name); }, onChange: () => () => {},
+    },
+    scan: async ([path], { besides, settle }) => {
+      t.scans.push([path, besides.name]);
+      const demo = scanned[path];
+      if (!demo) return true;
+      t.demos.push(demo);
+      t.onLook?.();
+      t.settled = await settle([demo], { takeBackMarks: (n) => { t.tookBack += n; } });
+      return true;
+    },
     progress: { begin: vi.fn(), end: vi.fn() },
   });
   t.names = () => t.demos.map((d) => d.name);
@@ -280,5 +294,96 @@ describe('Keep this one', () => {
     expect(t.copies.betterOf(stick)).toBeNull();
     expect(t.copies.getKept()).toEqual(['200-stick']);
     expect(t.redrawn).toEqual(['stick.dem']);
+  });
+});
+
+describe('Switch to a better copy that is not in the project (#1584)', () => {
+  const E = 'E:\\old\\whole.dem';
+  const bring = (stick, whole, extra = {}) => {
+    whole.path = E;
+    return setup([demoOf('other', [7]), stick], { outside: { of: stick, path: E }, scanned: { [E]: whole }, ...extra });
+  };
+
+  it('scans it, then puts it in the place of the damaged one with the work, and Undo takes it out again', async () => {
+    const stick = stickOf([marked(1, { curation: 'Keep' })]);
+    const whole = wholeOf([1, 2]);
+    const t = bring(stick, whole);
+    expect(await t.copies.switchCopy(stick)).toBe(true);
+    expect(t.scans).toEqual([[E, 'stick.dem']]);
+    expect(t.names()).toEqual(['other.dem', 'whole.dem']);
+    expect(whole.streaks[0].curation).toBe('Keep');
+    expect(t.settled.replaced.map((p) => p.demo)).toEqual([stick]);
+    expect(t.said()).toBe('Switched to whole.dem. It has 1 more highlight. Your 1 mark came along.');
+    // The scan opens it.
+    expect(t.opened).toEqual([]);
+    t.toasts.at(-1).undo();
+    expect(t.names()).toEqual(['other.dem', 'stick.dem']);
+    expect(t.opened).toEqual(['stick.dem']);
+  });
+
+  it('Undo keeps it beside the damaged one once it was marked', async () => {
+    const stick = stickOf([1]);
+    const whole = wholeOf([1, 2]);
+    const t = bring(stick, whole);
+    await t.copies.switchCopy(stick);
+    whole.streaks[1].curation = 'Keep';
+    t.toasts.at(-1).undo();
+    expect(t.names()).toEqual(['other.dem', 'stick.dem', 'whole.dem']);
+  });
+
+  it('puts the whole demo in the place of a repaired copy, which is a little longer', async () => {
+    const repaired = demoOf('stick_repaired', [1, 2], { file_key: '200-r', playback_frames: 104000 });
+    const whole = wholeOf([1, 2, 3]);
+    const t = bring(repaired, whole);
+    expect(await t.copies.switchCopy(repaired)).toBe(true);
+    expect(t.names()).toEqual(['other.dem', 'whole.dem']);
+  });
+
+  it('adds nothing when its scan shows that it is no better, and leaves the project as saved', async () => {
+    const stick = stickOf([1]);
+    const damagedToo = bring(stick, wholeOf([1, 2], { damage }));
+    expect(await damagedToo.copies.switchCopy(stick)).toBe(false);
+    expect(damagedToo.names()).toEqual(['other.dem', 'stick.dem']);
+    expect(damagedToo.said()).toBe("Nothing was switched: whole.dem turned out to be damaged too, so it wasn't added.");
+    expect(damagedToo.settled.leftOut.map((p) => p.keepers)).toEqual([[stick]]);
+    expect([damagedToo.tookBack, damagedToo.asked]).toEqual([1, ['stick.dem']]);
+
+    const another = bring(stick, wholeOf([5, 6]));
+    expect(await another.copies.switchCopy(stick)).toBe(false);
+    expect(another.said()).toBe("Nothing was switched: whole.dem turned out not to be better than this demo, so it wasn't added.");
+  });
+
+  it('says so when the scan added nothing, or the demo is in use or left meanwhile', async () => {
+    const stick = stickOf([1]);
+    const unread = bring(stick, wholeOf([1, 2]), { scanned: {} });
+    expect(await unread.copies.switchCopy(stick)).toBe(false);
+    expect(unread.said()).toBe("Nothing was switched: the scan didn't add whole.dem.");
+
+    const held = bring(stick, wholeOf([1, 2]));
+    held.held = true;
+    expect(await held.copies.switchCopy(stick)).toBe(false);
+    expect(held.scans).toEqual([]);
+
+    const heldLater = bring(stick, wholeOf([1, 2]));
+    heldLater.onLook = () => { heldLater.held = true; };
+    expect(await heldLater.copies.switchCopy(stick)).toBe(false);
+    expect(heldLater.names()).toEqual(['other.dem', 'stick.dem']);
+
+    const left = bring(stick, wholeOf([1, 2]));
+    left.onLook = () => { left.demos = left.demos.filter((d) => d !== stick); };
+    expect(await left.copies.switchCopy(stick)).toBe(false);
+    expect(left.names()).toEqual(['other.dem', 'whole.dem']);
+    expect(left.said()).toBe('Nothing was switched: the demo left the project while whole.dem was scanned. whole.dem was added on its own.');
+  });
+
+  it('is not said of a demo the user keeps, and one in the project comes first', () => {
+    const stick = stickOf([1]);
+    const t = bring(stick, wholeOf([1, 2]));
+    expect(t.copies.betterOf(stick).outside).toBe(true);
+    t.copies.keepCopy(stick);
+    expect(t.copies.betterOf(stick)).toBeNull();
+    const here = wholeOf([1, 2]);
+    const both = setup([stick, here], { outside: { of: stick, path: E } });
+    expect(both.copies.betterOf(stick).better).toBe(here);
   });
 });

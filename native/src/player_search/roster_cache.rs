@@ -55,6 +55,16 @@ struct OnDisk {
     rosters: HashMap<String, Roster>,
 }
 
+/// A file of a recording, as a search found it ([`RosterCache::files_of`]).
+pub struct RecordingFile<'a> {
+    /// Its [`hl_demo_auditor::comparable_path`].
+    pub path: &'a str,
+    pub stamp: Stamp,
+    pub recording: &'a str,
+    pub length_secs: Option<f32>,
+    pub maps: &'a [String],
+}
+
 /// The cache in memory; [`RosterCache::save`] writes it back.
 #[derive(Default)]
 pub struct RosterCache {
@@ -111,6 +121,36 @@ impl RosterCache {
     /// The roster read for the demo with `key`.
     pub fn roster(&self, key: &str) -> Option<&Roster> {
         self.disk.rosters.get(key)
+    }
+
+    /// Which recording the file at `path` is, by the roster of the key it had
+    /// when it last had `stamp`: the outer `None` when no search has looked.
+    pub fn recording_of(&self, path: &Path, stamp: Stamp) -> Option<Option<String>> {
+        self.key_of(path, stamp)
+            .and_then(|key| self.roster(key))
+            .filter(|roster| roster.recording_read)
+            .map(|roster| roster.recording.clone())
+    }
+
+    /// The remembered files whose recording is one of `recordings`.
+    pub fn files_of<'a>(
+        &'a self,
+        recordings: &'a HashSet<&str>,
+    ) -> impl Iterator<Item = RecordingFile<'a>> {
+        self.disk.files.iter().filter_map(|(path, entry)| {
+            let roster = self.roster(&entry.key)?;
+            let recording = roster.recording.as_deref()?;
+            recordings.contains(recording).then_some(RecordingFile {
+                path,
+                stamp: Stamp {
+                    size: entry.size,
+                    modified_ns: entry.modified_ns,
+                },
+                recording,
+                length_secs: roster.length_secs,
+                maps: &roster.maps,
+            })
+        })
     }
 
     /// Whether the roster for `key` is missing or lacks the map list: the

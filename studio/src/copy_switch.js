@@ -3,6 +3,10 @@
 // Demos page says there is one (better_copy.js, better_copy_notice.js), and here the
 // worse one's work moves to it and its row goes, as for a covered demo
 // (queue_covered_demos.js, which makes this with its own steps), with Undo.
+//
+// A better copy that isn't in the project (outside_copies.js) is scanned first. It takes the
+// demo's place only if it is still the better one by its own scan, and otherwise isn't
+// added. Undo takes it out again, unless it was marked or noted since.
 
 import { betterCopyOf } from './better_copy.js';
 import { copyHolders } from './covered_demos.js';
@@ -12,6 +16,7 @@ import { allFound, setAsideFoundIn } from './rescan_carry.js';
 import { NAMES_TOAST_MS, namesFor } from './copy_names.js';
 import { demoJobOf } from './queue_demo_jobs.js';
 import { fileNameOf } from './path_display.js';
+import { hasWork } from './split_carry.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.COVERED_DEMOS;
@@ -29,10 +34,11 @@ const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i
  * @param {object} steps  createQueueCoveredDemos' own app parts of these names, and of
  *   its steps lookOnDisk(demos), takeOut(plans), giveBackSetAside(gift, added, claimed,
  *   { say }), workTotals(plans), and isKept(demo) whether the user chose to keep it.
+ *   Also outside, outside_copies.js's, and scan(paths, options) queue_scan.js's.
  */
 export function createCopySwitch({
   getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals,
+  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan,
 }) {
   // betterOf's answers and what they went by. Every card of a draw asks, and each mark
   // draws the list again.
@@ -52,7 +58,7 @@ export function createCopySwitch({
 
   /** The better copy of `demo` in the project (betterCopyOf's answer), or null, also
    *  for one the user chose to keep. */
-  function betterOf(demo) {
+  function betterHere(demo) {
     if (isKept(demo)) return null;
     const now = answersNow();
     if (!now.answers.has(demo)) {
@@ -62,6 +68,9 @@ export function createCopySwitch({
     return now.answers.get(demo);
   }
 
+  /** The better copy of `demo` in the project, or else on this PC (betterOutside's). */
+  const betterOf = (demo) => betterHere(demo) ?? (isKept(demo) ? null : outside.betterOf(demo));
+
   /** Why nothing can take `demo` out or put it back now, in words, or null. */
   function heldBack(demo) {
     if (isHeld()) return S.SWITCH_HELD;
@@ -70,7 +79,7 @@ export function createCopySwitch({
 
   /** Puts `demo` back after a switch to `better`, with the work as it was. */
   function undoSwitch(done) {
-    const { demo, better, at, ticked, before, after, inGroup } = done;
+    const { demo, better, at, ticked, before, after, inGroup, brought } = done;
     const demos = getDemos();
     if (!demos.includes(better) || demos.some((d) => d.path === demo.path)) {
       toast(S.SWITCH_UNDO_GONE, 'info', NAMES_TOAST_MS);
@@ -85,7 +94,8 @@ export function createCopySwitch({
     undoWork(before, after, getTakeIndex());
     if (inGroup) replaceInGroup(better, demo);
     onMoved(better.streaks);
-    replaceDemos(demos.toSpliced(at, 0, demo));
+    const goes = brought && !better.streaks.some(hasWork);
+    replaceDemos(demos.toSpliced(at, 0, demo).filter((d) => !(goes && d === better)));
     if (ticked) rows.add(demo.path);
     if (ticked === ONLY_IT) rows.delete(better.path);
     checkedRows.set([...rows]);
@@ -101,7 +111,7 @@ export function createCopySwitch({
   /** The plan to switch `demo` to `better`, or why not, in words: `{ plan }` or `{ why }`.
    *  Asked again once the disk was looked at, as the queue can have changed meanwhile. */
   function planFor(demo, better) {
-    const found = getDemos().includes(demo) ? betterOf(demo) : null;
+    const found = getDemos().includes(demo) ? betterHere(demo) : null;
     if (!better || found?.better !== better) return { why: S.SWITCH_NOTHING };
     const why = heldBack(demo) ?? heldBack(better);
     if (why) return { why };
@@ -119,8 +129,9 @@ export function createCopySwitch({
     return look.usable.includes(better) && !look.gone.has(better) ? null : S.switchGone(namesFor({ demo, keepers: [better] }).keepers[0]);
   }
 
-  /** Moves the work and takes the row out, all in one turn, and says so. */
-  function makeSwitch(plan) {
+  /** Moves the work and takes the row out, all in one turn, and says so. `brought`: a scan
+   *  just added the better one for this, and opens it and groups the matches itself. */
+  function makeSwitch(plan, { brought = false } = {}) {
     const { demo, keepers: [better], moves } = plan;
     const at = getDemos().indexOf(demo);
     const rows = checkedRows.get();
@@ -135,23 +146,63 @@ export function createCopySwitch({
     done.workLines.forEach((line) => log(line));
     const more = better.streaks.length - new Set(moves.map((m) => m.to)).size;
     sayWithUndo(S.switchedToast(namesFor(plan).keepers[0], { ...workTotals([done]), ...broughtAlong(before, better), more }), 'success',
-      { demo, better, at, ticked, before, after, inGroup: done.inGroup });
+      { demo, better, at, ticked, before, after, inGroup: done.inGroup, brought });
+    if (brought) return;
     openDemo(better);
     regroupMatches();
   }
 
+  function refuse(demo, why) {
+    log(S.switchRefusedLog(demo.path, why));
+    toast(why, 'info', NAMES_TOAST_MS);
+    return false;
+  }
+
+  /** Puts `better`, just scanned, in `demo`'s place, or takes it out again: settleCopies'
+   *  part in the scan (queue_scan.js). */
+  function settleBrought(demo, better, takeBackMarks) {
+    const name = fileNameOf(better.path);
+    if (!getDemos().includes(demo)) {
+      refuse(demo, S.switchDemoGone(name));
+      return { leftOut: [], replaced: [] };
+    }
+    // The scan put it in the list as it was, which may have been looked at this turn.
+    checked = null;
+    const { plan, why } = planFor(demo, better);
+    if (plan) {
+      makeSwitch(plan, { brought: true });
+      return { leftOut: [], replaced: [plan] };
+    }
+    replaceDemos(getDemos().filter((d) => d !== better));
+    takeBackMarks(1);
+    refuse(demo, why === S.SWITCH_NOTHING ? S.switchNotBetter(name, !!better.damage) : why);
+    return { leftOut: [{ demo: better, keepers: [demo], moves: [] }], replaced: [] };
+  }
+
+  /** Scans the better copy at `path`, which isn't in the project, and switches to it. */
+  async function bringIn(demo, path) {
+    const why = heldBack(demo);
+    if (why) return refuse(demo, why);
+    let settled = null;
+    await scan([path], {
+      besides: demo,
+      settle: async ([better], { takeBackMarks }) => { settled = settleBrought(demo, better, takeBackMarks); return settled; },
+    });
+    if (!settled) refuse(demo, S.switchNotScanned(fileNameOf(path)));
+    // Studio knows more of that file now.
+    if (getDemos().includes(demo)) await outside.askAgain(demo);
+    return settled?.replaced.length > 0;
+  }
+
   /** Puts the better copy in `demo`'s place. Resolves whether it did. */
   async function switchCopy(demo) {
-    const better = betterOf(demo)?.better;
-    let { plan, why } = planFor(demo, better);
-    if (plan) why = await fileTrouble(demo, better);
+    const found = betterOf(demo);
+    if (found?.outside) return bringIn(demo, found.better.path);
+    let { plan, why } = planFor(demo, found?.better);
+    if (plan) why = await fileTrouble(demo, found.better);
     // From here in one turn.
-    if (plan && !why) ({ plan, why } = planFor(demo, better));
-    if (why) {
-      log(S.switchRefusedLog(demo.path, why));
-      toast(why, 'info', NAMES_TOAST_MS);
-      return false;
-    }
+    if (plan && !why) ({ plan, why } = planFor(demo, found.better));
+    if (why) return refuse(demo, why);
     makeSwitch(plan);
     return true;
   }

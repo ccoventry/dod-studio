@@ -1,0 +1,95 @@
+import { describe, it, expect, vi } from 'vitest';
+vi.mock('./ipc_bridge.js', () => ({ otherDemoCopies: vi.fn() }));
+
+import { createOutsideCopies } from './outside_copies.js';
+import { demoOf } from './test_fixtures/recording_copies.js';
+
+const short = (name, extra = {}) => demoOf(name, [1], { file_key: '200-a', tickrate: 100, playback_frames: 100_000, ...extra });
+const longer = (name, extra = {}) => ({ path: `E:\\${name}.dem`, size: 300, lengthSecs: 2000, maps: ['dod_anzio'], scan: null, driveGone: false, ...extra });
+const turn = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+/** `known`: the backend's copies by the path asked about. */
+function setup(demos, known) {
+  const t = { demos, known, changes: 0, target: new EventTarget() };
+  t.ask = vi.fn(async (asked) => (t.known ? asked.map(({ path }) => t.known[path] ?? []) : null));
+  t.copies = createOutsideCopies({ getDemos: () => t.demos, ask: t.ask, target: t.target });
+  t.stop = t.copies.onChange(() => { t.changes += 1; });
+  t.names = () => t.demos.map((d) => t.copies.betterOf(d)?.better.path ?? null);
+  t.askedOf = () => t.ask.mock.calls.map(([asked, readStarts]) => [asked.map((a) => a.path), readStarts]);
+  return t;
+}
+
+describe('asking which copies are on this PC (#1584)', () => {
+  it('asks once for a whole list, reading no file for it, and says when there is one', async () => {
+    const [a, b] = [short('a'), short('b')];
+    const t = setup([a, b], { [a.path]: [longer('whole')] });
+    expect(t.names()).toEqual([null, null]);
+    expect(t.names()).toEqual([null, null]);
+    await turn();
+    expect(t.askedOf()).toEqual([[[a.path, b.path], false]]);
+    expect(t.names()).toEqual(['E:\\whole.dem', null]);
+    expect(t.changes).toBe(1);
+    await turn();
+    expect(t.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the backend what this version scanned, and no more of an older scan than its file', async () => {
+    const now = short('now', { damage: { read_up_to_secs: 5, bytes_unread: 500 }, stall_stop_secs: 3 });
+    const old = short('old', { highlights_version: 1 });
+    const t = setup([now, old], {});
+    t.names();
+    await turn();
+    expect(t.ask.mock.calls[0][0]).toEqual([
+      { path: now.path, fileKey: '200-a', modifiedUnixSecs: 1700000000, scan: { lengthSecs: 1000, maps: ['dod_anzio'], damaged: true, noCameraData: false, stalls: true } },
+      { path: old.path, fileKey: '200-a', modifiedUnixSecs: 1700000000 },
+    ]);
+  });
+
+  it('asks again each time a demo is opened, reading its start, but not at each mark', async () => {
+    const [a, b] = [short('a'), short('b')];
+    const t = setup([a, b], {});
+    t.copies.opened([a]);
+    t.copies.opened([a]);
+    await turn();
+    t.known = { [a.path]: [longer('whole')] };
+    t.copies.opened([b]);
+    t.copies.opened([a]);
+    await turn();
+    expect(t.askedOf()).toEqual([[[a.path], true], [[b.path], true], [[a.path], true]]);
+    expect(t.names()).toEqual(['E:\\whole.dem', null]);
+    // A half's parts are open together.
+    t.copies.opened([a, b]);
+    t.copies.opened([a, b]);
+    t.copies.opened([]);
+    expect(t.ask).toHaveBeenCalledTimes(4);
+  });
+
+  it('asks again on focus only for a copy whose drive was gone', async () => {
+    const [a, b] = [short('a'), short('b')];
+    const t = setup([a, b], { [a.path]: [longer('whole', { driveGone: true })], [b.path]: [longer('there')] });
+    t.names();
+    await turn();
+    t.known = { [a.path]: [longer('whole')] };
+    t.target.dispatchEvent(new Event('focus'));
+    await turn();
+    expect(t.askedOf().at(-1)).toEqual([[a.path], false]);
+    expect(t.copies.betterOf(a).better.driveGone).toBe(false);
+    expect(t.changes).toBe(2);
+    t.target.dispatchEvent(new Event('focus'));
+    expect(t.ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('says nothing when the backend cannot answer, or once nobody listens', async () => {
+    const a = short('a');
+    const t = setup([a], null);
+    t.names();
+    await turn();
+    expect(t.names()).toEqual([null]);
+    expect(t.changes).toBe(0);
+    t.known = { [a.path]: [longer('whole')] };
+    t.stop();
+    await t.copies.askAgain(a);
+    expect(t.names()).toEqual(['E:\\whole.dem']);
+    expect(t.changes).toBe(0);
+  });
+});

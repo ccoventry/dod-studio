@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
+use crate::known_demos_cmd::{remember_scanned, scanned_as};
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use hl_demo_auditor::repair::lost_directory_in;
+use native::known_demos::{KnownDemos, Opened};
 use native::log_markdown;
 use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
@@ -999,6 +1001,9 @@ pub async fn scan_directory_impl(
         // Demos that could not be read, as (index, file name, reason). They
         // used to vanish from the queue with no explanation (#23).
         let skipped: Mutex<Vec<(usize, String, String)>> = Mutex::new(Vec::new());
+        // The demos read, for the memory of the ones Studio has opened (#1584).
+        let known_before = KnownDemos::load(&native::known_demos::store_file());
+        let opened: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
         // Indices being parsed right now, so every progress line names a demo
         // still in flight rather than one that just finished (#433).
         let in_flight: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -1038,6 +1043,7 @@ pub async fn scan_directory_impl(
                 let completed = &completed;
                 let found = &found;
                 let skipped = &skipped;
+                let (known_before, opened) = (&known_before, &opened);
                 let in_flight = &in_flight;
                 let emit_progress = &emit_progress;
                 let plan = &plan;
@@ -1129,7 +1135,9 @@ pub async fn scan_directory_impl(
                             )
                         });
 
-                        if serialized.is_some() {
+                        if let Some(demo) = &serialized {
+                            lock_or_recover(opened)
+                                .extend(known_before.opened(file, scanned_as(demo)));
                             found.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                         lock_or_recover(slots)[idx] = serialized;
@@ -1156,6 +1164,7 @@ pub async fn scan_directory_impl(
             }
         });
 
+        remember_scanned(opened.into_inner().unwrap_or_else(|p| p.into_inner()));
         let results: Vec<SerializedDemo> = slots
             .into_inner()
             .unwrap_or_else(|p| p.into_inner())

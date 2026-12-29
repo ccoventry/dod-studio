@@ -43,10 +43,14 @@ export function givesWayToWhole(demo, demos) {
   return wholeCopiesBeside(demo, demos).length > 0;
 }
 
+/** The fewest frames the whole demo can have beside a repaired copy of `frames`. */
+export function leastOfWhole(frames) {
+  return frames - Math.min(frames * REPAIRED_EXTRA_SHARE, REPAIRED_EXTRA_FRAMES);
+}
+
 function wholeCopiesBeside(demo, demos) {
   if (repairedFrom(demo.path) === null) return [];
-  const frames = framesOf(demo);
-  const least = frames - Math.min(frames * REPAIRED_EXTRA_SHARE, REPAIRED_EXTRA_FRAMES);
+  const least = leastOfWhole(framesOf(demo));
   return demos.filter((o) => plays(o) && !(o.stall_stop_secs > 0) && framesOf(o) >= least
     && repairedFrom(o.path) === null && !isRepairOf(demo.path, o.path));
 }
@@ -93,7 +97,7 @@ function byLengthThenAge(run, demoOf, tieBreak) {
 
 /** Compares by a yes/no question: the items it is true for come first. */
 export function first(yes) {
-  return (a, b) => Number(yes(b)) - Number(yes(a));
+  return (a, b) => Number(!!yes(b)) - Number(!!yes(a));
 }
 
 /**

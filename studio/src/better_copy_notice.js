@@ -1,6 +1,6 @@
 // better_copy_notice.js
-// The new look's one line over an open demo's highlights when the project has a better
-// copy of it (better_copy.js, #1584): that this copy is damaged or shorter, which the
+// The new look's one line over an open demo's highlights when the project (better_copy.js)
+// or this PC (outside_copies.js) has a better copy of it (#1584): that this copy is damaged or shorter, which the
 // other one is and where, "Switch to it" and "Keep this one". Not there otherwise.
 
 import { button, el } from './shell_nodes.js';
@@ -13,23 +13,29 @@ const S = STRINGS.BETTER_COPY;
 
 /** What the notice says of `demo`, `found` being betterCopyOf's answer: `{ what, which }`.
  *  `part` is its file's name when it is one of several listed. */
-export function noticeWords(demo, { better, worse, repaired }, part = null) {
-  const secs = lengthSecs([better]);
+export function noticeWords(demo, { better, worse, repaired, outside = false }, part = null) {
+  const secs = outside ? better.lengthSecs : lengthSecs([better]);
+  const scanned = !outside || !!better.scan;
+  const more = [outside && (scanned ? S.NOT_IN_PROJECT : S.NOT_SCANNED), better.driveGone && S.DRIVE_GONE].filter(Boolean);
   const at = Math.floor(demo.damage?.read_up_to_secs || 0);
   return {
     what: S.what[worse]({ part, clock: at > 0 ? clockFloor(at) : null }),
-    which: S.which({ name: fileNameOf(better.path), length: secs === null ? null : clockLong(secs), folder: shortFolder(folderOf(better.path)), repaired }),
+    which: [
+      S.which({ name: fileNameOf(better.path), length: secs === null ? null : clockLong(secs), folder: shortFolder(folderOf(better.path)), repaired, scanned }),
+      ...(more.length ? [more.join(' ')] : []),
+    ].join('. '),
   };
 }
 
 /**
- * @param {object} copies  queue_covered_demos.js's betterOf(demo), switchCopy(demo) and keepCopy(demo).
+ * @param {object} copies  queue_covered_demos.js's betterOf(demo), switchCopy(demo), keepCopy(demo),
+ *   opened(demos), for the ones on screen, and onOutsideChange(listener).
  * @param {object} page
  *   focusAfter(): takes the focus once the notice that had it is gone.
  *   onFilled(saysDamage): told, each time the notices are drawn, whether what they say
  *     stands in for the open demo's own damage warning.
- * @returns {{ node: HTMLElement, fill: (demos: object[]) => void }}  fill() has a notice
- *   for each of `demos`, the open ones, that has a better copy.
+ * @returns {{ node: HTMLElement, fill: (demos: object[]) => void, stop: () => void }}  fill() has
+ *   a notice for each of `demos`, the open ones, that has a better copy.
  */
 export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
   const node = el('div', 'highlights-better-area');
@@ -48,7 +54,7 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
     if (hadFocus && [null, document.body].includes(document.activeElement)) focusAfter();
   }
 
-  function notice(demo, words) {
+  function notice(demo, words, { outside, better }) {
     const box = el('div', 'highlights-better');
     const text = el('div', 'highlights-better-words');
     text.append(el('p', 'highlights-better-what', words.what), el('p', 'highlights-better-which', words.which));
@@ -56,11 +62,16 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
     const keep = button('highlights-better-keep', S.KEEP, { title: S.KEEP_TITLE });
     // The other copy's file is looked at first, which takes a while on a drive that is
     // asleep. Not `disabled`, which would drop the focus.
+    const BUSY = outside ? S.SCANNING : S.SWITCHING;
     const setBusy = (busy) => {
-      swap.textContent = busy ? S.SWITCHING : S.SWITCH;
+      swap.textContent = busy ? BUSY : S.SWITCH;
       [swap, keep].forEach((b) => b.setAttribute('aria-disabled', String(busy)));
     };
-    const whenFree = (act) => () => { if (swap.getAttribute('aria-disabled') !== 'true') press(act); };
+    const whenFree = (act) => ({ currentTarget }) => { if (currentTarget.getAttribute('aria-disabled') !== 'true') press(act); };
+    if (better.driveGone) {
+      swap.setAttribute('aria-disabled', 'true');
+      swap.title = S.SWITCH_DRIVE_GONE;
+    }
     swap.addEventListener('click', whenFree(async () => {
       setBusy(true);
       try {
@@ -79,18 +90,19 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
 
   function fill(demos) {
     open = demos;
+    copies.opened(demos);
     const entries = demos.map((demo) => ({ demo, found: copies.betterOf(demo) })).filter((one) => one.found)
-      .map(({ demo, found }) => ({ demo, words: noticeWords(demo, found, demos.length > 1 ? fileNameOf(demo.path) : null) }));
+      .map(({ demo, found }) => ({ demo, found, words: noticeWords(demo, found, demos.length > 1 ? fileNameOf(demo.path) : null) }));
     // The same notices stay: the open demo is drawn again at each mark, which would take
     // the focus off a button here and have the words read out again.
     const now = JSON.stringify(entries.map(({ demo, words }) => [demo.path, words]));
     if (now !== shown) {
       shown = now;
-      boxes.replaceChildren(...entries.map(({ demo, words }) => notice(demo, words)));
+      boxes.replaceChildren(...entries.map(({ demo, found, words }) => notice(demo, words, found)));
       spoken.textContent = entries.map(({ words }) => `${words.what} ${words.which}`).join(' ');
     }
     onFilled(demos.length === 1 && entries.length === 1 && !!demos[0].damage);
   }
 
-  return { node, fill };
+  return { node, fill, stop: copies.onOutsideChange(() => fill(open)) };
 }

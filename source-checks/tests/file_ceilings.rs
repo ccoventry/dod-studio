@@ -96,8 +96,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`).
-    ("studio/src-tauri/src/scan_manager.rs", 1201),
+    // (`ScanOptions`). +12: each demo read goes into the memory of the demos
+    // Studio opened (#1584), whose own code is `known_demos_cmd.rs`.
+    ("studio/src-tauri/src/scan_manager.rs", 1213),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860

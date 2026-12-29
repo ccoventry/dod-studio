@@ -19,6 +19,13 @@ export function fileStem(path) {
   return fileNameOf(path).replace(/\.dem$/i, '').toLowerCase();
 }
 
+/** Whether the demo at `path` is named as a Split Maps piece of the one at `original`, or
+ *  a repaired piece, wherever the two are. */
+export function isNamedPieceOf(path, original) {
+  const [stem, whole] = [path, original].map(fileStem);
+  return stem.startsWith(whole) && PIECE_SUFFIX.test(stem.slice(whole.length));
+}
+
 /** A piece's `stem` with the number of a later repair taken out, `_repaired-2`
  *  read as `_repaired`. */
 export function withoutRepairNumber(stem) {

@@ -68,6 +68,23 @@ describe('a scan and copies of one recording', () => {
     expect(refreshMapWarnings).toHaveBeenCalledWith([], '');
   });
 
+  it('settles what it adds the way its caller says, and takes none of it for a copy of the demo it is besides (#1584)', async () => {
+    const stick = demoOf('stick', [1], { file_key: '200-same', file_tail: 'end' });
+    const whole = demoOf('whole', [1, 2], { file_key: '200-same', file_tail: 'end' });
+    const other = demoOf('other', [8]);
+    h.outcome = { demos: [whole], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, stick], leaveOutAll(stick));
+    const settle = vi.fn(async () => ({ leftOut: [], replaced: [{ demo: stick, keepers: [whole] }] }));
+    await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(settle).toHaveBeenCalledWith([whole], { takeBackMarks: expect.any(Function) });
+    expect(t.demos).toEqual([other, stick, whole]);
+    // Any other scan of it still skips it as the same file.
+    const plain = make([other, stick], leaveOutAll(stick));
+    await plain.scan.triggerAutoScan([whole.path], { settle });
+    expect(plain.demos).toEqual([other, stick]);
+  });
+
   it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
     const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
     const copy = (n, row, queued) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued });
