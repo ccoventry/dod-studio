@@ -1,5 +1,5 @@
 // likely_keeps_panel.js
-// Likely Keeps in the new look's review options (demos_tick_bar.js): its choice in
+// Likely Keeps in the new look's review options (demos_review_row.js): its choice in
 // the Plays box, one line that says what it plays, and behind Change the boxes,
 // with how often the player kept each kind and at most one change to offer.
 // Nothing is ticked or unticked but by a press.

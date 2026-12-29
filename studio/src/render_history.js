@@ -60,6 +60,7 @@ export function historyLines(history, formatSize, currentAttempt = null) {
       result = h.output_exists
         ? `${fileNameOf(h.output_path)}, ${formatSize(h.output_size_bytes)}`
         : STRINGS.RENDER.historyFileNotFound(fileNameOf(h.output_path));
+      if (h.stops_short) result += `, ${STRINGS.RENDER.historyStopsShort(h.stops_short)}`;
     } else {
       const key = outcomeOf(h, currentAttempt);
       const outcome = STRINGS.RENDER.HISTORY_OUTCOME[key] || key;

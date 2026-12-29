@@ -210,7 +210,7 @@ fn value_of(ilst: &[u8], index: u32) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Cursor;
 
@@ -223,7 +223,7 @@ mod tests {
 
     /// A file laid out as FFmpeg writes one: ftyp, a big mdat, then moov with
     /// a track and `udta/meta` holding `keys` and `ilst`.
-    fn mov_with_tags(tags: &[(&str, &str)], iso_meta: bool) -> Vec<u8> {
+    pub(crate) fn mov_with_tags(tags: &[(&str, &str)], iso_meta: bool) -> Vec<u8> {
         let mut keys = vec![0, 0, 0, 0];
         keys.extend_from_slice(&(tags.len() as u32).to_be_bytes());
         let mut ilst = Vec::new();

@@ -475,7 +475,8 @@ before it takes a lock, then holds it for one store:
   (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
   `debug::report`, which any thread may call (one append, no lock).
 - **`patch::WRITE_LOCK`** is shared on purpose with the HLAE window watch
-  (`hlae_window`): every code write goes through it (CLAUDE.md, "One thread
+  (`hlae_window`) and the module watch of a game on another desktop
+  (`other_desktop`): every code write goes through it (CLAUDE.md, "One thread
   patches the game").
 - **The fallback timer** (`engine/frame.rs`) runs the per-frame callbacks only
   when the `HUD_Frame` hook never landed; it then shares the engine thread's
@@ -701,6 +702,15 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 | `src/map_old_build.rs` | `ds_map_fix_old_build` | A demo recorded on an older build of its map draws each piece it spawned, and hides what today's map no longer has (#1540). | none |
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |
+
+### A game on another desktop
+
+A game can be started on a Windows desktop of its own (`CreateDesktop`, for a
+test nobody should see). The mouse is shared all the same, so such a game would
+lock the user's pointer into its window's area and could change Windows' mouse
+acceleration. `src/other_desktop.rs` finds out as the DLL starts, and
+`src/behind_imports.rs` then swallows the game's calls on the pointer. On the ordinary desktop nothing is hooked for it.
+No setting. The hook log names the desktop and every module it holds back.
 
 ### Always-on crash and load guards
 
