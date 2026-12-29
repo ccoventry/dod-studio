@@ -116,7 +116,7 @@ public class EntryPoint
 
     public void FromVegas(Vegas vegas)
     {
-        string problem = StyleProblem(IN_STYLE, OUT_STYLE);
+        string problem = SettingsProblem(IN_STYLE, OUT_STYLE, CORNER);
         if (problem != null)
         {
             Say(problem);
@@ -882,16 +882,17 @@ public class EntryPoint
         plate.AddTake(picture);
         if (!string.IsNullOrEmpty(entry.Player)) plate.Name = entry.Player;
         double length = clipLength.ToMilliseconds() / 1000.0;
-        double fadeIn = SecondsFor(PlateStyle.Fade, IN_STYLE, IN_SECONDS, length);
-        double fadeOut = SecondsFor(PlateStyle.Fade, OUT_STYLE, OUT_SECONDS, length);
+        PlateStyle? comesIn = StyleNamed(IN_STYLE), goesOut = StyleNamed(OUT_STYLE);
+        double fadeIn = SecondsFor(PlateStyle.Fade, comesIn, IN_SECONDS, length);
+        double fadeOut = SecondsFor(PlateStyle.Fade, goesOut, OUT_SECONDS, length);
         if (fadeIn > 0) plate.FadeIn.Length = Timecode.FromSeconds(fadeIn);
         if (fadeOut > 0) plate.FadeOut.Length = Timecode.FromSeconds(fadeOut);
         if (picture.Width <= 0 || picture.Height <= 0 || NAMEPLATE_HEIGHT <= 0) return plate;
         double frameWidth = project.Video.Width * project.Video.PixelAspectRatio;
         PanBox rest = RestingBox(frameWidth, project.Video.Height, picture.Width, picture.Height, CORNER);
-        PanBox away = AwayBox(rest, project.Video.Height, picture.Width, CORNER);
-        double slideIn = SecondsFor(PlateStyle.Slide, IN_STYLE, IN_SECONDS, length);
-        double slideOut = SecondsFor(PlateStyle.Slide, OUT_STYLE, OUT_SECONDS, length);
+        PanBox away = AwayBox(rest, project.Video.Width, picture.Width, CORNER);
+        double slideIn = SecondsFor(PlateStyle.Slide, comesIn, IN_SECONDS, length);
+        double slideOut = SecondsFor(PlateStyle.Slide, goesOut, OUT_SECONDS, length);
         SetPanCrop(project, plate, PanSteps(rest, away, length, slideIn, slideOut));
         return plate;
     }
@@ -909,23 +910,33 @@ public class EntryPoint
         return null;
     }
 
-    /// What the box says when a style setting has a typo, or null when both
-    /// name a style. Nameplates added with another style than the one asked for
-    /// would have to be undone first.
-    internal static string StyleProblem(string inStyle, string outStyle)
+    /// The corners CORNER can name.
+    static readonly string[] CORNERS = { "BottomLeft", "BottomRight", "TopLeft", "TopRight" };
+
+    /// What the box says when a setting that takes a name has a typo, or null
+    /// when none has. Nameplates added another way than the one asked for would
+    /// have to be undone first.
+    internal static string SettingsProblem(string inStyle, string outStyle, string corner)
     {
         StringBuilder text = new StringBuilder();
-        if (StyleNamed(inStyle) == null) text.AppendLine("IN_STYLE is \"" + inStyle + "\".");
-        if (StyleNamed(outStyle) == null) text.AppendLine("OUT_STYLE is \"" + outStyle + "\".");
+        string[] styles = Enum.GetNames(typeof(PlateStyle));
+        if (StyleNamed(inStyle) == null) text.AppendLine(NotOneOf("IN_STYLE", inStyle, styles));
+        if (StyleNamed(outStyle) == null) text.AppendLine(NotOneOf("OUT_STYLE", outStyle, styles));
+        if (!Array.Exists(CORNERS, delegate(string known) { return string.Equals(known, corner, StringComparison.OrdinalIgnoreCase); })) text.AppendLine(NotOneOf("CORNER", corner, CORNERS));
         if (text.Length == 0) return null;
-        return text + "It has to be \"Fade\", \"Cut\" or \"Slide\". Change it at the top of the script and run it again. No nameplates were added.";
+        return text + "Change it at the top of the script and run it again. No nameplates were added.";
+    }
+
+    static string NotOneOf(string setting, string value, string[] names)
+    {
+        return setting + " is \"" + value + "\", and it has to be one of these: " + string.Join(", ", names) + ".";
     }
 
     /// How many seconds `wanted` takes at one end of a nameplate `length`
-    /// seconds long: none when that end's `setting` names another style.
-    internal static double SecondsFor(PlateStyle wanted, string setting, double seconds, double length)
+    /// seconds long: none when that end has another style.
+    internal static double SecondsFor(PlateStyle wanted, PlateStyle? style, double seconds, double length)
     {
-        return StyleNamed(setting) == wanted && seconds > 0 ? Math.Min(seconds, length / 3.0) : 0;
+        return style == wanted && seconds > 0 ? Math.Min(seconds, length / 3.0) : 0;
     }
 
     /// The part of a picture that fills the frame, in the picture's own pixels.
@@ -965,16 +976,16 @@ public class EntryPoint
     }
 
     /// `rest` moved sideways until the picture is just out of the frame, past
-    /// the side `corner` is on. One frame pixel further, so that no blended
-    /// edge of the picture shows.
-    internal static PanBox AwayBox(PanBox rest, double frameHeight, int pictureWidth, string corner)
+    /// the side `corner` is on. One of the frame's `frameColumns` further, so
+    /// that no blended edge of the picture shows.
+    internal static PanBox AwayBox(PanBox rest, int frameColumns, int pictureWidth, string corner)
     {
-        double framePixel = rest.Height / frameHeight;
+        double column = rest.Width / frameColumns;
         PanBox box = new PanBox();
         box.Width = rest.Width;
         box.Height = rest.Height;
         box.Upper = rest.Upper;
-        box.Left = IsRight(corner) ? -rest.Width - framePixel : pictureWidth + framePixel;
+        box.Left = IsRight(corner) ? -rest.Width - column : pictureWidth + column;
         return box;
     }
 

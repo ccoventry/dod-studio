@@ -75,38 +75,51 @@ public static class NameplateMergeTest
         CheckBool("a style's case and outer spaces don't matter", true, EntryPoint.StyleNamed(" slide ") == EntryPoint.PlateStyle.Slide);
         CheckBool("a style that isn't one is nothing", true, EntryPoint.StyleNamed("Slied") == null && EntryPoint.StyleNamed("") == null && EntryPoint.StyleNamed("0") == null);
 
-        CheckBool("two known styles are no problem", true, EntryPoint.StyleProblem("Fade", "cut") == null);
-        string badOut = EntryPoint.StyleProblem("Fade", "Wipe");
-        CheckBool("only the wrong setting is named", true, badOut.Contains("OUT_STYLE is \"Wipe\"") && !badOut.Contains("IN_STYLE"));
-        string badBoth = EntryPoint.StyleProblem("", "Wipe");
-        CheckBool("two wrong settings are both named", true, badBoth.Contains("IN_STYLE is \"\"") && badBoth.Contains("OUT_STYLE is \"Wipe\""));
+        CheckBool("known styles and corners are no problem", true, EntryPoint.SettingsProblem("Fade", "cut", "topright") == null && EntryPoint.SettingsProblem("Slide", "Fade", "BottomLeft") == null && EntryPoint.SettingsProblem("Cut", "Cut", "BottomRight") == null && EntryPoint.SettingsProblem("Cut", "Cut", "TopLeft") == null);
+        string badOut = EntryPoint.SettingsProblem("Fade", "Wipe", "TopLeft");
+        CheckBool("only the wrong setting is named", true, badOut.Contains("OUT_STYLE is \"Wipe\"") && !badOut.Contains("IN_STYLE") && !badOut.Contains("CORNER"));
+        CheckBool("what a style can be is said", true, badOut.Contains("Fade, Cut, Slide"));
+        string badAll = EntryPoint.SettingsProblem("", "Wipe", "BottomRigth");
+        CheckBool("every wrong setting is named", true, badAll.Contains("IN_STYLE is \"\"") && badAll.Contains("OUT_STYLE is \"Wipe\"") && badAll.Contains("CORNER is \"BottomRigth\""));
 
-        CheckBool("a fade takes its time", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Fade, "Fade", 0.25, 4) == 0.25);
-        CheckBool("a cut never fades or slides", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Fade, "Cut", 0.25, 4) == 0 && EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, "Cut", 0.25, 4) == 0);
-        CheckBool("a slide doesn't fade as well", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Fade, "Slide", 0.25, 4) == 0);
-        CheckBool("a short clip gives it a third at most", true, Math.Abs(EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, "Slide", 0.25, 0.3) - 0.1) < 1e-9);
-        CheckBool("no time or less is a cut", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, "Slide", 0, 4) == 0 && EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, "Slide", -1, 4) == 0);
+        CheckBool("a fade takes its time", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Fade, EntryPoint.PlateStyle.Fade, 0.25, 4) == 0.25);
+        CheckBool("a cut never fades or slides", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Fade, EntryPoint.PlateStyle.Cut, 0.25, 4) == 0 && EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, EntryPoint.PlateStyle.Cut, 0.25, 4) == 0);
+        CheckBool("a slide doesn't fade as well", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Fade, EntryPoint.PlateStyle.Slide, 0.25, 4) == 0);
+        CheckBool("a short clip gives it a third at most", true, Math.Abs(EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, EntryPoint.PlateStyle.Slide, 0.25, 0.3) - 0.1) < 1e-9);
+        CheckBool("no time or less is a cut", true, EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, EntryPoint.PlateStyle.Slide, 0, 4) == 0 && EntryPoint.SecondsFor(EntryPoint.PlateStyle.Slide, EntryPoint.PlateStyle.Slide, -1, 4) == 0);
     }
 
-    // The frame columns a 400x100 picture covers in a 1920x1080 frame.
-    static double[] Columns(EntryPoint.PanBox box)
+    // Where a 400x100 picture is in a frame `width` by `height` square pixels
+    // large: its left, right, top and bottom.
+    static string Where(EntryPoint.PanBox box, double width, double height)
     {
-        double scale = 1920 / box.Width;
-        return new double[] { -box.Left * scale, (400 - box.Left) * scale };
+        double across = width / box.Width, down = height / box.Height;
+        List<string> parts = new List<string>();
+        foreach (double at in new double[] { -box.Left * across, (400 - box.Left) * across, -box.Upper * down, (100 - box.Upper) * down })
+        {
+            parts.Add(Math.Round(at, 2).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return string.Join(" ", parts.ToArray());
+    }
+
+    // The nameplate's resting place, and off the frame. `columns` is the
+    // frame's width in its own pixels, `width` in square ones.
+    static void CheckPlaces(string corner, int columns, double width, double height, string rests, string away)
+    {
+        EntryPoint.PanBox rest = EntryPoint.RestingBox(width, height, 400, 100, corner);
+        CheckText(corner + " at " + columns + "x" + height + ": rests", rests, Where(rest, width, height));
+        CheckText(corner + " at " + columns + "x" + height + ": off the frame", away, Where(EntryPoint.AwayBox(rest, columns, 400, corner), width, height));
     }
 
     static void SlidePath()
     {
-        foreach (string corner in new string[] { "BottomLeft", "TopLeft", "BottomRight", "TopRight" })
-        {
-            EntryPoint.PanBox rest = EntryPoint.RestingBox(1920, 1080, 400, 100, corner);
-            EntryPoint.PanBox away = EntryPoint.AwayBox(rest, 1080, 400, corner);
-            double[] at = Columns(rest), gone = Columns(away);
-            bool right = corner.EndsWith("Right");
-            CheckBool(corner + ": rests whole inside the frame, on its side", true, at[0] >= 0 && at[1] <= 1920 && (at[0] + at[1] > 1920) == right);
-            CheckBool(corner + ": slides out past its own side", true, right ? gone[0] >= 1920 && gone[0] < 1922 : gone[1] <= 0 && gone[1] > -2);
-            CheckBool(corner + ": keeps its height and size on the way", true, away.Upper == rest.Upper && away.Width == rest.Width && away.Height == rest.Height);
-        }
+        CheckPlaces("BottomLeft", 1920, 1920, 1080, "43.2 907.2 820.8 1036.8", "-865 -1 820.8 1036.8");
+        CheckPlaces("TopLeft", 1920, 1920, 1080, "43.2 907.2 43.2 259.2", "-865 -1 43.2 259.2");
+        CheckPlaces("BottomRight", 1920, 1920, 1080, "1012.8 1876.8 820.8 1036.8", "1921 2785 820.8 1036.8");
+        CheckPlaces("TopRight", 1920, 1920, 1080, "1012.8 1876.8 43.2 259.2", "1921 2785 43.2 259.2");
+        // A tall frame, and one whose pixels are a third wider than high.
+        CheckPlaces("BottomLeft", 1080, 1080, 1920, "76.8 1612.8 1459.2 1843.2", "-1537 -1 1459.2 1843.2");
+        CheckPlaces("TopRight", 1440, 1920, 1080, "1012.8 1876.8 43.2 259.2", "1921.33 2785.33 43.2 259.2");
 
         EntryPoint.PanBox stay = new EntryPoint.PanBox(), off = new EntryPoint.PanBox();
         CheckSteps("no slide holds one place", "0 rest", EntryPoint.PanSteps(stay, off, 4, 0, 0), stay);
@@ -119,10 +132,7 @@ public static class NameplateMergeTest
     {
         List<string> parts = new List<string>();
         foreach (EntryPoint.PanStep step in steps) parts.Add(step.Seconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + (step.Box == rest ? " rest" : " away"));
-        string got = string.Join(", ", parts.ToArray());
-        if (got == expected) { Console.WriteLine("ok    " + name); return; }
-        failures++;
-        Console.WriteLine("FAIL  " + name + ": expected " + expected + ", got " + got);
+        CheckText(name, expected, string.Join(", ", parts.ToArray()));
     }
 
     static void CheckBool(string name, bool expected, bool got)
