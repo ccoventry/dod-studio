@@ -1425,6 +1425,7 @@ fn new_take(folder: &str) -> ScannedTake {
         history: Vec::new(),
         finished_output: None,
         take_fps: None,
+        recorded_unix_ms: None,
     }
 }
 
