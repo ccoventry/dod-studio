@@ -50,7 +50,8 @@ export function createHighlightsFoot({ getDemos, batch, openClips, addDemos }) {
     const toClips = button('highlights-control', S.OPEN_CLIPS, { title: S.OPEN_CLIPS_TITLE, onClick: () => openClips() });
     const match = createMatchLine({ getDemos, addDemos }, {
       onChange: () => refresh?.(),
-      focusAfter: () => toClips.focus({ preventScroll: true }),
+      // Open Clips isn't there for a demo with no highlights.
+      focusAfter: () => (toClips.hidden ? pane.querySelector('.highlights-review') : toClips)?.focus({ preventScroll: true }),
     });
     foot.append(words, toClips, match.node);
     pane.append(foot);

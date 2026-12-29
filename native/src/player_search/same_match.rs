@@ -334,6 +334,11 @@ impl<'a> Recorded<'a> {
         }
     }
 
+    /// Whether it begins on an earlier map load of one server than `other`.
+    pub fn begins_before(&self, other: &Self) -> bool {
+        self.facts.spawn < other.facts.spawn
+    }
+
     /// Whether the two recorded the same half: they begin on one map load, or the earlier
     /// one goes on through the load the other begins on, as an HLTV demo of a whole match
     /// does.

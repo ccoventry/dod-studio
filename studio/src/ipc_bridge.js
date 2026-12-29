@@ -177,10 +177,10 @@ export async function otherDemoCopies(demos, opened) {
 }
 
 /** The demos of the match of the demo at `path` that Studio knows of (#1584): its HLTV
- *  demos, or for an HLTV demo the POV ones. Each `{ path, files }`, `files` all of that
+ *  demos, or for an HLTV demo the POV ones; `loads`: the map loads it goes through. Each `{ path, files }`, `files` all of that
  *  recording; null when that couldn't be asked. No toast: only a hint goes missing. */
-export async function matchDemosOf(path, isHltv) {
-  return invoke("match_demos_of", { path, isHltv })
+export async function matchDemosOf(path, isHltv, loads) {
+  return invoke("match_demos_of", { path, isHltv, loads })
     .catch((err) => {
       console.error("IPC Execution Error (match_demos_of):", err);
       return null;

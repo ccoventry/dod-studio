@@ -177,7 +177,8 @@ export function createQueueScan({
   // that, with settleCopies' arguments, and in its options whether the scan was
   // `cancelled`, and its answer. It is called with no demos when none could be read;
   // the caller says how it went. `besides`: a queued demo the path scanned is another
-  // copy of, which it is never skipped for (#1584).
+  // copy of, which it is never skipped for (#1584). `staysOpen`: the open demo stays the
+  // open one, not the first scanned.
   // `within`: the scan is a step of a bigger job on the queue's line (a
   // split's, queue_split.js), as a queue_progress.js place; it draws there
   // and leaves the job's end to its owner. Otherwise it is its own job.
@@ -224,7 +225,7 @@ export function createQueueScan({
   // #2081) takes its place in its demo group before demo groups asks about
   // the sets the grouping finds. It must not wait for a scan.
   async function runScan(pathsToScan, {
-    pickedFiles = false, leaveOutCopies = false, settle = null, besides = null, within = null, onScanId = null, beforeGrouping = null,
+    pickedFiles = false, leaveOutCopies = false, settle = null, besides = null, staysOpen = false, within = null, onScanId = null, beforeGrouping = null,
   } = {}) {
     const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
@@ -369,7 +370,8 @@ export function createQueueScan({
       const fallbackIdx = getDemos().length > 0 ? 0 : null;
       // A caller's settler can have taken out what was scanned, or got nothing: what was
       // open stays.
-      const selectedDemoIdx = [firstScanned, settle && openBefore]
+      const toOpen = staysOpen ? [openBefore, firstScanned] : [firstScanned, settle && openBefore];
+      const selectedDemoIdx = toOpen
         .map((demo) => getDemos().indexOf(demo)).find((idx) => idx >= 0) ?? fallbackIdx;
       setSelectedDemoIdx(selectedDemoIdx);
       // renderMasterList calls this with (null, null) whenever the queue is

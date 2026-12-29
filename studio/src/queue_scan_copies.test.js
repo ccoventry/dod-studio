@@ -102,6 +102,17 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
   });
 
+  it('leaves the open demo open when asked to, and else opens the first it added', async () => {
+    const [first, reading, added] = [demoOf('first', [7]), demoOf('reading', [8]), demoOf('added', [1])];
+    for (const [staysOpen, selected] of [[true, 1], [false, 2]]) {
+      h.outcome = { demos: [added], unchanged: 0, copies: [], cancelled: false };
+      const t = make([first, reading], async () => ({ leftOut: [], replaced: [] }));
+      t.selected = 1;
+      await t.scan.triggerAutoScan([added.path], { leaveOutCopies: true, staysOpen });
+      expect(t.selected).toBe(selected);
+    }
+  });
+
   it('tells the settler too when nothing could be read, and leaves open what was', async () => {
     const [first, reading] = [demoOf('first', [7]), demoOf('reading', [8])];
     for (const cancelled of [true, false]) {

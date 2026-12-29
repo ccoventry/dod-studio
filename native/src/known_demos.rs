@@ -135,18 +135,18 @@ pub struct KnownDemos {
 pub struct Opened {
     path: PathBuf,
     stamp: Stamp,
-    recorded: Recorded,
+    start: DemoStart,
     scan: Option<ScannedAs>,
 }
 
 /// What a demo's start says: which recording it is, and where that began.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Recorded {
+pub(crate) struct DemoStart {
     pub(crate) recording: Option<String>,
     pub(crate) began: Option<Began>,
 }
 
-impl Recorded {
+impl DemoStart {
     /// The demo at `path`'s; `None` when it couldn't be read.
     pub(crate) fn read(path: &Path) -> Option<Self> {
         let mut file = std::fs::File::open(path).ok()?;
@@ -178,8 +178,10 @@ impl Recorded {
 }
 
 impl KnownDemos {
-    /// The memory in `file`; empty when it is missing, unreadable or another version's.
+    /// The memory in `file`, read while nobody writes it; empty when it is missing,
+    /// unreadable or another version's.
     pub fn load(file: &Path) -> Self {
+        let _one_at_a_time = lock_or_recover(&STORE);
         Self::load_to_change(file).unwrap_or_default()
     }
 
@@ -219,14 +221,14 @@ impl KnownDemos {
     /// gone or its start can't be read: it isn't remembered.
     pub fn opened(&self, path: &Path, scan: ScannedAs) -> Option<Opened> {
         let stamp = hl_demo_auditor::stamp(path)?;
-        let recorded = match self.at(path, stamp) {
-            Some(known) => Recorded::known(known),
-            None => Recorded::read(path)?,
+        let start = match self.at(path, stamp) {
+            Some(known) => DemoStart::known(known),
+            None => DemoStart::read(path)?,
         };
         Some(Opened {
             path: path.to_path_buf(),
             stamp,
-            recorded,
+            start,
             scan: Some(scan),
         })
     }
@@ -238,8 +240,8 @@ impl KnownDemos {
             path: demo.path.display().to_string(),
             size: demo.stamp.size,
             modified_ns: demo.stamp.modified_ns,
-            recording: demo.recorded.recording,
-            began: demo.recorded.began,
+            recording: demo.start.recording,
+            began: demo.start.began,
             // A file as it was keeps what an earlier scan said of it.
             scan: demo
                 .scan
@@ -403,10 +405,7 @@ fn look(
     opened: bool,
     online_only: &dyn Fn(&Path) -> bool,
 ) -> Lookup {
-    let known = {
-        let _one_at_a_time = lock_or_recover(&STORE);
-        KnownDemos::load(&stores.known)
-    };
+    let known = KnownDemos::load(&stores.known);
     let mut finder = Finder {
         rosters: &RosterCache::load(&stores.rosters),
         known: &known,
@@ -475,23 +474,23 @@ impl Finder<'_> {
         }
         let stamp = hl_demo_auditor::stamp(path)?;
         let entry = self.known.at(path, stamp);
-        let remembered = entry.map(Recorded::known).or_else(|| {
+        let remembered = entry.map(DemoStart::known).or_else(|| {
             let roster = self.rosters.roster_at(path, stamp);
-            roster.map(Recorded::in_roster)
+            roster.map(DemoStart::in_roster)
         });
-        let recorded = match remembered {
-            Some(recorded) => recorded,
+        let start = match remembered {
+            Some(start) => start,
             // Reading one that is only in the cloud would download it.
-            None if self.opened && !(self.online_only)(path) => Recorded::read(path)?,
+            None if self.opened && !(self.online_only)(path) => DemoStart::read(path)?,
             _ => return None,
         };
-        let recording = recorded.recording.clone();
+        let recording = start.recording.clone();
         let scan = demo.scan_of(stamp);
         if entry.is_none_or(|k| scan.is_some() && k.scan.as_ref() != scan) {
             self.learned.push(Opened {
                 path: path.to_path_buf(),
                 stamp,
-                recorded,
+                start,
                 scan: scan.cloned(),
             });
         }

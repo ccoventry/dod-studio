@@ -1,4 +1,5 @@
 use super::*;
+use crate::known_demos::ScannedAs;
 use crate::player_search::recording::ServerStart;
 use crate::player_search::roster::{Roster, RosterPlayer};
 use crate::test_support::Scratch;
@@ -30,13 +31,15 @@ const SECOND_HALF: On = On {
     first_id: 20,
 };
 
+fn steam_id(n: i32) -> String {
+    format!("765611979{n:08}")
+}
+
 fn server(on: On) -> ServerStart {
     ServerStart {
         name: "KTP - Chicago 1".into(),
         spawn_count: on.spawn,
-        user_ids: (0..12)
-            .map(|n| (format!("765611979{n:08}"), on.first_id + n))
-            .collect(),
+        user_ids: (0..12).map(|n| (steam_id(n), on.first_id + n)).collect(),
     }
 }
 
@@ -90,24 +93,34 @@ impl Library {
 
     /// A demo that only Find by Player read.
     fn searched(&mut self, name: &str, on: On, demo_type: DemoType) -> PathBuf {
+        self.searched_as(name, demo_type, 1, Some(server(on)))
+    }
+
+    /// The same of one that goes through `loads` map loads; an older cache has no server.
+    fn searched_as(
+        &mut self,
+        name: &str,
+        demo_type: DemoType,
+        loads: usize,
+        server: Option<ServerStart>,
+    ) -> PathBuf {
         let path = self.file(name);
         let stamp = hl_demo_auditor::stamp(&path).unwrap();
         self.rosters.put_key(&path, stamp, name);
-        let server = server(on);
-        let players = server.user_ids.keys().map(|id| RosterPlayer {
-            steam_id: Some(id.clone()),
-            names: vec![format!("player {id}")],
+        let players = (0..12).map(|n| RosterPlayer {
+            steam_id: Some(steam_id(n)),
+            names: vec![format!("player {n}")],
             recorder: false,
         });
         let roster = Roster {
             demo_type,
             map: MAP.into(),
-            maps: vec![MAP.into()],
+            maps: vec![MAP.into(); loads],
             maps_read: true,
             recording: Some(format!("of {name}")),
             recording_read: true,
             players: players.collect(),
-            server: Some(server),
+            server,
             length_secs: Some(1300.0),
             hltv_name: None,
         };
@@ -116,6 +129,10 @@ impl Library {
     }
 
     fn beside(&mut self, path: &Path, is_hltv: bool) -> Vec<MatchDemo> {
+        self.beside_with(path, is_hltv, 1)
+    }
+
+    fn beside_with(&mut self, path: &Path, is_hltv: bool, loads: usize) -> Vec<MatchDemo> {
         let app = self.dir.path().join("app");
         std::fs::create_dir_all(&app).unwrap();
         let stores = Stores {
@@ -126,7 +143,12 @@ impl Library {
         let memory = serde_json::json!({ "version": 2, "files": self.known });
         std::fs::write(&stores.known, memory.to_string()).unwrap();
         self.rosters.save(&stores.rosters).unwrap();
-        look(&stores, path, is_hltv, &|_| false)
+        let open = OpenDemo {
+            path,
+            is_hltv,
+            loads,
+        };
+        match_demos(&stores, &open)
     }
 
     fn names(&mut self, path: &Path, is_hltv: bool) -> Vec<String> {
@@ -161,7 +183,42 @@ fn an_hltv_demo_that_goes_through_both_halves_is_of_the_second_too() {
 
     assert_eq!(library.names(&first, false), ["hltv.dem"]);
     assert_eq!(library.names(&second, false), ["hltv.dem"]);
-    assert_eq!(library.names(&hltv, true), ["pov_h1.dem", "pov_h2.dem"]);
+    // The project says how many loads the open one goes through.
+    let demos = library.beside_with(&hltv, true, 2);
+    let names: Vec<_> = demos.iter().map(|d| file_name(&d.path)).collect();
+    assert_eq!(names, ["pov_h1.dem", "pov_h2.dem"]);
+}
+
+#[test]
+fn a_whole_match_that_find_by_player_read_is_of_the_second_half_too() {
+    let mut library = Library::new("match_demos_whole_searched");
+    let second = library.scanned("pov_h2.dem", SECOND_HALF, scan(false, 1));
+    library.searched_as("hltv.dem", DemoType::Hltv, 2, Some(server(FIRST_HALF)));
+
+    assert_eq!(library.names(&second, false), ["hltv.dem"]);
+}
+
+#[test]
+fn the_piece_of_a_whole_match_stands_for_it_in_its_own_half() {
+    let mut library = Library::new("match_demos_piece");
+    let first = library.scanned("pov_h1.dem", FIRST_HALF, scan(false, 1));
+    let second = library.scanned("pov_h2.dem", SECOND_HALF, scan(false, 1));
+    library.scanned("hltv.dem", FIRST_HALF, scan(true, 2));
+    library.scanned("hltv_split2_anzio.dem", SECOND_HALF, scan(true, 1));
+
+    assert_eq!(library.names(&first, false), ["hltv.dem"]);
+    assert_eq!(library.names(&second, false), ["hltv_split2_anzio.dem"]);
+}
+
+#[test]
+fn an_older_search_that_kept_no_server_leaves_it_to_the_scan() {
+    let mut library = Library::new("match_demos_older_search");
+    let pov = library.scanned("pov.dem", FIRST_HALF, scan(false, 1));
+    library.searched_as("hltv.dem", DemoType::Hltv, 1, None);
+    assert!(library.beside(&pov, false).is_empty());
+
+    library.scanned("hltv.dem", FIRST_HALF, scan(true, 1));
+    assert_eq!(library.names(&pov, false), ["hltv.dem"]);
 }
 
 #[test]
@@ -215,8 +272,27 @@ fn one_recordings_files_are_one_demo_by_its_best_file_that_is_there() {
     assert_eq!(file_name(&demos[0].path), "whole.dem");
     assert_eq!(demos[0].files.len(), 3);
 
+    // A project can still have it at the path that is gone.
     std::fs::remove_file(whole).unwrap();
-    assert_eq!(library.names(&pov, false), ["a_cut.dem"]);
+    let demos = library.beside(&pov, false);
+    assert_eq!(file_name(&demos[0].path), "a_cut.dem");
+    assert_eq!(demos[0].files.len(), 3);
+}
+
+#[test]
+fn a_damaged_file_that_both_know_comes_after_a_whole_one() {
+    let mut library = Library::new("match_demos_damaged_searched");
+    let pov = library.scanned("pov.dem", FIRST_HALF, scan(false, 1));
+    let damaged = ScannedAs {
+        damaged: true,
+        ..scan(true, 1)
+    };
+    library.searched("damaged.dem", FIRST_HALF, DemoType::Hltv);
+    // Of the recording that the search found in it, and shorter.
+    library.scanned_of("of damaged.dem", "damaged.dem", FIRST_HALF, damaged);
+    library.scanned_of("of damaged.dem", "whole.dem", FIRST_HALF, scan(true, 1));
+
+    assert_eq!(library.names(&pov, false), ["whole.dem"]);
 }
 
 #[test]
@@ -227,6 +303,7 @@ fn nothing_is_said_of_files_that_are_gone_or_studios_own() {
     std::fs::remove_file(gone).unwrap();
     std::fs::create_dir(library.dir.path().join("own")).unwrap();
     library.scanned("own/trimmed.dem", FIRST_HALF, scan(true, 1));
+    library.searched("own/converted.dem", FIRST_HALF, DemoType::Hltv);
 
     assert!(library.beside(&pov, false).is_empty());
 }
@@ -236,15 +313,14 @@ fn a_demo_that_nothing_remembers_is_read_unless_it_is_only_in_the_cloud() {
     let library = Library::new("match_demos_reads");
     let path = library.dir.path().join("fixture.dem");
     std::fs::write(&path, crate::test_support::ci_fixture()).unwrap();
-    let stores = Stores {
-        known: library.dir.path().join("known_demos.json"),
-        rosters: library.dir.path().join("player_search.json"),
-        own_folders: Vec::new(),
+    let stamp = hl_demo_auditor::stamp(&path).unwrap();
+    let began = |in_cloud: bool| {
+        let online_only = move |_: &Path| in_cloud;
+        began_of(&KnownDemos::default(), &path, stamp, &online_only)
     };
-    // One player and bots: too few to tell a match by.
-    assert!(look(&stores, &path, false, &|_| false).is_empty());
-    assert!(look(&stores, &path, false, &|_| true).is_empty());
-    let read = Read::read(&path).unwrap().began.unwrap();
+
+    let read = began(false).unwrap();
     assert_eq!(read.map, MAP);
     assert!(read.server.spawn_count > 0);
+    assert_eq!(began(true), None);
 }

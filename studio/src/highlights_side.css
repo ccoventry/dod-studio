@@ -159,7 +159,7 @@ html.new-ui .highlights-says-damage .detail-damage-warning {
   color: var(--muted);
 }
 
-html.new-ui #detail-pane .highlights-better button[aria-disabled="true"] {
+html.new-ui #detail-pane :is(.highlights-better, .highlights-match) button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
