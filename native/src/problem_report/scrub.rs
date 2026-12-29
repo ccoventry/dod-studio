@@ -427,7 +427,10 @@ impl ProfilesFolder {
     /// it are any program's.
     fn new(parts: &[&str], home_short: Option<&str>) -> Option<Self> {
         // `\\?\E:\...` is the same place as `E:\...`.
-        let parts = parts.strip_prefix(&["?"]).unwrap_or(parts);
+        let parts = parts
+            .strip_prefix(&["?", "UNC"])
+            .or_else(|| parts.strip_prefix(&["?"]))
+            .unwrap_or(parts);
         let (_, above) = parts.split_last()?;
         let (first, after_first) = above.split_first()?;
         let last = after_first.last()?;
@@ -480,7 +483,9 @@ impl ProfilesFolder {
 fn follows_a_network_root(before: &str) -> bool {
     let head = trim_trailing_separators(before);
     let separators = before.len() - head.len();
-    if separators >= 2 && (starts_a_path(head) || ends_with_scheme_or_host(head)) {
+    if separators >= 2
+        && (starts_a_path(head) || ends_with_scheme_or_host(head) || ends_with_flag(head))
+    {
         return true;
     }
     let long_path = head
@@ -634,7 +639,10 @@ fn replace_folder_beside_profile(
 ) -> Option<Replacement> {
     let lead_len = targets.profiles_folder.as_ref()?.len_at(text, at)?;
     let (lead, after) = text[at..].split_at(lead_len);
-    // The user's own goes with the folder right before it.
+    // The user's own is no other account's: the rules after this one take it
+    // with the folder right before it, but for a profile deeper under `Users`
+    // written without its drive's letter and colon, where the logs' next pass
+    // (`user_name`) takes the name.
     if own_name_len(after, targets, FolderLead::Path).is_some() {
         return None;
     }

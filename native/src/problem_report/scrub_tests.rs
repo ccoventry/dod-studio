@@ -336,6 +336,16 @@ fn another_account_beside_a_profile_outside_users_becomes_user() {
             "file:///E:/User%20Profiles/<user>/x",
         ),
         (
+            r"\\server\home\jane",
+            r"-I\\server\home\other",
+            r"-I\\server\home\<user>",
+        ),
+        (
+            r"\\?\UNC\server\home\jane",
+            r"\\server\home\other\x",
+            r"\\server\home\<user>\x",
+        ),
+        (
             r"\\?\E:\Profiles\Jane",
             r"E:\Profiles\Other\x",
             r"E:\Profiles\<user>\x",
@@ -356,7 +366,7 @@ fn a_folder_that_is_no_account_beside_a_profile_outside_users_stays() {
                 // Nothing says that this is the profiles folder.
                 r"/profiles/other/x dod\profiles\other\x",
                 r"F:\Profiles\Other\x E:\Games\Profiles\Other\x",
-                r"E:\Profiles E:\Profiles\ E:\Profiles2\Other\x E:\Profiles\..\x",
+                r"E:\Profiles E:\Profiles\ E:\Profiles2\Other\x E:\Profiles\..\x E:\Profiles\.\x",
             ],
         ),
         // The same folders in the middle of a path.
@@ -365,7 +375,7 @@ fn a_folder_that_is_no_account_beside_a_profile_outside_users_stays() {
             [
                 r#"{"p":"D:\\Games\\server\\home\\maps"}"#,
                 r"C:\\server\\home\\maps\\x",
-                r"C:\server\home\x",
+                r"C:\server\home\x \server\home\maps",
                 r"x\UNC\server\home\maps",
             ],
         ),
