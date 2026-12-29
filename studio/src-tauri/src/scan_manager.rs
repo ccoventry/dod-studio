@@ -377,14 +377,6 @@ fn keying_status_line(done: u32, total: u32) -> String {
     format!("Checking which demos are new: {done} of {total}")
 }
 
-/// [`keying_status_line`] while the demo at `path` is read whole, which takes
-/// seconds on a slow drive.
-fn whole_read_status_line(done: u32, total: u32, path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let checking = keying_status_line(done, total);
-    format!("{checking}, reading all of {name} to tell it from a copy")
-}
-
 /// How deep, and how many entries, a folder scan with "Include subfolders"
 /// walks (#531): so a folder with a deep or huge tree under it cannot turn a
 /// scan into a hang. Hitting either is reported, never silent. The moved-demo
@@ -959,22 +951,22 @@ pub async fn scan_directory_impl(
         let last_keying_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
         let total = list.len() as u32;
         let keyed = std::cell::Cell::new(0);
-        let emit_keying = |status: String| {
+        // `whole`: the demo being read whole, which takes seconds on a slow drive.
+        let emit_keying = |whole: Option<&Path>| {
             events.emit(serde_json::json!({
                 "scanned": 0,
                 "found": 0,
-                "status": status,
+                "status": keying_status_line(keyed.get(), total),
                 "cancelled": false,
                 "keying": true,
+                "reading_whole": whole.and_then(Path::file_name).map(|name| name.to_string_lossy()),
                 "keyed": keyed.get(),
                 "total": total,
             }));
         };
         // Not throttled: one line for each demo read whole.
         let mut whole = WholeFiles::new(crate::audit_manager::key_cache_file(), &cancel_token)
-            .telling(Box::new(|path| {
-                emit_keying(whole_read_status_line(keyed.get(), total, path));
-            }));
+            .telling(Box::new(|path| emit_keying(Some(path))));
         let sorted = skip_known(
             list,
             &known,
@@ -989,7 +981,7 @@ pub async fn scan_directory_impl(
                 if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
                     return;
                 }
-                emit_keying(keying_status_line(done, total));
+                emit_keying(None);
             },
         );
         whole.finish();

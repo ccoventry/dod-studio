@@ -57,9 +57,10 @@ export function noteWhatTheyHold(demos, differing) {
   });
 }
 
-/** Gives a demo scanned again what its file held, while it is the same file. */
+/** Gives a demo scanned again what its file held, while it is the same file. A row from
+ *  before ends were saved has none to compare. */
 export function keepWhatItHeld(demo, previous) {
-  const isSame = ['file_key', 'file_tail', 'modified_unix_secs'].every((key) => (demo[key] ?? null) === (previous[key] ?? null));
+  const isSame = ['file_key', 'modified_unix_secs'].every((key) => (demo[key] ?? null) === (previous[key] ?? null)) && !endsDiffer(demo, previous);
   if (previous.file_full && !demo.file_full && isSame) demo.file_full = previous.file_full;
 }
 

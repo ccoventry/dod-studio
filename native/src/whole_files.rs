@@ -57,7 +57,8 @@ pub struct WholeFiles<'a> {
     /// Told of each file before it is read, which can take seconds.
     on_read: Box<dyn FnMut(&Path) + 'a>,
     presence: FilePresence,
-    /// The files read here and what came of it: one that failed isn't tried again.
+    /// The files read here and what came of it: one that failed isn't tried
+    /// again, nor another read to compare with it.
     read_here: HashMap<PathBuf, (Stamp, Option<ContentHashes>)>,
     reads: Reads,
 }
@@ -120,8 +121,15 @@ impl<'a> WholeFiles<'a> {
     }
 
     fn can_be_told(&mut self, path: &Path) -> bool {
-        self.now(path).is_some()
-            && (self.remembered(path).is_some() || !(self.is_online_only)(path))
+        let Some((name, stamp)) = self.now(path) else {
+            return false;
+        };
+        if let Some((then, hashes)) = self.read_here.get(&name)
+            && *then == stamp
+        {
+            return hashes.is_some();
+        }
+        self.remembered(path).is_some() || !(self.is_online_only)(path)
     }
 
     /// The file at `path` under its one name, as it is now; `None` when it, or
@@ -156,13 +164,6 @@ impl<'a> WholeFiles<'a> {
             return Some(known);
         }
         let (path, before) = self.now(path)?;
-        if self
-            .read_here
-            .get(&path)
-            .is_some_and(|(then, _)| *then == before)
-        {
-            return None;
-        }
         (self.on_read)(&path);
         // Written meanwhile: what was read is neither file.
         let hashes = self

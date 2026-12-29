@@ -39,12 +39,12 @@ const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i
  *   its steps lookOnDisk(demos), takeOut(plans), giveBackSetAside(gift, added, claimed,
  *   { say }), workTotals(plans), and isKept(demo) whether the user chose to keep it.
  *   Also outside, outside_copies.js's, scan(paths, options) queue_scan.js's, and
- *   isBroughtIn(streak) and saveMarks() review_library.js's: whether a highlight's mark,
- *   note and Kill Range are the saved ones, and its sync.
+ *   isBroughtIn(streak) and lookedUp() review_library.js's: whether a highlight's mark,
+ *   note and Kill Range are the saved ones, and the wait for a new demo's.
  */
 export function createCopySwitch({
   getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn, saveMarks,
+  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn, lookedUp,
 }) {
   // betterOf's answers and what they went by. Every card of a draw asks, and each mark
   // draws the list again.
@@ -102,9 +102,11 @@ export function createCopySwitch({
     onMoved(better.streaks);
     const cameIn = (streak) => isBroughtIn(streak) && NOT_SAVED.every((key) => streak[key] === before.highlights.get(streak)?.[key]);
     const goes = brought && !better.streaks.some((streak) => hasWork(streak) && !cameIn(streak));
-    // Its saved marks are saved as they were while it is still here.
-    if (goes) saveMarks();
-    replaceDemos(demos.toSpliced(at, 0, demo).filter((d) => !(goes && d === better)));
+    const both = demos.toSpliced(at, 0, demo);
+    // First with both: each has its saved marks saved as they were, also when the two
+    // have one key and so share them.
+    replaceDemos(both);
+    if (goes) replaceDemos(both.filter((d) => d !== better));
     if (ticked) rows.add(demo.path);
     if (ticked === ONLY_IT) rows.delete(better.path);
     checkedRows.set([...rows]);
@@ -200,6 +202,9 @@ export function createCopySwitch({
       settle: async ([better], options) => {
         isCancelled = options.cancelled;
         row = options.copies?.[0]?.sameAs ?? null;
+        // The good one's saved marks, so its notes and the demo's are joined. Not waited for
+        // while the user is asked about them: that would hold up the next scan.
+        if (better) await lookedUp();
         if (better) settled = settleBrought(demo, better, options);
         return settled ?? { leftOut: [], replaced: [] };
       },
