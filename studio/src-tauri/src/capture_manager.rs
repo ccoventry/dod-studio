@@ -1490,14 +1490,9 @@ pub async fn start_capture_batch_impl(
             );
         }
 
-        // Built from the same flattened walk as the manifest, deliberately
-        // adjacent to it. In OBS mode the engine consumes these positionally as
-        // each block's AUDIO_SYNC marker arrives, so the two orders have to
-        // agree — computing them apart is how they would come to disagree.
-        let obs_take_folders: Vec<std::path::PathBuf> = patch_jobs
-            .iter()
-            .flat_map(|j| j.blocks.iter().map(|b| b.take_folder.clone()))
-            .collect();
+        // In OBS mode the engine points OBS at a clip's own folder before it
+        // records, found by the demo and the clip the game's markers name.
+        let obs_take_folders = native::obs::TakeFolders::of_jobs(&patch_jobs);
         let map_demos = crate::map_builds_manager::map_demos(&patch_jobs);
 
         {
@@ -2111,6 +2106,11 @@ pub async fn start_capture_batch_impl(
                         }
                         EngineEvent::ObsNotRecorded(folder) => {
                             clip_evidence.not_recorded.push(folder);
+                        }
+                        // At most once, as the batch ends: a toast
+                        // (obs_connection_ui.js).
+                        EngineEvent::ObsSetupWaits(warning) => {
+                            let _ = app_emitter.emit("obs_setup_waits", warning);
                         }
                         EngineEvent::ClipReported(clip) => {
                             if let Some(room) = &room {

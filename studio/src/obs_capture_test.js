@@ -110,7 +110,7 @@ export function createObsCaptureTest({ getState, persist }) {
   const precheck = async () => {
     if (isCaptureRunning()) return STRINGS.OBS_TEST.BATCH_RUNNING;
     step(STRINGS.OBS_TEST.CHECKING_OBS);
-    await runObsConnectionTest({ auto: true });
+    await runObsConnectionTest({ auto: true, setUp: false });
     if (!isObsConnected() && !(await launchObsAndRetry())) return STRINGS.OBS_TEST.OBS_NOT_CONNECTED;
     step(STRINGS.OBS_TEST.CHECKING_GAME);
     let gameOpen = false;
