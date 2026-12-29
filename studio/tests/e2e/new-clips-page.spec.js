@@ -82,6 +82,27 @@ test('a tick here is the highlight\'s own, and the main button starts today\'s b
   await expect(page.locator('.highlight-card .streak-select-cb').first()).toBeChecked();
 });
 
+test('a menu whose button was under a message opens with no scroll after the press, which would close it', async ({ page }) => {
+  await bootClips(page);
+  const more = row(page, 'Garand').locator('.clip-more');
+  await more.scrollIntoViewIfNeeded();
+  await more.evaluate((button) => {
+    const { top, left, width, height } = button.getBoundingClientRect();
+    const message = document.createElement('div');
+    message.style.cssText = `position: fixed; z-index: 9999; top: ${top}px; left: ${left}px; width: ${width}px; height: ${height}px;`;
+    document.body.append(message);
+    setTimeout(() => message.remove(), 3000);
+    window.__scrollsAfterPress = 0;
+    document.addEventListener('pointerdown', () => {
+      document.addEventListener('scroll', () => { window.__scrollsAfterPress += 1; }, true);
+    }, { capture: true, once: true });
+  });
+  await openMenu(row(page, 'Garand'));
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__scrollsAfterPress)).toBe(0);
+  await expect(menuItem(page, 'Show in Demos')).toBeVisible();
+});
+
 /** Picks `name` in the ⋯ menu of the clip that holds `text`. */
 async function pick(page, text, name) {
   await openMenu(row(page, text));
@@ -557,7 +578,7 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await named.locator('.kr-end-input').press('Tab');
   await expect(named.locator('.clip-kills')).toContainText('Kills 1–5 of 5');
   await expect(named.locator('.streak-clip-name-input')).toBeFocused();
-  // A press on a button right after typing still counts.
+  // A press on a button right after typing still counts: a plain click, with nothing done before it.
   await named.locator('.kr-start-input').fill('2');
   await named.locator('.clip-more').click();
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–5 of 5');
