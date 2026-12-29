@@ -378,7 +378,10 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 html.new-ui .modal .clips-needs .page-link {
   min-height: 0;
   padding: 0;
-  font-weight: 400;
+}
+
+html.new-ui .modal .clips-needs .page-link:hover:not(:disabled, .primary-btn) {
+  background: none;
 }
 
 /* A long path wraps rather than widening the window. */
@@ -394,12 +397,6 @@ html.new-ui .modal .clips-needs .page-link {
 
 .clips-needs-done .clips-needs-value::before {
   content: '✓ ';
-}
-
-.clips-needs-why {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
 }
 
 .clips-needs-why:not(:empty) {
