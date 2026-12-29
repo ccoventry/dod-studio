@@ -176,6 +176,10 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       },
     });
     node.append(kills, fields, slot, clip.node);
+    // Tab brings a box's caret into sight, which can leave its lower edge under the page's bottom line.
+    node.addEventListener('keyup', ({ key, target }) => {
+      if (key === 'Tab' && target.matches('input, textarea')) target.scrollIntoView({ block: 'nearest' });
+    });
     let noted = { words: '', other: null };
     return {
       node,
