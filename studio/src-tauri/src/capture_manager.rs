@@ -1247,6 +1247,7 @@ fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
         .cancel_token
         .store(false, std::sync::atomic::Ordering::Relaxed);
     manager.stop_cause.clear();
+    crate::takes_recording::batch_claimed();
     manager
         .batch_start
         .set(native::game_handoff::StartState::Preparing);
@@ -1995,6 +1996,7 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::DemoLoading(job_idx, total, clip_count) => {
                             clips.demo_loading(clip_count);
                             records.demo_started(job_idx);
+                            crate::takes_recording::demo_started();
                             after_clip.demo_started(job_idx);
                             let current_demo = demo_name(job_idx);
                             emit_step(
@@ -2053,6 +2055,7 @@ pub async fn start_capture_batch_impl(
                         }
                         EngineEvent::ClipStarted(tick) => {
                             records.clip_started(tick);
+                            crate::takes_recording::clip_started(&manifest_for_listener, records);
                             if let Some(room) = &room {
                                 room.clip_started(tick);
                             }
@@ -2062,6 +2065,7 @@ pub async fn start_capture_batch_impl(
                         }
                         EngineEvent::ClipRecorded(tick) => {
                             records.clip_stopped();
+                            crate::takes_recording::clip_stopped(room.is_some());
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }

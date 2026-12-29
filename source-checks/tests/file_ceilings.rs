@@ -86,8 +86,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
     // Raised to 2089 for #2362, #2535 and #2536 together, each within the old
     // number by itself: when the crash-recovery file is written, where a video
-    // stops short of its take, and a lowered limit on renders at once.
-    ("studio/src-tauri/src/render_manager.rs", 2089),
+    // stops short of its take, and a lowered limit on renders at once. Raised
+    // to 2140: a scan leaves out the takes still being captured (native's
+    // take_writing.rs decides), and a row takes the frame count its render
+    // makes as it starts.
+    ("studio/src-tauri/src/render_manager.rs", 2140),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -123,8 +126,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    // Raised to 1260: a take that never settles is told to the page.
-    ("studio/src-tauri/src/capture_room_manager.rs", 1260),
+    // Raised to 1260: a take that never settles is told to the page. And to
+    // 1262: it says when a clip has settled, before its render is queued, as a
+    // scan leaves out the takes still being captured (takes_recording.rs).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -199,7 +204,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // says a video stops short of its take (the count is in stops_short.rs).
     // Raised again: what renders have claimed on a drive is read beside the
     // ledger's own key.
-    ("native/src/hlcr/renderer.rs", 1242),
+    // And again: a job counts its take's frames once more as it starts
+    // (renderer/recount.rs) and says so.
+    ("native/src/hlcr/renderer.rs", 1246),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

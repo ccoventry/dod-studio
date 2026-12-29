@@ -298,11 +298,13 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
 }
 
 /// #1918 review: the footer and the room made before a batch copy the rows
-/// out with `takes_in`, which hands each its Render Settings rate (`fps`),
-/// never the row's `take_fps`, so `native` decides the rate the render
-/// reads at. A finished row needs no room.
+/// out with `takes_in`, which hands each the rate its render is given
+/// (`render_rate`: the batch's when known, else Render Settings'), so both
+/// are worked out for the frames the render reads. A take whose own file
+/// has a rate is still read at that one, which `native` decides
+/// (`take_meta::render_fps`). A finished row needs no room.
 #[test]
-fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
+fn takes_in_hands_each_row_the_rate_its_render_is_given() {
     let manager = RenderManager::new();
     let mut rendering = ended_job(100, Some(60), false);
     rendering.fps = 300;
@@ -311,7 +313,7 @@ fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
     *lock_or_recover(&manager.jobs) = vec![rendering, finished];
     let takes = manager.takes_in(&["Queued", "Rendering"]);
     assert_eq!(takes.len(), 1, "a finished row needs no room");
-    assert_eq!(takes[0].fps, 300, "Render Settings' rate, not the batch's");
+    assert_eq!(takes[0].fps, 60, "the batch's rate, not Render Settings'");
 }
 
 /// Segment room is only planned for when the setting is on and an
@@ -1156,6 +1158,15 @@ fn a_take_with_no_frame_count_has_no_footage() {
         ended_render_stats(&ended_job(0, Some(300), false), true, Some(1)).footage_ms,
         None
     );
+}
+
+/// A take that grew after its scan logs the footage that was rendered.
+#[test]
+fn a_take_counted_again_logs_all_its_footage() {
+    let jobs = Mutex::new(vec![ended_job(300, Some(300), false)]);
+    note_frames(&jobs, "1", 3000);
+    let stats = ended_render_stats(&lock_or_recover(&jobs)[0], true, Some(1));
+    assert_eq!(stats.footage_ms, Some(10_000));
 }
 
 /// #2006: only the renderer knows it kept segments, so a render it reports
@@ -2541,6 +2552,32 @@ fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
         "{}",
         job.to_view().settings_summary
     );
+}
+
+/// The row says it reads the frames as captured, so its render does: a take
+/// whose file has no rate yet is not read at Render Settings' Source FPS. The
+/// room made for it is worked out at the same rate.
+#[test]
+fn a_take_with_only_its_batchs_rate_renders_at_it() {
+    let rate_of = |take_fps| {
+        let mut job = ended_job(3000, take_fps, false);
+        job.fps = 300;
+        let manager = RenderManager::new();
+        lock_or_recover(&manager.jobs).push(job.clone());
+        let room_rate = manager.takes_in(&["Rendering"])[0].fps;
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        let render_rate = job_config(&RenderConfig::default(), &job, per_job).fps;
+        (render_rate, room_rate)
+    };
+    assert_eq!(rate_of(Some(120)), (120, 120));
+    assert_eq!(rate_of(None), (300, 300));
 }
 
 /// #2010: the batch's rate goes into the recovery file and comes back out
