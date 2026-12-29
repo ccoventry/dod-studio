@@ -1331,7 +1331,7 @@ pub async fn start_capture_batch_impl(
     let project_path = payload.project_path.clone().filter(|p| !p.is_empty());
 
     // ── Convert IPC streaks → native CaptureStreak ────────────────────────────
-    let raw_streaks: Vec<CaptureStreak> = payload
+    let mut raw_streaks: Vec<CaptureStreak> = payload
         .streaks
         .into_iter()
         .map(CaptureStreak::from)
@@ -1404,6 +1404,15 @@ pub async fn start_capture_batch_impl(
             );
         }
 
+        // The hook-run route places each tick by the kills' demo-player times
+        // (#434). A highlight from a project saved before those existed gets
+        // them from a fresh read of its demo, before anything is planned: the
+        // room made, the takes and their plans, and the hook's batch file all
+        // go by them.
+        if patcher_config.hook_runs_batch {
+            crate::hook_batch::refresh_viewdemo_times(&app_handle_clone, &mut raw_streaks);
+        }
+
         // #644: with "Only when space is needed", finished takes make room on
         // the capture drives before build_batch_queue routes blocks to them,
         // once more when a delete failed (#1988). The Capture footer shows
@@ -1444,18 +1453,8 @@ pub async fn start_capture_batch_impl(
             }
         }
 
-        // Kept for the hook-run route, which places each tick by the kills'
-        // demo-player times (#434). A highlight from a project saved before
-        // those existed gets them from a fresh read of its demo first.
-        let planned_streaks = if patcher_config.hook_runs_batch {
-            let mut raw_streaks = raw_streaks.clone();
-            crate::hook_batch::refresh_viewdemo_times(&app_handle_clone, &mut raw_streaks);
-            raw_streaks
-        } else {
-            Vec::new()
-        };
         let (mut patch_jobs, drive_headroom) = match build_batch_queue(
-            raw_streaks,
+            raw_streaks.clone(),
             &patcher_config,
             &std::collections::HashMap::new(),
         ) {
@@ -1545,7 +1544,7 @@ pub async fn start_capture_batch_impl(
         let runtime_batch = if patcher_config.hook_runs_batch {
             match crate::hook_batch::prepare(
                 &patch_jobs,
-                &planned_streaks,
+                &raw_streaks,
                 &patcher_config,
                 &copies.hook_plays,
             ) {
