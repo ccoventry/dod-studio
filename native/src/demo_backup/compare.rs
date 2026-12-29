@@ -7,11 +7,12 @@
 //! unchanged file isn't read again. But a drive can spoil a file and leave its
 //! size and date, so a job can also be asked to read every backup `again`: then
 //! nothing remembered counts, no copy is passed over once another one is the
-//! same, and what an earlier read found says which of the two files changed. No demo is written to, on either side. A
-//! file whose data is only in the cloud isn't read, since that would download
-//! it.
+//! same, and what an earlier read found says which of the two files changed.
+//!
+//! No demo is written to, on either side. A file whose data is only in the
+//! cloud isn't read, since that would download it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -61,6 +62,8 @@ pub enum Found {
     /// Every byte is the demo's.
     Same,
     Different,
+    /// The demo isn't what it was when it was last read, and the copy still is.
+    DemoWentBad,
     /// It can't be read to its end, or is gone.
     Unreadable,
     /// It is the demo itself, by another path.
@@ -85,8 +88,9 @@ pub struct ComparedCopy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CompareReport {
     pub compared: Vec<ComparedCopy>,
-    /// The demos with no copy known to be the same, and one of which nothing was
-    /// learned: in use, only in the cloud, its folder gone.
+    /// What wasn't compared, under its demo, with one line for each copy: in use,
+    /// only in the cloud, its folder gone. A demo that has a copy with every byte
+    /// the same is in it only when all were to be read again.
     pub failed: Vec<FailedDemo>,
     /// The demos with no copy known to be the same that are only in the cloud:
     /// backing one up downloads it first.
@@ -94,9 +98,11 @@ pub struct CompareReport {
     pub cancelled: bool,
     /// Why the job stopped before its last demo: no backup folder is there now.
     pub stopped: Option<String>,
-    /// The files read only from what Windows held of them. For the log.
-    #[serde(skip)]
+    /// The files read only from what Windows held of them.
     pub from_memory: usize,
+    /// The memory file couldn't be written, so a Studio that is closed now
+    /// knows nothing of this.
+    pub not_saved: bool,
 }
 
 /// Where a compare job is.
@@ -151,8 +157,8 @@ impl From<ReadError> for CompareError {
     }
 }
 
-/// Compares each of `request`'s demos with its copies until one is the same
-/// (see the module docs). A file that can't be read is reported and the rest go
+/// Compares each of `request`'s demos with its copies until one is the same, or
+/// with `again` with all of them (see the module docs). A file that can't be read is reported and the rest go
 /// on, unless no backup folder is there any more; `cancel` ends the job at the
 /// next chunk. What was read goes in `cache_file`. Every chunk goes to
 /// `progress`; throttle it at the caller. Logs the start, the end, the copies
@@ -170,7 +176,7 @@ pub fn compare_demos(
     let (roots, backups) = check_folders(&request.folders, &request.backups, &mut own)
         .inspect_err(|e| log_markdown(&messages::compare_not_started(e)))?;
     log_markdown(&match request.again {
-        true => messages::read_again_started(request.demos.iter().map(|d| d.copies.len()).sum()),
+        true => messages::read_again_started(files_of(&request.demos)),
         false => messages::compare_started(request.demos.len()),
     });
     let mut cache = audit_keys::load(cache_file);
@@ -178,6 +184,7 @@ pub fn compare_demos(
     let mut tools = CompareTools {
         in_cloud: &mut |path| cloud.is_online_only(path),
         own,
+        read: &mut ReadWhole::from_drive,
         cache: &mut cache,
         cache_file,
         cancel,
@@ -191,12 +198,23 @@ pub fn compare_demos(
     Ok(report)
 }
 
+/// The backups of `demos`, each once: alike demos share theirs.
+fn files_of(demos: &[DemoAndCopies]) -> usize {
+    let copies: HashSet<_> = demos.iter().flat_map(|d| &d.copies).collect();
+    copies.len()
+}
+
+/// [`ReadWhole::from_drive`], or a test's own.
+pub(super) type ReadFile<'a> =
+    dyn FnMut(&Path, &AtomicBool, &mut dyn FnMut(u64)) -> Result<ReadWhole, ReadError> + 'a;
+
 /// What a compare job works with.
 pub(super) struct CompareTools<'a> {
     /// Whether opening a file would download it.
     pub(super) in_cloud: &'a mut dyn FnMut(&Path) -> bool,
     /// Whether a copy is the demo itself.
     pub(super) own: OwnFolders<'a>,
+    pub(super) read: &'a mut ReadFile<'a>,
     pub(super) cache: &'a mut KeyCache,
     pub(super) cache_file: &'a Path,
     pub(super) cancel: &'a AtomicBool,
@@ -223,13 +241,15 @@ pub(super) fn compare_demos_with(
             ..CompareProgress::default()
         },
         finished_bytes: 0,
-        read_now: HashSet::new(),
+        read_now: HashMap::new(),
     };
+    let mut since_save = 0;
     for (i, (demo, size)) in demos.iter().zip(sizes).enumerate() {
         job.at.demo = i + 1;
         job.at.file = file_name_of(Path::new(&demo.demo));
         job.at.done_bytes = job.finished_bytes;
         (job.tools.progress)(&job.at);
+        let compared = job.report.compared.len();
         match job.compare_one(demo, size) {
             Ok(()) => {}
             Err(Ended::Cancelled) => {
@@ -243,8 +263,12 @@ pub(super) fn compare_demos_with(
             }
         }
         job.finished_bytes += size;
-        if (i + 1) % DEMOS_PER_SAVE == 0 {
+        since_save += 1;
+        // Unknown to a Studio that starts again, a bad copy counts as good.
+        let mut new = job.report.compared[compared..].iter();
+        if since_save == DEMOS_PER_SAVE || new.any(|c| c.found != Found::Same) {
             job.save_cache();
+            since_save = 0;
         }
     }
     if !job.report.cancelled && job.report.stopped.is_none() {
@@ -265,6 +289,30 @@ enum Ended {
 /// What was learned of a copy that isn't the same, with what to say of it.
 type NotTheSame = (Found, String);
 
+/// Why nothing was learned of a copy, and whether that is for its demo.
+struct NotCompared {
+    why: CompareError,
+    for_the_demo: bool,
+}
+
+impl NotCompared {
+    fn for_the_demo(why: CompareError) -> Self {
+        Self {
+            why,
+            for_the_demo: true,
+        }
+    }
+}
+
+impl From<CompareError> for NotCompared {
+    fn from(why: CompareError) -> Self {
+        Self {
+            why,
+            for_the_demo: false,
+        }
+    }
+}
+
 /// One compare job under way.
 struct CompareJob<'a, 't> {
     /// The folders with demos and the backup folders.
@@ -274,8 +322,8 @@ struct CompareJob<'a, 't> {
     at: CompareProgress,
     /// The sizes of the demos before this one.
     finished_bytes: u64,
-    /// The files this job read itself.
-    read_now: HashSet<PathBuf>,
+    /// The files this job read itself, with what was remembered of each before.
+    read_now: HashMap<PathBuf, Option<ReadWhole>>,
 }
 
 /// Which part of a demo's share of the bar reading a file fills.
@@ -297,40 +345,67 @@ impl Part {
 
 impl CompareJob<'_, '_> {
     fn save_cache(&mut self) {
-        audit_keys::save(self.tools.cache, self.tools.cache_file);
+        self.report.not_saved = !audit_keys::save(self.tools.cache, self.tools.cache_file);
     }
 
+    /// Compares `demo` with its copies. A demo that isn't what it was is told
+    /// also when the job ended before a copy was read: its new contents are what
+    /// is remembered now, and the next compare can't tell.
     fn compare_one(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
-        let again = self.tools.again;
-        let mut failure = None;
-        let mut is_backed_up = false;
-        let was = ReadWhole::remembered(Path::new(&demo.demo), self.tools.cache);
-        // A second copy is read only where the first one isn't the same.
-        let parts = if again {
-            demo.copies.len() as u64 + 1
-        } else {
-            2
+        let (compared, failed) = (self.report.compared.len(), self.report.failed.len());
+        let ended = self.compare_copies(demo, size);
+        let by_reading = |c: &ComparedCopy| {
+            matches!(c.found, Found::Same | Found::Different | Found::DemoWentBad)
         };
+        let has_answer = self.report.compared[compared..].iter().any(by_reading);
+        if !has_answer && self.has_changed(Path::new(&demo.demo)) {
+            self.report.failed.insert(
+                failed,
+                FailedDemo {
+                    path: demo.demo.clone(),
+                    why: messages::DEMO_CHANGED.to_string(),
+                },
+            );
+        }
+        ended
+    }
+
+    fn compare_copies(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
+        let again = self.tools.again;
+        let mut failures = Vec::new();
+        let mut is_backed_up = false;
+        // A second copy is read only where the first one isn't the same.
+        let reads = if again { demo.copies.len() } else { 1 };
+        let parts = reads as u64 + 1;
         for (i, copy) in demo.copies.iter().enumerate() {
             check_cancel(self.tools.cancel).map_err(|_| Ended::Cancelled)?;
-            let nth = if again { i as u64 + 1 } else { 1 };
             let of_copy = Part {
-                before: size / parts * nth,
+                before: size / parts * (i.min(reads - 1) as u64 + 1),
                 parts,
                 size,
             };
-            let (found, why) = match self.compare_copy((Path::new(&demo.demo), was), copy, of_copy)
-            {
+            let (found, why) = match self.compare_copy(Path::new(&demo.demo), copy, of_copy) {
                 Ok(Ok(())) => (Found::Same, None),
                 Ok(Err((found, why))) => (found, Some(why)),
-                Err(CompareError::Read(ReadError::Cancelled)) => return Err(Ended::Cancelled),
-                Err(CompareError::FolderGone(_))
-                    if !self.folders.1.iter().any(|b| b.given.is_dir()) =>
-                {
+                Err(NotCompared {
+                    why: CompareError::Read(ReadError::Cancelled),
+                    ..
+                }) => return Err(Ended::Cancelled),
+                Err(NotCompared {
+                    why: CompareError::FolderGone(_),
+                    ..
+                }) if !self.folders.1.iter().any(|b| b.given.is_dir()) => {
                     return Err(Ended::NoBackupFolder);
                 }
-                Err(e) => {
-                    failure = Some(e.to_string());
+                Err(NotCompared { why, for_the_demo }) => {
+                    failures.push(match &why {
+                        CompareError::Read(ReadError::Failed { .. }) => messages::keep_backups(why),
+                        _ => why.to_string(),
+                    });
+                    // Its other copies would fail the same way.
+                    if for_the_demo {
+                        break;
+                    }
                     continue;
                 }
             };
@@ -346,14 +421,32 @@ impl CompareJob<'_, '_> {
                 return Ok(());
             }
         }
-        self.report.failed.extend(failure.map(|why| FailedDemo {
+        let failed = failures.into_iter().map(|why| FailedDemo {
             path: demo.demo.clone(),
             why,
-        }));
+        });
+        self.report.failed.extend(failed);
         if !is_backed_up && (self.tools.in_cloud)(Path::new(&demo.demo)) {
             self.report.in_cloud.push(demo.demo.clone());
         }
         Ok(())
+    }
+
+    /// What was remembered of all of `path` before this job read it.
+    fn before(&self, path: &Path) -> Option<ReadWhole> {
+        match self.read_now.get(path) {
+            Some(before) => *before,
+            None => ReadWhole::remembered(path, self.tools.cache),
+        }
+    }
+
+    /// Whether this job read other contents in `path` than an earlier one.
+    fn has_changed(&self, path: &Path) -> bool {
+        let before = self.read_now.get(path).copied().flatten();
+        let now = ReadWhole::remembered(path, self.tools.cache);
+        before
+            .zip(now)
+            .is_some_and(|(was, now)| was.hashes != now.hashes)
     }
 
     fn read_whole_at(&self, copy: &Path) -> Option<u64> {
@@ -365,37 +458,38 @@ impl CompareJob<'_, '_> {
         entry.full_at
     }
 
-    /// Compares every byte of `copy` with `demo`'s. `was_the_demo` is
-    /// what the demo was when it was read before this job, if it was.
+    /// Compares every byte of `copy` with `demo`'s.
     fn compare_copy(
         &mut self,
-        (demo, was_the_demo): (&Path, Option<ReadWhole>),
+        demo: &Path,
         copy: &str,
         of_copy: Part,
-    ) -> Result<Result<(), NotTheSame>, CompareError> {
+    ) -> Result<Result<(), NotTheSame>, NotCompared> {
         let copy = Path::new(copy);
         let (roots, backups) = self.folders;
-        let demo_root = listed_folder_of(demo, roots)?;
+        let demo_root = listed_folder_of(demo, roots).map_err(NotCompared::for_the_demo)?;
         let backup = listed_folder_of(copy, backups)?;
         // Before minutes go into the demo for a copy that is gone.
         if let Err(e) = std::fs::symlink_metadata(copy) {
             return Ok(Err(unreadable(copy, e)));
         }
-        self.check_not_in_cloud(demo)?;
+        self.check_not_in_cloud(demo)
+            .map_err(NotCompared::for_the_demo)?;
         self.check_not_in_cloud(copy)?;
         if let Some(is_demo) = self.ask_if_the_demo((demo, demo_root), (copy, backup)) {
             return Ok(Err(is_demo));
         }
-        let copy_was = ReadWhole::remembered(copy, self.tools.cache);
         let of_demo = Part {
             before: 0,
             ..of_copy
         };
         let original = self
             .read(demo, of_demo)
-            .map_err(|e| gone_or(e, demo_root))?;
+            .map_err(|e| NotCompared::for_the_demo(gone_or(e, demo_root)))?;
         let there = match self.read(copy, of_copy) {
             Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
+                // An earlier read of it is no proof any more.
+                self.tools.cache.forget(&canonical_unopened(copy));
                 return Ok(Err(unreadable(copy, source)));
             }
             read => read.map_err(|e| gone_or(e, backup))?,
@@ -403,24 +497,23 @@ impl CompareJob<'_, '_> {
         // Reading the other one can take minutes.
         if stamp_unopened(demo) != Some(original.stamp) {
             let changed = ReadError::Changed(demo.to_path_buf());
-            return Err(gone_or(changed, demo_root));
+            return Err(gone_or(changed, demo_root).into());
         }
         if original.hashes == there.hashes {
             return Ok(Ok(()));
         }
-        let was = |read: Option<ReadWhole>| read.map(|read| read.hashes);
-        let why = why_different(
+        let was = |path| self.before(path).map(|read| read.hashes);
+        Ok(Err(why_different(
             copy,
             (original.hashes, there.hashes),
-            was(was_the_demo).zip(was(copy_was)),
-        );
-        Ok(Err((Found::Different, why)))
+            was(demo).zip(was(copy)),
+        )))
     }
 
     /// What this job goes by without reading `path`: an earlier read of all of
     /// it, or with `again` only one of its own.
     fn known(&self, path: &Path) -> Option<ReadWhole> {
-        let counts = !self.tools.again || self.read_now.contains(path);
+        let counts = !self.tools.again || self.read_now.contains_key(path);
         counts
             .then(|| ReadWhole::remembered(path, self.tools.cache))
             .flatten()
@@ -468,11 +561,13 @@ impl CompareJob<'_, '_> {
             return Ok(known);
         }
         let CompareTools {
+            read: read_file,
             cache,
             cancel,
             progress,
             ..
         } = &mut *self.tools;
+        let before = ReadWhole::remembered(path, cache);
         let finished = self.finished_bytes;
         let at = &mut self.at;
         let mut on_bytes = |bytes: u64| {
@@ -480,10 +575,10 @@ impl CompareJob<'_, '_> {
             at.done_bytes = at.done_bytes.max(finished + part.done(bytes));
             progress(at);
         };
-        let read = ReadWhole::from_drive(path, cancel, &mut on_bytes)?;
+        let read = read_file(path, cancel, &mut on_bytes)?;
         self.report.from_memory += usize::from(read.from_memory);
         read.remember(path, cache);
-        self.read_now.insert(path.to_path_buf());
+        self.read_now.insert(path.to_path_buf(), before);
         Ok(read)
     }
 }
@@ -495,23 +590,24 @@ fn why_different(
     copy: &Path,
     now: (ContentHashes, ContentHashes),
     before: Option<(ContentHashes, ContentHashes)>,
-) -> String {
+) -> NotTheSame {
     let copy = copy.display();
     let was = before
         .filter(|(demo, copy)| demo == copy)
         .map(|(demo, _)| demo);
     if was == Some(now.0) {
-        return messages::copy_went_bad(copy);
+        return (Found::Different, messages::copy_went_bad(copy));
     }
     if was == Some(now.1) {
-        return messages::demo_went_bad(copy);
+        return (Found::DemoWentBad, messages::demo_went_bad(copy));
     }
     // What the scan matched them by.
     let ends = |h: ContentHashes| (h.size, h.head, h.tail);
-    match ends(now.0) == ends(now.1) {
+    let why = match ends(now.0) == ends(now.1) {
         true => messages::differs_in_the_middle(copy),
         false => messages::differs_since_the_check(copy),
-    }
+    };
+    (Found::Different, why)
 }
 
 /// Why a read of a file in the listed `folder` failed: a drive pulled out also

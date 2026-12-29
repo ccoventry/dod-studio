@@ -1479,8 +1479,8 @@ export async function scanDemoBackups(folders, backups) {
 }
 
 /** Compares each of `demos` (`[{ demo, copies }]`, paths) with its copies in
- *  full, until one is the same; `again`: reads each of them anew. Resolves `{ compared: [{ demo, copy, found,
- *  read_whole_at, why }], failed: [{ path, why }], in_cloud, cancelled, stopped }`. */
+ *  full, until one is the same, or with `again` with all, read anew. Resolves
+ *  `CompareReport` (native::demo_backup::compare). */
 export async function compareDemoBackups({ demos, folders, backups, again = false }) {
   return invoke("compare_demo_backups", { demos, folders, backups, again })
     .catch((err) => {

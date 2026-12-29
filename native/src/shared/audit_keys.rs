@@ -35,13 +35,15 @@ pub fn load(file: &Path) -> KeyCache {
 }
 
 /// Saves what `cache` learned to `file`. What a failed save leaves out is saved
-/// by the next one, whichever job's that is.
-pub fn save(cache: &mut KeyCache, file: &Path) {
+/// by the next one, whichever job's that is. Whether it was saved.
+pub fn save(cache: &mut KeyCache, file: &Path) -> bool {
     let mut unsaved = lock_or_recover(&UNSAVED);
     if let Some(older) = unsaved.remove(file) {
         cache.take_in(older);
     }
-    match retry_replace_in_use(|| cache.save(file)) {
+    let saved = retry_replace_in_use(|| cache.save(file));
+    let is_saved = saved.is_ok();
+    match saved {
         Ok(None) => {}
         Ok(Some(aside)) => log_markdown(&messages::set_aside(file.display(), aside.display())),
         Err(e) => {
@@ -49,6 +51,7 @@ pub fn save(cache: &mut KeyCache, file: &Path) {
             log_markdown(&messages::not_saved(file.display(), e));
         }
     }
+    is_saved
 }
 
 #[cfg(test)]
@@ -102,7 +105,7 @@ mod tests {
         std::fs::create_dir_all(file.join("held")).unwrap();
         let mut first = load(&file);
         first.remember_contents(&demo, stamp, whole);
-        save(&mut first, &file);
+        assert!(!save(&mut first, &file));
         drop(first);
         std::fs::remove_dir_all(&file).unwrap();
 
@@ -111,7 +114,7 @@ mod tests {
         let mut second = load(&file);
         assert_eq!(second.entry(&demo, stamp).and_then(|e| e.full), Some(9));
         second.put(&demo, stamp, 7);
-        save(&mut second, &file);
+        assert!(save(&mut second, &file));
         let saved = KeyCache::load(&file).entry(&demo, stamp);
         assert_eq!(saved.and_then(|e| e.full), Some(9));
         assert!(!lock_or_recover(&UNSAVED).contains_key(&file));

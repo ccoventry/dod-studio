@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  copyQuestion, copyResultLine, demoState, demosToCompare, countToReadAgain, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 
 const MB = 1024 * 1024;
@@ -36,13 +36,14 @@ describe('a demo\'s state (#1331)', () => {
 
   it('never counts a size match, or one by its ends, as a sure backup', () => {
     const demos = [demo('a', [whole]), demo('e', [ends]), demo('b', [bySize]), demo('c'), demo('d', [], { unreadable: true })];
-    expect(backupTotals(demos)).toEqual({ total: 5, backedUp: 1, looks: 1, sizeOnly: 1, inDoubt: 0, missing: 1, unreadable: 1 });
+    expect(backupTotals(demos)).toEqual({ total: 5, backedUp: 1, looks: 1, sizeOnly: 1, inDoubt: 0, missing: 1, unreadable: 1, wentBad: 0 });
     const S = STRINGS.BACKUPS;
     expect(S.footer(backupTotals(demos))).toBe("Demos checked: 5 | Backed up: 1 | Looks backed up: 1 | Size match: 1 | Not backed up: 1 | Couldn't be read: 1");
     expect(S.checked(backupTotals(demos))).toBe("5 demos: 1 backed up, 1 not backed up, 1 looks backed up, 1 size match, 1 couldn't be read.");
     expect(S.copyNothing({ sizeOnly: 1, looks: 2 })).toMatch(/1 is matched by size only/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 2 })).toMatch(/2 only look backed up\. Compare them in full/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 0 })).toBe('Every demo that could be read has a backup.');
+    expect(S.copyNothing({ sizeOnly: 0, looks: 2, wentBad: 1 })).toBe("1 demo went bad, so it isn't copied (see the list).");
   });
 
   it('says which copies were compared whole', () => {
@@ -220,6 +221,8 @@ describe('Read Backups Again', () => {
     const doubt = { ...late, may_be_demo: true };
     expect(demosToReadAgain([demo('a', [early, late, ends]), demo('b', [ends, bySize]), demo('c', [doubt]), demo('d', [early, doubt])]))
       .toEqual([{ demo: 'a', copies: [early.path, late.path] }, { demo: 'd', copies: [early.path] }]);
+    // Alike demos share theirs.
+    expect(countToReadAgain([demo('a', [early, late]), demo('b', [early])])).toBe(2);
     expect(STRINGS.BACKUPS.againButton(1)).toBe('Read 1 Backup Again');
     expect(STRINGS.BACKUPS.againButton(3)).toBe('Read 3 Backups Again');
   });
@@ -231,14 +234,35 @@ describe('Read Backups Again', () => {
   });
 
   it('says what came of it, however it ended, and how far it is', () => {
-    const of = (found) => ({ demo: 'a', copy: 'x', found });
-    const report = { compared: [of('same'), of('same'), of('different')], failed: [], in_cloud: [], cancelled: false, stopped: null };
-    expect(compareResultLine(report, '8.7 s', true)).toBe('Read again in 8.7 s: 2 backups are still good, 1 copy is no longer a backup (see the list).');
-    expect(compareResultLine({ ...report, compared: [of('same')], failed: [{ path: 'b', why: 'x' }] }, '1.0 s', true))
-      .toBe('Read again in 1.0 s: 1 backup is still good, 1 demo not read (see the list).');
+    const of = (found, copy = 'x', d = 'a') => ({ demo: d, copy, found });
+    const report = { compared: [of('same'), of('same', 'y'), of('same', 'y', 'b'), of('different', 'z')], failed: [], in_cloud: [], cancelled: false, stopped: null };
+    expect(compareResultLine(report, '8.7 s', true)).toBe("Read again in 8.7 s: 2 backups are still good, 1 copy can't be counted on (see the list).");
+    expect(compareResultLine({ ...report, compared: [of('same')], failed: [{ path: 'b', why: 'x' }, { path: 'b', why: 'y' }] }, '1.0 s', true))
+      .toBe('Read again in 1.0 s: 1 backup is still good, 2 files not read (see the list).');
+    expect(compareResultLine({ ...report, compared: [of('same')], from_memory: 2, not_saved: true }, '1.0 s', true))
+      .toBe("Read again in 1.0 s: 1 backup is still good. 2 files were read from Windows' memory: the drive takes no other read. Studio couldn't save what it found. Check the backups again before you close it.");
+    expect(compareResultLine({ ...report, stopped: 'E:\\b is gone.' }, '1.0 s', true)).toBe('E:\\b is gone. What was read by then counts.');
     expect(compareResultLine({ ...report, cancelled: true }, '1.0 s', true)).toBe('Cancelled. What was read by then counts.');
     expect(compareProgressView({ file: 'a.dem', demo: 2, demos: 3, done_bytes: 50 * MB, total_bytes: 200 * MB }, true).text)
-      .toBe('Reading the backups of 2 of 3 again: 50.0 MB of 200.0 MB');
+      .toBe('Reading demo 2 of 3 and its backups again: 50.0 MB of 200.0 MB');
+  });
+
+  it('blames no backup of a demo that went bad, and never backs that demo up', () => {
+    const [a] = afterCompare([demo('a', [early, late])], {
+      compared: [early, late].map((c) => ({ demo: 'a', copy: c.path, found: 'demo_went_bad', read_whole_at: 5, why: 'Keep that copy.' })),
+      failed: [], in_cloud: [], cancelled: false, stopped: null,
+    });
+    expect([demoState(a), a.no_backup, demosToCopy([a])]).toEqual(['missing', ['Keep that copy.', 'Keep that copy.'], []]);
+    expect(backupTotals([a]).wentBad).toBe(1);
+    const line = compareResultLine({ compared: [{ demo: 'a', copy: 'x', found: 'demo_went_bad' }], failed: [] }, '1.0 s', true);
+    expect(line).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep its backup (see the list).');
+  });
+
+  it('names each file that was not read', () => {
+    const [a] = afterCompare([demo('a', [early, late])], {
+      compared: [], failed: [{ path: 'a', why: 'x is only in the cloud.' }, { path: 'a', why: 'y is in use.' }], in_cloud: [], cancelled: false, stopped: null,
+    });
+    expect([demoState(a), a.failed]).toEqual(['whole', 'Not compared: x is only in the cloud. y is in use.']);
   });
 });
 

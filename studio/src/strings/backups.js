@@ -39,7 +39,8 @@ export const BACKUPS_STRINGS = {
     COPY_BUTTON: 'Back Up',
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
-    copyNothing: ({ sizeOnly, looks }) => {
+    copyNothing: ({ sizeOnly, looks, wentBad }) => {
+      if (wentBad) return `${demos(wentBad)} went bad, so ${plural(wentBad, 'it isn\'t', 'they aren\'t')} copied (see the list).`;
       if (sizeOnly) return `Every demo that could be read has a match, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`;
       return looks
         ? `Every demo that could be read has a match, but ${counted(looks, 'only looks', 'only look')} backed up. Compare ${plural(looks, 'it', 'them')} in full to be sure.`
@@ -50,7 +51,7 @@ export const BACKUPS_STRINGS = {
     COMPARE_TITLE: 'Reads the demos that look backed up and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     AGAIN_BUTTON: 'Read Backups Again',
     againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
-    AGAIN_TITLE: 'Reads every backed up demo and its copies again from start to end, to find a file that went bad since. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    AGAIN_TITLE: 'Reads every backed up demo and its copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     SIZE_TOO: 'Also copy size matches',
     SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
     COPY_ASKING: 'Still looking for the backup folders…',
@@ -102,7 +103,7 @@ export const BACKUPS_STRINGS = {
     comparingOne: (demo, of) => `Comparing ${demo} of ${of} with a file that is already there`,
     STARTING_COMPARE: 'Starting…',
     comparingWhole: (demo, of, done, total) => `Comparing ${demo} of ${of} in full: ${done} of ${total}`,
-    readingAgain: (demo, of, done, total) => `Reading the backups of ${demo} of ${of} again: ${done} of ${total}`,
+    readingAgain: (demo, of, done, total) => `Reading demo ${demo} of ${of} and its backups again: ${done} of ${total}`,
     CANCELLING: 'Cancelling…',
     CANCEL_FAILED: "Couldn't cancel. Press Cancel again.",
     CHECK_CANCELLED: 'Cancelled. Nothing was listed.',
@@ -134,16 +135,21 @@ export const BACKUPS_STRINGS = {
       if (failed) parts.push(`${demos(failed)} not compared (see the list)`);
       return `Compared in full in ${elapsed}: ${parts.join(', ')}.`;
     },
-    readAgainAll: ({ same, noBackup, inDoubt, failed, elapsed }) => {
+    readAgainAll: ({ same, wentBad, noBackup, inDoubt, failed, elapsed }) => {
       const parts = [`${counted(same, 'backup is', 'backups are')} still good`];
-      if (noBackup) parts.push(`${counted(noBackup, 'copy is', 'copies are')} no longer a backup (see the list)`);
+      if (wentBad) parts.push(`${demos(wentBad)} went bad, so keep ${plural(wentBad, 'its backup', 'their backups')} (see the list)`);
+      if (noBackup) parts.push(`${counted(noBackup, 'copy', 'copies')} can't be counted on (see the list)`);
       if (inDoubt) parts.push(`${inDoubt} not sure`);
-      if (failed) parts.push(`${demos(failed)} not read (see the list)`);
+      if (failed) parts.push(`${counted(failed, 'file', 'files')} not read (see the list)`);
       return `Read again in ${elapsed}: ${parts.join(', ')}.`;
     },
     AGAIN_CANCELLED: 'Cancelled. What was read by then counts.',
     COMPARE_CANCELLED: 'Cancelled. The demos compared by then stay compared.',
     compareStopped: (why) => `${why} The demos compared by then stay compared.`,
+    againStopped: (why) => `${why} What was read by then counts.`,
+    // Follow any of the lines above.
+    fromMemory: (n) => `${counted(n, 'file was', 'files were')} read from Windows' memory: the drive takes no other read.`,
+    COMPARE_NOT_SAVED: "Studio couldn't save what it found. Check the backups again before you close it.",
 
     // The status line after a copy.
     copied: ({ made, already, failed, elapsed }) => {

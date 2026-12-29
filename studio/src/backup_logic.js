@@ -45,10 +45,11 @@ export function stateTitle(demo) {
 }
 
 /// The demos Back Up copies, in the order they were found: the ones with no
-/// backup or none for sure, and with `sizeToo` those with only a size match.
+/// backup or none for sure, and with `sizeToo` those with only a size match. One
+/// that went bad would only look backed up by its own damaged copy.
 export function demosToCopy(demos, sizeToo = false) {
   const states = ['missing', 'doubt', ...(sizeToo ? ['size'] : [])];
-  return demos.filter((d) => states.includes(demoState(d)));
+  return demos.filter((d) => states.includes(demoState(d)) && !d.went_bad);
 }
 
 /// The demos Compare in Full compares, each with the copies it tries.
@@ -62,6 +63,11 @@ export function demosToCompare(demos) {
 /// The backed up demos, each with all the copies that Read Backups Again reads.
 export function demosToReadAgain(demos) {
   return demos.map((d) => ({ demo: d.path, copies: sureCopies(d).map((c) => c.path) })).filter((d) => d.copies.length);
+}
+
+/// The backups that Read Backups Again reads, each once: alike demos share theirs.
+export function countToReadAgain(demos) {
+  return new Set(demosToReadAgain(demos).flatMap((d) => d.copies)).size;
 }
 
 /// The demos as the table lists them: by state, then as they were found.
@@ -86,6 +92,7 @@ export function backupTotals(demos) {
     inDoubt: count('doubt'),
     missing: count('missing'),
     unreadable: count('unreadable'),
+    wentBad: demos.filter((d) => d.went_bad).length,
   };
 }
 
@@ -166,25 +173,31 @@ export function compareProgressView(p, again = false) {
 }
 
 /** What was `found` of a copy that is no backup of its demo. */
-const NO_BACKUP = ['different', 'unreadable', 'the_demo'];
+const NO_BACKUP = ['different', 'unreadable', 'the_demo', 'demo_went_bad'];
+
+/** What was `found` of a copy whose demo is the damaged one of the two. */
+const WENT_BAD = 'demo_went_bad';
 
 /// The demos after a compare job: a copy with every byte the same counts as
 /// whole and comes first, one that may be the demo is in doubt, and one that is
-/// no backup is taken off, with its reason.
+/// no backup is taken off, with its reason. A demo that went bad says so
+/// (`went_bad`) until the next check, which can't know it any more.
 export function afterCompare(demos, report) {
-  const failures = new Map(report.failed.map((f) => [f.path, f.why]));
+  const failures = new Map();
+  report.failed.forEach((f) => failures.set(f.path, [...(failures.get(f.path) ?? []), f.why]));
   const byDemo = new Map();
   report.compared.forEach((c) => byDemo.set(c.demo, [...(byDemo.get(c.demo) ?? []), c]));
   const inCloud = new Set(report.in_cloud);
   return demos.map((demo) => {
-    const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path)) : demo.failed;
+    const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path).join(' ')) : demo.failed;
     const compared = byDemo.get(demo.path);
     if (!compared) return { ...demo, failed };
     const found = new Map(compared.map((c) => [c.copy, c]));
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const noBackup = compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => c.why);
-    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
+    const wentBad = compared.some((c) => c.found === WENT_BAD);
+    return { ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad: demo.went_bad || wentBad, failed, copies, no_backup: [...(demo.no_backup ?? []), ...noBackup] };
   });
 }
 
@@ -197,14 +210,26 @@ function compareResult(copy, result) {
 }
 
 /// The status line of a finished compare job, or with `again` of one that read
-/// the backups again.
+/// the backups again; alike demos share theirs, so that counts each path once.
 export function compareResultLine(report, elapsed, again = false) {
-  if (report.stopped) return S.compareStopped(report.stopped);
+  const lines = [compareEnd(report, elapsed, again)];
+  if (again && report.from_memory) lines.push(S.fromMemory(report.from_memory));
+  if (report.not_saved) lines.push(S.COMPARE_NOT_SAVED);
+  return lines.join(' ');
+}
+
+function compareEnd(report, elapsed, again) {
+  if (report.stopped) return (again ? S.againStopped : S.compareStopped)(report.stopped);
   if (report.cancelled) return again ? S.AGAIN_CANCELLED : S.COMPARE_CANCELLED;
-  const count = (found) => report.compared.filter((c) => found.includes(c.found)).length;
-  const line = again ? S.readAgainAll : S.comparedAll;
-  return line({
-    same: count(['same']), noBackup: count(NO_BACKUP), inDoubt: count(['may_be_demo']), failed: report.failed.length, elapsed,
+  const all = (found) => report.compared.filter((c) => found.includes(c.found));
+  if (!again) {
+    const failed = new Set(report.failed.map((f) => f.path)).size;
+    return S.comparedAll({ same: all(['same']).length, noBackup: all(NO_BACKUP).length, inDoubt: all(['may_be_demo']).length, failed, elapsed });
+  }
+  const count = (found, what) => new Set(all(found).map((c) => c[what])).size;
+  const bad = NO_BACKUP.filter((found) => found !== WENT_BAD);
+  return S.readAgainAll({
+    same: count(['same'], 'copy'), wentBad: count([WENT_BAD], 'demo'), noBackup: count(bad, 'copy'), inDoubt: count(['may_be_demo'], 'copy'), failed: report.failed.length, elapsed,
   });
 }
 

@@ -5,9 +5,11 @@
 // moved, replaced or deleted (native::demo_backup). A row says Backed up only
 // once every byte of a copy was compared: as Studio makes one, or by Compare in
 // Full for a file that only looks like a copy. It gives the day of that, since
-// a drive can spoil a copy later, and Read Backups Again finds that. A job's result shows as
-// soon as it is known: asking the backup folders' drives again can take a
-// while when one is a network drive that is off, so nothing waits for that.
+// a drive can spoil a copy later, and Read Backups Again finds that.
+//
+// A job's result shows as soon as it is known: asking the backup folders' drives
+// again can take a while when one is a network drive that is off, so nothing
+// waits for that.
 //
 // The two folder lists are saved with the settings (backup_folders.js). A
 // change to either empties the table: what it said was about other folders.
@@ -20,7 +22,7 @@ import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
+  copyQuestion, copyResultLine, countToReadAgain, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
 import { createFolderList } from './folder_list.js';
@@ -182,7 +184,7 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     compareBtn.hidden = looks === 0;
     compareBtn.disabled = !!job;
     compareBtn.textContent = S.compareButton(looks);
-    const again = demosToReadAgain(demos ?? []).reduce((sum, d) => sum + d.copies.length, 0);
+    const again = countToReadAgain(demos ?? []);
     againBtn.hidden = again === 0;
     againBtn.disabled = !!job;
     againBtn.textContent = S.againButton(again);

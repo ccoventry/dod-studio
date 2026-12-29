@@ -74,7 +74,7 @@ pub fn may_be_the_demo(path: impl Display) -> String {
 }
 
 pub fn not_from_scan(path: impl Display) -> String {
-    format!("{path} is not a demo in one of the scanned folders")
+    format!("{path} is not a demo in one of the scanned folders.")
 }
 
 /// The scanned folder a demo is in went away since the scan.
@@ -301,8 +301,16 @@ pub fn copy_went_bad(copy: impl Display) -> String {
 /// Read again, a demo isn't what it was, and its copy is.
 pub fn demo_went_bad(copy: impl Display) -> String {
     format!(
-        "This demo is not what it was when Studio last read it, and {copy} still is: the demo was damaged on its drive, or changed. Keep that copy."
+        "This demo is not what it was when Studio last read it, and {copy} still is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it."
     )
+}
+
+/// Read again, a demo isn't what it was, and no backup was read after it.
+pub const DEMO_CHANGED: &str = "This demo is not what it was when Studio last read it: it was damaged on its drive, or changed. Its backups were not read again, so keep them.";
+
+/// `why` a demo or its copy couldn't be read, on the demo's row.
+pub fn keep_backups(why: impl Display) -> String {
+    format!("{why}. Keep this demo's backups.")
 }
 
 pub fn read_again_started(copies: usize) -> String {
@@ -348,12 +356,15 @@ pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
         (None, true) => "comparing in full cancelled".to_string(),
         (None, false) => "compared in full".to_string(),
     };
-    let (same, different) = (count(Found::Same), count(Found::Different));
+    let (same, different) = (
+        count(Found::Same),
+        count(Found::Different) + count(Found::DemoWentBad),
+    );
     lines.push(format!(
         "[demo backup] {ended} after {}: {same} the same, {different} different, {} unreadable or in doubt, {} not compared",
         duration_text(secs),
         others.len() - different,
-        demos(report.failed.len())
+        counted(report.failed.len(), "file", "files")
     ));
     lines
 }
@@ -505,7 +516,7 @@ mod tests {
                 "[demo backup] no sure backup: of D:/a.dem: E:/2.dem is bad",
                 "[demo backup] not compared: why",
                 "[demo backup] 1 file could only be compared with what Windows holds in memory: the drive takes no other read",
-                "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 unreadable or in doubt, 1 demo not compared",
+                "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 unreadable or in doubt, 1 file not compared",
             ]
         );
         report.cancelled = true;

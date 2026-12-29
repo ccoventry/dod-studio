@@ -292,13 +292,13 @@ test('a backed up demo gives the day, and its backups can be read again', async 
   await page.getByRole('button', { name: 'Read 3 Backups Again' }).click();
   await expect(page.locator('#backup-again-btn')).toBeDisabled();
   await page.evaluate((mb) => window.__mockEmit('demo_backup_compare_progress', { file: 'flash.dem', demo: 1, demos: 2, done_bytes: 40 * mb, total_bytes: 160 * mb }), MB);
-  await expect(status(page)).toContainText('Reading the backups of 1 of 2 again: 40.0 MB of 160.0 MB');
+  await expect(status(page)).toContainText('Reading demo 1 of 2 and its backups again: 40.0 MB of 160.0 MB');
   const same = (d, i) => ({ demo: d.path, copy: d.copies[i].path, found: 'same', read_whole_at: 86400 * 900, why: null });
   await finish(page, 'Compare', {
     compared: [same(flash, 0), same(flash, 1), { ...same(kalt, 0), found: 'different', why: 'The copy was damaged on its drive.' }],
     failed: [], in_cloud: [], cancelled: false, stopped: null,
   });
-  await expect(status(page)).toHaveText(/^Read again in \d+\.\d s: 2 backups are still good, 1 copy is no longer a backup \(see the list\)\.$/);
+  await expect(status(page)).toHaveText(/^Read again in \d+\.\d s: 2 backups are still good, 1 copy can't be counted on \(see the list\)\.$/);
   await expect(rows(page).locator('.backup-state')).toHaveText(['Not backed up', 'Looks backed up', 'Backed up']);
   await expect(rows(page).nth(0).locator('.backup-failed')).toHaveText('The copy was damaged on its drive.');
   await expect(rows(page).locator('.backup-read-on')).toHaveText([await day(86400 * 900)]);
