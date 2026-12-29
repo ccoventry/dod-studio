@@ -19,6 +19,18 @@ use crate::log_markdown;
 use crate::messages::whole_files as messages;
 use crate::sys::cloud_file::CloudCheck;
 
+/// How what two files hold compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// Every byte.
+    Same,
+    /// The same size and start, and something else after it.
+    OtherAfter,
+    /// Another size or start already. One recording's files in the game's two
+    /// protocols do that too (#1553).
+    OtherStart,
+}
+
 /// What the comparisons read, for the activity log.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reads {
@@ -64,17 +76,21 @@ impl<'a> WholeFiles<'a> {
         }
     }
 
-    /// Whether `a` and `b` hold the same bytes, read where that isn't known
-    /// yet. `None` when it can't be told: one can't be read or is only in the
-    /// cloud, or their starts differ, as those of one recording in the
-    /// game's two protocols do (#1553).
-    pub fn are_same(&mut self, a: &Path, b: &Path) -> Option<bool> {
+    /// How what `a` and `b` hold compares, read where that isn't known yet.
+    /// `None` when it can't be told: one can't be read, or is only in the cloud.
+    pub fn compare(&mut self, a: &Path, b: &Path) -> Option<Held> {
         // Neither is read for the other's sake alone.
         if !self.can_be_told(a) || !self.can_be_told(b) {
             return None;
         }
         let (a, b) = (self.hashes_of(a)?, self.hashes_of(b)?);
-        (a.size == b.size && a.head == b.head).then_some(a.full == b.full)
+        Some(if a.size != b.size || a.head != b.head {
+            Held::OtherStart
+        } else if a.full != b.full {
+            Held::OtherAfter
+        } else {
+            Held::Same
+        })
     }
 
     fn can_be_told(&mut self, path: &Path) -> bool {

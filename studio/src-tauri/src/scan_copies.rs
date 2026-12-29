@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use native::moved_demos::KnownDemo;
 use native::utils::demo_hasher::DemoEnd;
-use native::whole_files::WholeFiles;
+use native::whole_files::{Held, WholeFiles};
 use serde::{Deserialize, Serialize};
 
 /// The demo a scanned file is an identical copy of.
@@ -149,7 +149,9 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
 
     /// The queued demos and the files added so far that have the key and end
     /// of the one at `at` and hold something else, when it or the other is
-    /// new: a queued demo is never a copy of another.
+    /// new: a queued demo is never a copy of another. A queued demo's file can
+    /// start in another way than its key says, converted since (#1553): that
+    /// one still goes by its key.
     fn differing_from(&mut self, at: usize) -> Vec<PathBuf> {
         let file = &self.files[at];
         if !file.has_twin {
@@ -179,7 +181,7 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
         let own = file.path.clone();
         others
             .into_iter()
-            .filter(|other| self.whole.are_same(&own, other) == Some(false))
+            .filter(|other| self.whole.compare(&own, other) == Some(Held::OtherAfter))
             .collect()
     }
 
@@ -435,6 +437,21 @@ mod tests {
                 ("bad too.dem".into(), "bad.dem".into(), true),
                 ("good.dem".into(), "a.dem".into(), true)
             ]
+        );
+    }
+
+    #[test]
+    fn a_queued_demo_converted_since_still_goes_by_its_key() {
+        let dir = Scratch::new("copies_converted");
+        let (original, _) = file(&dir, "a.dem", &long());
+        let row = queued(&original);
+        let mut converted = long();
+        converted[8] ^= 1;
+        std::fs::write(&original, converted).unwrap();
+        let before = [file(&dir, "before.dem", &long())];
+        assert_eq!(
+            copies_beside(&[row], &before, &[]),
+            (vec![("before.dem".into(), "a.dem".into(), true)], vec![])
         );
     }
 
