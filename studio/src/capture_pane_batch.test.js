@@ -39,7 +39,7 @@ globalThis.document = {
 };
 globalThis.window = { addEventListener() {} };
 
-const { initCaptureUI, isCaptureBusy, isCaptureRunning } = await import('./capture_pane.js');
+const { initCaptureUI, isCaptureBusy, isCaptureCancelled, isCaptureRunning } = await import('./capture_pane.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueScan } = await import('./queue_scan.js');
@@ -170,13 +170,44 @@ describe('a Start refused because a batch runs', () => {
 });
 
 describe('Cancel Batch', () => {
-  it('counts the batch as running until the game has closed and its takes are checked', async () => {
+  const answered = () => new Promise((resolve) => { setTimeout(resolve, 0); }); // the cancel's answer
+
+  it('counts the batch as running, and cancelled, until the game has closed and its takes are checked', async () => {
     await startBatch();
+    expect(isCaptureCancelled()).toBe(false);
     await cancel.click();
-    await new Promise((resolve) => { setTimeout(resolve, 0); }); // the cancel's answer
+    await answered();
     expect(ipc.calls.some(([name]) => name === 'cancel_capture_batch')).toBe(true);
-    expect(isCaptureRunning()).toBe(true);
+    expect([isCaptureRunning(), isCaptureCancelled()]).toEqual([true, true]);
     await send('capture_status', { running: false, cancelled: true });
-    expect(isCaptureRunning()).toBe(false);
+    expect([isCaptureRunning(), isCaptureCancelled()]).toEqual([false, false]);
+    await startBatch();
+    expect([isCaptureRunning(), isCaptureCancelled()]).toEqual([true, false]);
+  });
+
+  it('is remembered when pressed before the batch has reported', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    await start.click();
+    await cancel.click();
+    await answered();
+    await send('capture_status', { running: true, stage: 'preparing', index: 0, total: 0 });
+    expect(isCaptureCancelled()).toBe(true);
+  });
+
+  it('is forgotten when the cancel itself failed, or the batch was refused after it', async () => {
+    await startBatch();
+    ipc.answers.cancel_capture_batch = async () => { throw new Error('no answer'); };
+    await cancel.click();
+    await answered();
+    expect(isCaptureCancelled()).toBe(false);
+    await send('capture_status', { running: false, cancelled: true });
+
+    delete ipc.answers.cancel_capture_batch;
+    ipc.answers.start_capture_batch = async () => { await cancel.click(); throw new Error('No streaks.'); };
+    await start.click();
+    await answered();
+    delete ipc.answers.start_capture_batch;
+    await startBatch();
+    expect(isCaptureCancelled()).toBe(false);
   });
 });

@@ -1492,6 +1492,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           showToast(STRINGS.CAPTURE.startBatchError(err), "error");
           // Refused as another batch runs: Cancel and the close question are that one's.
           if (captureProgress.isRunning()) return;
+          cancelAsked = false;
           if (cancelBtn) cancelBtn.disabled = true;
           capturingInFlight = false;
           // The batch never started, so the reminder must not be left standing.
@@ -1506,14 +1507,15 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       if (cancelCutOffRepairs()) { cancelBtn.disabled = true; return; }
       showToast(STRINGS.CAPTURE.CANCELLING_BATCH_TOAST, "info");
       cancelBtn.disabled = true;
+      cancelAsked = true;
       cancelCaptureBatch()
         .then(() => {
           capturingInFlight = false;
-          cancelAsked = captureProgress.isRunning();
           refreshLaunchGuard();
         })
         .catch((err) => {
           console.error("IPC Execution Error (cancel_capture_batch):", err);
+          cancelAsked = false;
           capturingInFlight = false;
           refreshLaunchGuard();
         });
