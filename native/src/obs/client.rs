@@ -393,31 +393,22 @@ impl ObsClient {
 
         let mut warnings = Vec::new();
         if canvas_width != game_width as i64 || canvas_height != game_height as i64 {
-            warnings.push(format!(
-                "OBS canvas is {canvas_width}x{canvas_height} but the game renders at \
-                 {game_width}x{game_height}. The capture is scaled onto the canvas and scaled \
-                 again to the output, which throws away detail for nothing. Set Settings -> \
-                 Video -> Base (Canvas) Resolution to {game_width}x{game_height}."
+            warnings.push(crate::messages::obs_preflight::canvas_not_the_games_size(
+                (canvas_width, canvas_height),
+                (game_width, game_height),
             ));
         }
         if output_width != canvas_width || output_height != canvas_height {
-            warnings.push(format!(
-                "OBS output is {output_width}x{output_height} against a {canvas_width}x\
-                 {canvas_height} canvas, so every frame is rescaled. Matching them avoids it."
+            warnings.push(crate::messages::obs_preflight::output_not_the_canvas_size(
+                (output_width, output_height),
+                (canvas_width, canvas_height),
             ));
         }
         if fps > 0.0 && fps < 60.0 {
-            warnings.push(format!(
-                "OBS output is {fps:.0} fps. On this path OBS's rate is the clip's rate — \
-                 HLAE's capture FPS does not apply — so 60 is usually the sensible floor."
-            ));
+            warnings.push(crate::messages::obs_preflight::low_frame_rate(fps));
         }
         if stream["outputActive"].as_bool().unwrap_or(false) {
-            warnings.push(
-                "OBS is streaming. Driving its recorder during a live stream is not something \
-                 dod-studio should do uninvited; stop the stream or use a different capture mode."
-                    .to_string(),
-            );
+            warnings.push(crate::messages::obs_preflight::STREAMING.to_string());
         }
         warnings.extend(self.output_settings_warnings());
 
@@ -590,13 +581,7 @@ impl ObsClient {
                 .profile_param("AdvOut", "RecType")
                 .is_some_and(|t| t == "FFmpegOutput")
         {
-            warnings.push(
-                "OBS is in Custom Output (FFmpeg) mode. Per-block routing does not work there \
-                 — `SetRecordDirectory` only steers the standard output, measured — so every \
-                 block would be written to the same path. Switch Output -> Recording back to \
-                 Standard for this capture mode."
-                    .to_string(),
-            );
+            warnings.push(crate::messages::obs_preflight::CUSTOM_FFMPEG_OUTPUT.to_string());
         }
 
         if let Some(container) = self.profile_param(category, "RecFormat2") {
@@ -608,11 +593,7 @@ impl ObsClient {
             // variants lose nothing at all, which is still worth having, but
             // this is a preference and not the disaster it is usually called.
             if matches!(container.as_str(), "mp4" | "mov") {
-                warnings.push(format!(
-                    "OBS is recording to {container}. If OBS is killed mid-batch that block is \
-                     recoverable but cut short, with its last moment damaged. MKV or hybrid MP4 \
-                     lose nothing instead — dod-studio keeps whatever container OBS wrote."
-                ));
+                warnings.push(crate::messages::obs_preflight::plain_container(container));
             }
         }
 
@@ -623,11 +604,7 @@ impl ObsClient {
             .profile_param(category, "RecSplitFile")
             .is_some_and(|v| v == "true")
         {
-            warnings.push(
-                "OBS has automatic file splitting enabled. Any block long enough to split \
-                 would keep only its final piece. Turn it off in Output -> Recording."
-                    .to_string(),
-            );
+            warnings.push(crate::messages::obs_preflight::FILE_SPLITTING.to_string());
         }
 
         warnings
