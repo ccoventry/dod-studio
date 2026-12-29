@@ -21,6 +21,7 @@ const BELOW_FOCUS_PX = 4;
  * @param {(row: Element) => ({ label: string, items: Array } | null)} menuOf
  *   the row's menu (context_menu.js's `open`, its `onClose` included), or null
  *   for a row without one
+ * @returns {{ open: Function, close: Function, isOpen: Function }}  the menu itself
  */
 export function startRowMenu(list, selector, menuOf) {
   const menu = createContextMenu();
@@ -52,4 +53,5 @@ export function startRowMenu(list, selector, menuOf) {
     const box = e.target.getBoundingClientRect();
     if (open(e, { x: box.left, y: box.bottom + BELOW_FOCUS_PX }, true)) keyAt = performance.now();
   });
+  return menu;
 }

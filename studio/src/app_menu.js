@@ -25,6 +25,9 @@ const MENU_KEYS_CLASS = 'menu-keys';
 // On Open Recent's row while the keys hold its submenu open (#2060).
 export const SUBMENU_OPEN_CLASS = 'submenu-open';
 
+/** Sent on the document to close the open menu, as picking one of its items does. */
+export const CLOSE_MENU_EVENT = 'app-menu-close';
+
 /** Sent on a `.menu-dropdown` each time it opens, from a click, the mouse
  *  moving over from the other open menu, or Alt + its letter, so a menu's
  *  contents can be brought up to date however it was opened (#2060). */
@@ -387,6 +390,7 @@ export function initAppMenu() {
   }
 
   document.addEventListener('click', () => closeAll());
+  document.addEventListener(CLOSE_MENU_EVENT, () => closeOpenMenu(focusBeforeKeys));
   startOpenMenuKeys({
     win: window,
     doc: document,

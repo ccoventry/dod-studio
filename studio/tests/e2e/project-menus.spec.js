@@ -32,18 +32,73 @@ async function openRecent(page) {
   await expect(row(page, 'gone')).toHaveClass(/missing/);
 }
 
-test('a line of Open Recent stays in sight beside its menu, and Remove from list takes it off without opening it', async ({ page }) => {
+test('a line of Open Recent stays in sight beside its menu, and Remove from List takes it off without opening it', async ({ page }) => {
   await boot(page);
   await openRecent(page);
   await row(page, 'monday').click({ button: 'right' });
   await expect(menu(page)).toHaveAccessibleName('Actions for monday.dodstudio');
-  await item(page, 'Remove from list').hover();
+  await item(page, 'Remove from List').hover();
   await expect(row(page, 'monday')).toBeVisible();
-  await item(page, 'Remove from list').click();
+  await item(page, 'Remove from List').click();
   await expect(menu(page)).toHaveCount(0);
   await expect(file(page)).not.toHaveClass(/open/);
   await expect(page.locator('.recent-project-item')).toHaveCount(1);
   expect(await calls(page, 'load_project_session')).toEqual([]);
+});
+
+test('after Esc the list goes on: by the arrows, and shut by the mouse on another item', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'monday').click({ button: 'right' });
+  await page.keyboard.press('Escape');
+  await expect(row(page, 'monday')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row(page, 'gone')).toBeFocused();
+  await page.locator('#save-project-btn').hover();
+  await expect(row(page, 'gone')).toBeHidden();
+  await expect(file(page)).toHaveClass(/open/);
+});
+
+test('a pick by key closes File, and the line is not opened', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'monday').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MONDAY);
+  await expect(file(page)).not.toHaveClass(/open/);
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'load_project_session')).toEqual([]);
+});
+
+test('the menu goes when its list does, and a dimmed item closes neither', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'gone').click({ button: 'right' });
+  await item(page, 'Open Folder in Explorer').click({ force: true });
+  await expect(menu(page)).toHaveCount(1);
+  await expect(file(page)).toHaveClass(/open/);
+  await page.keyboard.press('Alt+f');
+  await expect(menu(page)).toHaveCount(0);
+  await expect(file(page)).toHaveClass(/open/);
+});
+
+test('a list drawn again under the menu gives the focus to the same line', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await page.locator('#file-menu-btn').click();
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.files_exist = ({ paths }) => new Promise((resolve) => { window.__answer = () => resolve(paths.map(() => true)); });
+  });
+  await page.locator('#file-menu-btn').click();
+  await page.locator('#recent-projects-menu').hover();
+  await row(page, 'monday').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.evaluate(() => window.__answer());
+  await expect(row(page, 'gone')).not.toHaveClass(/missing/);
+  await page.keyboard.press('Escape');
+  await expect(row(page, 'monday')).toBeFocused();
 });
 
 test('a session file that is gone has no folder to show, and its path can still be copied', async ({ page }) => {
