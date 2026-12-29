@@ -12,8 +12,9 @@ vi.mock('./same_highlight.js', async (original) => {
 
 import { createQueueCoveredDemos } from './queue_covered_demos.js';
 import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
-import { createReviewLibrary } from './review_library.js';
+import { createReviewLibrary, highlightId, libraryEntry } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
+import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 
@@ -21,7 +22,7 @@ const damage = { read_up_to_secs: 700, bytes_unread: 9_000_000, reason: 'a gap' 
 const stickOf = (ks, extra = {}) => demoOf('stick', ks, { file_key: '200-stick', playback_frames: 40000, damage, ...extra });
 const wholeOf = (ks, extra = {}) => demoOf('whole', ks, { file_key: '200-whole', ...extra });
 
-function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {}, isBroughtIn } = {}) {
+function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {}, isBroughtIn, saveMarks } = {}) {
   const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [], scans: [], tookBack: 0, refused: [], told: 0 };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
@@ -47,6 +48,7 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
       opened: vi.fn(), refuse: (demo, path) => { t.refused.push([demo.name, path]); }, tell: () => { t.told += 1; }, onChange: () => () => {},
     },
     isBroughtIn,
+    saveMarks,
     // `sameAs`: the row it is a copy of; `afterScan`: what the user answers about that.
     scan: async ([path], { besides, settle }) => {
       t.scans.push([path, besides.name]);
@@ -58,6 +60,7 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
       }
       t.demos.push(demo);
       t.onLook?.();
+      await t.beforeSettle?.();
       t.settled = await settle([demo], { takeBackMarks: (n) => { t.tookBack += n; }, cancelled: t.cancelled });
       return true;
     },
@@ -337,21 +340,48 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
     expect(t.names()).toEqual(['other.dem', 'stick.dem', 'whole.dem']);
   });
 
-  it('Undo takes it out though saved marks came in with it, and the switch\'s mark went over one', async () => {
-    const stick = stickOf([marked(1, { notes: 'mine' })]);
-    const whole = wholeOf([marked(1, { curation: 'Skip' }), marked(2, { curation: 'Keep' })]);
-    const cameIn = new Map(whole.streaks.map((s) => [s, s.curation]));
-    const t = bring(stick, whole, { isBroughtIn: (s) => cameIn.get(s) === s.curation && !s.notes });
-    await t.copies.switchCopy(stick);
-    expect(whole.streaks[0].notes).toBe('mine');
-    t.toasts.at(-1).undo();
-    expect(t.names()).toEqual(['other.dem', 'stick.dem']);
+  describe('with saved marks on the copy that came in', () => {
+    // review_library.js itself, with a note saved for the first highlight and a mark for the second.
+    async function broughtWithMarks(change = () => {}) {
+      const stick = stickOf([marked(1, { curation: 'Keep', notes: 'mine' })]);
+      const whole = wholeOf([1, 2]);
+      [stick, whole].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));
+      const saved = wholeOf([1, 2]).streaks;
+      Object.assign(saved[0], { notes: 'saved note' });
+      Object.assign(saved[1], { curation: 'Keep' });
+      const store = { '200-whole': { highlights: Object.fromEntries(saved.map((s) => [highlightId(s), libraryEntry(s)])) } };
+      const bridge = {
+        get: async (keys) => Object.fromEntries(keys.filter((k) => store[k]).map((k) => [k, structuredClone(store[k])])),
+        update: async (key, name, entries) => { store[key] = { highlights: { ...store[key]?.highlights, ...structuredClone(entries) } }; },
+      };
+      let t = null;
+      const library = createReviewLibrary({ getDemos: () => t.demos, hasProjectFile: () => false, bridge, saveDelayMs: 0, log: () => {} });
+      t = bring(stick, whole, { isBroughtIn: library.isBroughtIn, saveMarks: library.sync, markDirty: () => library.sync() });
+      library.noteLoaded();
+      t.onLook = () => { t.lookedUp = library.sync(); };
+      t.beforeSettle = () => t.lookedUp;
+      await t.copies.switchCopy(stick);
+      expect(whole.streaks.map((s) => [s.curation, s.notes])).toEqual([['Keep', expect.stringMatching(/saved note[^]*mine/)], ['Keep', undefined]]);
+      library.sync();
+      await library.flush();
+      expect(store['200-whole'].highlights[highlightId(saved[0])].notes).toMatch(/mine/);
+      change(whole.streaks[1], t);
+      t.toasts.findLast((toast) => toast.undo).undo();
+      await library.flush();
+      return { names: t.names(), notes: Object.values(store['200-whole'].highlights).map((e) => [e?.curation, e?.notes]) };
+    }
 
-    const again = bring(stick, whole, { isBroughtIn: (s) => cameIn.get(s) === s.curation && !s.notes });
-    await again.copies.switchCopy(stick);
-    whole.streaks[1].curation = 'Maybe';
-    again.toasts.at(-1).undo();
-    expect(again.names()).toEqual(['other.dem', 'stick.dem', 'whole.dem']);
+    it('Undo takes it out again, and they are saved as they were', async () => {
+      expect(await broughtWithMarks()).toEqual({ names: ['other.dem', 'stick.dem'], notes: [[undefined, 'saved note'], ['Keep', undefined]] });
+    });
+
+    it('Undo keeps it once one of them has other work', async () => {
+      const works = [{ curation: 'Maybe' }, { clipName: 'opener' }, { selected: true }, { status: HIGHLIGHT_STATUS.CAPTURED }, { notes: 'new' }];
+      for (const work of works) {
+        const { names } = await broughtWithMarks((streak) => Object.assign(streak, work));
+        expect([work, names]).toEqual([work, ['other.dem', 'stick.dem', 'whole.dem']]);
+      }
+    });
   });
 
   it('says it once when the project has that very demo and its file is missing', async () => {

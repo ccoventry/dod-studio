@@ -354,6 +354,13 @@ describe('a demo and a copy with its start and another end (#1972)', () => {
     expect(leaving([whole, bad], { added: new Set([whole]) })).toEqual([]);
   });
 
+  it('so do two that end the same and were read whole and differ (#1584)', () => {
+    const [good, inside] = [twin('m4', 'e1', { file_full: 'a' }), twin('m4 bad', 'e1', { file_full: 'b' })];
+    expect(leaving([good, inside], { added: new Set([good]) })).toEqual([]);
+    expect(leaving([good, inside], { added: new Set([inside]) })).toEqual([]);
+    expect(leaving([good, { ...inside, damage: cutEnd }])).toEqual(['m4 bad.dem']);
+  });
+
   it('the damaged one leaves when the scan says which it is', () => {
     expect(leaving([whole, twin('m4 bad', 'e2', { damage: cutEnd })])).toEqual(['m4 bad.dem']);
   });
