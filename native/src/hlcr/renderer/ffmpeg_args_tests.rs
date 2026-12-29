@@ -312,6 +312,11 @@ fn each_take_shape_has_its_inputs() {
             clip(ClipType::Single, "all", Some("sound.wav"), None, None),
             format!("{bmp_in} all/%05d.bmp -i sound.wav"),
         ),
+        // FFmpeg reads a lone `%` as part of the number.
+        (
+            clip(ClipType::Single, "100% hud", Some("sound.wav"), None, None),
+            format!("{bmp_in} 100%% hud/%05d.bmp -i sound.wav"),
+        ),
         (
             clip(
                 ClipType::HudOnly,

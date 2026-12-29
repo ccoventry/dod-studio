@@ -37,6 +37,7 @@ use analysis::fnv1a::Fnv1a;
 use super::ffmpeg_args::{Encode, FileTags, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
 /// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
 /// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
@@ -270,7 +271,7 @@ impl SegmentArgs<'_> {
             .map(
                 |folder| match (self.plan.pictures, clip.video_file.as_deref()) {
                     (Pictures::Video, Some(video)) => format!("{folder}/{video}"),
-                    _ => format!("{folder}/%05d.bmp"),
+                    _ => sequence_pattern(folder, 5, "bmp"),
                 },
             )
             .collect()

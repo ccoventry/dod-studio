@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
 /// The HUD pass's merge: the HUD's colour (input 0) with the matte HLAE
 /// writes into the red channel of `hudalpha` (input 1).
@@ -327,8 +328,8 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
             reason = "the clip was checked for a wav file or no sound earlier in this build"
         )]
         let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
-        let hud_color_input = format!("{}/%05d.bmp", clip.img_folder);
-        let hud_alpha_input = format!("{}/%05d.bmp", alpha_folder);
+        let hud_color_input = sequence_pattern(&clip.img_folder, 5, "bmp");
+        let hud_alpha_input = sequence_pattern(alpha_folder, 5, "bmp");
         push(&[
             // Skip probe/analyze on known BMP sequences. No input
             // `-thread_queue_size`: FFmpeg 9 refuses it on an input.
@@ -365,7 +366,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         )]
         let sound =
             sound.expect("admitted by take_shape_is_renderable: BMP takes have a wav or no sound");
-        let img_input = format!("{}/%05d.bmp", clip.img_folder);
+        let img_input = sequence_pattern(&clip.img_folder, 5, "bmp");
         push(&[
             // Skip probe/analyze on known BMP sequences.
             "-probesize",
