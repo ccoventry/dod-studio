@@ -280,6 +280,26 @@ fn takes_stay_apart_and_at_normal_speed_at_any_frame_rate() {
     );
 }
 
+/// A highlight from an old project has its take planned from the times the
+/// batch reads again for it (`viewdemo_refresh`), like any other.
+#[test]
+fn a_highlight_given_its_times_by_a_fresh_read_has_a_planned_take() {
+    let fresh = uneven_pair(9.5, 1.15);
+    let mut old = fresh.clone();
+    for streak in &mut old {
+        streak.viewdemo_times.clear();
+    }
+    let demo = old[0].source_demo.clone();
+    let root = Scratch::new("refreshed_plan");
+    let config = rolls_config(&root, CaptureMode::FrameSequence, DEFAULT_ROLLS);
+
+    crate::patch::viewdemo_refresh::fill_times(&mut old, &demo, &fresh);
+    let (jobs, _) = build_golden_batch(&old, &config);
+
+    assert_eq!(jobs[0].blocks.len(), 1, "one take, cut on the clock");
+    assert!(jobs[0].blocks[0].plan.is_some());
+}
+
 /// The clock starts again at a map change, so it can't say the clips on
 /// either side of one are close.
 #[test]
