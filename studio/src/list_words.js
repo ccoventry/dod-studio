@@ -15,19 +15,25 @@ const swaps = (name) => [
   [/^Queue is\b/, `The ${name} is`],
 ];
 
-// Put inside "queue" in what a text is given, a demo's name or path, so that no swap finds it.
-const MARK = '\uE000';
-const protect = (value) => {
-  if (typeof value === 'string') return value.replace(/queue/gi, (word) => word[0] + MARK + word.slice(1));
-  if (Array.isArray(value)) return value.map(protect);
+/** `value`, a text or what holds some, with `change` made to each text in it. */
+const eachText = (value, change) => {
+  if (typeof value === 'string') return change(value);
+  if (Array.isArray(value)) return value.map((inner) => eachText(inner, change));
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, protect(inner)]));
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, eachText(inner, change)]));
   }
   return value;
 };
 
+// Stand in for the q of "queue" in what a text is given, a demo's name or path, so that
+// no swap finds it. One character for one, so a text that cuts a long name cuts it alike.
+const LOWER_Q = '\uE000';
+const UPPER_Q = '\uE001';
+const protect = (given) => eachText(given, (text) => text.replace(/q(?=ueue)/gi, (q) => (q === 'q' ? LOWER_Q : UPPER_Q)));
+
 /** `text` with the demo queue called `name`; the render queue ("Clear Queue") keeps its own. */
-const asList = (text, name) => swaps(name).reduce((said, [from, to]) => said.replace(from, to), text).replaceAll(MARK, '');
+const asList = (text, name) => swaps(name).reduce((said, [from, to]) => said.replace(from, to), text)
+  .replaceAll(LOWER_Q, 'q').replaceAll(UPPER_Q, 'Q');
 
 /** Whether `key` names a line for the activity log, which stays as today's. */
 const isLog = (key) => /log$/i.test(key);
@@ -46,10 +52,7 @@ export function withListWords(instead, areas) {
     Object.entries({ ...texts, ...instead[area] }).forEach(([key, text]) => {
       if (isLog(key)) return;
       if (typeof text === 'function') {
-        said[area][key] = (...args) => {
-          const answer = text(...args.map(protect));
-          return typeof answer === 'string' ? asList(answer, name) : answer;
-        };
+        said[area][key] = (...args) => eachText(text(...args.map(protect)), (answer) => asList(answer, name));
       } else if (typeof text === 'string' && asList(text, name) !== text) {
         said[area][key] = asList(text, name);
       }

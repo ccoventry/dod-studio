@@ -109,11 +109,20 @@ describe('the Demos page\'s words in the new look', () => {
     });
   });
 
+  it('reach the texts of a question with a title and a message', () => {
+    expect(INSTEAD.REPAIR.repairFirstOffer(1, 1, false, 1).message).toContain('add it to the list again');
+    expect(INSTEAD.SAME_HIGHLIGHT.undoGone('a', 'b')).toContain('the list changed since');
+    expect(INSTEAD.BATCH_CATCH_UP.NOTHING_TO_MARK).toContain('are in the open project, or');
+  });
+
   it('never change a demo\'s name, a path or a heading', () => {
     const { WORKSPACE } = INSTEAD;
     expect(WORKSPACE.removeDemoConfirm('from the queue.dem')).toMatch(/^Remove "from the queue\.dem" from the list\?/);
     expect(WORKSPACE.missingBadgeTitle('D:/the queue/a.dem')).toContain('D:/the queue/a.dem');
     expect(WORKSPACE.groupHeader('The queue', 1, 2)).toBe('The queue · 1 demo, 2 highlights');
+    // Nor cut one that just fits.
+    const fits = `the Queue ${'x'.repeat(70)}`;
+    expect(WORKSPACE.groupHeader(fits, 1, 2)).toBe(`${fits} · 1 demo, 2 highlights`);
   });
 
   it('cut a player\'s many names in a heading, never its counts', () => {

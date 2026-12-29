@@ -29,12 +29,14 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
 // said the moment they are shown (a menu, a question, a toast, a row): one that stays
 // drawn, like the HLTV box's choices, would keep the other look's word after a switch.
 const { NOTHING_TO_REVIEW, fromGameAddingToast, fromGameNotAdded, hltvNoneChosen } = HIGHLIGHTS_STRINGS.REVIEW;
+const { undoGone } = HIGHLIGHTS_STRINGS.SAME_HIGHLIGHT;
 const LIST_AREAS = {
   CONTEXT_MENU: { texts: SHELL_STRINGS.CONTEXT_MENU, name: LIST },
   WORKSPACE: { texts: WORKSPACE_STRINGS.WORKSPACE, name: LIST },
   MAIN: { texts: WORKSPACE_STRINGS.MAIN, name: LIST },
   DEMO_GROUPS: { texts: WORKSPACE_STRINGS.DEMO_GROUPS, name: LIST },
   REVIEW: { texts: { NOTHING_TO_REVIEW, fromGameAddingToast, fromGameNotAdded, hltvNoneChosen }, name: LIST },
+  SAME_HIGHLIGHT: { texts: { undoGone }, name: LIST },
   COVERED_DEMOS: { texts: COVERED_DEMOS_STRINGS.COVERED_DEMOS, name: LIST },
   REPAIR: { texts: REPAIR_STRINGS.REPAIR, name: LIST },
   QUEUE_ATTENTION: { texts: QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, name: DEMOS_LIST },
@@ -168,6 +170,9 @@ export const DEMOS_PAGE_STRINGS = {
         result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
       },
       QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
+      BATCH_CATCH_UP: {
+        NOTHING_TO_MARK: CAPTURE_STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK.replace('the open queue', 'the open project'),
+      },
     }, LIST_AREAS),
 
     EMPTY: 'No demos yet. Add some with + Add demos, or drop demos or folders here.',
