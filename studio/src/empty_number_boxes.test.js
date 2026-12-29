@@ -1,5 +1,5 @@
-// An empty number box in Configuration counts as the number a new install shows
-// in it (index.html), for everything that reads the box: the batch, and what the
+// An empty number box in Configuration counts as its default (index.html; Width
+// 1280, Height 720, whatever the screen), for everything that reads the box: the batch, and what the
 // screen says the batch will do. Each reader is run with the boxes empty and with
 // those numbers typed in, and has to come to the same.
 import { describe, expect, it, vi } from 'vitest';
@@ -63,7 +63,7 @@ const READERS = {
   'the Timings diagram': () => { renderTimingDiagram(); return page['#timing-diagram-events'].innerHTML; },
 };
 
-describe('an empty number box counts as the number a new install shows', () => {
+describe('an empty number box counts as its default', () => {
   it.each(Object.entries(READERS))('for %s', async (_, read) => {
     for (const mode of ['frame_sequence', 'obs']) {
       show(shipped, mode);
