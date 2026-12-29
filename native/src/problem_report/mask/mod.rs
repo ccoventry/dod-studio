@@ -53,12 +53,14 @@ mod value_list;
 mod variables;
 mod words;
 
+use std::ops::Range;
+
 use super::identity::Identity;
 use bare_values::BareValues;
 use memory::{FilePiece, PieceKind};
 use paths::{PathTargets, mask_profile_paths};
 use units::{Units, Width};
-use value_list::mask_bare_values;
+use value_list::find_copies;
 use variables::mask_account_variables;
 use words::{Word, WordList, mask_words};
 
@@ -207,9 +209,10 @@ fn words_for(identity: &Identity, sign_ins: &[String], width: Width) -> WordList
 /// of program code, random bytes and text took 10 s, 3 s of it for the copies
 /// without a name. Each pass skips an offset on its first unit.
 ///
-/// The copies without a name go first: another pass can mask a part of one,
-/// which hides the rest from the search. The variables go next in both widths,
-/// so a sign-in one holds is masked as a word in both. The paths go before the
+/// The copies without a name are found first and masked last: the other passes
+/// can mask a part of one, and go by what stands beside a private part, which
+/// can be such a copy (`will@<PC>`). The variables go first in both widths, so
+/// a sign-in one holds is masked as a word in both. The paths go before the
 /// words: a PC name or sign-in that is also the folder a name hangs off
 /// (`Users`) would otherwise hide that folder from the path pass.
 pub fn mask_bytes_with_progress(
@@ -269,10 +272,17 @@ impl Pieces<'_> {
     }
 }
 
-/// Masks the copies that stand without their name of the values of Studio's own
-/// variables and of the variables and password settings the dump holds.
-/// Returns how many.
-fn mask_bare_copies(dump: &mut Pieces<'_>, identity: &Identity) -> usize {
+/// Where a copy of a value lies in the dump, and how wide its units are.
+struct Copy {
+    width: Width,
+    range: Range<usize>,
+}
+
+/// Finds the copies that stand without their name of the values of Studio's
+/// own variables and of the variables and password settings the dump holds.
+/// It has to read the dump before anything in it is masked: half a copy is
+/// none, and a name that is gone names no value.
+fn find_bare_copies(dump: &mut Pieces<'_>, identity: &Identity) -> Vec<Copy> {
     let mut values = BareValues::of_this_pc(identity);
     dump.in_the_memory(|units, kind, ticker| {
         environment::learn_blocks(units, kind, &mut values, ticker);
@@ -282,10 +292,37 @@ fn mask_bare_copies(dump: &mut Pieces<'_>, identity: &Identity) -> usize {
         settings::learn_secret_settings(units, &mut values, ticker);
     });
     let lists = WIDTHS.map(|width| (width, values.in_width(width)));
+    let mut copies = Vec::new();
     dump.in_each_width_by_kind(|units, kind, ticker| {
         let of_width = lists.iter().find(|(width, _)| *width == units.width);
-        of_width.map_or(0, |(_, list)| mask_bare_values(units, kind, list, ticker))
-    })
+        if let Some((width, list)) = of_width {
+            let found = find_copies(units, kind, list, ticker);
+            let piece = ticker.piece;
+            copies.extend(found.into_iter().map(|copy| Copy {
+                width: *width,
+                range: piece + copy.start..piece + copy.end,
+            }));
+        }
+        0
+    });
+    copies
+}
+
+/// Masks what `copies` hold that no other pass masked. Returns how many did.
+fn mask_copies(bytes: &mut [u8], copies: &[Copy]) -> usize {
+    let mut masked = 0;
+    for copy in copies {
+        let mut units = Units {
+            bytes: &mut *bytes,
+            width: copy.width,
+        };
+        let len = copy.range.len() / copy.width.bytes();
+        if !units.is_masked(copy.range.start, len) {
+            units.mask_run(copy.range.start, len);
+            masked += 1;
+        }
+    }
+    masked
 }
 
 /// Masks what a dump holds that no name of this PC's leads to: every
@@ -316,12 +353,12 @@ fn mask_in_mode(
         bytes,
         pieces,
     };
-    let mut masked = 0;
-    if mode == Mode::Dump {
-        masked += mask_bare_copies(&mut text, identity);
-    }
+    let copies = match mode {
+        Mode::Dump => find_bare_copies(&mut text, identity),
+        Mode::Text => Vec::new(),
+    };
     let mut sign_ins: Vec<String> = Vec::new();
-    masked += text.in_each_width(|units, ticker| {
+    let mut masked = text.in_each_width(|units, ticker| {
         let found = mask_account_variables(units, mode, ticker);
         sign_ins.extend(found.steam_logins);
         found.count
@@ -342,6 +379,7 @@ fn mask_in_mode(
         masked +=
             text.in_each_width(|units, ticker| own_name::mask_own_name(units, identity, ticker));
     }
+    masked += mask_copies(text.bytes, &copies);
     progress(1.0);
     masked
 }

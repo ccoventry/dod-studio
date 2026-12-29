@@ -1,6 +1,7 @@
 //! Finds the copies of many values in a dump at once.
 
 use std::cmp::Ordering;
+use std::ops::Range;
 
 use super::bare_values::{MIN_PASSWORD_CHARS, MIN_SECRET_CHARS};
 use super::memory::PieceKind;
@@ -149,19 +150,19 @@ fn pair_place(first: u32, second: u32) -> usize {
     low_byte(first) << 8 | low_byte(second)
 }
 
-/// Masks every copy of `values` in a piece of a dump; of two that overlap,
-/// both. Returns how many places it masked.
-pub(super) fn mask_bare_values(
-    units: &mut Units<'_>,
+/// Where the copies of `values` in a piece of a dump lie, two that overlap as
+/// one.
+pub(super) fn find_copies(
+    units: &Units<'_>,
     kind: PieceKind,
     values: &ValueList,
     ticker: &mut Ticker<'_>,
-) -> usize {
+) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
     if values.values.is_empty() {
-        return 0;
+        return found;
     }
     let step = units.width.bytes();
-    let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
         ticker.at(at);
@@ -174,9 +175,8 @@ pub(super) fn mask_bare_values(
             end = end.max(values.end_of_copy(units, kind, inside).unwrap_or(end));
             inside += step;
         }
-        units.mask_run(at, (end - at) / step);
-        masked += 1;
+        found.push(at..end);
         at = end;
     }
-    masked
+    found
 }

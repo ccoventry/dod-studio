@@ -8,6 +8,7 @@ use crate::problem_report::code_page::ansi_form;
 use crate::problem_report::identity::Identity;
 
 const TOKEN: &str = "q7Rt2mZx9LbW4vKp";
+const PC: &str = "DESKTOP-Q7R2T9X";
 
 /// This PC, with `variables` in Studio's own environment.
 fn identity_with(variables: &[(&str, &str)]) -> Identity {
@@ -71,7 +72,12 @@ fn a_value_that_is_not_ascii_goes_in_each_form_it_can_have() {
     let value = "mot-de-passe-été-1987";
     let ansi = ansi_form(value).unwrap_or_else(|| value.into());
     let forms = [value.as_bytes().to_vec(), wide(value), ansi];
-    let named = ["NOTE=1\0NAME=", "\x05CHAT_TOKEN=", "] rcon_password "];
+    let named = [
+        "NOTE=1\0NAME=",
+        "\x05CHAT_TOKEN=",
+        "\x05CHAT_NAME=",
+        "] rcon_password ",
+    ];
     for (name, form) in named.iter().flat_map(|n| forms.iter().map(move |f| (n, f))) {
         let is_wide = form.len() == wide(value).len();
         let [name, end] = [name, "\0"].map(|t| if is_wide { wide(t) } else { t.into() });
@@ -115,6 +121,77 @@ fn a_value_that_another_pass_masks_a_part_of_goes_whole() {
             }
         }
     }
+}
+
+#[test]
+fn what_stands_beside_a_copy_goes_as_if_that_were_not_one() {
+    for (profile, variable, text, private) in [
+        ("will", ("COMPUTERNAME", PC), "will@DESKTOP-Q7R2T9X", "will"),
+        (
+            "admin",
+            ("COMPUTERNAME", PC),
+            r"DESKTOP-Q7R2T9X\admin",
+            "admin",
+        ),
+        (
+            "jkessler",
+            ("USERDNSDOMAIN", "corp.example.com"),
+            "jane.doe@corp.example.com",
+            "jane",
+        ),
+        (
+            "jkessler",
+            ("NODE_OPTIONS", "--max-old-space-size=4096"),
+            "node --max-old-space-size=4096 serve my private words",
+            "private",
+        ),
+        (
+            "jkessler",
+            ("LOGIN_URL", "https://hub.example/x?token="),
+            "https://hub.example/x?token=hunter two",
+            "hunter",
+        ),
+        (
+            "jkessler",
+            ("SETTING_TOKEN", "rcon_password"),
+            "rcon_password hunter",
+            "hunter",
+        ),
+        (
+            "jkessler",
+            ("CACHE", r"AppData\Local\Tool"),
+            r"E:\Perfil\jane\AppData\Local\Tool\x",
+            "jane",
+        ),
+        (
+            "jkessler",
+            ("PLACE", "/secret-path99x"),
+            "jkessler/secret-path99x",
+            "jkessler",
+        ),
+    ] {
+        let identity = Identity {
+            computer_name: Some(PC.to_string()),
+            profile: format!(r"D:\Users\{profile}"),
+            ..identity_with(&[variable])
+        };
+        for bytes in [text.as_bytes().to_vec(), wide(text)] {
+            let memory = [b"\x01\0", bytes.as_slice(), b"\0\0"].concat();
+            let left = masked_pieces(&[&memory], &identity).remove(0);
+            assert!(!holds(&left, private), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_steam_folder_named_after_the_account_of_the_dump_goes_from_a_modules_path() {
+    let block = b"\x01\0SteamUser=fraglord77\0MODE=1\0\0";
+    let mut bytes = dump_of(&[(0x1000, block)], MemoryList::Listed);
+    let table_at = bytes.len();
+    let path = |name: &str| wide(&format!(r"C:\Steam\steamapps\{name}\half-life\hl.exe"));
+    bytes.extend(path("fraglord77"));
+    mask_bytes(&mut bytes, &identity_with(&[]));
+    assert_eq!(bytes[table_at..], path("xxxxxxxxxx"));
 }
 
 #[test]
@@ -312,9 +389,12 @@ fn a_dump_of_values_takes_no_longer_by_its_size() {
     let nested: Vec<u8> = (1..1_500)
         .flat_map(|i| format!("id{i}=bcd1{}\0", "a".repeat(i)).into_bytes())
         .collect();
+    // A `=` every few bytes, and nothing that ends the text.
+    let equals = "a1=".repeat(80 * 1024).into_bytes();
+    let only_equals = "=".repeat(240 * 1024).into_bytes();
     let repeated = format!("NOTE={0}\0MODE=1\0\0{0}{0}{0}", "abc1".repeat(1_000));
     let started = std::time::Instant::now();
-    for bytes in [strings, nested, repeated.into_bytes()] {
+    for bytes in [strings, nested, equals, only_equals, repeated.into_bytes()] {
         masked_piece(&bytes);
     }
     let secs = started.elapsed().as_secs_f64();

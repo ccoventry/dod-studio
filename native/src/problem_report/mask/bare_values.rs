@@ -10,14 +10,16 @@
 //!
 //! What can stay of such copies:
 //! - one of a value that none of those has;
-//! - one of a value not worth looking for ([`is_worth_finding`]): a short one,
-//!   a folder path, a file's name, and, when only text with a `=` has it,
-//!   plain words;
+//! - one of a value not worth looking for ([`is_worth_finding`]): a short or
+//!   very long one, a folder path, a file's name, and, when no environment
+//!   block has it, plain words and text of several lines;
 //! - a password of six or seven characters right next to a letter, a digit,
 //!   `-` or `_`;
 //! - a part that the program copied by itself, but for the password in a web
 //!   address, and one that other data overwrote a part of, but for its start
-//!   where the piece of memory ends in it.
+//!   where the piece of memory ends in it;
+//! - one right before `.dll` or another ending of a program's file, and, in the
+//!   dump's own tables, one that is a part of a name or a folder in a path.
 //!
 //! [`value_list`]: super::value_list
 //! [`learned`]: super::learned
@@ -287,6 +289,8 @@ mod tests {
 
     #[test]
     fn text_that_reads_like_a_value_leaves_room_for_passwords() {
+        // More than a dump of a program with a web view holds.
+        const { assert!(MAX_TEXTS >= 10_000 && MAX_SECRETS >= MAX_TEXTS) }
         let mut values = BareValues::default();
         for i in 0..MAX_TEXTS + 5 {
             values.add("id", &format!("q7Rt{i:012}"), Source::Text);
