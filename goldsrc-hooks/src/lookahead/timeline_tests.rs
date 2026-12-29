@@ -1,4 +1,5 @@
 use super::*;
+use crate::stair_smoothing::Player;
 
 fn fixture() -> std::fs::File {
     std::fs::File::open(concat!(
@@ -337,11 +338,17 @@ fn a_stair_frame_of_the_fixture_is_found_and_blended() {
         .skip(1)
         .find(|(i, (_, body, stair))| *stair < -1.0 && (body[2] - kept[i - 1].1[2]).abs() > 1.0)
         .expect("a stair step in the fixture");
-    let found = t.recorder.at(*time, *body).expect("its own frame");
+    let found = t
+        .recorder
+        .at(*time, *body, Player::Viewdemo)
+        .expect("its own frame");
     assert!((found - stair).abs() < 1e-4, "{found} {stair}");
     let (_, before, before_stair) = kept[i - 1];
     let half = [0, 1, 2].map(|k| (before[k] + body[k]) / 2.0);
-    let blended = t.recorder.at(*time, half).expect("half way");
+    let blended = t
+        .recorder
+        .at(*time, half, Player::Viewdemo)
+        .expect("half way");
     let want = (before_stair + stair) / 2.0;
     assert!((blended - want).abs() < 1e-3, "{blended} {want}");
 }

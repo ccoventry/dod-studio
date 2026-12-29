@@ -51,11 +51,20 @@
 //! the shake, scaled to the recorder's, learnt from the frames outside shakes
 //! (recorded over live bob), so a recorder who played without bob gets none
 //! for that second either. The roll gets the same treatment, and the gun
-//! moves by 0.9 of the camera's correction. It leaves the view alone while
-//! the recorder (or the live view) is dead or spectating (the death view
-//! freezes, it doesn't shake), when the live eye offset is more than bob and
-//! stair smoothing, and on any frame where the correction would be bigger
-//! than the shake itself could be.
+//! moves by 0.9 of the camera's correction.
+//!
+//! First person on a teammate is taken out the same way (#2456). The recorder
+//! feels a blast near the player they watch, and the recorded view then holds
+//! that player's body, health and view height with the eye on that body, so
+//! the rebuild is the same ([`Eye`], `stair_smoothing`'s header). A recorder
+//! put there by their own death reads as alive again at once, seconds before
+//! they respawn.
+//!
+//! It leaves the view alone while the recorded one is dead (the death view
+//! freezes, it doesn't shake) or another spectator camera, when the live eye
+//! offset is more than bob and stair smoothing (first person on a teammate is
+//! rebuilt without a bob then), and on any frame where the correction would
+//! be bigger than the shake itself could be.
 //!
 //! Measured in game on both builds (solifotw-greetz1, five blasts): the drawn
 //! eye moved a p95 6 units per frame with the setting at 0 (and at 1 before
@@ -69,7 +78,7 @@ use crate::engine::{self, UserMsgHookFn};
 use crate::names::console_name;
 use crate::pov_live_bob::{NUDGE, View};
 use crate::setting::Cvar;
-use crate::stair_smoothing::{self, Carried, RecordedFrames, Sample, Stair};
+use crate::stair_smoothing::{self, Carried, Player, RecordedFrames, Sample, Stair};
 
 pub const FLASH_NAME: &str = console_name!("view_hide_headshot_red_screen");
 pub const SHAKE_NAME: &str = console_name!("view_hide_screen_shake");
@@ -173,6 +182,27 @@ fn alive(view: &View) -> bool {
     view.health > 0 && view.spectator == 0 && view.intermission == 0
 }
 
+/// Whose eye the recorded view is, by the spectator mode (`g_iUser1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Eye {
+    /// The recorder's own.
+    Own,
+    /// A teammate's, watched in first person: the recorded body is theirs.
+    Watched,
+    /// A camera on no one's eye (behind a player, free, the map).
+    Camera,
+}
+
+impl Eye {
+    fn of(mode: Option<i32>) -> Self {
+        match mode {
+            None | Some(0) => Self::Own,
+            Some(crate::spectator_target::OBS_IN_EYE) => Self::Watched,
+            Some(_) => Self::Camera,
+        }
+    }
+}
+
 /// How far the live eye offset may sit from the eye and still be bob and
 /// stair smoothing: sideways bob stays within 7 units, the stair smoothing
 /// within 18 down.
@@ -249,6 +279,25 @@ struct Rebuild {
     /// The recorder's stair smoothing on this frame: the eye's height under
     /// the body, 0 or below (`stair_smoothing`).
     stair: f32,
+    /// Whose eye it is: a watched player's needs no live eye.
+    eye: Eye,
+}
+
+/// What the live view gives the rebuilt eye: its offset from the body and its
+/// roll. `None` when the live view is somewhere else, so not an eye the shake
+/// shook.
+fn live_eye(live: &View, bob_scale: f32) -> Option<([f32; 3], f32)> {
+    let mut offset = eye_offset(live);
+    // Written so a NaN fails it too.
+    let on_the_body = offset[0].hypot(offset[1]) <= LIVE_SIDEWAYS && offset[2].abs() <= LIVE_DOWN;
+    if !alive(live) || !on_the_body {
+        return None;
+    }
+    let side = dot(offset, live.right) * (bob_scale - 1.0);
+    for (o, r) in offset.iter_mut().zip(live.right) {
+        *o += r * side;
+    }
+    Some((offset, wrap(live.viewangles[2] - live.cl_viewangles[2])))
 }
 
 /// The recorded view without the shake: (vieworg, gun shift, roll), or
@@ -258,19 +307,18 @@ fn correction(live: &View, recorded: &View, rebuild: Rebuild) -> Option<([f32; 3
         amplitude,
         bob_scale,
         stair,
+        eye,
     } = rebuild;
-    if !alive(recorded) || !alive(live) {
+    if !alive(recorded) || eye == Eye::Camera {
         return None;
     }
-    let mut offset = eye_offset(live);
-    if offset[0].hypot(offset[1]) > LIVE_SIDEWAYS || offset[2].abs() > LIVE_DOWN {
-        // Not an eye the shake shook: the live view is somewhere else.
-        return None;
-    }
-    let side = dot(offset, live.right) * (bob_scale - 1.0);
-    for (o, r) in offset.iter_mut().zip(live.right) {
-        *o += r * side;
-    }
+    let (mut offset, live_roll) = match (live_eye(live, bob_scale), eye) {
+        (Some(found), _) => found,
+        // The live client may put a spectator's view elsewhere: the watched
+        // player's eye without a bob is still far nearer than a shaken one.
+        (None, Eye::Watched) => ([NUDGE; 3], 0.0),
+        (None, _) => return None,
+    };
     // Only the live bob is taken across: the height is the recorder's own
     // stair smoothing, the live one's being a frame off (#1745). In water
     // the live height stays, for the water offset the client adds there
@@ -284,7 +332,7 @@ fn correction(live: &View, recorded: &View, rebuild: Rebuild) -> Option<([f32; 3
     if !size.is_finite() || size > amplitude * 3f32.sqrt() + SLACK {
         return None;
     }
-    let roll = recorded.cl_viewangles[2] + wrap(live.viewangles[2] - live.cl_viewangles[2]);
+    let roll = recorded.cl_viewangles[2] + live_roll;
     if !roll.is_finite() {
         return None;
     }
@@ -292,8 +340,8 @@ fn correction(live: &View, recorded: &View, rebuild: Rebuild) -> Option<([f32; 3
 }
 
 /// What the stair smoothing reads off a recorded view; `own_eye` says it is
-/// the recorder's own living eye (not dead, spectating or watching a
-/// teammate).
+/// a living eye on the recorded body: the recorder's own or a watched
+/// teammate's.
 fn stair_sample(recorded: &View, own_eye: bool) -> Sample {
     Sample {
         time: recorded.time,
@@ -313,9 +361,10 @@ struct StairFrame<'a> {
     view: &'a View,
     /// The demo's recorded frames, once read.
     frames: Option<&'a RecordedFrames>,
-    /// First person on a teammate (`g_iUser1`): the eye is not the
-    /// recorder's.
-    spectating: bool,
+    /// The demo player that handed the view over.
+    player: Player,
+    /// Whose eye the view is.
+    eye: Eye,
     /// The clock carries on from the last frame (no seek, restart or other
     /// demo between).
     same_demo: bool,
@@ -329,15 +378,15 @@ struct StairFrame<'a> {
 /// recorded view's own time and body, which are what the demo player handed
 /// over.
 fn stair_at(state: Carried, frame: StairFrame) -> (Carried, Option<(f32, StairSource)>) {
-    let own_eye = alive(frame.view) && !frame.spectating;
+    let own_eye = alive(frame.view) && frame.eye != Eye::Camera;
     let sample = stair_sample(frame.view, own_eye);
     let (state, rendered) = stair_smoothing::carry(state, &sample, frame.same_demo, frame.shaking);
-    if frame.spectating || !frame.shaking {
+    if frame.eye == Eye::Camera || !frame.shaking {
         return (state, None);
     }
     let recorded = frame
         .frames
-        .and_then(|f| f.at(frame.view.time, frame.view.simorg));
+        .and_then(|f| f.at(frame.view.time, frame.view.simorg, frame.player));
     (state, Some(pick_stair(recorded, rendered)))
 }
 
@@ -378,21 +427,20 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
     let (window, same_demo) = shake_window(now);
     let sums = bob_sums(same_demo);
     let shaking = in_window(window, now);
-    // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
-    // theirs while `simorg` is still the recorder's body, so neither the bob
-    // nor a shake can be measured from it (as `pov_live_bob::decide`).
     let mode = crate::spectator_target::mode();
-    let spectating = mode.is_some_and(|mode| mode != 0);
+    let eye = Eye::of(mode);
     // Asked every frame, so the demo is read before its first shake.
     let timeline = crate::lookahead::recorded(f64::from(now));
     let stair = carry_recorders_stair(StairFrame {
         view,
         frames: timeline.as_deref().map(|t| &t.recorder),
-        spectating,
+        player: demo_player(),
+        eye,
         same_demo,
         shaking,
     });
-    if spectating {
+    // No eye on a body: neither the bob nor a shake can be measured from it.
+    if eye == Eye::Camera {
         if shaking && crate::pov_live_bob::logging() {
             log_left_alone(live, view, mode);
         }
@@ -409,8 +457,19 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         amplitude: window[2],
         bob_scale: bob_scale(sums),
         stair,
+        eye,
     };
     take_out(live, view, gun, rebuild, source);
+}
+
+/// Which demo player plays: `DemoPlayer.dll`'s has a demo only under
+/// `viewdemo`.
+fn demo_player() -> Player {
+    if crate::demo_seek::clock().is_some_and(|clock| clock.active) {
+        Player::Viewdemo
+    } else {
+        Player::Playdemo
+    }
 }
 
 /// The shake window as of `now`, with the shake the engine dropped since the
@@ -492,13 +551,12 @@ fn take_out(
     rebuild: Rebuild,
     source: StairSource,
 ) {
-    let stair = rebuild.stair;
     let fixed = correction(live, view, rebuild);
     if crate::pov_live_bob::logging() {
         log_frame(
             live,
             view,
-            (stair, source),
+            (rebuild, source),
             fixed.map(|(vieworg, _, _)| vieworg),
         );
     }
@@ -512,7 +570,7 @@ fn take_out(
 }
 
 /// `ds_debug_log_view_bob`'s line for a frame inside a shake that is left
-/// alone because the camera is a spectator's: `g_iUser1`, and what the
+/// alone because the camera is on no one's eye: `g_iUser1`, and what the
 /// recorded and the live view say about whose eye it is.
 fn log_left_alone(live: &View, recorded: &View, mode: Option<i32>) {
     let side = eye_offset(recorded);
@@ -537,13 +595,16 @@ fn log_left_alone(live: &View, recorded: &View, mode: Option<i32>) {
 /// `simorg + viewheight` as recorded (shaken), as the live view has it (a
 /// frame off the recorded body, #1745), the recorder's stair smoothing and
 /// where it came from (`recorded` frames or `rendered` ones), and the rebuilt
-/// height (`none` when the frame was left alone).
+/// height (`none` when the frame was left alone). `eye` is whose it is, and
+/// `across` how far the live eye is from the live body sideways.
 fn log_frame(
     live: &View,
     recorded: &View,
-    (stair, source): (f32, StairSource),
+    (rebuild, source): (Rebuild, StairSource),
     fixed: Option<[f32; 3]>,
 ) {
+    let Rebuild { stair, eye, .. } = rebuild;
+    let across = eye_offset(live);
     let height = |org: f32| org - recorded.simorg[2] - recorded.viewheight[2] - NUDGE;
     let drawn = fixed.map_or("none".to_string(), |v| format!("{:+.2}", height(v[2])));
     let source = match source {
@@ -551,17 +612,20 @@ fn log_frame(
         StairSource::Rendered => "rendered",
     };
     crate::pov_live_bob::log(&format!(
-        "{}: shake t {:.6} body {:.3} {:.3} {:.3} viewheight {:.2} onground {} health {} eye recorded {:+.2} live {:+.2} stair {stair:+.2} ({source}) drawn {drawn}",
+        "{}: shake t {:.6} clock {:.6} body {:.3} {:.3} {:.3} eye {eye:?} viewheight {:.2} onground {} health {} live {} eye recorded {:+.2} live {:+.2} across {:.1} stair {stair:+.2} ({source}) drawn {drawn}",
         crate::pov_live_bob::LOG_NAME,
         recorded.time,
+        live.time,
         recorded.simorg[0],
         recorded.simorg[1],
         recorded.simorg[2],
         recorded.viewheight[2],
         recorded.onground,
         recorded.health,
+        live.health,
         height(recorded.vieworg[2]),
-        eye_offset(live)[2] - NUDGE,
+        across[2] - NUDGE,
+        across[0].hypot(across[1]),
     ));
 }
 

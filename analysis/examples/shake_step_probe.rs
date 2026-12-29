@@ -42,7 +42,10 @@
 //! fallback (what the hook draws). It counts the misses of more than 4 units
 //! (a run of rendered frames counts once) and the respawns inside a window
 //! each one misses. `ALWAYS=1` counts the whole demo as one shake, for its
-//! respawns and steps where few fall inside a real one.
+//! respawns and steps where few fall inside a real one. `--playdemo` hands
+//! the frames over as `playdemo` does: the newest frame's time and `onground`
+//! with the body and eye blended 0.02 s behind the clock; it also counts how
+//! often the source of the smoothing changes inside a shake (#1765).
 //!
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
@@ -65,7 +68,7 @@ use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
 )]
 mod stair_smoothing;
 
-use stair_smoothing::{Carried, RecordedFrames, Sample, Stair, carry, read, step};
+use stair_smoothing::{Carried, Player, RecordedFrames, Sample, Stair, carry, read, step};
 
 const NUDGE: f32 = 1.0 / 32.0;
 /// How long past a shake's own end the hook keeps correcting the view
@@ -322,7 +325,10 @@ fn model(path: &str, rows: &[Row]) {
         if !r.sample().own_eye || r.eye_h > 8.0 || r.shake {
             continue;
         }
-        if frames.at(r.rtime, r.sim).is_none_or(|got| got != *up) {
+        if frames
+            .at(r.rtime, r.sim, Player::Viewdemo)
+            .is_none_or(|got| got != *up)
+        {
             unmatched += 1;
         }
         if r.eye_up.abs() > 0.01 || up.abs() > 0.01 {
@@ -402,10 +408,39 @@ struct HookRun {
     unmatched: usize,
     /// `old`, `rendered`, `recorded`.
     misses: [Misses; 3],
+    /// Times two renders in a row took the smoothing from different sources.
+    switches: usize,
+}
+
+/// `playdemo` draws this far behind its clock, in seconds.
+const PLAYDEMO_TRAILS_BY: f32 = 0.02;
+
+/// The two frames a render at `clock` is blended between and how far along,
+/// with `newest` the last frame read by then.
+fn blended(rows: &[Row], newest: usize, clock: f32, player: Player) -> (usize, usize, f32) {
+    let (b, at) = match player {
+        Player::Viewdemo => (newest, clock),
+        Player::Playdemo => {
+            let at = clock - PLAYDEMO_TRAILS_BY;
+            let mut b = newest;
+            while b > 1 && rows[b - 1].time >= at && rows[b - 1].time <= rows[b].time {
+                b -= 1;
+            }
+            (b, at)
+        }
+    };
+    let a = b - 1;
+    let span = rows[b].time - rows[a].time;
+    let f = if span > 0.0 {
+        ((at - rows[a].time) / span).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    (a, b, f)
 }
 
 /// The hook's view of one demo at `fps` rendered frames a second.
-fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
+fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookRun {
     let each = client_offsets(rows);
     let frames = recorded_frames(rows);
     let always = std::env::var_os("ALWAYS").is_some();
@@ -418,6 +453,7 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
     let mut run = HookRun::default();
     let mut respawn_at = f32::MIN;
     let mut last_respawn = usize::MAX;
+    let mut last_found: Option<bool> = None;
     let Some(first) = rows.first() else {
         return run;
     };
@@ -432,30 +468,37 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
             }
             b += 1;
         }
-        let Some(rb) = rows.get(b) else { break };
-        let ra = &rows[b - 1];
-        let span = rb.time - ra.time;
-        let f = if span > 0.0 {
-            ((t - ra.time) / span).clamp(0.0, 1.0)
-        } else {
-            1.0
+        if b >= rows.len() {
+            break;
+        }
+        // The frame whose time and flags are handed over: the later of the
+        // two under `viewdemo`, the newest read under `playdemo`.
+        let named = match player {
+            Player::Viewdemo => b,
+            Player::Playdemo => b - 1,
         };
+        let clock = t;
         t += 1.0 / fps;
+        if named == 0 {
+            continue;
+        }
+        let (from, to, f) = blended(rows, named, clock, player);
+        let (ra, rb, rn) = (&rows[from], &rows[to], &rows[named]);
         // A seek or another map: the demo player doesn't blend across it.
-        if !(0.0..0.5).contains(&span) {
+        if !(0.0..0.5).contains(&(rb.time - ra.time)) {
             continue;
         }
         let lerp = |x: f32, y: f32| x + (y - x) * f;
         let body = [0, 1, 2].map(|i| lerp(ra.sim[i], rb.sim[i]));
         let sample = Sample {
-            time: rb.rtime,
+            time: rn.rtime,
             body,
             eye_below: lerp(ra.eye_up, rb.eye_up),
-            onground: rb.onground != 0,
-            own_eye: rb.sample().own_eye,
+            onground: rn.onground != 0,
+            own_eye: rn.sample().own_eye,
             smoothing: false,
         };
-        let in_shake = shaking(rb.rtime);
+        let in_shake = shaking(rn.rtime);
         // The hook before the review: read outside, step inside, dead frames
         // included.
         let old_drawn = if in_shake {
@@ -469,20 +512,23 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
         let (state, fallback_drawn) = carry(fallback, &sample, true, in_shake);
         fallback = state;
         if !in_shake || !sample.own_eye {
+            last_found = None;
             continue;
         }
-        let looked_up = frames.at(rb.rtime, body);
+        let looked_up = frames.at(rn.rtime, body, player);
         run.unmatched += usize::from(looked_up.is_none());
+        run.switches += usize::from(last_found.is_some_and(|l| l != looked_up.is_some()));
+        last_found = Some(looked_up.is_some());
         let drawn = looked_up.unwrap_or(fallback_drawn);
-        let truth = lerp(each[b - 1], each[b]);
+        let truth = lerp(each[from], each[to]);
         // The first living recorded frame after a death or spectating.
-        let respawn_start = !ra.sample().own_eye && last_respawn != b;
+        let respawn_start = !ra.sample().own_eye && last_respawn != to;
         if respawn_start {
-            last_respawn = b;
+            last_respawn = to;
             run.respawns += 1;
-            respawn_at = rb.rtime;
+            respawn_at = rn.rtime;
         }
-        let after_respawn = (0.0..RESPAWN_SPAN).contains(&(rb.rtime - respawn_at));
+        let after_respawn = (0.0..RESPAWN_SPAN).contains(&(rn.rtime - respawn_at));
         run.frames += 1;
         for (m, got) in run
             .misses
@@ -495,7 +541,7 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
     run
 }
 
-fn hook_survey(paths: &[&String], fps_list: &[f32]) {
+fn hook_survey(paths: &[&String], fps_list: &[f32], player: Player) {
     let demos: Vec<(&String, Vec<Row>, Vec<(f32, f32)>)> = paths
         .iter()
         .map(|p| {
@@ -507,10 +553,11 @@ fn hook_survey(paths: &[&String], fps_list: &[f32]) {
         let mut total = HookRun::default();
         let mut demos_hit = [0; 3];
         for (path, rows, windows) in &demos {
-            let run = hook(rows, windows, fps);
+            let run = hook(rows, windows, fps, player);
             total.frames += run.frames;
             total.respawns += run.respawns;
             total.unmatched += run.unmatched;
+            total.switches += run.switches;
             for i in 0..3 {
                 total.misses[i].sum(run.misses[i]);
                 demos_hit[i] += usize::from(run.misses[i].events > 0);
@@ -528,11 +575,12 @@ fn hook_survey(paths: &[&String], fps_list: &[f32]) {
             }
         }
         println!(
-            "{fps} fps, {} demos: {} rendered frames in shake windows, {} respawns in them, lookups missed {}",
+            "{fps} fps, {} demos: {} rendered frames in shake windows, {} respawns in them, lookups missed {}, source switches {}",
             demos.len(),
             total.frames,
             total.respawns,
-            total.unmatched
+            total.unmatched,
+            total.switches
         );
         for (name, (m, hit)) in ["old", "rendered", "recorded"]
             .iter()
@@ -732,7 +780,12 @@ fn main() {
             .map_or(vec![30.0, 60.0, 120.0, 300.0], |list| {
                 list.split(',').map(|f| f.parse().expect("fps")).collect()
             });
-        hook_survey(&paths, &fps);
+        let player = if args.iter().any(|a| a == "--playdemo") {
+            Player::Playdemo
+        } else {
+            Player::Viewdemo
+        };
+        hook_survey(&paths, &fps, player);
         return;
     }
     if args.iter().any(|a| a == "--model") {
