@@ -10,7 +10,9 @@
 //! clock (`svc_time`, the viewdemo bar), the frame's own time, the client
 //! time, `simorg`, `viewheight` z, `vieworg` z, the eye offset `vieworg -
 //! simorg - viewheight - 1/32` (horizontal size and up), `onground`, the
-//! duck key and whether a `ScreenShake` (1 s) is running.
+//! duck key, whether a `ScreenShake` (1 s) is running, the recorder's
+//! spectator mode as the server sent it and whether the packets hold the
+//! recorder's own entity.
 //!
 //!     cargo run --release -p analysis --example shake_step_probe -- <demo> <from s> <to s>
 //!
@@ -93,6 +95,12 @@ struct Row {
     intermission: i32,
     /// The first network frame of a directory entry.
     entry_start: bool,
+    /// The recorder's spectator mode as the server last sent it
+    /// (`svc_clientdata`'s `iuser1`), 0 for none.
+    mode: i32,
+    /// Whether the last packet held the recorder's own entity, whose state
+    /// the client takes `g_iUser1` from.
+    own_entity: bool,
 }
 
 impl Row {
@@ -108,6 +116,51 @@ impl Row {
     }
 }
 
+/// What the file says about the recorder's camera, message by message.
+#[derive(Default)]
+struct Camera {
+    mode: i32,
+    /// The recorder's entity index, from `svc_serverinfo`.
+    recorder: u16,
+    own_entity: bool,
+}
+
+impl Camera {
+    fn read(&mut self, message: &EngineMessage) {
+        match message {
+            EngineMessage::SvcServerInfo(info) => {
+                self.recorder = u16::from(info.player_index) + 1;
+            }
+            EngineMessage::SvcClientData(data) => {
+                // Delta keys come off the wire with their C string's NUL.
+                let sent = data
+                    .client_data
+                    .iter()
+                    .find(|(key, _)| key.trim_end_matches('\0') == "iuser1")
+                    .and_then(|(_, value)| value.get(..4)?.try_into().ok());
+                if let Some(mode) = sent {
+                    self.mode = i32::from_le_bytes(mode);
+                }
+            }
+            EngineMessage::SvcPacketEntities(packet) => {
+                self.own_entity = packet
+                    .entity_states
+                    .iter()
+                    .any(|e| e.entity_index == self.recorder);
+            }
+            EngineMessage::SvcDeltaPacketEntities(packet) => {
+                // An entity a delta packet leaves out is as it was.
+                for e in &packet.entity_states {
+                    if e.entity_index == self.recorder {
+                        self.own_entity = !e.remove_entity;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The frames, and each `ScreenShake`'s window on the client clock.
 fn rows(path: &str) -> (Vec<Row>, Vec<(f32, f32)>) {
     let bytes = std::fs::read(path).expect("read demo");
@@ -116,6 +169,7 @@ fn rows(path: &str) -> (Vec<Row>, Vec<(f32, f32)>) {
     let mut windows: Vec<(f32, f32)> = Vec::new();
     let mut svc = 0.0f32;
     let mut shake_until = f32::MIN;
+    let mut camera = Camera::default();
     for entry in &demo.directory.entries {
         let mut entry_start = true;
         for frame in &entry.frames {
@@ -130,6 +184,7 @@ fn rows(path: &str) -> (Vec<Row>, Vec<(f32, f32)>) {
                             if let EngineMessage::SvcTime(st) = &**em {
                                 svc = st.time;
                             }
+                            camera.read(em);
                         }
                         NetMessage::UserMessage(um) => {
                             let name = String::from_utf8_lossy(&um.name);
@@ -173,6 +228,8 @@ fn rows(path: &str) -> (Vec<Row>, Vec<(f32, f32)>) {
                 smoothing: p.smoothing,
                 intermission: p.intermission,
                 entry_start,
+                mode: camera.mode,
+                own_entity: camera.own_entity,
             });
             entry_start = false;
         }
@@ -691,7 +748,7 @@ fn main() {
     );
     for r in rows(path).0.iter().filter(|r| r.svc >= from && r.svc <= to) {
         println!(
-            "{:.3}\t{:.3}\t{:.6}\t{:.3}\t{:.3}\t{:.3}\t{:.2}\t{:.2}\t{:.2}\t{:+.2}\t{}\t{}\t{}\t{}",
+            "{:.3}\t{:.3}\t{:.6}\t{:.3}\t{:.3}\t{:.3}\t{:.2}\t{:.2}\t{:.2}\t{:+.2}\t{}\t{}\t{}\t{}\t{}\t{}",
             r.svc,
             r.time,
             r.rtime,
@@ -705,7 +762,9 @@ fn main() {
             r.onground,
             u8::from(r.duck),
             r.health,
-            u8::from(r.shake)
+            u8::from(r.shake),
+            r.mode,
+            u8::from(r.own_entity)
         );
     }
 }
