@@ -14,6 +14,7 @@ import { createPageShell } from './page_shell.js';
 import { renamePlaces } from './place_names.js';
 import { createSettingsPage } from './settings_page.js';
 import { createSetupPage } from './setup_page.js';
+import { createPopUps } from './pop_ups.js';
 import { STRINGS } from './strings.js';
 
 const BOX = '#config-new-ui';
@@ -73,7 +74,7 @@ async function start({ session, getDemos, getTakeIndex, reviewMode, clips, persi
   const demosPage = createDemosPage({ getDemos, reviewMode, persist });
   const clipsPage = createClipsPage({ getDemos, getTakeIndex, ...clips });
   const highlightsSide = createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch: clipsPage.batch, openClips: clipsPage.openOn });
-  const pages = [shell, demosPage, highlightsSide, clipsPage, createSettingsPage(), createHelpPage(), createSetupPage(shell)];
+  const pages = [shell, demosPage, highlightsSide, clipsPage, createSettingsPage(), createHelpPage(), createSetupPage(shell), createPopUps()];
   const show = () => {
     pages.forEach((page) => page.show());
     renamePlaces();

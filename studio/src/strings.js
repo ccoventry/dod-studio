@@ -41,6 +41,7 @@ import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
 import { HIGHLIGHTS_SIDE_STRINGS } from './strings/highlights_side.js';
 import { SETTINGS_PAGE_STRINGS } from './strings/settings_page.js';
 import { HELP_SETUP_PAGES_STRINGS } from './strings/help_setup_pages.js';
+import { POP_UPS_STRINGS } from './strings/pop_ups.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
 import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
 import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
@@ -79,6 +80,7 @@ export const STRINGS = {
   ...HIGHLIGHTS_SIDE_STRINGS,
   ...SETTINGS_PAGE_STRINGS,
   ...HELP_SETUP_PAGES_STRINGS,
+  ...POP_UPS_STRINGS,
   ...FIND_BY_PLAYER_STRINGS,
   ...WATCH_IN_GAME_STRINGS,
   ...QUEUE_ATTENTION_STRINGS,

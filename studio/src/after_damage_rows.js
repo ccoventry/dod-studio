@@ -80,8 +80,7 @@ function createAfterDamageRows({ tries, getRepair }) {
     const list = el('div', 'after-damage-list');
     list.setAttribute('role', 'list');
     list.setAttribute('aria-label', heading.textContent);
-    // A repair that fails has said so and logged it (queue_repair_hint.js).
-    const onRepair = () => { runRepairJob(demo, getRepair()).catch(() => {}); };
+    const onRepair = () => { runRepairJob(demo, getRepair()).catch(() => {}); }; // a repair that fails has said so and logged it (queue_repair_hint.js)
     list.append(...streaks.map((streak) => row(demo, streak, { tickrate, showPlayer, onRepair })));
     return [heading, list];
   }
