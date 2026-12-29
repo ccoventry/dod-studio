@@ -56,6 +56,9 @@ export function createSearchableSelect(input, { onPick, onOpen = () => {}, noMat
   panel.className = 'search-select-panel';
   panel.setAttribute('role', 'listbox');
   panel.hidden = true;
+  // Tab goes from the box to what follows it: the list closes as the box is left, and
+  // would take the keyboard's place with it. A list that scrolls is a stop unless told.
+  panel.tabIndex = -1;
   wrap.appendChild(panel);
 
   const pickedText = () => options.find((o) => o.value === value)?.text ?? '';
@@ -75,6 +78,7 @@ export function createSearchableSelect(input, { onPick, onOpen = () => {}, noMat
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'search-select-action';
+        btn.tabIndex = -1;
         btn.textContent = o.action.label;
         btn.title = o.action.title || '';
         btn.addEventListener('mousedown', (e) => {

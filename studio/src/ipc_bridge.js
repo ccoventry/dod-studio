@@ -435,11 +435,11 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
   });
 }
 
+/** Rejects with what is wrong; the caller says it. */
 export async function validatePaths(hlaePath, hlPath) {
   return await invoke('validate_paths', { hlaePath, hlPath })
     .catch((err) => {
       console.error("IPC Execution Error (validate_paths):", err);
-      showToast(STRINGS.IPC.validationError(err), 'error');
       throw err;
     });
 }
@@ -2190,7 +2190,8 @@ export async function overviewExport(request) {
 }
 
 /** Writes the high-quality copy (`<map>_hd.tga`) DoD Studio's hook tiles from.
- *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON. */
+ *  The pixels go as the raw body: 48 MB at 4096x3072 is too big for JSON.
+ *  Answers `{ written, backed_up, removed }`, as `overviewExport` does. */
 export async function overviewExportHd(meta, rgba) {
   return invoke("overview_export_hd", rgba, {
     headers: { 'x-overview': encodeURIComponent(JSON.stringify(meta)) },
