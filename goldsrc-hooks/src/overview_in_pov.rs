@@ -468,16 +468,26 @@ mod tests {
         assert_eq!(params.next_view, 1, "the game's own there");
     }
 
-    /// Without it the map gets into HLAE's clips (#897).
+    /// The tests above hand [`before`] and [`after`] what these two ask for.
+    /// Told no POV demo plays, the game freezes after a recorded pause; told
+    /// HLAE doesn't record, the map gets into its clips (#897).
     #[test]
-    fn hlaes_recording_is_asked_about_after_each_view() {
+    fn both_calls_ask_about_the_demo_and_the_second_about_hlae() {
         let source = include_str!("overview_in_pov.rs");
-        let body = source
-            .split("pub unsafe fn after_calc_refdef(")
-            .nth(1)
-            .and_then(|rest| rest.split("\n}\n").next())
-            .expect("after_calc_refdef's body");
-        assert!(body.contains("hlae_records: crate::hlae_recording::on(),"));
+        let body = |name: &str| {
+            let (_, rest) = source.split_once(name).expect("the function");
+            rest.split("\n}\n").next().expect("its body").to_string()
+        };
+        let before = body("pub unsafe fn before_calc_refdef(");
+        assert!(before.contains("crate::anim_fix::pov_demo_playing()"));
+        let after = body("pub unsafe fn after_calc_refdef(");
+        for asked in [
+            "pov_demo: crate::anim_fix::pov_demo_playing(),",
+            "hlae_records: crate::hlae_recording::on(),",
+            "crate::pov_map_keys::map_held_back_from_recording();",
+        ] {
+            assert!(after.contains(asked), "{asked}");
+        }
     }
 
     #[test]

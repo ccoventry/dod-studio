@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::cmd_list::{self, call_real, wrap};
+use crate::engine::ConsoleCommandFn;
 
 const STARTS: [&str; 3] = ["mirv_recordmovie_start", "+mirv_recordmovie", "startmovie"];
 const STOPS: [&str; 3] = ["mirv_recordmovie_stop", "-mirv_recordmovie", "endmovie"];
@@ -30,6 +31,15 @@ static WAS_PLAYING: AtomicBool = AtomicBool::new(false);
 
 /// The commands' handlers before ours, in [`names`] order; 0 until wrapped.
 static REAL: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
+/// Ours, in the same order: each knows its own command.
+const WRAPPERS: [ConsoleCommandFn; COUNT] = [
+    wrapped::<0>,
+    wrapped::<1>,
+    wrapped::<2>,
+    wrapped::<3>,
+    wrapped::<4>,
+    wrapped::<5>,
+];
 
 /// Frames until the next look for the commands, and the looks left. HLAE
 /// registers them as the engine starts; without HLAE they never come, so the
@@ -61,21 +71,37 @@ pub fn poll() {
 
 fn poll_automatic_stop() {
     let playing = crate::engine::playing_demo();
-    let closed = WAS_PLAYING.swap(playing, Ordering::Relaxed) && !playing;
-    if !closed || !on() {
+    if WAS_PLAYING.swap(playing, Ordering::Relaxed) && !playing {
+        demo_closed();
+    }
+}
+
+/// Runs a demo command's own handler, which closes the demo that plays before
+/// it opens the one it names: with no frame in between, the poll wouldn't see
+/// the first one close. A bare command closes nothing.
+pub fn across_demo_command(handler: impl FnOnce()) {
+    let closes = crate::engine::playing_demo() && !cmd_list::args().is_empty();
+    handler();
+    if closes {
+        demo_closed();
+    }
+}
+
+fn demo_closed() {
+    if !on() {
         return;
     }
     let setting = crate::engine::engfuncs()
         .map(|e| unsafe { (e.pfn_get_cvar_float)(c"mirv_movie_playdemostop".as_ptr()) });
-    if automatic_stop(closed, setting.unwrap_or(0.0)) {
+    if automatic_stop(setting.unwrap_or(0.0)) {
         ON.store(false, Ordering::Relaxed);
     }
 }
 
-/// Whether HLAE ended its recording by itself: a demo has just closed, with
+/// Whether HLAE ends its recording by itself as a demo closes, with
 /// `mirv_movie_playdemostop` at `setting` (0 by default).
-fn automatic_stop(demo_closed: bool, setting: f32) -> bool {
-    demo_closed && setting != 0.0
+fn automatic_stop(setting: f32) -> bool {
+    setting != 0.0
 }
 
 fn poll_wrap() {
@@ -110,24 +136,20 @@ fn wrap_found() -> bool {
     }
     cmd_list::for_each(|name, entry| {
         if let Some(i) = index_of(name) {
-            wrap(entry, &REAL[i], wrapped);
+            wrap(entry, &REAL[i], WRAPPERS[i]);
         }
     });
     REAL.iter().all(|real| real.load(Ordering::Relaxed) != 0)
 }
 
-/// Every one of the commands runs through here.
-unsafe extern "C" fn wrapped() {
-    let argv = cmd_list::argv();
-    let Some(i) = argv.first().and_then(|name| index_of(name.as_bytes())) else {
-        return;
-    };
-    let state = after_command(i, argv.len());
+/// The command at `I` in [`names`].
+unsafe extern "C" fn wrapped<const I: usize>() {
+    let state = after_command(I, cmd_list::argv().len());
     // A start counts before HLAE's own code, a stop after it.
     if state == Some(true) {
         ON.store(true, Ordering::Relaxed);
     }
-    unsafe { call_real(&REAL[i]) };
+    unsafe { call_real(&REAL[I]) };
     if state == Some(false) {
         ON.store(false, Ordering::Relaxed);
     }
@@ -171,13 +193,65 @@ mod tests {
 
     #[test]
     fn an_automatic_stop_ends_the_recording() {
-        assert!(automatic_stop(true, 1.0));
-        assert!(!automatic_stop(true, 0.0), "off by default");
-        assert!(!automatic_stop(false, 1.0), "the demo still plays");
+        assert!(automatic_stop(1.0));
+        assert!(!automatic_stop(0.0), "off by default");
+    }
+
+    /// Through `playdemo`, `viewdemo` and `timedemo`, where no poll sees the
+    /// first demo close.
+    #[test]
+    fn a_demo_started_over_another_is_seen_to_close_it() {
+        let source = include_str!("demo_reload.rs");
+        for command in ["PLAYDEMO", "VIEWDEMO", "TIMEDEMO"] {
+            let call = format!("across_demo_command(|| unsafe {{ call_real(&REAL_{command}) }})");
+            assert!(source.contains(&call), "{command}");
+        }
+        let mut ran = false;
+        across_demo_command(|| ran = true);
+        assert!(ran, "the command itself always runs");
+    }
+
+    /// What [`on`] said inside HLAE's own handler, and how often that ran.
+    static INSIDE: AtomicBool = AtomicBool::new(false);
+    static RAN: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn hlaes_own() {
+        INSIDE.store(on(), Ordering::Relaxed);
+        RAN.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The first recorded frame counts, and the last one does too.
+    #[test]
+    fn a_recording_lasts_from_its_start_to_its_stop() {
+        let handler: ConsoleCommandFn = hlaes_own;
+        for real in &REAL {
+            real.store(handler as usize, Ordering::Relaxed);
+        }
+        let run = |command: &str| {
+            let i = index_of(command.as_bytes()).unwrap();
+            unsafe { WRAPPERS[i]() };
+            (INSIDE.load(Ordering::Relaxed), on())
+        };
+        for (start, stop) in STARTS.into_iter().zip(STOPS) {
+            // With no engine there are no words, so `startmovie` starts nothing.
+            let starts = start != "startmovie";
+            assert_eq!(run(start), (starts, starts), "{start}");
+            // A second start, which HLAE refuses, changes nothing.
+            assert_eq!(run(start), (starts, starts), "{start}");
+            assert_eq!(run(stop), (starts, false), "{stop}");
+        }
+        // Another pair's stop ends it, `endmovie` too.
+        assert_eq!(run("mirv_recordmovie_start"), (true, true));
+        assert_eq!(run("endmovie"), (true, false));
+        assert_eq!(RAN.load(Ordering::Relaxed), 11, "HLAE's own always ran");
     }
 
     #[test]
     fn hlaes_recording_commands_are_polled() {
         assert!(include_str!("commands/poll.rs").contains("crate::hlae_recording::poll();"));
+        let source = include_str!("hlae_recording.rs");
+        let (_, poll) = source.split_once("pub fn poll() {").unwrap();
+        let (poll, _) = poll.split_once("\n}\n").unwrap();
+        assert!(poll.contains("poll_automatic_stop();") && poll.contains("poll_wrap();"));
     }
 }
