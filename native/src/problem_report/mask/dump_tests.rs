@@ -316,6 +316,8 @@ fn a_value_with_line_breaks_or_other_letters_goes_with_or_without_its_name() {
         "\u{E9}t\u{E9} priv\u{E9}, my private words",
         "ab\u{7}c my\u{1} private words",
         "a=b=my private words",
+        "one line\u{8}\r\nmy private words",
+        "ab\n\u{7}my private words",
     ] {
         for name in ["X", "KEY", "Notes", "CL\u{C9}"] {
             let variable = format!("{name}={value}");
@@ -333,6 +335,22 @@ fn a_value_with_line_breaks_or_other_letters_goes_with_or_without_its_name() {
                 "{value:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_value_after_a_name_of_one_letter_goes_whatever_its_letters() {
+    // No eight ASCII letters in a row, so only the name and the NUL tell.
+    let left = masked_memory("X=\u{E9}t\u{E9} priv\u{E9}\0".as_bytes());
+    assert_eq!(left, b"X=xxxxxxxxxxxx\0");
+}
+
+#[test]
+fn a_utf16_value_cut_from_its_name_goes_in_other_european_alphabets() {
+    let value = "\u{43C}\u{43E}\u{438} \u{441}\u{43B}\u{43E}\u{432}\u{430}";
+    for start in [vec![], vec![0]] {
+        let left = masked_piece(&[start, wide(value), vec![0, 0]].concat());
+        assert!(!holds(&left, value) && !holds(&left, "\u{441}\u{43B}"));
     }
 }
 
@@ -355,7 +373,7 @@ fn a_named_value_in_another_script_goes() {
 fn a_value_longer_than_windows_takes_goes_whole() {
     let text = format!("log a={}\nMY_KEY={VALUE}\0", "b".repeat(32_754));
     let left = masked(&text);
-    assert!(!left.contains("words") && !left.contains("bb"));
+    assert!(!left.contains("mine") && !left.contains("bb"));
 }
 
 #[test]

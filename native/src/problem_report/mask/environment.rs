@@ -14,12 +14,16 @@
 //! takes pieces of memory around the addresses on the stacks, so a piece can
 //! start or end anywhere in a variable.
 //!
-//! What can stay of a value: up to seven letters with neither its name nor
-//! its `=` next to them; one of a few letters after a one-letter name; what
-//! follows a control character that a piece starts or ends next to; and
-//! 8-bit text in which letters outside ASCII leave no eight others in a row,
-//! when its name is lost, is not ASCII or its end was overwritten. That last
-//! one can't be told from code and numbers.
+//! What can stay of a value:
+//! - up to seven letters with neither the name nor the `=` next to them, or
+//!   with one of them when other data overwrote the end;
+//! - one or a few letters after a name of one or two (`AB=1`);
+//! - what follows two control characters in a row, one that the piece starts
+//!   with, or, in 8-bit text, one next to a letter outside ASCII;
+//! - text in which letters outside ASCII (in UTF-16, those of no European
+//!   alphabet and typographic marks) leave no eight others in a row, when its
+//!   name is lost, blank or not ASCII, or its end was overwritten: that can't
+//!   be told from code and numbers.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -156,9 +160,11 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 
     /// Whether `unit`, at `at`, is a control character between two units of
-    /// text.
+    /// text or line breaks.
     fn is_inside_text(&self, unit: u16, at: usize) -> bool {
-        let is_text = |unit: Option<u16>| unit.is_some_and(|u| is_text_unit(u, self.units.width));
+        let is_text = |unit: Option<u16>| {
+            unit.is_some_and(|u| is_text_unit(u, self.units.width) || is_text_control(u))
+        };
         unit != 0
             && unit < 0x20
             && is_text(self.units.before(at))

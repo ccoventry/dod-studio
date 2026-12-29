@@ -155,9 +155,12 @@ fn joined_memory(bytes: &[u8]) -> Vec<Range<usize>> {
                 piece.address.checked_add(file.len() as u64)
             }
             (last, _) => {
-                let after = piece.address.checked_add(file.len() as u64);
+                let mut after = piece.address.checked_add(file.len() as u64);
                 if let Some(last) = last.filter(|last| last.end > file.start) {
-                    file.end = file.end.max(last.end);
+                    if last.end > file.end {
+                        file.end = last.end;
+                        after = None;
+                    }
                     last.end = file.start;
                 }
                 joined.push(file);
@@ -241,11 +244,17 @@ mod tests {
             &[(0x1000, b"first"), (0x5000, b""), (0x9000, b"second")],
             MemoryList::InARun,
         );
-        let held: Vec<&[u8]> = pieces(&bytes)[1..]
+        let held: Vec<(&[u8], PieceKind)> = pieces(&bytes)[1..]
             .iter()
-            .map(|p| &bytes[p.range.clone()])
+            .map(|p| (&bytes[p.range.clone()], p.kind))
             .collect();
-        assert_eq!(held, [b"first".as_slice(), b"second"]);
+        assert_eq!(
+            held,
+            [
+                (b"first".as_slice(), PieceKind::Memory),
+                (b"second", PieceKind::Memory)
+            ]
+        );
     }
 
     #[test]
