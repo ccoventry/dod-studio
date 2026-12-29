@@ -3,6 +3,7 @@
 // line per highlight with what opens under it, and the way to the Clips page. The list
 // beside it is new-demos-list.spec.js's, and what happens to a clip new-clips-page.spec.js's.
 import { test, expect } from './fixtures.js';
+import { openMenu } from './new-clips-page-data.js';
 import { bootList } from './new-demos-list-data.js';
 import { NAMES, PLAYERS, bootSide, makeDemos, makeHalf, openDemo } from './new-highlights-side-data.js';
 
@@ -453,6 +454,49 @@ for (const [kind, notes] of [['an empty', ''], ['a long', 'One\nTwo\nThree\nFour
     expect(await under()).toBeLessThanOrEqual(0);
   });
 }
+
+test('a note opened by its words has its whole box over the bottom line', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootSide(page, { demos: [longDemo(2, { notes: 'Through the doorway' })] });
+  const line = lines(page).nth(5);
+  const note = line.getByRole('textbox', { name: 'Note' });
+  const under = () => note.evaluate((box) => Math.round(box.getBoundingClientRect().bottom - document.querySelector('.highlights-foot').getBoundingClientRect().top));
+  // Scrolled so that the box will open with its lower half under the line.
+  await arrow(line).click();
+  await page.locator('#pane-details-config').evaluate((pane, by) => { pane.scrollTop += by; }, await under() - 15);
+  expect(await under()).toBe(15);
+  await arrow(line).click();
+  await line.locator('.highlights-note').click();
+  await expect(note).toBeFocused();
+  expect(await under()).toBeLessThanOrEqual(0);
+});
+
+test('another demo opens at its top, from the list and from a clip', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  const [first, name] = [longDemo(2), 'second_half_anzio.dem'];
+  const second = { ...first, path: `D:/demos/${name}`, name, file_key: name, streaks: first.streaks.slice(6) };
+  await bootSide(page, { demos: [{ ...first, streaks: first.streaks.slice(0, 6) }, second] });
+  const pane = page.locator('#pane-details-config');
+  const scrolled = () => pane.evaluate((el) => el.scrollTop);
+  const scroll = async () => {
+    await pane.evaluate((el) => { el.scrollTop = 60; });
+    expect(await scrolled()).toBe(60);
+  };
+  await scroll();
+  // The same demo is where it was left.
+  await page.locator('.shell-item[data-page="clips"]').click();
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect.poll(scrolled).toBe(60);
+  await openDemo(page, name);
+  await expect.poll(scrolled).toBe(0);
+  await openDemo(page, NAMES.AVALANCHE);
+  await scroll();
+  await page.locator('.shell-item[data-page="clips"]').click();
+  await openMenu(page.locator('.clip-item').filter({ hasText: name }).first());
+  await page.locator('.context-menu-item').filter({ hasText: 'Show in Demos' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText(name);
+  await expect.poll(scrolled).toBe(0);
+});
 
 test('the page keeps room for its bottom line as the window grows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });

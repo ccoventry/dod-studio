@@ -50,11 +50,11 @@ test('it plays the unmarked highlights of the ticked kinds, and leaves the other
   await bootLikely(page, { change: false });
   await expect(page.locator('.demos-likely-head')).toHaveText('3 or more kills, melee kill, noscopeChange');
   await expect(page.locator('.demos-review-plays')).toContainText('Review plays: Likely Keeps');
-  await expect(review(page)).toHaveText('Review 3 highlights');
+  await expect(review(page)).toHaveText('Review 3 highlights in the game');
   await review(page).click();
   await expect(page.locator('.toast').last()).toContainText('Reviewing 3 highlights in Day of Defeat.');
   await covers(page).selectOption('unmarked');
-  await expect(review(page)).toHaveText('Review 7 highlights');
+  await expect(review(page)).toHaveText('Review 7 highlights in the game');
   await expect(page.locator('.demos-likely')).toBeHidden();
 });
 
@@ -65,17 +65,17 @@ test('the count and the saved settings follow each tick, the kills number and th
     return [s.review_covers, s.review_likely_kinds, s.review_likely_min_kills, s.review_likely_weapon];
   });
   await box(page, 'Wallshot').check();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
   await box(page, 'Headshot').check();
-  await expect(review(page)).toHaveText('Review 5 highlights');
+  await expect(review(page)).toHaveText('Review 5 highlights in the game');
   await box(page, 'Melee kill').uncheck();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
   await boxes(page).getByLabel('Kills', { exact: true }).selectOption('2');
-  await expect(review(page)).toHaveText('Review 5 highlights');
+  await expect(review(page)).toHaveText('Review 5 highlights in the game');
   await expect(box(page, '2 or more kills')).toBeChecked();
   await boxes(page).getByLabel('Weapon', { exact: true }).selectOption('Garand');
   await box(page, 'Kill with Garand').check();
-  await expect(review(page)).toHaveText('Review 6 highlights');
+  await expect(review(page)).toHaveText('Review 6 highlights in the game');
   await expect.poll(saved).toEqual(['likely', ['kills', 'noscope', 'wallshot', 'headshot', 'weapon'], 2, 'Garand']);
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(boxes(page)).toBeHidden();
@@ -86,12 +86,12 @@ test('a review with nothing to play says why', async ({ page }) => {
   await bootLikely(page);
   for (const name of ['3 or more kills', 'Melee kill', 'Noscope']) await box(page, name).uncheck();
   await expect(foot(page)).toHaveText('Tick at least one, or nothing plays.');
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
   await review(page).click();
   await expect(page.locator('.toast').last()).toContainText('Likely Keeps has nothing ticked.');
   await box(page, 'Noscope').check();
   await page.locator('#demo-search-input').fill('plain');
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
   await review(page).click();
   await expect(page.locator('.toast').last()).toContainText('No likely Keeps left. Pick Unmarked for the other 1 highlight.');
 });
@@ -117,10 +117,10 @@ test('marks from other projects show how often each kind was kept, and offer one
   await expect(foot(page).getByRole('status')).toHaveText('You keep 45% of wallshots that no other tick plays.');
   // Nothing changes until it is pressed.
   await expect(box(page, 'Wallshot')).not.toBeChecked();
-  await expect(review(page)).toHaveText('Review 3 highlights');
+  await expect(review(page)).toHaveText('Review 3 highlights in the game');
   await foot(page).getByRole('button', { name: 'Tick Wallshot' }).click();
   await expect(box(page, 'Wallshot')).toBeChecked();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
   await expect(foot(page)).toHaveText('These ticks fit your marks.');
   await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeFocused();
 });
@@ -195,7 +195,7 @@ test('a library that can\'t be read leaves the ticks working', async ({ page }) 
   await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
   await expect(page.locator('.toast').last()).toContainText('damaged');
   await box(page, 'Wallshot').check();
-  await expect(review(page)).toHaveText('Review 4 highlights');
+  await expect(review(page)).toHaveText('Review 4 highlights in the game');
 });
 
 test('today\'s look doesn\'t offer it, and a review there still plays it when it was left on', async ({ page }) => {

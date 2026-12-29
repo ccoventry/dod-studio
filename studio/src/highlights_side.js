@@ -13,6 +13,7 @@ import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { wrapAtUnderscores } from './demo_card.js';
 import { setDetailLook, tickShownForCapture, untickAgain } from './detail_pane.js';
 import { refreshLaunchGuard } from './capture_pane.js';
+import { follow } from './follow.js';
 import { createHighlightLines } from './highlight_line.js';
 import { createHighlightsFoot } from './highlights_foot.js';
 import { sayInstead } from './instead_words.js';
@@ -167,6 +168,15 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
     const fillHeader = buildHeader(pane);
     const drawFoot = foot.show(pane, undo);
     const refreshFoot = () => drawFoot({ demos: shown.demos, clips: clipCount });
+    // Another demo starts at its top, and not where the last one was read to. Clips can
+    // open one too, in the same scrolling pane, so then it waits for this page to show.
+    let startAtTop = false;
+    const goToTop = () => {
+      if (!startAtTop || document.documentElement.dataset.page !== 'demos') return;
+      startAtTop = false;
+      pane.parentElement.scrollTop = 0;
+    };
+    undo.push(follow([document.documentElement], { attributeFilter: ['data-page'] }, goToTop));
     let sayToday;
     reword(() => { sayToday = sayInstead(S.INSTEAD); });
     undo.push(retext(find('#review-covers-select option[value="ticked"]'), S.COVERS_TICKED));
@@ -189,9 +199,12 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
         return lines.list(rows);
       },
       drawn(view) {
+        const paths = ({ demos }) => demos.map((demo) => demo.path).join('\n');
+        startAtTop ||= paths(view) !== paths(shown);
         shown = view;
         fillHeader(view);
         refreshFoot();
+        goToTop();
         if (!view.demos.length) list.querySelector('p').textContent = S.EMPTY;
       },
     });
