@@ -36,7 +36,7 @@ use crate::shared::partial_copy::{
 };
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_identity::is_same_file;
-use crate::sys::file_in_use::retry_while_in_use;
+use crate::sys::file_in_use::{ERROR_LOCK_VIOLATION, retry_while_in_use};
 use crate::sys::file_move::move_no_replace;
 use crate::sys::one_folder::Folders;
 
@@ -544,8 +544,9 @@ impl CopyJob<'_, '_> {
         let read_back = hash_file(copy, copy_size, &partial.path, cancel, &mut on_bytes).map_err(
             |e| match e {
                 ReadError::Failed { source, .. } => not_read_back(source),
-                // By the name the copy would have got.
-                ReadError::InUse(_) => ReadError::InUse(named.clone()).into(),
+                ReadError::InUse(_) => {
+                    not_read_back(io::Error::from_raw_os_error(ERROR_LOCK_VIOLATION))
+                }
                 other => other.into(),
             },
         )?;
