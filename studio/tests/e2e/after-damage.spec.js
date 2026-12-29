@@ -2,7 +2,7 @@
 // beside each (after_damage_rows.js, #2299). Today's look is driven against
 // tests/e2e/detail-damage-warning.html, the new look against the app shell.
 import { test, expect } from './fixtures.js';
-import { bootSide, makeDemos, NAMES, openDemo } from './new-highlights-side-data.js';
+import { bootSide, makeDemos, NAMES, openDemo, PLAYERS } from './new-highlights-side-data.js';
 
 const warning = (page) => page.locator('.detail-damage-warning');
 const after = (page) => page.locator('#detail-streaks-container .after-damage');
@@ -173,15 +173,27 @@ test.describe("today's look", () => {
 });
 
 test.describe('the new look', () => {
-  /** Boots with the damaged demo open, its look answered with the three highlights
-   *  of another demo that are past its damage, at 10:00. */
-  async function boot(page) {
-    await bootSide(page);
-    await page.evaluate((streaks) => Object.assign(window.__mockInvokeHandlers, {
+  /** The three highlights of another demo that are past 10:00, where the damaged one ends. */
+  const found = () => makeDemos()[0].streaks.filter((s) => s.viewdemo_times[0] > 600);
+
+  /** Boots with `demos` in the project, Repair offered for the damaged ones. */
+  async function bootDamaged(page, demos) {
+    await bootSide(page, { demos });
+    await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
       demo_repairable: () => ({ repairable: true, maps: ['dod_kalt'], no_directory: false, cut_at_hole: false, missing_end: false }),
       demo_split_status: () => ({ split: false, files: [] }),
-      highlights_after_damage: () => ({ tickrate: 100, streaks }),
-    }), makeDemos()[0].streaks.filter((s) => s.viewdemo_times[0] > 600));
+    }));
+  }
+
+  /** What the look answers from now on; with nothing given, it goes on for good. */
+  const lookFinds = (page, streaks = null) => page.evaluate((all) => {
+    window.__mockInvokeHandlers.highlights_after_damage = () => (all ? { tickrate: 100, maps: 1, streaks: all } : new Promise(() => {}));
+  }, streaks);
+
+  /** Boots with the damaged demo open and its greyed rows found. */
+  async function boot(page) {
+    await bootDamaged(page, makeDemos());
+    await lookFinds(page, found());
     await openDemo(page, NAMES.DAMAGED);
     await expect(rows(page)).toHaveCount(3);
   }
@@ -198,6 +210,31 @@ test.describe('the new look', () => {
     expect((await rows(page).first().boundingBox()).height).toBeLessThan(64);
     const list = await page.locator('#detail-streaks-list').boundingBox();
     expect((await after(page).boundingBox()).y).toBeGreaterThanOrEqual(list.y + list.height);
+  });
+
+  test('a capture batch the app runs stops the look, which starts over when it ends', async ({ page }) => {
+    await bootDamaged(page, makeDemos());
+    await lookFinds(page);
+    await openDemo(page, NAMES.DAMAGED);
+    await expect(warning(page)).toContainText('Looking for what Repair brings back');
+    await page.evaluate(() => window.__mockEmit('capture_status', { running: true }));
+    await expect(warning(page)).toContainText('Repair may recover some of them.');
+    expect(await calls(page, 'cancel_highlights_after_damage')).toHaveLength(1);
+    await page.evaluate(() => window.__mockEmit('capture_status', { running: false }));
+    await expect(warning(page)).toContainText('Looking for what Repair brings back');
+    expect(await calls(page, 'highlights_after_damage')).toHaveLength(2);
+  });
+
+  test("an HLTV demo's greyed rows name their player, and the Player box shows one's", async ({ page }) => {
+    const demos = makeDemos().map((d) => (d.name === NAMES.HLTV ? { ...d, damage: { read_up_to_secs: 600 } } : d));
+    await bootDamaged(page, demos);
+    await lookFinds(page, found().map((s, i) => ({ ...s, target_player: PLAYERS[i ? 1 : 0] })));
+    await openDemo(page, NAMES.HLTV);
+    await expect(rows(page).locator('.after-damage-player')).toHaveText([PLAYERS[0], PLAYERS[1], PLAYERS[1]]);
+    await page.selectOption('#detail-player-filter', PLAYERS[1]);
+    await expect(rows(page).locator('.after-damage-player')).toHaveText([PLAYERS[1], PLAYERS[1]]);
+    await expect(warning(page)).toContainText('Repair brings back 3 highlights after this, 2 of them greyed at the end of the list (the Player box hides the rest).');
+    await expect(after(page).locator('.after-damage-heading')).toHaveText('2 of 3 highlights after the damage at 10:00. Repair the demo to use them.');
   });
 
   test('a list drawn again keeps the rows, and the focus on a Repair', async ({ page }) => {
