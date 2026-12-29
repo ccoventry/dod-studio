@@ -131,6 +131,18 @@ function rangeTarget(original, place) {
 }
 
 /**
+ * Of a split's `written` pieces, the one written for map 0 as it is among
+ * `demos`, or undefined when there is none (a first map under a minute) or
+ * `demos` doesn't hold it. The original stood for its first map only, so that
+ * piece is the same part and takes the original's place in its demo group
+ * (#2263); Split and Repair & Split both use this rule.
+ */
+export function firstMapPieceIn(written, demos) {
+  const first = written.find((w) => w.index === 0);
+  return first && demos.find((d) => samePath(d.path, first.path));
+}
+
+/**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
  * `Written.index`) when known. The highlights an earlier rescan set aside

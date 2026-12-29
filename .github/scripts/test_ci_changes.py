@@ -72,8 +72,8 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(on(["studio/src-tauri/tauri.conf.json"]), {"rust", "frontend"})
 
     def test_native_runs_rust_and_hooks_only_for_the_files_hook_tests_read(self):
-        self.assertEqual(on(["native/src/capture_engine.rs"]), {"rust"})
-        self.assertEqual(on(["native/src/sys/studio_pipe.rs"]), {"rust", "hooks"})
+        self.assertEqual(on(["native/src/capture_engine.rs"]), {"rust", "ffmpeg"})
+        self.assertEqual(on(["native/src/sys/studio_pipe.rs"]), {"rust", "hooks", "ffmpeg"})
 
     def test_parser_crates_run_rust_hooks_and_wasm(self):
         self.assertEqual(on(["analysis/src/kill.rs"]), {"rust", "hooks", "web_python"})
@@ -109,7 +109,7 @@ class AreaTests(unittest.TestCase):
 
     def test_the_apps_wheel_list_runs_the_hd_tools_job(self):
         # The job installs the versions python.rs downloads (hd_tools_pins.py).
-        self.assertEqual(on(["native/src/hd/python.rs"]), {"rust", "hd_tools"})
+        self.assertEqual(on(["native/src/hd/python.rs"]), {"rust", "hd_tools", "ffmpeg"})
         self.assertNotIn("hd_tools", on(["native/src/hd/build.rs"]))
 
     def test_windows_separators_are_normalised(self):

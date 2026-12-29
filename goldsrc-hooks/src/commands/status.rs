@@ -206,6 +206,9 @@ fn status_text() -> String {
     if let Some(hull) = crate::hull_trace_guard::status_line() {
         lines.push(hull);
     }
+    if let Some(sprites) = crate::hud_sprite_guard::status_line() {
+        lines.push(sprites);
+    }
     if let Some(print) = crate::hltv_print_fix::status_line() {
         lines.push(print);
     }
