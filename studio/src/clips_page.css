@@ -1009,7 +1009,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 /* Not wide enough for the columns: the weapons go under the name, the day under the status. */
 @container clips (max-width: 900px) {
   .clip-row {
-    grid-template-columns: 20px minmax(0, 1.7fr) minmax(0, 1fr) auto 28px;
+    grid-template-columns: 20px minmax(0, 1.9fr) minmax(0, 1fr) 156px 28px;
     grid-template-areas:
       "tick name status actions arrow"
       "tick kills day actions arrow";

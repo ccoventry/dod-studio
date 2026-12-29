@@ -599,7 +599,7 @@ test('another demo opens at its top, from the list and from a clip', async ({ pa
   await openDemo(page, NAMES.AVALANCHE);
   await scroll();
   await page.locator('.shell-item[data-page="clips"]').click();
-  await openMenu(page.locator('.clip-item').filter({ hasText: name }).first());
+  await openMenu(page.locator('.clip-item').filter({ has: page.locator(`.clip-name[title="${name}"]`) }).first());
   await page.locator('.context-menu-item').filter({ hasText: 'Show in Demos' }).click();
   await expect(side(page).locator('.highlights-title')).toHaveText(name);
   await expect.poll(scrolled).toBe(0);
