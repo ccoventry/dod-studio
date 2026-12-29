@@ -47,7 +47,7 @@ fn is_relevant_message_rejects_unlisted_names() {
 }
 
 /// The PRE install's `dod` folder, the library the demo tests fall back to.
-const PRE_DOD_FOLDER: &str =
+pub(crate) const PRE_DOD_FOLDER: &str =
     r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
 
 /// The other installs' `dod` folders, where a demo asked for by name may be
@@ -196,41 +196,67 @@ pub(crate) fn comparison_demos() -> Vec<std::path::PathBuf> {
 /// speed-up that skips something an analyzer needed. Ignored because CI has
 /// no demos: `cargo test -p analysis -- --ignored test_optimized_vs_unoptimized`.
 ///
-/// A demo that doesn't parse is skipped and named at the end, so one damaged
-/// file doesn't hide the demos after it (#2140). More skipped than compared
-/// fails: that is a broken parser rather than a few damaged files.
+/// One odd file never hides the demos after it (#2140): the test goes through
+/// them all, then names every demo whose two states differ and every one it
+/// skipped because it doesn't parse. It fails when one differs, and when it
+/// skipped too many ([`too_many_skipped`]).
 #[test]
 #[ignore = "compares more demos than the fixture: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn test_optimized_vs_unoptimized() {
+    use std::io::Write;
+
     let paths = comparison_demos();
     assert!(
         !paths.is_empty(),
         "no demos found: set DOD_ANALYSIS_DEMOS to a folder or a .dem file"
     );
 
-    let mut skipped = Vec::new();
+    let (mut same, mut skipped, mut differ) = (0, vec![], vec![]);
     for path in &paths {
         println!(
             "Testing optimized vs unoptimized parsing on: {}",
             path.display()
         );
         let file_bytes = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        if let Err(why) = assert_optimized_matches_unoptimized(&file_bytes) {
-            skipped.push(format!("{}: {why}", path.display()));
+        // A difference panics where it is found; its message is printed there.
+        match std::panic::catch_unwind(|| assert_optimized_matches_unoptimized(&file_bytes)) {
+            Ok(Ok(())) => same += 1,
+            Ok(Err(why)) => skipped.push(format!("{}: {why}", path.display())),
+            Err(_) => differ.push(path.display().to_string()),
         }
     }
 
-    let compared = paths.len() - skipped.len();
-    let skipped_lines = skipped.join("\n");
-    println!(
-        "{compared} demos match, {} skipped because they don't parse:\n{skipped_lines}",
-        skipped.len()
+    let summary = format!(
+        "{same} demos match, {} differ, {} don't parse.\nDiffer:\n{}\nDon't parse:\n{}\n",
+        differ.len(),
+        skipped.len(),
+        differ.join("\n"),
+        skipped.join("\n")
     );
+    // Straight to stderr: the test runner hides what `println!` says when a
+    // test passes, and the skipped demos are to be seen then too.
+    std::io::stderr().write_all(summary.as_bytes()).unwrap();
+    assert!(differ.is_empty(), "the two parses differ:\n{summary}");
     assert!(
-        compared > skipped.len(),
-        "only {compared} of {} demos were compared; the rest don't parse:\n{skipped_lines}",
-        paths.len()
+        !too_many_skipped(paths.len(), skipped.len()),
+        "too many demos don't parse, which points at the parser:\n{summary}"
     );
+}
+
+/// Whether so many of `demos` didn't parse that the parser is the likely
+/// cause and not a few damaged files: all of them, or more than one in fifty
+/// (one is always allowed when others were compared).
+fn too_many_skipped(demos: usize, skipped: usize) -> bool {
+    skipped >= demos || skipped > (demos / 50).max(1)
+}
+
+#[test]
+fn a_few_damaged_demos_pass_and_a_broken_parser_does_not() {
+    assert!(!too_many_skipped(498, 4), "a few in a large folder");
+    assert!(!too_many_skipped(3, 1), "one odd file in a small folder");
+    assert!(too_many_skipped(498, 10));
+    assert!(too_many_skipped(3, 2));
+    assert!(too_many_skipped(1, 1), "nothing was compared");
 }
 
 /// The comparison itself, also run on the checked-in fixture in CI
@@ -676,7 +702,7 @@ fn a_same_map_signon_before_gameplay_ends_the_demo_too() {
 
 /// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_inspect_lenn_demo`.
 #[test]
-#[ignore = "needs ktps8w1-m00cat_soul_lenn_h2.dem: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+#[ignore = "needs ktps8w1-m00cat_soul_lenn_h2.dem: DOD_ANALYSIS_DEMOS or any install's dod folder"]
 fn test_inspect_lenn_demo() {
     let path = library_demo("ktps8w1-m00cat_soul_lenn_h2.dem");
     let file_bytes = fs::read(path).unwrap();
@@ -763,7 +789,7 @@ fn test_pub_demo_natural_end_detection() {
 
 /// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_stealth_partial_demo`.
 #[test]
-#[ignore = "needs ktps8w8-stealth_ih_saints_h1_p2.dem: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+#[ignore = "needs ktps8w8-stealth_ih_saints_h1_p2.dem: DOD_ANALYSIS_DEMOS or any install's dod folder"]
 fn test_stealth_partial_demo() {
     let path = library_demo("ktps8w8-stealth_ih_saints_h1_p2.dem");
     let file_bytes = fs::read(path).unwrap();

@@ -172,11 +172,9 @@ mod tests {
     use dod::brush_pieces::{self, Counts};
     use std::path::{Path, PathBuf};
 
-    const PRE_DOD: &str =
-        r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
-
-    fn read(path: &Path) -> Vec<u8> {
-        std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    /// The file at `path`, which `var` can name instead.
+    fn read(path: &Path, var: &str) -> Vec<u8> {
+        std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e} (set {var})", path.display()))
     }
 
     /// The counts for the demo `demo_var` names, else the library's `name`.
@@ -186,15 +184,17 @@ mod tests {
             .unwrap_or_else(|| crate::tests::library_demo(name));
         let map = std::env::var_os("DOD_CHEMILLE_BSP")
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(PRE_DOD).join(r"maps\dod_chemille.bsp"));
-        let demo = dem::open_demo_from_bytes(&read(&demo)).unwrap();
-        let pieces = brush_pieces::pieces_from_bsp(&read(&map)).unwrap();
+            .unwrap_or_else(|| {
+                Path::new(crate::tests::PRE_DOD_FOLDER).join(r"maps\dod_chemille.bsp")
+            });
+        let demo = dem::open_demo_from_bytes(&read(&demo, demo_var)).unwrap();
+        let pieces = brush_pieces::pieces_from_bsp(&read(&map, "DOD_CHEMILLE_BSP")).unwrap();
         let spawned: Vec<Spawned> = brush_baselines(&demo).iter().map(|b| b.spawned).collect();
         brush_pieces::plan(&spawned, &pieces).counts
     }
 
     #[test]
-    #[ignore = "needs chemille-gamewyze-fx-1.dem (2004) and dod_chemille.bsp: DOD_OLD_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the installs' dod folders"]
+    #[ignore = "needs chemille-gamewyze-fx-1.dem (2004) and dod_chemille.bsp: DOD_OLD_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the demo from any install's dod folder and the map from the PRE install's"]
     fn an_old_chemille_demo_moves_58_pieces_and_hides_14() {
         let counts = counts_on_chemille("DOD_OLD_CHEMILLE_DEMO", "chemille-gamewyze-fx-1.dem");
         assert_eq!(
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a demo on today's dod_chemille and dod_chemille.bsp: DOD_CURRENT_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the installs' dod folders"]
+    #[ignore = "needs a demo on today's dod_chemille and dod_chemille.bsp: DOD_CURRENT_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the demo from any install's dod folder and the map from the PRE install's"]
     fn a_demo_on_todays_chemille_fits_every_piece() {
         let counts = counts_on_chemille(
             "DOD_CURRENT_CHEMILLE_DEMO",

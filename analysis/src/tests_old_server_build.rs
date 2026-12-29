@@ -18,7 +18,8 @@ fn old_build_demos() -> Vec<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
         .expect(
             "not run: set DOD_OLD_BUILD_DEMOS to a folder of demos whose sign-on says \
-             \"BUILD 2693 SERVER\", such as the two dod_avalanche recordings of #1456",
+             \"BUILD 2693 SERVER\", such as the two dod_avalanche recordings of #1456, \
+             which a player sent in and which are not published",
         );
     let mut demos: Vec<_> = fs::read_dir(&folder)
         .unwrap_or_else(|e| panic!("{}: {e} (set DOD_OLD_BUILD_DEMOS)", folder.display()))
