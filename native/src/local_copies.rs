@@ -17,7 +17,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
@@ -25,19 +24,12 @@ use crate::log_markdown;
 use crate::messages::local_copies as messages;
 use crate::moved_demos::{FileMatch, KnownDemo};
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
+use crate::shared::partial_copy::{
+    CHUNK_BYTES, PARTIAL_SUFFIX, PartialCopy, file_name_of, names_for, path_key,
+    remove_left_behind, stamp_of,
+};
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_move::move_no_replace;
-
-/// Bytes read and written at a time; the cancel flag is checked between them.
-const CHUNK_BYTES: usize = 1024 * 1024;
-
-/// How a copy being written ends its name, after the demo's own name and the
-/// id of the process writing it.
-const PARTIAL_SUFFIX: &str = ".dodstudio-part";
-
-/// A partial copy untouched for this long is nobody's any more: Studio ended
-/// while it was writing it.
-const PARTIAL_LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
 
 /// A demo on Google Drive's streaming drive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -329,62 +321,6 @@ fn copy_demos_with(
     report
 }
 
-/// Removes partial copies a Studio that ended mid-copy left in `folder`.
-fn remove_left_behind(folder: &Path) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        // The name first: the folder can hold thousands of demos, and the
-        // name costs no read of the disk.
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .ends_with(PARTIAL_SUFFIX)
-        {
-            continue;
-        }
-        let untouched = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|at| SystemTime::now().duration_since(at).ok());
-        if untouched.is_some_and(|age| age > PARTIAL_LEFT_BEHIND) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-/// A path as Windows compares it: either slash, any case.
-fn path_key(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
-}
-
-fn file_name_of(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-/// The names a demo's copy can have, in order: its own, then `name (2).dem`,
-/// `name (3).dem` and so on.
-fn names_for(demo: &Path) -> impl Iterator<Item = String> {
-    let own = file_name_of(demo);
-    let stem = demo
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ending = own[stem.len()..].to_string();
-    std::iter::once(own).chain((2..).map(move |n: u32| format!("{stem} ({n}){ending}")))
-}
-
-/// A demo's size and modified time: the same before and after a copy when
-/// nobody wrote to it meanwhile.
-fn stamp_of(path: &Path) -> io::Result<(u64, Option<SystemTime>)> {
-    let meta = fs::metadata(path)?;
-    Ok((meta.len(), meta.modified().ok()))
-}
-
 /// One copy job under way.
 struct CopyJob<'a> {
     folder: &'a Path,
@@ -599,34 +535,6 @@ fn read_full(file: &mut File, chunk: &mut [u8]) -> io::Result<usize> {
         }
     }
     Ok(filled)
-}
-
-/// A copy not yet under its own name. Removed when dropped; once moved to its
-/// name there is nothing left to remove.
-struct PartialCopy {
-    /// Open until the copy has its name and its date.
-    file: File,
-    path: PathBuf,
-    /// The original's date.
-    modified: Option<SystemTime>,
-}
-
-impl PartialCopy {
-    /// Gives the copy its original's date, which Studio shows as the demo's.
-    /// Once it has its own name: a partial copy with an old date looks left
-    /// behind to another Studio ([`remove_left_behind`]).
-    fn keep_date(&self) {
-        if let Some(modified) = self.modified {
-            // A copy with today's date plays all the same.
-            let _ = self.file.set_modified(modified);
-        }
-    }
-}
-
-impl Drop for PartialCopy {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
 }
 
 #[cfg(test)]

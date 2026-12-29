@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime};
+
 use super::*;
 use crate::test_support::Scratch;
 use crate::utils::demo_hasher::{DemoEnd, demo_key_text};
