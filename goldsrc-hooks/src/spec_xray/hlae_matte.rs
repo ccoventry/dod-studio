@@ -49,8 +49,10 @@ struct Cvars {
     separate_hud: *const CvarSPartial,
 }
 
-// Safety: the engine keeps a registered cvar_t for good, and only its own
-// thread reads through these.
+// Safety: only the engine's thread reads through these, from a player's draw or
+// a console command. Both run only while the client does, and the engine keeps
+// its cvars until the client shuts down (#2358); it starts no other client in
+// the same game (`restart_guard.rs`).
 unsafe impl Send for Cvars {}
 unsafe impl Sync for Cvars {}
 
@@ -70,7 +72,8 @@ impl Cvars {
     }
 
     fn settings(&self) -> Settings {
-        // Safety: registered cvars, read on the engine's thread.
+        // Safety: registered cvars, read on the engine's thread while the
+        // client runs (see `Send` above).
         unsafe {
             Settings {
                 split_streams: (*self.split_streams).value,
