@@ -5,8 +5,10 @@
 // and its row says it was changed since.
 //
 // Kept on the highlight as `capturedRange` (`{ start, end }`, places in `kills`), so it is
-// saved with the project. A highlight without one was captured before Studio kept it, or
-// while Studio was closed: its range is not known, never a difference.
+// saved with the project. A scan that numbers the kills another way finds the take's own
+// again (split_carry.js). A highlight without one was captured before Studio kept it or
+// while Studio was closed, or no longer holds its take's kills: its range is not known,
+// never a difference.
 
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
@@ -50,8 +52,9 @@ export function noteCapturedRange(streak, range) {
 }
 
 /** Gives `to` the range `from`'s take has, as its status moves there. `at` is where
- *  `from`'s first kill sits among `to`'s kills. */
+ *  `from`'s first kill sits among `to`'s kills; a take with kills `to` lacks has no
+ *  range there. */
 export function carryCapturedRange(from, to, at) {
-  const range = from.capturedRange;
-  noteCapturedRange(to, range ? { start: at + range.start, end: at + range.end } : null);
+  const range = from.capturedRange && { start: at + from.capturedRange.start, end: at + from.capturedRange.end };
+  noteCapturedRange(to, range && range.start >= 0 && range.end < (to.kills || []).length ? range : null);
 }

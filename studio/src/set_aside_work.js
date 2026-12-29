@@ -18,9 +18,9 @@ function rangeCounts(streak) {
 
 const everyKill = (streak) => ({ start_index: 0, end_index: Math.max((streak.kills || []).length - 1, 0) });
 
-/** `from` with its Kill Range in `to`'s kill numbers, for moveWork. */
-function inKillsOf(to, { from, start_index, end_index }) {
-  return { ...from, kills: to.kills || [], ...(rangeCounts(from) ? { start_index, end_index } : everyKill(to)) };
+/** `from` with its Kill Range, and its take's, in `to`'s kill numbers, for moveWork. */
+function inKillsOf(to, { from, start_index, end_index, captured }) {
+  return { ...from, kills: to.kills || [], capturedRange: captured, ...(rangeCounts(from) ? { start_index, end_index } : everyKill(to)) };
 }
 
 /**

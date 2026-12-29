@@ -136,11 +136,14 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   // Each highlight's status from its take: Rendered when that take's clip
   // was finished, else Captured.
   const wanted = new Map();
+  // Highlights with a take from this batch that wasn't on them yet.
+  const newlyTaken = new Set();
   takes.forEach(({ takeKey, uids, meta, rendered }) => {
+    const known = new Set(takeKey ? takeIndex?.[takeKey] : []);
+    uids.filter((uid) => !known.has(uid)).forEach((uid) => newlyTaken.add(uid));
     if (takeKey) {
       // A take counts as a change only when it adds a highlight this queue
       // holds: a batch of other demos, or one applied twice, changes nothing (#2041).
-      const known = new Set(takeIndex?.[takeKey] || []);
       const factsBefore = JSON.stringify(captureOf(takeIndex, takeKey) ?? null);
       recordTake(takeIndex, takeKey, uids, meta);
       // Facts that reach a take the index already knows are saved too.
@@ -155,10 +158,12 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   let markedRendered = 0;
   (demos || []).forEach((demo) => {
     allHighlights(demo).forEach((streak) => {
-      const status = wanted.get(streakUid(demo.path, streak));
+      const uid = streakUid(demo.path, streak);
+      const status = wanted.get(uid);
       if (!status) return;
-      // The manifest doesn't say which Kill Range the batch was sent with.
-      noteCapturedRange(streak, null);
+      // The manifest doesn't say which Kill Range the batch was sent with. A clip marked
+      // as it was captured, before Studio closed, has it already.
+      if (newlyTaken.has(uid)) noteCapturedRange(streak, null);
       if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
       if (streak.statusByHand) changed = true;
       if (setVerifiedStatus(streak, status)) {

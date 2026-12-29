@@ -5,6 +5,7 @@ import { createDispatches } from './capture_pane_logic.js';
 import { moveWork } from './covered_demo_work.js';
 import { stateHtml } from './highlight_card.js';
 import { matchRescanHighlights, applyRescanWork } from './rescan_carry.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { markBlockCaptured, setStatusByHand, streakUid } from './take_index.js';
 import { STRINGS } from './strings.js';
 
@@ -14,12 +15,12 @@ const highlight = (extra = {}) => ({ player_index: 3, target_player: 'm00cat', k
 
 /** Sends `streak` in a batch, changes it with `meanwhile` while the batch captures it, and
  *  marks its take as the finished batch does. */
-function capture(streak, meanwhile = {}, takeKey = 's/b0') {
+function capture(streak, meanwhile = {}, takeKey = 's/b0', takeIndex = {}) {
   const dispatches = createDispatches();
   dispatches.add({ sessionId: 's', streaks: [streak], demoPaths: [PATH] });
   dispatches.sent({ session_id: 's' });
   Object.assign(streak, meanwhile);
-  return markBlockCaptured({ take_key: takeKey, source_streak_indices: [0] }, dispatches.of('s'), {});
+  return markBlockCaptured({ take_key: takeKey, source_streak_indices: [0] }, dispatches.of('s'), takeIndex);
 }
 
 const word = (streak) => changedSinceCapture(streak)?.label ?? '';
@@ -85,13 +86,27 @@ describe('a Kill Range changed since the capture', () => {
     expect(word(JSON.parse(JSON.stringify(streak)))).toBe('changed since');
   });
 
+  /** Studio's next start catches up on session `session`, which captured `streak`. */
+  const catchUp = (streak, session, takeIndex) => applyCaughtUpBatch(
+    { session_id: session, streak_uids: [streakUid(PATH, streak)], blocks: [{ take_key: `${session}/b0`, captured: true, source_streak_indices: [0] }] },
+    [{ path: PATH, streaks: [streak] }],
+    takeIndex,
+  );
+
   it('is unknown after a batch caught up on, which says nothing', () => {
     const streak = highlight();
     capture(streak, { end_index: 1 });
-    const batch = { session_id: 't', streak_uids: [streakUid(PATH, streak)], blocks: [{ take_key: 't/b0', captured: true, source_streak_indices: [0] }] };
-    applyCaughtUpBatch(batch, [{ path: PATH, streaks: [streak] }], {});
+    catchUp(streak, 't', {});
     expect(streak.capturedRange).toBeUndefined();
     expect(word(streak)).toBe('');
+  });
+
+  it('stays on a clip marked live, when its batch is caught up on', () => {
+    const streak = highlight();
+    const takeIndex = {};
+    capture(streak, { end_index: 1 }, 's/b0', takeIndex);
+    catchUp(streak, 's', takeIndex);
+    expect(word(streak)).toBe('changed since');
   });
 });
 
@@ -116,10 +131,71 @@ describe('the captured range moves with the status', () => {
     expect(word(to)).toBe('changed since');
   });
 
+  it('not to a copy cut short that lacks some of the kills of the take', () => {
+    const [from, to] = [highlight(), highlight({ status: undefined, kills: KILLS.slice(0, 3) })];
+    capture(from);
+    moveWork(from, to, 0);
+    expect(to.status).toBe('Captured');
+    expect(word(to)).toBe('');
+  });
+
   it('and is forgotten where the take it came with has none', () => {
     const to = captured();
     carryCapturedRange(highlight(), to, 0);
     expect(to.capturedRange).toBeUndefined();
+  });
+});
+
+describe('a scan that draws the lives another way', () => {
+  const demo = (streaks) => ({ path: PATH, map_name: 'dod_anzio', tickrate: 100, streaks });
+  /** `streaks` scanned again as `fresh`, each a list of kills; the fresh highlights. */
+  const rescan = (streaks, fresh, previous = demo(streaks)) => {
+    const now = demo(fresh.map((kills) => highlight({ kills, status: undefined })));
+    applyMatchedWork(previous, matchRescanHighlights(previous, now));
+    return now.streaks;
+  };
+  const kill = (n) => [n * 100, n * n, 'K98'];
+  const life = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => kill(from + i));
+  /** Kills `from` to `to`, captured with places `range`, whose range is then `now`. */
+  const captured = (from, to, range = {}, now = {}) => {
+    const streak = highlight({ kills: life(from, to), ...range });
+    capture(streak, now);
+    return streak;
+  };
+  const kills = (streak) => changedSinceCapture(streak)?.title.match(/kills? [\d–]+/)[0];
+
+  it('one with a kill more in front keeps the word, on the same kills', () => {
+    const [to] = rescan([captured(2, 5, {}, { start_index: 1 })], [life(1, 5)]);
+    expect(to.capturedRange).toEqual({ start: 1, end: 4 });
+    expect(kills(to)).toBe('kills 2–5');
+    expect(word(rescan([captured(2, 5)], [life(1, 5)])[0])).toBe('');
+  });
+
+  it('one with as many kills, but others, is not said to have changed', () => {
+    const unchanged = captured(1, 3, { start_index: 1, end_index: 2 });
+    const [, to] = rescan([unchanged], [life(1, 1), life(2, 4)]);
+    expect([to.status, to.start_index, to.end_index]).toEqual(['Captured', 0, 1]);
+    expect(word(to)).toBe('');
+    const [, changed] = rescan([captured(1, 3, { start_index: 1, end_index: 2 }, { end_index: 1 })], [life(1, 1), life(2, 4)]);
+    expect(kills(changed)).toBe('kills 1–2');
+  });
+
+  it('a take whose kills are now in two highlights says nothing', () => {
+    const [one, two] = rescan([captured(1, 5, {}, { start_index: 1 })], [life(1, 2), life(3, 5)]);
+    expect(two.status).toBe('Captured');
+    expect([word(one), word(two)]).toEqual(['', '']);
+  });
+
+  it('work set aside that joins a longer highlight says it only of a real change', () => {
+    const joined = (now) => {
+      const aside = captured(4, 6, {}, now);
+      const row = { ...demo([highlight({ kills: life(1, 3), status: 'Pending', notes: 'mine' })]), setAside: [aside] };
+      return rescan(row.streaks, [life(1, 6)], row)[0];
+    };
+    const same = joined({});
+    expect([same.status, same.start_index, same.end_index]).toEqual(['Captured', 3, 5]);
+    expect(word(same)).toBe('');
+    expect(kills(joined({ end_index: 1 }))).toBe('kills 4–6');
   });
 });
 

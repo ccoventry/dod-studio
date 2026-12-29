@@ -50,7 +50,8 @@ function headHtml({ streak, timeText, durationText, showPlayer, partChip }) {
 }
 
 /** The Status box, with the mark of one set by hand (#105), of a Kill Range
- *  changed since its capture (captured_range.js) and of a take shared with other highlights, so two that turn Captured together say why. */
+ *  changed since its capture (captured_range.js) and of a take shared with
+ *  other highlights, so two that turn Captured together say why. */
 export function stateHtml(streak) {
   const H = STRINGS.HIGHLIGHTS;
   const status = streak.status || H.STATUS_UNSET_DEFAULT;

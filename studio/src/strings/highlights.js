@@ -114,7 +114,7 @@ export const HIGHLIGHTS_STRINGS = {
     STATUS_BY_HAND_TITLE: 'Set by hand. The next capture or render that DoD Studio checks on disk replaces this mark.',
     // A clip whose Kill Range is another one than its take was captured with.
     CHANGED_SINCE: 'changed since',
-    changedSinceTitle: (first, last) => `The Kill Range was changed since the capture: the take still has the earlier one, ${first === last ? `kill ${first}` : `kills ${first}–${last}`}. Capture it again for the new range, or put the range back.`,
+    changedSinceTitle: (first, last) => `The Kill Range was changed since the capture: the newest take still has the earlier one, ${first === last ? `kill ${first}` : `kills ${first}–${last}`}. Capture it again for the new range, or put the range back.`,
     statusSetToast: (status) => `Status set to ${status}.`,
     UNDO: 'Undo',
     mergedTakeBadge: (takeName) => `merged → ${takeName}`,
