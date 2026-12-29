@@ -92,6 +92,7 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
     let cancel = AtomicBool::new(false);
     let report = compare_demos(&request, &f.cache_file(), &cancel, &mut |_| {}).unwrap();
     assert_eq!(found(&report), [Found::Different, Found::Same]);
+    let why = report.compared[0].why.clone();
     assert_eq!((report.failed, report.cancelled), (vec![], false));
 
     let scan = f.scan();
@@ -99,7 +100,8 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
     // And the next check still says which file to keep.
     let warned = &scan.demos[0].no_backup;
     assert!(warned[0].contains("Keep both"), "{warned:?}");
-    assert_eq!((warned.len(), scan.demos[1].no_backup.len()), (1, 0));
+    assert_eq!(warned, &Vec::from_iter(why));
+    assert_eq!(scan.demos[1].no_backup.len(), 0);
     assert!(scan.demos[1].copies[0].read_whole_at.is_some());
 }
 
@@ -222,6 +224,34 @@ fn a_drive_gone_as_the_copy_was_read_is_not_a_changed_file() {
     );
     assert_eq!((report.compared, report.failed), (vec![], vec![]));
     assert!(report.stopped.is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_demo_drive_gone_during_a_compare_is_not_a_changed_file() {
+    // As the demo is read, and as its copy is.
+    for part in [0.4, 0.9] {
+        let f = Folders::new(&format!("compare_demos_pulled_{part}"));
+        let demo = f.write("demos/a.dem", &long_demo(1));
+        let copy = f.write("backup/a.dem", &long_demo(1));
+        let report = compare_with(
+            &f,
+            &[with_copies(&demo, &[&copy])],
+            Answer::Apart,
+            &mut |_| false,
+            &AtomicBool::new(false),
+            &mut |p| {
+                if p.done_bytes as f64 >= p.total_bytes as f64 * part {
+                    let _ = fs::remove_dir_all(f.path("demos"));
+                }
+            },
+        );
+        assert_eq!(report.compared, []);
+        assert!(
+            report.failed[0].why.contains("can't be reached"),
+            "{report:?}"
+        );
+    }
 }
 
 /// Its demo can be gigabytes on a slow drive.

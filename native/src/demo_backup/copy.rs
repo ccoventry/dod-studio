@@ -352,7 +352,7 @@ impl CopyJob<'_, '_> {
                 }
                 Err(e) => report.failed.push(FailedDemo {
                     path: demo.clone(),
-                    why: e.to_string(),
+                    why: self.unless_gone(e, Path::new(demo)).to_string(),
                 }),
             }
             self.finished_bytes += size;
@@ -360,6 +360,17 @@ impl CopyJob<'_, '_> {
         self.at.done_bytes = self.at.total_bytes;
         (self.tools.progress)(&self.at);
         report
+    }
+
+    /// Why `demo` couldn't be read, or that the folder it was listed in is gone:
+    /// then it has no date to go by, as one that was written to.
+    fn unless_gone(&self, e: CopyError, demo: &Path) -> CopyError {
+        match (e, self.layout.folder_of(demo)) {
+            (CopyError::Read(_), Some(folder)) if !folder.is_dir() => {
+                CopyError::FolderGone(folder.to_path_buf())
+            }
+            (e, _) => e,
+        }
     }
 
     /// So that the next scan knows the copies, also those only in the cloud by
@@ -697,7 +708,7 @@ impl CopyJob<'_, '_> {
 }
 
 /// The link that `folder` is or is behind, when what it leads to is gone.
-fn dead_link_at(folder: &Path) -> Option<PathBuf> {
+pub(super) fn dead_link_at(folder: &Path) -> Option<PathBuf> {
     let there = folder
         .ancestors()
         .find(|f| fs::symlink_metadata(f).is_ok())?;

@@ -3,6 +3,8 @@ use std::time::{Duration, SystemTime};
 
 use hl_demo_auditor::KeyCache;
 
+#[cfg(unix)]
+use super::copy::dead_link_at;
 use super::copy::{CopyTools, copy_demos_with};
 use super::own_folder::{Holds, OwnFolders};
 use super::whole_read::ReadWhole;
@@ -674,6 +676,50 @@ fn a_link_whose_drive_is_off_stays() {
     let why = &report.failed[0].why;
     assert!(why.contains("is a link to a folder that can't"), "{why}");
     assert!(fs::symlink_metadata(f.path("backup/demos")).is_ok());
+}
+
+#[test]
+fn a_file_in_a_folders_place_is_no_link() {
+    let f = Folders::new("file_for_folder");
+    let demo = f.write("demos/a.dem", b"HLDEMO one");
+    f.write("backup/demos", b"a file");
+    let why = &f.copy(&[&demo]).failed[0].why;
+    assert!(!why.contains("is a link"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_dead_only_when_its_folder_is_gone() {
+    let f = Folders::new("link_alive");
+    fs::create_dir_all(f.path("there")).unwrap();
+    f.link_folder("backup/demos", "there");
+    let link = f.path("backup/demos");
+    assert_eq!(dead_link_at(&link.join("league")), None);
+    fs::remove_dir(f.path("there")).unwrap();
+    assert_eq!(dead_link_at(&link.join("league")), Some(link));
+}
+
+/// A demo is read, and the file in its place in the backup folder after it.
+#[cfg(unix)]
+#[test]
+fn a_demo_drive_gone_during_a_back_up_is_not_a_changed_file() {
+    let f = Folders::new("copy_demos_pulled");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.write("backup/demos/a.dem", &long_demo(1));
+    let mut compared = 0;
+    let report = f.copy_with(
+        &f.request(&[&demo]),
+        None,
+        &AtomicBool::new(false),
+        &mut |p| {
+            compared += usize::from(p.step == CopyStep::Comparing);
+            if compared == 2 {
+                let _ = fs::remove_dir_all(f.path("demos"));
+            }
+        },
+    );
+    let why = &report.failed[0].why;
+    assert!(why.contains("can't be reached"), "{why}");
 }
 
 /// `\\srv\media` can hold the folder that `\\srv\demos` shares.

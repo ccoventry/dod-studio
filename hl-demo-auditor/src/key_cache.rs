@@ -201,6 +201,9 @@ impl Changes {
                     self.entries.insert(key, old);
                 }
                 (Some(Change::Set(entry)), Change::Set(old)) => entry.learn_from(&old),
+                // A walk that didn't find a file drops only what it knew of it.
+                (Some(Change::Pruned(entry)), Change::Set(old)) if *entry == old => {}
+                (Some(new @ Change::Pruned(_)), old @ Change::Set(_)) => *new = old,
                 _ => {}
             }
         }
@@ -552,10 +555,10 @@ impl KeyCache {
     /// Takes in what a run before this one couldn't save, to know it and to
     /// save it.
     pub fn take_in(&mut self, unsaved: Changes) {
-        unsaved
+        self.changes.add_older(unsaved);
+        self.changes
             .clone()
             .put_in(&mut self.entries, &mut self.archives);
-        self.changes.add_older(unsaved);
     }
 
     pub fn has_changes(&self) -> bool {
@@ -1123,5 +1126,83 @@ mod tests {
         both.remember_contents(copy, touched, WHOLE);
         assert_eq!(both.entry(copy, touched).unwrap().copy_of, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// The changes of a job that learned `hashes` of `path` and couldn't save.
+    fn unsaved_read(path: &Path) -> Changes {
+        let mut job = KeyCache::default();
+        job.remember_contents(path, STAMP, WHOLE);
+        job.unsaved()
+    }
+
+    #[test]
+    fn a_delete_stays_a_delete_after_a_save_that_failed() {
+        let demo = Path::new("a.dem");
+        // Deleted by a job that knew of the read, and by one that didn't.
+        let mut knew = KeyCache::default();
+        knew.take_in(unsaved_read(demo));
+        knew.forget(demo);
+        let mut did_not = KeyCache::default();
+        did_not.forget(demo);
+        for (i, mut job) in [knew, did_not].into_iter().enumerate() {
+            let file = scratch(&format!("deleted_{i}")).join("audit_keys.json");
+            job.take_in(unsaved_read(demo));
+            job.save(&file).unwrap();
+            assert_eq!(KeyCache::load(&file).entry(demo, STAMP), None);
+        }
+    }
+
+    #[test]
+    fn a_prune_does_not_drop_what_could_not_be_saved_meanwhile() {
+        let demo = Path::new("a.dem");
+        let pruned = |entry: KeyEntry| {
+            let mut job = KeyCache::default();
+            let change = Change::Pruned(entry);
+            job.changes.entries.insert(text(demo), change);
+            job.take_in(unsaved_read(demo));
+            job.entry(demo, STAMP).and_then(|e| e.full)
+        };
+        let mut only_head = KeyCache::default();
+        only_head.put(demo, STAMP, 1);
+        assert_eq!(pruned(only_head.entry(demo, STAMP).unwrap()), Some(3));
+        let mut whole = KeyCache::default();
+        whole.take_in(unsaved_read(demo));
+        assert_eq!(pruned(whole.entry(demo, STAMP).unwrap()), None);
+    }
+
+    #[test]
+    fn what_a_job_read_itself_is_newer_than_what_it_takes_in() {
+        let demo = Path::new("a.dem");
+        let mut job = KeyCache::default();
+        let changed = Stamp {
+            modified_ns: 2_000,
+            ..STAMP
+        };
+        job.put(demo, changed, 5);
+        job.take_in(unsaved_read(demo));
+        assert_eq!(job.entry(demo, changed).map(|e| e.head), Some(5));
+    }
+
+    #[test]
+    fn a_zip_read_in_full_is_known_after_a_save_that_failed() {
+        let zip = Path::new("a.zip");
+        let demo = |hashes| ZipDemoEntry {
+            name: "a.dem".into(),
+            size: 10,
+            crc32: 0,
+            no_crc: false,
+            hashes,
+            error: None,
+        };
+        let listed = |hashes| {
+            let mut job = KeyCache::default();
+            job.put_archive(zip, STAMP, Ok(vec![demo(hashes)]));
+            job
+        };
+        let hashes = |job: &KeyCache| job.archive(zip, STAMP).unwrap().demos[0].hashes;
+        let unsaved = listed(Some(WHOLE)).unsaved();
+        for mut job in [KeyCache::default(), listed(None)] {
+            job.take_in(unsaved.clone());
+            assert_eq!(hashes(&job), Some(WHOLE));
+        }
     }
 }
