@@ -54,7 +54,7 @@ import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
 import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
-import { finishClipsOwnsJobs, finishCodecsInUse, finishPayload, splitWaitingTakes } from './finish_clips.js';
+import { finishClipsOwnsJobs, finishCodecsInUse, finishPayload, splitFinishedTakes, splitWaitingTakes } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
@@ -787,11 +787,17 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     projectTeams: getProjectTeams(),
   });
   takeRenders = createTakeRenders({
-    payloadsFor: (folders, capture) => {
+    payloadsFor: (folders, capture, takes) => {
       const { payloads, rest } = splitWaitingTakes(folders);
       if (!rest.length) return payloads;
-      const mine = capture ? finishPayload(rest, capture) : payloadFor(rest);
-      return mine && [...payloads, mine];
+      if (capture) {
+        const mine = finishPayload(rest, capture);
+        return mine && [...payloads, mine];
+      }
+      const split = splitFinishedTakes(rest, takes, getTakeIndex ? getTakeIndex() : null);
+      const others = split?.rest.length ? payloadFor(split.rest) : null;
+      if (!split || (split.rest.length && !others)) return null;
+      return [...payloads, split.payload, others].filter(Boolean);
     },
     confirm: themedConfirm,
     batch: {

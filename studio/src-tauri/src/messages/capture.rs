@@ -80,7 +80,7 @@ pub fn nvenc_check_failed(ffmpeg: impl Display, why: &str) -> String {
 /// The refusal as the page shows it.
 pub fn nvenc_unavailable(why: &str) -> String {
     format!(
-        "This PC can't record in HEVC (NVENC): {why}. Set Capture Codec to Ut Video, or update the graphics driver and HLAE's FFmpeg."
+        "This PC can't record in HEVC (NVENC): {why}. Set the capture codec to Ut Video, or update the graphics driver and HLAE's FFmpeg."
     )
 }
 

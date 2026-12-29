@@ -28,6 +28,7 @@ import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
 import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { recordsFinished, wasRecordedFinished } from './finished_recording.js';
+import { captureOf } from './take_record.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -660,6 +661,21 @@ export function finishPayload(folders, { capture_fps: fps, capture_mode: mode, s
   const warning = payload && !recordedFinished && finishQueueWarning(payload);
   if (warning) showToast(warning, 'warning', 6000);
   return payload ?? null;
+}
+
+/**
+ * For takes about to be rendered by hand in the Render tab's codec: `payload` queues
+ * those recorded finished (#1863), whose render only adds their sound whatever that codec
+ * is, null when there are none, and `rest` are the folders of the others. `folders` are
+ * those of `takes` (`{ key, folder }`) still to queue. Null when a setting stops it.
+ */
+export function splitFinishedTakes(folders, takes, takeIndex) {
+  const settingsOf = new Map(takes.map(({ key, folder }) => [folder, captureOf(takeIndex, key)?.settings]));
+  const isFinished = (folder) => wasRecordedFinished(settingsOf.get(folder));
+  const mine = folders.filter(isFinished);
+  if (!mine.length) return { payload: null, rest: folders };
+  const payload = finishPayload(mine, { capture_mode: 'direct_to_video', settings: settingsOf.get(mine[0]) });
+  return payload && { payload, rest: folders.filter((folder) => !isFinished(folder)) };
 }
 
 /** See `createFinishController`'s `ownsJobs`. */

@@ -22,7 +22,7 @@ recorded per second of wall time, set by the slowest stage (the game, the encode
   98.77 and 98.91; rendering those takes with the p6 settings scores 98.84 and 98.95. The pipe's luma
   PSNR is 0.8 dB below the render's on all six clip and install pairs: FFmpeg's default conversion from
   the pipe's packed bgr24 to yuv420p is less exact than the render's from planar RGB (below). An output
-  option likely closes that gap; it was not run through the pipe. The issue's planned test (a direct
+  option closes that gap, and Studio records with it ("Measured since"). The issue's planned test (a direct
   capture scored against a separate Ut Video capture) cannot tell encoders apart: two Ut Video captures of
   the same moment score only 47-50 VMAF against each other (below), so every encoder passes it.
 - **Speed at the issue's `-preset p6`: the same pace as Ut Video written to a SATA SSD on the pooled
@@ -196,8 +196,8 @@ of the two. On one game still (a half-size copy of a PRE frame, kept out of the 
 default bgr24 to yuv420p conversion is 51.1 dB PSNR from an accurately rounded conversion
 (`scale=flags=accurate_rnd+full_chroma_int`), while the `gbrp` path, and the bgr24 path with the output
 option `-sws_flags accurate_rnd+full_chroma_int`, give that luma bit for bit. So the gap is the pipe
-path's default conversion, not the encoder, and that option likely closes it; it was not run through the
-pipe, scored on a take or timed. VMAF sees a little of it too (0.01-0.03 at p6).
+path's default conversion, not the encoder. Studio records with that option ("Measured since"); no take
+here did. VMAF sees a little of it too (0.01-0.03 at p6).
 
 Repeated frames (an exact copy of the frame before), found by comparing neighbouring frames:
 
@@ -273,7 +273,8 @@ default. How a batch goes:
    sound in an `.mp4` plays as static in VEGAS. It compares the clip's frame count with the recording's
    before the take can be deleted, since the recording is the only picture there is. It runs when the
    batch ends, whatever "When a batch finishes" says. After a batch that was cancelled, or that ended
-   while Studio was closed, the takes wait for Scan for Takes in the Render tab.
+   while Studio was closed, the takes wait for Scan for Takes in the Render tab; the new look's Clips page
+   also offers to render the ones a stopped batch captured.
 
 The space check bills 6.2 GB a minute at 2560x1440 and 300 fps, 20% above the largest take measured
 (5.15 GB a minute, #1914's busy clip; quiet clips came to 2.7 to 4.8), scaled up for a bigger picture or a higher rate.
@@ -339,5 +340,5 @@ The test steps for these are listed on #1863.
 - VEGAS import of POST's files and of any p4 file: same codec, profile (Main), level and container as the
   PRE p6 files VEGAS imported (ffprobe), not imported themselves.
 - Each repeated frame matched against a still view in the Ut Video take.
-- `-sws_flags accurate_rnd+full_chroma_int` through the pipe: its quality on a take and its fps cost.
+- `-sws_flags accurate_rnd+full_chroma_int` through the pipe: its colours on a take and its fps cost.
 - HUD and alpha passes straight to NVENC (they stay on Ut Video).

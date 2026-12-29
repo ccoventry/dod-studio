@@ -136,7 +136,7 @@ export const CAPTURE_STRINGS = {
       + (marked > rendered ? ` ${counted(marked - rendered, 'highlight', 'highlights')} marked Captured.` : '')
       + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
     // Its clips recorded in HEVC (NVENC) (#1863), which nobody was there to finish.
-    soundLeft: (n) => ` ${counted(n, 'clip still needs its sound', 'clips still need their sound')}: press Scan for Takes and Start Render Batch in the Render tab.`,
+    soundLeft: (n) => ` ${counted(n, 'clip still needs its sound', 'clips still need their sound')}: press Scan for Takes, then render ${plural(n, 'it', 'them')}, which only adds the sound.`,
     // Its direct-to-video clips with no video (#2082), not marked Captured.
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.

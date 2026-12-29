@@ -76,9 +76,9 @@ impl CaptureCodec {
             Self::RawVideo => "-c:v rawvideo -pix_fmt bgr24",
             // A constant QP, as the NVENC renders use: no bitrate ceiling
             // (#1853). `hvc1` is the tag players and editors read HEVC by. The
-            // two flags make FFmpeg's conversion to YUV exact: its fast one
-            // leaves red and blue 1.5 of 255 too low, a green tint that the
-            // recording, with no original behind it, would keep.
+            // flags make FFmpeg's conversion to YUV exact (`accurate_rnd` does
+            // the work): its fast one leaves red and blue 1.5 of 255 too low, a
+            // green tint the recording, with no original behind it, would keep.
             Self::HevcNvenc => {
                 "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -sws_flags accurate_rnd+full_chroma_int -pix_fmt yuv420p -tag:v hvc1"
             }

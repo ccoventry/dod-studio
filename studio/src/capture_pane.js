@@ -836,7 +836,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startFreezeWarning({ el: document.querySelector('#game-freeze-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startSkippedDemosLine({ el: document.querySelector('#skipped-demos-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
-  startCodecNotice({ listen, toast: (text) => showToast(text, 'warning', 20000) });
+  startCodecNotice({ listen, toast: (text) => showToast(text, 'warning', 0, { sticky: true }) });
   initCaptureSummary(currentCaptureSetup);
   currentOnSettingsChange = onSettingsChange || null;
   currentOnStatusChange = onStatusChange || null;

@@ -29,7 +29,7 @@ const ANSWER = { ALL: 'all', ONLY: 'only' };
 const BACKEND = { cancelRenderJobs, getRenderJobs, queueRenderBatch, removeRenderJobs, resetRenderJobs, setRenderJobCodec, startQueuedRender };
 
 /**
- * @param {object} deps  payloadsFor(folders, capture) are the payloads that queue them, one
+ * @param {object} deps  payloadsFor(folders, capture, takes) are the payloads that queue them, one
  *   per codec (render_scan_payload.js's, finish_clips.js's), null when a setting stops it;
  *   confirm is themedConfirm; batch says whether one is `running()` and hears of the rows
  *   this puts in it (`add(ids)`) and that it was refused (`refused()`); ipc and wait(ms)
@@ -205,7 +205,7 @@ export function createTakeRenders({
   async function render(asked, onChange = () => {}, capture = null) {
     const takes = asked.filter((take) => !starting.has(take.key));
     if (!takes.length) return false;
-    const payloads = payloadsFor(takes.map((take) => take.folder), capture);
+    const payloads = payloadsFor(takes.map((take) => take.folder), capture, takes);
     if (!payloads) return false;
     // As Start Render Batch: the renderer has nowhere to write.
     if (payloads.some((payload) => !payload.export_directories.length)) {
