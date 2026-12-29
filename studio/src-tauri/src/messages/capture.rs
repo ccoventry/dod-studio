@@ -17,6 +17,31 @@ pub fn take_verify_settings_not_recorded(folder: impl Display, err: impl Display
     )
 }
 
+/// How many of a batch's commands the activity log names.
+const COMMANDS_NAMED: usize = 20;
+
+/// "2 Initial Commands (`cl_showfps 1`, `mirv_fov 90`)", the value of any
+/// password hidden (#1955), one in a comment or after `echo` too.
+fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let count = commands.len();
+    let mut named: Vec<String> = commands
+        .take(COMMANDS_NAMED)
+        .map(|c| native::game_config::command_mask::masked(c))
+        .map(|c| native::problem_report::console_secrets::hide_console_passwords(&c))
+        .map(|c| format!("`{c}`"))
+        .collect();
+    if count > COMMANDS_NAMED {
+        named.push(format!("and {} more", count - COMMANDS_NAMED));
+    }
+    let list = if named.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", named.join(", "))
+    };
+    let word = plural(count, "Command", "Commands");
+    format!("{count} {kind} {word}{list}")
+}
+
 /// The settings a batch records beside each of its takes (part of #1085).
 pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) -> String {
     let hook = if s.hook.is_empty() {
@@ -25,15 +50,15 @@ pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) 
         s.hook.as_str()
     };
     format!(
-        "[capture] Each take records the settings it was captured with: {mode} {width}x{height} at {fps} fps, FOV {fov}, {install}, hook DLL {hook}, {lines} Initial Commands, {commands} Scheduled Commands, {before} s before and {after} s after. Hash {hash}.",
+        "[capture] Each take records the settings it was captured with: {mode} {width}x{height} at {fps} fps, FOV {fov}, {install}, hook DLL {hook}, {lines}, {commands}, {before} s before and {after} s after. Hash {hash}.",
         mode = s.mode,
         width = s.width,
         height = s.height,
         fps = s.fps,
         fov = s.fov,
         install = s.install,
-        lines = s.lines.len(),
-        commands = s.commands.len(),
+        lines = commands_named("Initial", s.lines.iter().map(String::as_str)),
+        commands = commands_named("Scheduled", s.commands.iter().map(|c| c.command.as_str())),
         before = s.before,
         after = s.after,
         hash = s.hash,
@@ -657,6 +682,37 @@ mod tests {
         assert_eq!(
             take_verify_recorded_across_freeze("k", 80.2),
             "⚠️ [take-verify] k was recorded across a freeze of about 80 s: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it."
+        );
+    }
+
+    #[test]
+    fn a_batch_names_the_commands_it_ran_without_a_password() {
+        let mut settings = native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["cl_showfps 1".into(), "rcon_password hunter2".into()],
+            ..Default::default()
+        };
+        let line = take_settings_recorded(&settings);
+        assert!(
+            line.contains(
+                ", 2 Initial Commands (`cl_showfps 1`, `rcon_password <hidden>`), 0 Scheduled Commands, "
+            ),
+            "{line}"
+        );
+        settings.lines = vec![
+            "cl_showfps 1 // rcon_password hunter2".into(),
+            "echo rcon_password hunter2".into(),
+        ];
+        let line = take_settings_recorded(&settings);
+        assert!(!line.contains("hunter2"), "{line}");
+        settings.lines = (0..22).map(|i| format!("echo {i}")).collect();
+        let line = take_settings_recorded(&settings);
+        assert!(line.contains("22 Initial Commands (`echo 0`, "), "{line}");
+        assert!(line.contains("`echo 19`, and 2 more), "), "{line}");
+        settings.lines = vec!["cl_showfps 1".into()];
+        let line = take_settings_recorded(&settings);
+        assert!(
+            line.contains(", 1 Initial Command (`cl_showfps 1`), "),
+            "{line}"
         );
     }
 

@@ -1,0 +1,330 @@
+/* page_cards.css: the new look's cards of settings, a name and a line on what it does
+   beside its controls (settings_page.js, help_page.js). The controls are today's own,
+   moved, so what styles them is under `.page-row-control`. Every `.page-` class is only
+   in the page while the look is on (new_ui_css.test.js). Its colours are tokens.css's. */
+
+.page-card {
+  padding: 18px 20px 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  scroll-margin-top: 4px;
+}
+
+.page-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding-bottom: 12px;
+}
+
+.page-card-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.page-card-sub,
+.page-card-off,
+.page-row-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.page-card-off {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.page-row {
+  display: grid;
+  grid-template-columns: minmax(0, 230px) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.page-row-wide {
+  display: block;
+}
+
+.page-rows > .page-row-wide:not(:has(> .page-row-control > :not([hidden]))) {
+  display: none;
+}
+
+.page-row[hidden],
+.page-rows[hidden],
+.page-card-off[hidden] {
+  display: none;
+}
+
+/* A name alone sits level with a one-line control. */
+.page-row-head {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 34px;
+}
+
+.page-row-label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.page-row-hint {
+  margin-top: 2px;
+}
+
+.page-row-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+  min-height: 34px;
+  font-size: 13px;
+}
+
+/* A label of today's that the row's own name stands in for. */
+html.new-ui [data-left-off] {
+  display: none !important;
+}
+
+/* ── Today's lines, inside a row ───────────────────────────────────────────── */
+
+.page-row-control > :is(.input-row, .list-editor-list, .path-warning, .field-error-line, .setting-hint, .timing-diagram, .notification-settings-grid, .placeholder-chips, .obs-test-panel, .config-tab-content) {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+
+.page-row-control > .inline-controls {
+  margin: 0 !important;
+  gap: 10px 18px;
+}
+
+.page-row-control .control-group {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page-row-control :is(label, .setting-label) {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.page-row-control .setting-hint {
+  max-width: none;
+  margin: 0;
+  font-size: 12.5px;
+  font-style: normal;
+  color: var(--muted);
+}
+
+.page-row-control .path-warning {
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.page-row-control .path-warning-action,
+.page-row-control .placeholder-chip,
+.page-row-control .search-select-action {
+  height: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-raised);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.page-row-control :is(input[type="text"], input[type="number"], input[type="password"], select) {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background-color: var(--bg-input);
+  color: var(--text-strong);
+  color-scheme: dark;
+  font-size: 13px;
+}
+
+.page-row-control :is(select, input.search-select-input) {
+  padding-right: 28px;
+  max-width: 100%;
+}
+
+.page-row-control :is(input[type="text"], input[type="password"]) {
+  min-width: 0;
+}
+
+.page-row-control button:not(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn, .placeholder-chip, .path-warning-action, .search-select-action, .page-link) {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.page-row-control button:not(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn, .placeholder-chip, .path-warning-action, .search-select-action, .page-link):hover:not(:disabled) {
+  border-color: var(--border-accent);
+  background: var(--panel-raised);
+}
+
+.page-row-control :is(button, input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.page-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.page-link:hover:not(:disabled) {
+  background: none;
+}
+
+.page-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ── Switches: today's tick boxes, and its sliders at the same size ────────── */
+
+.page-row-control input[type="checkbox"]:not(.setting-switch > input) {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  appearance: none;
+  background: var(--surface-active);
+  transition: background 0.15s;
+}
+
+.page-row-control input[type="checkbox"]:not(.setting-switch > input)::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-strong);
+  transition: transform 0.15s;
+}
+
+.page-row-control input[type="checkbox"]:not(.setting-switch > input):checked {
+  background: var(--on);
+}
+
+.page-row-control input[type="checkbox"]:not(.setting-switch > input):checked::before {
+  background: var(--accent-ink);
+  transform: translateX(18px);
+}
+
+.page-row-control input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.page-row-control .setting-switch {
+  width: 40px;
+  height: 22px;
+}
+
+.page-row-control .setting-switch-slider {
+  border-radius: 999px;
+}
+
+.page-row-control .setting-switch-slider::before {
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+}
+
+.page-row-control .setting-switch input:checked + .setting-switch-slider::before {
+  transform: translateX(18px);
+}
+
+.page-row-control .setting-switch input:focus-visible + .setting-switch-slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.page-row-control .setting-label {
+  white-space: normal;
+}
+
+/* ── Lists of folders and commands ─────────────────────────────────────────── */
+
+.page-row-control .list-editor-list {
+  gap: 0;
+  max-height: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-input);
+}
+
+.page-row-control .list-editor-list:empty {
+  display: none;
+}
+
+.page-row-control .list-editor-row {
+  gap: 6px;
+  padding: 3px 8px;
+}
+
+.page-row-control .list-editor-row + .list-editor-row {
+  border-top: 1px solid var(--line);
+}
+
+.page-row-control .list-editor-row > :is(input, .search-select) {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.page-row-control :is(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn) {
+  min-width: 26px;
+  min-height: 26px;
+}
+
+/* ── Narrow windows: the control under its name ────────────────────────────── */
+
+/* A folder that is fine says so in plain words: the outline is for one that isn't. */
+.page-row-control .output-row-status:not(.output-row-status-bad) {
+  border-color: transparent;
+}
+
+@media (max-width: 950px) {
+  .page-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page-row-head,
+  .page-row-control {
+    min-height: 0;
+  }
+
+  .page-card {
+    padding-inline: 16px;
+  }
+}
