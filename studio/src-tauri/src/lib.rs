@@ -189,6 +189,9 @@ pub fn run() {
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
+        render_manager
+            .renders_at_once()
+            .saved(loaded.render_max_concurrent);
     }
 
     let app = tauri::Builder::default()
