@@ -299,17 +299,10 @@ fn refusal(pair: &RenamePair) -> Option<String> {
     }
     // A change of case alone names the same file on Windows, so "exists" is
     // true for it; that one is allowed.
-    if to.exists() && !same_file(from, to) {
+    if to.exists() && !only_case_differs(from, to) {
         return Some(crate::messages::RENAME_TARGET_EXISTS.to_string());
     }
     None
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
 }
 
 /// Whether a rename that was not done can be tried again later.
@@ -413,16 +406,7 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     if let Err(e) = move_with_cache(&from, &to) {
         // Nothing moved, so nothing is half done.
         cancel();
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            return Err(NotDone {
-                why: crate::messages::RENAME_TARGET_EXISTS.to_string(),
-                retry: Retry::Never,
-            });
-        }
-        return Err(NotDone {
-            retry: retry_of(&e),
-            why: e.to_string(),
-        });
+        return Err(not_moved(&e));
     }
     // Every file moved, demo first, so a failure puts them all back: a pair
     // is renamed whole, with its record, or not at all.
@@ -486,23 +470,6 @@ fn put_back(moved: &[(PathBuf, PathBuf)], why: String) -> (String, bool) {
     let text = m::rename_not_put_back(why, &stuck);
     crate::log_markdown(&text);
     (text, false)
-}
-
-/// Renames `from` to `to`, moving its analyzer cache entry with it. Never
-/// replaces a file: one that took the name since [`refusal`] looked is found
-/// by the move itself.
-fn move_with_cache(from: &Path, to: &Path) -> std::io::Result<()> {
-    let old_cache = crate::analyzer_cache_path(from);
-    if same_file(from, to) {
-        // A change of case alone: the same file under a new spelling.
-        std::fs::rename(from, to)?;
-    } else {
-        crate::sys::file_move::move_no_replace(from, to)?;
-    }
-    if let Some(old_cache) = old_cache {
-        crate::move_analyzer_cache_entry(&old_cache, to);
-    }
-    Ok(())
 }
 
 /// The first free `_p47` name of the renamed demo `demo` for the kept
@@ -873,8 +840,8 @@ pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
 
 /// Puts the newest batch not undone yet back, last rename first. A demo that
 /// has since moved or been renamed again is reported and left alone, and so
-/// is another demo that has its name now ([`LoggedRename::undo_refusal`]). The log
-/// then keeps only the renames refused for now (a convert holding the
+/// is another demo that has its name now ([`LoggedRename::undo_refusal`]).
+/// The log then keeps only the renames refused for now (a convert holding the
 /// record, a file in use), so the next Undo tries them again (#1561). Once
 /// none is left, or that next Undo puts none of them back either, it is
 /// marked undone, so the Undo after reaches the batch before it.
@@ -1025,6 +992,10 @@ fn keep_for_next_undo(
     }
     given_up
 }
+
+#[path = "demo_rename_move.rs"]
+mod moving;
+use moving::{move_with_cache, not_moved, only_case_differs, same_file};
 
 #[path = "demo_rename_logged.rs"]
 mod logged;

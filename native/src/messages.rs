@@ -51,6 +51,7 @@ pub mod player_search;
 pub mod problem_report;
 pub mod protocol47;
 pub mod release_history;
+pub mod rename_undo;
 pub mod render;
 pub mod repair;
 pub mod runtime_batch;
@@ -674,12 +675,6 @@ pub const RENAME_NOT_IN_PLACE: &str =
     "a demo is only renamed within its own folder, never moved to another";
 pub const RENAME_SOURCE_GONE: &str = "the demo is no longer there";
 pub const RENAME_TARGET_EXISTS: &str = "a file with the new name is already there";
-/// An Undo whose demo's folder isn't there now, such as on a stick not
-/// plugged in.
-pub const RENAME_UNDO_FOLDER_GONE: &str = "its folder isn't there now; if it is on a drive that isn't connected, connect it and Undo again";
-/// An Undo that found another demo under the name it gave.
-pub const RENAME_UNDO_OTHER_DEMO: &str =
-    "another demo has that name now (its size is different), so it was left alone";
 /// Why each demo of an Undo stayed put when another program held the
 /// batch's undo log open (#1945); the activity log gets the error itself
 /// ([`rename_undo_journal_busy`]).

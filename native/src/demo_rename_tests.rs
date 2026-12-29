@@ -1271,7 +1271,7 @@ fn an_undo_leaves_another_demo_that_has_the_name_now_alone() {
     assert!(undone.renamed.is_empty(), "{undone:?}");
     assert_eq!(
         undone.failed[0].error,
-        crate::messages::RENAME_UNDO_OTHER_DEMO
+        crate::messages::rename_undo::OTHER_DEMO
     );
     assert_eq!(
         text_of(dir.path(), "b.dem").as_deref(),
@@ -1297,7 +1297,7 @@ fn an_undo_while_the_drive_is_out_can_be_tried_again() {
     let undone = undo_last(&logs, &records);
     assert_eq!(
         undone.failed[0].error,
-        crate::messages::RENAME_UNDO_FOLDER_GONE
+        crate::messages::rename_undo::FOLDER_GONE
     );
     assert_eq!(undoable(&logs).map(|b| b.count), Some(1), "still offered");
     std::fs::rename(dir.join("out"), &stick).unwrap();
@@ -1313,6 +1313,9 @@ fn a_move_never_replaces_a_demo_that_took_the_name_meanwhile() {
     std::fs::write(dir.join("b.dem"), b"b").unwrap();
     let e = move_with_cache(&dir.join("a.dem"), &dir.join("b.dem")).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+    let not_done = not_moved(&e);
+    assert_eq!(not_done.why, crate::messages::RENAME_TARGET_EXISTS);
+    assert_eq!(not_done.retry, Retry::Never);
     assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("a"));
     assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("b"));
 }
@@ -1323,5 +1326,90 @@ fn a_log_without_sizes_still_undoes() {
     let line = br#"{"from":"C:/d/a.dem","to":"C:/d/b.dem"}"#;
     let logged: LoggedRename = serde_json::from_slice(line).unwrap();
     assert_eq!(logged.size_bytes, None);
+    assert_eq!(logged.volume, None);
     assert_eq!(serde_json::to_vec(&logged).unwrap(), line);
+    let dir = Scratch::new("rename_undo_no_size");
+    std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+    let old = LoggedRename {
+        size_bytes: None,
+        volume: None,
+        ..LoggedRename::of(pair(&dir, "a.dem", "b.dem"))
+    };
+    let (logs, records) = (dir.join("logs"), dir.join("records"));
+    std::fs::create_dir(&logs).unwrap();
+    let log = RenameLog {
+        created_unix_secs: 1,
+        undone: false,
+        retrying: false,
+        renames: vec![old],
+        folded: Vec::new(),
+    };
+    save_log(&logs.join("rename_1.json"), &log).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("mine"));
+}
+
+/// The drive out, or another stick at its letter: the rename waits for the
+/// right one, however often Undo is pressed. A folder deleted for good is
+/// given up after one more try.
+#[test]
+fn an_undo_waits_for_the_drive_the_demo_is_on() {
+    let dir = Scratch::new("rename_undo_volumes");
+    std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+    let on_stick = LoggedRename {
+        volume: Some(7),
+        ..logged(&dir, "a.dem", "b.dem")
+    };
+    let refused = |l: &LoggedRename, there, volume| l.refusal_on(there, volume).map(|n| n.retry);
+    assert_eq!(refused(&on_stick, true, Some(7)), None);
+    assert_eq!(
+        refused(&on_stick, true, None),
+        None,
+        "a drive that tells none"
+    );
+    assert_eq!(refused(&on_stick, false, None), Some(Retry::WhenItEnds));
+    assert_eq!(refused(&on_stick, true, Some(8)), Some(Retry::WhenItEnds));
+    let gone = logged(&dir.join("gone"), "a.dem", "b.dem");
+    assert_eq!(refused(&gone, true, None), Some(Retry::Unknown));
+}
+
+/// Undo pressed twice with the drive out still offers it.
+#[cfg(windows)]
+#[test]
+fn an_undo_pressed_twice_with_the_drive_out_is_still_offered() {
+    let letter = ('D'..='Z')
+        .map(|l| format!("{l}:\\"))
+        .find(|root| std::fs::metadata(root).is_err())
+        .expect("a free drive letter");
+    let dir = Scratch::new("rename_undo_twice");
+    let (logs, records) = (dir.join("logs"), dir.join("records"));
+    std::fs::create_dir(&logs).unwrap();
+    let log = RenameLog {
+        created_unix_secs: 1,
+        undone: false,
+        retrying: false,
+        renames: vec![logged(Path::new(&letter), "a.dem", "b.dem")],
+        folded: Vec::new(),
+    };
+    save_log(&logs.join("rename_1.json"), &log).unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    }
+}
+
+/// A link and the demo it points at are one file, but not one name: the
+/// rename would put the link where the only copy is.
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_renamed_over_the_demo_it_points_at() {
+    let dir = Scratch::new("rename_link");
+    std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+    std::os::unix::fs::symlink(dir.join("b.dem"), dir.join("a.dem")).unwrap();
+    let to_target = [pair(&dir, "a.dem", "b.dem")];
+    let outcome = apply(&to_target, &dir.join("logs"), &dir.join("records"));
+    assert_eq!(outcome.failed.len(), 1);
+    assert!(move_with_cache(&dir.join("a.dem"), &dir.join("b.dem")).is_err());
+    assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("mine"));
 }
