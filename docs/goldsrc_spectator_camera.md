@@ -447,8 +447,8 @@ keeps each player's ground flips (and body sequence changes, for the gun's
 sprint let-go, #704) by `svc_time`: about 1 s and 155 KB for a 40 MB,
 33-minute half (111-192 KB over 35 HLTV demos). The same read runs for a POV
 demo played with `ds_view_hide_screen_shake` on, keeping the recorder's own
-view on every frame for its stair smoothing (#1745): 0.24-0.64 s and 2.6-4.0
-MB a demo over 38 POV demos. The crouch ease asks it each frame for the
+view on every frame for its stair smoothing (#1745): 0.24-0.64 s and about
+4-6 MB a demo over 38 POV demos. The crouch ease asks it each frame for the
 watched player's next flip and starts 0.41 s before it is due. The game's
 clock (and every `msg_time`) is not `svc_time` under `viewdemo`, and a seek
 doesn't move it, so the lookup goes through the demo player's world clock
