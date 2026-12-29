@@ -120,6 +120,9 @@ pub struct ObsSession {
     /// The recording in progress's lead-in when it is an odd one
     /// (`take_state::odd_lead_ms`), kept in the state file the same way.
     active_lead_ms: Option<u64>,
+    /// Whether OBS's word that it records came promptly, so
+    /// `active_lead_ms` counts from it (`ObsTakeState::lead_prompt`).
+    active_lead_prompt: bool,
     /// Scene that was active before the batch switched away, to restore.
     previous_scene: Option<String>,
     /// Profile that was active before the batch switched away, to restore.
@@ -221,6 +224,7 @@ impl ObsSession {
                 obs_started: None,
                 active_late_ms: None,
                 active_lead_ms: None,
+                active_lead_prompt: false,
                 previous_scene,
                 previous_profile,
                 frame_stats_baseline: None,
@@ -283,6 +287,8 @@ impl ObsSession {
         let obs_started = self.obs_started.take()?;
         let Some(late) = started_late(obs_started.at, clip_started) else {
             self.active_lead_ms = take_state::odd_lead_ms(obs_started.earliest, clip_started);
+            self.active_lead_prompt =
+                self.active_lead_ms.is_some() && obs_started.earliest == obs_started.at;
             return None;
         };
         let take_folder = take_folder_of(self.active.as_ref()?);
@@ -297,6 +303,7 @@ impl ObsSession {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -370,6 +377,7 @@ impl ObsSession {
         self.obs_started = Some(started);
         self.active_late_ms = None;
         self.active_lead_ms = None;
+        self.active_lead_prompt = false;
         // Until the stop: a catch-up after Studio closed mid-clip finds it
         // and knows nobody stopped this recording (#20).
         take_state::save(
@@ -381,6 +389,7 @@ impl ObsSession {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         self.active = Some(dest);
@@ -441,6 +450,7 @@ impl ObsSession {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: self.active_lead_ms.take(),
+            lead_prompt: std::mem::take(&mut self.active_lead_prompt),
         };
         let seconds = self
             .active_since
@@ -637,6 +647,7 @@ impl ObsSession {
             obs_started: None,
             active_late_ms: None,
             active_lead_ms: None,
+            active_lead_prompt: false,
             previous_scene: None,
             previous_profile: None,
             frame_stats_baseline: None,
@@ -752,6 +763,7 @@ impl ObsSession {
             }),
             active_late_ms: None,
             active_lead_ms: None,
+            active_lead_prompt: false,
             previous_scene: None,
             previous_profile: None,
             frame_stats_baseline: None,
