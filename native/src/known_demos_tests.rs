@@ -4,28 +4,33 @@ use std::sync::atomic::AtomicBool;
 
 /// A folder with the memory's file and Find by Player's cache, neither there yet.
 struct Library {
-    dir: Scratch,
+    root: PathBuf,
+    /// Deletes the folder when the test ends.
+    _dir: Scratch,
 }
 
 impl Library {
     fn new(tag: &str) -> Self {
+        let dir = Scratch::new(tag);
         Self {
-            dir: Scratch::new(tag),
+            // The temp folder can come in its short 8.3 form, which no demo's path has.
+            root: plain_canonical(dir.path()).unwrap(),
+            _dir: dir,
         }
     }
 
     fn file(&self) -> PathBuf {
-        self.dir.path().join("app").join("known_demos.json")
+        self.root.join("app").join("known_demos.json")
     }
 
     fn rosters(&self) -> PathBuf {
-        self.dir.path().join("app").join("player_search.json")
+        self.root.join("app").join("player_search.json")
     }
 
     /// Writes `ci_fixture.dem`, or its first `bytes` (a copy cut off there).
     fn demo(&self, name: &str, bytes: Option<usize>) -> PathBuf {
         let fixture = crate::test_support::ci_fixture();
-        let path = self.dir.path().join(name);
+        let path = self.root.join(name);
         std::fs::write(&path, &fixture[..bytes.unwrap_or(fixture.len())]).unwrap();
         path
     }
@@ -40,7 +45,7 @@ impl Library {
         Stores {
             known: self.file(),
             rosters: self.rosters(),
-            own_folders: vec![self.dir.path().join("own")],
+            own_folders: vec![self.root.join("own")],
         }
     }
 
@@ -65,7 +70,7 @@ impl Library {
     /// Has Find by Player search the whole folder.
     fn search(&self) {
         let request = crate::player_search::SearchRequest {
-            folders: vec![self.dir.path().to_path_buf()],
+            folders: vec![self.root.clone()],
             query: crate::player_search::matching::PlayerQuery::Name("nobody".into()),
             kinds: Vec::new(),
             read_cloud_only: false,
@@ -221,16 +226,16 @@ fn a_file_on_a_drive_that_is_not_there_is_named_and_kept() {
 fn a_folder_that_is_not_there_forgets_nothing() {
     let library = Library::new("known_demos_folder_gone");
     let cut = library.demo("stick.dem", Some(CUT_AT));
-    std::fs::create_dir(library.dir.path().join("usb")).unwrap();
+    std::fs::create_dir(library.root.join("usb")).unwrap();
     let full = library.demo("usb/whole.dem", None);
     library.scanned(&full, whole());
-    std::fs::rename(full.parent().unwrap(), library.dir.path().join("away")).unwrap();
+    std::fs::rename(full.parent().unwrap(), library.root.join("away")).unwrap();
 
     let look = library.look(&row(&cut), true);
 
     assert!(look.copies[0].is_empty());
     assert_eq!(look.forgotten, 0);
-    std::fs::rename(library.dir.path().join("away"), full.parent().unwrap()).unwrap();
+    std::fs::rename(library.root.join("away"), full.parent().unwrap()).unwrap();
     assert_eq!(library.beside(&cut).len(), 1);
 }
 
@@ -278,7 +283,7 @@ fn an_entry_written_since_it_was_seen_is_not_forgotten() {
 #[test]
 fn a_demo_only_find_by_player_read_is_found_by_its_directorys_length() {
     let library = Library::new("known_demos_rosters");
-    std::fs::create_dir(library.dir.path().join("Old League")).unwrap();
+    std::fs::create_dir(library.root.join("Old League")).unwrap();
     let full = library.demo("Old League/Whole.dem", None);
     let cut = library.demo("stick.dem", Some(CUT_AT));
     library.search();
@@ -305,9 +310,9 @@ fn with_a_backup(tag: &str) -> (Library, ProjectDemo) {
     library.demo("whole.dem", None);
     let middle = bytes.len() / 2;
     bytes[middle..middle + 100_000].fill(0);
-    let stick = library.dir.path().join("stick.dem");
+    let stick = library.root.join("stick.dem");
     std::fs::write(&stick, &bytes).unwrap();
-    std::fs::write(library.dir.path().join("backup.dem"), &bytes).unwrap();
+    std::fs::write(library.root.join("backup.dem"), &bytes).unwrap();
     library.search();
     let damaged = ScannedAs {
         damaged: true,
@@ -371,7 +376,7 @@ fn a_file_is_compared_again_only_once_it_changed() {
     library.look_with(&stick, true, &count);
     assert_eq!(asked.get(), 0);
 
-    let backup = library.dir.path().join("backup.dem");
+    let backup = library.root.join("backup.dem");
     let full = crate::test_support::ci_fixture();
     std::fs::write(&backup, &full).unwrap();
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
@@ -447,7 +452,7 @@ fn a_copy_of_its_size_is_not_read_from_the_cloud_and_is_named_when_its_drive_is_
     }
 
     let mut away = KnownDemos::default()
-        .opened(&library.dir.path().join("whole.dem"), whole())
+        .opened(&library.root.join("whole.dem"), whole())
         .unwrap();
     away.scan = None;
     away.path = PathBuf::from(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\away.dem");
@@ -488,7 +493,7 @@ fn a_file_only_in_the_cloud_is_never_read() {
 fn studios_own_working_copies_are_not_said() {
     let library = Library::new("known_demos_own");
     let cut = library.demo("stick.dem", Some(CUT_AT));
-    std::fs::create_dir(library.dir.path().join("own")).unwrap();
+    std::fs::create_dir(library.root.join("own")).unwrap();
     library.scanned(&library.demo("own/whole_trimmed.dem", None), whole());
 
     assert!(library.beside(&cut).is_empty());

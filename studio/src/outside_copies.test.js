@@ -142,6 +142,21 @@ describe('asking which copies are on this PC (#1584)', () => {
     expect(t.names()).toEqual(['E:\\best.dem']);
   });
 
+  it('keeps the answer for the list when the open demo\'s question fails, whichever comes first', async () => {
+    for (const listFirst of [true, false]) {
+      const a = short('a');
+      const t = setup([a], {});
+      t.ask.mockImplementation(async (_, opened) => {
+        if (opened !== listFirst) await turn();
+        return opened ? null : [[longer('whole')]];
+      });
+      t.names();
+      t.copies.opened([a]);
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      expect(t.names()).toEqual(['E:\\whole.dem']);
+    }
+  });
+
   it('asks nothing again on focus while it is still asking, or with nobody listening', async () => {
     const a = short('a');
     const t = setup([a], { [a.path]: [longer('whole', { driveGone: true })] });

@@ -82,8 +82,8 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     const changed = demos.filter((demo, i) => {
       if (!opened && answeredOpen.has(demo)) return false;
       const before = said(demo);
-      // Not answered: as if there were none, until it is opened.
-      answers.set(demo, found?.[i] ?? []);
+      // Not answered: what is known stays, or it is as if there were none until it is opened.
+      if (found || !answers.has(demo)) answers.set(demo, found?.[i] ?? []);
       known.better.delete(demo);
       return said(demo) !== before;
     });
