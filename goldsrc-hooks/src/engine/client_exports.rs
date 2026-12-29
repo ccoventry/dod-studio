@@ -240,7 +240,8 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 /// position is recorded, so the recorded view is the drawn one), adjust the
 /// viewmodel it just placed (`spectator_gun`) and keep its live bob for a POV
 /// demo (`pov_live_bob`). A POV demo's crosshair takes the main view's
-/// velocity (`pov_crosshair_gap`).
+/// velocity (`pov_crosshair_gap`), and its overview map the view the client
+/// asked for (`overview_in_pov`).
 pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial) {
     let real = REAL_CALC_REFDEF.load(Ordering::Acquire);
     if real.is_null() {
@@ -274,6 +275,8 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     unsafe { crate::spectator_gun::after_calc_refdef(pparams) };
     crate::screen_effects::after_calc_refdef();
     crate::pov_live_bob::after_calc_refdef(pparams);
+    // Safety: the engine's ref_params_s for this view, or null.
+    unsafe { crate::overview_in_pov::after_calc_refdef(pparams, main_view) };
 }
 
 /// Draws the players x-ray held back from the solid entities (#1603), then

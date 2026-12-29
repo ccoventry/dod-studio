@@ -12,8 +12,9 @@
 //! `_cl_minimap` ends wherever the recorder's presses leave it, and stays
 //! there for every later demo of the session: it is an ordinary cvar.
 //!
-//! In POV playback the map itself never draws (the engine cancels its second
-//! render view, #897), so nothing shows the change except its side effects.
+//! In stock POV playback the map itself never draws (the engine cancels its
+//! second render view, #897; `ds_hud_overview_in_pov 1` lets it through), so
+//! nothing shows the change except its side effects.
 //! At 1, the full map: `ShouldDrawCrossHair` returns false, and
 //! `CObjectiveIcons::Draw` puts each flag at its spot on the (undrawn) map, so
 //! the flag row is gone but for one icon in the corner. At 2 the kill feed
@@ -31,7 +32,9 @@
 //!
 //! `+map` and `+mapzoom` are wrapped through the engine's command list
 //! ([`crate::cmd_list`]); while a POV demo plays the wrapper drops them,
-//! whoever pressed them, since the map they would open can't draw there.
+//! whoever pressed them: a press the demo replays and one of the viewer's own
+//! run the same command. With `ds_hud_overview_in_pov 1` too, typing
+//! `_cl_minimap` still picks the map.
 //! `-map` and `-mapzoom` only let go of a button and pass as before. Live
 //! play and HLTV demos, where the map draws, are unchanged. A `_cl_minimap`
 //! the viewer set themselves stays as they set it.
@@ -46,7 +49,8 @@
 //! play) comes back with config.cfg, and with `+map` dropped nothing in a POV
 //! demo can cycle it back. The game's files are the user's, so the hook never
 //! writes it: when a POV demo starts with `_cl_minimap` not 0, it says so in
-//! the hook log and the console, naming `_cl_minimap 0` as the way out.
+//! the hook log and the console, naming `_cl_minimap 0` as the way out. With
+//! `ds_hud_overview_in_pov 1` it says nothing: the map is there to see.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -96,6 +100,9 @@ fn warn_on_pov_start() {
         return;
     };
     let value = unsafe { (engfuncs.pfn_get_cvar_float)(c"_cl_minimap".as_ptr()) };
+    if crate::overview_in_pov::SETTING.on() {
+        return;
+    }
     if let Some(line) = stuck_map_warning(value, SETTING.on()) {
         unsafe { crate::debug::report(&format!("pov_map_keys: {line}")) };
         crate::commands::console_notice(&format!("{line}\n"));
@@ -120,7 +127,8 @@ fn stuck_map_warning(value: f32, ignoring: bool) -> Option<String> {
         format!(", and {NAME} 1 to stop the recorder's +map presses changing it")
     };
     Some(format!(
-        "_cl_minimap is {value} ({which}), and the map never draws in a POV demo. Type _cl_minimap 0 to put the HUD back{keep} (#1441)"
+        "_cl_minimap is {value} ({which}), and the map doesn't draw in a POV demo. Type _cl_minimap 0 to put the HUD back{keep}, or {} 1 to show the map (#1441)",
+        crate::overview_in_pov::NAME
     ))
 }
 
@@ -189,7 +197,7 @@ fn press(real: &AtomicUsize, name: &str) {
     if n <= LOGGED_DROPS {
         unsafe {
             crate::debug::report(&format!(
-                "pov_map_keys: dropped {name} during POV playback ({n} so far{}); the map can't draw there and it would hide the crosshair and flags",
+                "pov_map_keys: dropped {name} during POV playback ({n} so far{}); {NAME} is 1",
                 if n == LOGGED_DROPS {
                     ", no more logged"
                 } else {
@@ -243,6 +251,7 @@ mod tests {
         assert!(!full.contains(NAME));
         let mini = stuck_map_warning(2.0, true).unwrap();
         assert!(mini.contains("minimap") && mini.contains("_cl_minimap 0"));
+        assert!(mini.contains("ds_hud_overview_in_pov 1 to show the map"));
         // With the setting off, the presses can set it again: name the switch.
         assert!(stuck_map_warning(1.0, false).unwrap().contains(NAME));
     }

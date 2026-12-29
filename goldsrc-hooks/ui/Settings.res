@@ -444,11 +444,25 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_show_scope: show the sniper scope while a demo plays."
 	}
+	"cvar_ds_hud_overview_in_pov"
+	{
+		"ControlName"		"CheckButton"
+		"fieldName"		"cvar_ds_hud_overview_in_pov"
+		"xpos"		"8"
+		"ypos"		"384"
+		"wide"		"246"
+		"tall"		"22"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"Overview map in POV demos"
+		"textAlignment"		"west"
+		"helptext"		"ds_hud_overview_in_pov: the minimap and the full map show in POV demos too; not in HLAE clips."
+	}
 	"label_ds_hud_overview_players"
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_hud_overview_players"
-		"xpos"		"12"
+		"xpos"		"266"
 		"ypos"		"384"
 		"wide"		"100"
 		"tall"		"22"
@@ -462,7 +476,7 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_hud_overview_players"
-		"xpos"		"112"
+		"xpos"		"366"
 		"ypos"		"385"
 		"wide"		"142"
 		"tall"		"20"
@@ -475,8 +489,8 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_hud_overview_team_marker"
-		"xpos"		"266"
-		"ypos"		"384"
+		"xpos"		"12"
+		"ypos"		"406"
 		"wide"		"100"
 		"tall"		"22"
 		"visible"		"1"
@@ -489,8 +503,8 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_hud_overview_team_marker"
-		"xpos"		"366"
-		"ypos"		"385"
+		"xpos"		"112"
+		"ypos"		"407"
 		"wide"		"142"
 		"tall"		"20"
 		"visible"		"1"
@@ -502,7 +516,7 @@
 	{
 		"ControlName"		"CheckButton"
 		"fieldName"		"cvar_ds_hud_overview_hide_speaker"
-		"xpos"		"8"
+		"xpos"		"262"
 		"ypos"		"406"
 		"wide"		"246"
 		"tall"		"22"

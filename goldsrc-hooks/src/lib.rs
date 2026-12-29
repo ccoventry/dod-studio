@@ -75,6 +75,8 @@
 //! - `overview_marker`: `ds_hud_overview_team_marker`, which marks the
 //!   player being watched in HLTV with his team's camera icon (#304), or
 //!   leaves the camera icon off the map (`2`, #677).
+//! - `overview_in_pov`: `ds_hud_overview_in_pov`, which lets the overview map
+//!   draw in POV demos (#897).
 //! - `overview_speaker`: `ds_hud_overview_hide_speaker`, which leaves the
 //!   speaker icon off the players' overview map icons (#677).
 //! - `demo_scope`: `ds_hud_show_scope`, which draws the sniper scope
@@ -442,6 +444,7 @@ mod old_names;
 mod old_protocol;
 mod opengl;
 mod overview_hd;
+mod overview_in_pov;
 mod overview_map;
 mod overview_marker;
 mod overview_players;

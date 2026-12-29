@@ -510,6 +510,7 @@ pub fn poll() {
     // doesn't keep the spectator buttons dead (#1296).
     crate::spectator_input_gate::poll();
     crate::overview_players::poll();
+    crate::overview_in_pov::poll();
     crate::overview_marker::poll();
     crate::overview_speaker::poll();
     // Lifts the scope's demo gate and keeps the in-eye rifle current (#307).
