@@ -205,8 +205,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensur
         const paths = ({ demos }) => demos.map((demo) => demo.path).join('\n');
         startAtTop ||= paths(view) !== paths(shown);
         shown = view;
-        // Once this draw's list is in the page.
-        queueMicrotask(lineMenu.closeIfLineGone);
+        lineMenu.closeIfLineGone();
         fillHeader(view);
         refreshFoot();
         goToTop();

@@ -142,7 +142,10 @@ test('on a half in parts, the folder is of the part the highlight is in', async 
 
 test('a demo whose file has gone since is said to be missing, and nothing is opened', async ({ page }) => {
   await bootSide(page);
-  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => false); });
+  await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
+    files_exist: ({ paths }) => paths.map(() => false),
+    locate_missing_demos: ({ demos }) => demos.map(({ path }) => ({ path, candidate: null })),
+  }));
   await words(lines(page).first()).click({ button: 'right' });
   await item(page, 'Open Folder in Explorer').click();
   await expect(page.locator('.toast').filter({ hasText: NAMES.AVALANCHE })).toBeVisible();
