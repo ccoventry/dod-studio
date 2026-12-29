@@ -50,6 +50,7 @@ class CiTests(unittest.TestCase):
         cancelled = [run("Rust tests wait until ready for review", "FAILURE"),
                      run("Page tests wait until ready for review", "FAILURE")]
         self.assertEqual(pb.ci_state(cancelled + [run("Rust workspace tests"), run("Frontend e2e tests")]), "pass")
+        self.assertEqual(pb.ci_state(cancelled + [run("Clippy", "", "IN_PROGRESS")]), "running")
         self.assertIn("FAIL", pb.ci_state(cancelled))
 
     def test_no_checks_is_none(self):

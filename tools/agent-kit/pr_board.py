@@ -75,8 +75,9 @@ def ci_state(rollup):
     """The PR's CI in one word: FAIL beats running beats quick only beats pass; none
     without checks."""
     checks = newest_checks(rollup)
-    if all(name in checks for name in SUMMARY_CHECKS):
-        # The full run is there. A quick run cancelled for it leaves its own names red.
+    if (all(name in checks for name in SUMMARY_CHECKS)
+            or "running" in map(check_result, checks.values())):
+        # The full run is there or going. A quick run cancelled for it leaves its own names red.
         checks = {name: c for name, c in checks.items() if not str(name).endswith(WAITS)}
     if not checks:
         return "none"
