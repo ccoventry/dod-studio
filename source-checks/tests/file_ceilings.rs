@@ -69,10 +69,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
     // and `through` fields a highlight carries to the page.
     ("studio/src-tauri/src/capture_manager.rs", 2341),
-    // The batch's poll loop and nothing else. Over the prompt with "Stop after
-    // this clip": which marker starts and ends a clip, and the end of a hold
-    // the hook could not report (the ask itself is in stop.rs).
-    ("native/src/capture_engine/watch.rs", 1048),
+    // The batch's poll loop and nothing else. Lowered from 1048 to its size
+    // plus 3% once the stall check moved to stall.rs.
+    ("native/src/capture_engine/watch.rs", 998),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

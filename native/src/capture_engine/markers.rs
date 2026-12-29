@@ -22,6 +22,23 @@ pub(crate) fn is_game_freeze(label: &str) -> bool {
     game_freeze::parse(label).is_some()
 }
 
+/// Why the hook refused to start a batch, if `label` says so.
+pub(super) fn batch_refusal(label: &str) -> Option<String> {
+    batch_problem::refusal(label)
+}
+
+/// The hook's news about a demo's data (`goldsrc-hooks`' `demo_damage.rs`) and
+/// how the kill feed draws (`deathmsg/layout_report.rs`).
+const SIDE_NEWS: [&str; 3] = ["DEMO_DAMAGED", "DEMO_ENTITY_LIMIT", "KILLFEED_LAYOUT"];
+
+/// Whether `label` is the hook's news about the game, a demo or the kill
+/// feed: it comes whether or not the batch moves, so it is never a sign of
+/// the batch's progress.
+pub(super) fn is_side_news(label: &str) -> bool {
+    let head = label.split('\t').next().unwrap_or_default().trim();
+    is_game_freeze(label) || SIDE_NEWS.contains(&head)
+}
+
 /// The listener's event for one console marker, if it has one: progress,
 /// clip recordings, holds, the kill feed's layout. The hook's per-clip
 /// summary (#1221) goes to the activity log here, since every marker the

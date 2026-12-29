@@ -34,6 +34,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::patch::types::{CaptureStreak, PatchJob};
 use crate::patch::viewdemo_clock::clock_for;
@@ -50,6 +51,53 @@ pub struct RuntimeBatch {
     /// The open game the batch runs in instead of launching one
     /// (`patch::batch_reuse`, #725), by PID.
     pub reuse_game: Option<u32>,
+    /// How long each clip records ([`clip_lengths`]).
+    pub clip_lengths: ClipLengths,
+}
+
+/// How long each clip of a batch records, by the tick its `START_RECORD`
+/// names.
+pub type ClipLengths = HashMap<i64, Duration>;
+
+/// The clip lengths a batch file's `text` plans: from each clip's
+/// `START_RECORD` to its `STOP_RECORD`, in the demo's own seconds, which is
+/// how long the clip takes in OBS mode, played in real time. Two demos' clips
+/// can start on one tick; the longer one stands.
+pub fn clip_lengths(text: &str) -> ClipLengths {
+    use crate::obs::MarkerKind;
+    let mut lengths = ClipLengths::new();
+    let mut recording: Option<(i64, f64)> = None;
+    for line in text.lines() {
+        let mut fields = line.splitn(3, '\t');
+        let (keyword, at, command) = (fields.next(), fields.next(), fields.next());
+        if keyword == Some("demo") {
+            recording = None;
+        }
+        let (Some("at"), Some(at), Some(command)) = (keyword, at, command) else {
+            continue;
+        };
+        let (Ok(at), Some(marker)) = (
+            at.parse::<f64>(),
+            command
+                .strip_prefix("echo")
+                .and_then(crate::obs::log_tail::parse_marker),
+        ) else {
+            continue;
+        };
+        match marker.kind {
+            MarkerKind::StartRecord => recording = marker.tick.map(|tick| (tick, at)),
+            MarkerKind::StopRecord => {
+                if let Some((tick, from)) = recording.take()
+                    && let Ok(length) = Duration::try_from_secs_f64(at - from)
+                {
+                    let longest = lengths.entry(tick).or_default();
+                    *longest = length.max(*longest);
+                }
+            }
+            _ => {}
+        }
+    }
+    lengths
 }
 
 /// The hook's batch file header (goldsrc-hooks `batch::HEADER`).
@@ -304,6 +352,49 @@ mod tests {
                 route_link: None,
             }],
         }
+    }
+
+    /// Each clip's length is read off the very lines the hook runs, so a clip
+    /// of six and a half minutes is known to record that long, and a batch
+    /// file has nothing the game says in between.
+    #[test]
+    fn a_clips_length_is_read_from_its_record_markers() {
+        let start = "echo \"[dod-studio] START_RECORD - Tick 2500\"";
+        let stop = "echo \"[dod-studio] STOP_RECORD - Tick 41500\"";
+        let breadcrumb = "echo \"[dod-studio] BREADCRUMB - Tick 20000\"";
+        let mut long = streak("a.dem", &[(3000, 30.0), (41_000, 410.0)], 100.0);
+        long.total_demo_frames = 60_000;
+        long.frame_times = Arc::new((0..60_000).map(|i| i as f32 / 100.0).collect());
+        let jobs = [job(
+            "a.dem",
+            &[(2500, start), (20_000, breadcrumb), (41_500, stop)],
+        )];
+        let text = batch_file(&jobs, &[long], false).unwrap();
+        assert!(!text.contains("BREADCRUMB"), "{text}");
+        assert_eq!(
+            clip_lengths(&text),
+            ClipLengths::from([(2500, Duration::from_secs(390))])
+        );
+    }
+
+    /// Two demos with a clip on the same tick share the longer length, and a
+    /// clip whose stop is missing lends none to the next demo's.
+    #[test]
+    fn clip_lengths_keep_the_longer_of_two_on_one_tick() {
+        let text = "dodstudio-batch 1\n\
+            demo\ta.dem\n\
+            at\t10.000\techo \"[dod-studio] START_RECORD - Tick 900\"\n\
+            at\t20.000\techo \"[dod-studio] STOP_RECORD - Tick 1900\"\n\
+            at\t50.000\techo \"[dod-studio] START_RECORD - Tick 5000\"\n\
+            demo\tb.dem\n\
+            at\t5.000\techo \"[dod-studio] STOP_RECORD - Tick 100\"\n\
+            at\t10.000\techo \"[dod-studio] START_RECORD - Tick 900\"\n\
+            at\t14.500\techo \"[dod-studio] STOP_RECORD - Tick 1400\"\n\
+            end\tsys_capture_done_path\n";
+        assert_eq!(
+            clip_lengths(text),
+            ClipLengths::from([(900, Duration::from_secs(10))])
+        );
     }
 
     #[test]

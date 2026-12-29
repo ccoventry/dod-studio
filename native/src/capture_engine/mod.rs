@@ -20,6 +20,7 @@ mod markers;
 mod obs_capture;
 mod preflight;
 mod processes;
+mod stall;
 mod stop;
 mod watch;
 mod workspace;
@@ -321,6 +322,7 @@ fn run_batch(batch: Batch) {
             batch_start: &batch.batch_start,
             obs_mode: feed.obs_mode,
             hook_runs_batch: batch.runtime_batch.is_some(),
+            clip_lengths: batch.runtime_batch.as_ref().map(|b| &b.clip_lengths),
             reuse_game: game.reuse_game,
             marker_rx: &feed.marker_rx,
             log_path: &feed.log_path,

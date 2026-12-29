@@ -323,7 +323,8 @@ pub struct GameHandoff {
     ready: Ready,
     started: Instant,
     answered: Option<(u32, Instant)>,
-    /// When the start lines went.
+    /// When the start lines went: just before they were written, so what the
+    /// game answers them with is never read earlier.
     sent: Option<Instant>,
 }
 
@@ -495,6 +496,13 @@ impl GameHandoff {
         }
     }
 
+    /// Whether the start lines had gone when `marker` was read: one read
+    /// earlier can't be the game's answer to them, only an earlier batch's
+    /// line that a source without the echo let go ([`Self::sort`]).
+    pub fn read_after_start(&self, marker: &Marker) -> bool {
+        self.sent.is_some_and(|sent| marker.at >= sent)
+    }
+
     /// Whether the start waits on the game's echo, which the caller looks
     /// for more often than its usual pass.
     pub fn waits_on_echo(&self) -> bool {
@@ -557,9 +565,10 @@ impl GameHandoff {
             if !self.ready_since(at) {
                 return Handoff::Waiting;
             }
+            let sending = Instant::now();
             return match send_console_commands(pid, &self.lines) {
                 Ok(Sent::Delivered) => {
-                    self.sent = Some(Instant::now());
+                    self.sent = Some(sending);
                     Handoff::JustSent(pid)
                 }
                 Ok(Sent::NotListening) => Handoff::Failed(format!(
