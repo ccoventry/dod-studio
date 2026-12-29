@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::sys::file_presence::FilePresence;
 use crate::sys::volume::serial_of;
 
-use super::{NotDone, RenamePair, Retry};
+use super::{NotDone, RenameOutcome, RenamePair, Retry, file_name};
 
 /// How long after a rename its Undo waits for a drive that is out: long enough
 /// to find the stick again, and not for ever, as one that is lost would hold
@@ -25,6 +25,37 @@ pub(super) fn missing_drive_retry(created_unix_secs: u64, now_unix_secs: u64) ->
         Retry::Unknown
     } else {
         Retry::WhenItEnds
+    }
+}
+
+/// The retry for the undo `back` that was refused as `why`, and the reason to
+/// show. One refused because a file has the demo's old name is tried once more
+/// on the next Undo: the reason names that file, which the user can move.
+/// Given up at once, the next press put an older batch back instead. One that
+/// waits (`retry`) is held up by a demo of its own batch.
+pub(super) fn undo_retry(retry: Retry, why: String, back: &RenamePair) -> (Retry, String) {
+    use crate::messages::rename_undo as m;
+    if why != crate::messages::RENAME_TARGET_EXISTS {
+        return (retry, why);
+    }
+    let taken = file_name(Path::new(&back.to));
+    match retry {
+        Retry::Never => (Retry::Unknown, m::name_taken(&taken)),
+        waits => (waits, m::name_taken_by_batch(&taken)),
+    }
+}
+
+/// Says of each undo given up for a file with its demo's old name that it was:
+/// the next Undo is of an older batch, so it must not ask for one.
+pub(super) fn say_given_up(outcome: &mut RenameOutcome) {
+    use crate::messages::rename_undo as m;
+    for failure in &mut outcome.failed {
+        let taken = file_name(Path::new(&failure.to));
+        if failure.error == m::name_taken(&taken)
+            && outcome.given_up.iter().any(|pair| pair.to == failure.from)
+        {
+            failure.error = m::name_taken_given_up(&taken);
+        }
     }
 }
 

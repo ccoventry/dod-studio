@@ -254,6 +254,8 @@ function placeholderText(p, value, plain) {
     return plain ? String(text).trim().split(/\s+/).map(plain).find(Boolean) ?? '' : firstWord(text);
   };
   const says = (text) => text !== null && text !== undefined && text !== '' && (!plain || wordOf(text) !== '');
+  // One of only `-` and `_` was typed so as not to get a word.
+  if (plain && !says(value) && /^[-_ ]+$/.test(p.fallback ?? '')) return cleanValue(p.fallback);
   // A fallback typed empty (`{name|}`) stays empty.
   const typed = p.fallback === '' || says(p.fallback) ? p.fallback : STRINGS.CLIP_NAME.MISSING_VALUE;
   return applyModifier(cleanValue(wordOf(says(value) ? value : typed)), p.modifier);

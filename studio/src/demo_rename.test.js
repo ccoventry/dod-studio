@@ -178,6 +178,9 @@ describe('planRenames', () => {
     // The fallback word too, unless it was left empty on purpose.
     expect(plan([players[0]], { povTemplate: '{name|игрок}_{map}' })[0].to).toBe('unknown_anzio.dem');
     expect(plan([players[0]], { povTemplate: '{name|}_{map}' })[0].to).toBe('anzio.dem');
+    // One of only the signs a name may have was typed so as not to get a word.
+    expect(plan([players[0]], { povTemplate: '{map}_{name|-}_{kills}' })[0].to).toBe('anzio_-_31.dem');
+    expect(plan([players[0]], { povTemplate: '{name|_}_{map}' })[0].to).toBe('anzio.dem');
     expect(plan([pov('a.dem', { name: '★ krod b' })], { povTemplate: '{name:first}' })[0].to).toBe('krod.dem');
   });
 
@@ -200,17 +203,25 @@ describe('planRenames', () => {
     for (let length = 200; length < 250; length++) {
       const folder = `C:\\${'x'.repeat(length - 4)}\\`;
       for (const povTemplate of [undefined, '{map}_{date}', '{match}_{half}_{deaths}']) {
-        const demo = { ...pov('a.dem', { match_number: 12, half: 2 }), path: `${folder}a.dem` };
+        const demo = { ...pov('a.dem', { match_number: 12, half: 2, deaths: 12 }), path: `${folder}a.dem` };
         const [row] = plan([demo], povTemplate ? { povTemplate } : {});
         if (row.status === 'toolong') {
           tooLong += 1;
           continue;
         }
         expect(row.folder.length + row.to.length).toBeLessThanOrEqual(250);
-        expect(row.to).toMatch(/31k|2026-09-28|^12_h2_\d+\./);
+        expect(row.to).toMatch(/31k|2026-09-28|^12_h2_12\./);
       }
     }
     expect(tooLong).toBeGreaterThan(0);
+  });
+
+  it('counts the number a clash adds as part of the name', () => {
+    const folder = `C:\\${'x'.repeat(230)}\\`;
+    const longest = 250 - folder.length - '.dem'.length;
+    const twins = ['a', 'b'].map((n) => ({ ...pov(`${n}.dem`, {}), path: `${folder}${n}.dem` }));
+    const [first, second] = plan(twins, { povTemplate: '9'.repeat(longest) });
+    expect([first.status, second.status, second.numbered]).toEqual(['rename', 'toolong', false]);
   });
 
   it('keeps the name a long path already allows', () => {

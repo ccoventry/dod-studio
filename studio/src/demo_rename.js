@@ -190,9 +190,10 @@ function folderOf(facts) {
  * `status` is `rename`, `same` (the template gives its current name),
  * `skipped` (not ticked), `unreadable`, `template` (its type's template has
  * errors), `partial` (its template needs the whole folder and `partial` says
- * that the list isn't) or `toolong` (no name of it fits, `LONGEST_PATH`). `to` is the name it ends up with, `scoreBefore` says that its kills
- * or deaths count some from before the recording, and `listed` is what
- * native's `ListedRename` tells the demo by.
+ * that the list isn't) or `toolong` (no name of it fits, `LONGEST_PATH`).
+ * `to` is the name it ends up with, `scoreBefore` says that its kills or
+ * deaths count some from before the recording, and `listed` is what native's
+ * `ListedRename` tells the demo by.
  *
  * A new name never takes one already in its folder: every demo's current
  * name there is kept free, except the demo's own (so a change of case alone

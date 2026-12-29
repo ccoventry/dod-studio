@@ -1646,7 +1646,13 @@ fn an_undo_whose_name_stays_taken_is_given_up_on_the_second_press() {
     apply(&[pair(&dir, "a.dem", "b.dem")], &logs, &records);
     std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
     assert!(undo_last(&logs, &records).given_up.is_empty());
-    assert_eq!(undo_last(&logs, &records).given_up.len(), 1);
+    let given_up = undo_last(&logs, &records);
+    assert_eq!(given_up.given_up.len(), 1);
+    // The next press puts an older batch back: the reason must not ask for it.
+    assert_eq!(
+        given_up.failed[0].error,
+        crate::messages::rename_undo::name_taken_given_up("a.dem")
+    );
     assert_eq!(undoable(&logs), None);
     assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("a copy"));
     assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("mine"));
@@ -1667,6 +1673,10 @@ fn a_mirrored_chain_waits_together_for_a_running_convert() {
         let undone = undo_last(&logs, &records);
         assert!(undone.given_up.is_empty(), "{undone:?}");
         assert_eq!(undoable(&logs).map(|b| b.count), Some(2), "{undone:?}");
+        assert_eq!(
+            undone.failed[1].error,
+            crate::messages::rename_undo::name_taken_by_batch("b.dem")
+        );
     }
     drop(held);
     assert_eq!(undo_last(&logs, &records).renamed.len(), 2);
@@ -1712,4 +1722,44 @@ fn a_batch_whose_log_could_only_be_partly_saved_says_how_many_have_no_undo() {
         &dir.join("p47"),
     );
     assert_eq!(whole.without_undo, 0);
+}
+
+/// The commonest way to have no Undo: the log's folder can't be written.
+#[test]
+fn a_batch_no_log_could_be_written_for_says_none_has_an_undo() {
+    let dir = Scratch::new("rename_no_log");
+    for name in ["a.dem", "b.dem"] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let logs = dir.join("logs");
+    std::fs::write(&logs, b"a file where the folder goes").unwrap();
+    let pairs = [pair(&dir, "a.dem", "a2.dem"), pair(&dir, "b.dem", "b2.dem")];
+    let outcome = apply(&pairs, &logs, &dir.join("p47"));
+    assert_eq!((outcome.renamed.len(), outcome.without_undo), (2, 2));
+}
+
+/// Another Studio's Undo reached the log halfway: the journal of an undone log
+/// is read by nothing, so what went in it since has no Undo either.
+#[test]
+fn a_batch_undone_elsewhere_whose_rest_could_not_be_saved_counts_it() {
+    let dir = Scratch::new("rename_undone_elsewhere");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let names = ["a", "b", "c", "d"];
+    for name in names {
+        std::fs::write(dir.join(format!("{name}.dem")), b"x").unwrap();
+    }
+    let pairs = names.map(|n| pair(&dir, &format!("{n}.dem"), &format!("{n}2.dem")));
+    let mut on_done = |done, _| {
+        if done == 2 {
+            let log = undoable(&logs).unwrap().log;
+            assert_eq!(undo_last(&logs, &records).renamed.len(), 2);
+            // A folder where the next log's temporary file goes.
+            let next = log.replace("_000.json", "_001.json");
+            assert_ne!(next, log);
+            let tmp = format!("json.{}.tmp", std::process::id());
+            std::fs::create_dir(Path::new(&next).with_extension(tmp)).unwrap();
+        }
+    };
+    let outcome = apply_reporting(&pairs, &logs, &records, &mut on_done);
+    assert_eq!((outcome.renamed.len(), outcome.without_undo), (4, 2));
 }

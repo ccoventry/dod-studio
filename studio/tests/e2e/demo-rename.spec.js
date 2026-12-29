@@ -253,6 +253,23 @@ test('a demo that kept its name says why on its row, and a Rename without an Und
   await expect(newNames(page).nth(0)).toHaveText('anzio.dem');
 });
 
+test('the reason stays when the rest of the batch frees a better name for the demo', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate((list) => {
+    window.__mockInvokeHandlers.demo_rename_list = () => list;
+    window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => ({
+      renamed: [renames[1]], failed: [{ ...renames[0], error: 'another program has it open' }], log: 'l', without_undo: 0,
+    });
+  }, [facts('a.dem'), facts('krod.dem', { name: 'other' })]);
+  await page.fill('#rename-pov-template', '{name}');
+  await page.click('#rename-list-btn');
+  await expect(newNames(page).nth(0)).toContainText('krod_2.dem');
+  await page.click('#rename-apply-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(newNames(page).nth(0)).toContainText('krod.dem');
+  await expect(newNames(page).nth(0)).toContainText('kept its name: another program has it open');
+});
+
 test('a cancelled list gives no match numbers, also once {match} is typed after it', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate((list) => {

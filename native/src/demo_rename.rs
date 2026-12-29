@@ -693,7 +693,16 @@ impl<'a> BatchLog<'a> {
                 remove_taken(std::iter::once(&journal));
                 (Some(new), 0)
             }
-            None => (Some(path), unsaved),
+            None => {
+                // No Undo reads the journal of a log that is undone.
+                let read = read_log(&path).is_some_and(|log| !log.undone);
+                let lost = if read {
+                    unsaved
+                } else {
+                    self.log.renames.len()
+                };
+                (Some(path), lost)
+            }
         }
     }
 }
@@ -912,7 +921,7 @@ pub fn undo_last_reporting(
             Ok(()) => outcome.renamed.push(back),
             Err(not_done) => {
                 let waits = retry_with_later_rename(&again, pair, &back, not_done.retry);
-                let (retry, why) = undo_retry(waits, not_done.why, &back);
+                let (retry, why) = logged::undo_retry(waits, not_done.why, &back);
                 if retry != Retry::Never {
                     again.push((logged.clone(), retry));
                 }
@@ -926,6 +935,7 @@ pub fn undo_last_reporting(
         on_done(i + 1, total);
     }
     outcome.given_up = keep_for_next_undo(&mut log, again, outcome.renamed.is_empty(), &path);
+    logged::say_given_up(&mut outcome);
     // The log now holds what the journals added: it names them, so one
     // that can't be removed is not read again, and they go (#1945).
     for name in taken.iter().map(|t| file_name(t.as_path())) {
@@ -939,21 +949,6 @@ pub fn undo_last_reporting(
     }
     outcome.log = Some(path.to_string_lossy().to_string());
     outcome
-}
-
-/// The retry for the undo `back` that was refused as `why`, and the reason to
-/// show. One refused because a file has the demo's old name is tried once more
-/// on the next Undo: the reason names that file, which the user can move.
-/// Given up at once, the next press put an older batch back instead.
-fn undo_retry(retry: Retry, why: String, back: &RenamePair) -> (Retry, String) {
-    if retry != Retry::Never || why != crate::messages::RENAME_TARGET_EXISTS {
-        return (retry, why);
-    }
-    let taken = file_name(Path::new(&back.to));
-    (
-        Retry::Unknown,
-        crate::messages::rename_undo::name_taken(&taken),
-    )
 }
 
 /// The retry for an undo of `pair` (`back` is its reverse) that was refused

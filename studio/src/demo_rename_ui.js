@@ -59,8 +59,8 @@ let listedOnce = false;
 let listedFolder = '';
 // Whether that list was cancelled, so it holds part of the folder.
 let partial = false;
-// Why the last Rename or Undo left a demo as it is, by its path: `{ error, to }`,
-// `to` the new path that was refused (none for an Undo).
+// Why the last Rename or Undo left a demo as it is, by its path: `{ error, asked }`,
+// `asked` what the new name was made from (`templatesKey`; none for an Undo).
 let failures = new Map();
 let cancelRequested = false;
 let busy = false;
@@ -108,10 +108,11 @@ async function runRenames(kind, count, run, toast) {
   const started = Date.now();
   showRenameProgress(null);
   let doneLine = '';
+  const asked = kind === 'undo' ? null : templatesKey();
   try {
     const outcome = await run();
     doneLine = renameDoneLine(kind, outcome, durationTextMs(Date.now() - started));
-    failures = new Map(outcome.failed.map((f) => [f.from, { error: f.error, to: kind === 'undo' ? null : f.to }]));
+    failures = new Map(outcome.failed.map((f) => [f.from, { error: f.error, asked }]));
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
     if (outcome.without_undo) showToast(STRINGS.DEMO_RENAME.noUndo(outcome.without_undo, outcome.renamed.length), 'warning', 10000);
@@ -207,13 +208,16 @@ function statusNote(row) {
   }
 }
 
-/** Why the last Rename or Undo left `row`'s demo, while its new name is still
- *  the one that was refused; '' for none. */
+const templatesKey = () => JSON.stringify(getDemoRenameTemplates());
+
+/** Why the last Rename or Undo left `row`'s demo, until another name is asked
+ *  for; '' for none. Not told by the name itself: the rest of the batch can
+ *  free a better one for the demo. */
 function failureNote(row) {
   const failed = failures.get(row.path);
   if (!failed) return '';
-  if (failed.to === null) return STRINGS.DEMO_RENAME.notPutBack(failed.error);
-  return row.folder + row.to === failed.to ? STRINGS.DEMO_RENAME.keptItsName(failed.error) : '';
+  if (failed.asked === null) return STRINGS.DEMO_RENAME.notPutBack(failed.error);
+  return failed.asked === templatesKey() ? STRINGS.DEMO_RENAME.keptItsName(failed.error) : '';
 }
 
 function renderTable() {

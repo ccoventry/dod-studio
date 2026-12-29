@@ -20,3 +20,16 @@ pub const OTHER_DEMO: &str =
 pub fn name_taken(name: &str) -> String {
     format!("a file named {name} is there now; move it and click Undo Last Rename again")
 }
+
+/// The same once the Undo has given that rename up.
+pub fn name_taken_given_up(name: &str) -> String {
+    format!("a file named {name} is still there, so it keeps its new name")
+}
+
+/// An Undo whose demo's old name, `name`, another demo of the same batch has
+/// until it goes back itself.
+pub fn name_taken_by_batch(name: &str) -> String {
+    format!(
+        "another demo of this batch is named {name} until it goes back too; click Undo Last Rename again"
+    )
+}
