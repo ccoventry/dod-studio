@@ -46,7 +46,7 @@ describe('asking which copies are on this PC (#1584)', () => {
     t.names();
     await turn();
     expect(t.ask.mock.calls[0][0]).toEqual([
-      { path: now.path, fileKey: '200-a', modifiedUnixSecs: 1700000000, scan: { lengthSecs: 1000, maps: ['dod_anzio'], damaged: true, noCameraData: false, stalls: true } },
+      { path: now.path, fileKey: '200-a', modifiedUnixSecs: 1700000000, scan: { lengthSecs: 1000, maps: ['dod_anzio'], damaged: true, noCameraData: false, stalls: true, isHltv: false } },
       { path: old.path, fileKey: '200-a', modifiedUnixSecs: 1700000000 },
     ]);
   });

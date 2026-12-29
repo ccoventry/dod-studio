@@ -18,7 +18,7 @@ function projectDemo(demo) {
     ...base,
     scan: {
       lengthSecs: lengthSecs([demo]), maps: demo.signon_maps || [], damaged: !!demo.damage,
-      noCameraData: demo.no_camera_data === true, stalls: demo.stall_stop_secs > 0,
+      noCameraData: demo.no_camera_data === true, stalls: demo.stall_stop_secs > 0, isHltv: demo.is_pov === false,
     },
   };
 }

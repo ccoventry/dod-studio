@@ -47,17 +47,18 @@ export function projectSummary({ session, demos, takeIndex }) {
  * @param {object} app  session from project_session.js, getDemos(),
  *   getTakeIndex(), reviewMode (review_mode.js's),
  *   `copies` (queue_covered_demos.js), for a demo with a better copy,
+ *   addDemos(paths), which scans demos into the project,
  *   `clips` with what else clips_page.js needs of the project, and persist() to
  *   save the settings file.
  */
-export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, copies, clips, persist }) {
+export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, copies, addDemos, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
   const demosPage = createDemosPage({ getDemos, reviewMode, copies });
   const clipsPage = createClipsPage({ getDemos, getTakeIndex, ...clips });
-  const highlightsSide = createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, batch: clipsPage.batch, openClips: clipsPage.openOn });
+  const highlightsSide = createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, addDemos, batch: clipsPage.batch, openClips: clipsPage.openOn });
   const pages = [shell, demosPage, highlightsSide, clipsPage];
   const show = () => pages.forEach((page) => page.show());
   // The frame last: the pages stand in it.

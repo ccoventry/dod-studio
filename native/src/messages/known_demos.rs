@@ -32,3 +32,11 @@ pub fn looked(asked: usize, with_copies: usize, forgotten: usize, ms: u128) -> S
         counted(asked, "demo", "demos")
     )
 }
+
+/// The other demos of an opened demo's match were looked for.
+pub fn match_looked(is_hltv: bool, found: usize, ms: u128) -> String {
+    let kind = if is_hltv { "POV" } else { "HLTV" };
+    format!(
+        "[known demos] looked for the {kind} demos of the open demo's match: {found} found, in {ms} ms"
+    )
+}

@@ -827,3 +827,17 @@ test('a better copy on a drive that is not connected is named, and Switch waits 
   await notice.getByRole('button', { name: 'Keep this one' }).click();
   await expect(notice).toHaveCount(0);
 });
+
+test('the HLTV demo of the match on this PC is one quiet line, and Add it brings it in', async ({ page }) => {
+  const [first, second] = makeCopies();
+  const hltv = { ...second, path: 'E:/hltv/kalt_hltv.dem', name: 'kalt_hltv.dem', is_pov: false, file_key: '300000000-9', recorder_id: null, recorder_name: null };
+  await bootSide(page, { demos: [first], name: NAMES.DAMAGED, scanned: true, match: hltv });
+  const line = foot(page).locator('.highlights-match');
+  await expect(line).toHaveText('The HLTV demo of this match is on this PC too.Add it');
+  await line.getByRole('button', { name: 'Add it' }).click();
+  await expect(page.locator('.demo-card')).toHaveCount(2);
+  await openDemo(page, NAMES.DAMAGED);
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(line).toBeHidden();
+  await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeVisible();
+});

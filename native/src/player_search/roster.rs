@@ -380,6 +380,11 @@ pub(super) fn server_info_len(bytes: &[u8]) -> Option<usize> {
     signon_fields(bytes).map(|(_, _, len)| len)
 }
 
+/// The map of the `svc_serverinfo` at the start of `bytes`, as [`signon_info`] reads it.
+pub(super) fn server_info_map(bytes: &[u8]) -> Option<String> {
+    signon_info(bytes).map(|(_, map)| map)
+}
+
 /// [`signon_info`]'s slot and map, and the length through the map string's NUL.
 fn signon_fields(bytes: &[u8]) -> Option<(u8, String, usize)> {
     let info = dod::server_info::read_server_info(bytes)?;
