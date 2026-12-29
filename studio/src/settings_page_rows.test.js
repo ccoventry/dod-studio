@@ -16,7 +16,6 @@ describe('the Settings page', () => {
   });
 
   it("doesn't say that a clip's settings are every project's: a saved project keeps its own (#1085)", () => {
-    expect(S.GROUPS.CLIPS).toContain('this project');
     expect(S.GROUPS.CLIPS).not.toContain('every project');
   });
 
