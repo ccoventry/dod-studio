@@ -20,7 +20,6 @@ describe('where a message says a setting is', () => {
     ['OBS and the resolution', STRINGS.OBS_DROP_RATE.fix(60), 'resolution (Settings, under OBS and Picture) and'],
     ['the capture rate', CFG.HAZARD_ADVICE, "from Picture's own Capture FPS"],
     ['the AGR rate', CAPTURE.AGR_FPS_REQUIRED_WARNING, 'set it in Settings, under Picture (marked in red)'],
-    ['the size', CAPTURE.ODD_SIZE_WARNING, 'Change them in Settings, under Picture (marked in red)'],
     ['a tab with no Configuration', CFG.BANNED_REASONS.mirv_movie_filename, 'location in Settings, under Where files go instead'],
     ['a tab in brackets', CFG.FILTERED_ADVICE, 'Seek Between Clips (Settings, under Advanced) is off'],
     ['a setting by its tab', CFG.SETTING_FOR_CVAR.r_decals, 'Settings, Advanced → Flush Decals Between Clips'],

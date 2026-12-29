@@ -52,7 +52,7 @@ import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
-import { hasOddSize, syncCaptureFieldErrors } from './capture_field_errors.js';
+import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
@@ -273,6 +273,48 @@ export async function refreshLaunchGuard(state) {
 
   const resolvedState = state || (currentGetState ? currentGetState() : null) || { targetDrives: [], currentScannedDemos: [] };
 
+  const preRollVal = numberField('#config-pre-roll', 5.0);
+  const postRollVal = numberField('#config-post-roll', 1.0);
+  const recordStartLeadVal = numberField('#config-record-start-lead', 0.0);
+  const recordStopTrailVal = numberField('#config-record-stop-trail', 0.0);
+  const captureFpsVal = numberField('#config-capture-fps', 300, { integer: true, positive: true });
+  const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
+  const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
+  // AGR mode writes a few KB a frame, at its own rate, and a video take is
+  // compressed (#1096) — sizing either like a frame sequence would block
+  // batches that fit with room to spare.
+  const captureMode = document.querySelector('#config-capture-mode')?.value;
+  const agrMode = captureMode === 'agr';
+  const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
+  // Sizing a blocked (blank) AGR batch still needs some rate.
+  const agrFpsVal = effectiveAgrFps(agrFpsRaw);
+  const requiredBytes = computeRequiredCaptureBytes(resolvedState.currentScannedDemos, {
+    preRollSeconds: preRollVal,
+    postRollSeconds: postRollVal,
+    recordStartLead: recordStartLeadVal,
+    recordStopTrail: recordStopTrailVal,
+    captureFps: agrMode ? agrFpsVal : captureFpsVal,
+    resWidth: resWidthVal,
+    resHeight: resHeightVal,
+    bytesPerFrame: bytesPerFrameFor(
+      captureMode,
+      document.querySelector('#config-capture-codec')?.value,
+      resWidthVal,
+      resHeightVal,
+    ),
+    // An OBS take is billed by its length at its quality's rate (#1096).
+    bytesPerSecond: captureMode === 'obs'
+      ? obsBytesPerSecond(
+        document.querySelector('#config-obs-recording-quality')?.value,
+        resWidthVal,
+        resHeightVal,
+        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
+      )
+      : undefined,
+    // Long gaps between kills recorded sped up write fewer frames (#831).
+    killGaps: estimateKillGaps(readKillGaps(), document.querySelector('#config-hook-runs-batch')?.checked ?? true),
+  });
+
   // Mirrors buildCapturePayload's outputDrivePool — Capture Output is the
   // sole (required) source of output directories now that Primary Media Dir
   // is gone.
@@ -316,50 +358,6 @@ export async function refreshLaunchGuard(state) {
   // Sized for clips that were to be captured without the ticked ones, and that
   // is over: the refresh startNarrowed ends with is the one to show.
   if (narrowed && !isNarrowed()) return null;
-
-  // Read after the disk checks, not before them: a slow folder would leave Start
-  // judged by a size or rate corrected since.
-  const preRollVal = numberField('#config-pre-roll', 5.0);
-  const postRollVal = numberField('#config-post-roll', 1.0);
-  const recordStartLeadVal = numberField('#config-record-start-lead', 0.0);
-  const recordStopTrailVal = numberField('#config-record-stop-trail', 0.0);
-  const captureFpsVal = numberField('#config-capture-fps', 300, { integer: true, positive: true });
-  const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
-  const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
-  // AGR mode writes a few KB a frame, at its own rate, and a video take is
-  // compressed (#1096) — sizing either like a frame sequence would block
-  // batches that fit with room to spare.
-  const captureMode = document.querySelector('#config-capture-mode')?.value;
-  const agrMode = captureMode === 'agr';
-  const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
-  // Sizing a blocked (blank) AGR batch still needs some rate.
-  const agrFpsVal = effectiveAgrFps(agrFpsRaw);
-  const requiredBytes = computeRequiredCaptureBytes(resolvedState.currentScannedDemos, {
-    preRollSeconds: preRollVal,
-    postRollSeconds: postRollVal,
-    recordStartLead: recordStartLeadVal,
-    recordStopTrail: recordStopTrailVal,
-    captureFps: agrMode ? agrFpsVal : captureFpsVal,
-    resWidth: resWidthVal,
-    resHeight: resHeightVal,
-    bytesPerFrame: bytesPerFrameFor(
-      captureMode,
-      document.querySelector('#config-capture-codec')?.value,
-      resWidthVal,
-      resHeightVal,
-    ),
-    // An OBS take is billed by its length at its quality's rate (#1096).
-    bytesPerSecond: captureMode === 'obs'
-      ? obsBytesPerSecond(
-        document.querySelector('#config-obs-recording-quality')?.value,
-        resWidthVal,
-        resHeightVal,
-        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-      )
-      : undefined,
-    // Long gaps between kills recorded sped up write fewer frames (#831).
-    killGaps: estimateKillGaps(readKillGaps(), document.querySelector('#config-hook-runs-batch')?.checked ?? true),
-  });
 
   // Zero configured (or zero-space) drives must lock the button on its own —
   // `requiredBytes > availableBytes` alone would pass with requiredBytes 0.
@@ -429,15 +427,12 @@ export async function refreshLaunchGuard(state) {
     hlaePath: document.querySelector('#hlae-path-input')?.value,
     driveCount: effectiveDrivePool.length,
     captureMode,
-    agrFps: agrFpsRaw,
-    width: resWidthVal,
-    height: resHeightVal,
+    agrFps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
   }, !noHighlightsSelected);
   // AGR has no default to fall back on: an AGR batch needs its own rate. The
   // backend refuses a 0 rate too (start_capture_batch_impl).
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
-  const oddSize = hasOddSize({ captureMode, width: resWidthVal, height: resHeightVal });
-  const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || oddSize || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
+  const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
   if (!holdsStart()) {
     startBtn.disabled = blocked;
@@ -460,10 +455,6 @@ export async function refreshLaunchGuard(state) {
     } else if (agrFpsMissing) {
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING;
-      warningEl.style.display = 'block';
-    } else if (oddSize) {
-      warningEl.style.color = 'var(--danger)';
-      warningEl.textContent = STRINGS.CAPTURE.ODD_SIZE_WARNING;
       warningEl.style.display = 'block';
     } else if (obsNotReady) {
       warningEl.style.color = 'var(--danger)';
@@ -524,7 +515,7 @@ export async function refreshLaunchGuard(state) {
     footerRequiredEl.style.color = insufficientSpace ? 'var(--danger)' : 'var(--ok)';
   }
 
-  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, bannedCount, pathsMissing, agrFpsMissing, oddSize, windowsDriveShort };
+  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, bannedCount, pathsMissing, agrFpsMissing, windowsDriveShort };
 }
 
 // ── Custom Engine Commands (Init / Before-After) ──────────────────────────────
@@ -740,7 +731,6 @@ export function batchSettingsPayload(state) {
   const autoClearTempDemosVal = document.querySelector("#config-auto-clear-temp-demos")?.checked || false;
 
   // Mark the fields for when the user goes to Configuration; the toast says now.
-  // The size and AGR FPS marks are refreshLaunchGuard's: a watch takes any size.
   syncCaptureFieldErrors({ hlPath: hlPathVal, hlaePath: hlaePathVal, driveCount: (state.targetDrives || []).filter(Boolean).length });
   if (!hlaePathVal || !hlPathVal) {
     showToast(STRINGS.CAPTURE.BOTH_PATHS_REQUIRED, 'error');
@@ -1325,8 +1315,6 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
             stopWith(STRINGS.CAPTURE.PATHS_MISSING_WARNING);
           } else if (guard.agrFpsMissing) {
             stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
-          } else if (guard.oddSize) {
-            stopWith(STRINGS.CAPTURE.ODD_SIZE_WARNING);
           } else if (guard.windowsDriveShort) {
             stopWith(guard.windowsDriveShort);
           } else if (guard.availableBytes === 0) {
