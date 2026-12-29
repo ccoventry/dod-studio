@@ -46,8 +46,8 @@ test('Settings holds every control of today\'s Configuration but Players', async
     .filter((node) => !node.closest('.settings-page')).map((node) => node.id));
   expect(left).toEqual(['obs-settings-group']);
   expect(await page.locator('#update-modal :is(input, select)').count()).toBe(0);
-  // The three update settings came from the update window, two items from the Help menu.
-  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#update-check-btn', '#view-logs-btn']) {
+  // The four update settings came from the update window, two items from the Help menu.
+  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#config-auto-check-hlae', '#update-check-btn', '#view-logs-btn']) {
     await expect(section(page, 'app').locator(id)).toHaveCount(1);
   }
 });
@@ -114,6 +114,17 @@ test('a field\'s error shows on its row, and is on the field\'s own line again w
   await row(page, 'newLook').locator('.setting-switch').click();
   await expect(page.locator('.settings-page')).toHaveCount(0);
   await expect(page.locator('#tab-path-routing .input-row:has(#hlae-path-input) + .field-error-line')).toHaveText(text);
+});
+
+test('the line under what happens to a finished take names the Clips page, also once it was changed', async ({ page }) => {
+  await openSettings(page);
+  const takes = row(page, 'afterFinish');
+  await expect(takes).toContainText('Delete them from the Clips page when you are done.');
+  const choice = takes.locator('#config-take-after-finish');
+  await choice.selectOption('recycle');
+  await expect(takes).not.toContainText('from the Clips page');
+  await choice.selectOption('keep');
+  await expect(takes).toContainText('Delete them from the Clips page when you are done.');
 });
 
 test('the section list goes to a section and marks the one being read', async ({ page }) => {

@@ -14,11 +14,14 @@
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod activity_log;
 pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
 pub mod capture_folders;
+pub mod clip_summary;
 pub mod cloud;
+pub mod decal_atlas;
 pub mod decal_probe;
 pub mod demo_bar_res;
 pub mod demo_files;
@@ -34,7 +37,9 @@ pub mod game_requests;
 pub mod game_reuse;
 pub mod hd;
 pub mod headshot_louder;
+pub mod hlae_release;
 pub mod hook_dll;
+pub mod kill_gaps;
 pub mod killfeed_layout;
 pub mod local_copies;
 pub mod map_builds;
@@ -44,6 +49,7 @@ pub mod menu_scale;
 pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
+pub mod obs_preflight;
 pub mod overview;
 pub mod player_origins;
 pub mod player_overrides;
@@ -58,6 +64,7 @@ pub mod schedule;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
+pub mod test_demos;
 pub mod tool_versions;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;

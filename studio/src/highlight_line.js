@@ -94,6 +94,10 @@ function buildRange(streak, onChange) {
   return { node, refresh: () => { if (drawn !== range()) draw(); } };
 }
 
+/** Scrolls the whole of a focused box into sight. The browser does so for its caret alone,
+ *  which can leave its lower edge under the page's bottom line. */
+const bringIntoSight = (box) => box.scrollIntoView({ block: 'nearest' });
+
 /** The note's box, `onTyped()` shortly after typing stops, and `refresh()` for a note
  *  written elsewhere, in the game's own form or for both copies. */
 function buildNote(streak, onTyped) {
@@ -177,9 +181,8 @@ export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }
       on: { open: () => openInClips(streak), setTick },
     });
     node.append(kills, fields, slot, clip.node);
-    // Tab brings a box's caret into sight, which can leave its lower edge under the page's bottom line.
     node.addEventListener('keyup', ({ key, target }) => {
-      if (key === 'Tab' && target.matches('input, textarea')) target.scrollIntoView({ block: 'nearest' });
+      if (key === 'Tab' && target.matches('input, textarea')) bringIntoSight(target);
     });
     let noted = { words: '', other: null };
     return {
@@ -323,12 +326,18 @@ export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }
       refresh();
     }
 
-    /** Opens the line with the cursor in the box that `selector` finds under it. */
+    /** Puts the cursor in the box that `selector` finds under an open line. */
+    function toBox(selector) {
+      const box = open?.node.querySelector(selector);
+      if (!box) return null;
+      box.focus({ preventScroll: true });
+      bringIntoSight(box);
+      return box;
+    }
+    /** The same, opening the line first. */
     function openAt(selector) {
       if (!opened.has(streak)) setOpen(true);
-      const box = open.node.querySelector(selector);
-      box.focus();
-      return box;
+      return toBox(selector);
     }
     const openNote = () => { openAt('.streak-notes-input'); };
     // Selected, so that a number typed takes the place of the one there.
@@ -347,7 +356,7 @@ export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }
         if (String(window.getSelection())) return;
         const note = words.note.contains(e.target);
         setOpen(!opened.has(streak));
-        if (note) open?.node.querySelector('.streak-notes-input').focus();
+        if (note) toBox('.streak-notes-input');
       });
     });
     setOpen(opened.has(streak));
