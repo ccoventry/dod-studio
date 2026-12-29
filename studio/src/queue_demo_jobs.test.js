@@ -8,12 +8,34 @@ const {
   DEMO_JOB, beginDemoJob, beginDemoJobRun, busyRemoveText, demoJobOf, holdDemoJobsForRescan, isDemoJobRunning,
   refuseBusyDemos, refuseDemoJobDuringRescan, refuseDuringDemoJobs, renameDemoJobs,
 } = await import('./queue_demo_jobs.js');
+const { runningWork } = await import('./running_work.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 
 const demo = (name) => ({ path: `C:/demos/${name}`, name });
 
 beforeEach(() => vi.clearAllMocks());
+
+describe('the work closing Studio asks about', () => {
+  const held = () => runningWork().map(({ kind, name }) => [kind, name]);
+
+  it('has a Repair all for the whole run, and each demo for its own job', () => {
+    const endRun = beginDemoJobRun(DEMO_JOB.REPAIR);
+    expect(held()).toEqual([['repair', null]]);
+    const endJob = beginDemoJob('C:/demos/a.dem', DEMO_JOB.REPAIR_SPLIT);
+    expect(held()).toEqual([['repair', null], ['repair', 'a.dem']]);
+    endJob();
+    expect(held()).toEqual([['repair', null]]);
+    endRun();
+    expect(held()).toEqual([]);
+  });
+
+  it('has a Split all as a split', () => {
+    const endRun = beginDemoJobRun(DEMO_JOB.SPLIT);
+    expect(held()).toEqual([['split', null]]);
+    endRun();
+  });
+});
 
 describe('which queued demos can be removed', () => {
   it('keeps a demo whose split is running, and the toast says it is being split', () => {

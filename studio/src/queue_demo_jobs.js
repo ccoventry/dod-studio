@@ -61,8 +61,8 @@ export function beginDemoJob(path, kind) {
  * Notes that a Split all (`kind` DEMO_JOB.SPLIT) or Repair all
  * (DEMO_JOB.REPAIR) run is under way, so the project stays open for the
  * whole run and not only while each demo's job runs, and closing asks about it
- * in between too. Returns the function
- * that notes its end; call it once, in a `finally`.
+ * in between too. Returns the function that notes its end; call it once, in a
+ * `finally`.
  */
 export function beginDemoJobRun(kind) {
   const run = { kind };

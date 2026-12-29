@@ -148,9 +148,11 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     const count = { [JOB.DONE]: 'done', [JOB.CANCELLED]: 'cancelled', [JOB.BUSY]: 'skipped', [JOB.FAILED]: 'failed' };
     try {
       for (const { demos: [demo] } of items) {
-        if (isEnding()) break;
         // Another job may have taken this demo since the list was made.
-        if (!(await eligible(demo))) {
+        const isEligible = await eligible(demo);
+        // After the check, which the user can close Studio during.
+        if (isEnding()) break;
+        if (!isEligible) {
           tally.skipped += 1;
           continue;
         }
