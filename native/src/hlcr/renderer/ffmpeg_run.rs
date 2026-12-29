@@ -226,6 +226,10 @@ fn ffmpeg_command(job: &RenderJob, args: Vec<String>, cwd: &Path) -> Command {
     cmd.kill_on_drop(true);
     cmd.args(args);
     cmd.current_dir(cwd);
+    // FFmpeg looks for a pressed key on its stdin all through a run. One it
+    // shares with a terminal or another process can stop it (a typed `q`) or
+    // keep it waiting.
+    cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     cmd

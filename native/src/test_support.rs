@@ -277,6 +277,29 @@ fn missing_test_ffmpeg_message() -> String {
     format!("no FFmpeg: set {TEST_FFMPEG_VAR} to ffmpeg.exe's path, or put ffmpeg on PATH")
 }
 
+/// Runs `cmd` with nothing on its stdin and expects it to succeed. One that is
+/// still going after `limit` is ended and named, so a hung FFmpeg fails its
+/// test instead of holding the whole run.
+pub(crate) fn run_in_time(cmd: &mut std::process::Command, limit: std::time::Duration) {
+    let started = std::time::Instant::now();
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{cmd:?} didn't start: {e}"));
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child's state can be read") {
+            break status;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("still running after {} s: {cmd:?}", limit.as_secs());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    };
+    assert!(status.success(), "{status}: {cmd:?}");
+}
+
 /// Whether `ffmpeg -encoders` lists `name`, for a test whose encoder only
 /// some builds have (libx264 and libx264rgb).
 pub(crate) fn ffmpeg_has_encoder(ffmpeg: &Path, name: &str) -> bool {
@@ -327,6 +350,20 @@ fn choose_test_ffmpeg(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A child that never ends fails its test by name, and is ended.
+    #[test]
+    #[should_panic(expected = "still running after 0 s")]
+    fn a_child_that_hangs_is_ended_and_named() {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "60", "127.0.0.1"])
+        } else {
+            ("sleep", &["60"])
+        };
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args).stdout(std::process::Stdio::null());
+        run_in_time(&mut cmd, std::time::Duration::from_millis(300));
+    }
 
     /// The builder tests' game folders hold route junctions to capture
     /// folders (#1595): removing a scratch folder must drop the link, never

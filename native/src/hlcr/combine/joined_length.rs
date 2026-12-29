@@ -154,6 +154,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     const H264: &[&str] = &["-c:v", "libx264", "-pix_fmt", "yuv420p"];
     const PRORES: &[&str] = &["-c:v", "prores_aw", "-pix_fmt", "yuv422p10le"];
@@ -215,9 +216,15 @@ mod tests {
             cmd.args(["-f", "lavfi", "-i"])
                 .arg(format!("sine=duration={sound}"));
         }
-        assert!(cmd.args(encoder).arg(&out).status().unwrap().success());
+        cmd.args(encoder).arg(&out);
+        crate::test_support::run_in_time(&mut cmd, STEP_LIMIT);
         out
     }
+
+    /// The longest one FFmpeg step of these tests may take: each takes a
+    /// second or two. FFmpeg 8.1 has hung in one of them on CI, and past this
+    /// the test says which instead of holding the runner for its 30 minutes.
+    const STEP_LIMIT: Duration = Duration::from_secs(120);
 
     /// Joins `clips` into `output` after `meanwhile` has run, as a drive
     /// dropping out between the check and the join would.
@@ -227,10 +234,18 @@ mod tests {
         output: &Path,
         meanwhile: impl FnOnce(),
     ) -> (bool, Result<(), String>) {
-        let plan = plan(ffmpeg, clips).await.unwrap();
+        let plan = tokio::time::timeout(STEP_LIMIT, plan(ffmpeg, clips))
+            .await
+            .unwrap_or_else(|_| panic!("FFmpeg hung reading one of {clips:?}"))
+            .unwrap();
         meanwhile();
         let cancel = Arc::new(AtomicBool::new(false));
-        let result = combine(ffmpeg, &plan, output, cancel, |_| {}).await;
+        let mut reached = None;
+        let joining = combine(ffmpeg, &plan, output, cancel, |p| reached = Some(p));
+        let result = tokio::time::timeout(STEP_LIMIT, joining).await;
+        let result = result.unwrap_or_else(|_| {
+            panic!("FFmpeg hung joining {clips:?} into {output:?}, last at {reached:?}")
+        });
         (plan.stream_copy, result)
     }
 

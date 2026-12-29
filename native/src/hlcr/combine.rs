@@ -394,6 +394,8 @@ pub async fn combine(
     cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.kill_on_drop(true)
         .args(combine_args(plan, list, &held.partial))
+        // As in the renderer's `ffmpeg_command`: FFmpeg watches its stdin.
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child =
