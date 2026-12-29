@@ -341,9 +341,10 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The shot behind each kill (#621): zoomed or not, how long the gun was
-    /// quiet around it, and how far. `None` for a kill the demo's recorder
-    /// didn't make. Empty on a demo scanned before it existed:
-    /// `scanIsCurrent` rescans it.
+    /// quiet around it, how the view turned into it, and how far. `None` for a
+    /// kill the demo's recorder didn't make. Empty on a demo scanned before it
+    /// existed, and without `turn` on one scanned before that was added:
+    /// `scanIsCurrent` rescans both.
     #[serde(default)]
     pub shots: Vec<Option<native::clip_facts::KillShot>>,
     /// What each kill's bullet went through first (#621): `wall`, `corner` or
@@ -733,6 +734,11 @@ fn mark_short_takes(
         .enumerate()
         .filter(|(_, v)| v.captured && !v.rendered)
         .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
+        // Render While Capturing renders only a whole take, so a short one it
+        // finished is what a delete that stopped partway left. A short take
+        // rendered by hand before the batch ends counts as captured too: the
+        // history doesn't say who asked for the render.
+        .filter(|(i, _)| !rendered_while_capturing(&manifest.blocks[*i].take_folder))
         .collect();
     if let Some(settle) = settle
         && !short.is_empty()

@@ -115,10 +115,17 @@ pub mod player_index;
 pub mod player_overrides;
 /// Find by Player: every demo a player is in, read fast (#2061).
 pub mod player_search;
+
+/// The demos Studio has opened, for telling a demo of a better copy (#1584).
+pub mod known_demos;
+/// The other demos of a demo's match on this PC, HLTV beside POV (#1584).
+pub mod match_demos;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
 /// Leaving the demos DoD Studio's own tests made out of folder scans (#2135).
 pub mod test_demos;
+/// Whether two demos are the same all through, not just at both ends (#1584).
+pub mod whole_files;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).

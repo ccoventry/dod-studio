@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { restSetAside } from './set_aside.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
@@ -370,11 +371,11 @@ export const REPAIR_STRINGS = {
     SPLIT_DAMAGE_CANNOT_REPAIR: "The damage stops a split, and Repair can't cut it out.",
     // The Demo Analyzer's damage notice once the repair's maps were split
     // next to the demo (analyzer_damage.js): nothing is left to repair.
-    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${maps.join(', ')}) next to it.`,
+    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${mapNames(maps)}) next to it.`,
     cannotRepairLog: (path) => `Repair: ${path} is damaged inside a frame, with no gap to cut out; Repair is not offered for it, and Split stays greyed out (the damage stops a split too)`,
     // The analyzer's map list stops at the damage; the repair check's byte
     // scan found the maps after it (repair_status.js).
-    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${maps.join(', ')}), some after its damage; Repair & Split is offered for it`,
+    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${mapNames(maps)}), some after its damage; Repair & Split is offered for it`,
     REPAIR_SPLIT_BUTTON: 'Repair & Split',
     REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
     repairSplitRepairing: (text) => `Repairing: ${text}`,

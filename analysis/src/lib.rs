@@ -58,6 +58,7 @@ mod time;
 mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
+mod view_turn;
 mod wallshot;
 mod weapon_names;
 mod wire_index;
@@ -124,6 +125,7 @@ pub use crate::{
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
     travel::Travel,
+    view_turn::ViewTurn,
 };
 pub use crate::{
     demo_info::{DemoDamage, DemoInfo},

@@ -996,6 +996,47 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
     assert!(verified[2].captured && !verified[2].cut_short);
 }
 
+/// A clip Render While Capturing finished, whose take delete stopped partway
+/// at a file another program opened: the frames left are fewer than its sound
+/// needs, but the clip was captured whole.
+#[test]
+fn a_finished_take_whose_delete_stopped_still_counts_as_captured() {
+    use native::hlcr::take_meta::{self, RenderOutcome, SessionMeta};
+    let scratch = Scratch::new("stopped_delete_captured");
+    let finished = scratch.path().join("chain_01_b0");
+    let failed = scratch.path().join("chain_01_b1");
+    for (folder, outcome) in [
+        (&finished, RenderOutcome::Finished),
+        (&failed, RenderOutcome::Failed),
+    ] {
+        bmp_take(folder, 5, 3);
+        // Read, not built, so a field added to an attempt needs no change here.
+        let attempt = serde_json::from_value(serde_json::json!({
+            "started_unix_ms": 1,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 10,
+            "outcome": outcome,
+        }));
+        let meta = SessionMeta {
+            renders: vec![attempt.unwrap()],
+            ..SessionMeta::new(String::new(), 0)
+        };
+        take_meta::write(folder, &meta).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1)]);
+    manifest.capture_fps = 10;
+    for (block, folder) in manifest.blocks.iter_mut().zip([&finished, &failed]) {
+        block.take_folder = folder.to_path_buf();
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && !verified[0].cut_short);
+    assert_eq!(verified[0].short_take, None);
+    // A render that failed says nothing about the take: it is still judged.
+    assert!(!verified[1].captured && verified[1].cut_short);
+}
+
 /// #2300: a take HLAE wrote with the game's sound export off has no wav.
 /// It is still captured and renderable (it renders with a silent track),
 /// and with no sound to measure, a short one is held to the block's plan.
