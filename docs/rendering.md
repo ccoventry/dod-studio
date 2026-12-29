@@ -38,7 +38,7 @@ Quality on the same clip (first 900 frames, every 2nd scored, #1816's `libvmaf` 
 
 | Option | Verdict | Why |
 |---|---|---|
-| A newer FFmpeg (8.1.4, 9.1) | Keep 7.1.1 | Decode, `prores_aw` and NVENC within run-to-run noise of 7.1.1; 9.1 changes chroma siting on x264 takes (#1680) |
+| A newer FFmpeg (8.1.4, 9.1) | Keep 7.1.1 | Decode, `prores_aw` and NVENC within run-to-run noise of 7.1.1; 9.1 changed the colours of x264 takes a little until Studio took their chroma location tag off (#1680) |
 | ProRes on the GPU, `prores_ks_vulkan` (present in FFmpeg 8.1.4 and 9.1, not in 7.1.1) | Turned down | 1.75x on 9.1 (3.27x on 8.1.4), but the same picture as `prores_ks` (VMAF 96.42 against `prores_aw`'s 97.94), and needs one of those FFmpeg builds and Vulkan |
 | NVENC at `-preset p4` | A small fix, not the review's question | Twice as fast from a fast drive, the same size and quality here and through the pipe (#1863); no faster from a SATA SSD |
 | More renders at once | Nothing to change | No faster in total for ProRes or NVENC on this PC |
