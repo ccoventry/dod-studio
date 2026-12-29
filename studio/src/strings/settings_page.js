@@ -8,7 +8,8 @@ export const SETTINGS_PAGE_STRINGS = {
     NAV_LABEL: 'Settings sections',
     GROUPS: {
       PC: 'This PC',
-      CLIPS: 'Your clips, in every project',
+      // An edit goes into the open project too; a saved one keeps its own (#1085).
+      CLIPS: 'Your clips, in this project and new ones',
       REST: 'Rarely needed',
     },
     // Each section's title and the line beside it.
