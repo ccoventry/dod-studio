@@ -18,7 +18,7 @@ ds_hud_overview_players 1
 ## Good to know
 
 - To open the map, type `_cl_minimap 1` for the full one or `_cl_minimap 2` for the small one.
-- A POV demo doesn't draw the overview map.
+- A POV demo draws the overview map only with `ds_hud_overview_in_pov 1`.
 
 ## Related
 
