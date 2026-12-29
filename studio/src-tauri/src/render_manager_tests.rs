@@ -88,6 +88,7 @@ fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> Hist
     HistoryEntry {
         attempt: attempt(stream, outcome, path),
         output_exists: exists,
+        may_be_its_render: true,
     }
 }
 
@@ -100,47 +101,32 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
         entry("all", RenderOutcome::Finished, "E:/out/new.mov", true),
     ];
     assert_eq!(
-        last_finished_output(&history, "all", None),
+        last_finished_output(&history, "all"),
         Some(("E:/out/new.mov".to_string(), Some(7)))
     );
     assert_eq!(
-        last_finished_output(&history, "hud:hud", None),
+        last_finished_output(&history, "hud:hud"),
         Some(("E:/out/hud.mov".to_string(), Some(7)))
     );
-    assert_eq!(last_finished_output(&history, "other", None), None);
+    assert_eq!(last_finished_output(&history, "other"), None);
 }
 
-/// #2365: a render that started before the take was recorded is another
-/// recording's at the same path, never this one's.
+/// #2365: a finished render that can't be of the take as it is now is another
+/// recording's at the same path, never this one's; an older one that can be
+/// still counts.
 #[test]
-fn a_render_started_before_the_take_was_recorded_does_not_count() {
-    let history = vec![entry(
-        "all",
-        RenderOutcome::Finished,
-        "E:/out/old.mov",
-        true,
-    )];
-    assert_eq!(last_finished_output(&history, "all", Some(2)), None);
+fn a_render_of_another_take_at_the_same_path_does_not_count() {
+    let mut other = entry("all", RenderOutcome::Finished, "E:/out/other.mov", true);
+    other.may_be_its_render = false;
+    let own = entry("all", RenderOutcome::Finished, "E:/out/own.mov", true);
     assert_eq!(
-        last_finished_output(&history, "all", Some(1)),
-        Some(("E:/out/old.mov".to_string(), Some(7)))
+        last_finished_output(std::slice::from_ref(&other), "all"),
+        None
     );
-}
-
-/// #2365: a render that stored its take's recorded time is staged Finished
-/// only while the take still tells that time (within 2 s), whenever it
-/// started.
-#[test]
-fn a_render_with_a_stored_take_time_counts_only_for_that_take() {
-    let mut stored = entry("all", RenderOutcome::Finished, "E:/out/old.mov", true);
-    stored.attempt.take_recorded_unix_ms = Some(5_000);
-    let history = vec![stored];
     assert_eq!(
-        last_finished_output(&history, "all", Some(7_000)),
-        Some(("E:/out/old.mov".to_string(), Some(7)))
+        last_finished_output(&[own, other], "all"),
+        Some(("E:/out/own.mov".to_string(), Some(7)))
     );
-    assert_eq!(last_finished_output(&history, "all", Some(7_001)), None);
-    assert_eq!(last_finished_output(&history, "all", Some(0)), None);
 }
 
 #[test]
@@ -149,8 +135,8 @@ fn a_deleted_or_failed_render_does_not_count() {
         entry("all", RenderOutcome::Finished, "E:/out/gone.mov", false),
         entry("all", RenderOutcome::Cancelled, "", false),
     ];
-    assert_eq!(last_finished_output(&history, "all", None), None);
-    assert_eq!(last_finished_output(&[], "all", None), None);
+    assert_eq!(last_finished_output(&history, "all"), None);
+    assert_eq!(last_finished_output(&[], "all"), None);
 }
 
 #[test]

@@ -17,7 +17,6 @@ use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
-use native::hlcr::take_recorded::recorded_unix_ms;
 use native::log_markdown;
 use native::shared::paths::take_key;
 use serde::Serialize;
@@ -64,8 +63,7 @@ pub(super) fn read_scanned(
             // A stream rendered before, with the file still there, comes in
             // as Finished (#70): Start renders what has no render yet, and
             // Retry queues it again.
-            let recorded = recorded_unix_ms(Path::new(&clip.take_folder));
-            let finished_output = last_finished_output(&history, &attempt_stream(&clip), recorded);
+            let finished_output = last_finished_output(&history, &attempt_stream(&clip));
             let take_fps = take_rate(
                 native::hlcr::take_meta::recorded_fps(Path::new(&clip.take_folder)),
                 batch_capture_fps,
@@ -761,6 +759,7 @@ mod tests {
     #[test]
     fn a_new_take_at_a_rendered_takes_path_is_staged_to_render() {
         use native::hlcr::take_meta::{self, RenderAttempt, RenderOutcome, SessionMeta};
+        use native::hlcr::take_recorded::recorded_unix_ms;
         let dir = crate::test_support::Scratch::new("read_scanned_new_take_2365");
         let folder = dir.path().join("X");
         let take = folder.join("take0000");
@@ -794,13 +793,15 @@ mod tests {
                 read_scanned(vec![clip(&folder, "all")], vec![], &HashMap::new(), None);
             assert_eq!(scanned.len(), 1);
             assert_eq!(scanned[0].history.len(), 1, "its row still lists it");
-            scanned[0].finished_output.clone()
+            // What the page's "Select finished" goes by.
+            let counts = scanned[0].history[0].may_be_its_render;
+            (counts, scanned[0].finished_output.clone())
         };
 
-        assert_eq!(staged(recorded - 1), None);
+        assert_eq!(staged(recorded - 1), (false, None));
         assert_eq!(
             staged(recorded + 1),
-            Some((video.to_string_lossy().into_owned(), Some(4)))
+            (true, Some((video.to_string_lossy().into_owned(), Some(4))))
         );
     }
 
