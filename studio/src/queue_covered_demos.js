@@ -28,9 +28,9 @@
 
 import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
 import { copyHolders, cutOffCopies, cutOffMoves, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
-import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
+import { WORK, differingMarks, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { hasWork, workLossLines, workText } from './split_carry.js';
-import { first } from './same_highlight.js';
+import { first } from './copy_order.js';
 import { gaveWayCount, highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyRescanWork, matchSetAside } from './rescan_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
@@ -59,11 +59,11 @@ const TAKE_OUT_MARKS = 1;
  *  tick a saved Skip would keep out. */
 const SAVED_PARTS = new Set([WORK.MARK, WORK.NOTE, WORK.RANGE, WORK.TICK]);
 
-/** How many highlights of `plans` had work that moved, work kept out, and a
- *  status that replaced the staying copy's. */
+/** How many highlights of `plans` had work that moved, work kept out, a
+ *  status that replaced the staying copy's, and marks that differ. */
 function workTotals(plans) {
   const sum = (key) => plans.reduce((n, p) => n + p[key], 0);
-  return { moved: sum('moved'), keptOut: sum('keptOut'), overruled: sum('overruled') };
+  return { moved: sum('moved'), keptOut: sum('keptOut'), overruled: sum('overruled'), differ: sum('differ') };
 }
 
 /** Whether `copies`, `[{ found }]`, have all the work set aside with `row` between them. */
@@ -221,12 +221,12 @@ export function createQueueCoveredDemos({
 
   /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
    *  marks may be ones just brought in, which the project's work replaces.
-   *  Returns moveWork's answer with the log lines for what was dropped or
-   *  replaced. */
-  function moveOne({ from, to, keeper, at }, demo, ontoSaved) {
+   *  `unanswered`: moveWork's. Returns moveWork's answer with the log lines
+   *  for what was dropped or replaced. */
+  function moveOne({ from, to, keeper, at }, demo, { ontoSaved, unanswered }) {
     const overSaved = ontoSaved && isBroughtIn(to);
     const work = workText(from);
-    const result = overSaved ? moveWorkOverSaved(from, to, at) : moveWork(from, to, at);
+    const result = (overSaved ? moveWorkOverSaved : moveWork)(from, to, at, { unanswered });
     const { behind, gaveWay, overruled, moved, clip, clipDiffers } = result;
     const who = [clockRound(highlightStartSeconds(from, demo.tickrate)), from.target_player || '', fileNameOf(keeper.path)];
     const lines = [];
@@ -239,18 +239,21 @@ export function createQueueCoveredDemos({
 
   /** Moves one leaving demo's work. `added`: the scan's demos, if one asked;
    *  `claimed`: the staying highlights that a project demo's work already
-   *  reached in this pass. Returns on how many highlights some moved (`moved`),
-   *  some stayed behind (`keptOut`) and a status replaced the staying one's
-   *  (`overruled`), moveOne's log lines (`workLines`), and whether a captured
-   *  take now points at the staying copy (`takesMoved`). */
-  function movePlan({ demo, keepers, moves }, added, claimed) {
+   *  reached in this pass; `differing`: differingMarks' answer, each logged
+   *  with the first demo it is of (`differ`, how many). Returns on how many
+   *  highlights some moved (`moved`), some stayed behind (`keptOut`) and a
+   *  status replaced the staying one's (`overruled`), moveOne's log lines
+   *  (`workLines`), and whether a captured take now points at the staying copy
+   *  (`takesMoved`). */
+  function movePlan({ demo, keepers, moves }, added, claimed, differing) {
     const worked = moves.filter((m) => hasWork(m.from));
     const results = worked.map((m) => {
       const ontoSaved = !!added && !added.has(demo) && added.has(m.keeper) && !claimed.has(m.to);
-      const result = moveOne(m, demo, ontoSaved);
+      const result = moveOne(m, demo, { ontoSaved, unanswered: differing.has(m.to) });
       if (ontoSaved && result.moved.some((part) => SAVED_PARTS.has(part))) claimed.add(m.to);
       return result;
     });
+    const differ = moves.filter((m) => differing.get(m.to)?.[0].demo === demo);
     const takesMoved = renameUidsInTakeIndex(getTakeIndex(), movedUids(demo, moves));
     if (keepers.length === 1) replaceInGroup(demo, keepers[0]);
     onMoved(worked.map((m) => m.to));
@@ -258,7 +261,12 @@ export function createQueueCoveredDemos({
       moved: results.filter((r) => r.moved.length > 0).length,
       keptOut: results.filter((r) => r.behind.length > 0).length,
       overruled: results.filter((r) => r.overruled).length,
-      workLines: results.flatMap((r) => r.lines),
+      differ: differ.length,
+      workLines: [
+        ...results.flatMap((r) => r.lines),
+        ...differ.map((m) => S.marksDifferLog(clockRound(highlightStartSeconds(m.from, demo.tickrate)), m.from.target_player || '', fileNameOf(m.keeper.path),
+          differing.get(m.to).map((g) => ({ name: fileNameOf(g.demo.path), mark: g.mark })))),
+      ],
       takesMoved,
     };
   }
@@ -268,7 +276,12 @@ export function createQueueCoveredDemos({
    *  Returns the plans, each with movePlan's counts and lines, and adds to
    *  `claimed` (movePlan's). */
   function takeOut(plans, added = null, claimed = new Set()) {
-    const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed) }));
+    const differing = differingMarks(plans, {
+      // Marks brought in with a demo just added give way to the project's (movePlan's `ontoSaved`).
+      hasOwnMark: ({ to, keeper }, demo) => !!to.curation && !(!!added && added.has(keeper) && !added.has(demo) && isBroughtIn(to)),
+      counts: ({ from }, demo) => !(added?.has(demo) && isBroughtIn(from)),
+    });
+    const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed, differing) }));
     const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
     const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
     const leaving = new Set(plans.map((p) => p.demo));

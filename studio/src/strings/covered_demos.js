@@ -42,9 +42,11 @@ const movedNote = (moved) => (moved > 0 ? `; moved the work on ${moved} of them`
 
 /** What became of the work on demos that left: `moved` and `keptOut` count
  *  the highlights some of it moved from, and stayed behind on, `overruled`
- *  those whose status replaced the staying copy's. */
-function workNote({ overruled = 0, ...work } = {}) {
+ *  those whose status replaced the staying copy's, `differ` those the
+ *  leaving copies had marked differently. */
+function workNote({ overruled = 0, differ = 0, ...work } = {}) {
   return movedOrKeptOut(work)
+    + (differ > 0 ? ` On ${counted(differ, 'highlight', 'highlights')} the copies were marked differently, so ${plural(differ, 'it has', 'they have')} no mark now and Review asks about ${plural(differ, 'it', 'them')}.` : '')
     + (overruled > 0 ? ` On ${counted(overruled, 'highlight', 'highlights')} the status is now the one from the copy that left, which was captured or rendered.` : '');
 }
 
@@ -118,6 +120,8 @@ export const COVERED_DEMOS_STRINGS = {
     replacedLog: (path, highlights, keepers, worked) => `[copies] replaced: ${path}, its ${highlightsAllIn(highlights)} ${nameList(keepers)}${movedNote(worked)}`,
     removedLog: (path, highlights, keepers, worked) => `[copies] removed from the project: ${path}, its ${highlightsAllIn(highlights)} ${nameList(keepers)}${movedNote(worked)}`,
     behindLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: ${keeper} kept its own ${partNames(parts)}. The copy that left had: ${work}`,
+    // Two copies that left had different marks, and the staying highlight none (#1590).
+    marksDifferLog: (time, player, keeper, given) => `[copies]   ${time} ${player}: no mark put on ${keeper}, nor the tick of a marked copy, as the copies were marked differently: ${given.map(({ name, mark }) => `${mark} in ${name}`).join(', ')}`,
     overruledLog: (time, player, keeper, { status, byHand, now, clip }) => `[copies]   ${time} ${player}: the status in ${keeper} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as in the copy that left${clip ? `, with the Kill Range of its clip: ${killsText(clip)} instead of every kill` : ''}`,
     clipRangeBehindLog: (time, player, keeper, clip) => `[copies]   ${time} ${player}: the clip from the copy that left has ${killsText(clip)}, not the Kill Range ${keeper} kept`,
     savedGaveWayLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: the project's work replaced the ${savedPartNames(parts)} saved earlier for ${keeper}. Saved was: ${work}`,

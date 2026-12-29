@@ -453,10 +453,15 @@ export const HIGHLIGHTS_STRINGS = {
     answeredOn: (mark) => (mark ? `Marked ${mark} in` : 'Has a note in'),
     answeredOnTitle: (demoName, folder, notes) =>
       `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this highlight as answered the same. Answering this one the same settles it; a different answer flags both until they agree.`,
+    // Copies left out were marked differently, and the kept one has no answer (#1590).
+    copiesDiffer: (count) => `⚠ Answered differently on ${count === 2 ? 'two' : count} other copies`,
+    copyMark: (mark, demoName, folder, notes) => `${mark} in ${demoName} (${folder})${notes ? `, with the note "${notes}"` : ''}`,
+    copiesDifferTitle: (copyMarks) =>
+      `Other copies of this highlight have different marks: ${copyMarks}. So this one counts as unanswered, and Review asks about it. Mark it here, then press Use on both on the copy that still differs.`,
     onlyRepeats: (count) =>
       `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
-    foundLog: ({ highlights, demos, pieces, conflicts, ms }) =>
-      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} with a different mark or note on two copies, both kept (${ms} ms)`,
+    foundLog: ({ highlights, demos, pieces, conflicts, differ = 0, ms }) =>
+      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} with a different mark or note on two copies, both kept${differ > 0 ? `; ${differ} counted as unanswered, its other copies marked differently` : ''} (${ms} ms)`,
     reviewLeftOutLog: (count) =>
       `[same highlight] review: ${count} highlight${count === 1 ? '' : 's'} left out, another copy in the same review has ${count === 1 ? 'it' : 'them'}`,
   },

@@ -176,6 +176,19 @@ describe('dropRepeats', () => {
     expect(demos[1].streaks[0].curation).toBeUndefined();
   });
 
+  it('an Unmarked review asks a kept highlight its two other copies answered differently (#1590)', () => {
+    const demos = [...queue(), demo('D:\\stick\\m.dem', ['dod_tensions', 'dod_orange'])];
+    demos[0].streaks[0].curation = 'Skip';
+    demos[2].streaks[0].curation = 'Keep';
+    const { same, log } = setUp(demos);
+    expect(same.markOf(demos[1].streaks[0])).toBeUndefined();
+    const paths = demos.map((d) => d.path);
+    expect(reviewOf(demos, same, paths, REVIEW_COVERS.UNMARKED).highlights.map((h) => h.key)).toContain(keyOf(demos[1], 0));
+    expect(reviewOf(demos, same, paths).highlights.map((h) => h.key)).toEqual([keyOf(demos[1], 0), keyOf(demos[1], 1)]);
+    same.logChanges();
+    expect(log.mock.calls[0][0]).toContain('; 1 counted as unanswered, its other copies marked differently (0 ms)');
+  });
+
   it('plays a repeat whose kept highlight the review can\'t play, though its demo is in the review', () => {
     const demos = queue();
     // The piece's first highlight needs a rescan (no demo-player times), so
