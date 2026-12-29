@@ -297,7 +297,7 @@ pub fn delete_audit_files_impl(
             .failed
             .push(Refusal::Other(error).into_failure(path));
     }
-    let _ = cache.save(&cache_file);
+    native::shared::audit_keys::save(&mut cache, &cache_file);
     for line in crate::messages::audit_delete::end_logs(&outcome, started.elapsed().as_secs_f64()) {
         native::log_markdown(&line);
     }

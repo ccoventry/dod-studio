@@ -13,6 +13,7 @@ export const BACKUPS_STRINGS = {
     HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder, where Studio checks the copy on this PC and the sync program does the upload. '
       + 'Demos are only copied, never moved, replaced or deleted, and only when you press Back Up.',
     HINT_MATCHING: 'A copy Studio made was compared whole. Any other copy counts when its size, start and end are the demo\'s, under any name, so damage in the middle of it would not show. '
+      + 'A folder that a sync program keeps the same as the demos\' own is no backup: a demo deleted in one goes in both. '
       + 'The Duplicates tab lists backups as duplicates: leave the backup folders out of its check.',
 
     DEMO_FOLDERS_LABEL: 'Folders with demos:',
@@ -64,14 +65,12 @@ export const BACKUPS_STRINGS = {
     STATE_TITLE: {
       missing: 'No .dem file in the backup folders Studio could look in is this demo. A copy inside a .zip is not looked for.',
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
-      doubt: "The file found may be this demo itself: its folder can be the demo's own under another name, and the drive doesn't say. Back Up makes a copy.",
+      doubt: "The file found may be this demo itself: its folder can be the demo's own under another name, and the drive doesn't say. Back it up to another folder to be sure of a copy.",
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       contents: 'Matched by size and by how the file starts and ends, so a renamed copy counts. The middle was not compared.',
     },
-    // `on` is the day the copy was last read, or '' for just now.
-    comparedWhole: (on) => (on
-      ? `Compared whole on ${on}: every byte of the copy was the same.`
-      : 'Compared whole: every byte of the copy is the same.'),
+    // `on` is the day the copy was last read, or '' when that isn't known.
+    comparedWhole: (on) => `Compared whole${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
 
@@ -94,6 +93,7 @@ export const BACKUPS_STRINGS = {
       if (unreadable) parts.push(`${unreadable} couldn't be read`);
       return `${demos(total)}: ${parts.join(', ')}.`;
     },
+    testDemos: (n) => `${counted(n, 'test demo', 'test demos')} left out.`,
     toCopy: (size, free) => (free ? `${size} to copy, ${free} free.` : `${size} to copy.`),
     noRoomForAll: (size, free, kept) => `${size} to copy, and only ${free} free: Studio copies what fits and leaves ${kept} free.`,
     notConnected: (folders) => `Not connected, so not checked: ${folders.join(', ')}.`,

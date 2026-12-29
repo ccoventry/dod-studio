@@ -272,6 +272,53 @@ fn a_demo_no_longer_than_its_start_and_end_is_compared_whole() {
     let copy = [f.write("backup/a.dem", &[1; 128 * 1024])];
     let found = find(&demo, &copy, &[], &mut KeyCache::default());
     assert_eq!(copies(&found.demos[0]), [(&*copy[0], Likeness::Whole)]);
+    let demo = [f.write("demos/b.dem", &[1; 128 * 1024 + 1])];
+    let copy = [f.write("backup/b.dem", &[1; 128 * 1024 + 1])];
+    let found = find(&demo, &copy, &[], &mut KeyCache::default());
+    assert_eq!(copies(&found.demos[0]), [(&*copy[0], Likeness::Ends)]);
+}
+
+/// Remembers all of `path` as read whole.
+fn read_whole(cache: &mut KeyCache, path: &Path) {
+    let (canonical, stamp) = (canonical_unopened(path), stamp_unopened(path).unwrap());
+    cache.remember_contents(&canonical, stamp, crate::content_hashes(path).unwrap());
+}
+
+/// As a Studio before #1331 left it.
+#[test]
+fn an_entry_without_its_drive_is_read_anew_by_a_scan() {
+    let f = Folders::new("no_drive");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    read_whole(&mut cache, &demo[0]);
+    read_whole(&mut cache, &copy[0]);
+    let mut cache = cache.by_drive(|_| Some(1));
+    for reads in [2, 0] {
+        let found = find(&demo, &copy, &[], &mut cache);
+        assert_eq!(copies(&found.demos[0]), [(&*copy[0], Likeness::Ends)]);
+        assert_eq!(found.reads, reads);
+    }
+}
+
+#[test]
+fn a_whole_copy_says_when_it_was_read_not_when_the_demo_was() {
+    let f = Folders::new("read_when");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    read_whole(&mut cache, &demo[0]);
+    read_whole(&mut cache, &copy[0]);
+    let file = f.0.join("audit_keys.json");
+    cache.save(&file).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for (path, at) in [(&demo[0], 7), (&copy[0], 9)] {
+        let name = canonical_unopened(path).to_string_lossy().into_owned();
+        json["entries"][&name]["full_at"] = at.into();
+    }
+    fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    let found = find(&demo, &copy, &[], &mut KeyCache::load(&file));
+    assert_eq!(found.demos[0].copies[0].read_whole_at, Some(9));
 }
 
 #[test]
@@ -294,6 +341,7 @@ fn the_walk_names_the_folders_it_left_out() {
     let gone = f.0.join("gone");
     let walked = crate::scan_roots_and_left_out(
         &[f.0.join("demos"), gone.clone()],
+        false,
         &AtomicBool::new(false),
         &None,
     );

@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use hl_demo_auditor::{ContentHasher, ContentHashes, KeyCache, canonical_unopened, stamp_unopened};
+use hl_demo_auditor::{
+    ContentHasher, ContentHashes, KeyCache, Stamp, canonical_unopened, stamp_unopened,
+};
 use serde::Serialize;
 
 use super::layout::{Layout, Root, outermost_listed};
@@ -312,6 +314,13 @@ struct CopyJob<'a, 't> {
     at: CopyProgress,
 }
 
+/// What a read of all of a file found, and the file's stamp from before it.
+#[derive(Clone, Copy)]
+struct ReadWhole {
+    stamp: Stamp,
+    hashes: ContentHashes,
+}
+
 /// A copy written and read back, not yet under its own name.
 struct CheckedCopy {
     partial: PartialCopy,
@@ -354,9 +363,10 @@ impl CopyJob<'_, '_> {
         report
     }
 
-    /// Only a memory: without it the next scan opens the copies.
+    /// So that the next scan knows the copies, also those only in the cloud by
+    /// then.
     fn save_cache(&mut self) {
-        let _ = self.tools.cache.save(self.tools.cache_file);
+        audit_keys::save(self.tools.cache, self.tools.cache_file);
     }
 
     /// Removes the folders this job made and put no copy in. One with
@@ -388,11 +398,10 @@ impl CopyJob<'_, '_> {
         let (size, _) = stamp_of(source).map_err(read_error(source))?;
 
         // The original's hashes, once something needed them.
-        let mut known: Option<ContentHashes> = None;
+        let mut known: Option<ReadWhole> = None;
         if self.made.iter().any(|(hashes, _)| hashes.size == size) {
-            let hashes = self.compare_hashes(source)?;
-            known = Some(hashes);
-            if let Some((_, to)) = self.made.iter().find(|(made, _)| *made == hashes) {
+            let demo = known.insert(self.compare_hashes(source)?);
+            if let Some((_, to)) = self.made.iter().find(|(made, _)| *made == demo.hashes) {
                 return Ok(copied(source, to, false));
             }
         }
@@ -409,16 +418,20 @@ impl CopyJob<'_, '_> {
                     && !is_same_file(source, &to)
                 {
                     self.check_not_the_demo(source, &to)?;
-                    let hashes = match known {
-                        Some(hashes) => hashes,
+                    let demo = match known {
+                        Some(demo) => demo,
                         None => *known.insert(self.compare_hashes(source)?),
                     };
                     // A file that can't be read is no copy to use.
                     match self.compare_from_drive(&to) {
-                        Ok(there) if there == hashes => {
-                            self.remember(source, hashes);
-                            self.remember(&to, hashes);
-                            self.made.push((hashes, to.clone()));
+                        Ok(there) if there.hashes == demo.hashes => {
+                            // Reading the other one can take minutes.
+                            if stamp_unopened(source) != Some(demo.stamp) {
+                                return Err(CopyError::Changed(source.to_path_buf()));
+                            }
+                            self.remember(source, demo);
+                            self.remember(&to, there);
+                            self.made.push((there.hashes, to.clone()));
                             return Ok(copied(source, &to, false));
                         }
                         Err(CopyError::Cancelled) => return Err(CopyError::Cancelled),
@@ -437,7 +450,7 @@ impl CopyJob<'_, '_> {
                     partial.keep_date();
                     // Closed before its date is read back.
                     drop(partial);
-                    self.remember(&to, hashes);
+                    self.remember_copy(&to, hashes, source);
                     self.made.push((hashes, to.clone()));
                     return Ok(copied(source, &to, true));
                 }
@@ -476,6 +489,7 @@ impl CopyJob<'_, '_> {
         self.step(CopyStep::Copying);
         let before = stamp_of(source).map_err(read_error(source))?;
         let (size, modified) = before;
+        let stamp = stamp_unopened(source);
         let room_needed = size.saturating_add(FREE_SPACE_HEADROOM_BYTES);
         if let Some(free) = (self.tools.free)(self.backup).filter(|&free| free < room_needed) {
             return Err(CopyError::NoRoom {
@@ -549,7 +563,9 @@ impl CopyJob<'_, '_> {
             return Err(CopyError::CopyDiffers(named));
         }
         self.read_from_drive += usize::from(is_from_drive);
-        self.remember(source, hashes);
+        if let Some(stamp) = stamp {
+            self.remember(source, ReadWhole { stamp, hashes });
+        }
         Ok(CheckedCopy { partial, hashes })
     }
 
@@ -585,9 +601,11 @@ impl CopyJob<'_, '_> {
         let Some(root) = self.layout.folder_of(source) else {
             return Ok(());
         };
+        if self.is_made_from(to, source) {
+            return Ok(());
+        }
         let CopyTools { own, in_cloud, .. } = &mut *self.tools;
-        let (told, ..) = own.tell((source, root), (to, self.backup), *in_cloud);
-        match told {
+        match own.tell((source, root), (to, self.backup), *in_cloud) {
             Folders::Apart => Ok(()),
             Folders::One => Err(CopyError::LeadsBack(
                 to.parent().unwrap_or(self.backup).to_path_buf(),
@@ -620,24 +638,38 @@ impl CopyJob<'_, '_> {
 
     /// `path`'s hashes, to compare it with another file. The bar stays where
     /// it is: how much there is to compare isn't known ahead.
-    fn compare_hashes(&mut self, path: &Path) -> Result<ContentHashes, CopyError> {
-        self.step(CopyStep::Comparing);
-        let done = self.at.done_bytes;
+    fn compare_hashes(&mut self, path: &Path) -> Result<ReadWhole, CopyError> {
         let file = open_unwritten(path)?;
         let size = file.metadata().map_err(read_error(path))?.len();
-        self.hash_file(file, size, path, |_| done)
+        self.compare_file(file, size, path)
     }
 
     /// [`Self::compare_hashes`] of a file already in the backup folder, read
     /// from its drive: Windows can still hold what an earlier job wrote there.
-    fn compare_from_drive(&mut self, path: &Path) -> Result<ContentHashes, CopyError> {
-        self.step(CopyStep::Comparing);
-        let done = self.at.done_bytes;
+    fn compare_from_drive(&mut self, path: &Path) -> Result<ReadWhole, CopyError> {
         // Keeps writers out while the other handle reads.
         let _unwritten = open_unwritten(path)?;
         let file = DriveFile::open(path, CHUNK_BYTES).map_err(read_error(path))?;
         let size = file.len().map_err(read_error(path))?;
-        self.hash_file(file, size, path, |_| done)
+        self.compare_file(file, size, path)
+    }
+
+    /// `file`, open at `path`, read whole. Refused when it changes meanwhile.
+    fn compare_file(
+        &mut self,
+        file: impl Read,
+        size: u64,
+        path: &Path,
+    ) -> Result<ReadWhole, CopyError> {
+        self.step(CopyStep::Comparing);
+        let done = self.at.done_bytes;
+        let changed = || CopyError::Changed(path.to_path_buf());
+        let stamp = stamp_unopened(path).ok_or_else(changed)?;
+        let hashes = self.hash_file(file, size, path, |_| done)?;
+        match stamp_unopened(path) == Some(stamp) {
+            true => Ok(ReadWhole { stamp, hashes }),
+            false => Err(changed()),
+        }
     }
 
     /// The hashes of `file`, open at `path` and `size` bytes long, all of it
@@ -667,14 +699,28 @@ impl CopyJob<'_, '_> {
         hasher.finish().map_err(read_error(path))
     }
 
-    /// Keeps `path`'s hashes for the next scan, under the name and stamp the
-    /// scan looks them up by.
-    fn remember(&mut self, path: &Path, hashes: ContentHashes) {
-        if let Some(stamp) = stamp_unopened(path) {
-            self.tools
-                .cache
-                .remember_contents(&canonical_unopened(path), stamp, hashes);
+    /// Keeps what a read of all of `path` found for the next scan, under the
+    /// name the scan looks it up by.
+    fn remember(&mut self, path: &Path, read: ReadWhole) {
+        let path = canonical_unopened(path);
+        let ReadWhole { stamp, hashes } = read;
+        self.tools.cache.remember_contents(&path, stamp, hashes);
+    }
+
+    /// [`Self::remember`] for the copy of `source` just made at `to`.
+    fn remember_copy(&mut self, to: &Path, hashes: ContentHashes, source: &Path) {
+        if let Some(stamp) = stamp_unopened(to) {
+            let (to, demo) = (canonical_unopened(to), canonical_unopened(source));
+            self.tools.cache.remember_copy_of(&to, stamp, hashes, &demo);
         }
+    }
+
+    /// Whether Studio made the file at `to` as a copy of `source`.
+    fn is_made_from(&self, to: &Path, source: &Path) -> bool {
+        let remembered = stamp_unopened(to)
+            .and_then(|stamp| self.tools.cache.sure_entry(&canonical_unopened(to), stamp));
+        let demo = remembered.and_then(|entry| entry.copy_of);
+        demo.is_some_and(|demo| demo == canonical_unopened(source))
     }
 }
 

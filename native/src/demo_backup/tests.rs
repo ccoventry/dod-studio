@@ -8,7 +8,7 @@ use super::own_folder::OwnFolders;
 use super::*;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::shared::partial_copy::PARTIAL_SUFFIX;
-use crate::sys::one_folder::Folders as Told;
+use crate::sys::one_folder::Folders as Answer;
 use crate::test_support::Scratch;
 
 /// A folder of demos, a backup folder and a key cache file.
@@ -66,13 +66,14 @@ impl Folders {
     }
 
     /// [`Self::scan`] on drives that say `told` of any two folders.
-    fn scan_told(&self, told: impl Fn(&Pair<'_>) -> Told) -> Result<Scan, BackupError> {
+    fn scan_told(&self, told: impl Fn(&Pair<'_>) -> Answer) -> Result<Scan, BackupError> {
         let request = ScanRequest {
             folders: vec![text(&self.path("demos"))],
             backups: vec![text(&self.path("backup"))],
         };
         let cancel = AtomicBool::new(false);
-        self.scan_with(&request, &mut |_| false, &mut |pair| told(pair), &cancel)
+        let mut ask = |pair: &Pair<'_>| of_trees(told(pair));
+        self.scan_with(&request, &mut |_| false, &mut ask, &cancel)
     }
 
     fn scan(&self) -> Scan {
@@ -128,7 +129,7 @@ impl Folders {
     ) -> CopyReport {
         let roots = outermost_roots(&request.folders);
         let backup = outermost_roots(std::slice::from_ref(&request.backup));
-        let mut apart = |_: &Pair<'_>| Told::Apart;
+        let mut apart = |_: &Pair<'_>| of_trees(Answer::Apart);
         let mut tools = CopyTools {
             free: &|_| free,
             in_cloud,
@@ -168,6 +169,14 @@ impl Folders {
         let mut names: Vec<String> = files.iter().map(|f| self.below(&text(f))).collect();
         names.sort();
         names
+    }
+}
+
+/// Drives that say `folders` of any two, for all that is in them.
+fn of_trees(folders: Answer) -> Told {
+    Told {
+        folders,
+        of_trees: true,
     }
 }
 
@@ -647,7 +656,7 @@ fn a_place_that_is_the_demos_folder_in_another_share_is_refused() {
         folders: vec![text(&f.path("share"))],
         backup: text(&f.path("media")),
     };
-    let mut apart = |_: &Pair<'_>| Told::Apart;
+    let mut apart = |_: &Pair<'_>| of_trees(Answer::Apart);
     let mut tools = CopyTools {
         free: &|_| None,
         in_cloud: &mut |_| false,
@@ -682,7 +691,12 @@ fn a_cancel_is_heard_to_the_end_of_a_scan() {
         false
     };
     let scan = f
-        .scan_with(&request, &mut in_cloud, &mut |_| Told::Apart, &cancel)
+        .scan_with(
+            &request,
+            &mut in_cloud,
+            &mut |_| of_trees(Answer::Apart),
+            &cancel,
+        )
         .unwrap();
     assert!(scan.cancelled);
     assert_eq!(scan.demos, []);
@@ -728,7 +742,12 @@ fn demos_and_copies_only_in_the_cloud_are_told_apart() {
     let mut in_cloud = |path: &Path| path == copy || path.ends_with("far.dem");
     let no_cancel = AtomicBool::new(false);
     let scan = f
-        .scan_with(&request, &mut in_cloud, &mut |_| Told::Apart, &no_cancel)
+        .scan_with(
+            &request,
+            &mut in_cloud,
+            &mut |_| of_trees(Answer::Apart),
+            &no_cancel,
+        )
         .unwrap();
     let [far, here] = &scan.demos[..] else {
         panic!("two demos, not {scan:?}");
@@ -801,21 +820,22 @@ fn a_demo_seen_through_a_second_share_is_not_its_own_backup() {
     let f = Folders::new("second_share");
     f.write("demos/league/a.dem", &long_demo(1));
     f.write("backup/media/league/a.dem", &long_demo(1));
-    let one = |pair: &Pair<'_>| match pair.files {
-        Some(_) => Told::One,
-        None => Told::Apart,
+    let one = |pair: &Pair<'_>| match pair {
+        Pair::Files { .. } => Answer::One,
+        Pair::Folders(..) => Answer::Apart,
     };
     assert_eq!(
         f.scan_told(one),
         Err(BackupError::OneFolder {
             folder: f.path("demos"),
             backup: f.path("backup/media"),
+            is_inside: false,
         })
     );
     // An empty backup folder that is the demos' own is refused as well.
     fs::remove_dir_all(f.path("backup/media")).unwrap();
     assert!(matches!(
-        f.scan_told(|_| Told::One),
+        f.scan_told(|_| Answer::One),
         Err(BackupError::OneFolder { .. })
     ));
 }
@@ -832,8 +852,8 @@ fn where_the_drives_do_not_tell_a_match_may_be_the_demo() {
         let copies = scan.demos[0].copies.iter();
         copies.map(|c| c.may_be_demo).collect::<Vec<_>>()
     };
-    assert_eq!(copies(Told::Apart), [false, false]);
-    assert_eq!(copies(Told::CantTell), [true, true]);
+    assert_eq!(copies(Answer::Apart), [false, false]);
+    assert_eq!(copies(Answer::CantTell), [true, true]);
 }
 
 #[test]
@@ -843,10 +863,10 @@ fn a_file_in_the_way_that_is_or_may_be_the_demo_is_no_copy() {
     f.write("backup/demos/a.dem", &long_demo(1));
     let request = f.request(&[&demo]);
     for (told, why) in [
-        (Told::One, "another path"),
-        (Told::CantTell, "may be the demo itself"),
+        (Answer::One, "another path"),
+        (Answer::CantTell, "may be the demo itself"),
     ] {
-        let mut ask = |_: &Pair<'_>| told;
+        let mut ask = |_: &Pair<'_>| of_trees(told);
         let mut tools = CopyTools {
             free: &|_| None,
             in_cloud: &mut |_| false,
@@ -870,4 +890,120 @@ fn a_backup_folder_on_the_drive_of_the_demos_is_named() {
     let f = Folders::new("same_drive");
     f.write("demos/a.dem", b"HLDEMO one");
     assert_eq!(f.scan().same_drive, [text(&f.path("backup"))]);
+}
+
+/// Demos on a share this user can only read: nothing tells their folder from
+/// the backup's, but the copy is a new file that Studio made.
+#[test]
+fn a_copy_studio_made_is_sure_where_the_drives_do_not_tell() {
+    let f = Folders::new("own_sure");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let request = f.request(&[&demo]);
+    let roots = outermost_roots(&request.folders);
+    let backup = outermost_roots(std::slice::from_ref(&request.backup));
+    let copy = || {
+        let mut ask = |_: &Pair<'_>| of_trees(Answer::CantTell);
+        let mut tools = CopyTools {
+            free: &|_| None,
+            in_cloud: &mut |_| false,
+            own: OwnFolders::new(&mut ask),
+            cache: &mut audit_keys::load(&f.cache_file()),
+            cache_file: &f.cache_file(),
+            cancel: &AtomicBool::new(false),
+            progress: &mut |_| {},
+        };
+        copy_demos_with(&request, &roots, &backup, &mut tools)
+    };
+    assert!(copy().copied[0].made);
+    let scan = f.scan_told(|_| Answer::CantTell).unwrap();
+    let found = &scan.demos[0].copies[0];
+    assert_eq!(
+        (found.likeness, found.may_be_demo),
+        (Likeness::Whole, false)
+    );
+    // Asked for again, it is used as it is.
+    let again = copy();
+    assert_eq!(again.copied.len(), 1, "{again:?}");
+    assert!(!again.copied[0].made);
+    // Of another demo with the same contents it says nothing.
+    f.write("demos/old/a.dem", &long_demo(1));
+    let scan = f.scan_told(|_| Answer::CantTell).unwrap();
+    let in_doubt: Vec<_> = scan.demos.iter().map(|d| d.copies[0].may_be_demo).collect();
+    assert_eq!(in_doubt, [false, true]);
+}
+
+#[test]
+fn a_demo_changed_while_its_copy_is_compared_is_not_remembered() {
+    let f = Folders::new("changed_compared");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.write("backup/demos/a.dem", &long_demo(1));
+    let request = f.request(&[&demo]);
+    // The second file read is the one in the backup.
+    let mut files_read = 0;
+    let mut progress = |p: &CopyProgress| {
+        assert_eq!(p.step, CopyStep::Comparing);
+        files_read += usize::from(p.done_bytes == 0);
+        if files_read == 2 {
+            let mut other = long_demo(1);
+            other[1024 * 1024] ^= 1;
+            fs::write(&demo, &other).unwrap();
+            let file = fs::File::options().write(true).open(&demo).unwrap();
+            file.set_modified(SystemTime::now() + Duration::from_secs(60))
+                .unwrap();
+        }
+    };
+    let report = f.copy_with(&request, None, &AtomicBool::new(false), &mut progress);
+    assert_eq!(report.copied, []);
+    assert!(report.failed[0].why.contains("changed while"), "{report:?}");
+}
+
+#[test]
+fn demos_of_studios_own_tests_are_counted_not_listed() {
+    let f = Folders::new("test_demos");
+    f.write("demos/a.dem", b"HLDEMO one");
+    f.write("demos/dstest_split.dem", b"HLDEMO two");
+    f.write("demos/dstest/b.dem", b"HLDEMO three");
+    let scan = f.scan();
+    let listed: Vec<_> = scan.demos.iter().map(|d| f.below(&d.path)).collect();
+    assert_eq!(listed, ["demos/a.dem"]);
+    assert_eq!(scan.test_demos, 2);
+}
+
+/// A copy of which it isn't sure saves no download.
+#[test]
+fn a_demo_in_the_cloud_with_only_a_doubtful_match_is_downloaded_to_copy() {
+    let f = Folders::new("own_cloud");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    f.write("backup/a.dem", &long_demo(1));
+    // Remembered, so it is compared though only in the cloud by now.
+    f.scan();
+    let request = ScanRequest {
+        folders: vec![text(&f.path("demos"))],
+        backups: vec![text(&f.path("backup"))],
+    };
+    for (told, in_cloud) in [(Answer::CantTell, true), (Answer::Apart, false)] {
+        let cancel = AtomicBool::new(false);
+        let mut ask = |_: &Pair<'_>| of_trees(told);
+        let scan = f.scan_with(&request, &mut |path| path == demo, &mut ask, &cancel);
+        assert_eq!(scan.unwrap().demos[0].in_cloud, in_cloud);
+    }
+}
+
+#[test]
+fn what_is_remembered_below_a_folder_left_out_stays() {
+    let f = Folders::new("left_out_kept");
+    let demo = f.write("demos/a.dem", b"HLDEMO one");
+    // Deeper than a walk goes.
+    let deep: PathBuf = std::iter::repeat_n("d", 33).collect();
+    let deep = f.write(&format!("demos/{}/b.dem", deep.display()), b"HLDEMO two");
+    let stamp = hl_demo_auditor::stamp_unopened(&deep).unwrap();
+    let canonical = hl_demo_auditor::canonical_unopened(&deep);
+    let mut cache = audit_keys::load(&f.cache_file());
+    cache.put(&canonical, stamp, 7);
+    audit_keys::save(&mut cache, &f.cache_file());
+    let scan = f.scan();
+    assert_eq!(scan.demos[0].path, text(&demo));
+    assert_eq!(scan.left_out.len(), 1);
+    let cache = audit_keys::load(&f.cache_file());
+    assert!(cache.entry(&canonical, stamp).is_some());
 }

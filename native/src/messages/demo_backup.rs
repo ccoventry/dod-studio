@@ -54,16 +54,22 @@ pub fn inside_backup(folder: impl Display, backup: impl Display) -> String {
 }
 
 /// One folder is among the demos and among the backups, under two names.
-pub fn one_folder(folder: impl Display, backup: impl Display) -> String {
+/// `is_inside`: it is inside a folder with demos, so it can be a backup folder
+/// by the name it has there.
+pub fn one_folder(folder: impl Display, backup: impl Display, is_inside: bool) -> String {
+    let or_by_name = match is_inside {
+        true => format!(", or pick this one as {folder}"),
+        false => String::new(),
+    };
     format!(
-        "{folder} and {backup} are one folder with two names, so its demos would count as their own backups. Pick another backup folder, or this one by the name the demos' folder has."
+        "{folder} and {backup} are one folder with two names, so its demos would count as their own backups. Pick a backup folder somewhere else{or_by_name}."
     )
 }
 
 /// A file in the way of a copy may be the demo.
 pub fn may_be_the_demo(path: impl Display) -> String {
     format!(
-        "{path} may be the demo itself under another name, and the drive doesn't tell, so it isn't taken for a backup"
+        "{path} may be the demo itself under another name, and the drive doesn't tell. Back it up to another folder to be sure of a copy."
     )
 }
 
@@ -160,11 +166,14 @@ pub fn scan_cancelled(secs: f64) -> String {
 /// How a scan ended; `reads` files had to be opened.
 pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
     let count = |which: fn(&ScannedDemo) -> bool| scan.demos.iter().filter(|d| which(d)).count();
-    let backed_up = count(|d| !d.copies.is_empty());
+    // As `backup_logic.js`'s demoState has them.
+    let is_backed_up = |d: &ScannedDemo| d.copies.iter().any(|c| !c.may_be_demo);
+    let backed_up = scan.demos.iter().filter(|d| is_backed_up(d)).count();
     let size_only = count(|d| {
-        let mut copies = d.copies.iter();
-        !d.copies.is_empty() && copies.all(|c| c.likeness == Likeness::SizeOnly)
+        let mut copies = d.copies.iter().filter(|c| !c.may_be_demo).peekable();
+        copies.peek().is_some() && copies.all(|c| c.likeness == Likeness::SizeOnly)
     });
+    let in_doubt = count(|d| !d.copies.is_empty() && d.copies.iter().all(|c| c.may_be_demo));
     let unreadable = count(|d| d.unreadable);
     let not_there = if scan.missing_backups.is_empty() {
         String::new()
@@ -181,15 +190,15 @@ pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
             counted(count, "file", "files")
         ),
     };
-    let in_doubt = match count(|d| d.copies.iter().any(|c| c.may_be_demo)) {
+    let not_sure = match in_doubt {
         0 => String::new(),
-        count => format!(", {count} with a match that may be the demo itself"),
+        count => format!(", {count} with only a match that may be the demo itself"),
     };
     format!(
-        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable{in_doubt}; opened {}, the rest remembered{not_there}{unread}{}",
+        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable{not_sure}; opened {}, the rest remembered{not_there}{unread}{}",
         duration_text(secs),
         demos(scan.demos.len()),
-        scan.demos.len() - backed_up - unreadable,
+        scan.demos.len() - backed_up - in_doubt - unreadable,
         counted(reads, "file", "files"),
         left_out(&scan.left_out),
     )
@@ -296,9 +305,17 @@ mod tests {
             "[demo backup] compared in 2.1 s: 3 demos, 2 backed up (1 by size only), 1 not, 0 unreadable; opened 4 files, the rest remembered"
         );
         scan.unread_backups = vec!["E:/x.dem".into()];
+        // Its other copy is matched by its size.
         scan.demos[0].copies[0].may_be_demo = true;
+        assert!(
+            scan_ended(&scan, 4, 2.1)
+                .contains("2 backed up (2 by size only), 1 not, 0 unreadable;")
+        );
+        scan.demos[1].copies[0].may_be_demo = true;
         let line = scan_ended(&scan, 4, 2.1);
-        assert!(line.contains("0 unreadable, 1 with a match that may be the demo itself;"));
+        assert!(line.contains(
+            "1 backed up (1 by size only), 1 not, 0 unreadable, 1 with only a match that may be the demo itself;"
+        ));
         assert!(line.ends_with("; 1 file in the backup folders couldn't be read"));
         scan.unread_backups.clear();
         scan.missing_backups = vec!["E:/backup".into()];
@@ -353,6 +370,12 @@ mod tests {
             let in_use = std::io::Error::from_raw_os_error(32);
             assert!(!could_not_read_back("E:/a.dem", &in_use).contains("failing"));
         }
+    }
+
+    #[test]
+    fn one_folder_with_two_names_is_offered_by_its_own_only_inside_the_demos() {
+        assert!(one_folder("a", "b", false).ends_with("somewhere else."));
+        assert!(one_folder("a", "b", true).ends_with("somewhere else, or pick this one as a."));
     }
 
     #[test]

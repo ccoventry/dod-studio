@@ -44,6 +44,18 @@ pub fn is_same_file(a: &Path, b: &Path) -> bool {
     FileIdentity::of(a).is_some_and(|id| id.is_at(a, b))
 }
 
+/// Whether `a` and `b` are on one drive. False when that can't be told.
+pub fn share_a_drive(a: &Path, b: &Path) -> bool {
+    match (FileIdentity::of(a), FileIdentity::of(b)) {
+        (Some(of_a), Some(of_b)) => {
+            // Every Google Drive has one number, and a cloned drive its
+            // original's.
+            of_a.volume() == of_b.volume() && !are_two_volumes(volume_of(a), volume_of(b))
+        }
+        _ => false,
+    }
+}
+
 /// The volume `path` is on, by Windows' name for it, links followed.
 fn volume_of(path: &Path) -> Option<String> {
     let path = std::fs::canonicalize(path).ok()?;

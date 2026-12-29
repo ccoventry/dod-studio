@@ -32,7 +32,7 @@ const BROKEN_NAME: &str = "audit_keys.broken.json";
 const VERSION: u32 = 1;
 
 /// One demo as the audit last saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyEntry {
     pub size: u64,
     pub modified_ns: u64,
@@ -50,6 +50,10 @@ pub struct KeyEntry {
     /// The serial number of the drive it was on ([`KeyCache::by_drive`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u32>,
+    /// The path of the demo that Studio made this new file from: at that path
+    /// it is another file ([`KeyCache::remember_copy_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<PathBuf>,
 }
 
 impl KeyEntry {
@@ -96,13 +100,24 @@ struct CacheFile {
     archive_names: u32,
 }
 
+/// What a run did to an entry.
+#[derive(Clone, Debug)]
+enum Change {
+    Set(KeyEntry),
+    /// The file was deleted.
+    Forgot,
+    /// The walk didn't find it. What another run learned of it since is newer
+    /// than this entry, and stays.
+    Pruned(KeyEntry),
+}
+
 /// The remembered entries, plus what this run changed: [`KeyCache::save`]
 /// writes only those changes over the file as it is then, so a delete that
 /// saved while a scan ran keeps what it remembered.
 #[derive(Debug, Default)]
 pub struct KeyCache {
     entries: HashMap<String, KeyEntry>,
-    changes: HashMap<String, Option<KeyEntry>>,
+    changes: HashMap<String, Change>,
     archives: HashMap<String, ArchiveEntry>,
     archive_changes: HashMap<String, Option<ArchiveEntry>>,
     seen: HashSet<String>,
@@ -142,27 +157,33 @@ fn read_file(file: &Path) -> io::Result<CacheFile> {
 }
 
 /// [`read_file`] before `file` is written again. One that can't be made out is
-/// set aside first; one that can't be read just now is an error, since it may
+/// set aside first, and where to is answered; one that can't be read just now is an error, since it may
 /// be fine a moment later.
-fn read_to_replace(file: &Path) -> io::Result<CacheFile> {
+fn read_to_replace(file: &Path) -> io::Result<(CacheFile, Option<PathBuf>)> {
     match read_file(file) {
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-            std::fs::rename(file, file.with_file_name(BROKEN_NAME))?;
-            Ok(CacheFile::default())
+            let aside = file.with_file_name(BROKEN_NAME);
+            std::fs::rename(file, &aside)?;
+            Ok((CacheFile::default(), Some(aside)))
         }
-        read => read,
+        read => Ok((read?, None)),
     }
 }
 
 impl KeyCache {
     /// The cache saved at `file`, or an empty one.
     pub fn load(file: &Path) -> Self {
-        let saved = read_file(file).unwrap_or_default();
-        Self {
+        Self::read(file).unwrap_or_default()
+    }
+
+    /// [`Self::load`] with why a file that is there couldn't be used.
+    pub fn read(file: &Path) -> io::Result<Self> {
+        let saved = read_file(file)?;
+        Ok(Self {
             entries: saved.entries,
             archives: saved.archives,
             ..Self::default()
-        }
+        })
     }
 
     /// Ties each demo to the drive it is on, by the serial number `serial_of`
@@ -255,7 +276,7 @@ impl KeyCache {
         self.entries
             .get(&text(path))
             .filter(|e| e.holds_for(stamp) && self.volumes.may_be_on(path, e.volume))
-            .copied()
+            .cloned()
     }
 
     /// [`Self::entry`] when it was surely remembered on the drive that is there
@@ -267,8 +288,8 @@ impl KeyCache {
 
     fn set(&mut self, key: String, entry: KeyEntry) {
         if self.entries.get(&key) != Some(&entry) {
-            self.entries.insert(key.clone(), entry);
-            self.changes.insert(key, Some(entry));
+            self.entries.insert(key.clone(), entry.clone());
+            self.changes.insert(key, Change::Set(entry));
         }
     }
 
@@ -287,6 +308,7 @@ impl KeyCache {
                 full: None,
                 full_at: None,
                 volume: self.volumes.of(path),
+                copy_of: None,
             },
         );
     }
@@ -307,6 +329,31 @@ impl KeyCache {
     /// Everything a read of all of `path` found, stamped as it was read.
     /// `path` is its canonical form, as the key pass names files.
     pub fn remember_contents(&mut self, path: &Path, stamp: Stamp, hashes: ContentHashes) {
+        // Read again, it is still the file Studio made.
+        let copy_of = self.sure_entry(path, stamp).and_then(|e| e.copy_of);
+        self.remember_all(path, stamp, hashes, copy_of);
+    }
+
+    /// [`Self::remember_contents`] of a file Studio just made at `path` as a
+    /// copy of `demo`: a new file, so it is not the one at `demo`, however
+    /// alike the two are and whatever their drives say.
+    pub fn remember_copy_of(
+        &mut self,
+        path: &Path,
+        stamp: Stamp,
+        hashes: ContentHashes,
+        demo: &Path,
+    ) {
+        self.remember_all(path, stamp, hashes, Some(demo.to_path_buf()));
+    }
+
+    fn remember_all(
+        &mut self,
+        path: &Path,
+        stamp: Stamp,
+        hashes: ContentHashes,
+        copy_of: Option<PathBuf>,
+    ) {
         if is_unnameable(path, stamp) || stamp.size != hashes.size {
             return;
         }
@@ -323,6 +370,7 @@ impl KeyCache {
                     .ok()
                     .map(|now| now.as_secs()),
                 volume: self.volumes.of(path),
+                copy_of,
             },
         );
     }
@@ -331,7 +379,7 @@ impl KeyCache {
     pub fn forget(&mut self, path: &Path) {
         let key = text(path);
         self.entries.remove(&key);
-        self.changes.insert(key, None);
+        self.changes.insert(key, Change::Forgot);
     }
 
     /// Notes that this run's walk found `path`.
@@ -381,8 +429,9 @@ impl KeyCache {
             Vec::new()
         };
         for key in gone_demos {
-            self.entries.remove(&key);
-            self.changes.insert(key, None);
+            if let Some(entry) = self.entries.remove(&key) {
+                self.changes.insert(key, Change::Pruned(entry));
+            }
         }
         for key in gone_zips {
             self.archives.remove(&key);
@@ -396,16 +445,17 @@ impl KeyCache {
 
     /// Writes this run's changes over `file` as it is now. A hash someone
     /// else saved for the same unchanged file is kept when this run did not
-    /// learn it. An error leaves `file` as it was.
-    pub fn save(&mut self, file: &Path) -> io::Result<()> {
+    /// learn it. An error leaves `file` as it was and keeps the changes for
+    /// another try. Answers where a file that couldn't be made out went.
+    pub fn save(&mut self, file: &Path) -> io::Result<Option<PathBuf>> {
         if !self.has_changes() {
-            return Ok(());
+            return Ok(None);
         }
         let _one_at_a_time = lock_or_recover(&SAVE_LOCK);
-        let saved = read_to_replace(file)?;
+        let (saved, set_aside) = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
-        for (key, change) in self.archive_changes.drain() {
+        for (key, change) in self.archive_changes.clone() {
             match change {
                 Some(mut entry) => {
                     if let Some(old) = archives.get(&key)
@@ -430,22 +480,24 @@ impl KeyCache {
                 }
             }
         }
-        for (key, change) in self.changes.drain() {
+        for (key, change) in self.changes.clone() {
             match change {
-                Some(mut entry) => {
+                Change::Set(mut entry) => {
                     if let Some(old) = entries.get(&key)
                         && old.size == entry.size
                         && old.modified_ns == entry.modified_ns
                         && old.volume == entry.volume
                     {
                         entry.tail = entry.tail.or(old.tail);
+                        entry.copy_of = entry.copy_of.or(old.copy_of.clone());
                         if entry.full.is_none() {
                             (entry.full, entry.full_at) = (old.full, old.full_at);
                         }
                     }
                     entries.insert(key, entry);
                 }
-                None => {
+                Change::Pruned(entry) if entries.get(&key) != Some(&entry) => {}
+                Change::Pruned(_) | Change::Forgot => {
                     entries.remove(&key);
                 }
             }
@@ -467,7 +519,10 @@ impl KeyCache {
         written.write_all(&json)?;
         written.sync_all()?;
         drop(written);
-        std::fs::rename(&tmp, file)
+        std::fs::rename(&tmp, file)?;
+        self.changes.clear();
+        self.archive_changes.clear();
+        Ok(set_aside)
     }
 }
 
@@ -731,10 +786,13 @@ mod tests {
         let whole = std::fs::read(&file).unwrap();
         let cut_off = &whole[..whole.len() / 2];
         std::fs::write(&file, cut_off).unwrap();
+        assert!(KeyCache::read(&file).is_err());
         let mut later = KeyCache::load(&file);
         later.put(Path::new("b.dem"), STAMP, 8);
-        later.save(&file).unwrap();
+        let set_aside = later.save(&file).unwrap();
+        assert_eq!(set_aside, Some(dir.join(BROKEN_NAME)));
         assert_eq!(std::fs::read(dir.join(BROKEN_NAME)).unwrap(), cut_off);
+        assert!(KeyCache::read(&file).is_ok(), "the new one is whole");
         assert!(
             KeyCache::load(&file)
                 .entry(Path::new("b.dem"), STAMP)
@@ -824,5 +882,87 @@ mod tests {
         let mut cache = KeyCache::default();
         cache.put(named(b"a\xff.dem"), STAMP, 7);
         assert_eq!(cache.entry(named(b"a\xfe.dem"), STAMP), None);
+    }
+
+    const WHOLE: ContentHashes = ContentHashes {
+        size: 10,
+        head: 1,
+        tail: 2,
+        full: 3,
+    };
+
+    #[test]
+    fn what_a_failed_write_did_not_save_is_saved_by_the_next() {
+        let dir = scratch("failed_write");
+        let file = dir.join("audit_keys.json");
+        // A folder where the new file is written: the write fails.
+        let in_the_way = dir.join("audit_keys.json.tmp");
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        let demo = Path::new("a.dem");
+        let mut cache = KeyCache::load(&file);
+        cache.remember_contents(demo, STAMP, WHOLE);
+        assert!(cache.save(&file).is_err());
+        std::fs::remove_dir(&in_the_way).unwrap();
+        cache.save(&file).unwrap();
+        let saved = KeyCache::load(&file).entry(demo, STAMP);
+        assert_eq!(saved.and_then(|e| e.full), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Duplicates looks while Back Up runs.
+    #[test]
+    fn a_prune_does_not_drop_what_was_read_whole_meanwhile() {
+        let dir = std::fs::canonicalize(scratch("prune_newer")).unwrap();
+        let file = dir.join("audit_keys.json");
+        let (here, copy) = (dir.join("here.dem"), dir.join("copy.dem"));
+        let mut before = KeyCache::load(&file);
+        before.put(&copy, STAMP, 1);
+        before.save(&file).unwrap();
+        let mut scan = KeyCache::load(&file);
+        let mut backup = KeyCache::load(&file);
+        backup.remember_contents(&copy, STAMP, WHOLE);
+        backup.save(&file).unwrap();
+        scan.mark_seen(&here);
+        scan.prune_unseen_under(std::slice::from_ref(&dir), &[], false);
+        scan.save(&file).unwrap();
+        let saved = KeyCache::load(&file).entry(&copy, STAMP);
+        assert_eq!(saved.and_then(|e| e.full), Some(3));
+        // One that nobody read since goes.
+        let mut scan = KeyCache::load(&file);
+        let gone = dir.join("gone.dem");
+        scan.put(&gone, STAMP, 1);
+        scan.save(&file).unwrap();
+        scan.mark_seen(&here);
+        scan.prune_unseen_under(std::slice::from_ref(&dir), &[], false);
+        scan.save(&file).unwrap();
+        assert_eq!(KeyCache::load(&file).entry(&gone, STAMP), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_keeps_when_and_from_what_a_whole_file_was_remembered() {
+        let dir = scratch("merge_whole");
+        let file = dir.join("audit_keys.json");
+        let (copy, demo) = (Path::new("copy.dem"), Path::new("a.dem"));
+        let mut scan = KeyCache::load(&file);
+        let mut backup = KeyCache::load(&file);
+        backup.remember_copy_of(copy, STAMP, WHOLE, demo);
+        backup.save(&file).unwrap();
+        scan.put(copy, STAMP, 1);
+        scan.save(&file).unwrap();
+        let mut both = KeyCache::load(&file);
+        let entry = both.entry(copy, STAMP).unwrap();
+        assert!(entry.full_at.is_some());
+        assert_eq!(entry.copy_of.as_deref(), Some(demo));
+        // Compared again, it is still that copy; changed, it may be anything.
+        both.remember_contents(copy, STAMP, WHOLE);
+        assert_eq!(both.entry(copy, STAMP).unwrap().copy_of, entry.copy_of);
+        let touched = Stamp {
+            modified_ns: 2_000,
+            ..STAMP
+        };
+        both.remember_contents(copy, touched, WHOLE);
+        assert_eq!(both.entry(copy, touched).unwrap().copy_of, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

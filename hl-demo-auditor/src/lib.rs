@@ -33,8 +33,8 @@ pub use keys::{
 };
 pub use walk::{
     SYSTEM_FOLDERS, Walked, collect_demos, comparable_path, is_windows_folder,
-    is_windows_folder_in, scan_dir, scan_roots, scan_roots_and_left_out, scan_roots_and_zips,
-    shown_path, windows_folder,
+    is_windows_folder_in, scan_dir, scan_roots, scan_roots_and_left_out, shown_path,
+    windows_folder,
 };
 
 use duplicates::find_duplicates_with;

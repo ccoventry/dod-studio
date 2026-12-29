@@ -42,8 +42,10 @@ pub struct FolderCopy {
     pub path: PathBuf,
     pub likeness: Likeness,
     /// When all of the backup file was last read, in seconds since 1970. `None`
-    /// when it wasn't, or was just now.
+    /// when it wasn't, or for a short one of which that isn't known.
     pub read_whole_at: Option<u64>,
+    /// Studio made it from the demo at this path, so it is another file.
+    pub made_from_it: bool,
 }
 
 /// One demo and where it is backed up: nowhere when `copies` is empty.
@@ -106,6 +108,8 @@ struct Side {
     canonical: PathBuf,
     stamp: Option<Stamp>,
     contents: Contents,
+    /// The demo Studio made it from.
+    copy_of: Option<PathBuf>,
 }
 
 impl Side {
@@ -205,6 +209,7 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
             canonical: canonical_unopened(path),
             stamp: stamp_unopened(path),
             contents: Contents::NotNeeded,
+            copy_of: None,
         },
     );
     // A file is missing only when the cancel came first.
@@ -237,7 +242,7 @@ fn learn_contents(
         };
         // Another stick at this letter must not pass for the one it was.
         let remembered = cache.sure_entry(&file.canonical, stamp);
-        if let Some((entry, tail)) = remembered.and_then(|e| Some((e, e.tail?))) {
+        if let Some((entry, tail)) = remembered.and_then(|e| e.tail.map(|tail| (e, tail))) {
             file.contents = Contents::Known {
                 head: entry.head,
                 tail,
@@ -246,6 +251,7 @@ fn learn_contents(
                     read_at: entry.full_at,
                 }),
             };
+            file.copy_of = entry.copy_of;
             hashing(&file.path);
         } else if (search.in_cloud)(&file.path) {
             file.contents = Contents::InCloud;
@@ -369,6 +375,7 @@ fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCo
                 path: file.path.clone(),
                 likeness,
                 read_whole_at,
+                made_from_it: file.copy_of.as_ref() == Some(&demo.canonical),
             })
         })
         .collect();

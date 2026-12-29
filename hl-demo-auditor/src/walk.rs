@@ -262,33 +262,19 @@ pub fn scan_roots(
     )
 }
 
-/// [`scan_roots`] that also lists every archive it passes (`.zip`, `.7z`,
-/// `.rar`, #929): the demos, then the archives.
-pub fn scan_roots_and_zips(
-    roots: &[PathBuf],
-    cancel: &AtomicBool,
-    progress: &Option<Sender<AuditProgress>>,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let want = Want {
-        zips: true,
-        ..Want::default()
-    };
-    let readers = Readers::system();
-    let found = walk_roots(roots, &readers, windows_folder(), want, cancel, progress);
-    (found.demos, found.zips)
-}
-
 /// [`scan_roots`] that also says which folders it left out
 /// ([`Walked::left_out`]), for an answer that must not pass over a demo in
-/// silence (#1331).
+/// silence (#1331), and with `zips` lists every archive it passes (`.zip`,
+/// `.7z`, `.rar`, #929).
 pub fn scan_roots_and_left_out(
     roots: &[PathBuf],
+    zips: bool,
     cancel: &AtomicBool,
     progress: &Option<Sender<AuditProgress>>,
 ) -> Walked {
     let want = Want {
         left_out: true,
-        ..Want::default()
+        zips,
     };
     let readers = Readers::system();
     walk_roots(roots, &readers, windows_folder(), want, cancel, progress)

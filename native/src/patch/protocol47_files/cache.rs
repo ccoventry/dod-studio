@@ -97,10 +97,5 @@ pub fn remember_audit_keys(audit_keys: &Path, files: &[(PathBuf, ContentHashes)]
             cache.remember_contents(&canonical, stamp, *hashes);
         }
     }
-    if let Err(e) = cache.save(audit_keys) {
-        crate::log_markdown(&crate::messages::protocol47::audit_keys_not_saved(
-            audit_keys.display(),
-            e,
-        ));
-    }
+    crate::shared::audit_keys::save(&mut cache, audit_keys);
 }

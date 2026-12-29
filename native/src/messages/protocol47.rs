@@ -439,12 +439,6 @@ pub fn undo_skipped(path: impl Display, reason: &str) -> String {
     format!("[protocol 47] not put back: {path}: {reason}")
 }
 
-pub fn audit_keys_not_saved(file: impl Display, err: impl Display) -> String {
-    format!(
-        "[protocol 47] the Duplicates audit's keys `{file}` could not be updated ({err}): its next scan reads the converted demos again"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

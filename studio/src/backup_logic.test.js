@@ -42,7 +42,7 @@ describe('a demo\'s state (#1331)', () => {
   });
 
   it('says which copies were compared whole', () => {
-    expect(stateTitle(demo('a', [bySize, whole]))).toBe('Compared whole: every byte of the copy is the same.');
+    expect(stateTitle(demo('a', [bySize, whole]))).toBe('Compared whole: every byte of the copy was the same.');
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
     const day = new Date(at * 1000).toLocaleDateString();
     expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared whole on ${day}: every byte of the copy was the same.`);

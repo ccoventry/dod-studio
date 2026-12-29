@@ -17,8 +17,8 @@
 
 use hl_demo_auditor::test_demos::TestDemoFilter;
 use hl_demo_auditor::{
-    AuditProgress, Backup, DuplicateGroup, ZipRef, find_duplicates_in, scan_roots,
-    scan_roots_and_zips,
+    AuditProgress, Backup, DuplicateGroup, Walked, ZipRef, find_duplicates_in,
+    scan_roots_and_left_out,
 };
 use native::sys::two_files::repeated_files;
 use native::utils::plural::{counted, plural};
@@ -512,14 +512,11 @@ pub async fn run_demo_audit_impl(
 
         let walked: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
         let walk_started = Instant::now();
-        let (mut files, mut zips) = if look_in_zips {
-            scan_roots_and_zips(&walked, &cancel_token, &Some(tx.clone()))
-        } else {
-            (
-                scan_roots(&walked, &cancel_token, &Some(tx.clone())),
-                Vec::new(),
-            )
-        };
+        let Walked {
+            demos: mut files,
+            mut zips,
+            left_out,
+        } = scan_roots_and_left_out(&walked, look_in_zips, &cancel_token, &Some(tx.clone()));
         let walk_secs = walk_started.elapsed().as_secs_f64();
         // Archives too, uncounted: a test's is no backup of a player's demo.
         let test_filter = TestDemoFilter::saved(&walked);
@@ -549,11 +546,10 @@ pub async fn run_demo_audit_impl(
         }
         let duplicate_groups = audit.groups;
         if !cancelled {
-            cache.prune_unseen_under(&walked, &[], look_in_zips);
+            cache.prune_unseen_under(&walked, &left_out, look_in_zips);
         }
-        // A cancelled pass still saves the keys it read. Only a cache: a
-        // failed save costs the next scan time, nothing else.
-        let _ = cache.save(&cache_file);
+        // A cancelled pass still saves the keys it read.
+        native::shared::audit_keys::save(&mut cache, &cache_file);
 
         let (groups, backed_up) = if cancelled {
             (Vec::new(), Vec::new())
