@@ -276,6 +276,40 @@ describe('createRescanRecent', () => {
   });
 });
 
+describe('the start-up offer, shown', () => {
+  it('is saved once, as it shows, so Not now lasts until the next update', async () => {
+    const listeners = {};
+    const el = (id) => ({
+      id, style: {}, dataset: {}, classList: { toggle() {} }, hidden: false, disabled: false, textContent: '',
+      replaceChildren() {}, appendChild() {}, append() {}, setAttribute() {}, focus() {},
+      addEventListener: (_type, fn) => { listeners[id] = fn; },
+    });
+    const els = {};
+    globalThis.document = { querySelector: (sel) => (els[sel] ||= el(sel)), createElement: () => el('x') };
+    applyRescanOfferSettings({});
+    const shownAtSave = [];
+    const rr = createRescanRecent({
+      getRecent: () => ['D:/p/a.json', 'D:/p/b.json'],
+      session: {},
+      getDemos: () => [],
+      scan: vi.fn(),
+      persistAppSettings: async () => { shownAtSave.push(els['#rescan-recent-modal'].style.display); },
+      exists: async (paths) => paths.map(() => true),
+      read: async () => project(old('D:/d/1.dem')),
+      estimate: async () => ({}),
+      appVersion: async () => '0.2.1',
+      dialogOpen: () => false,
+      log: () => {},
+    });
+    const done = rr.offerAfterUpdate();
+    await vi.waitFor(() => expect(shownAtSave).toEqual(['flex']));
+    expect(rescanOfferSettings()).toEqual({ rescan_offered_for: offerStamp('0.2.1') });
+    listeners['#rescan-recent-cancel-btn']();
+    expect(await done).toBe(null);
+    expect(shownAtSave).toHaveLength(1);
+  });
+});
+
 describe('while the run opens sessions (#1663)', () => {
   it('says it is running during each session, and not once it reopens the session that was open before', async () => {
     const listeners = {};
