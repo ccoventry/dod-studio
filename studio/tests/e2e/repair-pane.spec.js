@@ -92,6 +92,21 @@ test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repai
   expect(calls).toBe(1);
 });
 
+test('a demo repaired and split from its row is unticked', async ({ page }) => {
+  await page.evaluate(([demo, repaired]) => {
+    const piece = (index) => ({ index, path: `C:\\demos\\x_split${index + 1}.dem`, map: 'dod_a', seconds: 900, size_bytes: 1 });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => ({ demos: [{ ...demo, maps: ['dod_a', 'dod_b'] }], empty: [], unread: [] });
+    window.__mockInvokeHandlers.repair_demo_cmd = () => ({ ...repaired, written: 'C:\\demos\\x_repaired.dem' });
+    window.__mockInvokeHandlers.split_demo_auto = () => ({ written: [piece(0), piece(1)], already: [], cut_short: [], left_out: [], cancelled: false });
+  }, [found[0], REPAIRED]);
+  await page.click('#repair-find-btn');
+  const row = page.locator('#repair-body tr').nth(0);
+  await expect(row.locator('.repair-tick')).toBeChecked();
+  await row.locator('.repair-split-btn').click();
+  await expect(page.locator('#footer-audit-summary')).toHaveText('Damaged demos: 1 | Repaired: 1');
+  await expect(row.locator('.repair-tick')).not.toBeChecked();
+});
+
 test('Repair Checked repairs only the ticked demos, and says when a repair was not saved', async ({ page }) => {
   await page.evaluate(() => {
     window.__mockInvokeHandlers.repair_demo_cmd = () => ({

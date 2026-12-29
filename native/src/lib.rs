@@ -53,6 +53,7 @@ pub mod demo_maps_scan;
 pub mod demo_split;
 mod demo_split_check;
 mod demo_split_pieces;
+mod demo_split_quick;
 /// Whether a demo's maps were already split next to it.
 pub mod demo_split_status;
 

@@ -166,14 +166,20 @@ pub(crate) fn whole_piece(dir: &Path, name: String) -> Option<String> {
     numbered_beside(dir, &name).find(|name| !is_cut_short(&dir.join(name)))
 }
 
-/// [`whole_piece`], of a map that takes `map_seconds` of its demo: not another
+/// [`whole_piece`], of the map `index` that plays `map_seconds`: not another
 /// recording that has the piece's name, told by the length its directory
 /// gives. One whose directory gives none counts.
-pub(crate) fn whole_piece_of(dir: &Path, name: String, map_seconds: f32) -> Option<String> {
+pub(crate) fn whole_piece_of(
+    dir: &Path,
+    name: String,
+    index: usize,
+    map_seconds: f32,
+) -> Option<String> {
     let is_piece = |name: &String| {
         let path = dir.join(name);
         !is_cut_short(&path)
-            && directory_seconds(&path).is_none_or(|piece| could_be_piece(piece, map_seconds))
+            && directory_seconds(&path)
+                .is_none_or(|piece| could_be_piece(piece, map_seconds, index))
     };
     std::iter::once(name.clone())
         .chain(numbered_beside(dir, &name))

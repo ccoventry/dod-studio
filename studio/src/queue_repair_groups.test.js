@@ -31,6 +31,7 @@ function make(queued, order) {
   t.repair = createQueueRepair({
     getDemos: () => t.demos,
     removeDemo: (d) => { t.demos = t.demos.filter((x) => x !== d); },
+    replaceDemos: (demos) => { t.demos = demos; },
     // The scan queues the new demos, runs the hook, then its grouping.
     // A demo queued already is not scanned again.
     scan: async (paths, { beforeGrouping }) => {

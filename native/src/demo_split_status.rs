@@ -17,8 +17,9 @@ use std::path::Path;
 use hl_demo_auditor::repair::repairs_beside;
 
 use crate::demo_maps_scan::{split_files, whole_split_files};
-use crate::demo_split::{MapSegment, keep_at_least, quick_demo_segments};
+use crate::demo_split::{MapSegment, keep_at_least, segments_in};
 use crate::demo_split_pieces::whole_piece_of;
+use crate::demo_split_quick::quick_played_seconds;
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -87,25 +88,32 @@ pub struct MapLengths {
 /// earlier split wrote next to it.
 ///
 /// # Errors
-/// As [`quick_demo_segments`].
+/// When the demo can't be read, or a frame of it can't.
 pub fn map_lengths(path: &Path) -> Result<MapLengths, String> {
-    let segments = quick_demo_segments(path)?;
+    let bytes =
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
+    let segments = segments_in(&bytes)?;
+    let played = quick_played_seconds(&bytes);
     Ok(MapLengths {
-        split_files: pieces_of(path, &segments),
+        split_files: pieces_of(path, &segments, played.as_deref()),
         segments,
     })
 }
 
 /// The whole piece of each map of `segs` next to `demo`, if it is there: one
-/// as long as the map, not another recording with the piece's name.
-fn pieces_of(demo: &Path, segs: &[MapSegment]) -> Vec<Option<String>> {
+/// as long as the map plays (`played`, or its own length without one), not
+/// another recording with the piece's name.
+fn pieces_of(demo: &Path, segs: &[MapSegment], played: Option<&[f32]>) -> Vec<Option<String>> {
     let dir = demo.parent().unwrap_or_else(|| Path::new(""));
     // The pieces are named after the maps the demo's own signons give.
     let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
     split_files(demo, &maps)
         .into_iter()
         .zip(segs)
-        .map(|(found, seg)| found.and_then(|name| whole_piece_of(dir, name, seg.seconds())))
+        .map(|(found, seg)| {
+            let seconds = played.and_then(|p| p.get(seg.index).copied());
+            whole_piece_of(dir, found?, seg.index, seconds.unwrap_or(seg.seconds()))
+        })
         .collect()
 }
 
@@ -118,14 +126,14 @@ fn pieces_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<Split
         let split = !files.is_empty();
         return Ok(SplitStatus { split, files });
     }
-    match quick_demo_segments(demo) {
-        Ok(segments) => {
-            let pieces = pieces_of(demo, &segments);
-            Ok(SplitStatus {
-                split: every_kept_map_found(&pieces, &keep_at_least(&segments, min_seconds)),
-                files: pieces.into_iter().flatten().collect(),
-            })
-        }
+    match map_lengths(demo) {
+        Ok(read) => Ok(SplitStatus {
+            split: every_kept_map_found(
+                &read.split_files,
+                &keep_at_least(&read.segments, min_seconds),
+            ),
+            files: read.split_files.into_iter().flatten().collect(),
+        }),
         // Every map has a piece, and nothing says one is another recording.
         Err(_) if all => Ok(SplitStatus { split: true, files }),
         Err(e) => Err(e),
@@ -339,6 +347,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Nothing says a piece is another recording, so the names stand.
+    #[test]
+    fn a_demo_that_cannot_be_read_with_every_piece_there_is_split() {
+        let dir = folder_with("unread", &["m_split1_armory.dem", "m_split2_anzio.dem"]);
+        let demo = dir.join("m.dem");
+        let files = ["m_split1_armory.dem", "m_split2_anzio.dem"].map(String::from);
+        std::fs::write(&demo, vec![b'x'; 200_000]).unwrap();
+        assert!(!sizes_add_up(&demo, &files));
+        assert!(split_status(&demo, &maps(), 60.0).unwrap().split);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn some_pieces_on_an_unreadable_demo_fail_rather_than_guess() {
         let dir = folder_with("some", &["m_split1_armory.dem"]);
@@ -376,7 +396,7 @@ mod tests {
         let (dir, demo) = demo_in_own_folder("status_others", &two_map_demo(f32::MAX, false));
         let (_other_dir, other) = demo_in_own_folder("status_from", &two_map_demo(20.0, false));
         let short = &split(&other, &[1])[0].path;
-        let segs = quick_demo_segments(&demo).unwrap();
+        let segs = crate::demo_split::quick_demo_segments(&demo).unwrap();
         let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
         let names = ["two_split1_anzio.dem", "two_split2_anzio.dem"];
         for name in names {

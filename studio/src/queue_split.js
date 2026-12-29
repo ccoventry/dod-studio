@@ -24,14 +24,14 @@ import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
-import { beginDemoSwap, putBackAfterSwap, swapCameIn } from './demo_swap.js';
+import { beginDemoSwap } from './demo_swap.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, removeDemo(demo) take one row out of it and
- *   putBackDemo(demo) put it in again,
+ *   replaceDemos(demos) make `demos` the queue,
  *   scan(paths, opts) main.js's triggerAutoScan, getTakeIndex() the
  *   project's take index, refreshQueue() redraw the queue and the selected
  *   demo and mark the project changed, pickedDemosPresent()
@@ -39,7 +39,7 @@ import { STRINGS } from './strings.js';
  *   replacement) demo_groups.js's replacePart.
  */
 export function createQueueSplit({
-  getDemos, removeDemo, putBackDemo = () => {}, scan, getTakeIndex, refreshQueue, pickedDemosPresent, replaceInGroup = () => {},
+  getDemos, removeDemo, replaceDemos, scan, getTakeIndex, refreshQueue, pickedDemosPresent, replaceInGroup = () => {},
 }) {
   // The queue's line and bar (queue_progress.js) say how the split is going,
   // the scan of the maps it writes included (#951); `update(SplitProgress)`,
@@ -121,7 +121,7 @@ export function createQueueSplit({
     } finally {
       unlisten();
     }
-    const endSwap = beginDemoSwap(demo);
+    const swap = beginDemoSwap(demo, written, { getDemos, replaceDemos });
     removeDemo(demo);
     // A piece may be in the queue already, with work of its own: one that was
     // there, or one written again under the name of a cut-short file, whose
@@ -147,10 +147,9 @@ export function createQueueSplit({
         // (queue_repair.js); later maps' pieces are rows of their own.
         beforeGrouping: keepInGroup,
       });
-      if (swapCameIn(written, getDemos())) carryWork(demo, written, queued);
-      else putBackAfterSwap(demo, putBackDemo);
+      if (swap.cameIn()) carryWork(demo, written, queued);
     } finally {
-      endSwap();
+      swap.end();
       progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length, already.length));
     }
     return true;

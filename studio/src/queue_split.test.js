@@ -27,7 +27,7 @@ function queueSplit(demos, present = true) {
   const pickedDemosPresent = vi.fn(async () => present);
   const split = createQueueSplit({
     getDemos: () => demos,
-    removeDemo: vi.fn(),
+    removeDemo: vi.fn(), replaceDemos: vi.fn(),
     scan: vi.fn(),
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
@@ -161,7 +161,7 @@ describe('splitting a queued demo', () => {
     const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
     const scan = vi.fn();
     const { splitQueuedDemo } = createQueueSplit({
-      getDemos: () => [two], removeDemo: vi.fn(), scan, getTakeIndex: () => ({}), refreshQueue: vi.fn(),
+      getDemos: () => [two], removeDemo: vi.fn(), replaceDemos: vi.fn(), scan, getTakeIndex: () => ({}), refreshQueue: vi.fn(),
       pickedDemosPresent: vi.fn(async () => true),
     });
     expect(await splitQueuedDemo(two)).toBe(true);
@@ -189,7 +189,7 @@ describe('splitting a queued demo', () => {
     const own = { ...player, kills, curation: 'Keep', notes: 'my own', selected: true };
     const piece = { path: first.path, map_name: 'dod_armory', tickrate: 100, streaks: [own] };
     const { splitQueuedDemo } = createQueueSplit({
-      getDemos: () => [two, piece], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(),
+      getDemos: () => [two, piece], removeDemo: vi.fn(), replaceDemos: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(),
       pickedDemosPresent: vi.fn(async () => true),
     });
     expect(await splitQueuedDemo(two)).toBe(true);
@@ -243,7 +243,7 @@ describe('splitting a queued demo', () => {
     const scanned = { ...player, kills, curation: 'Keep' };
     const demos = [two];
     const { splitQueuedDemo } = createQueueSplit({
-      getDemos: () => demos, removeDemo: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(),
+      getDemos: () => demos, removeDemo: vi.fn(), replaceDemos: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(),
       scan: vi.fn(async () => { demos.push({ path: first.path, map_name: 'dod_armory', streaks: [scanned] }); }),
       pickedDemosPresent: vi.fn(async () => true),
     });

@@ -41,6 +41,12 @@ impl LoggedRename {
         }
     }
 
+    /// Whether its demo's drive is out, or another has its letter.
+    pub fn waits_for_its_drive(&self) -> bool {
+        self.undo_refusal()
+            .is_some_and(|refused| refused.retry == Retry::WhenItEnds)
+    }
+
     /// Why this rename must not be undone now, or `None`.
     pub fn undo_refusal(&self) -> Option<NotDone> {
         let now = Path::new(&self.pair.to);

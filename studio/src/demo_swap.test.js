@@ -49,7 +49,7 @@ function app(scan) {
   const wiring = {
     getDemos: () => queue.demos,
     removeDemo: (d) => { queue.demos = queue.demos.filter((x) => x !== d); },
-    putBackDemo: (d) => { queue.demos = [...queue.demos, d]; },
+    replaceDemos: (demos) => { queue.demos = demos; },
     scan: vi.fn(() => scan(queue)),
     getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), pickedDemosPresent: vi.fn(),
   };
@@ -101,10 +101,24 @@ describe.each(Object.keys(JOBS))('%s of a queued demo', (kind) => {
     expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('two.dem is back in the queue with its marks'), 'warning', 10000);
   });
 
-  it('ends the swap when the scan throws', async () => {
+  it('puts it back when the scan throws, too', async () => {
     const { demo, queue, wiring } = app(async () => { throw new Error('test'); });
     await expect(JOBS[kind](wiring, demo)).rejects.toThrow('test');
+    expect(queue.demos).toEqual([demo]);
     expect(withSwappedDemos(queue.demos)).toBe(queue.demos);
+  });
+});
+
+describe('a demo scanned in again during its swap', () => {
+  it('is one row, the one with the marks, saved and put back', async () => {
+    let saved;
+    const { demo, queue, wiring } = app(async (q) => {
+      q.demos.push({ path: 'c:/demos/TWO.dem', streaks: [] });
+      saved = withSwappedDemos(q.demos);
+    });
+    await JOBS.Split(wiring, demo);
+    expect(saved).toEqual([demo]);
+    expect(queue.demos).toEqual([demo]);
   });
 });
 

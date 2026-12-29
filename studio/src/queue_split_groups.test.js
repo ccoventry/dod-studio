@@ -32,6 +32,7 @@ function make(queued, order, leaveOut = []) {
   t.split = createQueueSplit({
     getDemos: () => t.demos,
     removeDemo: (d) => { t.demos = t.demos.filter((x) => x !== d); },
+    replaceDemos: (demos) => { t.demos = demos; },
     // The scan queues the new demos, runs the hook, then its grouping.
     scan: async (paths, { beforeGrouping }) => {
       const added = paths.filter((p) => !leaveOut.includes(p)).map((path) => demo(path.replace(/^.*\\|\.dem$/g, '')));

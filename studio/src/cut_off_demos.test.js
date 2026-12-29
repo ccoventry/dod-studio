@@ -343,6 +343,11 @@ describe('picksLostByRepair (#1983)', () => {
     expect(picksLostByRepair(before, [picks(WHOLE, 1)], new Map([[CUT, null]]))).toEqual([{ name: 'cut_match.dem', missing: true, count: 2 }]);
   });
 
+  it('stops for a demo put back because its copy was not added: the batch was to play the repair', () => {
+    expect(picksLostByRepair([picks(CUT, 2)], [picks(CUT, 2)], new Map([[CUT, null]])))
+      .toEqual([{ name: 'cut_match.dem', missing: true, count: 2 }]);
+  });
+
   it('leaves out demos Repair first did not repair: a pick taken off meanwhile is the user\'s', () => {
     expect(picksLostByRepair([picks(WHOLE, 2)], [picks(WHOLE, 1)], new Map())).toEqual([]);
     expect(picksLostByRepair([picks(CUT, 2), picks(WHOLE, 2)], [picks(CUT, 2), picks(WHOLE, 1)], new Map([[CUT, picks(CUT, 2)]]))).toEqual([]);

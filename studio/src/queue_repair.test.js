@@ -35,7 +35,7 @@ const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: []
 function queueRepair() {
   return createQueueRepair({
     getDemos: () => [damaged],
-    removeDemo: vi.fn(),
+    removeDemo: vi.fn(), replaceDemos: vi.fn(),
     scan: vi.fn(),
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
@@ -72,7 +72,7 @@ describe('repairing a queued demo', () => {
     repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: written.path, holes: [], percent_kept: 98, seconds_lost: 1 });
     await createQueueRepair({
       getDemos: () => demos,
-      removeDemo: () => demos.splice(0, 1),
+      removeDemo: () => demos.splice(0, 1), replaceDemos: vi.fn(),
       scan: vi.fn(async () => { demos.push(written); }),
       getTakeIndex: () => ({}),
       refreshQueue: vi.fn(),
@@ -152,7 +152,7 @@ describe("Repair & Split onto a piece already in the queue", () => {
     const end = vi.fn();
     queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
     await createQueueRepair({
-      getDemos: () => [original, piece], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}),
+      getDemos: () => [original, piece], removeDemo: vi.fn(), replaceDemos: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}),
       refreshQueue: vi.fn(), renderQueue: vi.fn(),
     }).repairAndSplitQueuedDemo(original);
     expect(own.curation).toBe('Keep');
@@ -169,7 +169,7 @@ const demo = { path: 'C:/demos/a.dem', streaks: [] };
 
 function make() {
   const app = {
-    getDemos: () => [demo], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(),
+    getDemos: () => [demo], removeDemo: vi.fn(), replaceDemos: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(),
   };
   return { app, ...createQueueRepair(app) };
 }

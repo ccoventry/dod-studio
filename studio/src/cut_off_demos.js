@@ -83,9 +83,11 @@ const pickedCount = (demo) => (demo?.streaks || []).filter(isPicked).length;
  * (the picked demos before it) with picked highlights, the demo now in
  * `after` (the queue read again) under its own path or, when `repaired` maps
  * it to a copy, the copy's. `[{ name, missing, count }]`: `missing` when
- * neither is in the queue (a copy whose scan failed or was cancelled, a
- * repair whose scan or carry threw), else `count` picked highlights fewer
- * than before (work that did not carry). Only the demos `repaired` holds are
+ * neither is in the queue, or when it was repaired and its copy isn't (its
+ * scan failed or was cancelled, which puts the demo itself back,
+ * demo_swap.js: the batch was to play the repair), else `count` picked
+ * highlights fewer than before (work that did not carry). Only the demos
+ * `repaired` holds are
  * compared: the queue stays editable while Repair first runs, and a pick
  * taken off another demo meanwhile is the user's, not the repair's. Empty
  * when nothing was lost. Pure.
@@ -97,8 +99,8 @@ export function picksLostByRepair(before, after, repaired) {
     const had = pickedCount(demo);
     if (had === 0) continue;
     const copy = repaired?.get(demo.path);
-    const now = (after || []).find((d) => samePath(d.path, demo.path))
-      || (copy && (after || []).find((d) => samePath(d.path, copy.path)));
+    const now = copy && ((after || []).find((d) => samePath(d.path, demo.path))
+      || (after || []).find((d) => samePath(d.path, copy.path)));
     const name = fileNameOf(demo.path);
     if (!now) lost.push({ name, missing: true, count: had });
     else if (pickedCount(now) < had) lost.push({ name, missing: false, count: had - pickedCount(now) });

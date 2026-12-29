@@ -1373,6 +1373,51 @@ fn an_undo_waits_for_the_drive_the_demo_is_on() {
     assert_eq!(refused(&gone, true, None), Some(Retry::Unknown));
 }
 
+/// A batch that waits for its drive lets the older ones go first, and is
+/// offered again once nothing else is left.
+#[test]
+fn a_batch_waiting_for_its_drive_does_not_hold_back_an_older_one() {
+    let batch = |name: &str, undone| {
+        let log = RenameLog {
+            created_unix_secs: 1,
+            undone,
+            retrying: false,
+            renames: vec![logged(Path::new(name), "a.dem", "b.dem")],
+            folded: Vec::new(),
+        };
+        (PathBuf::from(name), log)
+    };
+    let on_stick = |log: &RenameLog| log.renames[0].pair.from.starts_with("stick");
+    let next = |batches| next_to_undo(batches, on_stick).map(|(path, _)| path);
+    let (stick, disk) = (Path::new("stick").to_path_buf(), PathBuf::from("disk"));
+    let newest_first = vec![
+        batch("done", true),
+        batch("stick", false),
+        batch("disk", false),
+    ];
+    assert_eq!(next(newest_first), Some(disk));
+    let only_waiting = vec![batch("stick", false), batch("stick2", false)];
+    assert_eq!(next(only_waiting), Some(stick));
+    assert_eq!(next(vec![batch("done", true)]), None);
+    let empty = RenameLog {
+        renames: Vec::new(),
+        ..batch("disk", false).1
+    };
+    assert!(!waits_for_its_drive(&empty));
+}
+
+/// The log keeps the drive's own number, which tells another stick at its
+/// letter from it.
+#[cfg(windows)]
+#[test]
+fn a_rename_logs_the_volume_it_is_on() {
+    let dir = Scratch::new("rename_logs_volume");
+    std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+    let volume = crate::sys::volume::serial_of(dir.path());
+    assert!(volume.is_some());
+    assert_eq!(logged(&dir, "a.dem", "b.dem").volume, volume);
+}
+
 /// Undo pressed twice with the drive out still offers it.
 #[cfg(windows)]
 #[test]
@@ -1397,6 +1442,17 @@ fn an_undo_pressed_twice_with_the_drive_out_is_still_offered() {
         assert!(undone.given_up.is_empty(), "{undone:?}");
         assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
     }
+    // An older batch on a drive that is there goes back meanwhile.
+    std::fs::write(dir.join("d.dem"), b"mine").unwrap();
+    let older = RenameLog {
+        created_unix_secs: 0,
+        renames: vec![logged(&dir, "c.dem", "d.dem")],
+        ..log
+    };
+    save_log(&logs.join("rename_0.json"), &older).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "c.dem").as_deref(), Some("mine"));
+    assert_eq!(undoable(&logs).map(|b| b.created_unix_secs), Some(1));
 }
 
 /// A link and the demo it points at are one file, but not one name: the

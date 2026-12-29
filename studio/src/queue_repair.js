@@ -26,7 +26,7 @@ import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { beginDemoSwap, putBackAfterSwap, swapCameIn } from './demo_swap.js';
+import { beginDemoSwap } from './demo_swap.js';
 import { DEMO_JOB, beginDemoJob, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -34,8 +34,8 @@ const R = STRINGS.REPAIR;
 
 /**
  * @param {object} app  What this needs from main.js: getDemos() the queue,
- *   removeDemo(demo) take one row out of it and putBackDemo(demo) put it in
- *   again, scan(paths, opts) main.js's
+ *   removeDemo(demo) take one row out of it and replaceDemos(demos) make
+ *   `demos` the queue, scan(paths, opts) main.js's
  *   triggerAutoScan, getTakeIndex() the project's take index, and
  *   refreshQueue() redraw the queue and mark the project changed,
  *   renderQueue() redraw it alone (a repair that found nothing to cut out
@@ -43,7 +43,7 @@ const R = STRINGS.REPAIR;
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart.
  */
 export function createQueueRepair({
-  getDemos, removeDemo, putBackDemo = () => {}, scan, getTakeIndex, refreshQueue, renderQueue, replaceInGroup = () => {},
+  getDemos, removeDemo, replaceDemos, scan, getTakeIndex, refreshQueue, renderQueue, replaceInGroup = () => {},
 }) {
   const progress = queueProgress();
 
@@ -145,7 +145,8 @@ export function createQueueRepair({
       notSaved(name, job, result);
       return false;
     }
-    const endSwap = beginDemoSwap(demo);
+    const written = [{ path: result.written, index: 0 }];
+    const swap = beginDemoSwap(demo, written, { getDemos, replaceDemos });
     removeDemo(demo);
     showToast(repairResultText(result), 'success', 6000);
     try {
@@ -160,11 +161,9 @@ export function createQueueRepair({
           if (repaired) replaceInGroup(demo, repaired);
         },
       });
-      const written = [{ path: result.written, index: 0 }];
-      if (swapCameIn(written, getDemos())) carryWork(demo, written, (r) => repairCarryReport(demo, r, result.written));
-      else putBackAfterSwap(demo, putBackDemo);
+      if (swap.cameIn()) carryWork(demo, written, (r) => repairCarryReport(demo, r, result.written));
     } finally {
-      endSwap();
+      swap.end();
       const elapsed = durationTextMs(progress.ms(job));
       progress.end(job, R.queueDoneLine(elapsed));
       logFrontendEvent(R.queueEndLog(name, elapsed));
@@ -201,7 +200,7 @@ export function createQueueRepair({
       notSaved(name, job, result);
       return false;
     }
-    const endSwap = beginDemoSwap(demo);
+    const swap = beginDemoSwap(demo, written, { getDemos, replaceDemos });
     removeDemo(demo);
     // A piece may be in the queue already, with work of its own
     // (queue_split.js).
@@ -223,10 +222,9 @@ export function createQueueRepair({
         // pieces are rows of their own.
         beforeGrouping: keepInGroup,
       });
-      if (swapCameIn(written, getDemos())) carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
-      else putBackAfterSwap(demo, putBackDemo);
+      if (swap.cameIn()) carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
     } finally {
-      endSwap();
+      swap.end();
       const elapsed = durationTextMs(progress.ms(job));
       progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length));
       logFrontendEvent(R.queueEndLog(name, elapsed));

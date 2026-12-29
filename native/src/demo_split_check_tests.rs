@@ -112,7 +112,7 @@ fn another_recording_with_a_pieces_name_is_not_the_piece() {
 fn a_piece_is_known_again_when_the_demo_closed_late() {
     let bytes = two_map_demo(f32::MAX, false);
     let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
-    demo.directory.entries[1].frames.last_mut().unwrap().time += 5.0;
+    demo.directory.entries[1].frames.last_mut().unwrap().time += 70.0;
     let late = demo
         .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
         .unwrap()
@@ -124,7 +124,17 @@ fn a_piece_is_known_again_when_the_demo_closed_late() {
 /// starts in, whose frames are on another clock.
 #[test]
 fn a_joined_demos_first_map_is_not_written_twice() {
-    let (_dir, path) = demo_in_own_folder("split_check_joined_twice", &joined_demo());
+    let bytes = joined_demo();
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    // Another server's clock: past the first recording's.
+    for frame in &mut demo.directory.entries[2].frames {
+        frame.time += 900.0;
+    }
+    let joined = demo
+        .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .unwrap();
+    let (_dir, path) = demo_in_own_folder("split_check_joined_twice", &joined);
     let demo = dem::open_demo_from_bytes(&std::fs::read(&path).unwrap()).unwrap();
     let written = split(&path, Keep::These(&[0])).unwrap();
     let expected = piece_seconds(&demo, 0).unwrap();
@@ -132,6 +142,8 @@ fn a_joined_demos_first_map_is_not_written_twice() {
         is_piece_length(written.written[0].seconds, expected),
         "{expected}"
     );
+    let listed = crate::demo_split_status::map_lengths(&path).unwrap();
+    assert!(listed.split_files[0].is_some(), "{listed:?}");
 }
 
 /// HLAE's demo tools add a directory entry with no frames of the demo's: the
@@ -165,6 +177,12 @@ fn assert_split_once(name: &str, bytes: &[u8], maps: &[usize]) {
     assert!(again.written.is_empty(), "{:?}", again.written);
     let already: Vec<usize> = again.already.iter().map(|w| w.index).collect();
     assert_eq!(already, maps);
+    // The list and the queue know them too.
+    let listed = crate::demo_split_status::map_lengths(&path).unwrap();
+    assert!(listed.split_files.iter().all(Option::is_some), "{listed:?}");
+    let maps: Vec<String> = listed.segments.into_iter().map(|s| s.map).collect();
+    let status = crate::demo_split_status::split_status(&path, &maps, 60.0).unwrap();
+    assert!(status.split, "{status:?}");
 }
 
 /// An older build's piece can close a frame or two off its map's length.
@@ -173,8 +191,9 @@ fn a_piece_a_frame_off_is_still_the_piece() {
     assert!(is_piece_length(300.4, 300.0) && is_piece_length(299.6, 300.0));
     assert!(!is_piece_length(302.0, 300.0) && !is_piece_length(20.0, 300.0));
     // Where the map's length has its signon in it.
-    assert!(could_be_piece(280.0, 300.0) && could_be_piece(300.5, 300.0));
-    assert!(!could_be_piece(200.0, 300.0) && !could_be_piece(320.0, 300.0));
+    assert!(could_be_piece(280.0, 300.0, 1) && could_be_piece(300.5, 300.0, 1));
+    assert!(!could_be_piece(200.0, 300.0, 1) && !could_be_piece(320.0, 300.0, 1));
+    assert!(could_be_piece(299.5, 300.0, 0) && !could_be_piece(280.0, 300.0, 0));
 }
 
 /// A piece can have the name, size and date of one deleted before, so the

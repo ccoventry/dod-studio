@@ -127,12 +127,15 @@ pub(crate) fn directory_seconds(path: &Path) -> Option<f32> {
         .then_some(seconds)
 }
 
-/// Whether a file that plays `piece` seconds can be the piece of a map that
-/// takes `map` seconds of its demo, its signon included. For showing which
-/// maps are split, where the demo isn't parsed: the split itself asks
+/// Whether a file that plays `piece` seconds can be the piece of the map
+/// `index`, which plays `map` seconds in its demo
+/// ([`quick_played_seconds`](crate::demo_split_quick::quick_played_seconds)). For
+/// showing which maps are split, where the demo isn't parsed and a later
+/// map's signon can't be told from the play after it: the split itself asks
 /// [`is_piece_length`].
-pub(crate) fn could_be_piece(piece: f32, map: f32) -> bool {
-    piece <= map + SAME_LENGTH_SECS && piece >= map - LONGEST_SIGNON_SECS
+pub(crate) fn could_be_piece(piece: f32, map: f32, index: usize) -> bool {
+    let signon = if index == 0 { 0.0 } else { LONGEST_SIGNON_SECS };
+    piece <= map + SAME_LENGTH_SECS && piece >= map - signon - SAME_LENGTH_SECS
 }
 
 /// When map `index` ended, for a demo that ended at `recorded`: its modified

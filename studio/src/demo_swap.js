@@ -17,20 +17,6 @@ import { STRINGS } from './strings.js';
 /** The demos out of the queue for a swap now. */
 let out = [];
 
-/** Notes that `demo` is out of the queue until its replacements are in.
- *  Returns the function that notes the swap's end; call it once, in a
- *  `finally`. */
-export function beginDemoSwap(demo) {
-  out.push(demo);
-  return () => { out = out.filter((d) => d !== demo); };
-}
-
-/** `demos` as a project file holds them: with the ones out for a swap. */
-export function withSwappedDemos(demos) {
-  const missing = out.filter((d) => !demos.includes(d));
-  return missing.length ? [...demos, ...missing] : demos;
-}
-
 /** Whether what `written` (`[{ path, index }]`) stands for the original with
  *  is among `demos`: its first map's piece, or any piece when that map was
  *  left out as too short. */
@@ -39,11 +25,37 @@ export function swapCameIn(written, demos) {
   return written.some((w) => demos.some((d) => samePath(d.path, w.path)));
 }
 
-/** Puts `demo` back with `putBackDemo` when its swap brought nothing in, and
- *  says so. */
-export function putBackAfterSwap(demo, putBackDemo) {
-  const name = demo.name || fileNameOf(demo.path);
-  putBackDemo(demo);
-  logFrontendEvent(STRINGS.WORKSPACE.swapPutBackLog(name));
-  showToast(STRINGS.WORKSPACE.swapPutBack(name), 'warning', 10000);
+/** `demos` with `back` in them again, each in place of a row with its path: a
+ *  folder scan that was under way can have read its file in anew, with none
+ *  of its marks. */
+function withBack(demos, back) {
+  const missing = back.filter((d) => !demos.includes(d));
+  if (!missing.length) return demos;
+  return [...demos.filter((d) => !missing.some((m) => samePath(m.path, d.path))), ...missing];
+}
+
+/** `demos` as a project file holds them: with the ones out for a swap. */
+export function withSwappedDemos(demos) {
+  return withBack(demos, out);
+}
+
+/**
+ * Notes that `demo` is out of the queue until `written`, what stands for it,
+ * is scanned in. Returns `{ cameIn, end }`: `cameIn()` whether it has been, and
+ * `end()`, for a `finally`, which puts the demo back when it hasn't (the scan
+ * was cancelled, couldn't read the file or threw) and says so. `getDemos()` is
+ * the queue and `replaceDemos(demos)` makes `demos` the queue.
+ */
+export function beginDemoSwap(demo, written, { getDemos, replaceDemos }) {
+  out.push(demo);
+  const cameIn = () => swapCameIn(written, getDemos());
+  const end = () => {
+    out = out.filter((d) => d !== demo);
+    if (cameIn() || getDemos().includes(demo)) return;
+    const name = demo.name || fileNameOf(demo.path);
+    replaceDemos(withBack(getDemos(), [demo]));
+    logFrontendEvent(STRINGS.WORKSPACE.swapPutBackLog(name));
+    showToast(STRINGS.WORKSPACE.swapPutBack(name), 'warning', 10000);
+  };
+  return { cameIn, end };
 }
