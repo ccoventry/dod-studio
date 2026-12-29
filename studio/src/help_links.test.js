@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }));
@@ -8,35 +8,24 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 import { HELP_LINKS } from './help_links.js';
 
-// The wiki is built from docs/wiki/, so a page renamed or removed there would leave a
-// Help entry, or a link on another page, that opens nothing (#1014).
-const WIKI = new URL('../../docs/wiki/', import.meta.url);
-const read = (file) => readFileSync(fileURLToPath(new URL(file, WIKI)), 'utf8');
-const files = readdirSync(fileURLToPath(WIKI)).filter((f) => f.endsWith('.md') && f !== 'README.md');
-// build_wiki.py makes the Commands page from docs/dodstudio_commands.md.
-const pages = [...files.map((f) => f.replace(/\.md$/, '')), 'Commands'];
-
-/** The wiki pages a page links to: a bare name, as the wiki writes its own links. */
-function linkedPages(markdown) {
-  return [...markdown.matchAll(/\]\(([\w-]+)(?:#[\w-]*)?\)/g)].map((m) => m[1]);
-}
+// The wiki is built from docs/wiki/ (build_wiki.py, which refuses a link to a page that
+// isn't there), so a page renamed or removed there would leave a Help entry that opens
+// nothing (#1014).
+const inWiki = (file) => fileURLToPath(new URL(`../../docs/wiki/${file}`, import.meta.url));
+// build_wiki.py writes the Commands page itself, around these words.
+const sourceOf = (page) => (page === 'Commands' ? 'commands/_index.md' : `${page}.md`);
 
 describe('the online help pages', () => {
   it('has a wiki page for every Help entry', () => {
     const opened = HELP_LINKS.map(({ url }) => url.split('/wiki/')[1]);
     expect(opened).toEqual(['Guide', 'Commands']);
-    expect(opened.filter((page) => !pages.includes(page))).toEqual([]);
+    expect(opened.filter((page) => !existsSync(inWiki(sourceOf(page))))).toEqual([]);
   });
 
-  it('links every page from the wiki front page', () => {
-    const linked = linkedPages(read('Home.md'));
-    expect(pages.filter((page) => page !== 'Home' && !linked.includes(page))).toEqual([]);
-  });
-
-  it('links only to wiki pages that exist', () => {
-    const broken = files.flatMap((file) => (
-      linkedPages(read(file)).filter((page) => !pages.includes(page)).map((page) => `${file}: ${page}`)
-    ));
-    expect(broken).toEqual([]);
+  it('links every page written by hand from the wiki front page', () => {
+    const home = readFileSync(inWiki('Home.md'), 'utf8');
+    const pages = readdirSync(inWiki('')).filter((f) => f.endsWith('.md') && !['Home.md', 'README.md'].includes(f));
+    expect(pages).toContain('Guide.md');
+    expect(pages.filter((f) => !home.includes(`](${f.replace(/\.md$/, '')})`))).toEqual([]);
   });
 });
