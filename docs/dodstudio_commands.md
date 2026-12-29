@@ -431,8 +431,12 @@ than it, which plays every demo unchecked. Each demo is loaded with
 `viewdemo`; once it has loaded, the init commands run, then each timed line
 runs once on the first frame at or past its time, and where the patched demo
 fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs while a
-seek is on its way. A demo that doesn't load in three minutes, stops, ends
-early, or is another file than Studio checked is skipped with a
+seek is on its way. A demo that ends with only its last clip's end still
+waiting (its stop, due up to 2 s past the demo's end, and the hand-over) runs
+those lines as it ends, and one that stops after its last clip goes on to the
+next demo: neither is a skip. A demo that doesn't load in three minutes, stops
+while it loads or before its last clip has ended, ends earlier than that, or
+is another file than Studio checked is skipped with a
 `BATCH_PROBLEM` line on the events pipe, which Studio writes to the activity
 log and shows under the Capture page's
 status line and on each of the demo's clips in Last Batch (#2025; while
@@ -440,7 +444,9 @@ Studio is watching the batch: one that ran on without Studio shows them as
 Missing, and the reason is in the game's console log and the hook's log); one
 that doesn't load in three minutes has its load stopped first (`disconnect`),
 so it doesn't read on under the next demo (#1994); one never seen loading is
-skipped with nothing to stop. With `ds_demo_fast_load 0` the skip line names
+skipped with nothing to stop, and one whose load stops by itself (a missing
+map) is skipped at once. A skip ends whatever was recording, an AGR recording
+too. With `ds_demo_fast_load 0` the skip line names
 that setting as the likely cause instead of a cloud drive (and on a game
 build the fast-load patch does not fit, says fast loading isn't available); the batch still
 stops the load, unlike a review, since a longer wait would run into Studio's
@@ -456,7 +462,8 @@ batch Studio stopped watching.
 In OBS mode Studio puts an `at` line running `ds_capture_batch wait_for_recording`
 at each clip's `AUDIO_SYNC`: the batch pauses the demo there with a
 `BATCH_WAITING_FOR_RECORDING` line on the events pipe, and plays on when
-Studio sends `recording` once OBS has started (#1109). With no `recording`
+Studio sends `recording` once OBS has started (#1109). The lines after the
+wait wait too, so with Pre-roll 0 the clip still starts after OBS does. With no `recording`
 after 20 s it plays on anyway; with Studio gone from the events pipe for
 10 s it ends the batch as the space hold does.
 Whenever a clip's recording stops, in this batch or a patched demo's, the
@@ -470,7 +477,9 @@ without its stop. Studio writes
 it to the activity log as one line per clip (#1221; `goldsrc-hooks/src/clip_log.rs`),
 and judges each clip's take by it: no start, no stop or 0 frames is a failed
 clip, and one shorter than planned is flagged (#1401).
-`stop` ends the batch; bare says where it is. With
+A batch whose last demo is skipped, or that ends because Studio is gone,
+still echoes its plan's `BATCH_COMPLETE` before its `end` commands (a Watch in
+Game's plan has none). `stop` ends the batch without it; bare says where it is. With
 `ds_capture_stay_behind` on when it starts, the game steps aside behind
 the other windows (minimised if it had the foreground, which then parks it
 off-screen, #723); `away` does that on its own, and Studio sends it the
