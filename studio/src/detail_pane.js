@@ -29,6 +29,7 @@ import { shiftTickStreaks } from './streak_range_tick.js';
 import { noHighlightsText } from './after_damage_logic.js';
 import { afterDamageRows } from './after_damage_rows.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
+import { escapeHtml } from './html.js';
 import { wireTryButtons } from './watch_in_game_cell.js';
 
 let currentDemo = null;
