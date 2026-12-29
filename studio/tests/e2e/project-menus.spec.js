@@ -7,6 +7,8 @@ test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 const MONDAY = 'D:/p/monday.dodstudio';
 const GONE = 'D:/p/gone.dodstudio';
 
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
+
 async function boot(page, { newUi = false } = {}) {
   await page.addInitScript(({ recent, gone, on }) => {
     window.__mockInvokeHandlers = {
@@ -18,13 +20,15 @@ async function boot(page, { newUi = false } = {}) {
   }, { recent: [MONDAY, GONE], gone: GONE, on: newUi });
   await page.goto('/index.html');
   await waitForBoot(page);
+  // The start-up look for outdated projects reads each one that is there (rescan_recent.js).
+  await expect.poll(() => calls(page, 'load_project_session')).toEqual([{ path: MONDAY }]);
+  await page.evaluate(() => { window.__mockInvocations.length = 0; });
 }
 
 const menu = (page) => page.locator('.context-menu');
 const item = (page, label) => menu(page).getByRole('menuitem', { name: label, exact: true });
 const row = (page, name) => page.locator('.recent-project-item', { hasText: name });
 const file = (page) => page.locator('.menu-dropdown[data-menu="file"]');
-const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
 
 async function openRecent(page) {
   await page.locator('#file-menu-btn').click();
