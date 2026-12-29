@@ -79,14 +79,16 @@ const clipSettings = () => ({ codec: codecSelect().value, fps: fpsInput().value 
 
 const areSharing = ({ codec, fps }) => codec === CLIP_SETTINGS.sharing.codec && fps === CLIP_SETTINGS.sharing.fps;
 
+/** The answer of someone who captures, by what their clips are set up for. */
+export const clipsUse = () => (areSharing(clipSettings()) ? 'sharing' : 'editing');
+
 /** `run(answer)` on a pick in Settings, which leaves the clips' settings alone and goes
  *  by them for what the clips are for. */
 export function onSetupUsePicked(run) {
   const select = document.querySelector(SELECT);
   select?.addEventListener('change', () => {
     replaced = null;
-    if (select.value !== 'capture') run(select.value);
-    else run(areSharing(clipSettings()) ? 'sharing' : 'editing');
+    run(select.value === 'capture' ? clipsUse() : select.value);
   });
 }
 

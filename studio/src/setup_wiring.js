@@ -22,13 +22,14 @@ import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folderSpaces } from './setup_checklist.js';
+import { EXE_NAMES, setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
-import { createSetupWindow } from './setup_window.js';
+import { createSetupWindow, exeProblem } from './setup_window.js';
 import { follow } from './follow.js';
 import { renderSetupLine } from './setup_line.js';
-import { applyClipSettings, closeSetup, isSetupClosed, neverAskSetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
+import { setupWasRead, shareSetup } from './setup_shared.js';
+import { applyClipSettings, clipsUse, closeSetup, isSetupClosed, kindOfUse, neverAskSetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
 import { isNewUiShown, newUiStarted } from './new_ui_switch.js';
 import { STRINGS } from './strings.js';
 
@@ -156,6 +157,7 @@ export function createSetup({
     // The card stands in for the empty queue rather than sitting above it.
     if (tableWrapper) tableWrapper.style.display = showing && snapshot.demoCount === 0 ? 'none' : '';
     win.render();
+    setupWasRead();
     return checklist;
   }
 
@@ -271,12 +273,14 @@ export function createSetup({
     if (!isTodays()) closeSetup();
   }
 
+  const openHlaePage = () => openUrl(STRINGS.SETUP.HLAE_URL).catch((err) => console.error('Error opening the HLAE page:', err));
+
   const win = createSetupWindow({
     getSnapshot: current,
     pickHl: () => pickExe('#hl-path-input', STRINGS.MAIN.SELECT_HL_EXE_TITLE),
     pickHlae: () => pickExe('#hlae-path-input', STRINGS.MAIN.SELECT_HLAE_EXE_TITLE),
     linkFfmpeg: async () => { await linkHlaeToFfmpeg(); await refresh(); },
-    openHlaePage: () => openUrl(STRINGS.SETUP.HLAE_URL).catch((err) => console.error('Error opening the HLAE page:', err)),
+    openHlaePage,
     // Fills Configuration's FFmpeg Override Path, the one setting Render,
     // Finish clips and the HLAE link all read.
     pickFfmpeg: () => pickExe('#ffmpeg-override-path-input', STRINGS.MAIN.SELECT_FFMPEG_EXE_TITLE),
@@ -390,6 +394,34 @@ export function createSetup({
     if (!shouldOpenSetupAtLaunch(checklist, setupDismissed)) return;
     openWindow(prefilled && checklist.steps[checklist.nextIndex].key !== 'use' ? 'hl' : checklist.nextIndex);
   }
+
+  /** The steps of `keys` a capture or render can't do without that aren't done, whatever
+   *  Studio is used for. A folder that is only out of reach is Start's to say. */
+  function missing(keys) {
+    if (!gathered) return [];
+    const { steps } = setupChecklist({ ...snapshot, use: 'capture' });
+    const folderLists = { captures: snapshot.targetDrives, renders: snapshot.renderExportDirs };
+    return steps.filter(({ key, done }) => keys.includes(key) && !done && !folderLists[key]?.length).map(({ key }) => key);
+  }
+
+  /** What a step is set to, as text, with what is wrong with it. */
+  const valueOf = (key) => ({
+    hlae: snapshot.hlaePath && [snapshot.hlaePath, exeProblem(snapshot.hlaePath, snapshot.hlaeState, EXE_NAMES.hlae)].filter(Boolean).join('. '),
+    captures: snapshot.targetDrives.map(({ path }) => path).join(', '),
+    renders: snapshot.renderExportDirs.map(({ path }) => path).join(', '),
+  })[key];
+
+  /** Someone who captures or renders after all: Setup asks for those steps from now on. */
+  async function useForClips() {
+    const use = readSetupUse();
+    if (use !== '' && kindOfUse(use) === 'capture') return;
+    setSetupUse(clipsUse());
+    closeSetup();
+    draw();
+    await persistAppSettings();
+  }
+
+  shareSetup({ missing, valueOf, fix, useForClips, openHlaePage, openAt: openWindow });
 
   return { refresh, start, isDismissed: () => setupDismissed, isOpen: () => win.isOpen() };
 }

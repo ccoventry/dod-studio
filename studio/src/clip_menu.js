@@ -6,7 +6,8 @@
 import { createContextMenu } from './context_menu.js';
 import { captureOne, isCaptureBusy, isCaptureStarting } from './capture_pane.js';
 import { CLIP_ACTION } from './clip_view.js';
-import { capturedBefore } from './clips_page_logic.js';
+import { askForMissing } from './capture_needs.js';
+import { capturedBefore, RUN } from './clips_page_logic.js';
 import { locateRenderedVideos, logFrontendEvent, playVideo, revealInExplorer } from './ipc_bridge.js';
 import { deleteTakes } from './render_pane.js';
 import { find } from './shell_nodes.js';
@@ -44,8 +45,10 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
 
   const press = (clip, name) => jobsOf(clip).forEach((job) => jobButton(job, name)?.click());
 
+  const renderOne = (view) => askForMissing({ mode: RUN.RENDER, label: STRINGS.CAPTURE_NEEDS.renderOne, run: () => render([view.take]) });
+
   function run(clip, view, id) {
-    if (id === CLIP_ACTION.RENDER) render([view.take]);
+    if (id === CLIP_ACTION.RENDER) renderOne(view);
     if (id === CLIP_ACTION.CANCEL) press(clip, 'cancel');
     if (id === CLIP_ACTION.VIDEO) withVideo(view.video, reveal);
   }
@@ -73,9 +76,10 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
       logFrontendEvent(S.CAPTURE_ONE_LOG);
       captureOne(clip.streak);
     };
+    const ask = () => askForMissing({ mode: RUN.CAPTURE, label: STRINGS.CAPTURE_NEEDS.captureOne, run: start });
     return {
       label: capturedBefore([clip]) ? S.CAPTURE_AGAIN : S.CAPTURE_ONE,
-      title: S.CAPTURE_ONE_TITLE, disabled: captureReason(view), onSelect: start,
+      title: S.CAPTURE_ONE_TITLE, disabled: captureReason(view), onSelect: ask,
     };
   }
 
@@ -98,7 +102,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
         captureItem(clip, view),
         view.busy
           ? { label: S.CANCEL_RENDER, onSelect: () => press(clip, 'cancel') }
-          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => render([view.take]) },
+          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => renderOne(view) },
         view.failed && { label: S.SHOW_LOG, onSelect: () => press(clip, 'view-log') },
         { separator: true },
         { label: S.PLAY, title: S.PLAY_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, play) },

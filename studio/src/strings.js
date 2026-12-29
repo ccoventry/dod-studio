@@ -37,6 +37,7 @@ import { NEW_UI_STRINGS } from './strings/new_ui.js';
 import { DEMOS_PAGE_STRINGS } from './strings/demos_page.js';
 import { LIKELY_KEEPS_STRINGS } from './strings/likely_keeps.js';
 import { CLIPS_BATCH_STRINGS } from './strings/clips_batch.js';
+import { CAPTURE_NEEDS_STRINGS } from './strings/capture_needs.js';
 import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
 import { SETTINGS_PAGE_STRINGS } from './strings/settings_page.js';
 import { HELP_SETUP_PAGES_STRINGS } from './strings/help_setup_pages.js';
@@ -72,6 +73,7 @@ export const STRINGS = {
   ...DEMOS_PAGE_STRINGS,
   ...LIKELY_KEEPS_STRINGS,
   ...CLIPS_BATCH_STRINGS,
+  ...CAPTURE_NEEDS_STRINGS,
   ...CLIPS_PAGE_STRINGS,
   ...SETTINGS_PAGE_STRINGS,
   ...HELP_SETUP_PAGES_STRINGS,
