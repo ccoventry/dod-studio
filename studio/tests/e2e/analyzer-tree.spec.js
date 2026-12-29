@@ -173,3 +173,12 @@ test('the keys of a demo\'s menu leave the list behind it alone, and Shift+F10 o
   await expect(page.locator('.context-menu')).toHaveCount(0);
   await expect(cursor).toBeFocused();
 });
+
+test('the menu keys in an open menu leave it as it is, not the cursor\'s (#1111)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  await page.locator('#analyzer-demo-table').dispatchEvent('click');
+  await row(page, 'D:\\Users\\name\\a.dem').click({ button: 'right' });
+  await page.keyboard.press('Shift+F10');
+  await expect(page.locator('.context-menu')).toHaveAccessibleName('Actions for a.dem');
+});
