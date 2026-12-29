@@ -258,6 +258,29 @@ test('the footer says the clips are ready after Set it up closed the message', a
   await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
 });
 
+const newLook = (page) => page.evaluate(() => document.documentElement.classList.add('new-ui'));
+
+test('in the new look the button to the renders names the Clips page', async ({ page }) => {
+  await gotoHarness(page);
+  await newLook(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(page.locator('#toast-container').getByRole('button', { name: 'View in Clips', exact: true })).toBeVisible();
+});
+
+test('in the new look the message names the Clips page, and still goes once the clips are rendered', async ({ page }) => {
+  await gotoHarness(page);
+  await newLook(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toContainText('on the Clips page');
+  await expect(page.locator('#batch-status')).toContainText('then use the Clips page.');
+  await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Finished'), job('1', BLOCK_B, 'Finished')]);
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
+});
+
 test('a take deleted instead of rendered no longer holds the message up', async ({ page }) => {
   await gotoHarness(page);
   await missingFfmpeg(page);
