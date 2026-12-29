@@ -72,6 +72,22 @@ test.describe("today's look", () => {
     expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
   });
 
+  test('a repair that ends elsewhere takes the greyed rows away in place, the list not redrawn (#2273)', async ({ page }) => {
+    await show(page, 'broken');
+    await answer(page, { tickrate: 100, streaks: [highlight(330)] });
+    await expect(rows(page)).toHaveCount(1);
+    // What the Analyzer, the game's notice and the Damaged Demos tab note.
+    await page.evaluate(async () => {
+      const { noteRepairResult } = await import('/src/repair_status.js');
+      window.__listBefore = document.querySelector('#detail-streaks-list');
+      noteRepairResult('C:/demos/broken.dem', { verdict: 'refused', reasons: ['3 entity counts disagree'] });
+    });
+    await expect(warning(page)).toContainText("Repair couldn't fix it");
+    await expect(warning(page)).not.toContainText('Repair brings back');
+    await expect(after(page)).toBeHidden();
+    expect(await page.evaluate(() => window.__listBefore === document.querySelector('#detail-streaks-list'))).toBe(true);
+  });
+
   test('nothing after the damage to read leaves the warning as it was, with no rows', async ({ page }) => {
     await show(page, 'broken');
     await answer(page, null);

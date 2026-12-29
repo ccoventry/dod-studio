@@ -73,6 +73,8 @@ describe('queue_progress (#951)', () => {
   it('counts the demos checked for being new, between looking and reading', () => {
     const view = scanStepView({ keying: true, keyed: 300, total: 1200, scanned: 0, status: 'x' });
     expect(view).toEqual({ step: 'keying', text: 'Checking which demos are new: 300 of 1,200', pct: 25, indeterminate: false });
+    expect(scanStepView({ keying: true, keyed: 3, total: 9, reading_whole: 'stick.dem' }).text)
+      .toBe('Checking which demos are new: 3 of 9, reading all of stick.dem to tell it from a copy');
     // After looking's share of the bar and before reading's, so it never goes back.
     expect(placed(nest({ range: [0, 100] }, SCAN_STEPS.keying), view).pct).toBe(6.25);
     expect(SCAN_STEPS.looking[1]).toBe(SCAN_STEPS.keying[0]);

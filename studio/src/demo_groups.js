@@ -218,7 +218,7 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
      *  recording (#1963) or its repaired demo (#2081), stays: it takes
      *  `gone`'s place in its saved answer, and the log says so, since the saved
      *  group's keys change with no other line saying why. The caller redraws
-     *  the queue and marks the project unsaved. */
+     *  the queue and marks the project unsaved. Returns whether it was in one. */
     replacePart(gone, replacement) {
       const next = withPartReplaced(decisions, gone, replacement);
       const at = next.findIndex((d, i) => d !== decisions[i]);
@@ -227,6 +227,7 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       if (changed && open.delete(setId(decisions[at].keys))) open.add(setId(changed.keys));
       decisions = next;
       if (changed) logFrontendEvent(W.partReplacedLog(changed.decision, ...namesOf([gone, replacement])));
+      return !!changed;
     },
     menuActions(demo) {
       if (groupOf(decisions, demo, getDemos())) return { ungroup: () => ungroup(demo), group: null };

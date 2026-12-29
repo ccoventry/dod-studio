@@ -18,30 +18,37 @@
 // The time is the kill's seconds from the start of the recording
 // (`kills[i][1]`). A damaged or re-saved demo can carry one time on every
 // kill (the bad USB-stick copies, #920), or a few: with no clock, "same kill"
-// would be only "same victim and weapon", so a demo whose kills at different
-// ticks share their times matches nothing.
+// would be only "same victim and weapon". Such a POV demo is matched on the
+// server's clock instead (`viewdemo_times`, the demo player's bar), which its
+// messages still carry (#1590). It always needs the 3 shared kills, as the
+// short-cut rule goes by the recording's own times. One whose kills share those
+// times too, and an HLTV demo (two proxies' demos of a match have one server
+// clock), matches nothing.
 //
 // Which one is kept: the most complete (most kills); then a Split Maps piece
 // over its original (it plays one map, with no level change, and is what a
 // batch captures anyway, #1374); then one that plays (not damaged, missing
-// or without camera data); then the copy holding the owner's work (mark,
-// note, Kill Range, status, tick); then the longer recording, lengths within
-// SAME_LENGTH_SHARE of the longest of those tied counting as equal (so
-// "longer" means a cut-short copy, not a frame or two from a rewrite); then
-// the older file;
-// then the path, so the choice never flips between runs. The others
-// are repeats: Review and Select All skip them, and they stay tickable by hand.
+// or without camera data); then one whose recording has a clock; then a whole
+// copy over a repaired one, whose gap plays as a freeze (givesWayToWhole);
+// then the copy holding the owner's work (mark, note, Kill Range, status,
+// tick); then the longer recording, one with no connection stall, the older
+// file and the path (copy_order.js), so the choice never flips between runs.
+// The others are repeats: Review and Select All skip them, and they stay
+// tickable by hand.
 //
 // Nothing is ever written onto a highlight here. When both copies have
 // a Review mark or note and they differ, neither is a repeat: both stay, each
 // flagged with the other. When only the repeat was answered, the kept
-// highlight shows that answer, read-only, until the owner answers it.
+// highlight shows that answer, read-only, until the owner answers it. When
+// two repeats were marked differently (Keep on one, Skip on the other), the
+// kept highlight says so and counts as unanswered (the owner's call, #1590).
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
 import { hasWork } from './split_carry.js';
-import { fileNameOf } from './path_display.js';
-import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
+import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS, hasKillClock, hasServerClock } from './kill_clock.js';
+import { bestFirst, first, givesWayToWhole, plays } from './copy_order.js';
+import { fileStem, withoutRepairNumber } from './repaired_names.js';
 
 /** Kills two demos must share before they count as one recording, unless
  *  one is named as the other's Split Maps piece or is a short cut of it
@@ -61,11 +68,6 @@ export function recordingKind(demo) {
   if (demo.recorder_id) return `pov:${demo.recorder_id}`;
   if (demo.recorder_name) return `pov-name:${demo.recorder_name}`;
   return null;
-}
-
-/** The file name without its folder and `.dem`, lower case. */
-export function fileStem(path) {
-  return fileNameOf(path).replace(/\.dem$/i, '').toLowerCase();
 }
 
 /**
@@ -124,14 +126,6 @@ function pieceNamesOfMap(stem, maps, index, { repaired = false } = {}) {
  *  that name is taken (`free_path`, a second split of the same demo). */
 function withoutCollisionSuffix(stem) {
   return stem.replace(/ \(\d+\)$/, '');
-}
-
-/** A piece's `stem` with the number of a later repair taken out, `_repaired-2`
- *  read as `_repaired`: the numbers 2 to 1000 with no leading zero that a
- *  repair gives its copy when `_repaired` is taken (hl_demo_auditor's
- *  `repair_number`). */
-function withoutRepairNumber(stem) {
-  return stem.replace(/_repaired-([2-9]|[1-9]\d{1,2}|1000)(?=_split)/i, '_repaired');
 }
 
 /**
@@ -201,26 +195,33 @@ function killKey(base, streak, k) {
   return `${base}|${streak.victims?.[k] ?? ''}|${kill?.[2] ?? ''}`;
 }
 
-function sameKill(a, i, b, j) {
-  const x = a.kills[i];
-  const y = b.kills[j];
+/** A kill's seconds from the start of the recording, and on the server's clock. */
+const recordingSeconds = (streak, k) => Number(streak.kills[k]?.[1]);
+const serverSeconds = (streak, k) => Number(streak.viewdemo_times?.[k]);
+
+/** The time two demos' kills are compared on: the recording's, or the
+ *  server's when one of them has no recording clock (`serverOnly`). */
+const clockFor = (a, b) => (a.serverOnly || b.serverOnly ? serverSeconds : recordingSeconds);
+
+function sameKill(a, i, b, j, secondsOf) {
   return (a.victims?.[i] ?? '') === (b.victims?.[j] ?? '')
-    && x?.[2] === y?.[2]
-    && Math.abs(Number(x?.[1]) - Number(y?.[1])) <= KILL_TIME_TOLERANCE_SECONDS;
+    && a.kills[i]?.[2] === b.kills[j]?.[2]
+    && Math.abs(secondsOf(a, i) - secondsOf(b, j)) <= KILL_TIME_TOLERANCE_SECONDS;
 }
 
 /**
  * Where `inner`'s kills sit, in a row, in `outer`'s: the index of `inner`'s
  * first kill in `outer`, or -1 when they don't. Both highlights must already
- * be the same recording, map and player; this compares the kills only.
+ * be the same recording, map and player; this compares the kills only, at
+ * the times `secondsOf(streak, k)` gives (clockFor).
  */
-export function killsContainedAt(inner, outer) {
+export function killsContainedAt(inner, outer, secondsOf = recordingSeconds) {
   const n = (inner.kills || []).length;
   const m = (outer.kills || []).length;
   if (n === 0 || n > m) return -1;
   for (let at = 0; at + n <= m; at++) {
     let fits = true;
-    for (let i = 0; i < n && fits; i++) fits = sameKill(inner, i, outer, at + i);
+    for (let i = 0; i < n && fits; i++) fits = sameKill(inner, i, outer, at + i, secondsOf);
     if (fits) return at;
   }
   return -1;
@@ -233,11 +234,12 @@ function indexKills(demos) {
   demos.forEach((demo) => {
     const kind = recordingKind(demo);
     const map = String(demo.map_name || '').toLowerCase();
-    if (!kind || !map || !hasKillClock(demo)) return;
+    const serverOnly = !hasKillClock(demo);
+    if (!kind || !map || (serverOnly && (kind === 'hltv' || !hasServerClock(demo)))) return;
     (demo.streaks || []).forEach((streak) => {
       const player = playerOf(streak);
       if (!player || !(streak.kills || []).length) return;
-      const entry = { demo, streak, base: `${kind}|${map}|${player}` };
+      const entry = { demo, streak, base: `${kind}|${map}|${player}`, serverOnly };
       entries.push(entry);
       streak.kills.forEach((_, k) => {
         const key = killKey(entry.base, streak, k);
@@ -255,8 +257,9 @@ function containedPairs({ entries, byKill }) {
   entries.forEach((inner) => {
     const candidates = byKill.get(killKey(inner.base, inner.streak, 0)) || [];
     candidates.forEach(({ entry: outer, k }) => {
-      if (outer.demo === inner.demo || !sameKill(inner.streak, 0, outer.streak, k)) return;
-      if (killsContainedAt(inner.streak, outer.streak) === k) pairs.push({ inner, outer, at: k });
+      const secondsOf = clockFor(inner, outer);
+      if (outer.demo === inner.demo || !sameKill(inner.streak, 0, outer.streak, k, secondsOf)) return;
+      if (killsContainedAt(inner.streak, outer.streak, secondsOf) === k) pairs.push({ inner, outer, at: k });
     });
   });
   return pairs;
@@ -349,71 +352,36 @@ function groupsOf(pairs) {
   return [...groups.values()];
 }
 
-/** A file time to sort by: none sorts last. */
-function modifiedSecs(demo) {
-  return Number.isFinite(demo.modified_unix_secs) ? demo.modified_unix_secs : Number.MAX_SAFE_INTEGER;
-}
-
-/** True when the demo plays as it is: not damaged partway (#811), not
- *  missing from disk (#21), and with its camera data (#1134). */
-function plays(demo) {
-  return !demo.damage && !demo.missing && demo.no_camera_data !== true;
-}
-
-/** Two recordings' lengths (frames) within this share of the longest tied copy count
- *  as the same length: a rewritten copy (converted, patched, probed) gains
- *  or loses a frame or two, a cut-short copy far more. */
-const SAME_LENGTH_SHARE = 0.01;
-
-/** The length tie-breakers for items equal on everything before them: the
- *  copies within SAME_LENGTH_SHARE of the longest first, as one equal tier,
- *  then the shorter ones longest first; each tier by `tieBreak`, then older
- *  file first, then by path. Measured against the longest rather than pair
- *  by pair, so three near-equal lengths can't chain into an order that
- *  depends on where the sort starts (#1590). */
-function byLengthThenAge(run, demoOf, tieBreak) {
-  const frames = (e) => demoOf(e).playback_frames || 0;
-  const longest = Math.max(...run.map(frames));
-  const equalToLongest = (e) => longest - frames(e) <= longest * SAME_LENGTH_SHARE;
-  return [...run].sort((a, b) => (Number(equalToLongest(b)) - Number(equalToLongest(a)))
-    || (equalToLongest(a) ? 0 : frames(b) - frames(a))
-    || tieBreak(a, b)
-    || (modifiedSecs(demoOf(a)) - modifiedSecs(demoOf(b)))
-    || String(demoOf(a).path).localeCompare(String(demoOf(b).path)));
-}
-
-/** Compares by a yes/no question: the items it is true for come first. */
-export function first(yes) {
-  return (a, b) => Number(yes(b)) - Number(yes(a));
-}
-
 /**
- * `items` best first: by `beforeLength`, then the longer recording, then
- * `tieBreak`, the older file and the path (byLengthThenAge). `demoOf(item)`
- * is the demo an item stands for. Shared by the choice per highlight
- * (keepOrder) and per demo (covered_demos.js).
+ * Compares two of `demos` by Split Maps: a piece of another here first, except
+ * a repaired copy's piece beside a whole copy (givesWayToWhole), and last the
+ * demo that such a piece was split from, so the piece still comes before it (not
+ * a whole one of that name in another folder).
+ * `there` are the ones whose file is.
  */
-export function bestFirst(items, beforeLength, { demoOf = (e) => e.demo, tieBreak = () => 0 } = {}) {
-  const sorted = [...items].sort(beforeLength);
-  const ordered = [];
-  for (let from = 0; from < sorted.length;) {
-    let to = from + 1;
-    while (to < sorted.length && beforeLength(sorted[from], sorted[to]) === 0) to += 1;
-    ordered.push(...byLengthThenAge(sorted.slice(from, to), demoOf, tieBreak));
-    from = to;
-  }
-  return ordered;
+export function piecesFirst(demos, { there = demos, ...options } = {}) {
+  const rank = new Map(demos.map((d) => [d, 0]));
+  demos.forEach((piece) => demos.forEach((original) => {
+    if (piece === original || !isSplitPieceOf(piece, original, options)) return;
+    if (!givesWayToWhole(piece, there)) rank.set(piece, 1);
+    else if (!givesWayToWhole(piece, [original])) rank.set(original, -1);
+  }));
+  return (a, b) => rank.get(b) - rank.get(a);
 }
 
 /** Sorts a group best first (the file's header says why this order). */
 function keepOrder(group) {
-  const isPiece = (e) => group.some((o) => o.demo !== e.demo && isSplitPieceOf(e.demo, o.demo));
-  const byPiece = first(isPiece);
+  const inGroup = group.map((e) => e.demo);
+  const byPiece = piecesFirst(inGroup);
+  const byWhole = first((e) => !givesWayToWhole(e.demo, inGroup));
   const byPlaying = first((e) => plays(e.demo));
+  const byClock = first((e) => !e.serverOnly);
   const byWork = first((e) => hasWork(e.streak));
   return bestFirst(group, (a, b) => (b.streak.kills.length - a.streak.kills.length)
-    || byPiece(a, b)
+    || byPiece(a.demo, b.demo)
     || byPlaying(a, b)
+    || byClock(a, b)
+    || byWhole(a, b)
     || byWork(a, b));
 }
 
@@ -422,6 +390,18 @@ function answerOf(streak) {
   const notes = (streak?.notes || '').trim();
   const curation = streak?.curation || null;
   return curation || notes ? { curation, notes } : null;
+}
+
+/**
+ * What a kept highlight with no answer of its own shows from its repeats'
+ * (`answers`, each `{ demo, streak, curation, notes }`, best copy first): one
+ * of them, a marked one before one with only a note; or, when their marks
+ * differ, `{ differ }`, every marked one, which is no answer.
+ */
+function answerFromRepeats(answers) {
+  const marked = answers.filter((a) => a.curation);
+  if (new Set(marked.map((a) => a.curation)).size > 1) return { differ: marked };
+  return marked[0] || answers[0];
 }
 
 /** True when both copies have a mark or note and they differ. */
@@ -466,7 +446,8 @@ export function matchCopies(demos) {
  * - `conflicts` maps both highlights of a pair whose marks or notes differ to
  *   `{ otherDemo, other }`; neither is a repeat;
  * - `answeredElsewhere` maps a kept highlight with no answer of its own to
- *   `{ demo, streak, curation, notes }`, the repeat's answer;
+ *   `{ demo, streak, curation, notes }`, the repeat's answer, or to
+ *   `{ differ }`, the repeats' answers when their marks differ (answerFromRepeats);
  * - `demos` counts the demos holding a repeat.
  */
 export function resolveCopies(groups) {
@@ -475,8 +456,9 @@ export function resolveCopies(groups) {
   const answeredElsewhere = new Map();
   groups.forEach((group) => {
     const [kept, ...rest] = keepOrder(group);
+    const answers = [];
     rest.forEach((e) => {
-      const at = killsContainedAt(e.streak, kept.streak);
+      const at = killsContainedAt(e.streak, kept.streak, clockFor(e, kept));
       // A chain whose ends don't hold each other (never seen in real data)
       // is left alone rather than skipped on a guess.
       if (at < 0 || e.demo === kept.demo) return;
@@ -486,9 +468,7 @@ export function resolveCopies(groups) {
         return;
       }
       const answer = answerOf(e.streak);
-      if (answer && !answerOf(kept.streak) && !answeredElsewhere.has(kept.streak)) {
-        answeredElsewhere.set(kept.streak, { demo: e.demo, streak: e.streak, ...answer });
-      }
+      if (answer && !answerOf(kept.streak)) answers.push({ demo: e.demo, streak: e.streak, ...answer });
       repeats.set(e.streak, {
         demo: e.demo,
         keptDemo: kept.demo,
@@ -498,6 +478,7 @@ export function resolveCopies(groups) {
         piece: isSplitPieceOf(kept.demo, e.demo),
       });
     });
+    if (answers.length > 0) answeredElsewhere.set(kept.streak, answerFromRepeats(answers));
   });
   const withRepeats = new Set([...repeats.values()].map((r) => r.demo));
   return { repeats, conflicts, answeredElsewhere, demos: withRepeats.size };

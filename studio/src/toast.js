@@ -19,11 +19,11 @@ let closing = false;
 // (#2012).
 let closingGen = 0;
 
-/** Whether Studio is closing: set once every close prompt has been answered
- *  (close_guard.js) or a restart or install is under way (updater_pane.js),
- *  and cleared if that fails and Studio stays open, or by close_guard.js's
- *  still-open timer when the window is still there well after its destroy
- *  rejected (#2012). */
+/** Whether Studio is closing: set once the close prompts have been answered,
+ *  all but the one for review marks that can't be saved (close_guard.js), or a
+ *  restart or install is under way (updater_pane.js), and cleared if that fails
+ *  and Studio stays open, or by close_guard.js's still-open timer when the
+ *  window is still there well after its destroy rejected (#2012). */
 export function setClosing(on) {
   closing = !!on;
   if (closing) closingGen += 1;

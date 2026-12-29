@@ -6,19 +6,20 @@
 // Same pattern as take_record.js (#439): the project file's `takeIndex` stays
 // `take_key -> uid[]`, and the renders live in a sibling `takeRenders` key,
 // `take_key -> [{ started_unix_ms, stream, codec, custom_codec_args?, fps,
-// output_path, output_size_bytes?, content_hash?, moved_from?, forgotten? }]`, oldest first: one entry per finished
-// render, in the shape of the take folder's own history (#438), so the render
-// history's line builder reads both. Older builds ignore the key (and drop it
+// output_path, output_size_bytes?, stops_short?, content_hash?, moved_from?,
+// forgotten? }]`, oldest first: one entry per finished render, in the shape of
+// the take folder's own history (#438), so the render history's line builder
+// reads both. Older builds ignore the key (and drop it
 // when they save). In memory the map rides on the take index as a
 // non-enumerable property, so JSON.stringify of the index never includes it.
 
 import { capturedAtOf } from './take_record.js';
-import { samePath } from './path_display.js';
+import { pathKey, samePath } from './path_display.js';
 
 const RENDERS = 'takeRenders';
 
 /** The fields a recorded render keeps. */
-const RENDER_FIELDS = ['started_unix_ms', 'stream', 'codec', 'custom_codec_args', 'fps', 'output_path', 'output_size_bytes', 'content_hash'];
+const RENDER_FIELDS = ['started_unix_ms', 'stream', 'codec', 'custom_codec_args', 'fps', 'output_path', 'output_size_bytes', 'stops_short', 'content_hash'];
 
 /** The index's render map, made on first use. */
 function renderMapOf(takeIndex) {
@@ -192,6 +193,44 @@ export function projectRenderedVideos(takeIndex) {
   return keys.flatMap((takeKey) => rendersOf(takeIndex, takeKey)
     .filter((render) => render.forgotten !== true)
     .map((render) => ({ takeKey, uids: takeIndex[takeKey], ...render })));
+}
+
+/**
+ * `videos` (`projectRenderedVideos`) told apart where several had one file name.
+ * A render only gets a free name, so the older video was moved or deleted
+ * before. An older one of the same take and stream was rendered again, so it is
+ * left out; one of another take stays, marked `name_taken`: the file is the
+ * newest render's unless its tag says it is that older one, moved back.
+ */
+export function withoutTakenNames(videos) {
+  const newestBy = (keyOf) => {
+    const newest = new Map();
+    videos.forEach((video) => {
+      const known = newest.get(keyOf(video));
+      if (!known || video.started_unix_ms > known.started_unix_ms) newest.set(keyOf(video), video);
+    });
+    return (video) => newest.get(keyOf(video)) === video;
+  };
+  const isNewestThere = newestBy((video) => pathKey(video.output_path));
+  const isTakesNewestThere = newestBy((video) => `${video.takeKey}|${video.stream}|${pathKey(video.output_path)}`);
+  return videos
+    .filter(isTakesNewestThere)
+    .map((video) => (isNewestThere(video) ? video : { ...video, name_taken: true }));
+}
+
+/**
+ * What `locateRenderedVideos` asks about a finished render: a file tagged as
+ * another render is never it. With `bySize`, nor is a file with no tag and
+ * another size than recorded.
+ */
+export function videoToLocate(render, { bySize = false } = {}) {
+  return {
+    path: render.output_path,
+    started_unix_ms: render.started_unix_ms ?? null,
+    stream: render.stream || '',
+    size_bytes: (bySize && render.output_size_bytes) || null,
+    name_taken: render.name_taken === true,
+  };
 }
 
 /** The videos of `videos` that `located` (same order, the path each is at

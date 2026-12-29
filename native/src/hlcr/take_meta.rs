@@ -20,13 +20,14 @@
 //! this exact bug reintroduced one level up.
 //!
 //! **The render follows it.** A frame sequence is read at the rate the take's
-//! own file records (`render_fps`); Render Settings' Source FPS is only the
-//! fallback for a take without one, and the render row and the activity log
-//! say which was used. #14 first kept this advisory, out of worry that a moved
+//! own file records (`render_fps`). Its batch's rate when Studio knows it,
+//! then Render Settings' Source FPS, stand in for a take without one, and the
+//! render row and the activity log say which was used. #14 first kept this advisory, out of worry that a moved
 //! or hand-assembled folder would carry the wrong number; the file is per take
 //! and the walk stops two folders up, so it describes the frames beside it,
 //! and a fixed 300 made every take captured at another rate the wrong speed.
 
+use crate::sys::file_in_use::rename_over;
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
 
@@ -56,11 +57,17 @@ const OLDEST_FORMAT: u32 = 1;
 /// somewhere else and hoping nobody re-runs verification later.
 pub const TAKE_FILE: &str = "dodstudio_take.json";
 
+/// Where a new [`TAKE_FILE`] is written before it is renamed over the old
+/// one (`take_record::partial_path` of it). Only a crash or a power cut
+/// mid-write leaves one behind, and the next write replaces it.
+pub const TAKE_FILE_PARTIAL: &str = "dodstudio_take.json.partial";
+
 /// Whether a directory entry is one of ours, and so must not be mistaken for
 /// captured output. `take_folder_has_content` asks this. OBS mode's take
 /// state (`obs::take_state`) sits beside this file and is ours too.
 pub fn is_metadata(file_name: &std::ffi::OsStr) -> bool {
     file_name.eq_ignore_ascii_case(TAKE_FILE)
+        || file_name.eq_ignore_ascii_case(TAKE_FILE_PARTIAL)
         || file_name.eq_ignore_ascii_case(crate::obs::take_state::FILE)
 }
 
@@ -145,6 +152,15 @@ pub enum RenderOutcome {
     Cancelled,
 }
 
+/// A video that ends before its take does: the frames it holds, `of` how
+/// many it should. FFmpeg ends the picture at the first frame it can't read
+/// and exits with success, so only the count tells.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopsShort {
+    pub frames: usize,
+    pub of: usize,
+}
+
 /// One render of a take: when, with what, and what came of it (#438).
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct RenderAttempt {
@@ -163,6 +179,12 @@ pub struct RenderAttempt {
     pub output_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_size_bytes: Option<u64>,
+    /// Set on a finished attempt whose video ends before its take does: the
+    /// take could not be read further. Automatic take cleanup keeps such a
+    /// take. Absent for a whole video, and in attempts written before it
+    /// existed, which read as whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops_short: Option<StopsShort>,
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -191,12 +213,51 @@ pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io:
 /// rendered and deleted while its batch ran (#861), has its record kept in
 /// app data instead, and that record is the one updated.
 pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
-    if !block_folder.join(TAKE_FILE).exists() && super::take_record::read(block_folder).is_some() {
+    if !holds_file(block_folder) && super::take_record::read(block_folder).is_some() {
         return super::take_record::keep(block_folder, meta);
     }
+    save(&block_folder.join(TAKE_FILE), meta)
+}
+
+/// Puts `meta` in place as the take file `path`, whole or not at all: the
+/// capture drive is the one a batch fills, and a file cut off by a full disk
+/// or a crash loses the take's capture rate (#14) and history for good. A
+/// read-only file is refused, as a write into it would be. One another
+/// program has open is waited for, about 2 s; past that the old one stands.
+fn save(path: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(meta)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(block_folder.join(TAKE_FILE), json)
+    if std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    super::take_record::replace_whole(path, &json, rename_over)
+}
+
+/// The bytes of the take file `path`, or its [`whole_partial`]'s when it is
+/// missing.
+fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    std::fs::read(path).or_else(|e| {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e);
+        }
+        whole_partial(path).ok_or(e)
+    })
+}
+
+/// The bytes of the partial beside the take file `path`, when it is whole: it
+/// answers for a missing file, since a drive without a journal (exFAT) can
+/// lose the old name to a power cut before the new one is there.
+fn whole_partial(path: &Path) -> Option<Vec<u8>> {
+    std::fs::read(super::take_record::partial_path(path))
+        .ok()
+        .filter(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).is_ok())
+}
+
+/// Whether `dir` holds a take file, or a [`whole_partial`] that answers for
+/// one.
+pub(super) fn holds_file(dir: &Path) -> bool {
+    let file = dir.join(TAKE_FILE);
+    file.exists() || whole_partial(&file).is_some()
 }
 
 /// Adds what a take was planned to hold, and what it was captured with, to
@@ -235,8 +296,8 @@ pub fn note_plan(
 /// A take whose folder Studio removed (#1527) answers from the record kept in
 /// app data, so its history and capture rate outlive the folder.
 ///
-/// Waits for a write in progress: a write empties the file first, and a
-/// render that starts at the batch's end reads it just as the end writes it.
+/// Waits for a write in progress: a render that starts at the batch's end
+/// reads the file just as the end writes it, and must get what it says.
 /// Never call it inside [`with_file_lock`].
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
     with_file_lock(|| read_unlocked(take_folder))
@@ -256,7 +317,7 @@ pub fn read_exact(dirs: &[&Path]) -> Result<Option<SessionMeta>, PathBuf> {
     let mut found = None;
     for dir in dirs {
         let candidate = dir.join(TAKE_FILE);
-        let Ok(bytes) = std::fs::read(&candidate) else {
+        let Ok(bytes) = read_file(&candidate) else {
             if candidate.exists() {
                 return Err(candidate);
             }
@@ -285,7 +346,7 @@ pub fn with_file_lock<T>(f: impl FnOnce() -> T) -> T {
 fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
-        let Ok(bytes) = std::fs::read(&candidate) else {
+        let Ok(bytes) = read_file(&candidate) else {
             continue;
         };
         let Ok(meta) = serde_json::from_slice::<SessionMeta>(&bytes) else {
@@ -319,7 +380,7 @@ enum HistoryTarget {
 fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
-        let Ok(bytes) = std::fs::read(&candidate) else {
+        let Ok(bytes) = read_file(&candidate) else {
             continue;
         };
         return match serde_json::from_slice::<SessionMeta>(&bytes) {
@@ -368,11 +429,7 @@ fn update_file(take_folder: &Path, change: impl FnOnce(&mut SessionMeta)) -> std
     change(&mut meta);
     match target {
         HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
-        HistoryTarget::File(path) => {
-            let json = serde_json::to_vec_pretty(&meta)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-            std::fs::write(path, json)
-        }
+        HistoryTarget::File(path) => save(&path, &meta),
     }
 }
 
@@ -381,27 +438,16 @@ pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::
     update_history(take_folder, |renders| renders.push(attempt.clone()))
 }
 
-/// Records how the attempt that started at `started_unix_ms` on `stream`
-/// ended.
-pub fn record_render_end(
-    take_folder: &Path,
-    started_unix_ms: u64,
-    stream: &str,
-    outcome: RenderOutcome,
-    output_path: &str,
-    output_size_bytes: Option<u64>,
-    error: Option<String>,
-) -> std::io::Result<()> {
+/// Records how an attempt ended: `ended` takes the place of the one
+/// [`record_render_start`] wrote (same start, same stream).
+pub fn record_render_end(take_folder: &Path, ended: &RenderAttempt) -> std::io::Result<()> {
     update_history(take_folder, |renders| {
         if let Some(attempt) = renders
             .iter_mut()
             .rev()
-            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
+            .find(|a| a.started_unix_ms == ended.started_unix_ms && a.stream == ended.stream)
         {
-            attempt.outcome = outcome;
-            attempt.output_path = output_path.to_string();
-            attempt.output_size_bytes = output_size_bytes;
-            attempt.error = error;
+            *attempt = ended.clone();
         }
     })
 }
@@ -425,8 +471,9 @@ pub fn recorded_fps(take_folder: &Path) -> Option<u32> {
 }
 
 /// The rate a render reads a take's frames at, and whether it is the take's
-/// own: the recorded capture rate when there is one, else `setting` (Render
-/// Settings' Source FPS).
+/// own: the recorded capture rate when there is one, else `setting` (the rate
+/// the render is given: its batch's when known, else Render Settings' Source
+/// FPS).
 pub fn render_fps(take_folder: &Path, setting: u32) -> (u32, bool) {
     match recorded_fps(take_folder) {
         Some(fps) => (fps, true),
@@ -462,6 +509,10 @@ pub fn fps_mismatch_warning(take_folder: &Path, render_fps: u32) -> Option<Strin
         meta.capture_fps,
     ))
 }
+
+#[cfg(test)]
+#[path = "take_meta_save_tests.rs"]
+mod save_tests;
 
 #[cfg(test)]
 mod tests {
@@ -583,6 +634,7 @@ mod tests {
             outcome: RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
         }
     }
@@ -598,33 +650,26 @@ mod tests {
         record_render_start(&take, &attempt_at(10, "hudcolor")).expect("start hud");
         assert_eq!(read_history(&take)[0].outcome, RenderOutcome::Started);
 
-        record_render_end(
-            &take,
-            10,
-            "all",
-            RenderOutcome::Finished,
-            "D:/out/a.mov",
-            Some(42),
-            None,
-        )
-        .expect("end all");
-        record_render_end(
-            &take,
-            10,
-            "hudcolor",
-            RenderOutcome::Failed,
-            "",
-            None,
-            Some("ffmpeg exited 1".to_string()),
-        )
-        .expect("end hud");
+        let ended = RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: "D:/out/a.mov".to_string(),
+            output_size_bytes: Some(42),
+            stops_short: Some(StopsShort {
+                frames: 70,
+                of: 120,
+            }),
+            ..attempt_at(10, "all")
+        };
+        record_render_end(&take, &ended).expect("end all");
+        let failed = RenderAttempt {
+            outcome: RenderOutcome::Failed,
+            error: Some("ffmpeg exited 1".to_string()),
+            ..attempt_at(10, "hudcolor")
+        };
+        record_render_end(&take, &failed).expect("end hud");
 
         let history = read_history(&take);
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].outcome, RenderOutcome::Finished);
-        assert_eq!(history[0].output_size_bytes, Some(42));
-        assert_eq!(history[1].outcome, RenderOutcome::Failed);
-        assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
+        assert_eq!(history, [ended, failed]);
         let meta = read_for_take(&take).expect("meta");
         assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
     }

@@ -341,7 +341,7 @@ struct AuditProgressEvent {
 
 /// Where the audit remembers each demo's key between scans.
 pub(crate) fn key_cache_file() -> PathBuf {
-    native::shared::paths::get_appdata_dir().join("audit_keys.json")
+    native::whole_files::memory_file()
 }
 
 /// Runs the audit off the main thread: lists every root's demos, keys them
