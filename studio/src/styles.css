@@ -2367,6 +2367,11 @@ button.danger-btn {
   background: var(--wash-03);
 }
 
+/* A batch that ran while Studio was closed: the new look's alone, so far. */
+html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
+  display: none;
+}
+
 .batch-results-head {
   display: flex;
   justify-content: space-between;

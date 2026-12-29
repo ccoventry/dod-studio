@@ -92,6 +92,25 @@ describe('createBatchResume', () => {
     expect(app.startCapture).toHaveBeenCalledTimes(1);
   });
 
+  it('captures a clip that was captured alone alone again, and no tick changes', async () => {
+    const d = demos();
+    const ticks = () => d.flatMap((demo) => demo.streaks.map((s) => s.selected));
+    const before = ticks();
+    const { app, resume } = setup({ queue: d });
+    const alone = batch(d, { one_alone: true, streak_uids: [streakUid('a.dem', d[0].streaks[1])], blocks: [{ captured: false, source_streak_indices: [0] }] });
+    await resume.offer(alone, { captured: 0, total: 1 });
+    const [text, { confirmLabel }] = app.io.confirm.mock.calls[0];
+    expect(text).toContain('just that clip. The ticks stay as they are.');
+    expect(confirmLabel).toBe('Capture it now');
+    expect(app.startCapture.mock.calls).toEqual([[d[0].streaks[1]]]);
+    expect(ticks()).toEqual(before);
+
+    d[0].streaks[1].curation = 'Skip';
+    await resume.offer(alone, { captured: 0, total: 1 });
+    expect(app.startCapture).toHaveBeenCalledTimes(1);
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('Could not find'), 'error');
+  });
+
   it('waits for a dialog the user has open before asking', async () => {
     const d = demos();
     const { app, resume } = setup({ queue: d, sessionPath: 'p.dodstudio' });
