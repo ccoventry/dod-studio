@@ -31,6 +31,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
 import { isPicked } from './capture_pick.js';
+import { wasSent } from './batch_highlights.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
@@ -173,12 +174,13 @@ export function firstMapPieceIn(written, demos) {
  * addSetAside's lists, and the piece to keep `setAside` with, the one that
  * holds the original's highlights. With no such piece (`holder` null) every
  * worked-on highlight is `uncarried` and nothing is set aside. `pick` is where the
- * clip being captured alone went when it has no work on it, so no count names it.
+ * clip being captured alone, or one a running batch was sent with, went when it has
+ * no work on it, so no count names it.
  */
 export function matchSplitHighlights(original, pieces) {
   const own = (original?.streaks || []).filter(hasWork);
-  // The clip a batch is being checked for alone may have no work on it.
-  const pick = (original?.streaks || []).filter((s) => isPicked(s) && !hasWork(s));
+  // A clip a batch is being checked for alone, or was sent with, may have no work on it.
+  const pick = (original?.streaks || []).filter((s) => (isPicked(s) || wasSent(s)) && !hasWork(s));
   const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {
