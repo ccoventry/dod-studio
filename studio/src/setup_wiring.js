@@ -34,6 +34,7 @@ import { setupWasRead, shareSetup } from './setup_shared.js';
 import { applyClipSettings, clipsUse, closeSetup, isSetupClosed, kindOfUse, neverAskSetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
 import { isNewUiShown, newUiStarted } from './new_ui_switch.js';
 import { newerHlaeFor, startHlaeChecks } from './hlae_update.js';
+import { effectiveSetting } from './project_settings.js';
 import { STRINGS } from './strings.js';
 
 const value = (sel) => document.querySelector(sel)?.value?.trim() || '';
@@ -415,11 +416,15 @@ export function createSetup({
   }
 
   /** The steps of `keys` a capture or render can't do without that aren't done, whatever
-   *  Studio is used for. A folder that is only out of reach is Start's to say. */
+   *  Studio is used for. A folder that is only out of reach is Start's to say, and one the
+   *  open project has of its own is enough (#1085). */
   function missing(keys) {
     if (!gathered) return [];
     const { steps } = setupChecklist({ ...snapshot, use: 'capture' });
-    const folderLists = { captures: snapshot.targetDrives, renders: snapshot.renderExportDirs };
+    const folderLists = {
+      captures: effectiveSetting('target_drives', snapshot.targetDrives),
+      renders: effectiveSetting('render_export_dirs', snapshot.renderExportDirs),
+    };
     return steps.filter(({ key, done }) => keys.includes(key) && !done && !folderLists[key]?.length).map(({ key }) => key);
   }
 
