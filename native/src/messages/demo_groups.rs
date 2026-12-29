@@ -5,7 +5,8 @@
 /// it took (counts, not names: Studio logs each set it asks about).
 pub fn split_halves_searched(demos: usize, halves: usize, parts: usize, ms: u128) -> String {
     format!(
-        "- Demo groups: looked for halves split by a reconnect in {demos} demo(s): \
-         found {halves} ({parts} demos) in {ms} ms"
+        "- Demo groups: looked for halves split by a reconnect in {}: \
+         found {halves} ({parts} demos) in {ms} ms",
+        crate::utils::plural::counted(demos, "demo", "demos")
     )
 }

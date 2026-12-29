@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReviewQueue, applyReviewAnswer, applyReviewEdit, fastForwardGap, MIN_FAST_FORWARD_GAP, REVIEW_COVERS, coveredByReview, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_ORDER, reviewKills } from './review_queue.js';
+import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, MIN_FAST_FORWARD_GAP, REVIEW_COVERS, coveredByReview, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_ORDER, reviewKills } from './review_queue.js';
 import { streakUid } from './take_index.js';
 
 const streak = (overrides = {}) => ({
@@ -137,6 +137,42 @@ describe('Review highlights queue (#623)', () => {
     const { highlights, skipped } = buildReviewQueue(demos, ['a.dem']);
     expect(highlights.map((h) => h.kill_times)).toEqual([[1]]);
     expect(skipped).toBe(1);
+  });
+});
+
+describe('countForReview', () => {
+  const marks = [undefined, 'Keep', 'Maybe', 'Skip', 'Keep'];
+  const many = (offset) => marks.map((curation, i) =>
+    streak({ curation, selected: i % 2 === 0, kills: [[offset + i, i, 'K98']], viewdemo_times: [i + 1], target_player: i % 2 ? 'm00cat' : 'stealth' }));
+  const old = streak({ curation: 'Keep', viewdemo_times: [], kills: [[7, 7, 'K98']] });
+  const demos = [
+    demo('a.dem', [...many(0), old]),
+    { path: 'h.dem', is_pov: false, local_player_index: null, streaks: many(100) },
+    demo('c.dem', many(200)),
+  ];
+  const paths = demos.map((d) => d.path);
+  // c.dem's highlights are copies of a.dem's.
+  const skips = new Map(demos[2].streaks.map((s, i) => [streakUid('c.dem', s), streakUid('a.dem', demos[0].streaks[i])]));
+
+  it('is what a review sends, for each mark, player choice, demo and copy', () => {
+    const counts = new Set();
+    for (const covers of Object.values(REVIEW_COVERS)) {
+      for (const hltvPlayers of [null, [], [{ id: '1', names: ['m00cat'] }], (d) => (d.path === 'h.dem' ? null : [])]) {
+        for (const asked of [[], paths, ['c.dem'], ['h.dem', 'c.dem'], ['gone.dem', 'a.dem', 'a.dem']]) {
+          for (const known of [new Map(), skips]) {
+            const sent = dropRepeats(buildReviewQueue(demos, asked, covers, hltvPlayers), known).highlights.length;
+            expect(countForReview(demos, asked, { covers, hltvPlayers, skips: known })).toBe(sent);
+            counts.add(sent);
+          }
+        }
+      }
+    }
+    expect(counts.size).toBeGreaterThan(5);
+  });
+
+  it('reads marks as the review does, another copy\'s answer included', () => {
+    expect(countForReview(demos, ['a.dem'], { covers: REVIEW_COVERS.UNMARKED })).toBe(1);
+    expect(countForReview(demos, ['a.dem'], { covers: REVIEW_COVERS.UNMARKED, markOf: () => 'Keep' })).toBe(0);
   });
 });
 

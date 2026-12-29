@@ -40,7 +40,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 
 ## The hook DLL (`goldsrc-hooks`)
 - [goldsrc-hooks/README.md](../goldsrc-hooks/README.md) — what each module does, how to build the DLL and test it in the game.
-- [dodstudio_commands.md](dodstudio_commands.md) — every `ds_*` cvar and command. Also the source of the wiki's Commands page.
+- [dodstudio_commands.md](dodstudio_commands.md) — every `ds_*` cvar and command. The engineering detail; what players read is the wiki's page per command ([wiki/commands/](wiki/commands/)).
 - [hook_setting_rules.md](hook_setting_rules.md) — how a hook console name is chosen and what its setting defaults to (stock look by default); moved out of CLAUDE.md, which keeps a summary.
 - [goldsrc_offline_analysis.md](goldsrc_offline_analysis.md) — read the shipped files before proposing a live test: pefile and capstone, `client.dll`'s RTTI, the sources to cross-check, the traps, and what to check before concluding from a test.
 - [goldsrc_client_dll_internals.md](goldsrc_client_dll_internals.md) — how DoD's `client.dll` is wired and how the hook reaches it.
@@ -82,5 +82,5 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [../tools/agent-kit/](../tools/agent-kit/README.md) — dev-only helpers for testing the app: the shared game lock, playing demos to the end on PRE and POST, a throwaway Studio driven over CDP, frame checks and the comparison-video stopwatch, the activity log, the open-PR board, issue audits, open PRs by file, demos and kill moments from the analyzer cache, the hook log by game run, and HLAE's command names.
 
 ## Folders
-- [wiki/](wiki/) — source for the GitHub wiki, published when `main` changes.
+- [wiki/](wiki/) — source for the GitHub wiki, a page per `ds_*` command included, published when `main` changes. Its [README](wiki/README.md) says what goes on a page.
 - [archive/](archive/) — finished design records that code still cites, and superseded research (spectator bars R&D, the OBS design, the 2026-08 capture/render UX audit, the HLCR parity notes), the #1107 codebase audit findings (`archive/codebase_audit_1107.md`). History, not current state.

@@ -509,11 +509,11 @@ const OLD_PREVIEWS: &str = "Clearing old Launch Preview copies";
 /// that asked for it. See #218.
 ///
 /// This is one function because it used to be two verbatim copies, in
-/// `CaptureCleanupGuard::drop` (capture_engine.rs) and `WorkspaceGuard::drop`
-/// (patch/builder.rs). Both guards run for the same batch and clear the same
-/// files; adding a scratch file to one and forgetting the other left it in the
-/// user's game folder with no error and no log line. Add new scratch filenames
-/// here and both paths get them.
+/// `CaptureCleanupGuard::drop` (`capture_engine/workspace.rs`) and
+/// `WorkspaceGuard::drop` (`patch/builder/workspace.rs`). Both guards run for
+/// the same batch and clear the same files; adding a scratch file to one and
+/// forgetting the other left it in the user's game folder with no error and no
+/// log line. Add new scratch filenames here and both paths get them.
 pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
     let ScratchClear {
         auto_clear_logs,
@@ -669,10 +669,12 @@ fn remove_scratch_file(path: &Path, setting: &str) -> bool {
 /// in `resources` found no DLL in a current install, which went unnoticed
 /// while the override was set; once installed releases ignored the override
 /// (#912) the game launched without the hook. In a dev build
-/// (`npm run tauri dev`) neither exists -- Studio -> Configuration -> Paths'
-/// override points at `target/i686-pc-windows-msvc/release/` there. Either
-/// way, `build_hlae_process` treats a missing file as "not installed" and
-/// doesn't inject it, same as any other optional path.
+/// (`npm run tauri dev`) Tauri's build script copies the bundle's resources
+/// beside the dev exe, so the first spot holds the DLL of Studio's last build;
+/// Studio -> Configuration -> Paths' override points at
+/// `target/i686-pc-windows-msvc/release/` for one built since. Either way,
+/// `build_hlae_process` treats a missing file as "not installed" and doesn't
+/// inject it, same as any other optional path.
 pub fn default_goldsrc_hooks_dll_path() -> Option<std::path::PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     Some(bundled_hooks_dll_in(&dir))
@@ -724,8 +726,9 @@ mod tests;
 /// list (`sysinfo`) does not guarantee it either -- kernel object cleanup can
 /// lag a beat past both. The demo files hl.exe was just playing
 /// (`dodstudio_primer.dem`, `dodstudio_chain_NN.dem`) are what this exists for,
-/// and both cleanup guards (`CaptureCleanupGuard` in `capture_engine.rs`,
-/// `WorkspaceGuard` in `patch/builder.rs`) call it for them. See #198.
+/// and both cleanup guards (`CaptureCleanupGuard` in
+/// `capture_engine/workspace.rs`, `WorkspaceGuard` in
+/// `patch/builder/workspace.rs`) call it for them. See #198.
 ///
 /// #218 asked whether the sibling auto-clear settings share that race. They do
 /// not, and the answer is worth recording because it is not guessable from the

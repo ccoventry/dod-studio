@@ -95,7 +95,7 @@ fn dod_itself_or_a_copy_with_its_file_needs_nothing() {
 
 #[test]
 fn test_take_key_matches_across_the_take_number_nesting() {
-    // The capture side (native/src/patch/builder.rs) computes take_key
+    // The capture side (native/src/patch/builder/mod.rs) computes take_key
     // from the block folder it asked HLAE to write to. The render side
     // (render_manager.rs) computes it from ClipData.take_folder, which
     // scan_folder_background sets to wherever it actually found the

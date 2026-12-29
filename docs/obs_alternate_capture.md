@@ -250,7 +250,10 @@ PresentMon needs administrator rights (ETW), and only `timedemo`'s average is av
 hook.
 
 **OBS Game Capture records the game behind other windows**: its frames match HLAE's of the same
-moment. A minimised game is parked off-screen by `ds_capture_stay_behind`; not measured with OBS.
+moment. A minimised game is parked off-screen by `ds_capture_stay_behind`, and OBS records that too:
+one 10 s clip each way on the pre-Anniversary build (2026-12-29) gave 662 frames at 1280x720 both
+behind other windows and minimised 4 s after the start. The minimised one holds a still picture
+for 0.28 s at 1.8 s into the recording, the other doesn't; one run each, so the cause isn't known.
 
 **The stall watchdog fired live**: `ds_capture_batch stop` plus `disconnect` mid-clip, then 5 min 0 s
 without a marker; the game ended, OBS stopped and the take was kept (5 min long, 0.5 GB: a still
@@ -605,7 +608,7 @@ returns the authoritative path.
 
 **Recommendation: fold it back into the take-folder shape.** After `StopRecord` returns, move the
 file to `<block take_folder>/take0000/all/video.<ext>`. On the same volume that is a rename, i.e.
-free. The block's `take_folder` is already computed at dispatch (`native/src/patch/builder.rs:788`),
+free. The block's `take_folder` is already computed at dispatch (`native/src/patch/builder/mod.rs`),
 and `shared::paths::take_key` already matches across the `take0000` nesting.
 
 The payoff is large and mostly consists of *not writing code*:
