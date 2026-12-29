@@ -32,6 +32,11 @@ let block = null;
 // from its first save until that has written one.
 let projectKey = null;
 let keyIsFile = false;
+// Counts the projects this window opened, closed or saved for the first time:
+// one that is renamed or saved elsewhere keeps its number, unlike its key.
+let projectNumber = 0;
+// Whether an edit in the form reaches the open project (editFormOnly).
+let formIsFollowed = true;
 // This PC's id (settings.json's `pc_id`), the key of the block's folders.
 let pcId = '';
 // The settings payload the form last held, to tell what an edit changed.
@@ -164,8 +169,23 @@ export function setOpenProjectSetting(key, value) {
 export function noteFormSaved(payload) {
   const before = formAtLastLook;
   formAtLastLook = payload;
-  if (block && before) followEdits(before, payload);
+  if (block && before && formIsFollowed) followEdits(before, payload);
 }
+
+/** Runs `edit()`, which writes Configuration's fields, without copying what they
+ *  save meanwhile into the open project: for a value that is the app's alone. */
+export function editFormOnly(edit) {
+  formIsFollowed = false;
+  try {
+    edit();
+  } finally {
+    formIsFollowed = true;
+  }
+}
+
+/** Tells whether the project open now is the one that was open at an earlier call:
+ *  the answers are the same then, however it was renamed since. */
+export const openProjectNumber = () => projectNumber;
 
 /** The form now, as the settings file's values, or null before settings_sync
  *  has handed its reader over. */
@@ -213,6 +233,7 @@ export function createProjectSettings({ markDirty: mark }) {
     const opened = await openBlock(raw, path);
     projectKey = path;
     keyIsFile = true;
+    projectNumber += 1;
     blockChanged();
     return opened;
   }
@@ -255,6 +276,7 @@ export function createProjectSettings({ markDirty: mark }) {
       block = form ? blockFromForm(form, { pcId, madeWith: madeWithOf(form.hl_path) }) : null;
       projectKey = newId();
       keyIsFile = false;
+      projectNumber += 1;
       // savedTo sends them under the file's name; the id is for a save that
       // fails or takes long.
       sendProjectFoldersSoon(() => [projectKey, block, pcId]);
@@ -282,6 +304,7 @@ export function createProjectSettings({ markDirty: mark }) {
     block = null;
     projectKey = null;
     keyIsFile = false;
+    projectNumber += 1;
     formAtLastLook = null;
     blockChanged();
   }

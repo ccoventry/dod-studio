@@ -11,7 +11,7 @@
 // - 'demos': watching and looking through demos
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { effectiveSetting, setOpenProjectSetting } from './project_settings.js';
+import { editFormOnly, effectiveSetting, openProjectNumber, setOpenProjectSetting } from './project_settings.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.SETUP_PAGE;
@@ -36,7 +36,7 @@ let saved = NOT_ASKED;
 let closed = false;
 
 /** The codec and frame rate "Watching and sharing" took the place of, in this run, with
- *  the open project's own rate as `projectFps`. */
+ *  the open project's own rate as `projectFps` and which project that was as `project`. */
 let replaced = null;
 
 /** The answer as one of Setup's own three: 'capture', 'commands' or 'demos'. */
@@ -95,16 +95,24 @@ export function onSetupUsePicked(run) {
   });
 }
 
-/** Fills Configuration's own fields, as typing there does, so what listens hears it, and
- *  gives the open project its rate, which it may lack though the field shows it (#1085). */
-function useClipSettings({ codec, fps, projectFps = Number(fps) }) {
+/** Fills Configuration's own fields, as typing there does, so what listens hears it. */
+function fillClipFields({ codec, fps }) {
   for (const [field, value] of [[codecSelect(), codec], [fpsInput(), fps]]) {
     if (field.value === value) continue;
     field.value = value;
     for (const type of ['input', 'change']) field.dispatchEvent(new Event(type, { bubbles: true }));
   }
-  setOpenProjectSetting('capture_fps', projectFps);
   logFrontendEvent(S.clipSettingsLog(codec, fps));
+}
+
+/** Puts back what "Watching and sharing" replaced, where it still shows: Configuration's
+ *  codec and rate, and apart from them the rate of the project that was open, as another
+ *  one opened since has a rate of its own (#1085). */
+function putBackReplaced() {
+  const isSameProject = openProjectNumber() === replaced.project;
+  const isProjectSharing = String(fpsInEffect()) === CLIP_SETTINGS.sharing.fps;
+  if (areSharing(clipSettings())) editFormOnly(() => fillClipFields(replaced));
+  if (isSameProject && isProjectSharing) setOpenProjectSetting('capture_fps', replaced.projectFps);
 }
 
 /**
@@ -116,12 +124,13 @@ function useClipSettings({ codec, fps, projectFps = Number(fps) }) {
  *   in this run, unless it was changed since, here or in the open project.
  */
 export function applyClipSettings(answer, { before, forClips }) {
-  const now = clipSettings();
   if (forClips) {
-    if (answer === 'sharing') replaced = { ...now, projectFps: fpsInEffect() };
-    useClipSettings(CLIP_SETTINGS[answer]);
-  } else if (before === 'sharing' && replaced && areSharing({ ...now, fps: String(fpsInEffect()) })) {
-    useClipSettings(replaced);
+    if (answer === 'sharing') replaced = { ...clipSettings(), projectFps: fpsInEffect(), project: openProjectNumber() };
+    fillClipFields(CLIP_SETTINGS[answer]);
+    // The project may lack the rate though the field shows it (#1085).
+    setOpenProjectSetting('capture_fps', Number(CLIP_SETTINGS[answer].fps));
+  } else if (before === 'sharing' && replaced) {
+    putBackReplaced();
   }
   if (answer !== 'sharing') replaced = null;
 }
