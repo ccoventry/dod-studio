@@ -23,6 +23,7 @@ import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { effectiveSetting } from './project_settings.js';
+import { finishAfterBatchInEffect } from './capture_in_effect.js';
 import { nvencSessionWarning } from './nvenc_sessions.js';
 import { isClearRefusal } from './render_clear_refusals.js';
 import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
@@ -451,7 +452,7 @@ function readSettings() {
     return !options || [...options].some((o) => o.value === own) ? own : value(sel, fallback);
   };
   return {
-    enabled: effectiveSetting('finish_clips_after_batch', value('#config-finish-clips', 'off') === 'finish'),
+    enabled: finishAfterBatchInEffect(),
     codecs: {
       obs: codec('finish_codec_obs', '#config-finish-codec-obs', 'source_copy'),
       video: codec('finish_codec_video', '#config-finish-codec-video', FINISH_CODEC_RENDER_TAB),

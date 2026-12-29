@@ -46,6 +46,11 @@ export function captureModeInEffect() {
   return effectiveSettings({ capture_mode: document.querySelector('#config-capture-mode')?.value }).capture_mode;
 }
 
+/** Whether a batch's clips are finished once it ends ("When a batch finishes", #440). */
+export function finishAfterBatchInEffect() {
+  return effectiveSetting('finish_clips_after_batch', document.querySelector('#config-finish-clips')?.value === 'finish');
+}
+
 /** The game size and OBS frame rate a batch started now uses, as the OBS
  *  check takes them: `{ gameWidth, gameHeight, obsCaptureFps }`. */
 export function obsSizeAndRateInEffect() {

@@ -12,7 +12,7 @@ vi.mock('./ipc_bridge.js', () => ({
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
-const { captureModeInEffect, obsSizeAndRateInEffect, captureSettingsInEffect, stopTrailInEffect } = await import('./capture_in_effect.js');
+const { captureModeInEffect, finishAfterBatchInEffect, obsSizeAndRateInEffect, captureSettingsInEffect, stopTrailInEffect } = await import('./capture_in_effect.js');
 const { createProjectSettings, onSettingsInEffectChange } = await import('./project_settings.js');
 
 /** Configuration's fields, as Start's checks find them. */
@@ -63,6 +63,16 @@ describe('with a project whose settings differ from Configuration', () => {
     const own = captureSettingsInEffect({ fallbackFps: 120, init_commands: ['cl_righthand 1'], target_drives: ['E:/caps'] });
     expect(own).toMatchObject({ record_stop_trail: 9, init_commands: ['mirv_matte_xray 1'], target_drives: ['E:/caps'] });
     expect(stopTrailInEffect()).toBe(9);
+  });
+
+  it("goes by the project's own finish step, whichever way Configuration is set", () => {
+    session.setBlock({ picture: { finished: { enabled: true } } });
+    expect(finishAfterBatchInEffect()).toBe(true);
+    session.setBlock({ picture: { finished: { enabled: false } } });
+    globalThis.document = { querySelector: () => ({ value: 'finish' }) };
+    expect(finishAfterBatchInEffect()).toBe(false);
+    session.clear();
+    expect(finishAfterBatchInEffect()).toBe(true);
   });
 
   it('says so when a project opens and when it closes, so what is drawn from them follows', async () => {
