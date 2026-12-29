@@ -5,7 +5,7 @@
 // as job rows and a Start config (#770, #1178). A child module of
 // `render_manager`, which owns the job list these functions read and write.
 
-use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
+use super::{HistoryEntry, RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
 use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
@@ -16,6 +16,7 @@ use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -419,12 +420,28 @@ pub(super) fn recovered_config(
     })
 }
 
+/// Whether the file at `output_path` isn't the video of the newest render
+/// `history` has there. A path it doesn't know (no history left) isn't judged,
+/// nor is one with no file: its drive may only be unplugged.
+fn name_was_taken(history: &[HistoryEntry], output_path: &str) -> bool {
+    !output_path.is_empty()
+        && history
+            .iter()
+            .rev()
+            .find(|h| h.attempt.output_path == output_path)
+            .is_some_and(|h| !h.output_exists)
+        && Path::new(output_path).is_file()
+}
+
 /// The autosave's jobs as rows: Completed ones Finished, Pending ones Queued,
 /// or Cancelled or Error as they were (`EndedRow`, #1730).
 /// Each job recovers with its own codec/fps (#85): the snapshot records them
 /// per job, and `set_render_job_codec` updates it when a job's Skip toggle
-/// changes. A snapshot from before that falls back to the batch's.
+/// changes. A snapshot from before that falls back to the batch's. A finished
+/// job comes back without its video when its take's history says the file there
+/// isn't that video: another row's render may have taken its name since.
 pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntime> {
+    let mut cloud = CloudCheck::new();
     session
         .jobs
         .iter()
@@ -439,11 +456,17 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     ("Error", 0, log.clone())
                 }
             };
+            let history = history_for(&rj.take_folder, &mut cloud);
+            let output_path = if name_was_taken(&history, &rj.output_path) {
+                String::new()
+            } else {
+                rj.output_path.clone()
+            };
             // Only worth a stat for a job that actually finished and has a real
             // path recorded — a re-queued job has neither yet.
             let output_size_bytes = (rj.status == AutosaveJobStatus::Completed
-                && !rj.output_path.is_empty())
-            .then(|| std::fs::metadata(&rj.output_path).ok().map(|m| m.len()))
+                && !output_path.is_empty())
+            .then(|| std::fs::metadata(&output_path).ok().map(|m| m.len()))
             .flatten();
             RenderJobRuntime {
                 id: i.to_string(),
@@ -479,7 +502,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 speed: String::new(),
                 progress,
                 error_log,
-                output_path: rj.output_path.clone(),
+                output_path,
                 output_size_bytes,
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 codec: RenderCodec::from_str_id(&settings.codec),
@@ -489,7 +512,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     native::hlcr::take_meta::recorded_fps(std::path::Path::new(&rj.take_folder)),
                     rj.take_fps,
                 ),
-                history: history_for(&rj.take_folder),
+                history,
                 current_attempt: None,
                 attempt_clock: None,
                 resumed: false,

@@ -20,6 +20,7 @@ use native::hlcr::autosave_lock;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::kill_list;
+use native::hlcr::render_locate::video_in_place;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
@@ -27,10 +28,11 @@ use native::hlcr::renderer::{
     job_reservation_estimate, run_render_job,
 };
 use native::hlcr::scanner::{ClipData, scan_folder_background};
-use native::hlcr::take_cleanup::attempt_stream;
+use native::hlcr::take_cleanup::{attempt_stream, folder_key};
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::log_markdown;
 use native::shared::paths::take_key;
+use native::sys::cloud_file::CloudCheck;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -158,7 +160,8 @@ struct RenderJobRuntime {
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
-/// whether its output file was still there when last looked at.
+/// whether its own video was still there when last looked at
+/// (`render_locate::video_in_place`).
 #[derive(Clone, Serialize)]
 pub struct HistoryEntry {
     #[serde(flatten)]
@@ -166,12 +169,12 @@ pub struct HistoryEntry {
     output_exists: bool,
 }
 
-pub(crate) fn history_for(take_folder: &str) -> Vec<HistoryEntry> {
+/// A take's render history. `cloud` is the caller's one check for all its takes.
+pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
     native::hlcr::take_meta::read_history(std::path::Path::new(take_folder))
         .into_iter()
         .map(|attempt| HistoryEntry {
-            output_exists: !attempt.output_path.is_empty()
-                && std::path::Path::new(&attempt.output_path).is_file(),
+            output_exists: video_in_place(&attempt, cloud),
             attempt,
         })
         .collect()
@@ -754,6 +757,31 @@ fn unix_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The row `id` just rendered its video to `path`, `size` bytes long. A render
+/// only gets a free name, so an earlier video of that name was moved or
+/// deleted before: no earlier attempt has it any more, and another row that
+/// had it keeps its status but no video, or Export VEGAS EDL and Combine Clips
+/// would put the new one in twice. The attempt in progress has no path in its
+/// row's history yet.
+fn give_video(jobs: &mut [RenderJobRuntime], id: &str, path: String, size: Option<u64>) {
+    let name = folder_key(&path);
+    for job in jobs.iter_mut() {
+        if job.id != id && folder_key(&job.output_path) == name {
+            job.output_path = String::new();
+            job.output_size_bytes = None;
+        }
+        for h in &mut job.history {
+            if folder_key(&h.attempt.output_path) == name {
+                h.output_exists = false;
+            }
+        }
+    }
+    if let Some(job) = jobs.iter_mut().find(|j| j.id == id) {
+        job.output_path = path;
+        job.output_size_bytes = size;
+    }
+}
+
 /// Ends a render cancelled before its job began, as `run_render_job` ends a
 /// cancelled one.
 fn send_cancelled(tx: &std::sync::mpsc::Sender<RenderUpdate>, job_id: String) {
@@ -798,15 +826,13 @@ fn apply_render_update(
             None
         }
         RenderUpdate::OutputPath(id, path) => {
-            if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
-                // Stat'd once, here, rather than on every `to_view()` call —
-                // this only ever arrives once per job, right after the file
-                // has been fully written (see run_render_job), so this is
-                // both the one moment the size is knowable and the only
-                // moment it needs computing.
-                job.output_size_bytes = std::fs::metadata(&path).ok().map(|m| m.len());
-                job.output_path = path;
-            }
+            // Stat'd once, here, rather than on every `to_view()` call —
+            // this only ever arrives once per job, right after the file
+            // has been fully written (see run_render_job), so this is
+            // both the one moment the size is knowable and the only
+            // moment it needs computing.
+            let size = std::fs::metadata(&path).ok().map(|m| m.len());
+            give_video(&mut lock_or_recover(jobs), &id, path, size);
             None
         }
         RenderUpdate::Finished(id, success, err_log) => {
