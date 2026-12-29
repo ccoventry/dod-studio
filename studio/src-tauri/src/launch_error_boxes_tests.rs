@@ -637,6 +637,66 @@ fn a_box_the_game_survives_is_told_and_does_not_fail_the_launch() {
     assert!(!env.launch_failed);
 }
 
+/// #1726: the same with a box that Windows really shows, OK and Cancel like
+/// the game's own about OpenGL, so reading one off the screen is covered too.
+/// The test's own process stands in for the game.
+#[cfg(windows)]
+#[test]
+fn a_real_ok_cancel_box_is_told_and_does_not_fail_the_launch() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDOK, MB_OKCANCEL, MessageBoxW, PostMessageW, WM_COMMAND,
+    };
+    const TITLE: &str = "Video mode change failure";
+    const TEXT: &str = "The previous attempt to start in OpenGL video mode failed.";
+    let answer = std::thread::spawn(|| {
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (title, text) = (wide(TITLE), wide(TEXT));
+        // SAFETY: both strings end in 0 and outlive the call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OKCANCEL,
+            )
+        }
+    });
+    let pid = std::process::id();
+    let on_screen = || {
+        native::sys::dialogs::error_dialogs(&[pid], &[])
+            .into_iter()
+            .find(|d| d.title == TITLE && d.lines.iter().any(|l| l == TEXT))
+    };
+    let give_up = Instant::now() + Duration::from_secs(20);
+    let shown = loop {
+        if let Some(shown) = on_screen() {
+            break shown;
+        }
+        assert!(Instant::now() < give_up, "the box never came up");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![GameAndParent {
+            game: GameProcess { pid, started: 200 },
+            parent: Some(LAUNCHER),
+        }],
+        launcher_running: true,
+        shown: vec![shown.clone()],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.steps_run, vec![vec![Step::LogBox, Step::Tell]]);
+    assert!(!env.launch_failed);
+
+    // SAFETY: posting to a window handle; a stale one just fails.
+    unsafe { PostMessageW(shown.window as _, WM_COMMAND, IDOK as usize, 0) };
+    assert_eq!(answer.join().expect("the box's thread"), IDOK);
+    assert!(on_screen().is_none());
+}
+
 /// #1726: a box that did end the game fails the launch once the game is gone.
 #[test]
 fn a_game_that_closes_after_its_box_fails_the_launch() {
