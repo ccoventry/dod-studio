@@ -186,11 +186,13 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
 }
 
 /// #1918 review: the footer and the room made before a batch copy the rows
-/// out with `takes_in`, which hands each its Render Settings rate (`fps`),
-/// never the row's `take_fps`, so `native` decides the rate the render
-/// reads at. A finished row needs no room.
+/// out with `takes_in`, which hands each the rate its render is given
+/// (`render_rate`: the batch's when known, else Render Settings'), so both
+/// are worked out for the frames the render reads. A take whose own file
+/// has a rate is still read at that one, which `native` decides
+/// (`take_meta::render_fps`). A finished row needs no room.
 #[test]
-fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
+fn takes_in_hands_each_row_the_rate_its_render_is_given() {
     let manager = RenderManager::new();
     let mut rendering = ended_job(100, Some(60), false);
     rendering.fps = 300;
@@ -199,7 +201,7 @@ fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
     *lock_or_recover(&manager.jobs) = vec![rendering, finished];
     let takes = manager.takes_in(&["Queued", "Rendering"]);
     assert_eq!(takes.len(), 1, "a finished row needs no room");
-    assert_eq!(takes[0].fps, 300, "Render Settings' rate, not the batch's");
+    assert_eq!(takes[0].fps, 60, "the batch's rate, not Render Settings'");
 }
 
 /// Segment room is only planned for when the setting is on and an

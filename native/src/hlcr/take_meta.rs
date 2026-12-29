@@ -20,9 +20,9 @@
 //! this exact bug reintroduced one level up.
 //!
 //! **The render follows it.** A frame sequence is read at the rate the take's
-//! own file records (`render_fps`); Render Settings' Source FPS is only the
-//! fallback for a take without one, and the render row and the activity log
-//! say which was used. #14 first kept this advisory, out of worry that a moved
+//! own file records (`render_fps`). Its batch's rate when Studio knows it,
+//! then Render Settings' Source FPS, stand in for a take without one, and the
+//! render row and the activity log say which was used. #14 first kept this advisory, out of worry that a moved
 //! or hand-assembled folder would carry the wrong number; the file is per take
 //! and the walk stops two folders up, so it describes the frames beside it,
 //! and a fixed 300 made every take captured at another rate the wrong speed.
@@ -425,8 +425,9 @@ pub fn recorded_fps(take_folder: &Path) -> Option<u32> {
 }
 
 /// The rate a render reads a take's frames at, and whether it is the take's
-/// own: the recorded capture rate when there is one, else `setting` (Render
-/// Settings' Source FPS).
+/// own: the recorded capture rate when there is one, else `setting` (the rate
+/// the render is given: its batch's when known, else Render Settings' Source
+/// FPS).
 pub fn render_fps(take_folder: &Path, setting: u32) -> (u32, bool) {
     match recorded_fps(take_folder) {
         Some(fps) => (fps, true),

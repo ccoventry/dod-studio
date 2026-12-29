@@ -82,8 +82,8 @@ pub struct RenderBatchPayload {
     pub fps: u32,
     /// The rate the batch captured these takes at, from a caller that knows
     /// it (a render started while the batch still runs, Finish Clips): a take
-    /// whose own `dodstudio_take.json` is not written yet is logged at it
-    /// (#2010).
+    /// whose own `dodstudio_take.json` is not written yet is rendered and
+    /// logged at it (#2010).
     #[serde(default)]
     pub capture_fps: Option<u32>,
     /// Only the FFmpeg for a state before Settings load; Settings' own is

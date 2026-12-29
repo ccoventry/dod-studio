@@ -87,7 +87,7 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
 /// above, which also caps the learned figure. For the Render footer's
 /// whole-queue "Required (Estimated)" figure (called for every
 /// Queued/Rendering job) and the room made before a batch. `setting_fps` is
-/// Render Settings' Source FPS: the rate is the one the render reads the
+/// the one its render is given: the rate is the one the render reads the
 /// frames at (`take_meta::render_fps`), decided here so no caller decides
 /// it its own way (#1918).
 pub fn job_reservation_estimate(
