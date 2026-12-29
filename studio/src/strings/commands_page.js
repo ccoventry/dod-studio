@@ -176,7 +176,7 @@ const COMMANDS = {
   mirv_fov: {
     title: 'Field of view', what: "HLAE's setting for how wide the view is. Higher shows more and makes everything smaller.",
     values: ['90', '100', '110'], defaultText: "The game's own, 90",
-    lines: ["Back to the game's own", 'Let a sniper scope zoom in while it is set'], note: "While it's set, even to 90, a sniper scope doesn't zoom in unless you add the second line above. Any number from 1 to 179 works.",
+    lines: ["Back to the game's own", 'Let a sniper scope zoom in while it is set'], note: "While it's set, even to 90, a sniper scope doesn't zoom in unless you add the handleZoom line above. Any number from 1 to 179 works.",
   },
   hud_draw: { title: 'Draw the HUD', what: "The game's switch for the whole HUD: crosshair, kill feed, ammo, chat and the rest.", note: 'Off still leaves the scoreboard, the spectator bars, the overview map, the hint box and the menus.' },
   r_drawviewmodel: { title: 'Draw the gun', what: "The game's switch for the gun in first person." },
