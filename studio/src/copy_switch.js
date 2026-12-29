@@ -22,7 +22,7 @@ const ONLY_IT = 'only it';
 const BOTH = 'both';
 
 /** What betterCopyOf's answers go by: they are worked out again when one of these changes. */
-const shapeOf = (demos) => demos.flatMap((d) => [d, d.streaks, d.missing, d.damage, d.playback_frames, d.path, d.file_tail]);
+const shapeOf = (demos) => demos.flatMap((d) => [d, d.streaks, d.missing, d.damage, d.playback_frames, d.path, d.file_tail, d.file_full]);
 const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**

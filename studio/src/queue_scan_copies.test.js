@@ -88,11 +88,20 @@ describe('a scan and copies of one recording', () => {
   it('adds a demo with a row\'s size, start and end that the scan read whole and found to differ', async () => {
     const alike = { file_key: '10-aa', file_tail: 'e1' };
     const [whole, stick] = [{ ...demoOf('whole', [1, 2]), ...alike }, { ...demoOf('stick', [1]), ...alike }];
-    h.outcome = { demos: [stick], unchanged: 0, copies: [], differing: [{ path: stick.path, other: whole.path }], cancelled: false };
+    h.outcome = { demos: [stick], unchanged: 0, copies: [], differing: [{ path: stick.path, other: whole.path.toUpperCase(), path_holds: 's', other_holds: 'w' }], cancelled: false };
     const t = make([whole]);
     await t.scan.triggerAutoScan([stick.path], { pickedFiles: true });
     expect(t.demos).toEqual([whole, stick]);
     expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+    expect(t.demos.map((d) => d.file_full)).toEqual(['w', 's']);
+
+    // Scanned again alone, the row keeps it, unless its file is another one now.
+    for (const [now, kept] of [[{}, 's'], [{ file_tail: 'e2' }, undefined]]) {
+      h.outcome = { demos: [{ ...demoOf('stick', [1]), ...alike, ...now }], unchanged: 0, copies: [], cancelled: false };
+      await t.scan.triggerAutoScan([stick.path]);
+      expect(t.demos[1].file_full).toBe(kept);
+      t.demos[1].file_full = 's';
+    }
   });
 
   it('counts no demo it left out as added before a cancel', async () => {

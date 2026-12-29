@@ -5,8 +5,11 @@
 // The backend reads and compares them (native::moved_demos::KnownDemo); a row
 // from a project saved before ends were has no `file_tail`, and goes by its
 // key alone, or by whether the scan read a file cut off before its end
-// (#2059).
+// (#2059). One damaged in its middle has both and holds something else: a scan
+// that read two such files whole says what each holds (`file_full`, a hash of
+// all of it, #1584), and only their rows have it.
 
+import { pathKey } from './path_display.js';
 import { scannedCutOff } from './repair_view.js';
 
 /** A row as the backend's file checks take it. `path` is the file to look
@@ -28,11 +31,36 @@ export function endsDiffer(a, b) {
   return Boolean(a.file_tail && b.file_tail && a.file_tail !== b.file_tail);
 }
 
+/** Whether both demos were read whole and hold something else. */
+const insidesDiffer = (a, b) => Boolean(a.file_full && b.file_full && a.file_full !== b.file_full);
+
+/** Whether two demos with one key are known not to be one file. */
+export function filesDiffer(a, b) {
+  return endsDiffer(a, b) || insidesDiffer(a, b);
+}
+
 /** Whether one of two demos is a damaged copy of the other and nothing says
- *  which: the same key, ends that differ, and the scan read both without a
- *  fault, or both with one. */
+ *  which: the same key, files that differ after it, and the scan read both
+ *  without a fault, or both with one. */
 export function eitherIsDamaged(a, b) {
-  return Boolean(a.file_key) && a.file_key === b.file_key && endsDiffer(a, b) && !a.damage === !b.damage;
+  return Boolean(a.file_key) && a.file_key === b.file_key && filesDiffer(a, b) && !a.damage === !b.damage;
+}
+
+/** Notes on `demos` what the files hold that a scan read whole and found to
+ *  differ (`ScanOutcome::differing`, `[{ path, other, path_holds, other_holds }]`). */
+export function noteWhatTheyHold(demos, differing) {
+  const holds = new Map((differing || []).flatMap((d) => [[pathKey(d.path), d.path_holds], [pathKey(d.other), d.other_holds]]));
+  if (holds.size === 0) return;
+  demos.forEach((demo) => {
+    const held = holds.get(pathKey(demo.path));
+    if (held) demo.file_full = held;
+  });
+}
+
+/** Gives a demo scanned again what its file held, while it is the same file. */
+export function keepWhatItHeld(demo, previous) {
+  const isSame = ['file_key', 'file_tail', 'modified_unix_secs'].every((key) => (demo[key] ?? null) === (previous[key] ?? null));
+  if (previous.file_full && !demo.file_full && isSame) demo.file_full = previous.file_full;
 }
 
 /**

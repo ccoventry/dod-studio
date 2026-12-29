@@ -66,6 +66,12 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(t.toasts).toHaveLength(1);
     expect(t.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start the same but end differently/);
 
+    const inside = [{ ...whole, file_full: 'w' }, { ...bad, file_tail: 'e1', file_full: 'b' }];
+    const middle = setup(inside);
+    await middle.copies.settleAdded([inside[0]]);
+    expect(middle.names()).toEqual(['m4.dem', 'm4 bad.dem']);
+    expect(middle.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start and end the same but differ in between/);
+
     const known = setup([whole, bad]);
     await known.copies.settleAdded([bad]);
     expect(known.names()).toEqual(['m4.dem', 'm4 bad.dem']);

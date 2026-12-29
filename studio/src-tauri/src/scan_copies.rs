@@ -7,7 +7,7 @@
 //! middle (#1584), unless one is only in the cloud, or can't be read: then
 //! their starts and ends decide.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use native::moved_demos::KnownDemo;
@@ -33,6 +33,9 @@ pub struct CopyOf {
 pub struct ScannedFiles<'k, 'w, 'c> {
     /// The queue's demos by key.
     queued: HashMap<&'k str, Vec<&'k KnownDemo>>,
+    /// Queued demos that nothing is a copy of here, by key: the page decides
+    /// that, and hears of the files that only look like one.
+    left_to_page: HashMap<&'k str, Vec<&'k KnownDemo>>,
     /// The paths of those whose own file this scan reads again: a file with
     /// the key such a row still has is no copy of what it is about to be.
     read_again: HashSet<&'k str>,
@@ -58,6 +61,10 @@ pub struct Copies {
 pub struct DifferingDemos {
     pub path: String,
     pub other: String,
+    /// What each file holds (`WholeFiles::full_hash`), for their rows to keep:
+    /// a project opened later asks again whether one stands in for the other.
+    pub path_holds: String,
+    pub other_holds: String,
 }
 
 /// Whose file a scanned one is.
@@ -91,17 +98,25 @@ impl ScannedFile {
 }
 
 impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
-    /// No files yet, to be added beside the queue's demos.
+    /// No files yet, to be added beside the queue's demos, each with whether
+    /// it is left to the page.
     pub fn beside(
-        demos: impl Iterator<Item = &'k KnownDemo>,
+        demos: impl Iterator<Item = (&'k KnownDemo, bool)>,
         whole: &'w mut WholeFiles<'c>,
     ) -> Self {
         let mut queued: HashMap<&str, Vec<&KnownDemo>> = HashMap::new();
-        for demo in demos.filter(|demo| !demo.file_key.is_empty()) {
-            queued.entry(&demo.file_key).or_default().push(demo);
+        let mut left_to_page = queued.clone();
+        for (demo, is_left) in demos.filter(|(demo, _)| !demo.file_key.is_empty()) {
+            let rows = if is_left {
+                &mut left_to_page
+            } else {
+                &mut queued
+            };
+            rows.entry(&demo.file_key).or_default().push(demo);
         }
         Self {
             queued,
+            left_to_page,
             read_again: HashSet::new(),
             files: Vec::new(),
             first: HashMap::new(),
@@ -139,7 +154,8 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
         if first < at {
             self.files[first].compare();
         }
-        if first < at || of == FileOf::New && self.queued.contains_key(key) {
+        let is_queued = self.queued.contains_key(key) || self.left_to_page.contains_key(key);
+        if first < at || of == FileOf::New && is_queued {
             file.compare();
         }
         self.files.push(file);
@@ -151,7 +167,8 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
     /// of the one at `at` and hold something else, when it or the other is
     /// new: a queued demo is never a copy of another. A queued demo's file can
     /// start in another way than its key says, converted since (#1553): that
-    /// one still goes by its key.
+    /// one still goes by its key, so a damaged copy of what it was converted
+    /// from passes for a copy.
     fn differing_from(&mut self, at: usize) -> Vec<PathBuf> {
         let file = &self.files[at];
         if !file.has_twin {
@@ -162,10 +179,9 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
             (Some(theirs), Some(own)) => own.is(theirs),
             _ => true,
         };
-        let rows = self
-            .queued
-            .get(file.key.as_str())
+        let rows = [&self.queued, &self.left_to_page]
             .into_iter()
+            .filter_map(|rows| rows.get(file.key.as_str()))
             .flatten()
             .filter(|row| is_new && ends_alike(row.file_tail.as_deref()))
             .map(|row| PathBuf::from(&row.path));
@@ -177,7 +193,8 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
             .filter(|(_, other)| is_new || other.of == FileOf::New)
             .filter(|(_, other)| ends_alike(other.end.as_ref().map(DemoEnd::text)))
             .map(|(_, other)| other.path.clone());
-        let others: Vec<PathBuf> = rows.chain(files).collect();
+        // A queued demo whose own file is in the scan is among both.
+        let others: BTreeSet<PathBuf> = rows.chain(files).collect();
         let own = file.path.clone();
         others
             .into_iter()
@@ -223,7 +240,7 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
                     .or_default()
                     .push((file, differing));
             } else {
-                copies.keep(file, differing);
+                copies.keep(&file, differing, self.whole);
             }
         }
         for mut files in same.into_values() {
@@ -244,7 +261,7 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
                     );
                 } else {
                     kept.push((file.path.clone(), file.of));
-                    copies.keep(file, differing);
+                    copies.keep(&file, differing, self.whole);
                 }
             }
         }
@@ -253,14 +270,22 @@ impl<'k, 'w, 'c> ScannedFiles<'k, 'w, 'c> {
 }
 
 impl Copies {
-    fn keep(&mut self, file: ScannedFile, differing: Vec<PathBuf>) {
-        if file.of == FileOf::New {
-            let text = |path: &Path| path.to_string_lossy().into_owned();
-            let pairs = differing.iter().map(|other| DifferingDemos {
-                path: text(&file.path),
-                other: text(other),
-            });
-            self.differing.extend(pairs);
+    fn keep(&mut self, file: &ScannedFile, differing: Vec<PathBuf>, whole: &mut WholeFiles<'_>) {
+        if file.of != FileOf::New {
+            return;
+        }
+        for other in differing {
+            // Both were compared a moment ago.
+            if let (Some(path_holds), Some(other_holds)) =
+                (whole.full_hash(&file.path), whole.full_hash(&other))
+            {
+                self.differing.push(DifferingDemos {
+                    path: file.path.to_string_lossy().into_owned(),
+                    other: other.to_string_lossy().into_owned(),
+                    path_holds,
+                    other_holds,
+                });
+            }
         }
     }
 }
@@ -355,7 +380,7 @@ mod tests {
         let in_cloud = |path: &Path| cloud.iter().any(|name| path.ends_with(name));
         let memory = files[0].0.with_file_name("audit_keys.json");
         let mut whole = WholeFiles::with_cloud(memory, &|| false, Box::new(in_cloud));
-        let mut new = ScannedFiles::beside(known.iter(), &mut whole);
+        let mut new = ScannedFiles::beside(known.iter().map(|k| (k, false)), &mut whole);
         for (path, key) in files {
             new.add_new(path, key);
         }

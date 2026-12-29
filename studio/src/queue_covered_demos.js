@@ -45,7 +45,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
 import { demoJobOf } from './queue_demo_jobs.js';
-import { eitherIsDamaged, knownDemo } from './demo_identity.js';
+import { eitherIsDamaged, endsDiffer, knownDemo } from './demo_identity.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -361,7 +361,7 @@ export function createQueueCoveredDemos({
   }
 
   /** Says which demos just added start the same as another in the queue and
-   *  end differently (#1972): one of the two is a damaged copy, and both have
+   *  end differently (#1972), or differ in between (#1584): one of the two is a damaged copy, and both have
    *  a row since the scan can't tell which. Two the scan read as damaged say
    *  so on their rows. */
   function sayWhichMayBeDamaged(added) {
@@ -370,10 +370,10 @@ export function createQueueCoveredDemos({
     queue.forEach((demo, i) => {
       if (!added.has(demo) || demo.damage) return;
       const other = queue.find((d, j) => (added.has(d) ? j < i : true) && eitherIsDamaged(d, demo));
-      if (other) pairs.push(namesFor({ demo, keepers: [other] }));
+      if (other) pairs.push({ ...namesFor({ demo, keepers: [other] }), endAlike: !endsDiffer(other, demo) });
     });
     if (pairs.length === 0) return;
-    pairs.forEach(({ name, keepers }) => log(S.eitherDamagedLog(name, keepers[0])));
+    pairs.forEach(({ name, keepers, endAlike }) => log(S.eitherDamagedLog(name, keepers[0], endAlike)));
     toast(S.eitherDamagedToast(pairs), 'warning', NAMES_TOAST_MS);
   }
 
