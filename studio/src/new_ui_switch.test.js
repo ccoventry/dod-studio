@@ -3,15 +3,26 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ hookDllOverrideAllowed: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./page_shell.js', () => ({ createPageShell: vi.fn() }));
 vi.mock('./demos_page.js', () => ({ createDemosPage: vi.fn() }));
+vi.mock('./clips_page.js', () => ({ createClipsPage: vi.fn() }));
+vi.mock('./settings_page.js', () => ({ createSettingsPage: vi.fn() }));
+vi.mock('./help_page.js', () => ({ createHelpPage: vi.fn() }));
+vi.mock('./setup_page.js', () => ({ createSetupPage: vi.fn() }));
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createClipsPage } from './clips_page.js';
 import { createDemosPage } from './demos_page.js';
+import { createHelpPage } from './help_page.js';
 import { createPageShell } from './page_shell.js';
+import { createSettingsPage } from './settings_page.js';
+import { createSetupPage } from './setup_page.js';
 import { applyNewUi, projectSummary, readNewUi, startNewUi } from './new_ui_switch.js';
 
 let page;
 let shell;
 let demosPage;
+let clipsPage;
+let order;
+const PAGES = { shell: createPageShell, demos: createDemosPage, clips: createClipsPage, settings: createSettingsPage, help: createHelpPage, setup: createSetupPage };
 const app = () => ({ session: {}, getDemos: () => [], getTakeIndex: () => ({}), persist: vi.fn() });
 
 beforeEach(() => {
@@ -21,10 +32,14 @@ beforeEach(() => {
     '#new-ui-row': { style: { display: 'none' } },
   };
   vi.stubGlobal('document', { querySelector: (s) => page[s] ?? null });
-  shell = { show: vi.fn(), hide: vi.fn() };
-  createPageShell.mockReturnValue(shell);
-  demosPage = { show: vi.fn(), hide: vi.fn() };
-  createDemosPage.mockReturnValue(demosPage);
+  order = [];
+  for (const [name, create] of Object.entries(PAGES)) {
+    create.mockReturnValue({ show: vi.fn(() => order.push(`${name} on`)), hide: vi.fn(() => order.push(`${name} off`)) });
+  }
+  shell = createPageShell();
+  demosPage = createDemosPage();
+  clipsPage = createClipsPage();
+  createPageShell.mockClear();
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -55,6 +70,7 @@ describe('startNewUi', () => {
     expect(page['#new-ui-row'].style.display).toBe('');
     expect(shell.show).toHaveBeenCalledTimes(1);
     expect(demosPage.show).toHaveBeenCalledTimes(1);
+    expect(clipsPage.show).toHaveBeenCalledTimes(1);
   });
 
   it('switching it shows or hides the look, saves and logs', async () => {
@@ -69,9 +85,23 @@ describe('startNewUi', () => {
     expect(shell.hide).toHaveBeenCalledTimes(1);
     expect(demosPage.show).toHaveBeenCalledTimes(1);
     expect(demosPage.hide).toHaveBeenCalledTimes(1);
+    expect(clipsPage.show).toHaveBeenCalledTimes(1);
+    expect(clipsPage.hide).toHaveBeenCalledTimes(1);
     expect(a.persist).toHaveBeenCalledTimes(2);
     expect(logFrontendEvent.mock.calls).toEqual([['New look turned on.'], ['New look turned off.']]);
   });
+});
+
+it('puts each page in the frame once it is there, and takes them out before it', async () => {
+  hookDllOverrideAllowed.mockResolvedValue(true);
+  applyNewUi(false);
+  await startNewUi(app());
+  page['#config-new-ui'].flip();
+  expect(order).toEqual(['shell on', 'demos on', 'clips on', 'settings on', 'help on', 'setup on']);
+  order.length = 0;
+  page['#config-new-ui'].flip();
+  expect(order).toEqual(['setup off', 'help off', 'settings off', 'clips off', 'demos off', 'shell off']);
+  expect(createSetupPage).toHaveBeenCalledWith(shell);
 });
 
 it('projectSummary counts the project’s demos and takes the unsaved mark from the save prompt', () => {

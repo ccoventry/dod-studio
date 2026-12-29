@@ -25,6 +25,7 @@ import { isStalledDemo } from './repair_view.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { clockFloor, durationTextMs } from './time_format.js';
 import { STRINGS } from './strings.js';
+import { isPicked } from './capture_pick.js';
 
 // What Repair first runs on a queue entry: `(demo) => repaired demo entry |
 // true (its copy not added) | false (not repaired)`. Without it, Repair first
@@ -76,7 +77,7 @@ export function copiesInQueue(repaired) {
 }
 
 /** How many of `demo`'s highlights are picked. */
-const pickedCount = (demo) => (demo?.streaks || []).filter((s) => s.selected === true).length;
+const pickedCount = (demo) => (demo?.streaks || []).filter(isPicked).length;
 
 /**
  * What Repair first left out of a batch (#1983): for each demo of `before`

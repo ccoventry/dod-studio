@@ -12,8 +12,8 @@ function selectors(css) {
 }
 
 // With the new look off, none of its stylesheets may paint anything: its classes
-// (`shell-…`, `demos-…`, `demo-card…`) are only in the page while it is on, and every rule on something of
-// today's is under `new-ui`. The switch's own row is the one exception.
+// (`shell-…`, `page-…`, and each page's own) are only in the page while it is on, and every rule on
+// something of today's is under `new-ui`. The switch's own row is the one exception.
 describe('the new look’s stylesheets touch nothing while it is off', () => {
   it('tokens.css sets everything under :root.new-ui', () => {
     expect([...new Set(selectors(read('tokens.css')))]).toEqual([':root.new-ui']);
@@ -26,6 +26,21 @@ describe('the new look’s stylesheets touch nothing while it is off', () => {
 
   it('demos_page.css', () => {
     const loose = selectors(read('demos_page.css')).filter((s) => !/^html\.new-ui\b/.test(s) && !/^\.(demos-|demo-card)/.test(s));
+    expect(loose).toEqual([]);
+  });
+
+  it('clips_page.css', () => {
+    const loose = selectors(read('clips_page.css')).filter((s) => !/^html\.new-ui\b/.test(s) && !/^\.clips?-/.test(s));
+    expect(loose).toEqual([]);
+  });
+
+  it.each([
+    ['page_cards.css', /^\.page-(card|row|link)/],
+    ['settings_page.css', /^\.settings-(page|nav|body)/],
+    ['setup_page.css', /^\.setup-page/],
+    ['help_page.css', /^\.help-(page|moved)/],
+  ])('%s', (file, own) => {
+    const loose = selectors(read(file)).filter((s) => !/^html\.new-ui\b/.test(s) && !own.test(s));
     expect(loose).toEqual([]);
   });
 });

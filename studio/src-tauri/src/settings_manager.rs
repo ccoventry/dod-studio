@@ -354,6 +354,17 @@ pub struct AppSettings {
     /// goes missing later opens the window again.
     #[serde(default)]
     pub setup_dismissed: bool,
+    /// What Studio is used for, Setup's first question in the new look
+    /// (`studio/src/setup_use.js`): "" until it is answered, which only a
+    /// fresh install is. A file from before it reads as "capture": someone
+    /// who already uses Studio is never asked. A string because Rust never
+    /// reads it, and an answer a newer build adds still loads.
+    #[serde(default = "setup_use_of_existing_install")]
+    pub setup_use: String,
+    /// Setup was finished, skipped or left in the new look, which then never
+    /// opens it by itself again. `setup_dismissed` stays today's look's.
+    #[serde(default)]
+    pub setup_closed: bool,
     /// The one-time look at the pinned folders ran (#533): older builds
     /// pinned every folder + Add Folder scanned, and Studio lists them once
     /// so the user can unpin the ones they never chose.
@@ -387,6 +398,15 @@ pub struct AppSettings {
     pub review_fast_forward: bool,
     #[serde(default = "default_review_fast_forward_gap")]
     pub review_fast_forward_gap: i32,
+    /// What Likely Keeps plays (`studio/src/likely_keeps.js`): the kinds
+    /// ticked by id, the fewest kills the first of them takes, and the weapon
+    /// the last one is for.
+    #[serde(default = "default_review_likely_kinds")]
+    pub review_likely_kinds: Vec<String>,
+    #[serde(default = "default_review_likely_min_kills")]
+    pub review_likely_min_kills: u32,
+    #[serde(default = "default_review_likely_weapon")]
+    pub review_likely_weapon: String,
     /// This PC's full-read rate in bytes per second, learned from its own
     /// scans (`studio/src/rescan_estimate.js`, #937); 0 until a scan has read
     /// a demo in full, and the rescan prompt then assumes 3 s per demo.
@@ -430,6 +450,17 @@ fn default_review_order() -> String {
 /// Keep in step with `index.html`'s `#review-fast-forward-gap`.
 fn default_review_fast_forward_gap() -> i32 {
     8
+}
+
+/// The next three keep in step with `studio/src/likely_keeps.js`'s `DEFAULT_LIKELY`.
+fn default_review_likely_kinds() -> Vec<String> {
+    ["kills", "melee", "noscope"].map(String::from).to_vec()
+}
+fn default_review_likely_min_kills() -> u32 {
+    3
+}
+fn default_review_likely_weapon() -> String {
+    "BAR".to_string()
 }
 
 fn default_game_folder() -> String {
@@ -571,6 +602,10 @@ fn default_renders_while_capturing() -> usize {
 fn default_windows_drive_keep_free_gb() -> u64 {
     native::sys::windows_drive::DEFAULT_KEEP_FREE_GB
 }
+pub(crate) fn setup_use_of_existing_install() -> String {
+    "capture".to_string()
+}
+
 fn default_dem_open_target() -> String {
     "analyzer".to_string()
 }
@@ -675,6 +710,8 @@ impl Default for AppSettings {
             demo_rename_lowercase: false,
             audit_look_in_zips: false,
             setup_dismissed: false,
+            setup_use: String::new(),
+            setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
             players: native::player_overrides::PlayerTable::default(),
@@ -684,6 +721,9 @@ impl Default for AppSettings {
             review_tick_yes: true,
             review_fast_forward: true,
             review_fast_forward_gap: default_review_fast_forward_gap(),
+            review_likely_kinds: default_review_likely_kinds(),
+            review_likely_min_kills: default_review_likely_min_kills(),
+            review_likely_weapon: default_review_likely_weapon(),
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
             local_copy_folder: String::new(),

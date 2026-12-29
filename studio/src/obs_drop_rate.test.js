@@ -36,6 +36,13 @@ describe('OBS live drop rate (#172)', () => {
     expect(line.text).toContain("can't draw them in time");
   });
 
+  it('names the place of the setting as the look that shows does', () => {
+    vi.stubGlobal('document', { documentElement: { classList: { contains: () => true } } });
+    const { text } = dropLine(report({ lagging: true }));
+    vi.unstubAllGlobals();
+    expect(text).toContain('(Settings, under OBS)');
+  });
+
   it('at 60 fps or below, does not suggest 60', () => {
     expect(STRINGS.OBS_DROP_RATE.fix(60)).not.toContain('to 60');
     expect(STRINGS.OBS_DROP_RATE.fix(120)).toContain('to 60');
