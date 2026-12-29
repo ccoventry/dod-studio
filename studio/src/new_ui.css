@@ -309,8 +309,26 @@ html.new-ui button.primary-btn {
 
 html.new-ui button.primary-btn:hover:not(:disabled) {
   background: var(--button-hover);
-  border-color: var(--button-hover);
+  border-color: var(--button-line);
   color: var(--button-ink);
+}
+
+/* Half as strong, as base.css has it, its words would be hard to read. */
+html.new-ui button.primary-btn:disabled {
+  border-color: var(--line);
+  background: var(--panel-raised);
+  color: var(--muted);
+  opacity: 1;
+}
+
+html.new-ui button.primary-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* On the banner's yellow the green alone doesn't stand out enough. */
+html.new-ui .analyzer-warning-banner button.primary-btn:not(:disabled) {
+  border-color: var(--button-line);
 }
 
 html.new-ui input[type="checkbox"],

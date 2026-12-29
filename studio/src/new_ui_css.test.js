@@ -66,5 +66,24 @@ describe('a main button of the new look', () => {
     const fill = token(name);
     expect(contrast(fill, token('button-ink'))).toBeGreaterThanOrEqual(4.5);
     ['bg', 'panel', 'accent'].forEach((beside) => expect(contrast(fill, token(beside)), beside).toBeGreaterThanOrEqual(3));
+    // Not a switch that is on.
+    expect(contrast(fill, token('on'))).toBeGreaterThanOrEqual(2.5);
+  });
+
+  it('can be read while it can\'t be pressed', () => {
+    expect(contrast(token('panel-raised'), token('muted'))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([
+    ['new_ui.css', 'html.new-ui button.primary-btn'],
+    ['demos_page.css', 'html.new-ui .demos-review-row #review-highlights-btn'],
+    ['pop_ups.css', 'html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn)'],
+  ])('%s paints it so, under the pointer and when it can\'t be pressed too', (file, button) => {
+    const rule = (state) => read(file).split(`${button}${state} {`)[1].split('}')[0];
+    expect(rule('')).toContain('background: var(--button);');
+    expect(rule('')).toMatch(/[^-]color: var\(--button-ink\);/);
+    expect(rule(':hover:not(:disabled)')).toContain('background: var(--button-hover);');
+    expect(rule(':hover:not(:disabled)')).toContain('var(--button-line)');
+    expect(rule(':disabled')).toMatch(/background: var\(--panel-raised\);\s+color: var\(--muted\);\s+opacity: 1;/);
   });
 });

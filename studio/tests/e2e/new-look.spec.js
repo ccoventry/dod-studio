@@ -76,6 +76,19 @@ test('each line opens its page, is the one marked and names the page on top', as
   await expect(line(page, 'map-lighting')).toHaveAttribute('title', /isn't built yet/);
 });
 
+test('a main button shows the keyboard where it is on a page that isn\'t redrawn, and can be read when it can\'t be pressed', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'auditor').click();
+  const start = page.locator('#run-audit-btn');
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveCSS('opacity', '1');
+  await start.evaluate((button) => { button.disabled = false; });
+  await expect(start).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await page.keyboard.press('Shift');
+  await start.focus();
+  await expect(start).toHaveCSS('outline', 'rgb(229, 239, 234) solid 2px');
+});
+
 test('the sidebar follows a page something else opened', async ({ page }) => {
   await boot(page, { on: true });
   // Any of Studio's own jumps presses today's (hidden) tab, as this does.

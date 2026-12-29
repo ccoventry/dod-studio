@@ -132,6 +132,30 @@ html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn {
   color: var(--text);
 }
 
+html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn:disabled {
+  color: var(--muted);
+}
+
+/* The update window's answer: its two buttons take turns, and today's look has neither
+   as a main button. */
+html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn) {
+  border-color: var(--button);
+  background: var(--button);
+  color: var(--button-ink);
+}
+
+html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn):hover:not(:disabled) {
+  border-color: var(--button-line);
+  background: var(--button-hover);
+}
+
+html.new-ui #update-modal :is(#download-install-update-btn, #restart-to-apply-btn):disabled {
+  border-color: var(--line);
+  background: var(--panel-raised);
+  color: var(--muted);
+  opacity: 1;
+}
+
 html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

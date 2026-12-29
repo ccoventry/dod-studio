@@ -437,6 +437,13 @@ html.new-ui .demos-review-row #review-highlights-btn {
 
 html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled) {
   background: var(--button-hover);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+html.new-ui .demos-review-row #review-highlights-btn:disabled {
+  background: var(--panel-raised);
+  color: var(--muted);
+  opacity: 1;
 }
 
 .demos-review-row .demos-icon-btn {

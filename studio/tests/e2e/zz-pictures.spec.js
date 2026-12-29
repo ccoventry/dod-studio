@@ -44,6 +44,37 @@ test('pictures: Settings and tools', async ({ page }) => {
   await shoot(page, 'setup');
 });
 
+test('pictures: disabled, the banner and a ring', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await bootNewLook(page, { demos: 3 });
+  await line(page, 'hd-textures').click();
+  await quiet(page);
+  await page.keyboard.press('Shift');
+  await page.locator('.primary-btn:visible').first().focus();
+  await shoot(page, 'ring-hd');
+  await line(page, 'blender').click();
+  // The Analyzer's banner on this page: only its colours are looked at.
+  await page.evaluate(() => {
+    const banner = document.createElement('div');
+    banner.className = 'analyzer-warning-banner';
+    banner.innerHTML = '4 minutes of this demo are damaged. <button class="analyzer-damage-repair primary-btn">Repair now</button> <button class="analyzer-damage-repair-split primary-btn">Repair &amp; Split</button>';
+    document.querySelector('#pane-blender').prepend(banner);
+  });
+  await shoot(page, 'banner');
+});
+
+test('pictures: the report and the update', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await bootPopUps(page);
+  await openPopUp(page, 'report');
+  await quiet(page);
+  await shoot(page, 'popup-report');
+  await page.evaluate(() => { document.querySelector('#report-modal').style.display = 'none'; });
+  await openPopUp(page, 'update');
+  await page.evaluate(() => { document.querySelector('#download-install-update-btn').style.display = ''; });
+  await shoot(page, 'popup-update');
+});
+
 test('pictures: pop-ups', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await bootPopUps(page);
