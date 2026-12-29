@@ -60,11 +60,11 @@
 //! the body is a few recorded frames behind the time beside it, and a lookup
 //! next to that time alone missed many of the renders of a moving recorder
 //! (#1765). It goes by the clock of the render that read each view, not by
-//! the view's own time, so how far behind follows the frame rate: up to
-//! 0.02 s rounded up to a whole rendered frame. That is from measuring, not
-//! read in the code that keeps the views: on both builds, in
-//! `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders of a moving
-//! body were at most 32.8 ms behind at 60 frames a second and 23.1-24.5 ms at
+//! the view's own time, so how far behind follows the frame rate: less
+//! than 0.02 s plus one rendered frame (36.7 ms at 60 a second, 28.3 at 120).
+//! That is from measuring, not read in the code that keeps the views: on both
+//! builds, in `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders
+//! of a moving body were at most 32.8 ms behind at 60 frames a second and 23.1-24.5 ms at
 //! 120. The gaps between that demo's frames around 5:16, played through this
 //! rule, give 33.6 and 24.7; by the views' own times it would be 19.5 at both.
 //!
@@ -74,7 +74,11 @@
 //! `test-fixtures/`' two whole demos, each counted as one shake
 //! (`shake_step_probe --hook --playdemo`, `ALWAYS=1`), 5 of 11,998 renders at
 //! 30 frames a second were more than 2 units off (at most 3.7), 4 of 23,995
-//! at 60 (at most 2.9), 1 of 47,994 at 120 and none at 300.
+//! at 60 (at most 2.9), 1 of 47,994 at 120 and none at 300. `viewdemo` isn't
+//! exact there either: it takes the later frame's offset, and the same count
+//! gives at most 5.9 units (28 renders over 2 units at 300 a second, in
+//! `ci_fixture.dem`). Inside the real shakes of the 38 demos below it is never
+//! over 4.
 //!
 //! Checked over 38 POV demos from 25 players (the 36 `solifotw-*` demos,
 //! `ktps9w9-m00cat-clinic-m2-harr-allies` and `wsod25_grp2_h1_stealth`,
@@ -223,10 +227,9 @@ impl Life {
     /// dead frame to the first living one. `viewdemo` hands it over with the
     /// living one's time, so every render with that time is on the way;
     /// `playdemo` draws behind the time it names, so its renders are on the
-    /// way for that long after it. The first render past that has the spawn's
-    /// height, and the state is still at the last blend's; under `playdemo`
-    /// it may also be the last one on the way, as the body can be a rendered
-    /// frame further behind.
+    /// way for longer ([`on_the_way`]). The first render past the way has the
+    /// spawn's height, and the state is still at the last blend's, so it
+    /// counts as on it too.
     fn next(self, time: f32, player: Player) -> (bool, Self) {
         match self {
             Self::Settled => (false, Self::Settled),
@@ -242,7 +245,9 @@ impl Life {
 fn on_the_way(spawn: f32, time: f32, player: Player) -> bool {
     match player {
         Player::Viewdemo => time == spawn,
-        Player::Playdemo => time - spawn < PLAYDEMO_TRAILS_BY + CLOCKS_APART,
+        // The last render on the way is less than that far past the render
+        // that read the spawn, and the next one less than that again.
+        Player::Playdemo => time - spawn < 2.0 * PLAYDEMO_TRAILS_BY + CLOCKS_APART,
     }
 }
 

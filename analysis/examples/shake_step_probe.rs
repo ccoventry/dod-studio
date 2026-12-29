@@ -45,7 +45,9 @@
 //! respawns and steps where few fall inside a real one. `--playdemo` hands
 //! the frames over as `playdemo` does: the newest frame's time and `onground`
 //! with the body and eye blended 0.02 s behind the clock, each view stamped
-//! with the clock of the render that read it; it also counts how often the source of the smoothing changes inside a shake (#1765).
+//! with the clock of the render that read it (measured, see
+//! `stair_smoothing.rs`); it also counts how often the source of the smoothing
+//! changes inside a shake (#1765).
 //!
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
@@ -56,9 +58,10 @@
 //! same one). Where the body moves its place is known without the lookup: for
 //! those renders it also counts the ones off the client's smoothing there, and
 //! says how long the body is behind its frame. Add `--playdemo` for a demo
-//! played that way (#1765): that is then up to 20 ms rounded up to a whole
-//! rendered frame (33 ms at 60 a second, 25 at 120). Renders drawn from the recorded frames (`recorded`) and from the
-//! fallback (`rendered`) are summed up apart. `SHOW=1` prints every render.
+//! played that way (#1765): that is then less than 20 ms plus one rendered
+//! frame (36.7 ms at 60 a second, 28.3 at 120). Renders drawn from the
+//! recorded frames (`recorded`) and from the fallback (`rendered`) are summed
+//! up apart. `SHOW=1` prints every render.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

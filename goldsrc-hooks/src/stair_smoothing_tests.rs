@@ -257,10 +257,10 @@ fn the_playdemo_blend_into_a_respawn_is_not_smoothed() {
     // The renders name the newest frame and draw up to a render more than
     // 0.02 s behind it; the last set's client clock runs 4 ms ahead after
     // the spawn.
-    for (recorded, late) in [(88.0, 0.0), (60.0, 0.0), (60.0, 0.004)] {
+    for (recorded, late) in [(88.0, 0.0), (66.0, 0.0), (60.0, 0.0), (60.0, 0.004)] {
         for fps in [30.0, 60.0, 120.0, 300.0] {
-            for phase in 0..5 {
-                let start = 10.1 + phase as f32 / (5.0 * fps);
+            for phase in 0..20 {
+                let start = 10.1 + phase as f32 / (20.0 * fps);
                 let drawn = playdemo_respawn(recorded, late, fps, start);
                 assert!(
                     drawn.iter().all(|d| *d == 0.0),
