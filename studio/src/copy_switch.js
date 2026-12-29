@@ -109,9 +109,10 @@ export function createCopySwitch({
   }
 
   /** The plan to switch `demo` to `better`, or why not, in words: `{ plan }` or `{ why }`.
-   *  Asked again once the disk was looked at, as the queue can have changed meanwhile. */
-  function planFor(demo, better) {
-    const found = getDemos().includes(demo) ? betterHere(demo) : null;
+   *  Asked again once the disk was looked at, as the queue can have changed meanwhile.
+   *  `known`: betterCopyOf's, for a demo with no highlights to tell a copy by. */
+  function planFor(demo, better, { known: copy = null } = {}) {
+    const found = getDemos().includes(demo) ? betterHere(demo) ?? (copy && betterCopyOf(demo, [demo, copy], new Map(), copy)) : null;
     if (!better || found?.better !== better) return { why: S.SWITCH_NOTHING };
     const why = heldBack(demo) ?? heldBack(better);
     if (why) return { why };
@@ -160,21 +161,19 @@ export function createCopySwitch({
 
   /** Puts `better`, just scanned, in `demo`'s place, or takes it out again: settleCopies'
    *  part in the scan (queue_scan.js). */
-  function settleBrought(demo, better, takeBackMarks) {
+  function settleBrought(demo, better, { takeBackMarks, cancelled }) {
     const name = fileNameOf(better.path);
-    if (!getDemos().includes(demo)) {
-      refuse(demo, S.switchDemoGone(name));
-      return { leftOut: [], replaced: [] };
-    }
     // The scan put it in the list as it was, which may have been looked at this turn.
     checked = null;
-    const { plan, why } = planFor(demo, better);
+    const isHere = getDemos().includes(demo);
+    const { plan, why } = isHere && !cancelled ? planFor(demo, better, { known: better }) : { why: cancelled ? S.SWITCH_CANCELLED : S.switchDemoGone(name) };
     if (plan) {
       makeSwitch(plan, { brought: true });
       return { leftOut: [], replaced: [plan] };
     }
     replaceDemos(getDemos().filter((d) => d !== better));
     takeBackMarks(1);
+    if (why === S.SWITCH_NOTHING) outside.refuse(demo, better.path);
     refuse(demo, why === S.SWITCH_NOTHING ? S.switchNotBetter(name, !!better.damage) : why);
     return { leftOut: [{ demo: better, keepers: [demo], moves: [] }], replaced: [] };
   }
@@ -186,26 +185,38 @@ export function createCopySwitch({
     let settled = null;
     await scan([path], {
       besides: demo,
-      settle: async ([better], { takeBackMarks }) => { settled = settleBrought(demo, better, takeBackMarks); return settled; },
+      settle: async ([better], options) => { settled = settleBrought(demo, better, options); return settled; },
     });
     if (!settled) refuse(demo, S.switchNotScanned(fileNameOf(path)));
-    // Studio knows more of that file now.
-    if (getDemos().includes(demo)) await outside.askAgain(demo);
     return settled?.replaced.length > 0;
   }
 
-  /** Puts the better copy in `demo`'s place. Resolves whether it did. */
-  async function switchCopy(demo) {
-    const found = betterOf(demo);
-    if (found?.outside) return bringIn(demo, found.better.path);
-    let { plan, why } = planFor(demo, found?.better);
-    if (plan) why = await fileTrouble(demo, found.better);
+  /** Switches to the better copy in the project. */
+  async function switchHere(demo, better) {
+    let { plan, why } = planFor(demo, better);
+    if (plan) why = await fileTrouble(demo, better);
     // From here in one turn.
-    if (plan && !why) ({ plan, why } = planFor(demo, found.better));
+    if (plan && !why) ({ plan, why } = planFor(demo, better));
     if (why) return refuse(demo, why);
     makeSwitch(plan);
     return true;
   }
 
-  return { betterOf, switchCopy };
+  // Each demo being switched, with the promise of how it goes.
+  const running = new Map();
+
+  /** Puts the better copy in `demo`'s place. Resolves whether it did; pressed again
+   *  meanwhile, it is the same switch. */
+  function switchCopy(demo) {
+    if (running.has(demo)) return running.get(demo);
+    const found = betterOf(demo);
+    const run = (found?.outside ? bringIn(demo, found.better.path) : switchHere(demo, found?.better)).finally(() => {
+      running.delete(demo);
+      outside.tell();
+    });
+    running.set(demo, run);
+    return run;
+  }
+
+  return { betterOf, switchCopy, isSwitching: (demo) => running.has(demo) };
 }

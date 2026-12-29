@@ -33,8 +33,10 @@ export const BETTER_COPY_STRINGS = {
     KEEP: 'Keep this one',
     KEEP_TITLE: 'Keeps both in the project and doesn\'t say this again for this demo',
     CARD: 'Better copy in the project',
+    KEEP_TITLE_OUTSIDE: 'Leaves the project as it is and doesn\'t say this again for this demo',
     CARD_OUTSIDE: 'Better copy on this PC',
-    CARD_DRIVE_GONE: 'Better copy on another drive',
-    cardTitle: (name) => `${name} is a better copy of this demo. Open this one to switch to it.`,
+    CARD_UNSCANNED: 'Another copy on this PC',
+    CARD_DRIVE_GONE: 'Another copy, on a drive that isn\'t connected',
+    cardTitle: (name, scanned = true) => `${name} ${scanned ? 'is' : 'may be'} a better copy of this demo. Open this one to switch to it.`,
   },
 };

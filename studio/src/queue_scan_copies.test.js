@@ -77,7 +77,9 @@ describe('a scan and copies of one recording', () => {
     const settle = vi.fn(async () => ({ leftOut: [], replaced: [{ demo: stick, keepers: [whole] }] }));
     await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
     expect(h.known.map((d) => d.path)).toEqual([other.path]);
-    expect(settle).toHaveBeenCalledWith([whole], { takeBackMarks: expect.any(Function) });
+    expect(settle).toHaveBeenCalledWith([whole], { takeBackMarks: expect.any(Function), cancelled: false });
+    // Its caller says how it went.
+    expect(showToast).not.toHaveBeenCalled();
     expect(t.demos).toEqual([other, stick, whole]);
     // Any other scan of it still skips it as the same file.
     const plain = make([other, stick], leaveOutAll(stick));

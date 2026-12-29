@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { WORSE } from './better_copy.js';
 import { noticeWords } from './better_copy_notice.js';
 import { betterOutside } from './outside_copy.js';
+import { pathKey } from './path_display.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
 
 const BYTES = 200_000_000;
@@ -15,8 +16,9 @@ const scan = (extra = {}) => ({ lengthSecs: 1000, maps: ['dod_anzio'], damaged: 
 const copy = (name, extra = {}) => ({
   path: `E:\\old\\${name}.dem`, size: BYTES, lengthSecs: 2000, maps: ['dod_anzio'], scan: scan(), driveGone: false, ...extra,
 });
+const queued = (paths) => new Set(paths.map(pathKey));
 const found = (demo, ...copies) => {
-  const answer = betterOutside(demo, copies, [demo.path]);
+  const answer = betterOutside(demo, copies, queued([demo.path]));
   return answer && [answer.better.path.split('\\').at(-1), answer.worse];
 };
 
@@ -52,6 +54,14 @@ describe('a better copy of a demo outside the project (#1584)', () => {
     expect(found(own('short', { no_camera_data: true, stall_stop_secs: 5 }), copy('whole', { scan: scan({ noCameraData: true, stalls: true }) }))).toEqual(['whole.dem', WORSE.SHORTER]);
   });
 
+  it('is one as long without the stall or the missing camera data of this one, once scanned', () => {
+    const same = { lengthSecs: 1000 };
+    expect(found(own('stalls', { stall_stop_secs: 5 }), copy('whole', same))).toEqual(['whole.dem', WORSE.OTHER]);
+    expect(found(own('frozen', { no_camera_data: true }), copy('whole', same))).toEqual(['whole.dem', WORSE.OTHER]);
+    expect(found(own('stalls', { stall_stop_secs: 5 }), copy('whole', { ...same, scan: null }))).toBeNull();
+    expect(found(own('stalls', { stall_stop_secs: 5 }), copy('cut', { lengthSecs: 900 }))).toBeNull();
+  });
+
   it('is never the damaged demo that this one was repaired from', () => {
     const source = { ...copy('stick', { scan: null }), path: 'C:\\demos\\stick.dem' };
     expect(found(own('stick_repaired'), source)).toBeNull();
@@ -60,6 +70,7 @@ describe('a better copy of a demo outside the project (#1584)', () => {
   it('is no repaired copy of a demo that is as long as the whole one', () => {
     expect(found(own('whole'), copy('stick_repaired', { lengthSecs: 1080 }))).toBeNull();
     expect(found(own('short'), copy('stick_repaired'))).toEqual(['stick_repaired.dem', WORSE.SHORTER]);
+    expect(found(own('short_repaired'), copy('stick_repaired'))).toEqual(['stick_repaired.dem', WORSE.SHORTER]);
   });
 
   it('has the same maps, and the original of a Split Maps piece is none', () => {
@@ -74,7 +85,7 @@ describe('a better copy of a demo outside the project (#1584)', () => {
 
   it('is not one of the project, whose own notice it is', () => {
     const demo = own('short');
-    expect(betterOutside(demo, [copy('whole')], [demo.path, 'e:/OLD/whole.dem'])).toBeNull();
+    expect(betterOutside(demo, [copy('whole')], queued([demo.path, 'e:/OLD/whole.dem']))).toBeNull();
   });
 
   it('is one that is there before one on a drive that is not, then a scanned, whole, longer one', () => {
@@ -89,7 +100,7 @@ describe('a better copy of a demo outside the project (#1584)', () => {
 });
 
 describe('what the notice says of a copy outside the project', () => {
-  const words = (demo, other) => noticeWords(demo, betterOutside(demo, [other], []));
+  const words = (demo, other) => noticeWords(demo, betterOutside(demo, [other], new Set()));
 
   it('that it is not in the project, and when nobody scanned it', () => {
     const stick = own('stick', { damage });

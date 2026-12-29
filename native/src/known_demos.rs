@@ -32,6 +32,7 @@ use crate::sys::junction::plain_canonical;
 use hl_demo_auditor::{Stamp, comparable_path};
 use lock_recover::lock_or_recover;
 use std::collections::{HashMap, HashSet};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -77,8 +78,15 @@ struct Known {
 }
 
 impl Known {
+    fn stamp(&self) -> Stamp {
+        Stamp {
+            size: self.size,
+            modified_ns: self.modified_ns,
+        }
+    }
+
     fn has(&self, stamp: Stamp) -> bool {
-        self.size == stamp.size && self.modified_ns == stamp.modified_ns
+        self.stamp() == stamp
     }
 }
 
@@ -112,16 +120,27 @@ fn read_recording(path: &Path) -> Option<Option<String>> {
 }
 
 impl KnownDemos {
+    /// The memory in `file`; empty when it is missing, unreadable or another version's.
     pub fn load(file: &Path) -> Self {
-        let disk = std::fs::read(file)
+        Self::load_to_change(file).unwrap_or_default()
+    }
+
+    /// [`KnownDemos::load`] for writing it back: a file that is there but can't be read
+    /// just now is an error, not an empty memory to write over it.
+    fn load_to_change(file: &Path) -> std::io::Result<Self> {
+        let bytes = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        };
+        let disk = serde_json::from_slice::<OnDisk>(&bytes)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<OnDisk>(&bytes).ok())
             .filter(|d| d.version == VERSION)
             .unwrap_or_default();
-        Self {
+        Ok(Self {
             disk,
             changed: false,
-        }
+        })
     }
 
     /// The entry of the file at `path`, while the file is as it was.
@@ -165,8 +184,12 @@ impl KnownDemos {
         self.changed |= previous != Some(known);
     }
 
-    fn forget(&mut self, key: &str) {
-        self.changed |= self.disk.files.remove(key).is_some();
+    /// Forgets the file `key`, unless it was written again since it was `seen`.
+    fn forget(&mut self, key: &str, seen: &Known) {
+        if self.disk.files.get(key) == Some(seen) {
+            self.disk.files.remove(key);
+            self.changed = true;
+        }
     }
 
     /// Writes the memory to `file` when it changed, through a temporary file.
@@ -187,15 +210,17 @@ impl KnownDemos {
     }
 }
 
+/// Changes the memory in `file` as `change` says, one change at a time.
+fn change(file: &Path, change: impl FnOnce(&mut KnownDemos)) -> std::io::Result<()> {
+    let _one_at_a_time = lock_or_recover(&STORE);
+    let mut known = KnownDemos::load_to_change(file)?;
+    change(&mut known);
+    known.save(file)
+}
+
 /// Writes the demos a scan read to the memory in `file`.
 pub fn remember(file: &Path, demos: Vec<Opened>) -> std::io::Result<()> {
-    if demos.is_empty() {
-        return Ok(());
-    }
-    let _one_at_a_time = lock_or_recover(&STORE);
-    let mut known = KnownDemos::load(file);
-    demos.into_iter().for_each(|demo| known.put(demo));
-    known.save(file)
+    change(file, |known| demos.into_iter().for_each(|d| known.put(d)))
 }
 
 /// A demo of the project, as its row has it.
@@ -215,12 +240,13 @@ pub struct ProjectDemo {
 }
 
 impl ProjectDemo {
-    /// Whether the file is still the one the row was scanned from.
-    fn is_of(&self, stamp: Stamp) -> bool {
+    /// What its scan said, while the file is still the one the row was scanned from.
+    fn scan_of(&self, stamp: Stamp) -> Option<&ScannedAs> {
         const NS_PER_SEC: u64 = 1_000_000_000;
-        let size = self.file_key.as_deref().and_then(|k| k.split_once('-'));
-        size.is_some_and(|(size, _)| size.parse() == Ok(stamp.size))
-            && self.modified_unix_secs == Some(stamp.modified_ns / NS_PER_SEC)
+        let (size, _) = self.file_key.as_deref()?.split_once('-')?;
+        let is_same = size.parse() == Ok(stamp.size)
+            && self.modified_unix_secs == Some(stamp.modified_ns / NS_PER_SEC);
+        self.scan.as_ref().filter(|_| is_same)
     }
 }
 
@@ -252,147 +278,187 @@ pub struct Lookup {
     pub not_saved: Option<std::io::Error>,
 }
 
-/// The other files of each of `demos`' recordings that Studio knows of, from the
-/// memory in `file` and Find by Player's cache in `rosters`. `read_starts`: a
-/// demo whose recording isn't known has its start read, and is remembered with
-/// what its row says.
-pub fn other_copies(
-    file: &Path,
-    rosters: &Path,
-    demos: &[ProjectDemo],
-    read_starts: bool,
-) -> Lookup {
-    let _one_at_a_time = lock_or_recover(&STORE);
-    let mut known = KnownDemos::load(file);
-    let rosters = RosterCache::load(rosters);
-    let mut presence = FilePresence::new();
-    let recordings: Vec<Option<String>> = demos
-        .iter()
-        .map(|demo| recording_of(demo, &mut known, &rosters, &mut presence, read_starts))
-        .collect();
+/// Where [`other_copies`] reads and writes.
+pub struct Stores {
+    /// The memory's file.
+    pub known: PathBuf,
+    /// Find by Player's cache.
+    pub rosters: PathBuf,
+    /// Studio's own folders: the working copies in them (a trimmed or converted
+    /// demo) are cleaned up by Studio and are nobody's better copy.
+    pub own_folders: Vec<PathBuf>,
+}
 
-    let wanted: HashSet<&str> = recordings.iter().flatten().map(String::as_str).collect();
-    let mut found = Found::default();
-    found.look_at(&known, &rosters, &wanted, &mut presence);
-    let forgotten = found.gone.len();
-    found.gone.iter().for_each(|key| known.forget(key));
+impl Stores {
+    pub fn of_studio() -> Self {
+        Self {
+            known: store_file(),
+            rosters: crate::player_search::roster_cache::cache_file(),
+            own_folders: vec![
+                crate::shared::paths::get_appdata_dir(),
+                crate::shared::paths::get_local_appdata_dir(),
+            ],
+        }
+    }
+
+    fn is_own(&self, key: &str) -> bool {
+        self.own_folders
+            .iter()
+            .any(|f| key.starts_with(&format!("{}\\", comparable_path(f))))
+    }
+}
+
+/// The other files of each of `demos`' recordings that Studio knows of, from the
+/// memory and Find by Player's cache. `opened`: the demos were opened, not just
+/// listed. One whose recording isn't known then has its start read and is
+/// remembered with what its row says, and a file as large as it that no scan read
+/// is compared with it ([`Lookup`]'s copies leave out one that is the same).
+pub fn other_copies(stores: &Stores, demos: &[ProjectDemo], opened: bool) -> Lookup {
+    let online_only = |path: &Path| CloudCheck::new().is_online_only(path);
+    look(stores, demos, opened, &online_only)
+}
+
+/// [`other_copies`] with the "is this file only in the cloud" check given. The
+/// memory is read, then the disk looked at, then what that found is written: a drive
+/// that takes long to answer holds nobody else up.
+fn look(
+    stores: &Stores,
+    demos: &[ProjectDemo],
+    opened: bool,
+    online_only: &dyn Fn(&Path) -> bool,
+) -> Lookup {
+    let known = {
+        let _one_at_a_time = lock_or_recover(&STORE);
+        KnownDemos::load(&stores.known)
+    };
+    let mut finder = Finder {
+        rosters: &RosterCache::load(&stores.rosters),
+        known: &known,
+        stores,
+        opened,
+        online_only,
+        presence: FilePresence::new(),
+        by_recording: HashMap::new(),
+        learned: Vec::new(),
+        gone: Vec::new(),
+    };
+    let recordings: Vec<Option<String>> = demos.iter().map(|d| finder.recording_of(d)).collect();
+    finder.look_at(&recordings.iter().flatten().map(String::as_str).collect());
     let copies = demos
         .iter()
         .zip(&recordings)
-        .map(|(demo, recording)| found.beside(demo, recording.as_deref()))
+        .map(|(demo, recording)| finder.beside(demo, recording.as_deref()))
         .collect();
+    let (learned, gone) = (finder.learned, finder.gone);
+    let forgotten = gone.len();
+    let not_saved = if learned.is_empty() && gone.is_empty() {
+        None
+    } else {
+        change(&stores.known, |now| {
+            gone.iter().for_each(|(key, seen)| now.forget(key, seen));
+            learned.into_iter().for_each(|demo| now.put(demo));
+        })
+        .err()
+    };
     Lookup {
         copies,
         forgotten,
-        not_saved: known.save(file).err(),
+        not_saved,
     }
 }
 
-/// Which recording `demo` is, if its file is there and that is known or, with
-/// `read_start`, can be read.
-fn recording_of(
-    demo: &ProjectDemo,
-    known: &mut KnownDemos,
-    rosters: &RosterCache,
-    presence: &mut FilePresence,
-    read_start: bool,
-) -> Option<String> {
-    let path = Path::new(&demo.path);
-    if !presence.drive_answers(path) {
-        return None;
-    }
-    let stamp = hl_demo_auditor::stamp(path)?;
-    let remembered = known
-        .at(path, stamp)
-        .map(|k| k.recording.clone())
-        .or_else(|| rosters.recording_of(path, stamp));
-    let recording = match remembered {
-        Some(recording) => recording,
-        // Reading one that is only in the cloud would download it.
-        None if read_start && !CloudCheck::new().is_online_only(path) => read_recording(path)?,
-        _ => return None,
-    };
-    known.put(Opened {
-        path: path.to_path_buf(),
-        stamp,
-        recording: recording.clone(),
-        scan: demo.scan.clone().filter(|_| demo.is_of(stamp)),
-    });
-    recording
-}
-
-/// The files of the recordings asked about.
-#[derive(Default)]
-struct Found {
-    /// By recording key; each file with its [`comparable_path`].
+/// One lookup: what it reads, and what it found.
+struct Finder<'a> {
+    known: &'a KnownDemos,
+    rosters: &'a RosterCache,
+    stores: &'a Stores,
+    opened: bool,
+    online_only: &'a dyn Fn(&Path) -> bool,
+    presence: FilePresence,
+    /// The files by recording key, each with its [`comparable_path`].
     by_recording: HashMap<String, Vec<(String, OtherCopy)>>,
-    /// The remembered files that are gone or changed.
-    gone: Vec<String>,
+    /// Files to remember, with what was learned of them.
+    learned: Vec<Opened>,
+    /// The remembered files that are gone or changed, as they were seen.
+    gone: Vec<(String, Known)>,
 }
 
-impl Found {
+impl Finder<'_> {
+    /// Which recording `demo` is, if its file is there and that is known or, for an
+    /// opened one, can be read.
+    fn recording_of(&mut self, demo: &ProjectDemo) -> Option<String> {
+        let path = Path::new(&demo.path);
+        if !self.presence.drive_answers(path) {
+            return None;
+        }
+        let stamp = hl_demo_auditor::stamp(path)?;
+        let entry = self.known.at(path, stamp);
+        let remembered = entry
+            .map(|k| k.recording.clone())
+            .or_else(|| self.rosters.recording_of(path, stamp));
+        let recording = match remembered {
+            Some(recording) => recording,
+            // Reading one that is only in the cloud would download it.
+            None if self.opened && !(self.online_only)(path) => read_recording(path)?,
+            _ => return None,
+        };
+        let scan = demo.scan_of(stamp);
+        if entry.is_none_or(|k| scan.is_some() && k.scan.as_ref() != scan) {
+            self.learned.push(Opened {
+                path: path.to_path_buf(),
+                stamp,
+                recording: recording.clone(),
+                scan: scan.cloned(),
+            });
+        }
+        recording
+    }
+
     /// Gathers the files of the `wanted` recordings, each looked at on disk.
-    fn look_at(
-        &mut self,
-        known: &KnownDemos,
-        rosters: &RosterCache,
-        wanted: &HashSet<&str>,
-        presence: &mut FilePresence,
-    ) {
-        for (key, entry) in &known.disk.files {
+    fn look_at(&mut self, wanted: &HashSet<&str>) {
+        for (key, entry) in &self.known.disk.files {
             let Some(recording) = entry.recording.as_deref().filter(|r| wanted.contains(r)) else {
                 continue;
             };
-            let copy = OtherCopy {
-                path: entry.path.clone(),
-                size: entry.size,
-                length_secs: entry.scan.as_ref().and_then(|s| s.length_secs),
-                maps: entry
-                    .scan
-                    .as_ref()
-                    .map_or_else(Vec::new, |s| s.maps.clone()),
-                scan: entry.scan.clone(),
-                drive_gone: false,
-            };
-            let path = Path::new(&entry.path);
-            match on_disk(path, |stamp| entry.has(stamp), presence) {
-                OnDrive::There => self.add(recording, key, copy),
-                OnDrive::DriveGone => self.add(
-                    recording,
-                    key,
-                    OtherCopy {
-                        drive_gone: true,
-                        ..copy
-                    },
-                ),
-                OnDrive::Gone => self.gone.push(key.clone()),
+            let on_drive = on_disk(Path::new(&entry.path), entry.stamp(), &mut self.presence);
+            if matches!(on_drive, OnDrive::Gone) {
+                self.gone.push((key.clone(), entry.clone()));
             }
+            let scan = entry.scan.clone();
+            self.add(
+                recording,
+                key,
+                on_drive,
+                OtherCopy {
+                    path: entry.path.clone(),
+                    size: entry.size,
+                    length_secs: scan.as_ref().and_then(|s| s.length_secs),
+                    maps: scan.as_ref().map_or_else(Vec::new, |s| s.maps.clone()),
+                    scan,
+                    drive_gone: false,
+                },
+            );
         }
-        for file in rosters.files_of(wanted) {
+        for file in self.rosters.files_of(wanted) {
             // What a scan said is worth more than the roster's quick read.
-            if self.has_scanned(file.recording, file.path) {
+            if self.has_scanned(file.recording, file.key) {
                 continue;
             }
-            let path = PathBuf::from(file.path);
-            let drive_gone = match on_disk(&path, |stamp| stamp == file.stamp, presence) {
-                OnDrive::There => false,
-                OnDrive::DriveGone => true,
-                OnDrive::Gone => continue,
-            };
+            let path = file
+                .path
+                .map_or_else(|| shown(Path::new(file.key)), str::to_string);
+            let on_drive = on_disk(Path::new(&path), file.stamp, &mut self.presence);
             self.add(
                 file.recording,
-                file.path,
+                file.key,
+                on_drive,
                 OtherCopy {
-                    path: if drive_gone {
-                        file.path.to_string()
-                    } else {
-                        shown(&path)
-                    },
+                    path,
                     size: file.stamp.size,
                     scan: None,
                     length_secs: file.length_secs,
                     maps: file.maps.to_vec(),
-                    drive_gone,
+                    drive_gone: false,
                 },
             );
         }
@@ -406,26 +472,104 @@ impl Found {
             .any(|(other, copy)| other == key && copy.scan.is_some())
     }
 
-    /// One file once: a later look at it, with more to say, replaces the first.
-    fn add(&mut self, recording: &str, key: &str, copy: OtherCopy) {
+    /// Adds a file that is there, or whose drive isn't. One file once: a later look at
+    /// it, with more to say, replaces the first.
+    fn add(&mut self, recording: &str, key: &str, on_drive: OnDrive, copy: OtherCopy) {
+        let drive_gone = match on_drive {
+            OnDrive::There => false,
+            OnDrive::DriveGone => true,
+            OnDrive::Gone | OnDrive::Unknown => return,
+        };
+        if self.stores.is_own(key) {
+            return;
+        }
         let files = self.by_recording.entry(recording.to_string()).or_default();
         files.retain(|(other, _)| other != key);
-        files.push((key.to_string(), copy));
+        files.push((key.to_string(), OtherCopy { drive_gone, ..copy }));
     }
 
     /// The files of `recording` other than `demo`'s own, by path.
-    fn beside(&self, demo: &ProjectDemo, recording: Option<&str>) -> Vec<OtherCopy> {
+    fn beside(&mut self, demo: &ProjectDemo, recording: Option<&str>) -> Vec<OtherCopy> {
         let own = comparable_path(Path::new(&demo.path));
-        let mut copies: Vec<OtherCopy> = recording
-            .and_then(|r| self.by_recording.get(r))
+        let files = recording.and_then(|r| self.by_recording.get(r));
+        let mut copies: Vec<OtherCopy> = files
             .into_iter()
             .flatten()
             .filter(|(key, _)| *key != own)
             .map(|(_, copy)| copy.clone())
             .collect();
+        copies.retain(|copy| !self.may_be_same_file(demo, recording, copy));
         copies.sort_by(|a, b| a.path.cmp(&b.path));
         copies
     }
+
+    /// Whether `copy`, a file no scan read, is or may be a byte for byte copy of `demo`,
+    /// or `demo` itself by another path: as damaged as it is, and no better. Told by
+    /// their contents, as a copy damaged in its middle has the size, start and end of the
+    /// whole demo. Two that differ do so early on or at the damage; two that don't are
+    /// read once, as the copy is then remembered with the demo's own scan.
+    fn may_be_same_file(
+        &mut self,
+        demo: &ProjectDemo,
+        recording: Option<&str>,
+        copy: &OtherCopy,
+    ) -> bool {
+        let (own, other) = (Path::new(&demo.path), Path::new(&copy.path));
+        if copy.scan.is_some() || copy.drive_gone {
+            return false;
+        }
+        let Some(stamp) = hl_demo_auditor::stamp(own).filter(|s| s.size == copy.size) else {
+            return false;
+        };
+        if !self.opened || (self.online_only)(own) || (self.online_only)(other) {
+            return true;
+        }
+        // Before the read: a file written meanwhile isn't the one compared.
+        let other_stamp = hl_demo_auditor::stamp(other);
+        match (same_contents(own, other), other_stamp) {
+            (Ok(false), _) => false,
+            (Ok(true), Some(other_stamp)) => {
+                if let Some(scan) = demo.scan_of(stamp) {
+                    self.learned.push(Opened {
+                        path: other.to_path_buf(),
+                        stamp: other_stamp,
+                        recording: recording.map(str::to_string),
+                        scan: Some(scan.clone()),
+                    });
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Whether two files hold the same bytes, read side by side up to the first difference.
+fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
+    const CHUNK: usize = 1024 * 1024;
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut from_a, mut from_b) = (vec![0; CHUNK], vec![0; CHUNK]);
+    loop {
+        let read = read_full(&mut a, &mut from_a)?;
+        if read != read_full(&mut b, &mut from_b)? || from_a[..read] != from_b[..read] {
+            return Ok(false);
+        }
+        if read < CHUNK {
+            return Ok(true);
+        }
+    }
+}
+
+/// Fills `into` as far as the file goes; how many bytes that was.
+fn read_full(file: &mut std::fs::File, into: &mut [u8]) -> std::io::Result<usize> {
+    let mut read = 0;
+    while read < into.len() {
+        match file.read(&mut into[read..])? {
+            0 => break,
+            n => read += n,
+        }
+    }
+    Ok(read)
 }
 
 /// Where a remembered file is now.
@@ -434,22 +578,29 @@ enum OnDrive {
     There,
     /// Its drive isn't.
     DriveGone,
-    /// Deleted, moved or changed.
+    /// Deleted from its folder, or changed.
     Gone,
+    /// It couldn't be asked about, or its whole folder isn't there: another stick can
+    /// have its drive letter. Not said, and not forgotten.
+    Unknown,
 }
 
-fn on_disk(path: &Path, is_same: impl Fn(Stamp) -> bool, presence: &mut FilePresence) -> OnDrive {
+fn on_disk(path: &Path, was: Stamp, presence: &mut FilePresence) -> OnDrive {
     if !presence.drive_answers(path) {
         return OnDrive::DriveGone;
     }
-    match hl_demo_auditor::stamp(path) {
-        Some(stamp) if is_same(stamp) => OnDrive::There,
-        _ => OnDrive::Gone,
+    match std::fs::metadata(path) {
+        Ok(_) if hl_demo_auditor::stamp(path) == Some(was) => OnDrive::There,
+        Ok(_) => OnDrive::Gone,
+        Err(e) if e.kind() == ErrorKind::NotFound && path.parent().is_some_and(Path::is_dir) => {
+            OnDrive::Gone
+        }
+        Err(_) => OnDrive::Unknown,
     }
 }
 
-/// `path`, which Find by Player keeps in lower case, as the disk writes it. One
-/// reached through a link keeps the path it was found at.
+/// `path`, which an older Find by Player kept only in lower case, as the disk writes
+/// it. One reached through a link stays as it is.
 fn shown(path: &Path) -> String {
     plain_canonical(path)
         .ok()

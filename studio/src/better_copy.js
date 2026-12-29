@@ -64,9 +64,11 @@ function isWholeBeside(better, demo) {
 }
 
 /** The demos of `demos` that may be copies of `demo`: those that share a highlight with
- *  it, or, for one damaged before its first highlight, its file's size and start. */
-function copiesOf(demo, demos, holders) {
+ *  it, or, for one with none, `known` to be one or, damaged before its first highlight,
+ *  of its file's size and start. */
+function copiesOf(demo, demos, holders, known) {
   if (demo.streaks?.length > 0) return [...new Set(demo.streaks.flatMap((s) => (holders.get(s) || []).map((h) => h.demo)))];
+  if (known) return [known];
   if (!demo.damage) return [];
   return demos.filter((d) => d !== demo && d.file_key === demo.file_key && recordingKind(d) !== null && recordingKind(d) === recordingKind(demo));
 }
@@ -75,14 +77,15 @@ function copiesOf(demo, demos, holders) {
  * The best copy of `demo` in `demos` that is better than it and has all of it the scan
  * could read: `{ better, worse, repaired, moves }`, or null. `worse` is one of WORSE,
  * `repaired` whether the better one is a repaired copy, and `moves` findCoveredDemos'
- * for it. `holders` is copyHolders' answer for `demos`, the slow part.
+ * for it. `holders` is copyHolders' answer for `demos`, the slow part. `known`: one of
+ * `demos` that is known to be of the same recording, whatever its highlights.
  */
-export function betterCopyOf(demo, demos, holders = copyHolders(demos)) {
+export function betterCopyOf(demo, demos, holders = copyHolders(demos), known = null) {
   if (demo.missing || !scanIsCurrent(demo) || !(demo.signon_maps?.length > 0)) return null;
   const none = new Set();
   const isGood = (d) => !d.missing && scanIsCurrent(d) && canStandIn(d, demo, none) && (isWholeCopy(d, demo) || isWholeBeside(d, demo))
     && hasUnread(d, demo) && cutOffMoves(demo, [d], holders) !== null;
-  const copies = copiesOf(demo, demos, holders).filter(isGood);
+  const copies = copiesOf(demo, demos, holders, known).filter(isGood);
   if (copies.length === 0) return null;
   const [better] = copiesBestFirst([demo, ...copies], { gone: none });
   const worse = better === demo ? null : whatIsWorse(demo, better);

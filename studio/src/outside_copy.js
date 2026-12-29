@@ -11,7 +11,7 @@ import { SAME_SHARE, WORSE, isWholeRepairOf, sizeOf } from './better_copy.js';
 import { first, leastOfWhole } from './copy_order.js';
 import { hasUnreadPart } from './covered_demos.js';
 import { lengthSecs } from './demos_page_logic.js';
-import { samePath } from './path_display.js';
+import { pathKey } from './path_display.js';
 import { scannedCutOff } from './repair_view.js';
 import { isNamedPieceOf, isRepairOf, repairedFrom } from './repaired_names.js';
 
@@ -46,19 +46,23 @@ function whatIsWorse(demo, copy, own) {
   if (repaired && !copyRepaired) return secs * demo.tickrate >= leastOfWhole(demo.playback_frames) ? WORSE.REPAIRED : null;
   // A repair adds to the length, so a repaired copy is longer only when this one is short beside the whole.
   const least = copyRepaired && !repaired ? leastOfWhole(secs * demo.tickrate) / demo.tickrate : secs;
-  return least - own > least * SAME_SHARE ? WORSE.SHORTER : null;
+  if (least - own > least * SAME_SHARE) return WORSE.SHORTER;
+  const scan = copy.scan;
+  const hasFault = !!scan && ((demo.no_camera_data === true && !scan.noCameraData) || (demo.stall_stop_secs > 0 && !scan.stalls));
+  return hasFault && !copyRepaired && secs >= own * (1 - SAME_SHARE) ? WORSE.OTHER : null;
 }
 
 /**
  * The best of `copies` (the backend's OtherCopy) that is better than `demo`, as
- * betterCopyOf's answer (`better` is the copy) with `outside` set, or null. `queued` are the project's paths: a copy in it is
- * better_copy.js's. One on a drive that is there comes first, then a scanned one, then one
- * that was never repaired, then the longest.
+ * betterCopyOf's answer with `outside` set (`better` is the copy), or null. `queued` are
+ * the project's paths, as pathKey has them, in a Set: a copy in it is better_copy.js's.
+ * One on a drive that is there comes first, then a scanned one, then one that was never
+ * repaired, then the longest.
  */
 export function betterOutside(demo, copies, queued) {
   const own = lengthSecs([demo]);
   if (demo.missing || own === null) return null;
-  const better = copies.filter((copy) => copy.lengthSecs > 0 && !queued.some((path) => samePath(path, copy.path))
+  const better = copies.filter((copy) => copy.lengthSecs > 0 && !queued.has(pathKey(copy.path))
     // What it was repaired from needed the repair, whatever is known of it.
     && !isRepairOf(demo.path, copy.path) && hasItsMaps(copy, demo) && isFit(copy, demo))
     .map((copy) => ({ better: copy, worse: whatIsWorse(demo, copy, own), repaired: repairedFrom(copy.path) !== null, outside: true }))

@@ -1,7 +1,8 @@
 // better_copy_notice.js
 // The new look's one line over an open demo's highlights when the project (better_copy.js)
-// or this PC (outside_copies.js) has a better copy of it (#1584): that this copy is damaged or shorter, which the
-// other one is and where, "Switch to it" and "Keep this one". Not there otherwise.
+// or this PC (outside_copies.js) has a better copy of it (#1584): that this copy is
+// damaged or shorter, which the other one is and where, "Switch to it" and "Keep this
+// one". Not there otherwise.
 
 import { button, el } from './shell_nodes.js';
 import { lengthSecs } from './demos_page_logic.js';
@@ -29,7 +30,8 @@ export function noticeWords(demo, { better, worse, repaired, outside = false }, 
 
 /**
  * @param {object} copies  queue_covered_demos.js's betterOf(demo), switchCopy(demo), keepCopy(demo),
- *   opened(demos), for the ones on screen, and onOutsideChange(listener).
+ *   isSwitching(demo), opened(demos), for the ones on screen, and onOutsideChange(listener),
+ *   which also hears that a switch ended.
  * @param {object} page
  *   focusAfter(): takes the focus once the notice that had it is gone.
  *   onFilled(saysDamage): told, each time the notices are drawn, whether what they say
@@ -46,6 +48,8 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
   node.append(spoken, boxes);
   let shown = '';
   let open = [];
+  // Each demo that has a notice, with what greys that one's buttons.
+  const setBusy = new Map();
 
   /** Runs `act`, then gives the focus on if the notice it was in went. */
   async function press(act) {
@@ -59,34 +63,28 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
     const text = el('div', 'highlights-better-words');
     text.append(el('p', 'highlights-better-what', words.what), el('p', 'highlights-better-which', words.which));
     const swap = button('highlights-control highlights-better-switch', S.SWITCH, { title: S.SWITCH_TITLE });
-    const keep = button('highlights-better-keep', S.KEEP, { title: S.KEEP_TITLE });
-    // The other copy's file is looked at first, which takes a while on a drive that is
-    // asleep. Not `disabled`, which would drop the focus.
-    const BUSY = outside ? S.SCANNING : S.SWITCHING;
-    const setBusy = (busy) => {
-      swap.textContent = busy ? BUSY : S.SWITCH;
-      [swap, keep].forEach((b) => b.setAttribute('aria-disabled', String(busy)));
-    };
+    const keep = button('highlights-better-keep', S.KEEP, { title: outside ? S.KEEP_TITLE_OUTSIDE : S.KEEP_TITLE });
+    // The other copy is looked at, or scanned, first, which takes a while. Not `disabled`,
+    // which would drop the focus.
+    setBusy.set(demo, (busy) => {
+      swap.textContent = busy ? (outside && S.SCANNING) || S.SWITCHING : S.SWITCH;
+      swap.setAttribute('aria-disabled', String(busy || !!better.driveGone));
+      keep.setAttribute('aria-disabled', String(busy));
+    });
+    if (better.driveGone) swap.title = S.SWITCH_DRIVE_GONE;
     const whenFree = (act) => ({ currentTarget }) => { if (currentTarget.getAttribute('aria-disabled') !== 'true') press(act); };
-    if (better.driveGone) {
-      swap.setAttribute('aria-disabled', 'true');
-      swap.title = S.SWITCH_DRIVE_GONE;
-    }
-    swap.addEventListener('click', whenFree(async () => {
-      setBusy(true);
-      try {
-        await copies.switchCopy(demo);
-      } finally {
-        setBusy(false);
-        // Refused, the other copy may be gone, and the notice with it.
-        // The new look can have been turned off meanwhile, which took the notice out.
-        if (node.isConnected) fill(open);
-      }
+    swap.addEventListener('click', whenFree(() => {
+      const switched = copies.switchCopy(demo);
+      sayBusy();
+      return switched;
     }));
     keep.addEventListener('click', whenFree(() => copies.keepCopy(demo)));
     box.append(text, swap, keep);
     return box;
   }
+
+  /** The buttons of each demo being switched say so, whenever its notice was drawn. */
+  const sayBusy = () => setBusy.forEach((say, demo) => say(copies.isSwitching(demo)));
 
   function fill(demos) {
     open = demos;
@@ -98,9 +96,11 @@ export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
     const now = JSON.stringify(entries.map(({ demo, words }) => [demo.path, words]));
     if (now !== shown) {
       shown = now;
+      setBusy.clear();
       boxes.replaceChildren(...entries.map(({ demo, found, words }) => notice(demo, words, found)));
       spoken.textContent = entries.map(({ words }) => `${words.what} ${words.which}`).join(' ');
     }
+    sayBusy();
     onFilled(demos.length === 1 && entries.length === 1 && !!demos[0].damage);
   }
 

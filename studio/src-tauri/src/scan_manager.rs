@@ -1136,8 +1136,9 @@ pub async fn scan_directory_impl(
                         });
 
                         if let Some(demo) = &serialized {
-                            lock_or_recover(opened)
-                                .extend(known_before.opened(file, scanned_as(demo)));
+                            // Read before the lock: the workers share it.
+                            let read = known_before.opened(file, scanned_as(demo));
+                            lock_or_recover(opened).extend(read);
                             found.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                         lock_or_recover(slots)[idx] = serialized;

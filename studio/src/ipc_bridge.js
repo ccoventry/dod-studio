@@ -168,8 +168,8 @@ export async function scanDirectory(scanId, scanPaths, known = [], workers = und
 /** For each of `demos` (outside_copies.js's), in order, the other files of its recording
  *  that Studio knows of (#1584); null when that couldn't be asked. No toast: only a hint
  *  goes missing. */
-export async function otherDemoCopies(demos, readStarts) {
-  return invoke("other_demo_copies", { demos, readStarts })
+export async function otherDemoCopies(demos, opened) {
+  return invoke("other_demo_copies", { demos, opened })
     .catch((err) => {
       console.error("IPC Execution Error (other_demo_copies):", err);
       return null;

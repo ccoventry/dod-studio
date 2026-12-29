@@ -1,12 +1,12 @@
 // outside_copies.js
 // Asks the backend which other copies of the project's demos are on this PC (#1584,
 // native::known_demos) and keeps the answers while a list is drawn over and over. A demo
-// on the list is only looked up; an open one also has its start read when Studio doesn't
-// know it yet. Only the new look says any of it: nothing is asked until it asks.
+// on the list is only looked up; for an open one the backend also reads what it has to. Only the new look says any of it: nothing is asked until it asks.
 
 import { otherDemoCopies } from './ipc_bridge.js';
 import { betterOutside } from './outside_copy.js';
 import { lengthSecs } from './demos_page_logic.js';
+import { pathKey } from './path_display.js';
 import { scanIsCurrent } from './scan_version.js';
 
 /** `demo`'s row as the backend's ProjectDemo. */
@@ -34,25 +34,54 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
   let gathered = [];
   let open = [];
   const listeners = new Set();
+  // Copies that a scan showed to be no better than their demo, by its object: not said
+  // again while Studio is open.
+  const refused = new WeakMap();
+  // betterOutside's answers and what they went by. Every card of a draw asks, and each
+  // mark draws the list again.
+  let known = { shape: [], paths: new Set(), better: new WeakMap() };
+  // Checked once a turn, as the queue changes between turns, or with its list of demos.
+  let checked = null;
 
-  /** The better copy outside the project, as far as is known now (betterOutside's), or null. */
-  function known(demo) {
-    const copies = answers.get(demo);
-    return copies?.length ? betterOutside(demo, copies, getDemos().map((d) => d.path)) : null;
+  function answersNow() {
+    const demos = getDemos();
+    if (checked === demos) return known;
+    checked = demos;
+    queueMicrotask(() => { checked = null; });
+    const shape = demos.flatMap((d) => [d, d.path, d.missing, d.damage, d.playback_frames]);
+    if (shape.length !== known.shape.length || shape.some((x, i) => x !== known.shape[i])) {
+      known = { shape, paths: new Set(demos.map((d) => pathKey(d.path))), better: new WeakMap() };
+    }
+    return known;
   }
 
-  async function askAbout(demos, readStarts) {
+  /** The better copy outside the project, as far as is known now (betterOutside's), or null. */
+  function betterKnown(demo) {
+    const copies = answers.get(demo);
+    if (!copies?.length) return null;
+    const { paths, better } = answersNow();
+    if (!better.has(demo)) {
+      const no = refused.get(demo);
+      better.set(demo, betterOutside(demo, no ? copies.filter((copy) => !no.has(copy.path)) : copies, paths));
+    }
+    return better.get(demo);
+  }
+
+  const tell = () => listeners.forEach((listener) => listener());
+
+  async function askAbout(demos, opened) {
     demos.forEach((demo) => asking.add(demo));
-    const found = await ask(demos.map(projectDemo), readStarts);
+    const found = await ask(demos.map(projectDemo), opened);
     demos.forEach((demo) => asking.delete(demo));
-    const said = (demo) => JSON.stringify(known(demo));
+    const said = (demo) => JSON.stringify(betterKnown(demo));
     const changed = demos.filter((demo, i) => {
       const before = said(demo);
       // Not answered: as if there were none, until it is opened.
       answers.set(demo, found?.[i] ?? []);
+      known.better.delete(demo);
       return said(demo) !== before;
     });
-    if (changed.length > 0) listeners.forEach((listener) => listener());
+    if (changed.length > 0) tell();
   }
 
   // A list's demos all in one go, once the turn that draws it is over.
@@ -70,7 +99,9 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
 
   // A drive that wasn't there may be now.
   target.addEventListener('focus', () => {
-    const again = getDemos().filter((demo) => answers.get(demo)?.some((copy) => copy.driveGone));
+    // Nobody listens with the new look off.
+    if (listeners.size === 0) return;
+    const again = getDemos().filter((demo) => !asking.has(demo) && answers.get(demo)?.some((copy) => copy.driveGone));
     if (again.length > 0) askAbout(again, false);
   });
 
@@ -78,17 +109,22 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     /** The better copy of `demo` that Studio knows of, or null; asks when it hasn't yet. */
     betterOf(demo) {
       if (!answers.has(demo) && !asking.has(demo)) askSoon(demo);
-      return known(demo);
+      return betterKnown(demo);
     },
-    /** `demos` are the open ones: asked again as they are opened, their starts read when
-     *  Studio doesn't know them yet. */
+    /** `demos` are the open ones: asked about again as they are opened, with what the
+     *  backend reads only then. */
     opened(demos) {
       if (demos.length === open.length && demos.every((demo, i) => demo === open[i])) return;
       open = [...demos];
       if (open.length > 0) askAbout(open, true);
     },
-    askAgain: (demo) => askAbout([demo], true),
-    /** Calls `listener` when an answer changed; returns what stops that. */
+    /** The copy at `path` turned out no better than `demo`. */
+    refuse(demo, path) {
+      refused.set(demo, new Set([...(refused.get(demo) ?? []), path]));
+      known.better.delete(demo);
+    },
+    tell,
+    /** Calls `listener` when an answer changed, or tell() says so; returns what stops that. */
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

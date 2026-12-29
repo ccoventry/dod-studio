@@ -36,13 +36,42 @@ impl Library {
         remember(&self.file(), vec![opened]).unwrap();
     }
 
-    fn look(&self, demo: &ProjectDemo, read_starts: bool) -> Lookup {
-        other_copies(
-            &self.file(),
-            &self.rosters(),
+    fn stores(&self) -> Stores {
+        Stores {
+            known: self.file(),
+            rosters: self.rosters(),
+            own_folders: vec![self.dir.path().join("own")],
+        }
+    }
+
+    fn look(&self, demo: &ProjectDemo, opened: bool) -> Lookup {
+        self.look_with(demo, opened, &|_| false)
+    }
+
+    fn look_with(
+        &self,
+        demo: &ProjectDemo,
+        opened: bool,
+        online_only: &dyn Fn(&Path) -> bool,
+    ) -> Lookup {
+        look(
+            &self.stores(),
             std::slice::from_ref(demo),
-            read_starts,
+            opened,
+            online_only,
         )
+    }
+
+    /// Has Find by Player search the whole folder.
+    fn search(&self) {
+        let request = crate::player_search::SearchRequest {
+            folders: vec![self.dir.path().to_path_buf()],
+            query: crate::player_search::matching::PlayerQuery::Name("nobody".into()),
+            kinds: Vec::new(),
+            read_cloud_only: false,
+        };
+        let never = AtomicBool::new(false);
+        crate::player_search::search(&request, &self.rosters(), &never, &|_| {});
     }
 
     /// The other copies of the demo at `path`, its start read when it isn't known.
@@ -69,6 +98,17 @@ fn whole() -> ScannedAs {
         length_secs: Some(1500.0),
         maps: vec!["dod_anzio".into()],
         ..ScannedAs::default()
+    }
+}
+
+/// The row of the demo at `path` as this version scanned it.
+fn scanned_row(path: &Path, scan: ScannedAs) -> ProjectDemo {
+    let stamp = hl_demo_auditor::stamp(path).unwrap();
+    ProjectDemo {
+        file_key: Some(format!("{}-abc", stamp.size)),
+        modified_unix_secs: Some(stamp.modified_ns / 1_000_000_000),
+        scan: Some(scan),
+        ..row(path)
     }
 }
 
@@ -116,17 +156,24 @@ fn an_opened_demo_is_remembered_with_what_its_row_says_while_its_file_is_the_one
     let library = Library::new("known_demos_row");
     let full = library.demo("whole.dem", None);
     let cut = library.demo("stick.dem", Some(CUT_AT));
-    let stamp = hl_demo_auditor::stamp(&full).unwrap();
-    let scanned = |size: u64| ProjectDemo {
-        file_key: Some(format!("{size}-abc")),
-        modified_unix_secs: Some(stamp.modified_ns / 1_000_000_000),
-        scan: Some(whole()),
-        ..row(&full)
-    };
+    let now = scanned_row(&full, whole());
+    let later = now.modified_unix_secs.map(|secs| secs + 1);
+    let others = [
+        ProjectDemo {
+            file_key: Some("7-abc".into()),
+            ..now.clone()
+        },
+        ProjectDemo {
+            modified_unix_secs: later,
+            ..now.clone()
+        },
+    ];
 
-    library.look(&scanned(stamp.size + 1), true);
-    assert_eq!(library.beside(&cut)[0].scan, None, "another file's scan");
-    library.look(&scanned(stamp.size), true);
+    for other in others {
+        library.look(&other, true);
+        assert_eq!(library.beside(&cut)[0].scan, None, "another file's scan");
+    }
+    library.look(&now, true);
     assert_eq!(library.beside(&cut)[0].scan, Some(whole()));
     // Opened again from a project an older version scanned: what is known stays.
     library.look(&row(&full), true);
@@ -171,24 +218,70 @@ fn a_file_on_a_drive_that_is_not_there_is_named_and_kept() {
 }
 
 #[test]
+fn a_folder_that_is_not_there_forgets_nothing() {
+    let library = Library::new("known_demos_folder_gone");
+    let cut = library.demo("stick.dem", Some(CUT_AT));
+    std::fs::create_dir(library.dir.path().join("usb")).unwrap();
+    let full = library.demo("usb/whole.dem", None);
+    library.scanned(&full, whole());
+    std::fs::rename(full.parent().unwrap(), library.dir.path().join("away")).unwrap();
+
+    let look = library.look(&row(&cut), true);
+
+    assert!(look.copies[0].is_empty());
+    assert_eq!(look.forgotten, 0);
+    std::fs::rename(library.dir.path().join("away"), full.parent().unwrap()).unwrap();
+    assert_eq!(library.beside(&cut).len(), 1);
+}
+
+#[test]
+fn a_scan_ending_during_a_lookup_waits_for_no_drive_and_loses_nothing() {
+    let library = Library::new("known_demos_meanwhile");
+    let cut = library.demo("stick.dem", Some(CUT_AT));
+    let full = library.demo("whole.dem", None);
+    library.scanned(&full, whole());
+    std::fs::write(&full, b"another file").unwrap();
+    // The lookup asks this between its reads and its write, as a slow drive would.
+    let scan_ends = |_: &Path| {
+        library.demo("whole.dem", None);
+        library.scanned(&full, whole());
+        false
+    };
+
+    let look = library.look_with(&row(&cut), true, &scan_ends);
+
+    assert_eq!(look.not_saved.map(|e| e.to_string()), None);
+    assert_eq!(library.beside(&cut).len(), 1);
+}
+
+#[test]
+fn an_entry_written_since_it_was_seen_is_not_forgotten() {
+    let library = Library::new("known_demos_forget");
+    let full = library.demo("whole.dem", None);
+    library.scanned(&full, whole());
+    let mut known = KnownDemos::load(&library.file());
+    let (key, now) = known.disk.files.iter().next().unwrap();
+    let (key, now) = (key.clone(), now.clone());
+
+    known.forget(
+        &key,
+        &Known {
+            size: 1,
+            ..now.clone()
+        },
+    );
+    assert_eq!(known.disk.files.len(), 1);
+    known.forget(&key, &now);
+    assert!(known.disk.files.is_empty());
+}
+
+#[test]
 fn a_demo_only_find_by_player_read_is_found_by_its_directorys_length() {
     let library = Library::new("known_demos_rosters");
-    let folder = library.dir.path().join("Old League");
-    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(library.dir.path().join("Old League")).unwrap();
     let full = library.demo("Old League/Whole.dem", None);
     let cut = library.demo("stick.dem", Some(CUT_AT));
-    let request = crate::player_search::SearchRequest {
-        folders: vec![folder],
-        query: crate::player_search::matching::PlayerQuery::Name("nobody".into()),
-        kinds: Vec::new(),
-        read_cloud_only: false,
-    };
-    crate::player_search::search(
-        &request,
-        &library.rosters(),
-        &AtomicBool::new(false),
-        &|_| {},
-    );
+    library.search();
 
     let copies = library.beside(&cut);
 
@@ -202,6 +295,72 @@ fn a_demo_only_find_by_player_read_is_found_by_its_directorys_length() {
     let copies = library.beside(&cut);
     assert_eq!(copies.len(), 1);
     assert_eq!(copies[0].scan, Some(whole()));
+}
+
+#[test]
+fn an_identical_copy_nobody_scanned_is_no_other_copy_and_one_damaged_elsewhere_is() {
+    let library = Library::new("known_demos_identical");
+    let damaged = ScannedAs {
+        damaged: true,
+        ..whole()
+    };
+    let mut bytes = crate::test_support::ci_fixture();
+    let full = library.demo("whole.dem", None);
+    let middle = bytes.len() / 2;
+    bytes[middle..middle + 100_000].fill(0);
+    let stick = library.dir.path().join("stick.dem");
+    std::fs::write(&stick, &bytes).unwrap();
+    let backup = library.dir.path().join("backup.dem");
+    std::fs::write(&backup, &bytes).unwrap();
+    library.search();
+    let stick = scanned_row(&stick, damaged.clone());
+
+    // On the list nothing is read, so neither can be told from the demo.
+    assert!(library.look(&stick, false).copies[0].is_empty());
+    let look = library.look(&stick, true);
+    assert_eq!(names(&look.copies[0]), ["whole.dem"]);
+    // The backup is as damaged as the demo, and known to be from then on.
+    let known = KnownDemos::load(&library.file());
+    let stamp = hl_demo_auditor::stamp(&backup).unwrap();
+    let entry = known.at(&backup, stamp).unwrap();
+    assert_eq!(entry.scan, Some(damaged));
+    assert!(entry.recording.is_some());
+    assert!(full.exists());
+}
+
+#[test]
+fn a_file_only_in_the_cloud_is_never_read() {
+    let library = Library::new("known_demos_cloud");
+    let cut = library.demo("stick.dem", Some(CUT_AT));
+    library.scanned(&library.demo("whole.dem", None), whole());
+
+    let look = library.look_with(&row(&cut), true, &|_| true);
+
+    assert!(look.copies[0].is_empty());
+    assert_eq!(KnownDemos::load(&library.file()).disk.files.len(), 1);
+}
+
+#[test]
+fn studios_own_working_copies_are_not_said() {
+    let library = Library::new("known_demos_own");
+    let cut = library.demo("stick.dem", Some(CUT_AT));
+    std::fs::create_dir(library.dir.path().join("own")).unwrap();
+    library.scanned(&library.demo("own/whole_trimmed.dem", None), whole());
+
+    assert!(library.beside(&cut).is_empty());
+}
+
+#[test]
+fn a_scan_of_a_file_that_changed_reads_its_start_again() {
+    let library = Library::new("known_demos_changed");
+    let full = library.demo("whole.dem", None);
+    library.scanned(&full, whole());
+    std::fs::write(&full, b"no demo any more").unwrap();
+
+    library.scanned(&full, whole());
+
+    let known = KnownDemos::load(&library.file());
+    assert_eq!(known.disk.files.values().next().unwrap().recording, None);
 }
 
 #[test]

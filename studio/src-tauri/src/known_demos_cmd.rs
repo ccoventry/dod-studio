@@ -2,7 +2,7 @@
 //! goes in, and the Demos page asks for the other copies of a project's demos.
 
 use crate::scan_manager::SerializedDemo;
-use native::known_demos::{self, Opened, OtherCopy, ProjectDemo, ScannedAs};
+use native::known_demos::{self, Opened, OtherCopy, ProjectDemo, ScannedAs, Stores};
 use native::messages::known_demos as lines;
 
 /// What a scan said of `demo`, as the memory keeps it.
@@ -30,20 +30,19 @@ pub fn remember_scanned(demos: Vec<Opened>) {
 }
 
 /// For each of `demos`, in order, the other files of its recording that Studio
-/// knows of. `read_starts`: a demo not known yet has its start read. Looks at
-/// each such file on disk, which takes a while on a drive that is asleep.
+/// knows of. `opened`: they were opened, not only listed (`known_demos::other_copies`).
+/// Looks at each such file on disk, which takes a while on a drive that is asleep.
 #[tauri::command]
 pub async fn other_demo_copies(
     demos: Vec<ProjectDemo>,
-    read_starts: bool,
+    opened: bool,
 ) -> Result<Vec<Vec<OtherCopy>>, String> {
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let file = known_demos::store_file();
-        let rosters = native::player_search::roster_cache::cache_file();
-        let look = known_demos::other_copies(&file, &rosters, &demos, read_starts);
+        let stores = Stores::of_studio();
+        let look = known_demos::other_copies(&stores, &demos, opened);
         if let Some(e) = &look.not_saved {
-            native::log_markdown(&lines::not_saved(&file.display(), e));
+            native::log_markdown(&lines::not_saved(&stores.known.display(), e));
         }
         native::log_markdown(&lines::looked(
             demos.len(),

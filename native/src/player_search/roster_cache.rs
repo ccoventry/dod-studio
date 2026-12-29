@@ -44,6 +44,9 @@ struct FileEntry {
     modified_ns: u64,
     /// The demo key's text.
     key: String,
+    /// The path as it was found; missing in a file an older version saved.
+    #[serde(default)]
+    path: Option<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -58,7 +61,9 @@ struct OnDisk {
 /// A file of a recording, as a search found it ([`RosterCache::files_of`]).
 pub struct RecordingFile<'a> {
     /// Its [`hl_demo_auditor::comparable_path`].
-    pub path: &'a str,
+    pub key: &'a str,
+    /// Its path as it was found, unless an older version found it.
+    pub path: Option<&'a str>,
     pub stamp: Stamp,
     pub recording: &'a str,
     pub length_secs: Option<f32>,
@@ -110,12 +115,22 @@ impl RosterCache {
             size: stamp.size,
             modified_ns: stamp.modified_ns,
             key: key.to_string(),
+            path: Some(path.display().to_string()),
         };
         let previous = self
             .disk
             .files
             .insert(hl_demo_auditor::comparable_path(path), entry.clone());
         self.changed |= previous != Some(entry);
+    }
+
+    /// Notes how `path`, whose key is known, is spelled, for an older entry.
+    pub fn note_spelling(&mut self, path: &Path) {
+        let key = hl_demo_auditor::comparable_path(path);
+        if let Some(entry) = self.disk.files.get_mut(&key).filter(|e| e.path.is_none()) {
+            entry.path = Some(path.display().to_string());
+            self.changed = true;
+        }
     }
 
     /// The roster read for the demo with `key`.
@@ -137,11 +152,12 @@ impl RosterCache {
         &'a self,
         recordings: &'a HashSet<&str>,
     ) -> impl Iterator<Item = RecordingFile<'a>> {
-        self.disk.files.iter().filter_map(|(path, entry)| {
+        self.disk.files.iter().filter_map(|(key, entry)| {
             let roster = self.roster(&entry.key)?;
             let recording = roster.recording.as_deref()?;
             recordings.contains(recording).then_some(RecordingFile {
-                path,
+                key,
+                path: entry.path.as_deref(),
                 stamp: Stamp {
                     size: entry.size,
                     modified_ns: entry.modified_ns,

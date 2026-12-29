@@ -8,11 +8,10 @@
 // the row's menu presses the bin.
 
 import { button, el } from './shell_nodes.js';
-import { lengthSecs, recorderText, workTitle } from './demos_page_logic.js';
+import { betterCopyText, lengthSecs, recorderText, workTitle } from './demos_page_logic.js';
 import { describeTrackedReasons, queueRecorderOf } from './master_pane.js';
 import { countsSpan } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
-import { fileNameOf } from './path_display.js';
 import { clockLong } from './time_format.js';
 import { STRINGS } from './strings.js';
 
@@ -86,11 +85,6 @@ function warning({ text, title }) {
   return node;
 }
 
-function cardText({ outside, better }) {
-  if (!outside) return STRINGS.BETTER_COPY.CARD;
-  return better.driveGone ? STRINGS.BETTER_COPY.CARD_DRIVE_GONE : STRINGS.BETTER_COPY.CARD_OUTSIDE;
-}
-
 /**
  * @param {object} app  crashedMap(demo) `{ text, title }` for a demo on a map the game
  *   crashed on, or null, and betterOf(demo) better_copy.js's or outside_copy.js's answer for one
@@ -107,7 +101,7 @@ export function createDemoCards({ crashedMap, betterOf }) {
     line.append(...(crashed ? [warning(crashed)] : []), ...rest);
     // The first part's that has one; the open half names each (better_copy_notice.js).
     const found = demos.map(betterOf).find(Boolean);
-    if (found) line.append(warning({ text: cardText(found), title: STRINGS.BETTER_COPY.cardTitle(fileNameOf(found.better.path)) }));
+    if (found) line.append(warning(betterCopyText(found)));
     const file = el('div', 'demo-card-file');
     file.append(...name);
     wrapAtUnderscores(name.at(-1));

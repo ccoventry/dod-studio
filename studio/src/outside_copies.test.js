@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ otherDemoCopies: vi.fn() }));
 
+vi.mock('./outside_copy.js', async (original) => {
+  const real = await original();
+  return { ...real, betterOutside: vi.fn(real.betterOutside) };
+});
+
+import { betterOutside } from './outside_copy.js';
 import { createOutsideCopies } from './outside_copies.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
 
@@ -79,6 +85,53 @@ describe('asking which copies are on this PC (#1584)', () => {
     expect(t.ask).toHaveBeenCalledTimes(2);
   });
 
+  it('asks nothing again on focus while it is still asking, or with nobody listening', async () => {
+    const a = short('a');
+    const t = setup([a], { [a.path]: [longer('whole', { driveGone: true })] });
+    t.names();
+    await turn();
+    const focus = () => t.target.dispatchEvent(new Event('focus'));
+    focus();
+    focus();
+    await turn();
+    expect(t.ask).toHaveBeenCalledTimes(2);
+    t.stop();
+    focus();
+    expect(t.ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('works out each answer once for all the draws of a list, until the project changes', async () => {
+    const [a, b] = [short('a'), short('b')];
+    const t = setup([a, b], { [a.path]: [longer('whole')], [b.path]: [longer('whole')] });
+    t.names();
+    await turn();
+    betterOutside.mockClear();
+    for (let draw = 0; draw < 3; draw++) {
+      t.names();
+      await null;
+    }
+    expect(betterOutside.mock.calls.length).toBeLessThanOrEqual(2);
+    t.demos = [a, { ...short('whole'), path: 'E:\\whole.dem' }];
+    expect(t.names()[0]).toBeNull();
+    t.demos = [a];
+    expect(t.names()).toEqual(['E:\\whole.dem']);
+    a.missing = true;
+    await null;
+    expect(t.names()).toEqual([null]);
+  });
+
+  it('says no more of a copy that turned out no better, for that demo', async () => {
+    const [a, b] = [short('a'), short('b')];
+    const all = [longer('whole'), longer('next', { lengthSecs: 1500 })];
+    const t = setup([a, b], { [a.path]: all, [b.path]: all });
+    t.names();
+    await turn();
+    t.copies.refuse(a, 'E:\\whole.dem');
+    expect(t.names()).toEqual(['E:\\next.dem', 'E:\\whole.dem']);
+    t.copies.refuse(a, 'E:\\next.dem');
+    expect(t.names()).toEqual([null, 'E:\\whole.dem']);
+  });
+
   it('says nothing when the backend cannot answer, or once nobody listens', async () => {
     const a = short('a');
     const t = setup([a], null);
@@ -88,7 +141,8 @@ describe('asking which copies are on this PC (#1584)', () => {
     expect(t.changes).toBe(0);
     t.known = { [a.path]: [longer('whole')] };
     t.stop();
-    await t.copies.askAgain(a);
+    t.copies.opened([a]);
+    await turn();
     expect(t.names()).toEqual(['E:\\whole.dem']);
     expect(t.changes).toBe(0);
   });

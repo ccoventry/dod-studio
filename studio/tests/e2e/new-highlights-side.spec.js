@@ -789,7 +789,7 @@ test('a damaged demo says which better copy is on this PC, and Switch scans it a
   const notice = side(page).locator('.highlights-better');
   await expect(notice).toContainText('This copy is damaged after 10:00.');
   await expect(notice).toContainText("Another copy is kalt_full.dem, 38:00, in E:/old league. It isn't in the project and hasn't been scanned yet, so Switch scans it first.");
-  await expect(card(page, NAMES.DAMAGED)).toContainText('Better copy on this PC');
+  await expect(card(page, NAMES.DAMAGED)).toContainText('Another copy on this PC');
   await expect(side(page).locator('.detail-damage-warning')).toBeHidden();
   expect(await notice.evaluate((el) => [el, ...el.querySelectorAll('*')].filter((n) => n.scrollWidth > n.clientWidth + 1 && n.clientWidth).length)).toBe(0);
 
@@ -802,6 +802,18 @@ test('a damaged demo says which better copy is on this PC, and Switch scans it a
   await switched.getByRole('button', { name: 'Undo' }).click();
   await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
   await expect(page.locator('.demo-card')).toHaveCount(1);
+});
+
+test('a copy that its scan shows to be damaged too is not brought in, and not said again', async ({ page }) => {
+  const [damaged, whole] = makeCopies();
+  await bootSide(page, { demos: [damaged], name: NAMES.DAMAGED, scanned: true, outside: { ...whole, damage: damaged.damage } });
+  const notice = side(page).locator('.highlights-better');
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(toast(page)).toContainText("Nothing was switched: kalt_full.dem turned out to be damaged too, so it wasn't added.");
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(page.locator('.demo-card')).toHaveCount(1);
+  await expect(notice).toHaveCount(0);
+  await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
 });
 
 test('a better copy on a drive that is not connected is named, and Switch waits for it', async ({ page }) => {

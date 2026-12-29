@@ -22,7 +22,7 @@ const stickOf = (ks, extra = {}) => demoOf('stick', ks, { file_key: '200-stick',
 const wholeOf = (ks, extra = {}) => demoOf('whole', ks, { file_key: '200-whole', ...extra });
 
 function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, outside, scanned = {} } = {}) {
-  const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [], scans: [], tookBack: 0, asked: [] };
+  const t = { demos, takes: {}, checked, missing, held: false, logs: [], toasts: [], opened: [], replaced: [], redrawn: [], redrawnLines: [], scans: [], tookBack: 0, refused: [], told: 0 };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
     replaceDemos: (next) => { t.demos = next; t.checked = []; markDirty?.(); },
@@ -43,8 +43,8 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
     now: () => 0,
     // The better copy at a path outside the project, and what a scan of it reads (`scanned`, by path).
     outside: {
-      betterOf: (demo) => (outside && demo === outside.of && !t.asked.length ? { better: { path: outside.path }, worse: 'damaged', repaired: false, outside: true } : null),
-      opened: vi.fn(), askAgain: async (demo) => { t.asked.push(demo.name); }, onChange: () => () => {},
+      betterOf: (demo) => (outside && demo === outside.of && !t.refused.length ? { better: { path: outside.path }, worse: 'damaged', repaired: false, outside: true } : null),
+      opened: vi.fn(), refuse: (demo, path) => { t.refused.push([demo.name, path]); }, tell: () => { t.told += 1; }, onChange: () => () => {},
     },
     scan: async ([path], { besides, settle }) => {
       t.scans.push([path, besides.name]);
@@ -52,7 +52,7 @@ function setup(demos, { missing = [], checked = [], inGroup = false, markDirty, 
       if (!demo) return true;
       t.demos.push(demo);
       t.onLook?.();
-      t.settled = await settle([demo], { takeBackMarks: (n) => { t.tookBack += n; } });
+      t.settled = await settle([demo], { takeBackMarks: (n) => { t.tookBack += n; }, cancelled: t.cancelled });
       return true;
     },
     progress: { begin: vi.fn(), end: vi.fn() },
@@ -346,7 +346,7 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
     expect(damagedToo.names()).toEqual(['other.dem', 'stick.dem']);
     expect(damagedToo.said()).toBe("Nothing was switched: whole.dem turned out to be damaged too, so it wasn't added.");
     expect(damagedToo.settled.leftOut.map((p) => p.keepers)).toEqual([[stick]]);
-    expect([damagedToo.tookBack, damagedToo.asked]).toEqual([1, ['stick.dem']]);
+    expect([damagedToo.tookBack, damagedToo.refused, damagedToo.told]).toEqual([1, [['stick.dem', E]], 1]);
 
     const another = bring(stick, wholeOf([5, 6]));
     expect(await another.copies.switchCopy(stick)).toBe(false);
@@ -372,8 +372,38 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
     const left = bring(stick, wholeOf([1, 2]));
     left.onLook = () => { left.demos = left.demos.filter((d) => d !== stick); };
     expect(await left.copies.switchCopy(stick)).toBe(false);
-    expect(left.names()).toEqual(['other.dem', 'whole.dem']);
-    expect(left.said()).toBe('Nothing was switched: the demo left the project while whole.dem was scanned. whole.dem was added on its own.');
+    expect(left.names()).toEqual(['other.dem']);
+    expect(left.tookBack).toBe(1);
+    expect(left.said()).toBe("Nothing was switched: the demo left the project while whole.dem was scanned, so whole.dem wasn't added.");
+
+    // A scan's Cancel comes too late for the one demo it reads.
+    const cancelled = bring(stick, wholeOf([1, 2]));
+    cancelled.cancelled = true;
+    expect(await cancelled.copies.switchCopy(stick)).toBe(false);
+    expect(cancelled.names()).toEqual(['other.dem', 'stick.dem']);
+    expect(cancelled.said()).toBe('Nothing was switched: the scan was cancelled.');
+    // Only one that is no better isn't said again.
+    expect([held, heldLater, left, cancelled].map((t) => t.refused)).toEqual([[], [], [], []]);
+  });
+
+  it('switches a demo cut off, or short, before its first highlight: the recording says it is the same one', async () => {
+    for (const stick of [stickOf([], { file_key: '90-stick', lost_directory: true, damage: { ...damage, bytes_unread: 500 } }), stickOf([], { file_key: '90-stick', damage: null })]) {
+      const t = bring(stick, wholeOf([1, 2]));
+      expect(await t.copies.switchCopy(stick)).toBe(true);
+      expect(t.names()).toEqual(['other.dem', 'whole.dem']);
+    }
+    const damagedToo = bring(stickOf([], { file_key: '90-stick' }), wholeOf([], { damage }));
+    expect(await damagedToo.copies.switchCopy(damagedToo.demos[1])).toBe(false);
+  });
+
+  it('a second press while it scans is the same switch', async () => {
+    const stick = stickOf([1]);
+    const t = bring(stick, wholeOf([1, 2]));
+    const [first, second] = [t.copies.switchCopy(stick), t.copies.switchCopy(stick)];
+    expect(t.copies.isSwitching(stick)).toBe(true);
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(t.scans).toHaveLength(1);
+    expect(t.copies.isSwitching(stick)).toBe(false);
   });
 
   it('is not said of a demo the user keeps, and one in the project comes first', () => {

@@ -122,7 +122,7 @@ export function createQueueCoveredDemos({
   regroupMatches = () => {},
   markDirty = () => {},
   saveIfOnlyChange = async (change) => change(),
-  outside = { betterOf: () => null, opened: () => {}, askAgain: async () => {}, onChange: () => () => {} },
+  outside = { betterOf: () => null, opened: () => {}, refuse: () => {}, tell: () => {}, onChange: () => () => {} },
   scan = async () => false,
   disk = { exist: filesExist, notAsScanned: demosNotAsScanned },
   ask = confirmInTurn,
@@ -518,7 +518,7 @@ export function createQueueCoveredDemos({
     regroupMatches();
   }
 
-  const { betterOf, switchCopy } = createCopySwitch({
+  const { betterOf, switchCopy, isSwitching } = createCopySwitch({
     getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
     isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan,
   });
@@ -528,6 +528,7 @@ export function createQueueCoveredDemos({
     offerOnOpen,
     betterOf,
     switchCopy,
+    isSwitching,
     opened: outside.opened,
     onOutsideChange: outside.onChange,
     /** Keeps `demo` though the project has a better copy: it isn't said again. */

@@ -129,7 +129,8 @@ export const COVERED_DEMOS_STRINGS = {
     // For a better copy that was outside the project, once it was scanned.
     switchNotBetter: (name, damaged) => `Nothing was switched: ${name} turned out ${damaged ? 'to be damaged too' : 'not to be better than this demo'}, so it wasn't added.`,
     switchNotScanned: (name) => `Nothing was switched: the scan didn't add ${name}.`,
-    switchDemoGone: (name) => `Nothing was switched: the demo left the project while ${name} was scanned. ${name} was added on its own.`,
+    switchDemoGone: (name) => `Nothing was switched: the demo left the project while ${name} was scanned, so ${name} wasn't added.`,
+    SWITCH_CANCELLED: 'Nothing was switched: the scan was cancelled.',
     switchLacksWork: (name, better) => `Nothing was switched: ${name} holds marks or notes from an earlier scan on highlights that ${better} doesn't have.`,
     SWITCH_UNDO_HELD: 'Not now: a batch, a review, a split or a repair is using these demos. Press Undo once it has ended.',
     SWITCH_UNDO_GONE: "It can't be undone any more: the demos in the project changed.",
