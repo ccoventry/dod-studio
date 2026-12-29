@@ -132,7 +132,8 @@ describe('resultsOf', () => {
     }, dispatch());
     expect(rows[0].status).toBe('wrong_size');
     expect(totals.captured).toBe(0);
-    expect(STRINGS.BATCH_RESULTS.wrongSize(rows[0].wrongSize)).toContain('640x480, not 854x480');
+    expect(STRINGS.BATCH_RESULTS.wrongSize(rows[0].wrongSize)).toBe("Came out at 640x480, not 854x480: the game doesn't have that size (not captured)");
+    expect(STRINGS.BATCH_RESULTS.wrongSize({ asked: [854, 480], got: [800, 600] })).toBe('Came out at 800x600, not 854x480 (not captured)');
   });
 
   it("shows an OBS take salvaged after OBS's stop failed as cut off, not Captured (#2066)", () => {

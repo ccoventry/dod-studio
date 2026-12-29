@@ -1,5 +1,6 @@
-//! What the hook's batch said went wrong while it ran (#2025), for the
-//! activity log (`capture_engine/markers/batch_problem.rs`).
+//! What went wrong while a batch ran, for the activity log: what the hook's
+//! batch said (#2025, `capture_engine/markers/batch_problem.rs`), and what
+//! Studio saw itself.
 
 use std::fmt::Display;
 
@@ -19,5 +20,5 @@ pub fn unknown_label(label: &str) -> String {
 
 /// Studio ended the batch for a problem it saw itself; `why` is its sentence.
 pub fn stopped(after: impl Display, why: &str) -> String {
-    format!("[HLAE] Stopped after {after}. {why}")
+    format!("[HLAE] {why} (After {after}.)")
 }

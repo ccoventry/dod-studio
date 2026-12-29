@@ -57,7 +57,7 @@ export const CAPTURE_STRINGS = {
     // The highlights of the direct-to-video clips with no video (#2082).
     clipsNoVideo: (labels, more) => `No video recorded, HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab). Not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // The highlights of the clips captured at another picture size than asked for.
-    clipsWrongSize: ({ asked, got }, labels, more) => `Captured at ${got.join('x')} instead of ${asked.join('x')}, not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    clipsWrongSize: ({ asked, got }, labels, more) => `Came out at ${got.join('x')} instead of ${asked.join('x')}, not marked Captured: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     clipsShort: (labels, more) => `Shorter than planned or missing a kill, marked Captured, check before using: ${labels.join('; ')}${more > 0 ? ` and ${more} more` : ''}.`,
     // A clip the batch's end cut short (#1081) left a partial take: it isn't
     // missing. `cutBy` says what ended it: Cancel, the game closing, or an error.
@@ -257,7 +257,7 @@ export const CAPTURE_STRINGS = {
     // A clip whose demo the game's batch skipped, with the hook's reason (#2025).
     skippedByGame: (why) => `Not captured: the game skipped this demo: ${why}`,
     // A take of another picture size than asked for.
-    wrongSize: ({ asked, got }) => `Captured at ${got.join('x')}, not ${asked.join('x')}: the game doesn't have that size (not captured)`,
+    wrongSize: ({ asked, got }) => `Came out at ${got.join('x')}, not ${asked.join('x')}${got.join('x') === '640x480' ? ": the game doesn't have that size" : ''} (not captured)`,
     // A take whose video FFmpeg stopped writing mid-clip, against its audio (#1105).
     shortTake: (video, audio) => `Video stops early: ${video.toFixed(1)} s of ${audio.toFixed(1)} s (partial take, not captured)`,
     // Why the game's clip failed (#1401).

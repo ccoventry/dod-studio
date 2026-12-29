@@ -27,7 +27,7 @@ describe('clipVerdictToasts (#1401)', () => {
 
   it('names the highlight of a clip of another picture size, with both sizes', () => {
     const toasts = clipVerdictToasts({ blocks: [block(0, { captured: false, wrong_size: { asked: [854, 480], got: [640, 480] } })] }, dispatch);
-    expect(toasts).toEqual([{ type: 'error', text: expect.stringMatching(/^Captured at 640x480 instead of 854x480, not marked Captured: demo0 · m00cat/) }]);
+    expect(toasts).toEqual([{ type: 'error', text: expect.stringMatching(/^Came out at 640x480 instead of 854x480, not marked Captured: demo0 · m00cat/) }]);
   });
 
   it("names the highlight of a direct-to-video clip whose FFmpeg never started, and says why (#2082)", () => {

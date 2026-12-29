@@ -1,5 +1,7 @@
-//! What Studio says of a take whose picture isn't the size its batch asked
+//! What Studio says of the picture sizes the game has, and of a take whose picture isn't the size its batch asked
 //! for (`native::hlcr::take_size`).
+
+use std::fmt::Display;
 
 use native::hlcr::take_size::WrongSize;
 use native::sys::display_modes::FALLBACK_SIZE;
@@ -15,12 +17,33 @@ pub fn sizes(size: &WrongSize) -> String {
     format!("the game captured {got_width}x{got_height} instead of {width}x{height}{why}")
 }
 
-/// Why the batch stopped, for the Capture page and its toast.
+/// Why the batch stopped, for the Capture page, its toast and the log.
 pub fn batch_stopped(size: &WrongSize) -> String {
     format!(
-        "Batch stopped: {}. Every other clip would be the same. Pick another Width and Height on Configuration → Output Format and capture again.",
+        "Batch stopped: {}. Any clip at this Width and Height would come out the same. Pick another size on Configuration → Output Format and capture again.",
         sizes(size)
     )
+}
+
+/// A take of another picture size than the batch asked for.
+pub fn take_verify_wrong_size(take_key: &str, size: &WrongSize, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: {}: not counted as captured. The take is left at {folder}.",
+        sizes(size)
+    )
+}
+
+/// Render While Capturing leaves such a take alone.
+pub fn room_clip_wrong_size(clip: usize, folder: impl Display, size: &WrongSize) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder}: {}; not rendering it",
+        sizes(size)
+    )
+}
+
+/// How many picture sizes the screen lists for the game.
+pub fn game_sizes_read(count: usize) -> String {
+    format!("[capture] {count} picture sizes listed for this screen")
 }
 
 #[cfg(test)]

@@ -476,6 +476,10 @@ export async function refreshLaunchGuard(state) {
         ? STRINGS.CAPTURE.NO_USABLE_OUTPUT_FOLDER_WARNING
         : STRINGS.CAPTURE.NO_USABLE_SPACE_WARNING;
       warningEl.style.display = 'block';
+    } else if (sizeWarning) {
+      warningEl.style.color = 'var(--warn-orange)';
+      warningEl.textContent = sizeWarning;
+      warningEl.style.display = 'block';
     } else if (makesRoom) {
       warningEl.style.color = 'var(--warn-orange)';
       const heading = (rendersRoom ? STRINGS.CAPTURE.insufficientSpaceRendersMakeRoom : STRINGS.CAPTURE.insufficientSpaceMakesRoom)(gigabytes(requiredBytes), gigabytes(availableBytes));
@@ -492,10 +496,6 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.color = 'var(--warn-orange)';
       const wontBeUsed = problemPaths.length === 1 ? STRINGS.CAPTURE.ENTRY_WONT_BE_USED_SINGULAR : STRINGS.CAPTURE.ENTRY_WONT_BE_USED_PLURAL;
       warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(wontBeUsed);
-      warningEl.style.display = 'block';
-    } else if (sizeWarning) {
-      warningEl.style.color = 'var(--warn-orange)';
-      warningEl.textContent = sizeWarning;
       warningEl.style.display = 'block';
     } else if (willBeCreatedPaths.length > 0) {
       warningEl.style.color = 'var(--info-light)';

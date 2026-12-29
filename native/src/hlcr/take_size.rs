@@ -96,6 +96,40 @@ mod tests {
         assert!(wrong_size(rounded.path(), sized(1366, 768).as_ref()).is_some());
     }
 
+    /// A direct-to-video take's header, as far as its picture size.
+    fn avi(width: u32, height: i32) -> Vec<u8> {
+        fn chunk(id: &[u8], body: &[u8]) -> Vec<u8> {
+            let size = (body.len() as u32).to_le_bytes();
+            [id, &size, body].concat()
+        }
+        let mut strh = vec![0u8; 56];
+        strh[..4].copy_from_slice(b"vids");
+        let mut strf = vec![0u8; 40];
+        strf[4..8].copy_from_slice(&width.to_le_bytes());
+        strf[8..12].copy_from_slice(&height.to_le_bytes());
+        let strl = [&b"strl"[..], &chunk(b"strh", &strh), &chunk(b"strf", &strf)].concat();
+        let hdrl = [&b"hdrl"[..], &chunk(b"LIST", &strl)].concat();
+        chunk(b"RIFF", &[&b"AVI "[..], &chunk(b"LIST", &hdrl)].concat())
+    }
+
+    #[test]
+    fn a_videos_size_is_read_from_its_header_once_it_is_there() {
+        let scratch = Scratch::new("take_size_avi");
+        let all = scratch.path().join("take0000").join("all");
+        std::fs::create_dir_all(&all).unwrap();
+        let asked = settings("direct_to_video", 854, 480);
+        let judged = |header: &[u8]| {
+            std::fs::write(all.join("video.avi"), header).unwrap();
+            wrong_size(scratch.path(), Some(&asked)).map(|s| s.got)
+        };
+        assert_eq!(judged(&avi(640, 480)), Some((640, 480)));
+        assert_eq!(judged(&avi(854, -480)), None);
+        // Not written yet, cut before the size, or a damaged one.
+        assert_eq!(judged(b""), None);
+        assert_eq!(judged(&avi(640, 480)[..60]), None);
+        assert_eq!(judged(&avi(640, 0)), None);
+    }
+
     /// An unknown size on either side never reads as a wrong one.
     #[test]
     fn a_take_that_cannot_be_judged_is_left_alone() {

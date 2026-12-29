@@ -30,7 +30,7 @@ pub(crate) fn mark_wrong_size_takes(manifest: &CaptureManifest, verified: &mut [
         block.wrong_size = Some(size);
         block.captured = false;
         block.renderable = false;
-        log_markdown(&crate::messages::capture::take_verify_wrong_size(
+        log_markdown(&capture_size::take_verify_wrong_size(
             &block.take_key,
             &size,
             &block.take_folder,
@@ -53,7 +53,17 @@ impl SizeWatch {
         manifest: &Mutex<Option<CaptureManifest>>,
         records: Records,
     ) {
-        let Some(size) = recorded_wrong_size(lock_or_recover(manifest).as_ref(), records) else {
+        // Copied out first: a clip being moved to another drive waits on the
+        // manifest, and the take is read from the disk.
+        let recorded = lock_or_recover(manifest).as_ref().and_then(|m| {
+            let block = m
+                .blocks
+                .get(crate::clip_verdicts::recording_block(m, records)?)?;
+            Some((block.take_folder.clone(), m.settings.clone()))
+        });
+        let Some(size) =
+            recorded.and_then(|(folder, settings)| wrong_size(&folder, settings.as_ref()))
+        else {
             return;
         };
         // The reason goes in before the flag goes up (`StopCause::set`). A
@@ -66,11 +76,15 @@ impl SizeWatch {
     }
 }
 
-fn recorded_wrong_size(manifest: Option<&CaptureManifest>, records: Records) -> Option<WrongSize> {
-    let manifest = manifest?;
-    let index = crate::clip_verdicts::recording_block(manifest, records)?;
-    let folder = &manifest.blocks.get(index)?.take_folder;
-    wrong_size(folder, manifest.settings.as_ref())
+/// The settled take at `folder` against the size its batch asked for, for
+/// Render While Capturing: a video whose header was not written yet as its clip
+/// stopped went past the [`SizeWatch`], and must not be rendered and deleted.
+pub(crate) fn settled_wrong_size(
+    manifest: &Mutex<Option<CaptureManifest>>,
+    folder: &Path,
+) -> Option<WrongSize> {
+    let settings = lock_or_recover(manifest).as_ref()?.settings.clone();
+    wrong_size(folder, settings.as_ref())
 }
 
 #[cfg(test)]
@@ -183,6 +197,17 @@ mod tests {
             after_first_clip("wrong_size_go_on", 854, 480),
             (None, false)
         );
+    }
+
+    #[test]
+    fn a_settled_take_of_another_size_is_found() {
+        let scratch = Scratch::new("wrong_size_settled");
+        take(scratch.path(), 0, 640, 480);
+        take(scratch.path(), 1, 854, 480);
+        let manifest = Mutex::new(Some(manifest(scratch.path())));
+        let settled = |b: &str| settled_wrong_size(&manifest, &scratch.path().join(b));
+        assert_eq!(settled("b0").map(|s| s.got), Some((640, 480)));
+        assert_eq!(settled("b1"), None);
     }
 
     /// A Cancel pressed first stays the user's Cancel.

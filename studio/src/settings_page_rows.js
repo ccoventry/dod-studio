@@ -62,7 +62,7 @@ const APP = [
 
 const PICTURE = [
   { id: 'captureMode', field: '#config-capture-mode', nodes: [['#config-capture-mode', GROUP]] },
-  { id: 'size', nodes: [['#config-res-width', GROUP], ['#config-res-height', GROUP]], keepLabels: true },
+  { id: 'size', nodes: [['#config-res-width', GROUP], ['#config-res-height', GROUP], '#config-game-size-note'], keepLabels: true },
   { id: 'frameRate', nodes: ['#capture-fps-group', '#agr-fps-group'], keepLabels: true, shownWith: ['#capture-fps-group', '#agr-fps-group'] },
   { id: 'captureCodec', field: '#config-capture-codec', nodes: ['#capture-codec-group'], shownWith: ['#capture-codec-group'] },
 ];

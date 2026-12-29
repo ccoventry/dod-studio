@@ -330,7 +330,7 @@ pub(crate) fn take_picture_size(folder: &Path) -> Option<(u32, u32)> {
     collect_image_folders(folder)
         .iter()
         .map(|stream| stream_dimensions(stream))
-        .find(|&size| size != (0, 0))
+        .find(|&(width, height)| width > 0 && height > 0)
 }
 
 /// The audio HLAE wrote beside the streams in one take folder (#1105): the

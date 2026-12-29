@@ -26,7 +26,7 @@ test('warns of a size the game does not have, without blocking Start', async ({ 
   expect((await guard(page)).blocked).toBe(false);
   await expect(page.locator('#start-capture-btn')).toBeEnabled();
   await expect(banner).toContainText('no 854x480');
-  await expect(page.locator('.field-error-line[data-for-field="config-res-width"]')).toContainText('640x480');
+  await expect(page.locator('#config-game-size-note')).toContainText('640x480');
 
   await page.evaluate(() => {
     document.querySelector('#config-res-width').value = '1280';

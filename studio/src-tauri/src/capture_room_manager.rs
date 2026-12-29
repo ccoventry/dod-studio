@@ -29,6 +29,7 @@ use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
 use crate::take_cleanup_manager::Shortfall;
+use crate::wrong_size_takes::settled_wrong_size;
 use lines::{
     drive_label, holding_lines, moved_lines, partial_on, room_look, stuck_reason, unplanned_reason,
 };
@@ -749,6 +750,7 @@ impl CaptureRoom {
                 salvaged,
                 &block.folder,
                 short,
+                settled.and_then(|_| settled_wrong_size(&room.manifest, &block.folder)),
             );
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());
