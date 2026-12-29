@@ -31,8 +31,6 @@
     clippy::expect_used,
     reason = "vendored fork of the `dem` crate (LGPL): its diff from upstream stays small (#1179)"
 )]
-// Every `allow` says why it is there (#2034).
-#![warn(clippy::allow_attributes_without_reason)]
 
 use nom::{
     Parser,

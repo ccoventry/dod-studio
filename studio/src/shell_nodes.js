@@ -1,6 +1,6 @@
 // shell_nodes.js
-// The new look's element helpers (page_shell.js, settings_page.js): making its own
-// elements, and borrowing today's: a control the new look shows somewhere else is
+// The new look's element helpers (page_shell.js, demos_page.js, settings_page.js): making its own
+// elements and panels, and borrowing today's: a control the new look shows somewhere else is
 // today's own, moved, so its listeners, state and tooltip come with it.
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -26,6 +26,28 @@ export function button(className, text, { title, onClick } = {}) {
   return node;
 }
 
+/**
+ * Makes `panel` one that `toggle` opens and closes, shut to begin with. Esc in
+ * either shuts it and goes back to `toggle`.
+ * @returns {(show: boolean) => void}  opens or shuts it
+ */
+export function panelOf(toggle, panel) {
+  const open = (show) => {
+    panel.hidden = !show;
+    toggle.setAttribute('aria-expanded', String(show));
+  };
+  open(false);
+  toggle.addEventListener('click', () => open(panel.hidden));
+  const shut = (e) => {
+    if (e.key !== 'Escape' || panel.hidden) return;
+    e.stopPropagation(); // One press, one thing shut.
+    open(false);
+    toggle.focus();
+  };
+  [toggle, panel].forEach((node) => node.addEventListener('keydown', shut));
+  return open;
+}
+
 /** One of the design's line icons, from its path. */
 export function icon(path, className = 'shell-icon') {
   const svg = document.createElementNS(SVG, 'svg');
@@ -44,4 +66,11 @@ export function borrow(node, parent) {
   node.before(home);
   parent.append(node);
   return () => home.replaceWith(node);
+}
+
+/** Gives `node` another text; the answer puts the old one back. */
+export function retext(node, text) {
+  const before = node.textContent;
+  node.textContent = text;
+  return () => { node.textContent = before; };
 }

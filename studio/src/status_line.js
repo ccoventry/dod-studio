@@ -21,6 +21,15 @@ export function uiStatusText(text) {
   return out.trim();
 }
 
+/** Marks what `el` says now as said by the new look's Clips page in its own words, so it
+ *  leaves the line out until it says something else (clips_batch_strip.js). */
+export function saidElsewhere(el) {
+  if (el?.dataset) el.dataset.saidElsewhere = el.textContent;
+}
+
+/** Whether `el` says nothing but what it was marked with. */
+export const isSaidElsewhere = (el) => !el.textContent || el.dataset.saidElsewhere === el.textContent;
+
 /** Shows `text` in `el`, with the whole of it on hover in case it's clamped. */
 export function setStatusLine(el, text) {
   if (!el) return;

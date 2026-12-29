@@ -31,7 +31,6 @@ export const NEW_UI_STRINGS = {
       SETUP: 'Set up DoD Studio',
     },
     // Beside a page's title while it opens a page of today's under another name.
-    CLIPS_NOTE: "Today's Render tab, until the Clips page is built",
     SETUP_NOTE: 'Studio finds what it can and only asks for the rest.',
     MAP_LIGHTING_NOT_BUILT: 'This page isn\'t built yet. Map light files already work: turn on "Apply map light files" in the game\'s Settings tab.',
     OPEN_GAME: 'Open the game',
