@@ -118,7 +118,7 @@ pub async fn save_settings(
         }
         players_tab::mirror_table(&settings);
         *guard = settings;
-        native::log_markdown("[settings] saved");
+        native::log_markdown(messages::settings::SAVED);
         Ok(())
     }))
     .await

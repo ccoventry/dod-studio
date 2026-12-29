@@ -142,6 +142,16 @@ pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
     )
 }
 
+/// The "Making room" warning's note on finished takes kept because their clip
+/// isn't where it was rendered, or nothing when there are none.
+pub fn moved_takes_note(moved_takes: usize) -> String {
+    match moved_takes {
+        0 => String::new(),
+        1 => " 1 finished take stays because its clip isn't where it was rendered (moved or renamed).".to_string(),
+        n => format!(" {n} finished takes stay because their clips aren't where they were rendered (moved or renamed)."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +228,19 @@ mod tests {
         assert!(
             take_cleanup_stays_partial("D:/takes/b0", PartialTake::SoundUnfinished)
                 .contains("(its sound file was never finished)")
+        );
+    }
+
+    #[test]
+    fn the_moved_takes_note_counts_them() {
+        assert_eq!(moved_takes_note(0), "");
+        assert_eq!(
+            moved_takes_note(1),
+            " 1 finished take stays because its clip isn't where it was rendered (moved or renamed)."
+        );
+        assert_eq!(
+            moved_takes_note(3),
+            " 3 finished takes stay because their clips aren't where they were rendered (moved or renamed)."
         );
     }
 }

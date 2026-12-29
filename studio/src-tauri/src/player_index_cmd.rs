@@ -2,7 +2,6 @@
 //! the Master Queue, the Demo Analyzer and Configuration > Players.
 
 use crate::messages;
-use native::utils::plural::counted;
 use std::sync::atomic::Ordering;
 
 /// Which request `index_demo_players` is serving, per lane; a newer one stops
@@ -59,9 +58,8 @@ pub async fn index_demo_players(
             let _ = app_handle.emit("demo_players", payload);
             done += 1;
         }
-        native::log_markdown(&format!(
-            "[players] read the players of {done} of {} ({lane} lane), {unreadable} unreadable",
-            counted(total, "demo", "demos")
+        native::log_markdown(&messages::players::players_read(
+            done, total, &lane, unreadable,
         ));
         Ok(done)
     }))
