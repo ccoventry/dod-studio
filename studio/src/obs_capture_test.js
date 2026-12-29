@@ -19,6 +19,7 @@ import { ensureSteamReady } from './steam_guard.js';
 import { setObsTestBatch } from './obs_test_flag.js';
 import { numberField } from './number_field.js';
 import { pickPath } from './pick_path.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import {
   FPS_LADDER, CLIP_SECONDS, pct, levelName, ladderStops, recommendedRate, ladderSummary, stepLines, testSessionId,
@@ -324,6 +325,9 @@ export function createObsCaptureTest({ getState, persist }) {
     delete panel.dataset.demo;
     showDemo();
   });
+
+  // The whole test: it also deletes its clips and sets OBS back to the user's rate.
+  watchWork('obsTest', () => running, () => stopBtn.click());
 
   stopBtn.addEventListener('click', () => {
     stopRequested = true;

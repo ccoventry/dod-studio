@@ -15,6 +15,7 @@ import { mbOrKbText } from './byte_size.js';
 import { fileNameOf } from './path_display.js';
 import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
+import { watchWork } from './running_work.js';
 import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { startReportSending } from './report_send.js';
 import { neverFitsASentReport } from './report_send_logic.js';
@@ -453,6 +454,15 @@ function createProblemReport(deps) {
     settle: (held) => { sentForm = held; },
   });
   wire();
+
+  /** Text written since the last zip or sent report, which nothing keeps:
+   *  not the text a crash filled in, nor a report that waits to be sent. */
+  const isTextUnsaved = () => {
+    const text = description();
+    if (busy || !text.trim() || text === crash?.text) return false;
+    return ![saved?.form, sentForm].some((held) => held?.description === text) && !sending.isWaiting?.();
+  };
+  watchWork('reportText', isTextUnsaved);
   return { open, openFor, close, saveReport, startNew };
 }
 

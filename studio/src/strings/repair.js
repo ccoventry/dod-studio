@@ -429,16 +429,6 @@ export const REPAIR_STRINGS = {
     // or converted again since the list was made).
     forgetNothing: (name) => `Nothing on record for ${name} any more, so nothing was forgotten. Press Find to list again.`,
     forgetFailed: (e) => `Couldn't stop offering Undo: ${e}`,
-    // Closing Studio while a Convert or Undo runs (close_guard.js).
-    CLOSE_TITLE: (kind) => (kind === 'undo' ? 'Undo running' : 'Convert running'),
-    closeMessage: (kind) => `${kind === 'undo' ? 'An Undo' : 'A convert'} of protocol-47 demos is running. Closing stops it after the demo it is on; every demo done stays done, and Undo can put it back.`,
-    CLOSE_BUTTON: 'Stop and close',
-    KEEP_OPEN_BUTTON: 'Keep Studio open',
-    closeLogLine: (kind, closed) => `Close asked while a protocol-47 ${kind} ran: ${closed ? 'stopping it, then closing' : 'kept Studio open'}`,
-    STOPPING_MESSAGE: 'Stopping after this demo… Studio closes as soon as it is done.',
-    STILL_STOPPING_MESSAGE: 'Still stopping after this demo (a slow or busy drive?). Close anyway? The demo it is on is finished or put back as it was the next time Studio starts.',
-    CLOSE_ANYWAY_BUTTON: 'Close anyway',
-    closeStopLogLine: (kind, anyway) => `Protocol-47 ${kind} took over 10 s to stop: ${anyway ? 'closed anyway (the next start-up puts the demo it was on right)' : 'it ended, then Studio closed'}`,
     // Studio's check of converts cut short (start-up, Find, Convert):
     // protocol47_convert_manager.rs.
     recoveredToast: ({ converted = 0, put_back: putBack = 0, changed = 0 }) => {

@@ -19,6 +19,7 @@ import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderSt
 import { saidElsewhere } from './status_line.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
@@ -692,6 +693,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
   });
 
   watchRenderStarts(() => controller.lookAgain());
+  watchWork('finish', () => controller.isActive());
 
   listen('render_jobs_snapshot', (event) => {
     controller.onJobsSnapshot(event.payload || []);

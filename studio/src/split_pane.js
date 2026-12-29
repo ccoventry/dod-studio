@@ -16,6 +16,7 @@ import { STRINGS } from './strings.js';
 import { clockLong } from './time_format.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
+import { watchWork } from './running_work.js';
 
 /** A map shorter than this is ticked off by default: almost always the next
  *  map loading as the recording stopped. */
@@ -119,6 +120,9 @@ export function initSplitPane() {
       refresh();
     }
   });
+
+  // The whole Find: reading each demo's lengths is many short calls.
+  watchWork('findMultiMap', () => scanning, () => cancelBtn.click());
 
   cancelBtn.addEventListener('click', async () => {
     status.textContent = STRINGS.SPLIT.CANCELLING;

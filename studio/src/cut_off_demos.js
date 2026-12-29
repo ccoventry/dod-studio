@@ -23,6 +23,7 @@ import { repairEndedSince, repairJobFor, repairJobsEnded, runRepairJob } from '.
 import { leftUnrepaired } from './repair_error.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { clockFloor, durationTextMs } from './time_format.js';
+import { isEnding } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { isPicked } from './capture_pick.js';
 
@@ -187,7 +188,7 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
   runs.add(run);
   try {
     for (const [i, path] of found.entries()) {
-      if (run.cancelled) break;
+      if (run.cancelled || isEnding()) break;
       onRepair(i, found.length);
       const name = fileNameOf(path);
       const demo = (demos || []).find((d) => samePath(d.path, path));

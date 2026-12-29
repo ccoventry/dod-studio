@@ -8,6 +8,7 @@
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { listen } from '@tauri-apps/api/event';
+import { holdWork, saveBeforeEnd } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { getGameFolder } from './game_folder_ui.js';
@@ -111,6 +112,8 @@ export function initOverviewsPane() {
   let selectedLabel = null;
   let drag = null;
   let saveTimer = null;
+  // Saves the edits the timer waits with, at once; null when none wait.
+  let pendingSave = null;
   let loaded = false;
   let loadToken = 0;
   // The game's flag icons for the map shown, and the screen height they are
@@ -154,16 +157,20 @@ export function initOverviewsPane() {
     const map = scene.map;
     const snapshot = edits;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      overviewSaveEdits(map, snapshot).then(() => {
+    pendingSave = () => {
+      clearTimeout(saveTimer);
+      pendingSave = null;
+      return overviewSaveEdits(map, snapshot).then(() => {
         const entry = maps.find((m) => m.name === map);
         if (entry && !entry.has_edits) {
           entry.has_edits = true;
           renderMapList();
         }
       }).catch((err) => showToast(STRINGS.OVERVIEWS.saveFailed(err), 'error'));
-    }, 400);
+    };
+    saveTimer = setTimeout(pendingSave, 400);
   }
+  saveBeforeEnd(() => pendingSave?.());
 
   // ── Drawing ────────────────────────────────────────────────────────────
   // ── Zoom ──────────────────────────────────────────────────────────────
@@ -1027,6 +1034,8 @@ export function initOverviewsPane() {
   saveBtn.addEventListener('click', async () => {
     if (!scene) return;
     saveBtn.disabled = true;
+    // Both files: ending Studio between them would leave the high-quality one behind.
+    const endWork = holdWork('overviewSave');
     saveStatus.textContent = STRINGS.OVERVIEWS.SAVING;
     // Neither step can be measured: the block slides.
     showBar(saveBar, { indeterminate: true });
@@ -1077,6 +1086,7 @@ export function initOverviewsPane() {
       saveStatus.textContent = '';
       saveStatus.title = '';
     } finally {
+      endWork();
       hideBar(saveBar);
       saveBtn.disabled = false;
     }

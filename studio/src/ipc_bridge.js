@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke as callBackend } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -6,6 +6,11 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { previewErrorText } from './preview_error.js';
 import { repairError } from './repair_error.js';
+import { trackCommand } from './running_work.js';
+
+/** Every call below: one that is work is on Studio's list of what is running
+ *  until it answers, so closing and updating ask about it (work_commands.js). */
+const invoke = (command, args) => trackCommand(callBackend, command, args);
 
 /** Writes one line to today's activity log — for frontend-only events (the
  *  Master Queue's Clear Untracked/Selected/All and row-delete actions) that

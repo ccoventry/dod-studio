@@ -25,6 +25,7 @@ import { isDialogOpenBesides, themedConfirm } from './themed_confirm.js';
 import { isDemoTracked } from './take_index.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
+import { holdWork, isEnding } from './running_work.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { DECISION } from './demo_groups_logic.js';
@@ -132,10 +133,12 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   };
 
   /** Runs one job per demo of the section, one after the other: each demo is
-   *  checked again just before its turn, a throw ends only its own job. */
+   *  checked again just before its turn, a throw ends only its own job.
+   *  Ending Studio stops the run after the demo it is on. */
   async function runAll(kind, items) {
     const { what, eligible, start } = ALL[kind];
     const started = Date.now();
+    const endWork = holdWork(kind === KIND.SPLIT ? 'split' : 'repair');
     running.add(what);
     logFrontendEvent(A.allStartLog(what, items.length));
     draw(getDemos());
@@ -143,6 +146,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     const count = { [JOB.DONE]: 'done', [JOB.CANCELLED]: 'cancelled', [JOB.BUSY]: 'skipped', [JOB.FAILED]: 'failed' };
     try {
       for (const { demos: [demo] } of items) {
+        if (isEnding()) break;
         // Another job may have taken this demo since the list was made.
         if (!(await eligible(demo))) {
           tally.skipped += 1;
@@ -158,6 +162,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
       }
     } finally {
       running.delete(what);
+      endWork();
       logFrontendEvent(A.allEndLog(what, tally, Date.now() - started));
       draw(getDemos());
     }

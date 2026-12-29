@@ -166,7 +166,10 @@ pub async fn download_update(
 }
 
 /// Installs the update `download_update` kept. On Windows this starts the
-/// installer and quits Studio, so nothing after it runs there.
+/// installer and quits Studio, so nothing after it runs there. An unfinished
+/// render's file then stays: removing it before the install would leave a
+/// Studio whose installer didn't start unable to render, and the render
+/// Studio offers again at its next start writes over it.
 #[tauri::command]
 pub async fn install_update(
     app: AppHandle,
@@ -363,6 +366,7 @@ mod git_branch_tests {
 
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
+    crate::clean_up_before_exit();
     app.restart();
 }
 

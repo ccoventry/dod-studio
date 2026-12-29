@@ -1,17 +1,16 @@
 // close_guard.js
-// What stands between the user and losing work when the window closes or the
-// page reloads: a running batch (#545), running renders (#1439) or a combine
-// (#1496), a protocol-47 convert (#1553), an unsaved project, and a settings
-// edit still in a focused field. Kept out of main.js,
-// which only wires (#683).
+// What stands between the user and losing work when Studio ends, whichever way
+// it does: a running batch (#545), everything else that runs
+// (quit_question.js), an unsaved project, and an edit still in a focused
+// field. The window close, an update's install and its restart all go through
+// here (#2206). Kept out of main.js, which only wires (#683).
 
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
 import { batchSerial } from './batch_serial.js';
-import { isCaptureRunning } from './capture_pane.js';
-import { confirmCloseDuringRenders } from './render_close_prompt.js';
-import { isCombineRunning } from './combine_clips.js';
-import { confirmCloseDuringP47 } from './p47_close_prompt.js';
+import { isBatchHandedOver, isCaptureRunning } from './capture_pane.js';
+import { confirmRunningWork, QUIT_WAY } from './quit_question.js';
+import { runningWork, saveTyped, setEnding } from './running_work.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
 import { drainFrontendLog, logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
@@ -23,20 +22,21 @@ const STILL_OPEN_AFTER_DESTROY_MS = 10000;
 const CLOSE_FAILED_TOAST_MS = 6000;
 
 /**
- * Makes prepareToQuit, everything between a press of the updater's Restart to
- * Apply or Download & Install and Studio's end, which comes without a close
- * request (#2206): running renders or a combine, then a protocol-47 convert,
- * asked about as closing asks; then the unsaved-changes prompt with its Close
+ * Makes prepareToQuit(way), everything between a press of the updater's Restart
+ * to Apply or Download & Install and Studio's end by `way` (QUIT_WAY), which
+ * comes without a close request (#2206): the question about work that is
+ * running, as closing asks it; then the unsaved-changes prompt with its Close
  * wording (Save has already written the file inside the modal; Don't Save goes
- * on as-is); then the review marks and a settings edit still in a focused field
- * are saved, and the activity log's queued lines sent, which the end would
- * drop (#2012). It resolves false when the user cancels a question, or the
- * first time the settings save fails (createFinalSettingsSave). The window
- * close shares the questions and the two saves but runs them itself, already
- * marked as closing (startCloseGuard). A running batch is each caller's own
- * question: the close asks it, the updater's batch guard refuses. The closing
- * flag is the updater's too: it runs this before a download as well, with
- * Studio staying open.
+ * on as-is); then the review marks and the settings are saved, and the activity
+ * log's queued lines sent, which the end would drop (#2012). It resolves false
+ * when the user cancels a question, or the first time the settings save fails
+ * (createFinalSettingsSave). With no `way`, for an update about to download,
+ * Studio isn't ending yet: it saves the same things and leaves running work
+ * out, which goes on through the download. The window close shares the
+ * questions and the two saves but runs them itself, already marked as closing
+ * (startCloseGuard). A running batch is each caller's own question: the close
+ * asks it, the updater's batch guard refuses. The closing flag is the updater's
+ * too.
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, flushReviewLibrary() writes the review marks
  *   still queued (a rejection is logged and Studio still ends),
@@ -49,14 +49,14 @@ export function createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConf
     stayedOpenText: STRINGS.UPDATE_SETTINGS_NOT_SAVED,
     wentOnLog: STRINGS.UPDATE_SETTINGS_NOT_SAVED_LOG,
   });
-  return async function prepareToQuit() {
-    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return false;
+  return (way = null) => endingUnlessStopped(async () => {
+    if (!(await confirmQuit(way, { needsSavePrompt, requestUnsavedChangesConfirmation }))) return false;
     const finalSave = startFinalSave();
     await flushMarks(flushReviewLibrary);
     if (!(await finalSave())) return false;
     await drainFrontendLog();
     return true;
-  };
+  });
 }
 
 /**
@@ -110,19 +110,30 @@ function createFinalSettingsSave({ persistAppSettings, stayedOpenText, wentOnLog
   };
 }
 
-/** prepareToQuit's questions, which the window close asks too: it saves after
- *  them itself, already marked as closing (#2012). Resolves false when the
- *  user cancels one. */
-async function confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }) {
-  // Renders and a combine can't go on without Studio: ending it stops them
-  // (#1439, #1496).
-  if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return false;
-  // A protocol-47 Convert or Undo renames the user's demos: it stops after
-  // the demo it is on (#1553).
-  if (!(await confirmCloseDuringP47())) return false;
-  // Project state changed since the last save: offer save, discard or cancel.
-  // 'save' already wrote the file inside the modal's Save button handler;
-  // 'discard' goes on as-is either way.
+/** A batch the game or the backend has: closing leaves it unwatched (#545). */
+const isBatchRunning = () => isCaptureRunning() || isBatchHandedOver();
+
+/** Runs `steps`, which resolve whether Studio may end; when it stays open, new
+ *  work may start again. */
+async function endingUnlessStopped(steps) {
+  let go = false;
+  try {
+    go = await steps();
+    return go;
+  } finally {
+    if (!go) setEnding(false);
+  }
+}
+
+/** The questions before Studio ends by `way`, or with none before a download
+ *  (createPrepareToQuit). Resolves false when the user cancels one. */
+async function confirmQuit(way, { needsSavePrompt, requestUnsavedChangesConfirmation }) {
+  // First, so an edit in a focused field counts as unsaved below.
+  await saveTyped();
+  if (way && !(await confirmRunningWork(way))) return false;
+  // Project state changed since the last save, by the work just stopped too:
+  // offer save, discard or cancel. 'save' already wrote the file inside the
+  // modal's Save button handler; 'discard' goes on as-is either way.
   return !needsSavePrompt() || !!(await requestUnsavedChangesConfirmation({ closing: true }));
 }
 
@@ -146,24 +157,23 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   // save in the real app (#2012), so both are passed as they are.
   if (typeof flushReviewLibrary !== 'function') throw new Error('startCloseGuard needs flushReviewLibrary');
   if (typeof persistAppSettings !== 'function') throw new Error('startCloseGuard needs persistAppSettings');
-  // Settings are flushed before the window closes: list_editor.js (Init/Custom
-  // Commands, numeric fields) only writes on 'change' (blur/Enter), so closing
-  // while a field still has focus would otherwise drop an edit that's already
-  // in the in-memory state persistAppSettings() reads (a reproducible
-  // data-loss case).
   const appWindow = getCurrentWindow();
   let stillOpenTimer = null;
   const startFinalSave = createFinalSettingsSave({
     persistAppSettings,
     stayedOpenText: STRINGS.CLOSE_SETTINGS_NOT_SAVED,
     wentOnLog: STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG,
-    onStayOpen: () => setClosing(false),
+    onStayOpen: () => stayedOpen(),
   });
+  const stayedOpen = () => {
+    setClosing(false);
+    setEnding(false);
+  };
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
-    if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, batchId: batchSerial }))) return;
-    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return;
+    if (!(await confirmCloseDuringBatch({ isRunning: isBatchRunning, batchId: batchSerial }))) return;
+    if (!(await endingUnlessStopped(() => confirmQuit(QUIT_WAY.CLOSE, { needsSavePrompt, requestUnsavedChangesConfirmation })))) return;
     // Studio is going now: a call racing the webview's teardown is logged
     // without an error toast (#2012). A save that fails leaves Studio open,
     // so its errors show again.
@@ -190,7 +200,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       clearTimeout(stillOpenTimer);
       stillOpenTimer = setTimeout(() => {
         if (closingGeneration() !== generation) return;
-        setClosing(false);
+        stayedOpen();
         showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', CLOSE_FAILED_TOAST_MS);
       }, STILL_OPEN_AFTER_DESTROY_MS);
       throw err;
@@ -201,9 +211,10 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   // navigation, not a window close, so onCloseRequested never sees it.
   // beforeunload's dialog is browser-native and can't be styled or given
   // custom text (a web platform rule against sites faking dialogs); setting
-  // returnValue is what shows it.
+  // returnValue is what shows it. Work the backend goes on with counts too: the
+  // new page would never hear how it ended.
   window.addEventListener('beforeunload', (event) => {
-    if (needsSavePrompt()) {
+    if (needsSavePrompt() || isBatchRunning() || runningWork().length > 0) {
       event.preventDefault();
       event.returnValue = '';
     }

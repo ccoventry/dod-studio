@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 
 // Restart to Apply and Download & Install end Studio without the window's
 // close request, so each runs close_guard.js's prepareToQuit first and goes
-// on only when it resolves true; Download & Install asks again once the
-// download ends, before the install closes Studio, and neither runs while a
-// Review is running (#2206).
+// on only when it resolves true; Download & Install only saves before the
+// download, and asks about running work once it ends, before the install
+// closes Studio (#2206).
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTitle: async () => {} }) }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -28,6 +28,7 @@ vi.mock('./toast.js', () => toast);
 
 const { initUpdater } = await import('./updater_pane.js');
 const { downloadUpdate, installUpdate, restartApp } = await import('./ipc_bridge.js');
+const { isEnding, setEnding } = await import('./running_work.js');
 const { showToast, setClosing, state: closingState } = toast;
 
 const elements = {};
@@ -37,11 +38,10 @@ function element() {
 const click = (id) => elements[id].handlers.click();
 const prepareToQuit = vi.fn();
 const batchGuard = { onChange: () => {}, refuseDuringBatch: vi.fn(() => false) };
-const isReviewing = vi.fn(() => false);
 
 beforeAll(async () => {
   vi.stubGlobal('document', { querySelector: (id) => (elements[id] ??= element()) });
-  await initUpdater({ settings: { auto_check_updates: false }, persistSettings: async () => {}, batchGuard, prepareToQuit, isReviewing });
+  await initUpdater({ settings: { auto_check_updates: false }, persistSettings: async () => {}, batchGuard, prepareToQuit });
 });
 
 beforeEach(() => {
@@ -50,8 +50,6 @@ beforeEach(() => {
   downloadUpdate.mockClear();
   installUpdate.mockClear();
   batchGuard.refuseDuringBatch.mockClear();
-  isReviewing.mockReset();
-  isReviewing.mockReturnValue(false);
   showToast.mockClear();
   setClosing.mockClear();
   closingState.closing = false;
@@ -83,6 +81,12 @@ describe('Restart to Apply (#2206)', () => {
     expect(setClosing).not.toHaveBeenCalled();
   });
 
+  it('asks as a restart', async () => {
+    prepareToQuit.mockResolvedValueOnce(true);
+    await click('#restart-to-apply-btn');
+    expect(prepareToQuit.mock.calls).toEqual([['restart']]);
+  });
+
   it('during a batch asks nothing and does not restart', async () => {
     batchGuard.refuseDuringBatch.mockReturnValueOnce(true);
     await click('#restart-to-apply-btn');
@@ -90,13 +94,6 @@ describe('Restart to Apply (#2206)', () => {
     expect(restartApp).not.toHaveBeenCalled();
   });
 
-  it('while a Review runs says so and does not restart', async () => {
-    isReviewing.mockReturnValue(true);
-    await click('#restart-to-apply-btn');
-    expect(showToast).toHaveBeenCalledTimes(1);
-    expect(prepareToQuit).not.toHaveBeenCalled();
-    expect(restartApp).not.toHaveBeenCalled();
-  });
 });
 
 describe('Download & Install (#2206)', () => {
@@ -151,25 +148,29 @@ describe('Download & Install (#2206)', () => {
     expect(setClosing).not.toHaveBeenCalled();
   });
 
-  it('installs nothing when a Review started during the download', async () => {
+  it('asks about running work only once the download is in, and as an install', async () => {
     prepareToQuit.mockResolvedValue(true);
-    let finishDownload;
-    downloadUpdate.mockReturnValueOnce(new Promise((resolve) => { finishDownload = resolve; }));
     await click('#download-install-update-btn');
-    await vi.waitFor(() => expect(downloadUpdate).toHaveBeenCalledTimes(1));
-    isReviewing.mockReturnValue(true);
-    finishDownload();
-    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+    expect(prepareToQuit.mock.calls).toEqual([[undefined], ['install']]);
+  });
+
+  it('installs nothing when a batch started during the download', async () => {
+    prepareToQuit.mockResolvedValue(true);
+    batchGuard.refuseDuringBatch.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await click('#download-install-update-btn');
+    await vi.waitFor(() => expect(batchGuard.refuseDuringBatch).toHaveBeenCalledTimes(2));
     await Promise.resolve();
     expect(installUpdate).not.toHaveBeenCalled();
     expect(prepareToQuit).toHaveBeenCalledTimes(1);
   });
 
-  it('while a Review runs says so and downloads nothing', async () => {
-    isReviewing.mockReturnValue(true);
+  it('lets work start again when the install fails', async () => {
+    prepareToQuit.mockImplementation(async () => { setEnding(true); return true; });
+    installUpdate.mockRejectedValueOnce('no installer');
     await click('#download-install-update-btn');
-    expect(showToast).toHaveBeenCalledTimes(1);
-    expect(prepareToQuit).not.toHaveBeenCalled();
-    expect(downloadUpdate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(isEnding()).toBe(false));
   });
+
 });

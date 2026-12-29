@@ -26,6 +26,7 @@ import { refreshRollFloors } from './roll_floors.js';
 import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
+import { isEnding, watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
@@ -84,6 +85,12 @@ export function isCaptureStarting() {
   return !!precheck?.isChecking();
 }
 
+/** Whether a batch was handed to the backend and has not reported yet, when
+ *  isCaptureRunning() doesn't say it runs. Cancel Batch is on from that moment. */
+export function isBatchHandedOver() {
+  return !capturingInFlight && !isCaptureStarting() && document.querySelector('#cancel-batch-btn')?.disabled === false;
+}
+
 // Start Capture Batch's click, once initCaptureUI has wired it.
 let startCaptureClick = null;
 
@@ -113,7 +120,7 @@ export const captureJust = (streaks) => startNarrowed(() => withJust(streaks, st
 // Whether Start stays grey: a batch runs, is being checked, or was just handed
 // over and has not reported yet (Cancel Batch is on from that moment).
 function holdsStart() {
-  return capturingInFlight || isCaptureStarting() || document.querySelector('#cancel-batch-btn')?.disabled === false;
+  return capturingInFlight || isCaptureStarting() || isBatchHandedOver();
 }
 
 /** Whether a batch is in the way of one more: holdsStart(), or a cancelled one
@@ -836,6 +843,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   currentGetState = getState;
   precheck = createCapturePrecheck({ startBtn, statusEl, progressContainer, refreshStart: () => refreshLaunchGuard() });
   captureProgress = createCaptureProgress({ statusEl, container: progressContainer, log: logFrontendEvent });
+  watchWork('captureStart', isCaptureStarting);
+  // A cancelled batch, or one that just ended, whose takes are being checked.
+  watchWork('takeCheck', () => captureProgress.isRunning() && !capturingInFlight);
   startObsDropRate({ el: document.querySelector('#obs-drop-rate'), listen, toast: (text) => showToast(text, 'warning', 12000) });
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startFreezeWarning({ el: document.querySelector('#game-freeze-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
@@ -1429,6 +1439,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       }
 
       const runBatch = () => {
+        // The user let these checks go: Studio is closing or updating.
+        if (isEnding()) return precheck.stop(STRINGS.CAPTURE_PRECHECK.STUDIO_ENDING);
         precheck.handOver();
         showToast(STRINGS.CAPTURE.INITIALIZING_CAPTURE_BATCH, "info");
         startBtn.disabled = true;

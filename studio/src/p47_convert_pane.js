@@ -24,24 +24,6 @@ import {
 } from './p47_convert_logic.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
-/** The Convert or Undo running now, for the close prompt:
- *  `{ kind, done }`, `done` resolving when it ends; null when none runs. */
-let current = null;
-
-/** 'convert' or 'undo' while one runs, else null. */
-export function p47RunKind() {
-  return current?.kind ?? null;
-}
-
-/** Asks the running Convert or Undo to stop after the demo it is on, and
- *  resolves when it has (at once when none runs). */
-export async function stopP47Run() {
-  if (!current) return;
-  const { done } = current;
-  await cancelProtocol47Run().catch(() => {}); // logged by ipc_bridge
-  await done;
-}
-
 /** Wires the section. Needs nothing from main.js: it reads the page's
  *  Target Folder, follows the tab's Find and Cancel, and talks to the
  *  backend itself. */
@@ -263,8 +245,6 @@ export function createP47ConvertPane() {
     refresh();
     showProgress(progressView(kind, null));
     const started = Date.now();
-    let finish;
-    current = { kind, done: new Promise((resolve) => { finish = resolve; }) };
     try {
       const outcome = await call();
       onOutcome(outcome);
@@ -278,8 +258,6 @@ export function createP47ConvertPane() {
       return null;
     } finally {
       running = null;
-      current = null;
-      finish();
       progress.style.display = 'none';
       await refreshUndoLast();
     }

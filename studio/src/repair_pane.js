@@ -22,6 +22,7 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { holdWork, isEnding } from './running_work.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -145,9 +146,16 @@ export function createRepairPane() {
     logFrontendEvent(R.auditorRepairStartLog(picked.length));
     let done = 0;
     cancelBtn.disabled = false;
-    for (const [i, d] of picked.entries()) {
-      status.textContent = R.repairingN(i + 1, picked.length, fileNameOf(d.path));
-      if (await repairRow(d)) done += 1;
+    // Held through the run: between two demos no repair is running.
+    const endWork = holdWork('repair');
+    try {
+      for (const [i, d] of picked.entries()) {
+        if (isEnding()) break;
+        status.textContent = R.repairingN(i + 1, picked.length, fileNameOf(d.path));
+        if (await repairRow(d)) done += 1;
+      }
+    } finally {
+      endWork();
     }
     cancelBtn.disabled = true;
     status.textContent = R.repairedN(done, picked.length);

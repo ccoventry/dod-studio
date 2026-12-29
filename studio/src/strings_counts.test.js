@@ -96,7 +96,6 @@ const CATALOG = [
   ['RENDER.relinkBackupReadLog', (n) => [n, 0], '[vegas-relink] backup read: 1 render matched, 0 not in this project', '[vegas-relink] backup read: 2 renders matched, 0 not in this project'],
   ['RENDER.relinkTargetsMissingNote', (n) => [n], '1 new file not there', '2 new files not there'],
   ['RENDER.relinkSavedLog', (n) => ['r.json', 3, n, 'x', 5], '[vegas-relink] saved r.json: 3 moved, 1 name reused by more than one video, x, in 5 ms', '[vegas-relink] saved r.json: 3 moved, 2 names reused by more than one video, x, in 5 ms'],
-  ['RENDER_CLOSE_MODAL.logLine', (n) => [n, true], 'Close asked while 1 render ran: closed, stopping it', 'Close asked while 2 renders ran: closed, stopping them'],
   ['REPORT.filesGoneLog', (n) => [n], 'Report a problem: 1 ticked file was gone when saving; the report says so', 'Report a problem: 2 ticked files were gone when saving; the report says so'],
   ['CAPTURE.takesFoundMissing', (n) => [0, n, { missing: n }], '0/1 take found on disk — 1 missing.', '0/2 takes found on disk — 2 missing.'],
   ['CAPTURE.takesRenderStudioMiss', (n) => [0, n, 0], '0/1 take captured, but 0 won\'t be seen by Render Studio.', '0/2 takes captured, but 0 won\'t be seen by Render Studio.'],

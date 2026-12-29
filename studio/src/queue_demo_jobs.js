@@ -13,7 +13,8 @@
 // the game's damaged-demo notice counts too.
 
 import { showToast } from './toast.js';
-import { pathKey } from './path_display.js';
+import { fileNameOf, pathKey } from './path_display.js';
+import { holdWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 
 /** The kind of job running for a demo, as the refusal names it. */
@@ -25,12 +26,18 @@ let running = [];
 
 /**
  * Notes that a `kind` job runs for the demo at `path`. Returns the function
- * that notes its end; call it once, in a `finally`.
+ * that notes its end; call it once, in a `finally`. The job is on the list
+ * closing and updating ask from too, until the demo's marks are on what it
+ * wrote: a project saved before that would have neither.
  */
 export function beginDemoJob(path, kind) {
   const job = { key: pathKey(path), kind };
   running.push(job);
-  return () => { running = running.filter((j) => j !== job); };
+  const endWork = holdWork(kind === DEMO_JOB.SPLIT ? 'split' : 'repair', { name: fileNameOf(path) });
+  return () => {
+    running = running.filter((j) => j !== job);
+    endWork();
+  };
 }
 
 /** The demo at `from` was pointed at `to` (an identical copy, Locate…): its

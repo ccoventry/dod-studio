@@ -16,6 +16,7 @@ import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
+import { watchWork } from './running_work.js';
 import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
@@ -329,5 +330,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     if (running) toastRefused('viewdemo');
     return running;
   };
-  return { startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
+  const isReviewing = () => running || starting > 0;
+  // The game's answers reach the project only while Studio reads them.
+  watchWork('review', isReviewing, () => stopHighlightReview());
+  return { startReview, isReviewing, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
 }

@@ -295,7 +295,7 @@ export function createReportSending(form, deps) {
   });
   $('#report-copy-id-btn')?.addEventListener('click', copyId);
 
-  return { formChanged, reset, readWaiting, drawSendButton, sendOnStart };
+  return { formChanged, reset, readWaiting, drawSendButton, sendOnStart, isWaiting };
 }
 
 /** The sending part with the real backend, and Studio's start sending what

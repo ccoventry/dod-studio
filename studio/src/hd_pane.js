@@ -14,6 +14,7 @@ import {
   hdPreview, hdSaveMapList, hdWorldCoverage,
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { watchWork } from './running_work.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { durationText } from './time_format.js';
@@ -656,6 +657,15 @@ export function initHdPane() {
     return { name, def, problem };
   }
 
+  // A named style in the form that my_styles.txt doesn't hold as it is there.
+  function styleUnsaved() {
+    const { name, def } = formStyle();
+    if (!name) return false;
+    const saved = lastStatus?.my_styles?.styles.find((style) => style.name === name);
+    return !saved || styleValue(saved) !== styleValue(def);
+  }
+  if (styleName) watchWork('hdStyle', styleUnsaved);
+
   // my_styles.txt's line for a style: what native::hd::my_styles writes.
   function styleValue(def) {
     if (def.kind === 'ai') return def.model;
@@ -793,6 +803,7 @@ export function initHdPane() {
 
   const mapsDirty = () => !!mapFile
     && ((mapMode === 'some') !== mapFile.active || (mapMode === 'some' && mapText !== mapFile.text));
+  watchWork('hdMapList', mapsDirty);
 
   function renderMapList(status) {
     const fresh = status?.map_list;

@@ -8,6 +8,8 @@ import { updateDownloadLine, showBytes, showSliding } from './download_progress.
 import { showPendingNotes } from './whats_new.js';
 import { setMenuItemLabel } from './app_menu.js';
 import { isClosing, setClosing, showToast } from './toast.js';
+import { QUIT_WAY } from './quit_question.js';
+import { setEnding } from './running_work.js';
 
 function currentChannel() {
   return document.querySelector('#config-update-channel')?.value || 'stable';
@@ -178,10 +180,10 @@ function showBatchHold(batchRunning) {
   }
 }
 
-/** Downloads, then asks again what closing asks before the install closes
- *  Studio: the project can change during a long download, and a Review can
- *  start (#2206). `readyToInstall` resolves false to keep the download and
- *  install nothing; a later click reuses it. */
+/** Downloads, then asks what closing asks before the install closes Studio:
+ *  work can start and the project can change during a long download (#2206).
+ *  `readyToInstall` resolves false to keep the download and install nothing; a
+ *  later click reuses it. */
 async function beginDownloadAndInstall(readyToInstall) {
   // Belt and braces: the button is never shown on a local or debug build,
   // and the backend refuses too.
@@ -212,6 +214,7 @@ async function beginDownloadAndInstall(readyToInstall) {
     // marked Studio as closing (#2012): Studio stays open, so clear it and
     // show that toast now. Leave the button re-enabled so the user can retry
     // rather than getting stuck on a dead "Download & Install".
+    setEnding(false);
     if (isClosing()) {
       setClosing(false);
       showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
@@ -235,16 +238,13 @@ async function beginDownloadAndInstall(readyToInstall) {
  *
  *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch.
  *
- *  `prepareToQuit` (from close_guard.js's createPrepareToQuit) runs what the
- *  window close runs before Install and Restart, which end Studio without the
- *  window's close request: the renders, protocol-47 and unsaved-project
- *  prompts, then the review library and settings saved. False means Studio
- *  stays open: the user cancelled, or the settings save failed and a toast
- *  says so (#2206).
- *
- *  `isReviewing` (review_mode.js) holds both while a Review runs: the game
- *  keeps sending its answers into the open project, after any prompt. */
-export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit, isReviewing = () => false }) {
+ *  `prepareToQuit(way)` (from close_guard.js's createPrepareToQuit) runs what
+ *  the window close runs before Install and Restart, which end Studio without
+ *  the window's close request: the question about running work and the
+ *  unsaved-project prompt, then the review library and settings saved. False
+ *  means Studio stays open: the user cancelled, or the settings save failed
+ *  and a toast says so (#2206). */
+export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit }) {
   const modal = document.querySelector('#update-modal');
   displayCurrentVersion();
   batchGuard?.onChange(showBatchHold);
@@ -266,21 +266,15 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
   document.querySelector('#check-updates-now-btn')
     ?.addEventListener('click', () => checkForUpdatesNow());
 
-  // A batch or a Review that would lose work if Studio ended now (#2206).
-  const refuseNow = () => {
-    if (batchGuard?.refuseDuringBatch()) return true;
-    if (!isReviewing()) return false;
-    showToast(STRINGS.UPDATE_MODAL.REVIEW_RUNNING_TOAST, 'warning');
-    return true;
-  };
-  // Asked before the download and again before the install, which closes
-  // Studio on Windows: the project can change while it downloads (#2206).
-  const readyToQuit = async () => !refuseNow() && (await prepareToQuit());
+  // The project is saved before the download, so an update can finish with
+  // nobody there; what is running is asked about once the download is in and
+  // Studio is about to close (#2206). A batch holds both.
+  const ready = async (way) => !batchGuard?.refuseDuringBatch() && (await prepareToQuit(way));
 
   document.querySelector('#download-install-update-btn')
     ?.addEventListener('click', async () => {
-      if (!(await readyToQuit())) return;
-      beginDownloadAndInstall(readyToQuit);
+      if (!(await ready())) return;
+      beginDownloadAndInstall(() => ready(QUIT_WAY.INSTALL));
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {
@@ -289,7 +283,7 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
     // close's own steps here: without them, settings, the review library and
     // the open project changed since their last save are lost the moment the
     // app relaunches (#2206).
-    if (!(await readyToQuit())) return;
+    if (!(await ready(QUIT_WAY.RESTART))) return;
     // The restart tears the webview down as a close does (#2012); a restart
     // that fails leaves Studio open, so its errors show again.
     setClosing(true);
@@ -297,6 +291,7 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
       await restartApp();
     } catch (err) {
       setClosing(false);
+      setEnding(false);
       throw err;
     }
   });
@@ -320,6 +315,8 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
 
   listen('update_ready', () => {
     found.ready = true;
+    // Only where the install doesn't close Studio: it stays open until the restart.
+    setEnding(false);
     const container = document.querySelector('#update-progress-container');
     if (container) container.style.display = 'none';
     showUpdateChip(found);

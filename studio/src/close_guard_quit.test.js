@@ -4,16 +4,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // Download & Install run before Studio ends (#2206). The window close asks the
 // same questions, then saves on its own (close_guard.test.js).
 const order = vi.hoisted(() => []);
-const prompts = vi.hoisted(() => ({
-  renders: vi.fn(async () => { order.push('renders'); return true; }),
-  p47: vi.fn(async () => { order.push('p47'); return true; }),
-}));
+const question = vi.hoisted(() => ({ confirmRunningWork: vi.fn(async (way) => { order.push(way); return true; }), QUIT_WAY: { CLOSE: 'close' } }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: () => {}, destroy: vi.fn() }) }));
 vi.mock('./batch_close_prompt.js', () => ({ confirmCloseDuringBatch: async () => true }));
-vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
-vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: prompts.renders }));
-vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
-vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: prompts.p47 }));
+vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false, isBatchHandedOver: () => false }));
+vi.mock('./quit_question.js', () => question);
 const toast = vi.hoisted(() => ({ setClosing: vi.fn(), closingGeneration: () => 0, showToast: vi.fn() }));
 vi.mock('./toast.js', () => toast);
 const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}) }));
@@ -23,7 +18,7 @@ const { createPrepareToQuit } = await import('./close_guard.js');
 const { STRINGS } = await import('./strings.js');
 
 /** One press of an update button in a Studio just started. */
-const prepareToQuit = (app) => createPrepareToQuit(app)();
+const prepareToQuit = (app, way = 'install') => createPrepareToQuit(app)(way);
 
 /** A project with or without unsaved changes, whose prompt answers `answer`. */
 function project(unsaved, answer = 'discard') {
@@ -37,17 +32,21 @@ function project(unsaved, answer = 'discard') {
 
 beforeEach(() => {
   order.length = 0;
-  prompts.renders.mockClear();
-  prompts.p47.mockClear();
+  question.confirmRunningWork.mockClear();
   toast.showToast.mockClear();
   ipc.logFrontendEvent.mockClear();
   ipc.drainFrontendLog.mockClear();
 });
 
 describe('the steps before Studio ends (#2206)', () => {
-  it('asks about renders, then a protocol-47 convert, then the unsaved project, then saves the review marks and the settings', async () => {
+  it('asks about running work, then the unsaved project, then saves the review marks and the settings', async () => {
     expect(await prepareToQuit(project(true, 'save'))).toBe(true);
-    expect(order).toEqual(['renders', 'p47', 'unsaved', 'marks', 'save']);
+    expect(order).toEqual(['install', 'unsaved', 'marks', 'save']);
+  });
+
+  it('before a download saves the same things and leaves running work alone', async () => {
+    expect(await createPrepareToQuit(project(true, 'save'))()).toBe(true);
+    expect(order).toEqual(['unsaved', 'marks', 'save']);
   });
 
   it('goes straight on to the save when the project has nothing unsaved', async () => {
@@ -89,17 +88,8 @@ describe('the steps before Studio ends (#2206)', () => {
     expect(app.persistAppSettings).not.toHaveBeenCalled();
   });
 
-  it('stops when the renders prompt is answered no, asking nothing more', async () => {
-    prompts.renders.mockResolvedValueOnce(false);
-    const app = project(true);
-    expect(await prepareToQuit(app)).toBe(false);
-    expect(prompts.p47).not.toHaveBeenCalled();
-    expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
-    expect(app.persistAppSettings).not.toHaveBeenCalled();
-  });
-
-  it('stops when the protocol-47 prompt is answered no', async () => {
-    prompts.p47.mockResolvedValueOnce(false);
+  it('stops when the running work is kept, asking nothing more', async () => {
+    question.confirmRunningWork.mockResolvedValueOnce(false);
     const app = project(true);
     expect(await prepareToQuit(app)).toBe(false);
     expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
@@ -114,7 +104,7 @@ describe('the steps before Studio ends (#2206)', () => {
     });
     let answer;
     const quitting = prepareToQuit(project(false)).then((go) => { answer = go; });
-    await vi.waitFor(() => expect(order).toEqual(['renders', 'p47', 'marks', 'save', 'drain']));
+    await vi.waitFor(() => expect(order).toEqual(['install', 'marks', 'save', 'drain']));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(answer).toBeUndefined();
     drained();
