@@ -75,8 +75,10 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
     // demo's pane is left as it is (no rebuild per key press).
     if (document.querySelector('.detail-damage-warning')) redraw();
   });
-  repairableStatus.onTried(() => lines.forEach(({ hint }) => hint?.refresh()));
-  const renew = (path) => lines.filter((line) => samePath(line.demo.path, path)).forEach((line) => {
+  // Those of a pane drawn before, or of another demo's, ask nothing more.
+  const inPage = () => lines.filter(({ el }) => el.isConnected);
+  repairableStatus.onTried(() => inPage().forEach(({ hint }) => hint?.refresh()));
+  const renew = (path) => inPage().filter((line) => samePath(line.demo.path, path)).forEach((line) => {
     const old = line.el;
     Object.assign(line, line.build());
     old.replaceWith(line.el);
@@ -133,7 +135,7 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
   }
 
   return function damageWarning(parts, { numbers = null, count = 0, isVisible = () => true } = {}) {
-    lines = lines.filter(({ el }) => el.isConnected);
+    lines = inPage();
     const damaged = damagedParts(parts);
     if (damaged.length === 0) return null;
     const box = document.createElement('div');

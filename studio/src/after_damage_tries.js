@@ -134,7 +134,7 @@ export function createAfterDamageTries({ look, stop, isBusy = () => false, first
      *  nothing to say: not tried, or Repair isn't what brings them back any more. */
     of(demo) {
       const entry = entryOf(demo);
-      return entry && said(entry);
+      return entry ? said(entry) : null;
     },
     /** Whether a repair of `demo` runs. */
     isRepairing: (demo) => entryOf(demo)?.offer === 'running',
