@@ -206,7 +206,7 @@ struct Pending {
 
 /// How many frames a step waits for the player to send the one before it
 /// before moving on regardless: a frame the world has no new data for (a gap,
-/// or the end of the demo) is never sent.
+/// or the end of the demo) is never sent. The first waits for `bodies` too.
 const MAX_WAIT_FRAMES: u32 = 10;
 
 /// Whether the player has sent the step that set the clock to `last_set`:

@@ -3,10 +3,10 @@
 //!
 //! A body is a temporary effect of the client's own. `client.dll` makes one
 //! per `ClCorpse` message, which the server sends a few seconds after the kill
-//! (1.6 to 3.6 s for the 38 bodies of the two demos in `test-fixtures/`), lets it lie for `cl_corpsestay` seconds
-//! and then sinks it into the ground (`body_clock.rs`). It counts on the
-//! client's clock, which runs in real time however far a seek moves the
-//! demo's. A stepped seek (`demo_seek`) replays the demo up to its target
+//! (1.6 to 3.6 s for the 38 bodies of the two demos in `test-fixtures/`), lets
+//! it lie for `cl_corpsestay` seconds and then sinks it into the ground
+//! (`body_clock.rs`). It counts on the client's clock, which runs in real time
+//! however far a seek moves the demo's. A stepped seek (`demo_seek`) replays the demo up to its target
 //! within a second or two, so after Review's Back and Replay the bodies of the
 //! whole demo so far lay there at once, all as new, and all sank together.
 //!
@@ -142,13 +142,13 @@ fn start(callback: Result<usize, String>, clock: f64, clear: bool) {
 /// about at the landing is dated closely.
 pub(super) fn short_steps_from(target: f64) -> f64 {
     let lifetime = f64::from(body_clock::lifetime(body_clock::corpse_stay()));
-    target - short_stretch(lifetime * super::time_scale())
+    target - short_stretch(lifetime, super::time_scale())
 }
 
 /// How much of the demo a seek takes in short steps, for bodies that last
-/// `lifetime` demo seconds.
-fn short_stretch(lifetime: f64) -> f64 {
-    lifetime.clamp(0.0, MAX_SHORT_SECONDS)
+/// `lifetime` client seconds of `scale` demo seconds each.
+fn short_stretch(lifetime: f64, scale: f64) -> f64 {
+    (lifetime * scale).clamp(0.0, MAX_SHORT_SECONDS)
 }
 
 /// Whether the seek may take a step: not before the bodies there from before

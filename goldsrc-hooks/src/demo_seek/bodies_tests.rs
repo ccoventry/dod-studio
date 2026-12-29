@@ -610,11 +610,20 @@ fn a_body_cleared_before_it_was_noted_goes() {
     let mut effects = Effects::new(8);
     let mut seek = Seeking::new(BODY, 990.0, true);
     effects.frame(&mut seek, 0.0);
-    let body = effects.body();
+    let alone = effects.body();
     effects.clear_table();
     seek.step_to(995.0);
     effects.frame(&mut seek, 0.0);
-    assert!(!effects.is_active(body));
+    assert!(!effects.is_active(alone));
+
+    // The same beside one that was noted, and made with the console down.
+    let noted = effects.body();
+    effects.frame(&mut seek, 0.0);
+    let new = effects.body();
+    unsafe { (*new).entity.curstate.fuser2 = effects.now - 39.0 };
+    effects.clear_table();
+    effects.frame(&mut seek, 0.0);
+    assert!(!effects.is_active(noted) && !effects.is_active(new));
 }
 
 /// The client's clock steps back a millisecond now and then in an HLTV demo.
@@ -629,8 +638,9 @@ fn a_body_is_never_younger_than_new() {
 fn the_short_steps_start_one_body_lifetime_before_the_landing() {
     // `cl_corpsestay` reads 0 with no engine: a body lasts 6 s.
     assert_eq!(short_steps_from(1000.0), 994.0);
-    assert_eq!(short_stretch(16.0), 16.0);
-    assert_eq!(short_stretch(606.0), MAX_SHORT_SECONDS);
+    assert_eq!(short_stretch(16.0, 1.0), 16.0);
+    assert_eq!(short_stretch(16.0, 0.5), 8.0);
+    assert_eq!(short_stretch(606.0, 1.0), MAX_SHORT_SECONDS);
 }
 
 #[test]
