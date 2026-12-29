@@ -55,8 +55,10 @@ export function damageNotice(report, { cutOff = false, missingEnd = false } = {}
  * says Repair can't fix it in place of the buttons, and once `status`
  * (split_status.js) finds the repair's maps already split, the notice shows
  * no buttons either ([alreadySplitNote] says so when nothing else does).
+ * With `queueBusy` (the queue repairs or splits the same demo) it says that
+ * in the buttons' place: another repair would write a second copy.
  */
-export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repairable = repairableStatus, status = splitStatus } = {}) {
+export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repairable = repairableStatus, status = splitStatus, queueBusy = false } = {}) {
   if (!el) return;
   const path = report?.file_path || '';
   const known = () => ({
@@ -73,6 +75,10 @@ export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repair
   const demo = report.demo_info;
   if (isUnrepairableDamage(demo, repairable.last(path))) {
     renderUnrepairable(el, notice);
+    return;
+  }
+  if (queueBusy) {
+    renderNoButtons(el, notice, STRINGS.REPAIR.ANALYZER_QUEUE_BUSY);
     return;
   }
   const own = report?.state?.signon_maps || [];
@@ -130,8 +136,13 @@ function renderAlreadySplit(el, notice, note) {
 
 /** The notice for damage the repair has no break to cut out: no buttons. */
 function renderUnrepairable(el, notice) {
+  renderNoButtons(el, notice, STRINGS.REPAIR.CANNOT_REPAIR);
+}
+
+/** The notice with `why`, the reason it has no buttons, in their place. */
+function renderNoButtons(el, notice, why) {
   el.innerHTML = `<span class="analyzer-damage-text">${esc(notice)}</span>
-    <span class="analyzer-damage-cannot-repair">${esc(STRINGS.REPAIR.CANNOT_REPAIR)}</span>`;
+    <span class="analyzer-damage-cannot-repair">${esc(why)}</span>`;
 }
 
 /** The notice with Repair now (and Repair & Split when `both`). */

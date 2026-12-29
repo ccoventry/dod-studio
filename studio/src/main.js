@@ -323,7 +323,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    pickedDemosPresent,
+    pickedDemosPresent, replaceInGroup: demoGroups.replacePart,
   });
   setAddPiecesHandler(addSplitPieces); // Add its maps beside a row's "Already split" (#1735)
 

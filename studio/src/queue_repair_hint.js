@@ -24,7 +24,7 @@ import { isDamagedDemo, isStalledDemo, repairProgressBar } from './repair_view.j
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { offersRepair, repairMaps, repairableStatus } from './repair_status.js';
 import { repairedCopyStatus } from './repaired_copy.js';
-import { JOB, isMultiMapDemo, isSplitting, jobOutcome, startSplit } from './queue_multimap.js';
+import { JOB, isMultiMapDemo, isSplitting, jobOutcome, refreshSplitHints, startSplit } from './queue_multimap.js';
 import { clockFloor } from './time_format.js';
 import { pathKey, fileNameOf } from './path_display.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -89,17 +89,18 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   // Add its maps for a one-map row whose repair's maps are split: a row
   // with two maps of its own has it beside queue_multimap.js's note.
   let pieces = [];
-  const piecesBtn = handlers.addPieces && !isMultiMapDemo(demo) ? addPiecesButton(demo, () => pieces, handlers.addPieces) : null;
+  const piecesBtn = handlers.addPieces && !isMultiMapDemo(demo) ? addPiecesButton(demo, hint, () => pieces, handlers.addPieces) : null;
   if (piecesBtn) hint.append(piecesBtn);
   let splitBtn = null;
   // An answer already kept counts as answered; else the check below answers,
   // with null when it fails (then Repair is offered, as before the answer).
   let answered = canRepair !== null;
+  // Repair & Split once there is a second map: the row's own, or the
+  // repair check's scan past the damage (repair_status.js).
+  const splits = () => Boolean(handlers.repairSplit) && maps.length > 1;
   const show = () => {
     if (hint.dataset.running) return;
-    // Repair & Split once there is a second map: the row's own, or the
-    // repair check's scan past the damage (repair_status.js).
-    if (!both && handlers.repairSplit && maps.length > 1) {
+    if (!both && splits()) {
       both = true;
       splitBtn = jobButton(R.REPAIR_SPLIT_BUTTON, R.REPAIR_SPLIT_TITLE, demo, hint, { run: handlers.repairSplit, kind: 'repairSplit' });
       repairBtn.after(splitBtn);
@@ -127,12 +128,18 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     const offer = done ? 'split' : !answered ? 'checking' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot';
     onOffer(offer, repairable.lastTry?.(demo.path) ?? null, missingEnd);
   };
-  // A job's end can change the answer (a repair that found nothing to cut
-  // out, or one whose repair is saved now but not in the queue).
+  // Whether the repair's maps are split next to it, asked with the list the
+  // repair is split by, as queue_multimap.js does. A hint built while the
+  // demo's job runs asks too, though it shows no button yet.
+  const checkSplit = () => {
+    if (splits()) status.check(demo.path, maps).then((answer) => { split = answer; show(); });
+  };
+  // A job's end can change the answers (a repair that found nothing to cut
+  // out, or one whose repair or maps are saved now but not in the queue).
   const checkCopy = () => {
     if (addBtn) copy.check(demo.path).then((answer) => { saved = answer; show(); });
   };
-  hint.refresh = () => { canRepair = repairable.last(demo.path); show(); checkCopy(); };
+  hint.refresh = () => { canRepair = repairable.last(demo.path); show(); checkCopy(); checkSplit(); };
   hint.announce = onOffer;
   joinJob(demo.path, hint);
   show();
@@ -142,8 +149,7 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     canRepair = repairable.last(demo.path);
     maps = repairMaps(own, scanned);
     show();
-    // Asked with the list the repair is split by, as queue_multimap.js does.
-    if (both) status.check(demo.path, maps).then((answer) => { split = answer; show(); });
+    checkSplit();
   });
   return hint;
 }
@@ -249,8 +255,9 @@ function endRunning(hint) {
 
 /** The repair hint's "Add its maps": runs `addPieces(demo, files())` as the
  *  path's split job (queue_multimap.js startSplit, which refuses a second),
- *  without selecting the row; refused while a repair job runs for it. */
-function addPiecesButton(demo, files, addPieces) {
+ *  without selecting the row; refused while a repair job runs for it. `hint`
+ *  asks again once it ends: a row kept because a piece was gone offers Repair. */
+function addPiecesButton(demo, hint, files, addPieces) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'damaged-repair-btn damaged-add-pieces-btn';
@@ -261,7 +268,10 @@ function addPiecesButton(demo, files, addPieces) {
     const list = files();
     if (list.length === 0 || isRepairing(demo.path) || isSplitting(demo.path)) return;
     btn.disabled = true;
-    startSplit(demo, (d) => addPieces(d, list)).finally(() => { btn.disabled = false; });
+    startSplit(demo, (d) => addPieces(d, list)).finally(() => {
+      btn.disabled = false;
+      hint.refresh();
+    });
   });
   return btn;
 }
@@ -333,6 +343,7 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
       jobs.delete(key);
       job.hints.forEach(endRunning);
       liveHints(key);
+      refreshSplitHints(demo.path);
     }
   })();
   return job.promise;

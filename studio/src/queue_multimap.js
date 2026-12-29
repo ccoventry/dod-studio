@@ -206,6 +206,13 @@ export function isSplitting(path) {
  *  'cancelled'), or never started because one already runs for the demo. */
 export const JOB = { DONE: 'done', FAILED: 'failed', CANCELLED: 'cancelled', BUSY: 'busy' };
 
+/** Has every hint of `path` ask again what is next to the demo: a Repair &
+ *  Split that ended (queue_repair_hint.js) can have left its maps there, with
+ *  the demo's row kept (#1735). */
+export function refreshSplitHints(path) {
+  liveHints(pathKey(path)).forEach((hint) => hint.refresh?.());
+}
+
 /** The outcome for what a split or repair handler answered. */
 export function jobOutcome(answer) {
   if (answer === 'cancelled') return JOB.CANCELLED;

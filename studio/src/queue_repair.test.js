@@ -27,7 +27,7 @@ const { repairThenSplit } = await import('./repair_split.js');
 const { showToast } = await import('./toast.js');
 const { confirmInTurn } = await import('./themed_confirm_turn.js');
 const { queueProgress } = await import('./queue_progress.js');
-const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
 const { ALREADY_REPAIRING, repairError } = await import('./repair_error.js');
 const { STRINGS } = await import('./strings.js');
@@ -108,7 +108,7 @@ describe('repairing a queued demo', () => {
     repairThenSplit.mockReturnValueOnce(job.promise);
     const repair = queueRepair().repairAndSplitQueuedDemo(damaged);
     await vi.waitFor(() => expect(repairThenSplit).toHaveBeenCalled());
-    expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR);
+    expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR_SPLIT);
     job.fail(new Error('test'));
     expect(await repair).toBe(false);
     expect(demoJobOf(damaged)).toBeNull();
@@ -172,6 +172,22 @@ describe('repairing a queued demo', () => {
     expect(busyRemoveText([damaged])).toContain('its repair is added');
     end({ ok: true, cancelled: true, added: [] });
     await adding;
+  });
+});
+
+describe('while Rescan Recent Sessions opens other sessions (#2262)', () => {
+  it('a Repair, from the row or the game\'s damaged-demo notice, and a Repair & Split start nothing', async () => {
+    const release = holdDemoJobsForRescan();
+    try {
+      const q = queueRepair();
+      expect(await q.repairQueuedDemo(damaged)).toBe(false);
+      expect(await q.repairAndSplitQueuedDemo(damaged)).toBe(false);
+      expect(repairDemo).not.toHaveBeenCalled();
+      expect(repairThenSplit).not.toHaveBeenCalled();
+      expect(demoJobOf(damaged)).toBeNull();
+    } finally {
+      release();
+    }
   });
 });
 

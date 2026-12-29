@@ -339,6 +339,11 @@ export const REPAIR_STRINGS = {
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',
     ANALYZER_BUTTON_TITLE: 'Try to cut the damage out and save the repaired demo next to this one (<name>_repaired.dem), then open it. It may not get back everything after the damage. This demo is not changed.',
+    // In place of its buttons while the queue repairs or splits the same demo,
+    // the scan of what that saved included; the Damaged Demos tab's row says the
+    // second one when pressed meanwhile.
+    ANALYZER_QUEUE_BUSY: 'The demo queue is repairing or splitting this demo now. Repair is back here once that ends.',
+    QUEUE_BUSY: 'Not started: the demo queue is repairing or splitting this demo now. Try again once that ends.',
     analyzerDone: (name) => `Repaired, saved as ${name}`,
     // A demo both damaged and multi-map: repair first, then split (#15).
     SPLIT_NEEDS_REPAIR: 'Repair it first: the damage stops a split. Repair & Split does both.',

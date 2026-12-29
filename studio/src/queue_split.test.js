@@ -18,7 +18,7 @@ const { showToast } = await import('./toast.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { confirmInTurn } = await import('./themed_confirm_turn.js');
 const { queueProgress } = await import('./queue_progress.js');
-const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
 const { JOB, jobOutcome } = await import('./queue_multimap.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -414,5 +414,17 @@ describe('splitting a queued demo', () => {
     expect(splitDemoAuto).toHaveBeenCalledTimes(1);
     fail(new Error('test'));
     await split;
+  });
+
+  it('starts nothing while Rescan Recent Sessions opens other sessions (#2262)', async () => {
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const release = holdDemoJobsForRescan();
+    try {
+      expect(await queueSplit([two]).splitQueuedDemo(two)).toBe(false);
+      expect(splitDemoAuto).not.toHaveBeenCalled();
+      expect(demoJobOf(two)).toBeNull();
+    } finally {
+      release();
+    }
   });
 });

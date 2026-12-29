@@ -94,6 +94,22 @@ test('a repair asked for while another of the demo runs says so, not that it fai
   await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
 });
 
+test('while the queue repairs the same demo the notice says so and has no button, and Repair now is back when that ends (#1735)', async ({ page }) => {
+  await open(page);
+  const banner = page.locator('#analyzer-damage-banner');
+  await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
+  await page.evaluate(async (path) => {
+    const { DEMO_JOB, beginDemoJob } = await import('/src/queue_demo_jobs.js');
+    window.__endQueueJob = beginDemoJob(path, DEMO_JOB.REPAIR);
+  }, DEMO);
+  await expect(banner).toContainText('Damaged demo: read up to 8:27.');
+  await expect(banner).toContainText('The demo queue is repairing or splitting this demo now.');
+  await expect(banner.locator('button')).toHaveCount(0);
+  await page.evaluate(() => window.__endQueueJob());
+  await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
+  expect(await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').length)).toBe(0);
+});
+
 test('a damaged demo with more than one map greys out Split now and offers Repair & Split', async ({ page }) => {
   const both = report('monday-wsod25_r07_m1_h2.dem', DAMAGE);
   both.state.signon_maps = ['dod_anzio', 'dod_pandemic_aim'];

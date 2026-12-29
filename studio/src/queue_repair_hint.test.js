@@ -22,7 +22,7 @@ function fakeElement() {
 globalThis.document = { createElement: () => fakeElement() };
 
 const { damagedRepairHint, stalledRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing, repairJobsEnded, repairEndedSince } = await import('./queue_repair_hint.js');
-const { JOB, startSplit, isSplitting } = await import('./queue_multimap.js');
+const { JOB, multiMapHint, startSplit, isSplitting } = await import('./queue_multimap.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -176,6 +176,59 @@ describe('damagedRepairHint, Add its maps for a repair split past the damage (#1
     await settle();
     expect(own.hidden).toBe(true);
     expect(own.children.some((c) => c.textContent === STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES)).toBe(false);
+  });
+});
+
+// The queue is redrawn while a Repair & Split's pieces are still being scanned:
+// the row's new hint joins the job, and Cancel Scan then keeps the row (#1735).
+describe('a hint built while its demo\'s Repair & Split runs', () => {
+  const FILES = ['late_repaired_split1_anzio.dem', 'late_repaired_split2_flash.dem'];
+  const MAPS = ['dod_anzio', 'dod_flash'];
+  // The repair check answered before the job, as it has for any row on show.
+  const scannedTwo = { last: () => true, lastMaps: () => MAPS, lastCutOff: () => false, checkMaps: () => Promise.resolve(MAPS) };
+  const addPiecesOf = (el) => el.children.find((c) => c.textContent === STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES);
+  const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  const holdJob = (path) => {
+    let end;
+    const job = runRepairJob({ path }, () => new Promise((resolve) => { end = resolve; }), null, 'repairSplit');
+    return async () => { end(false); await job; await settle(); };
+  };
+
+  it('offers Add its maps once the job ends with the row kept, with no redraw', async () => {
+    const demo = { path: 'C:/demos/late.dem', damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
+    const endJob = holdJob(demo.path);
+    const split = { last: () => null, check: vi.fn(async () => ({ split: true, files: FILES })) };
+    const el = damagedRepairHint(demo, { repair: vi.fn(), repairSplit: vi.fn(), addPieces: vi.fn() }, { status: split, repairable: scannedTwo });
+    await settle();
+    await endJob();
+    expect(addPiecesOf(el).hidden).toBe(false);
+    expect(el.children.filter((c) => c !== addPiecesOf(el)).every((c) => c.hidden)).toBe(true);
+  });
+
+  it('asks again what is split next to it when the job ends, whatever it heard before', async () => {
+    const demo = { path: 'C:/demos/late_again.dem', damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
+    let answer = { split: false, files: [] };
+    const split = { last: () => null, check: vi.fn(async () => answer) };
+    const el = damagedRepairHint(demo, { repair: vi.fn(), repairSplit: vi.fn(), addPieces: vi.fn() }, { status: split, repairable: scannedTwo });
+    await settle();
+    expect(addPiecesOf(el).hidden).toBe(true);
+    const endJob = holdJob(demo.path);
+    answer = { split: true, files: FILES };
+    await endJob();
+    expect(addPiecesOf(el).hidden).toBe(false);
+  });
+
+  it('has a two-map row\'s "Already split" note ask again too, which offers Add its maps there', async () => {
+    const demo = { path: 'C:/demos/late_two.dem', damage: { read_up_to_secs: 410.2 }, signon_maps: MAPS };
+    let answer = { split: false, files: [] };
+    const split = { last: () => null, check: vi.fn(async () => answer) };
+    const el = multiMapHint(demo, vi.fn(), { status: split, repairable: scannedTwo, onAddPieces: vi.fn() });
+    await settle();
+    expect(addPiecesOf(el).hidden).toBe(true);
+    const endJob = holdJob(demo.path);
+    answer = { split: true, files: FILES };
+    await endJob();
+    expect(addPiecesOf(el).hidden).toBe(false);
   });
 });
 

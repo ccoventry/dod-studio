@@ -168,6 +168,17 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   }
 }
 
+/** `opts.beforeGrouping`'s step for a demo in a demo group (#2081, #2263): the
+ *  queued demo `stand` takes `demo`'s place in it with `replaceInGroup`
+ *  (demo_groups.js's replacePart), whether the scan just added it or it was in
+ *  the queue already. Returns the undo swapInScanned runs when the swap doesn't
+ *  go ahead after all, or null when no place was taken: a copy queued before
+ *  can have one of its own. */
+export function takeGroupPlace(replaceInGroup, demo, stand) {
+  if (!stand || replaceInGroup(demo, stand) === false) return null;
+  return () => replaceInGroup(stand, demo);
+}
+
 /**
  * Which row of the queue stands for each new demo's file: the one at its path,
  * or the identical copy the scan left it out for (`holdCopies`, scanFor's

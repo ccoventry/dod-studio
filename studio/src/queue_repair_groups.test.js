@@ -97,6 +97,21 @@ describe('repairing a queued demo', () => {
     expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired_dod_anzio.dem'], 'grouping']);
   });
 
+  it('Repair & Split puts a first map\'s piece that was in the queue already in its place (#2263)', async () => {
+    const [p1, p2, piece] = [demo('p1'), demo('p2'), demo('p2_repaired_dod_anzio')];
+    repairThenSplit.mockResolvedValue({
+      result: { verdict: 'repaired', written: 'C:\\demos\\p2_repaired.dem', holes: [{}] },
+      written: [
+        { path: 'C:\\demos\\p2_repaired_dod_anzio.dem', index: 0 },
+        { path: 'C:\\demos\\p2_repaired_dod_flash.dem', index: 1 },
+      ],
+    });
+    const order = [];
+    const t = make([p1, p2, piece], order);
+    expect(await t.repair.repairAndSplitQueuedDemo(p2)).toBe(true);
+    expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired_dod_anzio.dem'], 'grouping']);
+  });
+
   it('Repair & Split touches no group when no piece was written for the first map', async () => {
     const p2 = demo('p2');
     repairThenSplit.mockResolvedValue({

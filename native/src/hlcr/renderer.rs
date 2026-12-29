@@ -8,6 +8,7 @@ use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
+mod chroma_siting;
 mod clip_frames;
 mod ffmpeg_args;
 mod ffmpeg_failure;
@@ -400,7 +401,7 @@ pub async fn run_render_job(
     if is_exiting() {
         return;
     }
-    let job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
+    let mut job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
     let fps_used = job.fps_used;
 
     if let Err(reason) = check_inputs(&job) {
@@ -418,6 +419,15 @@ pub async fn run_render_job(
             job.take_folder.display(),
         ));
     }
+    job.picture_filter = match chroma_siting::filter_for(&job).await {
+        Ok(filter) => filter,
+        Err(chroma_siting::GivenUp) => {
+            if !is_exiting() {
+                job.finish_cancelled();
+            }
+            return;
+        }
+    };
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
     segmented::remove_orphans(&job).await;
@@ -469,6 +479,7 @@ pub async fn run_render_job(
     let args = ffmpeg_args::FfmpegArgs {
         clip: &job.clip,
         fps: fps_used,
+        picture_filter: job.picture_filter,
         encode: &encode,
         threads,
         out_file: &output.partial,
@@ -613,6 +624,9 @@ struct RenderJob {
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
+    /// The main picture's filter, asked for once the job starts
+    /// (`chroma_siting::filter_for`).
+    picture_filter: Option<&'static str>,
 }
 
 impl RenderJob {
@@ -641,6 +655,7 @@ impl RenderJob {
             fps_from_take,
             is_hud,
             is_source_copy,
+            picture_filter: None,
         }
     }
 

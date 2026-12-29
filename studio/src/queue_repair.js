@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { carryReport, keepQueuedPieceWork, matchSplitHighlights, scannedPieces, writtenAt } from './split_carry.js';
+import { carryReport, firstMapPieceIn, keepQueuedPieceWork, matchSplitHighlights, scannedPieces, writtenAt } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
@@ -26,10 +26,10 @@ import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { swapInScanned } from './queue_swap.js';
+import { swapInScanned, takeGroupPlace } from './queue_swap.js';
 import { MARKS, createMarksQuestion } from './queue_marks_question.js';
 import { repairedCopyStatus } from './repaired_copy.js';
-import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning, isRepairJobRunning, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -84,15 +84,6 @@ export function createQueueRepair({
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
-  // The queued demo `stand` takes `demo`'s place in its demo group (#2081),
-  // whether the scan just added it or it was in the queue already. Returns
-  // the undo swapInScanned runs when the swap doesn't go ahead after all, or
-  // null when no place was taken: a copy queued before can have one of its own.
-  function takeGroupPlace(demo, stand) {
-    if (!stand || replaceInGroup(demo, stand) === false) return null;
-    return () => replaceInGroup(stand, demo);
-  }
-
   // A repair that threw says why: it failed, or one of the same demo was
   // already running and this one never started. Returns the repair's answer.
   function notRepaired(name, job, err) {
@@ -102,31 +93,34 @@ export function createQueueRepair({
     return isAlreadyRepairing(err) ? ALREADY_REPAIRING : false;
   }
 
-  // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
-  // can't be removed meanwhile (#2137); resolves what `job` resolves. While a
-  // split job runs for the demo (a Split, or Add its maps) it starts nothing,
-  // logs and toasts why and resolves false (not repaired): that job's scan
-  // swaps the same row out, and this one's would swap it a second time. The
+  // Runs `job(startedOn)`, the file it starts on, as a `kind` job (a Repair,
+  // Add its repair among them, or a Repair & Split) of `demo`, which can't be
+  // removed meanwhile (#2137); resolves what `job` resolves, or false when
+  // Rescan Recent Sessions would open another session before it ended (#2262).
+  // While a split job runs for the demo (a Split, or Add its maps) it starts
+  // nothing, logs and toasts why and resolves false (not repaired): that job's
+  // scan swaps the same row out, and this one's would swap it a second time. The
   // row's buttons refuse that already (queue_repair_hint.js); this covers the
   // game's damaged-demo notice too, which has no bar showing the running job,
   // so the toast is all it hears. While another repair of it runs it starts
   // nothing either and resolves ALREADY_REPAIRING: the backend refuses only
   // while the file is being written, and that repair's scan can wait behind
   // others long after, the row still in the queue (#1735).
-  async function asRepairJob(demo, job) {
+  async function asRepairJob(demo, kind, job) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) {
       const name = fileNameOf(demo.path);
       logFrontendEvent(R.queueRepairBusySplitLog(name));
       showToast(R.queueRepairBusySplitToast(name), 'info', 8000);
       return false;
     }
-    if (isDemoJobRunning(demo, DEMO_JOB.REPAIR)) {
+    if (isRepairJobRunning(demo)) {
       showToast(R.alreadyRunningFor(fileNameOf(demo.path)), 'info', 8000);
       return ALREADY_REPAIRING;
     }
+    if (refuseDemoJobDuringRescan(demo.path)) return false;
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
-    const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
+    const endJob = beginDemoJob(startedOn, kind);
     try {
       return await job(startedOn);
     } finally {
@@ -141,7 +135,7 @@ export function createQueueRepair({
   // when it was not repaired, or ALREADY_REPAIRING when another repair of it
   // was running.
   function repairQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
+    return asRepairJob(demo, DEMO_JOB.REPAIR, (startedOn) => repairOne(demo, update, startedOn));
   }
 
   async function repairOne(demo, update, startedOn) {
@@ -208,7 +202,7 @@ export function createQueueRepair({
         // the original's place in its group inside the scan, before the
         // scan's match grouping would ask to group the parts again; only
         // when the swap goes ahead, and given back if it then doesn't.
-        beforeGrouping: ([row]) => takeGroupPlace(demo, row),
+        beforeGrouping: ([row]) => takeGroupPlace(replaceInGroup, demo, row),
       });
     } finally {
       if (!swap && !anyGone(missing)) copies.remember(demo.path, copy);
@@ -225,7 +219,7 @@ export function createQueueRepair({
   // (#1983) can wait on it as on the row's Repair. Runs as the demo's
   // repair job, so it can't be removed meanwhile (#2137).
   function addQueuedRepair(demo, copy) {
-    return asRepairJob(demo, () => addRepairOne(demo, copy));
+    return asRepairJob(demo, DEMO_JOB.REPAIR, () => addRepairOne(demo, copy));
   }
 
   async function addRepairOne(demo, copy) {
@@ -241,7 +235,7 @@ export function createQueueRepair({
   // and its work moves to the first map's piece, as a split's does. The
   // _repaired.dem is kept. Resolves whether the pieces took its place.
   function repairAndSplitQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, () => repairAndSplitOne(demo, update));
+    return asRepairJob(demo, DEMO_JOB.REPAIR_SPLIT, () => repairAndSplitOne(demo, update));
   }
 
   async function repairAndSplitOne(demo, update) {
@@ -290,7 +284,7 @@ export function createQueueRepair({
         // piece written for map 0 is the same part: it takes the original's
         // place in its group, as a repair's demo does (#2081); later maps'
         // pieces are rows of their own.
-        beforeGrouping: (rows) => takeGroupPlace(demo, rows[written.findIndex((w) => w.index === 0)]),
+        beforeGrouping: (rows) => takeGroupPlace(replaceInGroup, demo, firstMapPieceIn(writtenAt(written, rows), rows)),
       });
     } finally {
       // The row's Add its maps then offers these pieces (native's split check
