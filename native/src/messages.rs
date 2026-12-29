@@ -908,6 +908,10 @@ pub fn stopped_drive_gone(after: impl Display, clip: usize) -> String {
     )
 }
 
+pub fn stopped_after_clip(after: impl Display) -> String {
+    format!("[HLAE] Stopped after a clip, as asked, after {after}")
+}
+
 pub const LAUNCHER_CLOSED_TOO: &str =
     "[HLAE] Closed the launcher too: it had not handed off to hl.exe yet";
 
@@ -1697,7 +1701,10 @@ pub const DECAL_FLUSH_EXPERIMENT_MAP_GEOMETRY_ONLY: &str = "🧪 **EXPERIMENT: `
      captured yet gets watched on a map somebody can watch. Unset the variable for a \
      normal capture.";
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one sentence whose every number is its own argument"
+)]
 pub fn decal_flush_summary(
     demo: impl Display,
     wall_stripped: impl Display,

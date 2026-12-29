@@ -114,6 +114,7 @@ fn an_obs_take_with_only_its_empty_folders_is_not_captured() {
         capture_mode: "obs".into(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -183,6 +184,7 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         capture_mode: String::new(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -255,6 +257,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         capture_mode: String::new(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -423,6 +426,7 @@ fn sample_payload() -> CapturePayload {
         keep_game_behind: true,
         streaks: Vec::new(),
         streak_uids: Vec::new(),
+        one_alone: false,
         project_path: None,
         pre_roll_seconds: 2.0,
         post_roll_seconds: 0.6,
@@ -713,6 +717,7 @@ fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
         capture_mode: "frames".into(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -1029,6 +1034,23 @@ fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
     assert_eq!(
         CutBy::Room.not_reached_text(),
         "the batch stopped for lack of room"
+    );
+}
+
+/// "Stop after this clip" is neither a Cancel nor a stop for room: its takes
+/// are whole, and the clips it left out say so.
+#[test]
+fn a_batch_stopped_after_a_clip_says_so() {
+    let end = BatchEnd::stopped_after_clip(Records::default());
+    assert_eq!((end.outcome, end.error), ("stopped", false));
+    assert_eq!(end.ended_by(), Some(CutBy::AfterClip));
+    let status = end.status_event(Some(3), Some(9), Some(0));
+    assert_eq!(status["stopped_for"], "after_clip");
+    assert!(status.get("cancelled").is_none());
+    assert!(status.get("stopped_clip").is_none());
+    assert_eq!(
+        serde_json::to_value(CutBy::AfterClip).unwrap(),
+        "after_clip"
     );
 }
 

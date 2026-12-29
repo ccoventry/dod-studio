@@ -70,6 +70,18 @@ fn a_gone_look_notes_the_clip_recording_only_when_its_own_drive_went() {
     );
 }
 
+/// #2014: "Stop after this clip" waits for the take just recorded, but not
+/// for one whose drive is gone: that one settles only once the drive is back.
+#[test]
+fn a_stop_waits_only_for_a_take_settling_on_a_drive_that_is_there() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400)]);
+    let first_there = |b: &RoomBlock| b.start_tick == 100;
+    assert!(settle::holds_a_stop(&[0], &blocks, first_there));
+    assert!(!settle::holds_a_stop(&[1], &blocks, first_there));
+    assert!(settle::holds_a_stop(&[1, 0], &blocks, first_there));
+    assert!(!settle::holds_a_stop(&[], &blocks, |_| true));
+}
+
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
     let cancel = AtomicBool::new(true);

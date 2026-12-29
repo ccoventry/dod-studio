@@ -29,6 +29,7 @@
 
 use super::drive::drive_name;
 use super::room_check::{Boundary, KeptRoom, RecordingClip, RoomDrive, measure_room};
+use super::settle::holds_a_stop;
 use super::watch::{Check, Look, OtherDrive};
 use super::{RoomBlock, State, clip_estimate};
 use crate::capture_manager::CaptureManifest;
@@ -521,12 +522,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         };
         let blocks = self.snapshot();
         let planned = blocks.get(next).map(|b| b.folder.clone());
-        // A take settling on a drive that isn't there waits for the drive,
-        // not to be measured: it holds up no stop (#2014), or a drive gone
-        // for good would keep the hold from ever stopping.
-        let settling = settling
-            .iter()
-            .any(|&i| blocks.get(i).is_none_or(|b| self.drive.drive_is_there(b)));
+        let settling = holds_a_stop(&settling, &blocks, |b| self.drive.drive_is_there(b));
         let recording = recording.and_then(|r| self.recording_clip(r));
         // A walk of the take's folder, with the state unlocked (#1614);
         // while held nothing is written any more.

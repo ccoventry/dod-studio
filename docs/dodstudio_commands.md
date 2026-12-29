@@ -652,7 +652,8 @@ the engine's `Cbuf_Execute`, so the block should name that function on
 either engine build (#1406). Its `HANG:` line says it was made on purpose,
 and its dump is a `hangtest_` one, of which only the newest is kept, so it
 never pushes out a real freeze's dump. While it runs Windows shows the game
-as "Not Responding" after about 5 s; the game draws again when it ends.
+as "Not Responding" after about 5 s, and on both engine builds the last 0.7 s
+or so of the game's sound repeats; the game draws again when it ends.
 A refusal repeated frame after frame is logged once, then as a count. Studio refuses it in Initial and Scheduled Commands
 (`docs/command_tiers.md`).
 

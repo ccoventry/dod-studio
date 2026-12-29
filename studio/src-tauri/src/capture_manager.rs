@@ -191,6 +191,10 @@ pub struct CapturePayload {
     /// with `streaks`, recorded in the manifest (#545).
     #[serde(default)]
     pub streak_uids: Vec<String>,
+    /// One clip captured alone (the Clips page's Capture again), not what is
+    /// ticked, so nothing about it changes a tick.
+    #[serde(default)]
+    pub one_alone: bool,
     /// The project file the batch was started from, when it had one.
     #[serde(default)]
     pub project_path: Option<String>,
@@ -574,6 +578,9 @@ pub struct CaptureManifest {
     /// Each payload highlight's source demo, index-aligned the same way.
     #[serde(default)]
     pub streak_sources: Vec<String>,
+    /// The payload's `one_alone`, for a batch caught up on after a restart.
+    #[serde(default)]
+    pub one_alone: bool,
     /// The project file the batch was started from, when it had one.
     #[serde(default)]
     pub project_path: Option<String>,
@@ -671,6 +678,9 @@ pub enum CutBy {
     /// Render While Capturing stopped the batch because the next clip's
     /// capture drive stayed unplugged (#2014): not a lack of room.
     DriveGone,
+    /// The user had the batch stop after a clip (`stop_after_clip.rs`), so
+    /// what it left out was never started.
+    AfterClip,
     /// DoD Studio closed while OBS recorded the clip, so nobody stopped the
     /// recording at the clip's end (#20). Only a catch-up after a restart
     /// says this.
@@ -687,6 +697,7 @@ impl CutBy {
             CutBy::DriveGone => {
                 "was cut short when the batch stopped because a capture drive was unplugged"
             }
+            CutBy::AfterClip => "was cut short when the batch stopped after a clip",
             CutBy::StudioClosed => "was still recording in OBS when DoD Studio closed",
         }
     }
@@ -699,6 +710,7 @@ impl CutBy {
             CutBy::Stopped => "the batch stopped",
             CutBy::Room => "the batch stopped for lack of room",
             CutBy::DriveGone => "the batch stopped because a capture drive was unplugged",
+            CutBy::AfterClip => "the batch was stopped after an earlier clip",
             CutBy::StudioClosed => "DoD Studio closed",
         }
     }
@@ -1290,6 +1302,7 @@ pub async fn start_capture_batch_impl(
     let reuse_game_pid = payload.reuse_game_pid;
     // For the manifest (#545): which highlight each payload index is.
     let streak_uids = payload.streak_uids.clone();
+    let one_alone = payload.one_alone;
     let streak_sources: Vec<String> = payload
         .streaks
         .iter()
@@ -1479,6 +1492,7 @@ pub async fn start_capture_batch_impl(
                 agr_fps: patcher_config.effective_agr_fps(),
                 streak_uids,
                 streak_sources,
+                one_alone,
                 project_path,
                 settings: Some(native::hlcr::take_settings::CaptureSettings::from_config(
                     &patcher_config,
@@ -1616,6 +1630,21 @@ pub async fn start_capture_batch_impl(
             .filter(|j| !j.blocks.is_empty())
             .map(|j| demo_file_name(&j.source_demo))
             .collect();
+        // Which highlight each clip is, for the page's rows.
+        let batch_plan = crate::stop_after_clip::BatchPlan::new(
+            &lock_or_recover(&manifest_arc)
+                .as_ref()
+                .map(|m| m.streak_uids.clone())
+                .unwrap_or_default(),
+            patch_jobs
+                .iter()
+                .filter(|j| !j.blocks.is_empty())
+                .map(|j| j.blocks.as_slice()),
+        );
+        let _ = app_handle_clone.emit(
+            "capture_batch_planned",
+            batch_plan.event(&patcher_config.session_id, runtime_batch.is_some()),
+        );
         // What each clip records, in batch order, for the time left (#643).
         let clip_frames: Vec<i64> = patch_jobs
             .iter()
@@ -1856,6 +1885,11 @@ pub async fn start_capture_batch_impl(
         let is_running_for_panic = Arc::clone(&is_running_arc);
         let app_emitter_for_panic = app_handle_clone.clone();
         let room = capture_room;
+        let mut after_clip = crate::stop_after_clip::AfterClip::new(
+            batch_plan,
+            Arc::clone(&stop_cause_arc),
+            Arc::clone(&cancel_token_arc),
+        );
         // The listener ends the room from here on.
         room_guard.0 = None;
         std::thread::spawn(move || {
@@ -1942,6 +1976,7 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::DemoLoading(job_idx, total, clip_count) => {
                             clips.demo_loading(clip_count);
                             records.demo_started(job_idx);
+                            after_clip.demo_started(job_idx);
                             let current_demo = demo_name(job_idx);
                             emit_step(
                                 "loading",
@@ -2002,22 +2037,32 @@ pub async fn start_capture_batch_impl(
                             if let Some(room) = &room {
                                 room.clip_started(tick);
                             }
+                            let clip = after_clip.clip_started(tick);
+                            let _ = app_emitter
+                                .emit("capture_clip_started", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::ClipRecorded(tick) => {
                             records.clip_stopped();
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
+                            let clip = after_clip.clip_recorded(tick);
+                            let _ = app_emitter
+                                .emit("capture_clip_recorded", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::Held => {
                             if let Some(room) = &room {
                                 room.game_held(true);
                             }
+                            crate::stop_after_clip::emit_held(&app_emitter, true);
+                            let room = room.clone();
+                            after_clip.held(move || room.as_ref().is_some_and(|r| r.settling()));
                         }
                         EngineEvent::Going => {
                             if let Some(room) = &room {
                                 room.game_held(false);
                             }
+                            crate::stop_after_clip::emit_held(&app_emitter, false);
                         }
                         EngineEvent::GameClosed => {
                             game_closed = true;
@@ -2130,6 +2175,17 @@ pub async fn start_capture_batch_impl(
                                 &is_running_clone,
                                 &manifest_for_listener,
                                 BatchEnd::stopped_drive_gone(records, clip, why)
+                                    .with_clips(std::mem::take(&mut clip_evidence)),
+                                room.as_deref(),
+                            );
+                            break;
+                        }
+                        EngineEvent::StoppedFor(native::capture_engine::StopReason::AfterClip) => {
+                            finish_batch(
+                                &app_emitter,
+                                &is_running_clone,
+                                &manifest_for_listener,
+                                BatchEnd::stopped_after_clip(records)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
                                 room.as_deref(),
                             );

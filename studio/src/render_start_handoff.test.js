@@ -1,5 +1,5 @@
-// The wiring of #1868: only Render While Capturing's Start says `handoff`, so
-// a running batch takes its clip while any other Start is still refused. It
+// The wiring of #1868: a Start that follows its own queue says `handoff`, here Render
+// While Capturing's, so a running batch takes its clip while the button's is still refused. It
 // also passes on the Clear Queue count (#2011) and the batches-ended and
 // cancel counts (#2024) its queue saw.
 import { describe, it, expect, vi } from 'vitest';

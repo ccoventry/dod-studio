@@ -1,9 +1,10 @@
 //! Render While Capturing's wait for a recorded take to stop changing
 //! (HLAE's FFmpeg closes the video a moment after the stop) before it is
-//! handed to the Render tab (#861), and whether the take it settled into is
+//! handed to the Render tab (#861), whether a stop waits for it
+//! ([`holds_a_stop`]), and whether the take it settled into is
 //! whole ([`judge`]).
 
-use super::folder_bytes;
+use super::{RoomBlock, folder_bytes};
 use native::hlcr::take_length::PartialTake;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,6 +79,21 @@ pub(super) fn settle_with(
         wait();
     }
     None
+}
+
+/// Whether a take of the blocks `settling` still has to settle before the
+/// batch may be stopped. One on a drive that isn't there (`there`, which
+/// reads the drive: no lock is held across it) waits for the drive, not to
+/// be measured, and holds up no stop (#2014): a drive gone for good would
+/// hold one up as long as a take may settle.
+pub(super) fn holds_a_stop(
+    settling: &[usize],
+    blocks: &[RoomBlock],
+    there: impl Fn(&RoomBlock) -> bool,
+) -> bool {
+    settling
+        .iter()
+        .any(|&index| blocks.get(index).is_none_or(&there))
 }
 
 /// Whether the settled take at `folder`, captured at `capture_fps`, is

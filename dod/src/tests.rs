@@ -6,7 +6,10 @@
 //! Tests that pin behaviour which looks wrong carry a `// BUG?` comment: they assert what the
 //! code does today, so a fix will turn them red on purpose.
 
-#![allow(deprecated)] // `UserMessage::AmmoPickup` / `UserMessage::WeapPickup`.
+#![expect(
+    deprecated,
+    reason = "tests the parsers of the deprecated `UserMessage::AmmoPickup` and `UserMessage::WeapPickup` too"
+)]
 
 use super::*;
 

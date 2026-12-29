@@ -69,6 +69,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
     // and `through` fields a highlight carries to the page.
     ("studio/src-tauri/src/capture_manager.rs", 2341),
+    // The batch's poll loop and nothing else. Over the prompt with "Stop after
+    // this clip": which marker starts and ends a clip, and the end of a hold
+    // the hook could not report (the ask itself is in stop.rs). Raised to its
+    // size (1055) plus 3% by #2014: no hold is sent before the batch runs in
+    // the game, which would drop it.
+    ("native/src/capture_engine/watch.rs", 1087),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -98,12 +104,17 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
-    ("studio/src-tauri/src/settings_manager.rs", 860),
+    // Raised to 865 by the new look's switch (#2454), one more such field, and
+    // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
+    // to Setup's question and its flag (#2464), two more.
+    ("studio/src-tauri/src/settings_manager.rs", 910),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Lowered to
     // 1224 by #2014, its size (1188) plus 3%, once the hold watcher's view of
-    // the running batch moved to capture_room_watch_env.rs.
-    ("studio/src-tauri/src/capture_room_manager.rs", 1224),
+    // the running batch moved to capture_room_watch_env.rs; raised by the
+    // Clips page's "Stop after this clip": it asks whether a take is still
+    // settling (its logic is in stop_after_clip.rs).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -156,8 +167,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
-    // Raised again by #2302: the arguments that pick a word by its count.
-    ("native/src/messages.rs", 2351),
+    // Raised again by #2302: the arguments that pick a word by its count, and
+    // to 2360 by #2014: the line of a stop for an unplugged capture drive.
+    ("native/src/messages.rs", 2360),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.
