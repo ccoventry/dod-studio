@@ -14,7 +14,7 @@
 // (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
 
 import { listen } from '@tauri-apps/api/event';
-import { getRenderJobs, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
+import { getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
 import { placesNow } from './place_names.js';
 import { saidElsewhere } from './status_line.js';
@@ -29,6 +29,7 @@ import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
 import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { createBatchRenderSettings } from './batch_render_settings.js';
+import { watchTypedBox } from './half_typed.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -416,6 +417,7 @@ let controller = null;
 let getExportDirsFn = null;
 let getClipNamesFn = null;
 let captureRunning = false;
+let customArgsNow = () => '';
 
 /**
  * What the finish step will do for a batch captured in `mode`, for the
@@ -450,7 +452,7 @@ function readSettings() {
       video: value('#config-finish-codec-video', FINISH_CODEC_RENDER_TAB),
       frames: value('#config-finish-codec-frames', FINISH_CODEC_RENDER_TAB),
       renderCodec: value('#render-codec-select', 'prores_422'),
-      renderCustomArgs: document.querySelector('#render-custom-codec-input')?.value?.trim() || '',
+      renderCustomArgs: customArgsNow(),
     },
     renderFps: parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300,
     maxConcurrent: Math.min(8, Math.max(1, parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2)),
@@ -458,13 +460,11 @@ function readSettings() {
   };
 }
 
-/** Whether a clip captured in `mode` can be rendered with these codecs. */
-function canRender({ codecs }, mode) {
-  const { codec, customArgs } = finishCodecFor(mode, codecs);
-  return codec !== 'custom' || !!customArgs;
-}
-
-const batchSettings = createBatchRenderSettings({ read: readSettings, canRender });
+const batchSettings = createBatchRenderSettings({
+  read: readSettings,
+  codecOf: ({ codecs }, mode) => finishCodecFor(mode, codecs),
+  log: (line) => logFrontendEvent(line),
+});
 
 /** Called as capture batch `sessionId` starts: its clips render with the settings now. */
 export const keepRenderSettings = (sessionId) => batchSettings.keep(sessionId);
@@ -663,6 +663,7 @@ export function finishClipsOwnsJobs(jobs) {
 export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange } = {}) {
   getExportDirsFn = getExportDirs || null;
   getClipNamesFn = getClipNames || null;
+  customArgsNow = watchTypedBox('#render-custom-codec-input');
 
   controller = createFinishController({
     // The scan merges into the queue (#772); the controller wants how many
@@ -708,6 +709,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
   watchRenderStarts(() => controller.lookAgain());
 
   listen('render_jobs_snapshot', (event) => {
+    batchSettings.onJobs(event.payload || []);
     controller.onJobsSnapshot(event.payload || []);
     noteRendered((folders) => foldersLeftToRender(folders, event.payload || []), footer);
   }).catch((err) => console.error('Failed to register render_jobs_snapshot listener (finish):', err));
