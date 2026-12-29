@@ -1,11 +1,11 @@
-//! When the scope draws in a POV demo: when the frame is drawn zoomed.
+//! When the scope draws in a demo: when the frame is drawn zoomed.
 //!
 //! `DrawTriApiScope` draws only once "the zoom has settled": the HUD's FOV
 //! (`gHUD.m_iFOV`, `client+0x1082e4`, what the quads are sized for) must
 //! equal `in_fov` (`client+0x18a85c`), which `CHud::UpdateClientData`
 //! (`+0x3a2aa`) copies from the engine's client data at the start of the
-//! frame, before `Think` works out this frame's FOV. In a POV demo neither
-//! is reliably the FOV the frame is drawn with:
+//! frame, before `Think` works out this frame's FOV. In a demo neither is
+//! reliably the FOV the frame is drawn with:
 //!
 //! - `2021draft-rd1-harrington-axis` (#933): the HUD has the zoom (20) a
 //!   frame before the frame is drawn zoomed; `in_fov` follows the drawn FOV
@@ -16,14 +16,19 @@
 //!   At 60 fps that shows on the scope-ins whose zoom lands between two
 //!   captured frames' worth of recorded frames, not on the others.
 //!
-//! So in a POV demo the test's `in_fov` read (`fld [in_fov]` at the
+//! - HLTV, in-eye: the HUD takes the watched player's FOV from the `HLTV`
+//!   message, while `in_fov` keeps the spectator's 90, so the two never meet
+//!   and the scope would never draw. With the test gone, the first frame of
+//!   a scope-in, which has the HUD's zoom and is still drawn at 90, showed a
+//!   tiny scope in a black screen (#1738).
+//!
+//! So in every demo the test's `in_fov` read (`fld [in_fov]` at the
 //! function's entry, `+0x46696`, its only reader) is pointed at
 //! [`DRAWN_FOV`], which [`measure`] fills just before the scope is drawn:
 //! the HUD's FOV when the frame is drawn zoomed, measured from the engine's
 //! own projection (`WorldToScreen`), and 0 (no match) when it isn't. The
 //! scope then draws on exactly the frames drawn zoomed, whichever of the
-//! two values runs late. HLTV keeps the stock read: there the test is
-//! removed outright (`skip_settle_check`).
+//! two values runs late.
 
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
@@ -83,7 +88,7 @@ pub(crate) fn hud_fov_address() -> Result<usize, String> {
     }
 }
 
-/// Points the test's `in_fov` read at [`DRAWN_FOV`] (`drawn`, a POV demo)
+/// Points the test's `in_fov` read at [`DRAWN_FOV`] (`drawn`, a demo)
 /// or back at `in_fov`. Returns whether it wrote.
 pub(super) fn point(drawn: bool) -> Result<bool, String> {
     super::point_operands(
@@ -139,8 +144,21 @@ fn drawn_tan() -> Option<f32> {
     (!behind && screen[0] > 0.0).then(|| 1.0 / screen[0])
 }
 
+/// The FOV the HUD's is compared with for a frame whose projection reaches
+/// `drawn_tan`: the HUD's own when the frame is drawn zoomed, 0 when it
+/// isn't. A frame that can't be measured is compared with `in_fov`, as the
+/// stock test does, or passes where `in_fov` is no guide (`None`: HLTV, where
+/// it stays at the spectator's 90).
+fn compared_fov(hud_fov: i32, drawn_tan: Option<f32>, in_fov: impl FnOnce() -> Option<i32>) -> i32 {
+    match drawn_tan {
+        Some(tan) if drawn_zoomed(hud_fov, tan) => hud_fov,
+        Some(_) => 0,
+        None => in_fov().unwrap_or(hud_fov),
+    }
+}
+
 /// Fills [`DRAWN_FOV`] for this frame, just before the client draws the
-/// scope. Only while the read points at it (a POV demo, the setting on).
+/// scope. Only while the read points at it (a demo, the setting on).
 pub(super) fn measure() {
     let at = ENTRY_ADDRESS.load(Ordering::Acquire);
     let hud = HUD_FOV_ADDRESS.load(Ordering::Acquire);
@@ -154,20 +172,15 @@ pub(super) fn measure() {
     }
     // Safety: `gHUD.m_iFOV`, the client's own data, read on its thread.
     let hud_fov = unsafe { std::ptr::read_unaligned(hud as *const i32) };
-    let fov = match drawn_tan() {
-        Some(tan) if drawn_zoomed(hud_fov, tan) => hud_fov,
-        Some(_) => 0,
-        // No measure: what the stock test reads.
-        None => {
-            let stock = STOCK_IN_FOV[0].load(Ordering::Acquire) as usize;
-            if stock == 0 {
-                return;
-            }
-            // Safety: `in_fov`, the client's own float, kept from the stock
-            // operand.
-            unsafe { std::ptr::read_unaligned(stock as *const f32) as i32 }
+    let fov = compared_fov(hud_fov, drawn_tan(), || {
+        if !crate::anim_fix::pov_demo_playing() {
+            return None;
         }
-    };
+        let stock = STOCK_IN_FOV[0].load(Ordering::Acquire) as usize;
+        // Safety: `in_fov`, the client's own float, kept from the stock
+        // operand.
+        (stock != 0).then(|| unsafe { std::ptr::read_unaligned(stock as *const f32) } as i32)
+    });
     DRAWN_FOV[0].store((fov as f32).to_bits(), Ordering::Relaxed);
     LAST.store(fov, Ordering::Relaxed);
 }
@@ -227,6 +240,30 @@ mod tests {
                 assert!(!drawn_zoomed(hud, drawn), "{hud} on {drawn}");
             }
         }
+    }
+
+    #[test]
+    fn a_scope_in_waits_for_the_first_zoomed_frame() {
+        // #1738: the watched player's zoom reaches the HUD while the frame
+        // is still drawn at 90. No `in_fov` here, as in an HLTV demo.
+        let drawn = [90.0, 90.0, 20.0, 20.0, 90.0];
+        let hud = [90, 20, 20, 20, 90];
+        let shown: Vec<bool> = std::iter::zip(hud, drawn)
+            .map(|(hud, fov)| {
+                // The client's own two tests: a zoom on the HUD, and a match.
+                (1..90).contains(&hud) && compared_fov(hud, Some(tan_of(fov)), || None) == hud
+            })
+            .collect();
+        assert_eq!(shown, [false, false, true, true, false]);
+    }
+
+    #[test]
+    fn a_frame_that_cannot_be_measured_goes_by_the_kind_of_demo() {
+        // A POV demo: the stock test's `in_fov`.
+        assert_eq!(compared_fov(20, None, || Some(90)), 90);
+        assert_eq!(compared_fov(20, None, || Some(20)), 20);
+        // HLTV has none to go by: the scope draws rather than never.
+        assert_eq!(compared_fov(20, None, || None), 20);
     }
 
     #[test]
