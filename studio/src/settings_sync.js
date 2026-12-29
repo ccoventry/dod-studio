@@ -27,6 +27,7 @@ import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
 import { readNewUi, applyNewUi } from './new_ui_switch.js';
+import { setupUseSettings, applySetupUseSettings } from './setup_use.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
 import { getLocalCopyFolder, setLocalCopyFolder } from './local_copies.js';
@@ -223,6 +224,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       finish_codec_video: finishCodecVideo,
       finish_codec_frames: finishCodecFrames,
       setup_dismissed: !!state.setupDismissed,
+      ...setupUseSettings(),
       pinned_folders_reviewed: getPinnedReviewed(),
       players: getPlayers(),
       hidden_installs: getHiddenInstalls(),
@@ -471,4 +473,5 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
   applyNewUi(settings.new_ui);
+  applySetupUseSettings(settings);
 }
