@@ -221,20 +221,23 @@ impl RosterCache {
             .filter(|roster| roster.recording_read)
     }
 
-    /// `entry`'s roster. One with no end (only in the cloud, say) counts as a
-    /// copy of the first demo with its key, as a search has it
-    /// (`SearchRun::settle_unknown_ends`), where the roster an older cache left
-    /// under the key alone is missing or lacks what its start gives.
+    /// `entry`'s roster. One with no end (only in the cloud, say) may be a copy
+    /// of any demo with its key: where the roster an older cache left under the
+    /// key alone is missing or lacks what its start gives, the first with one
+    /// that says which recording it is. A damaged copy's may not.
     fn roster_of(&self, entry: &FileEntry) -> Option<&Roster> {
         let own = self.roster(&entry.roster_key());
         if entry.end.is_some() || own.is_some_and(|roster| roster.recording_read) {
             return own;
         }
+        let is_a_copys = |key: &str| {
+            let end = key.strip_prefix(&entry.key);
+            end.is_some_and(|end| end.starts_with('-'))
+        };
         let rosters = self.disk.rosters.iter();
         rosters
-            .filter(|(key, _)| {
-                let end = key.strip_prefix(&entry.key);
-                end.is_some_and(|end| end.starts_with('-'))
+            .filter(|(key, roster)| {
+                roster.recording_read && roster.recording.is_some() && is_a_copys(key)
             })
             .min_by_key(|(key, _)| *key)
             .map(|(_, roster)| roster)
@@ -446,6 +449,8 @@ mod tests {
         assert_eq!(cache.roster_at(cloud, STAMP), None);
         cache.put_key(local, STAMP, "100-abc", end("e1"));
         cache.put_roster("100-abc-e1", recorded.clone());
+        // A copy damaged near its start, which names no recording.
+        cache.put_roster("100-abc-e0", roster("damaged"));
         assert_eq!(cache.roster_at(cloud, STAMP), Some(&recorded));
         assert_eq!(cache.recording_files().count(), 2);
         // Never another file's whose own end is known.
