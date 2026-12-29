@@ -62,7 +62,7 @@ pub(super) fn leave_out_old_blocks<T: Copy>(
     if keep.iter().all(|&kept| kept) {
         return ClockCheck::default();
     }
-    if !are_old_blocks(bytes, &pieces, &keep) {
+    if !are_old_blocks(bytes, e0, &pieces, &keep) {
         return ClockCheck {
             starts_over: starts_over(bytes, &pieces),
             end_left_out: false,
@@ -193,10 +193,11 @@ fn longest_run(pieces: &[Piece]) -> Vec<bool> {
 /// one gets, most of its frames in what is kept too, and, in a demo without a
 /// directory that lists one recording, not right behind the end of a section,
 /// where a second one starts. With such a directory it needs no copy (the place
-/// it came from can be damaged too) when it starts at a gap and the recording
-/// goes on behind it: not where the clock steps back with no gap, as a good
-/// recording's can early on (`joins.rs`).
-fn are_old_blocks(bytes: &[u8], pieces: &[Piece], keep: &[bool]) -> bool {
+/// it came from can be damaged too) when it starts at a gap, the recording
+/// goes on behind it, and more play than it holds is kept before it: a good
+/// recording's clock can start over early on (`joins.rs`), under a gap too, and
+/// then it is the start that doesn't fit, not what follows.
+fn are_old_blocks(bytes: &[u8], e0: usize, pieces: &[Piece], keep: &[bool]) -> bool {
     let listed = entries(bytes).iter().filter(|e| e.is_playback()).count();
     // A frame is told by its header (type, time, number) and length.
     let key = |f: &TimedFrame| (&bytes[f.start..f.start + 9], f.stop - f.start);
@@ -206,11 +207,13 @@ fn are_old_blocks(bytes: &[u8], pieces: &[Piece], keep: &[bool]) -> bool {
         .map(|f| key(&f))
         .collect();
     let last_kept = keep.iter().rposition(|&kept| kept);
+    let mut kept_before = 0;
     let mut left_out = 0;
     let mut starts_at_a_gap = false;
     (pieces.iter().zip(keep).enumerate()).all(|(i, (piece, &kept))| {
         if kept {
             left_out = 0;
+            kept_before += piece.seg.stop.saturating_sub(piece.seg.start.max(e0));
             return true;
         }
         if left_out == 0 {
@@ -223,7 +226,7 @@ fn are_old_blocks(bytes: &[u8], pieces: &[Piece], keep: &[bool]) -> bool {
         let goes_on_behind = last_kept.is_some_and(|last| last > i);
         left_out <= MAX_OLD_BLOCK
             && match listed {
-                1 => is_copy || (starts_at_a_gap && goes_on_behind),
+                1 => is_copy || (starts_at_a_gap && goes_on_behind && left_out < kept_before),
                 _ => is_copy && !follows_a_section_end(bytes, piece.seg.start),
             }
     })

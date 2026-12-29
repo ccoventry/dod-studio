@@ -524,15 +524,55 @@ fn a_clock_that_starts_over_early_is_kept() {
     let end = directory_of(&whole);
     let e0 = frame_walk::entry0_end(&whole, end).unwrap();
     let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
-    for (early, later) in [(400, 1000.0), (400, 20.0), (30_000, 200.0)] {
+    let far = starts[starts.len() * 3 / 4];
+    let soon = starts[30_000] + 1_500_000;
+    for (early, later, gap) in [
+        (400, 1000.0, far),
+        (400, 20.0, far),
+        (30_000, 200.0, far),
+        (30_000, 20.0, soon),
+    ] {
         let mut bytes = whole.clone();
         for &at in &starts[..early] {
             let time = frame_walk::frame_time(&bytes, at).unwrap() + later;
             bytes[at + 1..at + 5].copy_from_slice(&time.to_le_bytes());
         }
-        let gap = starts[starts.len() * 3 / 4];
         bytes[gap..gap + 8192].fill(0xEE);
         let (report, _) = repaired(&bytes);
         assert!(report.percent_kept() > 99.0, "{early}: {report:?}");
+    }
+}
+
+/// The same with a gap over the place where the clock starts over, and another
+/// soon behind it: the play between them is no old block, however short the
+/// start before it is. Without a way to keep both, nothing is saved.
+#[test]
+fn a_gap_over_an_early_restart_costs_no_good_part() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
+    for (early, second_gap) in [(400, 1_500_000), (400, 3_000_000), (3_000, 1_500_000)] {
+        let mut bytes = whole.clone();
+        for &at in &starts[..early] {
+            let time = frame_walk::frame_time(&bytes, at).unwrap() + 20.0;
+            bytes[at + 1..at + 5].copy_from_slice(&time.to_le_bytes());
+        }
+        let restart = starts[early];
+        let gap = restart + second_gap;
+        bytes[gap..gap + 8192].fill(0xEE);
+        let no_gap_at_it = bytes.clone();
+        bytes[restart - 3000..restart + 3000].fill(0xEE);
+        for bytes in [bytes, no_gap_at_it] {
+            match repair(&bytes).unwrap() {
+                RepairOutcome::Repaired { report, .. } => {
+                    assert!(report.percent_kept() > 98.0, "{early}: {report:?}");
+                }
+                RepairOutcome::Refused { reasons, .. } => {
+                    assert_eq!(reasons, [Refusal::SeveralRecordings], "{early}");
+                }
+                RepairOutcome::NotDamaged => panic!("{early}: not damaged"),
+            }
+        }
     }
 }
