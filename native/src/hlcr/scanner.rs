@@ -777,19 +777,24 @@ pub fn scan_folder_background(
     count
 }
 
+/// The number of a frame file FFmpeg reads as part of HLAE's sequence
+/// (`00012.bmp`); `None` for any other file, like a copy or a picture put
+/// beside them.
+pub(super) fn bmp_frame_number(path: &Path) -> Option<usize> {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"))
+        .then(|| path.file_stem()?.to_str()?.parse().ok())?
+}
+
 fn count_bmps(folder: &Path) -> usize {
     let mut count = 0;
     if let Ok(read_dir) = std::fs::read_dir(folder) {
         for entry in read_dir.flatten() {
             if let Ok(file_type) = entry.file_type()
                 && file_type.is_file()
+                && bmp_frame_number(&entry.path()).is_some()
             {
-                let path = entry.path();
-                if let Some(ext) = path.extension()
-                    && ext.to_string_lossy().to_lowercase() == "bmp"
-                {
-                    count += 1;
-                }
+                count += 1;
             }
         }
     }

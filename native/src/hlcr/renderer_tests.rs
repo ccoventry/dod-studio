@@ -1503,7 +1503,7 @@ async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
 }
 
 /// `clip` rendered with `codec`: where its video stops short, if it does,
-/// after checking that it finished.
+/// after checking that it finished. Custom's arguments keep 3 frames.
 async fn stops_short_after(
     clip: ClipData,
     codec: RenderCodec,
@@ -1512,7 +1512,7 @@ async fn stops_short_after(
     let config = RenderConfig {
         ffmpeg_path: real_ffmpeg().to_string_lossy().into_owned(),
         target_codec: codec,
-        custom_codec_args: "-c:v ffv1".to_string(),
+        custom_codec_args: "-c:v ffv1 -t 0.1".to_string(),
         fps: 30,
         ..source_copy_config(export_dir)
     };
@@ -1524,8 +1524,33 @@ async fn stops_short_after(
     })
 }
 
+/// The frame sequence in `folder` as an AVI beside it, as a take captured to
+/// video holds it. Returns its path.
+fn make_avi(ffmpeg: &Path, folder: &Path) -> PathBuf {
+    let avi = folder.join("video.avi");
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-framerate", "30", "-i"])
+        .arg(folder.join("%05d.bmp"))
+        .args(["-c:v", "utvideo"])
+        .arg(&avi)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    avi
+}
+
+/// Leaves the first `1 / part` of `file`, as a drive that failed does: its
+/// header still says all of it.
+fn cut_to(file: &Path, part: usize) {
+    let bytes = std::fs::read(file).unwrap();
+    std::fs::write(file, &bytes[..bytes.len() / part]).unwrap();
+}
+
 /// FFmpeg ends a video at a frame it can't read and exits with success: the
 /// render says where, in every container, and still finishes with its video.
+/// Custom arguments may cut the video themselves, so there the take's own
+/// frames say it.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_render_cut_off_by_an_unreadable_frame_says_where_it_stops() {
@@ -1533,6 +1558,7 @@ async fn a_render_cut_off_by_an_unreadable_frame_says_where_it_stops() {
         RenderCodec::ProRes422,
         RenderCodec::H264Software,
         RenderCodec::HuffYuv,
+        RenderCodec::Custom,
     ];
     let root = scratch("ffmpeg_stops_short");
     let (take_folder, export_dir) = take_dirs(&root);
@@ -1553,12 +1579,31 @@ async fn a_render_cut_off_by_an_unreadable_frame_says_where_it_stops() {
     std::fs::remove_file(&sixth).unwrap();
     let gone = stops_short_after(clip.clone(), codecs[0], &export_dir).await;
     assert_eq!(gone, Some((5, 10)));
-    // Its arguments could have cut the video themselves.
-    let custom = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
-    assert_eq!(custom, None);
-    // Nothing to count against.
-    clip.frame_count = 0;
-    assert_eq!(stops_short_after(clip, codecs[0], &export_dir).await, None);
+    // Scanned while it was being written: the 9 there now count, not the 4.
+    clip.frame_count = 4;
+    let grown = stops_short_after(clip, codecs[0], &export_dir).await;
+    assert_eq!(grown, Some((5, 9)));
+}
+
+/// Pictures beside a stream's numbered frames are none of its frames.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_whole_render_of_a_take_with_other_pictures_beside_it_is_whole() {
+    let root = scratch("ffmpeg_stray_pictures");
+    let (take_folder, export_dir) = take_dirs(&root);
+    make_bmp_take(&real_ffmpeg(), &take_folder);
+    let all = take_folder.join("all");
+    for stray in ["cover.bmp", "00003 - Copy.bmp"] {
+        std::fs::copy(all.join("00003.bmp"), all.join(stray)).unwrap();
+    }
+    let clip = ClipData {
+        has_no_sound: true,
+        frame_count: crate::hlcr::scanner::stream_frame_count(&all),
+        ..take_clip(&take_folder)
+    };
+    assert_eq!(clip.frame_count, 10);
+    let short = stops_short_after(clip, RenderCodec::ProRes422, &export_dir).await;
+    assert_eq!(short, None);
 }
 
 /// Sound that ends before the picture ends the video there (`-shortest`):
@@ -1586,15 +1631,36 @@ async fn a_render_trimmed_to_shorter_sound_is_whole() {
     }
 }
 
-/// A HUD video goes on with a HUD that stands still once its colour or alpha
-/// ends, so both are counted, whatever codec is picked for the clip: Custom
-/// arguments are never the HUD's.
+/// A `sound.wav` the drive lost the end of ends the video too: its header
+/// says how much there was.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_render_cut_by_a_cut_off_wav_says_where_it_stops() {
+    let root = scratch("ffmpeg_cut_wav");
+    let (take_folder, export_dir) = take_dirs(&root);
+    make_bmp_take(&real_ffmpeg(), &take_folder);
+    cut_to(&take_folder.join("sound.wav"), 3);
+    let mut clip = take_clip(&take_folder);
+    clip.wav_file = Some("sound.wav".to_string());
+    clip.frame_count = 10;
+    for codec in [RenderCodec::ProRes422, RenderCodec::H264Software] {
+        let short = stops_short_after(clip.clone(), codec, &export_dir).await;
+        let (frames, of) = short.unwrap_or_else(|| panic!("{codec:?}: called whole"));
+        assert!(frames >= 2, "{codec:?}: {frames}");
+        assert_eq!(of, 10, "{codec:?}");
+    }
+}
+
+/// A HUD video ends where its colour or its alpha does, frame sequence or
+/// AVI, whatever codec is picked for the clip: Custom arguments are never the
+/// HUD's.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_hud_render_says_where_its_colour_or_alpha_stops() {
     let root = scratch("ffmpeg_hud_stops_short");
     let (take_folder, export_dir) = take_dirs(&root);
-    make_bmp_take(&real_ffmpeg(), &take_folder);
+    let ffmpeg = real_ffmpeg();
+    make_bmp_take(&ffmpeg, &take_folder);
     for stream in ["hudcolor", "hudalpha"] {
         std::fs::create_dir_all(take_folder.join(stream)).unwrap();
         for frame in 0..10 {
@@ -1620,8 +1686,31 @@ async fn a_hud_render_says_where_its_colour_or_alpha_stops() {
     let alpha = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
     assert_eq!(alpha, Some((7, 10)));
     std::fs::write(take_folder.join("hudcolor").join("00004.bmp"), b"").unwrap();
-    let colour = stops_short_after(clip, RenderCodec::Custom, &export_dir).await;
+    let colour = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
     assert_eq!(colour, Some((4, 10)));
+
+    let clip = ClipData {
+        video_file: Some("video.avi".to_string()),
+        ..clip
+    };
+    let pair = ["hudcolor", "hudalpha"].map(|stream| take_folder.join(stream).join("video.avi"));
+    let picture = make_avi(&ffmpeg, &take_folder.join("all"));
+    let restore = || {
+        for avi in &pair {
+            std::fs::copy(&picture, avi).unwrap();
+        }
+    };
+    restore();
+    let whole = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
+    assert_eq!(whole, None);
+    for avi in &pair {
+        restore();
+        cut_to(avi, 2);
+        let short = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
+        let (frames, of) = short.unwrap_or_else(|| panic!("{avi:?}: called whole"));
+        assert!((3..=6).contains(&frames), "{avi:?}: {frames}");
+        assert_eq!(of, 10);
+    }
 }
 
 /// An AVI take whose file ends before its header says it does.
@@ -1632,16 +1721,7 @@ async fn a_render_of_a_cut_off_avi_says_where_it_stops() {
     let root = scratch("ffmpeg_avi_stops_short");
     let (take_folder, export_dir) = take_dirs(&root);
     make_bmp_take(&ffmpeg, &take_folder);
-    let avi = take_folder.join("all").join("video.avi");
-    let made = std::process::Command::new(&ffmpeg)
-        .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(["-framerate", "30", "-i"])
-        .arg(take_folder.join("all").join("%05d.bmp"))
-        .args(["-c:v", "utvideo"])
-        .arg(&avi)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    let avi = make_avi(&ffmpeg, &take_folder.join("all"));
     let clip = ClipData {
         video_file: Some("video.avi".to_string()),
         wav_file: Some("sound.wav".to_string()),
@@ -1651,11 +1731,16 @@ async fn a_render_of_a_cut_off_avi_says_where_it_stops() {
     let codec = RenderCodec::ProRes422;
     let whole = stops_short_after(clip.clone(), codec, &export_dir).await;
     assert_eq!(whole, None);
-    let bytes = std::fs::read(&avi).unwrap();
-    std::fs::write(&avi, &bytes[..bytes.len() / 2]).unwrap();
-    let (frames, of) = stops_short_after(clip, codec, &export_dir).await.unwrap();
+    cut_to(&avi, 2);
+    let (frames, of) = stops_short_after(clip.clone(), codec, &export_dir)
+        .await
+        .unwrap();
     assert!((3..=6).contains(&frames), "{frames}");
     assert_eq!(of, 10);
+    // Custom arguments may be what cut it, and an AVI's own frames can't be
+    // counted cheaply.
+    let custom = stops_short_after(clip, RenderCodec::Custom, &export_dir).await;
+    assert_eq!(custom, None);
 }
 
 /// FFmpeg failing after it has started writing (a broken frame halfway,

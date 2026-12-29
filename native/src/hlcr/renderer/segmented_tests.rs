@@ -1525,12 +1525,11 @@ async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it
     }
 }
 
-/// A HUD segment whose alpha ends inside it still holds every frame (the
-/// HUD stands still), so the join is whole and only the streams' own count
-/// tells.
+/// A HUD segment whose alpha ends inside it comes out short too, so the take
+/// renders in one piece, which says where the alpha stops.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
-async fn a_joined_hud_video_says_where_its_alpha_stops() {
+async fn a_segmented_hud_render_says_where_its_alpha_stops() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_hud_stops");
     let take = make_take(&ffmpeg, &root, false, true);
@@ -1543,7 +1542,10 @@ async fn a_joined_hud_video_says_where_its_alpha_stops() {
     std::fs::remove_file(take.join("hudalpha").join("00040.bmp")).unwrap();
     let cut = render(clip, config).await;
     assert_eq!(stops_short(&cut), Some((40, FRAMES)));
-    finished_clip(&cut);
+    assert!(matches!(
+        cut.last(),
+        Some(RenderUpdate::Finished(_, true, None))
+    ));
 }
 
 /// #1698: a render whose segments stop with nothing

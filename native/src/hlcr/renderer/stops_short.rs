@@ -3,18 +3,16 @@
 //! dropped out) and exits with success, so a one-piece render is counted
 //! against its take. Segments count themselves (`segment_runs`), and one that
 //! comes out short sends the take here.
-//!
-//! A HUD video's length says nothing: its merge holds the last frame of the
-//! HUD's colour or alpha while the other goes on. So its streams' own frames
-//! are counted too, for a joined HUD video as well.
 
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::clip_frames::count_frames;
 use super::segment_plan::TakeFacts;
 use super::segmented::take_facts;
 use super::{RenderJob, RenderUpdate};
+use crate::hlcr::scanner::bmp_frame_number;
+use crate::hlcr::take_length::wav_promised_seconds;
 use crate::hlcr::take_meta::StopsShort;
 
 /// How many frames short of its take a video may be and still count as whole:
@@ -32,7 +30,6 @@ pub(super) fn report(job: &RenderJob, video: &Path, last_frame: Option<usize>, l
     crate::log_markdown(&crate::messages::render::stops_short(
         &job.job_id,
         job.take_folder.display(),
-        job.clip.clip_type,
         short,
         log,
     ));
@@ -42,49 +39,42 @@ pub(super) fn report(job: &RenderJob, video: &Path, last_frame: Option<usize>, l
 /// Where `video` stops, or `None` for a whole one and for one with nothing to
 /// count against ([`expected_frames`]).
 fn check(job: &RenderJob, video: &Path, last_frame: Option<usize>) -> Option<StopsShort> {
-    // Custom arguments may cut the video or change its rate.
-    if job.config.custom_args().is_some() && !job.is_hud {
-        return None;
-    }
-    let facts = take_facts(&job.clip, job.config.target_codec, job.fps_used);
-    let of = expected_frames(&facts, job.clip.has_no_sound)?;
-    let extension = video.extension()?.to_string_lossy();
-    let mut frames = count_frames(video, &format!(".{extension}")).or(last_frame)?;
-    if job.is_hud {
-        frames = frames.min(hud_frames(job).unwrap_or(usize::MAX));
-    }
+    let clip = &job.clip;
+    let mut facts = take_facts(clip, job.config.target_codec, job.fps_used);
+    // A wav cut off by the same drive ends the video early (`-shortest`), so
+    // the sound counts as long as its header has it.
+    facts.wav_seconds = clip
+        .wav_file
+        .as_deref()
+        .and_then(|wav| wav_promised_seconds(&job.take_folder.join(wav)));
+    let of = expected_frames(&facts, clip.has_no_sound)?;
+    // Custom arguments may cut the video or change its rate, so the frames
+    // FFmpeg could read are counted in its place. The HUD never uses them.
+    let frames = if job.config.custom_args().is_some() && !job.is_hud {
+        if clip.video_file.is_some() {
+            return None;
+        }
+        readable_frames(&job.take_folder.join(&clip.img_folder))
+    } else {
+        let extension = video.extension()?.to_string_lossy();
+        count_frames(video, &format!(".{extension}")).or(last_frame)?
+    };
     (frames + SLACK_FRAMES < of).then_some(StopsShort { frames, of })
 }
 
-/// The frames of a HUD pair that both its colour and its alpha have. `None`
-/// for a video that doesn't say: not an AVI, or one never finalised.
-fn hud_frames(job: &RenderJob) -> Option<usize> {
-    let clip = &job.clip;
-    // Older autosaves predate the field; see `ffmpeg_args::input_args`.
-    let alpha = clip.alpha_folder.as_deref().unwrap_or("hudalpha");
-    let frames_of = |stream: &str| {
-        let folder = job.take_folder.join(stream);
-        match clip.video_file.as_deref() {
-            Some(video) => crate::hlcr::scanner::avi_video_frames(&folder.join(video))
-                .filter(|&frames| frames > 0),
-            None => Some(sequence_frames(&folder)),
-        }
-    };
-    Some(frames_of(&clip.img_folder)?.min(frames_of(alpha)?))
-}
-
-/// The frames FFmpeg reads of the BMP sequence in `folder`: up to the first
-/// file missing or empty.
-fn sequence_frames(folder: &Path) -> usize {
-    let there: HashSet<String> = std::fs::read_dir(folder)
+/// The frames FFmpeg reads of the BMP sequence in `folder`: from its first
+/// number up to one that is missing or empty.
+fn readable_frames(folder: &Path) -> usize {
+    let there: BTreeMap<usize, u64> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|file| file.metadata().is_ok_and(|meta| meta.len() > 0))
-        .map(|file| file.file_name().to_string_lossy().to_lowercase())
+        .filter_map(|file| Some((bmp_frame_number(&file.path())?, file.metadata().ok()?.len())))
         .collect();
-    (0..there.len())
-        .take_while(|frame| there.contains(&format!("{frame:05}.bmp")))
+    let first = there.keys().next().copied().unwrap_or(0);
+    (first..)
+        .zip(&there)
+        .take_while(|(next, (number, bytes))| next == *number && **bytes > 0)
         .count()
 }
 

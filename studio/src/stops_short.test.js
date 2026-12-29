@@ -15,12 +15,6 @@ describe('a video that ends before its take', () => {
     expect(mark.title).toContain('never removes the take by itself');
   });
 
-  it("says a HUD video's HUD stands still from there", () => {
-    const mark = stopsShortMark(row([finished('D:/a.mov', { stream: 'hud:hudcolor', stops_short: SHORT })]));
-    expect(mark.title).toContain('The HUD in this video stops at frame 70 of 120 and stands still from there');
-    expect(mark.title).toContain('never removes the take by itself');
-  });
-
   it('marks only the video the row shows', () => {
     const cut = finished('D:/a.mov', { stops_short: SHORT });
     expect(stopsShortMark(row([finished('D:/a.mov')]))).toBeNull();

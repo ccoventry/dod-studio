@@ -15,9 +15,13 @@ use crate::hlcr::take_frames::sequence_pattern;
 /// from a YUV picture and FFmpeg stops the render. Takes captured with the
 /// old "x264 lossless" option have a `yuv444p` `hudalpha` (#1662); for RGB
 /// input (BMP, Ut Video, FFV1, x264 RGB) the conversion changes no pixel.
+///
+/// `shortest=1`, because the merge otherwise holds the last frame of whichever
+/// input ends first: a HUD that stands still in a video of full length, which
+/// no frame count shows (`stops_short`).
 macro_rules! hud_alpha_merge {
     () => {
-        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge"
+        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1"
     };
 }
 pub(super) const HUD_ALPHA_MERGE: &str = hud_alpha_merge!();

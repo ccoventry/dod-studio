@@ -63,7 +63,7 @@ pub(crate) mod route;
 
 /// How long a take may keep changing after `STOP_RECORD` before it is handed
 /// over anyway: HLAE's FFmpeg closes the video a moment after the stop.
-const SETTLE_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(120);
 /// How often a settling take is looked at (`settle` waits twice this).
 const POLL: Duration = Duration::from_millis(500);
 /// How often the hold watcher looks at a held batch's drive

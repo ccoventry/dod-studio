@@ -322,7 +322,6 @@ export const RENDER_STRINGS = {
     // the render history's line.
     STOPS_SHORT_LABEL: 'Stops early',
     stopsShortTitle: ({ frames, of }) => `The video stops at frame ${frames} of ${of}: the take can't be read further.`,
-    hudStopsShortTitle: ({ frames, of }) => `The HUD in this video stops at frame ${frames} of ${of} and stands still from there: the take can't be read further.`,
     STOPS_SHORT_KEPT: 'Take cleanup ("After a clip is finished") never removes the take by itself.',
     historyStopsShort: ({ frames, of }) => `stops at frame ${frames} of ${of}`,
     // Take checks (#1084): the chip under each take's picture, its tooltip

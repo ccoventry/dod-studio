@@ -20,6 +20,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::take_plan::TakePlan;
 
@@ -113,6 +114,33 @@ pub fn short_take(
     })
 }
 
+/// The takes of `short` that `judge` still calls short once their files stop
+/// growing, looked at every `every` and for no longer than about `limit`. An
+/// AVI reads as 0 frames until its FFmpeg closes it, and after the game is
+/// gone a slow codec's goes on encoding the frames it was handed, seconds
+/// after the small HUD streams are done.
+pub fn still_short(
+    mut short: Vec<(usize, ShortTake)>,
+    judge: impl Fn(usize) -> Option<ShortTake>,
+    bytes: impl Fn(usize) -> u64,
+    every: Duration,
+    limit: Duration,
+) -> Vec<(usize, ShortTake)> {
+    let started = Instant::now();
+    let mut growing = true;
+    while growing && !short.is_empty() {
+        let before: Vec<u64> = short.iter().map(|&(take, _)| bytes(take)).collect();
+        std::thread::sleep(every);
+        let now = short.iter().map(|&(take, _)| bytes(take));
+        growing = !now.eq(before) && started.elapsed() < limit;
+        short = short
+            .into_iter()
+            .filter_map(|(take, _)| judge(take).map(|s| (take, s)))
+            .collect();
+    }
+    short
+}
+
 /// How long the take in `folder` should run, in seconds: its wav's length,
 /// or the plan's video length when it has no wav. A wav whose header can't
 /// be read is not passed over for the plan: that take has sound, unread.
@@ -135,6 +163,18 @@ const WAV_HEADER_SCAN_BYTES: usize = 4096;
 pub fn wav_seconds(path: &Path) -> Option<f64> {
     let (buf, file_len) = read_wav_header(path)?;
     wav_seconds_in(&buf, file_len)
+}
+
+/// A wav's length in seconds as its header has it, sound the file lost since
+/// (a drive that failed) included. As [`wav_seconds`] where the header never
+/// got a size.
+pub fn wav_promised_seconds(path: &Path) -> Option<f64> {
+    let (buf, file_len) = read_wav_header(path)?;
+    let chunk = data_chunk_in(&buf)?;
+    if chunk.size == 0 {
+        return wav_seconds_in(&buf, file_len);
+    }
+    Some(f64::from(chunk.size) / f64::from(chunk.byte_rate?))
 }
 
 /// Whether the take under `block_folder` (or the take folder itself) was
@@ -316,6 +356,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_off_wav_still_says_how_long_it_was() {
+        let folder = Scratch::new("take_length_promised");
+        let path = folder.join("sound.wav");
+        let whole = wav(2.5);
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        assert_eq!(wav_promised_seconds(&path), Some(2.5));
+        assert!(wav_seconds(&path).unwrap() < 1.3);
+        // Never given a size: the sound that is there.
+        let mut unset = wav_header(0);
+        unset.resize(unset.len() + 22050 * 4, 0);
+        std::fs::write(&path, unset).unwrap();
+        assert_eq!(wav_promised_seconds(&path), Some(1.0));
+    }
+
+    #[test]
     fn a_finished_or_empty_wav_is_not_unfinished() {
         let w = wav(2.5);
         assert!(!wav_unfinished_in(&w, w.len() as u64));
@@ -400,6 +455,53 @@ mod tests {
         std::fs::create_dir_all(take.join("extra")).unwrap();
         std::fs::write(take.join("extra").join("video.mp4"), b"not counted").unwrap();
         assert_eq!(short_take(block.path(), 10, None), None);
+    }
+
+    /// An AVI as far as the frame count is read, with `size` bytes after it.
+    fn avi(frames: u32, size: usize) -> Vec<u8> {
+        let mut avih = [0u8; 56];
+        avih[16..20].copy_from_slice(&frames.to_le_bytes());
+        let head = [&b"RIFF\0\0\0\0AVI avih"[..], &56u32.to_le_bytes(), &avih].concat();
+        [head, vec![0; size]].concat()
+    }
+
+    #[test]
+    fn a_take_whose_picture_is_still_being_closed_is_not_cut_short() {
+        let block = Scratch::new("take_length_closing");
+        let take = block.path().join("take0000");
+        bmp_take(&take, 0, 3.0);
+        for (stream, frames) in [("all", 0), ("hudcolor", 30), ("hudalpha", 30)] {
+            std::fs::create_dir_all(take.join(stream)).unwrap();
+            std::fs::write(take.join(stream).join("video.avi"), avi(frames, 9)).unwrap();
+        }
+        let video = take.join("all").join("video.avi");
+        let judge = |_| short_take(block.path(), 10, None);
+        let bytes = |_| std::fs::metadata(&video).unwrap().len();
+        let every = Duration::from_millis(500);
+        let look = |limit: Duration| {
+            let short = vec![(0, judge(0).expect("0 frames in its header"))];
+            still_short(short, judge, bytes, every, limit)
+        };
+        let grow = |closed: bool| {
+            for step in 1..60 {
+                std::fs::write(&video, avi(0, step * 1000)).unwrap();
+                std::thread::sleep(every / 25);
+            }
+            if closed {
+                std::fs::write(&video, avi(30, 60_000)).unwrap();
+            }
+        };
+        // Still growing at the limit: what it is then counts.
+        std::thread::scope(|scope| {
+            scope.spawn(|| grow(false));
+            assert_eq!(look(Duration::ZERO).len(), 1);
+        });
+        // Its writer is gone: short as soon as its files stand still.
+        assert_eq!(look(Duration::from_secs(60)).len(), 1);
+        std::thread::scope(|scope| {
+            scope.spawn(|| grow(true));
+            assert_eq!(look(Duration::from_secs(60)), []);
+        });
     }
 
     /// A plan `secs` long, recorded at real time.
