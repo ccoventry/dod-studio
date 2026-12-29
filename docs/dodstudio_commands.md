@@ -1045,6 +1045,7 @@ copy: `studio/src/console_renames.js`). Folder and file names that start with
 Manual, like the rest of this crate's docs -- there is no generator from
 `commands.rs`. Each PR that adds or changes a `ds_*` entry should
 update this file the same way it already updates `README.md`'s own
-control-surface list; the two lists should never drift apart. Issue #313
-left open whether this eventually becomes a generated table or a GitHub wiki
-page instead -- not resolved here.
+control-surface list; the two lists should never drift apart. Players
+read the wiki instead, where each name has its own page: `docs/wiki/commands/`
+(`docs/wiki/README.md` says what goes on one). `source-checks` fails while a
+name has no page or its page has the wrong default.
