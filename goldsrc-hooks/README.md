@@ -157,8 +157,7 @@ is the complete list):
 - **Overview map in POV demos** (`ds_hud_overview_in_pov 1`): the minimap and the
   full map draw in POV playback, where `hw.dll` cancels the map's render view.
   Follows `_cl_minimap`. One store swapped per engine build; see
-  `src/overview_in_pov.rs` (#897). Not in clips HLAE records, in HLTV demos
-  either.
+  `src/overview_in_pov.rs` (#897). Left out while HLAE records.
 - **Overview map icons** (`ds_hud_overview_players 0-4`): which players the
   overview map shows -- the game's own (the watched player's team), everyone,
   the other team, only the player being watched, or nobody. A detour on the

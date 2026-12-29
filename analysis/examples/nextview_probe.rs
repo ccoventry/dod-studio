@@ -10,6 +10,11 @@
 //! In POV playback `V_RenderView` copies the recorded struct over the live one
 //! and then zeroes `nextView`, which is why no map is drawn there.
 //!
+//! `paused` and `intermission` find a demo with a match pause or a map change
+//! in it, the two states whose recorded value `goldsrc-hooks`'
+//! `overview_in_pov` keeps from the map's view; `map_after_pause` counts the
+//! first frames after a pause or an intermission that have the map up.
+//!
 //!     cargo run --release -p analysis --example nextview_probe -- <demo>...
 
 use dem::open_demo_from_bytes;
@@ -21,7 +26,9 @@ fn main() {
         eprintln!("usage: nextview_probe <demo>...");
         std::process::exit(2);
     }
-    println!("frames\tnext_view\tonly_client\tspectator\tdemo");
+    println!(
+        "frames\tnext_view\tonly_client\tspectator\tpaused\tintermission\tmap_after_pause\tdemo"
+    );
     for path in &paths {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
@@ -38,6 +45,8 @@ fn main() {
             }
         };
         let (mut frames, mut next, mut only, mut spec) = (0u64, 0u64, 0u64, 0u64);
+        let (mut paused, mut intermission, mut map_after_pause) = (0u64, 0u64, 0u64);
+        let mut stopped = false;
         for entry in &demo.directory.entries {
             for frame in &entry.frames {
                 let FrameData::NetworkMessage(bt) = &frame.frame_data else {
@@ -48,11 +57,18 @@ fn main() {
                 next += u64::from(p.next_view != 0);
                 only += u64::from(p.only_client_draw != 0);
                 spec += u64::from(p.spectator != 0);
+                paused += u64::from(p.paused != 0);
+                intermission += u64::from(p.intermission != 0);
+                let was_stopped = stopped;
+                stopped = p.paused != 0 || p.intermission != 0;
+                map_after_pause += u64::from(was_stopped && !stopped && p.next_view != 0);
             }
         }
         let name = std::path::Path::new(path)
             .file_name()
             .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
-        println!("{frames}\t{next}\t{only}\t{spec}\t{name}");
+        println!(
+            "{frames}\t{next}\t{only}\t{spec}\t{paused}\t{intermission}\t{map_after_pause}\t{name}"
+        );
     }
 }

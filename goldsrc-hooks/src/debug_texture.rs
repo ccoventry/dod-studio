@@ -13,11 +13,9 @@
 //!
 //! ## Where the view is
 //!
-//! `GetViewInfo` (the studio API's `r_origin` and `vpn`) is the view the last
-//! frame drew. In a POV demo that is the recorded view, which the engine
-//! copies over `V_CalcRefdef`'s, and in an HLTV demo the spectated one: what
-//! is on screen either way. Between frames, where console commands run, it
-//! still holds that frame's.
+//! [`crate::position::drawn_view`]: the main view as the last frame drew it.
+//! In a POV demo that is the recorded view and in an HLTV demo the spectated
+//! one: what is on screen either way, never the overview map's camera.
 //!
 //! ## The trace
 //!
@@ -229,23 +227,6 @@ fn shown_path(folder: &str, file: &str) -> String {
         .to_string()
 }
 
-/// The last drawn frame's eye and forward vector.
-fn view() -> Option<([f32; 3], [f32; 3])> {
-    let studio = engine::engine_studio()?;
-    let (mut origin, mut up, mut right, mut forward) = ([0f32; 3], [0f32; 3], [0f32; 3], [0f32; 3]);
-    // Safety: the engine fills four vec3s from its render globals.
-    unsafe {
-        (studio.get_view_info)(
-            origin.as_mut_ptr(),
-            up.as_mut_ptr(),
-            right.as_mut_ptr(),
-            forward.as_mut_ptr(),
-        )
-    };
-    let length = forward.iter().map(|c| c * c).sum::<f32>().sqrt();
-    (length > 0.5).then_some((origin, forward))
-}
-
 /// One `event_api_s` slot as a function, or `None` while it is null.
 ///
 /// # Safety
@@ -284,7 +265,7 @@ fn read_f32(buf: &[u8], at: usize) -> f32 {
 
 /// The line from the eye along the view, and what it hits.
 fn trace() -> Option<Hit> {
-    let (eye, forward) = view()?;
+    let (eye, forward) = crate::position::drawn_view()?;
     let api = engine::engfuncs()?.p_event_api as *const u8;
     if api.is_null() {
         return None;

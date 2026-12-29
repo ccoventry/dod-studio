@@ -5,8 +5,8 @@
 `V_RenderView` makes after the demo view override. The unit tests prove each
 pattern's span ends on that store; only the binaries can prove:
 
-  1. Each build's pattern matches exactly once in its own `hw.dll`, and not at
-     all in the other build's.
+  1. Each build's pattern matches exactly once in its own `hw.dll`, and the
+     other build's not at all (checked by name for the two movie installs).
   2. The span sits less than 0x80 bytes after the call to the demo view
      override (found by `pov_live_bob.rs`' own pattern), and the store's `ebp`
      displacement is that call's `ref_params_s` (its `lea reg, [ebp-x]`) plus
@@ -22,7 +22,8 @@ Usage:
 
 Defaults to both movie installs. The 2017 build 7561 has no pattern of its
 own: `--build-7561 <folder>` (see `build_7561.py`) says whether the
-pre-Anniversary one finds its place there too. Needs `pip install pefile`.
+pre-Anniversary one finds its place there too. No match there is no failure:
+the setting refuses on that build. Needs `pip install pefile`.
 """
 
 import re
@@ -39,10 +40,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_7561  # noqa: E402
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
-DEFAULT_DLLS = [
-    STEAM / "Half-Life - PRE-Anniversary for Movies" / "hw.dll",
-    STEAM / "Half-Life - POST-Anniversary for Movies" / "hw.dll",
-]
+PRE = "pre-Anniversary"
+# The two movie installs, and the build each one's `hw.dll` is.
+DEFAULT_DLLS = {
+    STEAM / "Half-Life - PRE-Anniversary for Movies" / "hw.dll": PRE,
+    STEAM / "Half-Life - POST-Anniversary for Movies" / "hw.dll": "25th Anniversary",
+}
 SRC = Path(__file__).resolve().parent.parent / "src"
 NEXT_VIEW_AT = 0xE0
 
@@ -93,7 +96,9 @@ def branches_into(image, lo, hi, first, last):
     return hits
 
 
-def check(path, sites, override_sites):
+def check(path, sites, override_sites, expected=None, may_refuse=False):
+    """`expected`: the build the file must match, or None for any one of them.
+    `may_refuse`: no match at all is reported and is no failure."""
     pe = pefile.PE(str(path), fast_load=True)
     image = pe.get_memory_mapped_image()
     text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b".text")
@@ -140,25 +145,33 @@ def check(path, sites, override_sites):
         print(f"  ok   {build}: span +{span:#x}..+{end:#x}, {span - call:#x} bytes after the "
               f"override call, store to [ebp{lea_disp + NEXT_VIEW_AT:+#x}]")
         matched.append(build)
+    if ok and not matched and may_refuse:
+        print("  not mapped on this build: the setting refuses")
+        return True
     if len(matched) != 1:
         print(f"  FAIL: {len(matched)} builds matched, expected exactly one")
+        ok = False
+    elif expected and matched != [expected]:
+        print(f"  FAIL: matched {matched[0]}, expected {expected}")
         ok = False
     return ok
 
 
 def main():
     folder = build_7561.take()
-    dlls = [Path(p) for p in sys.argv[1:]] or DEFAULT_DLLS
-    if folder:
-        dlls = [*dlls, build_7561.dll(folder, "hw.dll")]
+    given = [Path(p) for p in sys.argv[1:]]
+    dlls = dict.fromkeys(given) if given else DEFAULT_DLLS
+    old = build_7561.dll(folder, "hw.dll") if folder else None
+    if old:
+        dlls = {**dlls, old: PRE}
     else:
         print(f"skipped {build_7561.NAME}: no {build_7561.FLAG} folder given")
     sites = ours()
     override_sites = overrides()
     ok = True
-    for path in dlls:
+    for path, expected in dlls.items():
         print(path)
-        ok &= check(path, sites, override_sites)
+        ok &= check(path, sites, override_sites, expected, may_refuse=path == old)
     sys.exit(0 if ok else 1)
 
 

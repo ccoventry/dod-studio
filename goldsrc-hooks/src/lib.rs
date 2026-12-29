@@ -83,6 +83,8 @@
 //!   while a demo plays, in-eye with the watched player's rifle (#307).
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
+//! - `hlae_recording`: whether HLAE is recording a movie, from its own start
+//!   and stop commands, for `overview_in_pov`.
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
 //! - `scoreboard`: the `ds_hud_hide_scoreboard` cvar -- stop a POV demo's
@@ -410,6 +412,7 @@ mod hang;
 mod headshot_sound;
 mod hide_asset;
 mod hint_panel;
+mod hlae_recording;
 mod hlae_window;
 mod hltv_fov;
 mod hltv_messages;

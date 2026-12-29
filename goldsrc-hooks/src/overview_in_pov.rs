@@ -8,9 +8,13 @@
 //! recorder's own `+map` presses change it as they always did in playback
 //! (`pov_map_keys.rs`, which can drop them).
 //!
-//! Clips recorded through HLAE don't get the map, in POV or HLTV demos: HLAE
-//! drops the depth clear the map's view needs while it records. It shows on
-//! screen, so OBS mode records it.
+//! It shows on screen, so OBS mode records it. While HLAE records
+//! (`hlae_recording.rs`) a POV demo has no map, whatever the setting says:
+//! HLAE drops the depth clear the map's view needs, which normally loses the
+//! map from an HLTV demo's clips too, but not all of it. On the
+//! pre-Anniversary build `mirv_movie_separate_hud 1` recorded an HLTV demo's
+//! overview stretched over the whole picture, and the full map left its flag
+//! icons over the world (#897).
 //!
 //! ## Why a POV demo shows no map
 //!
@@ -46,7 +50,23 @@
 //! jump to a stub that reproduces it with that value. Installed the first time
 //! the setting is on, and it stays: back at 0 the stub stores 0, as the game
 //! does. `tools/verify_overview_in_pov_offsets.py` re-derives both builds'
-//! spans.
+//! spans. The 2017 build (7561) gets the change only if the pre-Anniversary
+//! pattern finds its place there too; else the setting refuses, with a line in
+//! the console, as on any engine it doesn't know.
+//!
+//! ## The map view's own call
+//!
+//! The override copies the recorded `paused`, `intermission` and `spectator`
+//! over the live ones too, and `V_CalcRefdef` picks its branch from them: with
+//! `paused` or `intermission` set it returns with `nextView` as it was. The
+//! recorded view is a frame behind the live client, so on the frame that ends
+//! a recorded match pause the main view asks for a map and the map view's own
+//! call would then see `paused`, leave `nextView` at 1, and the engine's loop,
+//! which runs while `nextView` is set, would never end. Stock never gets
+//! there: it cancels the view in a POV demo, and elsewhere both calls see the
+//! same struct. So the second call gets the three as the main view had them
+//! ([`before_calc_refdef`]), and a map view that still asks for another one
+//! is ended ([`ended`]).
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
@@ -105,6 +125,9 @@ static NEXT_VIEW: AtomicI32 = AtomicI32::new(0);
 static INSTALLED_BASE: AtomicUsize = AtomicUsize::new(0);
 static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
+/// The states `V_CalcRefdef` branches on, as the frame's main view had them.
+static LIVE_STATE: [AtomicI32; 3] = [const { AtomicI32::new(0) }; 3];
+
 /// Views counted since the detour went in, for `ds_debug_status`.
 static FIRST_VIEWS: AtomicUsize = AtomicUsize::new(0);
 static SECOND_VIEWS: AtomicUsize = AtomicUsize::new(0);
@@ -121,33 +144,88 @@ pub fn status_line() -> Option<String> {
     })
 }
 
-/// Called by `engine/client_exports.rs` right after `client.dll`'s
-/// `V_CalcRefdef`, with whether the call was for the frame's main view
-/// (`spectator_chase_pvs::is_main_view`, asked before it ran). Keeps the map
-/// view that call asked for, which the stub reads after the demo view
-/// override; the second call is that map view's own and asks for none.
+/// Whether a map the viewer's `_cl_minimap` asks for draws in a POV demo: the
+/// setting is on, and this engine wasn't found to have no place for it.
+pub fn shows() -> bool {
+    SETTING.on() && !GAVE_UP.load(Ordering::Relaxed)
+}
+
+/// Called by `engine/client_exports.rs` right before `client.dll`'s
+/// `V_CalcRefdef`, with whether the call is for the frame's main view
+/// (`spectator_chase_pvs::is_main_view`). Gives a POV demo's map view the
+/// states the main view was worked out in; see the module doc.
 ///
 /// # Safety
 ///
 /// `params` is the engine's `ref_params_s` for this view, or null.
-pub unsafe fn after_calc_refdef(params: *const RefParamsPartial, main_view: bool) {
+pub unsafe fn before_calc_refdef(params: *mut RefParamsPartial, main_view: bool) {
     if params.is_null() || INSTALLED_BASE.load(Ordering::Relaxed) == 0 {
         return;
     }
-    if !main_view {
-        SECOND_VIEWS.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    FIRST_VIEWS.fetch_add(1, Ordering::Relaxed);
     // Safety: the caller's.
-    let asked = unsafe { (*params).next_view };
-    NEXT_VIEW.store(next_view(SETTING.on(), asked), Ordering::Relaxed);
+    let params = unsafe { &mut *params };
+    if main_view {
+        keep_state(params);
+    } else if crate::anim_fix::pov_demo_playing() {
+        put_state_back(params);
+    }
 }
 
-/// What the engine's `nextView` becomes in a POV demo, when the client asked
-/// for `asked`: the game's own 0 while the setting is off.
-fn next_view(on: bool, asked: i32) -> i32 {
-    if on { asked } else { 0 }
+fn keep_state(params: &RefParamsPartial) {
+    let state = [params.intermission, params.paused, params.spectator];
+    for (slot, value) in LIVE_STATE.iter().zip(state) {
+        slot.store(value, Ordering::Relaxed);
+    }
+}
+
+fn put_state_back(params: &mut RefParamsPartial) {
+    let [intermission, paused, spectator] =
+        std::array::from_fn(|i| LIVE_STATE[i].load(Ordering::Relaxed));
+    params.intermission = intermission;
+    params.paused = paused;
+    params.spectator = spectator;
+}
+
+/// Called right after `client.dll`'s `V_CalcRefdef`, with what
+/// [`before_calc_refdef`] was told. Keeps the map view the main view asked
+/// for, which the stub reads after the demo view override.
+///
+/// # Safety
+///
+/// `params` is the engine's `ref_params_s` for this view, or null.
+pub unsafe fn after_calc_refdef(params: *mut RefParamsPartial, main_view: bool) {
+    if params.is_null() || INSTALLED_BASE.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let views = if main_view {
+        &FIRST_VIEWS
+    } else {
+        &SECOND_VIEWS
+    };
+    views.fetch_add(1, Ordering::Relaxed);
+    // Safety: the caller's.
+    let asked = unsafe { (*params).next_view };
+    let recording = crate::hlae_recording::on();
+    if let Some(next) = next_view(main_view, SETTING.on(), recording, asked) {
+        NEXT_VIEW.store(next, Ordering::Relaxed);
+    } else if asked != 0 {
+        // Safety: the caller's.
+        unsafe { (*params).next_view = ended(crate::anim_fix::pov_demo_playing(), asked) };
+    }
+}
+
+/// What the stub stores into the engine's `nextView` in a POV demo, once the
+/// client has asked for `asked`: the game's own 0 while the setting is off or
+/// HLAE records. `None` after the map view's own call, which leaves it alone.
+fn next_view(main_view: bool, on: bool, hlae_records: bool, asked: i32) -> Option<i32> {
+    main_view.then_some(if on && !hlae_records { asked } else { 0 })
+}
+
+/// `nextView` after a map view's own call that left it at `asked`: 0 in a POV
+/// demo, since the client never wants a third view and the engine's loop has
+/// no other way out.
+fn ended(pov_demo_playing: bool, asked: i32) -> i32 {
+    if pov_demo_playing { 0 } else { asked }
 }
 
 /// The stub: the kept bytes, `nextView = [value]`, then back past the span.
@@ -251,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn the_kept_bytes_have_no_wildcard_operand_of_a_relative_branch() {
+    fn the_kept_bytes_do_not_start_with_a_relative_branch() {
         for site in SITES {
             let t = tokens(site);
             let kept = &t[site.span_at..site.span_at + site.keep];
@@ -266,14 +344,51 @@ mod tests {
     /// #1822: off, the default, a POV demo's playback is the game's own.
     #[test]
     fn off_the_map_view_is_cancelled_as_the_game_does() {
-        assert_eq!(next_view(false, 1), 0);
+        assert_eq!(next_view(true, false, false, 1), Some(0));
         assert!(!SETTING.fallback.load(Ordering::Relaxed), "off by default");
     }
 
     #[test]
     fn on_the_viewers_own_map_setting_decides() {
-        assert_eq!(next_view(true, 1), 1, "_cl_minimap asks for a map");
-        assert_eq!(next_view(true, 0), 0, "_cl_minimap 0, or a zoomed scope");
+        let on = |asked| next_view(true, true, false, asked);
+        assert_eq!(on(1), Some(1), "_cl_minimap asks for a map");
+        assert_eq!(on(0), Some(0), "_cl_minimap 0, or a zoomed scope");
+    }
+
+    #[test]
+    fn the_map_view_is_cancelled_while_hlae_records() {
+        assert_eq!(next_view(true, true, true, 1), Some(0));
+    }
+
+    /// It asks for no map itself; keeping that would lose the map from any
+    /// frame drawn again without a new main view.
+    #[test]
+    fn the_map_views_own_call_leaves_the_kept_value_alone() {
+        assert_eq!(next_view(false, true, false, 0), None);
+        assert_eq!(next_view(false, true, false, 1), None);
+        assert_eq!(next_view(false, false, true, 0), None);
+    }
+
+    /// The frame that ends a recorded pause: live unpaused, recorded paused.
+    #[test]
+    fn the_map_view_is_worked_out_with_the_live_pause_state() {
+        // Safety: numbers and raw pointers, for which all zeroes is a value.
+        let mut params: RefParamsPartial = unsafe { std::mem::zeroed() };
+        params.spectator = 1;
+        keep_state(&params);
+        // The engine copies the recorded view over it.
+        (params.intermission, params.paused, params.spectator) = (1, 1, 0);
+        put_state_back(&mut params);
+        assert_eq!(
+            (params.intermission, params.paused, params.spectator),
+            (0, 0, 1)
+        );
+    }
+
+    #[test]
+    fn a_map_view_that_asks_for_another_is_ended() {
+        assert_eq!(ended(true, 1), 0);
+        assert_eq!(ended(false, 1), 1, "HLTV and live play are the game's own");
     }
 
     #[test]

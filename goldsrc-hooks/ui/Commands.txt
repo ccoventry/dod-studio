@@ -76,7 +76,7 @@ HUD
   ds_hud_overview_layout
       Move or resize the overview map.
   ds_hud_overview_in_pov 0/1
-      Show the overview map in POV demos too, alive and dead: _cl_minimap 2 the minimap, 1 the full map, 0 none. Shows on screen and in OBS mode; clips recorded through HLAE have no overview map, in HLTV demos either.
+      Show the overview map in POV demos too, alive and dead: _cl_minimap 2 the minimap, 1 the full map, 0 none. Shows on screen and in OBS mode, and is left out while HLAE records.
   ds_hud_overview_players 0-4
       Which players the overview map shows: 0 the game's own, 1 everyone, 2 the other team, 3 the watched player, 4 nobody.
   ds_hud_overview_team_marker 0-2

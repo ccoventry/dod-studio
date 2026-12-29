@@ -119,6 +119,7 @@ is `analysis::repair`, run by `hl-demo-auditor --repair` and Studio (#15);
 | --- | --- |
 | `director_probe` | What the HLTV director records, and whether target switching is in the stream (#206). |
 | `iuser_probe` | Where the spectator target comes from during HLTV playback. |
+| `nextview_probe` | How much of a recording had the overview map up, and how much of it was a paused match or an intermission (#897). |
 | `gait_probe` | Which movement states are replicated for other players; can sprint be told apart? |
 | `sprint_viewmodel_probe` | What DoD does to the first-person viewmodel while a player sprints. |
 | `crosshair_pov_probe` | What the recording player was doing, as far as the crosshair rule cares (#310). |
