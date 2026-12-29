@@ -44,12 +44,16 @@ describe('a better copy of a demo in the project (#1584)', () => {
     const piece = demoOf('stick_repaired_split1_anzio', [1, 2], { file_key: '80000000-e' });
     expect(found(stick(), repaired, piece)).toEqual(['stick_repaired.dem', WORSE.DAMAGED]);
     expect(found(stick(), piece)).toBeNull();
+    expect(found(stick(), demoOf('stick_split1_anzio_repaired', [1, 2], { file_key: '80000000-f' }))).toBeNull();
   });
 
   it('is none where nothing but the files\' age tells them apart', () => {
     expect(found(whole(), demoOf('older', [1, 2, 3], { modified_unix_secs: 1 }))).toBeNull();
     expect(found(whole({ stall_stop_secs: 500 }), demoOf('older', [1, 2, 3]))).toEqual(['older.dem', WORSE.OTHER]);
     expect(found(whole({ no_camera_data: true }), demoOf('older', [1, 2, 3]))).toEqual(['older.dem', WORSE.OTHER]);
+    const stuckClock = whole();
+    stuckClock.streaks.forEach((s) => { s.kills = s.kills.map(([tick, , weapon]) => [tick, 0, weapon]); });
+    expect(found(stuckClock, demoOf('older', [1, 2, 3]))).toEqual(['older.dem', WORSE.OTHER]);
   });
 
   it('is none that may itself be the damaged one, has a fault this one lacks, or an older version scanned', () => {
@@ -57,6 +61,8 @@ describe('a better copy of a demo in the project (#1584)', () => {
     expect(found({ ...short, file_key: `${BYTES}-a`, file_tail: 'x' }, whole({ file_tail: 'y' }))).toBeNull();
     expect(found(short, whole({ no_camera_data: true }))).toBeNull();
     expect(found(short, whole({ highlights_version: 1 }))).toBeNull();
+    expect(found(stick([], { file_key: `${BYTES}-a` }), whole({ streaks: [], highlights_version: 1 }))).toBeNull();
+    expect(found(stick([], { file_key: `${BYTES}-a` }), whole({ streaks: [] }))).toEqual(['whole.dem', WORSE.DAMAGED]);
   });
 
   it('is none that lacks a highlight, is damaged, missing or shorter, or is of another recording', () => {

@@ -1,6 +1,8 @@
 // switch_undo.js
 // Takes back a switch to a better copy (#1584, copy_switch.js): what the switch put on
 // the staying copy's highlights and in the take index, and nothing the user changed since.
+// After two switches to one copy, undoing the first takes back a mark both brought: the
+// demo that is put back still has it.
 //
 // Pure: it changes the objects it is given, and nothing on the page, the disk or the queue.
 

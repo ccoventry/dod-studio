@@ -152,6 +152,26 @@ test('a damaged demo with a whole copy in the project says so, and Switch brings
   await expect(card(page, NAMES.DAMAGED)).not.toContainText('Better copy');
 });
 
+test('a better copy whose file went missing takes its notice along at Switch, and the damage warning is back', async ({ page }) => {
+  await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED, scanned: true });
+  const notice = side(page).locator('.highlights-better');
+  await expect(side(page).locator('.detail-damage-warning')).toBeHidden();
+  await page.evaluate(() => {
+    const isGone = (path) => path.includes('kalt_full');
+    window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map((path) => !isGone(path));
+    window.__mockInvokeHandlers.locate_missing_demos = ({ demos }) => demos.filter((d) => isGone(d.path)).map((d) => ({ path: d.path, candidate: null }));
+  });
+  // The files are looked at on the window's focus, at most every few seconds.
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(card(page, 'kalt_full.dem')).toHaveClass(/demo-card-gone/, { timeout: 500 });
+  }).toPass();
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(toast(page)).toContainText("Nothing was switched: the project doesn't have a better copy of this demo any more.");
+  await expect(notice).toHaveCount(0);
+  await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
+});
+
 test('the arrow opens its kills, which of them to clip, and the note, where they stand', async ({ page }) => {
   await bootSide(page);
   const line = lines(page).nth(3);

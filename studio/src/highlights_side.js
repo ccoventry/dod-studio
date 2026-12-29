@@ -147,12 +147,15 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
     const more = button('highlights-control highlights-more', '⋯', { onClick: (e) => openMenu(more, { menu, byKey: e.detail === 0 }) });
     more.setAttribute('aria-haspopup', 'menu');
     header.append(words, review, more);
-    const better = createBetterCopyNotice(copies, () => review.focus({ preventScroll: true }));
+    const better = createBetterCopyNotice(copies, {
+      focusAfter: () => review.focus({ preventScroll: true }),
+      onFilled: (saysDamage) => pane.classList.toggle('highlights-says-damage', saysDamage),
+    });
     pane.prepend(header, better.node);
     undo.push(() => [header, better.node].forEach((node) => node.remove()), () => pane.classList.remove('highlights-says-damage'), greyWhileSending(review));
     return ({ demos, name, whole }) => {
       header.hidden = demos.length === 0;
-      pane.classList.toggle('highlights-says-damage', better.fill(demos));
+      better.fill(demos);
       if (!demos.length) return;
       title.textContent = name;
       wrapAtUnderscores(title);

@@ -8,7 +8,8 @@
 // compares each highlight's work with what it last saw and saves the ones
 // that changed, a demo at a time, a moment after the last change. Marks made
 // inside a project are saved too, so the library holds everything ever
-// marked; the latest mark of a highlight wins.
+// marked; the latest mark of a highlight wins. Two queued copies of one file share
+// their saved marks: one cleared on a copy goes once no other copy has one there.
 //
 // Bringing in: a demo sync() hasn't seen before (one a scan just added) is
 // looked up by its contents (`source_key`, size + head hash), so a moved,

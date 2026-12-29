@@ -24,12 +24,14 @@ export function noticeWords(demo, { better, worse, repaired }, part = null) {
 
 /**
  * @param {object} copies  queue_covered_demos.js's betterOf(demo), switchCopy(demo) and keepCopy(demo).
- * @param {() => void} focusAfter  Takes the focus once the notice that had it is gone.
- * @returns {{ node: HTMLElement, fill: (demos: object[]) => boolean }}  fill() has a notice
- *   for each of `demos`, the open ones, that has a better copy, and answers whether what it
- *   says stands in for the open demo's own damage warning.
+ * @param {object} page
+ *   focusAfter(): takes the focus once the notice that had it is gone.
+ *   onFilled(saysDamage): told, each time the notices are drawn, whether what they say
+ *     stands in for the open demo's own damage warning.
+ * @returns {{ node: HTMLElement, fill: (demos: object[]) => void }}  fill() has a notice
+ *   for each of `demos`, the open ones, that has a better copy.
  */
-export function createBetterCopyNotice(copies, focusAfter) {
+export function createBetterCopyNotice(copies, { focusAfter, onFilled }) {
   const node = el('div', 'highlights-better-area');
   // Always there, so that what it comes to say is read out.
   const spoken = el('p', 'highlights-unseen');
@@ -86,7 +88,7 @@ export function createBetterCopyNotice(copies, focusAfter) {
       boxes.replaceChildren(...entries.map(({ demo, words }) => notice(demo, words)));
       spoken.textContent = entries.map(({ words }) => `${words.what} ${words.which}`).join(' ');
     }
-    return demos.length === 1 && entries.length === 1 && !!demos[0].damage;
+    onFilled(demos.length === 1 && entries.length === 1 && !!demos[0].damage);
   }
 
   return { node, fill };

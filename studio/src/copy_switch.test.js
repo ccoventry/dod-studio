@@ -189,6 +189,20 @@ describe('Switch to the better copy (#1584)', () => {
     expect(stick.setAside).toEqual([aside]);
   });
 
+  it('Undo leaves alone what was set aside, and a take rendered again, since', async () => {
+    const aside = { ...marked(9, { curation: 'Keep' }), source_key: '200-stick' };
+    const stick = stickOf([1]);
+    const whole = wholeOf([1, 2, 3]);
+    const t = setup([stick, whole]);
+    recordTake(t.takes, 's/take1', [streakUid(stick.path, stick.streaks[0])]);
+    await t.copies.switchCopy(stick);
+    whole.setAside = [aside];
+    t.takes['s/take1'] = [streakUid(whole.path, whole.streaks[1])];
+    t.toasts[0].undo();
+    expect(whole.setAside).toEqual([aside]);
+    expect(resolveTake(t.takes, 's/take1')).toEqual([streakUid(whole.path, whole.streaks[1])]);
+  });
+
   it('switches nothing while work on it would have nowhere to go, or the files or the demos are not free', async () => {
     const lost = { ...marked(9, { curation: 'Keep' }), source_key: '200-stick' };
     const lacking = setup([stickOf([1], { setAside: [lost] }), wholeOf([1, 2])]);
@@ -242,6 +256,18 @@ describe('Switch to the better copy (#1584)', () => {
     t.demos = demos.slice(1);
     expect(t.copies.betterOf(demos[1])).toBeNull();
     expect(heldByCopies).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again once a repair, a rescan or a look at the file changed what the answer goes by', async () => {
+    const stick = stickOf([1, 2], { damage: null, file_key: '200-same' });
+    const whole = wholeOf([1, 2, 3], { file_key: '200-same' });
+    const t = setup([stick, whole]);
+    const now = async (change) => { change(); await null; return t.copies.betterOf(stick)?.worse ?? null; };
+    expect(await now(() => {})).toBe('shorter');
+    expect(await now(() => { stick.playback_frames = 100000; })).toBeNull();
+    expect(await now(() => { stick.damage = damage; })).toBe('damaged');
+    expect(await now(() => { stick.damage = null; stick.playback_frames = 40000; })).toBe('shorter');
+    expect(await now(() => { stick.file_tail = 'a'; whole.file_tail = 'b'; })).toBeNull();
   });
 });
 
