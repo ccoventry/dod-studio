@@ -87,6 +87,7 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
   let menuEl = null;
   let rows = [];        // [{ item, el }] for the choosable items, in order
   let activeIdx = -1;
+  let textBox = null;   // the text box a keepFocus menu is about
   let opener = null;    // the element that had focus, to give it back
   let onClose = null;
   let stopListening = () => {};
@@ -99,7 +100,7 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
     activeIdx = i;
     rows.forEach((r, k) => r.el.classList.toggle('active', k === i));
     if (i < 0) return;
-    if (keepFocus) doc.activeElement.setAttribute('aria-activedescendant', rows[i].el.id);
+    if (keepFocus) textBox.setAttribute('aria-activedescendant', rows[i].el.id);
     else rows[i].el.focus({ preventScroll: true });
   }
 
@@ -149,21 +150,22 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
     }
   }
 
-  /** Ties an open `keepFocus` menu to `box`, which has the focus: a screen
+  /** Ties an open `keepFocus` menu to `target`, which has the focus: a screen
    *  reader reads the item the box points at, and the menu closes with the
    *  focus leaving the box, such as for a dialog that opens by itself. */
-  function speakFor(box) {
-    const before = SPOKEN_ATTRIBUTES.map((name) => [name, box.getAttribute(name)]);
-    box.setAttribute('aria-controls', id);
+  function tieTo(target) {
+    textBox = target;
+    const before = SPOKEN_ATTRIBUTES.map((name) => [name, target.getAttribute(name)]);
+    target.setAttribute('aria-controls', id);
     const left = () => close();
-    box.addEventListener('blur', left);
+    target.addEventListener('blur', left);
     const stop = stopListening;
     stopListening = () => {
       stop();
-      box.removeEventListener('blur', left);
+      target.removeEventListener('blur', left);
       for (const [name, value] of before) {
-        if (value === null) box.removeAttribute(name);
-        else box.setAttribute(name, value);
+        if (value === null) target.removeAttribute(name);
+        else target.setAttribute(name, value);
       }
     };
   }
@@ -276,10 +278,10 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
       win.removeEventListener('resize', away);
     };
 
-    // Focus goes to the menu either way so Esc and the arrows work (keepFocus
-    // reads them off the window); a keyboard open also lands on the first item,
-    // a pointer open waits for the pointer.
-    if (keepFocus) speakFor(doc.activeElement);
+    // Esc and the arrows work however the menu was opened: it takes the focus,
+    // or with keepFocus reads them off the window. A keyboard open also lands
+    // on the first item, a pointer open waits for the pointer.
+    if (keepFocus) tieTo(doc.activeElement);
     else menuEl.focus({ preventScroll: true });
     if (focusFirst) setActive(nextIndex(rows.map((r) => r.item), -1, 1));
   }

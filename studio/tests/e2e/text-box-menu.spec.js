@@ -124,6 +124,15 @@ test('a letter, Delete or Backspace with the menu open changes nothing in the bo
   await expect(page.locator('#plain')).toHaveValue('dod_anzio');
 });
 
+test('an AltGr character with the menu open is typing, not a shortcut', async ({ page }) => {
+  await rightClickSelected(page, '#plain');
+  const prevented = await page.locator('#plain').evaluate((el) => !el.dispatchEvent(new KeyboardEvent('keydown', {
+    key: '@', ctrlKey: true, altKey: true, modifierAltGraph: true, bubbles: true, cancelable: true,
+  })));
+  expect(prevented).toBe(true);
+  await expect(menu(page)).toBeVisible();
+});
+
 test('Ctrl+C, X, V and Z do their own work with the menu open, and close it', async ({ page }) => {
   const box = page.locator('#plain');
   const press = async (key) => {

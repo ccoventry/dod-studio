@@ -10,9 +10,9 @@ import { isAnyDialogOpen } from './themed_confirm.js';
  *  Ctrl+O and Ctrl+S click the File menu's New, Load and Save Session buttons
  *  in `doc`, unless a dialog is up: its `.modal` scrim keeps the mouse off the
  *  File menu, and the keys stay off it too, so New Session can't start behind
- *  an unsaved-changes prompt (#2253). The browser's own action for those keys (WebView2's save
- *  page, open file, new window) is swallowed either way. `win`, `doc` and
- *  `dialogOpen` are for tests. */
+ *  an unsaved-changes prompt (#2253). The browser's own action for those keys
+ *  (WebView2's save page, open file, new window) is swallowed either way.
+ *  `win`, `doc` and `dialogOpen` are for tests. */
 export function startAppShortcuts({ win = window, doc = document, dialogOpen = () => isAnyDialogOpen(doc, win) } = {}) {
   win.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
