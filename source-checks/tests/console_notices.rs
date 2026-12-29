@@ -25,6 +25,7 @@ const NOTICE_ONLY: &[&str] = &[
     "goldsrc-hooks/src/forcehltv_now.rs",
     "goldsrc-hooks/src/old_protocol.rs",
     "goldsrc-hooks/src/pov_map_keys.rs",
+    "goldsrc-hooks/src/restart_guard.rs",
     "goldsrc-hooks/src/review_lock.rs",
     "goldsrc-hooks/src/review_lock/console.rs",
     "goldsrc-hooks/src/spec_mode_guard.rs",
