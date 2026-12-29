@@ -16,7 +16,9 @@ export default defineConfig({
   globalSetup: './tests/e2e/global-setup.js',
   use: {
     baseURL: 'http://localhost:5183',
-    trace: 'retain-on-failure',
+    // A trace copies the whole page around every step, about a third of a long test's time, and CI
+    // keeps none of them.
+    trace: process.env.CI ? 'off' : 'retain-on-failure',
   },
   webServer: [
     {
