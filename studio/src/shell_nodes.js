@@ -58,7 +58,8 @@ export function panelOf(toggle, panel) {
 export function onRowPress(row, open) {
   row.addEventListener('click', (e) => {
     if (e.target.closest('button, input, select, textarea, a')) return;
-    if (String(window.getSelection())) return;
+    const chosen = window.getSelection();
+    if (String(chosen) && row.contains(chosen.anchorNode)) return;
     open(e);
   });
 }

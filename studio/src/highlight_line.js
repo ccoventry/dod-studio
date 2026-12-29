@@ -86,7 +86,7 @@ export function createHighlightLines({ clipOf, openInClips, onOpen = () => {}, o
     node.setAttribute('aria-label', S.numbered(row.rowNum));
     const kills = el('ol', 'highlights-kills');
     kills.setAttribute('aria-label', S.KILLS);
-    const range = buildRange(streak, typed);
+    const range = buildRange(streak, typed, () => note.box);
     const fields = el('div', 'highlights-fields');
     const note = buildNote(streak, typed);
     fields.append(range.node, note.node);

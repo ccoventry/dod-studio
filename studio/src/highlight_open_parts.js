@@ -39,8 +39,8 @@ export function drawKills(list, streak, tickrate) {
 
 /** Which kills to clip: Highlight Details' two boxes and its reset. `onChange()` after a
  *  change made here; `refresh()` brings in one made elsewhere, and leaves alone a number
- *  that is being typed. */
-export function buildRange(streak, onChange) {
+ *  that is being typed. `nextBox()` is what a Tab goes to after them. */
+export function buildRange(streak, onChange, nextBox) {
   const last = Math.max((streak.kills || []).length, 1);
   const from = killBox('kr-start-input', H.KILL_RANGE_FIRST);
   const to = killBox('kr-end-input', H.KILL_RANGE_LAST);
@@ -53,6 +53,8 @@ export function buildRange(streak, onChange) {
   node.append(el('span', 'highlights-label', S.CLIP_THESE), boxes);
   const range = () => `${streak.start_index}-${streak.end_index}`;
   let drawn = '';
+  let tabbed = false;
+  to.addEventListener('keydown', (e) => { tabbed = e.key === 'Tab' && !e.shiftKey; });
   const draw = () => {
     drawn = range();
     from.value = streak.start_index + 1;
@@ -64,6 +66,9 @@ export function buildRange(streak, onChange) {
   };
   wireKillRange(node, streak, () => {
     draw();
+    // That Tab was on its way to the reset, which just went.
+    if (tabbed && reset.disabled) setTimeout(() => { if (document.activeElement === document.body) nextBox().focus(); });
+    tabbed = false;
     onChange();
   });
   return { node, refresh: () => { if (drawn !== range()) draw(); } };

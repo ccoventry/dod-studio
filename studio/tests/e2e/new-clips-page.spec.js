@@ -54,6 +54,7 @@ test('the tabs, the search and the filters narrow the list, and Clear filters br
   await page.locator('.clips-search').fill('nothing like it');
   await expect(page.locator('.clips-empty p')).toHaveText('No clip matches the search and filters.');
   await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.locator('.clips-search')).toBeFocused();
   await tab(page, 'All').click();
   const panel = page.locator('.clips-filter-panel');
   await expect(panel).toBeHidden();
@@ -66,14 +67,14 @@ test('the tabs, the search and the filters narrow the list, and Clear filters br
   await expect(page.getByRole('button', { name: 'Filters · 1' })).toBeFocused();
   await page.getByRole('button', { name: 'Remove filter Recorded by Brain' }).click();
   await expect(rows(page)).toHaveCount(8);
-  await expect(page.locator('.demos-filters-on')).toBeHidden();
+  await expect(page.locator('.clips-page .demos-filters-on')).toBeHidden();
   await openFilters(page);
   await panel.getByRole('combobox', { name: 'Demo' }).fill('kalt');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(rows(page)).toHaveCount(1);
   await panel.getByRole('button', { name: 'Clear filters' }).click();
-  await page.getByLabel('Sort').selectOption({ label: 'most kills' });
+  await page.locator('.clips-find').getByLabel('Sort').selectOption({ label: 'most kills' });
   await expect(rows(page).first()).toContainText('avalanche_opening_6k');
 });
 
@@ -607,6 +608,12 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await details.locator('.streak-clip-name-input').press('Enter');
   const named = row(page, 'anzio_window');
   await expect(named.locator('.clip-name')).toHaveText('anzio_window');
+  // A plain press right after typing one counts too.
+  await details.locator('.streak-clip-name-input').fill('anzio_window_2');
+  await arrow(named).click();
+  await expect(details).toHaveCount(0);
+  await expect(named.locator('.clip-name')).toHaveText('anzio_window_2');
+  await arrow(named).click();
   await named.locator('.streak-status-select').focus();
   await named.locator('.streak-status-select').selectOption('Pending');
   await expect(named.locator('.clip-status-word')).toContainText('Pending');
@@ -684,7 +691,7 @@ test('a finished render shows in the open clip\'s history, and leaves the focus 
 
 test('the caret stays when the clip moves in the list', async ({ page }) => {
   await bootClips(page);
-  await page.getByLabel('Sort').selectOption({ label: 'status' });
+  await page.locator('.clips-find').getByLabel('Sort').selectOption({ label: 'status' });
   const clip = inTheWindow(page);
   await clip.locator('.clip-open').click();
   const note = page.locator('.clip-details .streak-notes-input');
@@ -774,6 +781,7 @@ test('the render list is in the ⋯, whole, with Scan for Takes under it', async
   await page.locator('#take-preview-hover').evaluate((box) => { box.hidden = true; });
   await expect(page.locator('#take-preview-hover')).toBeHidden();
   await page.getByRole('button', { name: 'Back to the clips' }).click();
+  await expect(pageMenu(page)).toBeFocused();
   await expect(page.locator('.clips-table')).toBeVisible();
 });
 
@@ -896,6 +904,7 @@ test('a Maybe with nothing done about it is under Maybe alone, until it is ticke
   const undecided = rows(page).filter({ hasText: 'K98 ×2' });
   await undecided.locator('.clip-kills').click();
   await page.locator('.clip-details').getByRole('button', { name: 'Keep', exact: true }).click();
+  await expect(page.locator('.clips-total')).toHaveText('1 clip marked Maybe');
   await tab(page, 'All').click();
   await expect(rows(page)).toHaveCount(9);
   await expect(tab(page, 'All')).toHaveText('All8');

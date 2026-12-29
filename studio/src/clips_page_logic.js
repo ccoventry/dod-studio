@@ -50,6 +50,9 @@ function takesByClip(takeIndex) {
   return takes;
 }
 
+/** Whether a clip is marked Maybe now: one that `waits` can have been answered since. */
+export const isMaybe = ({ streak }) => streak.curation === CURATION.MAYBE;
+
 /** Whether nothing was done yet about a clip marked Maybe: no tick, no take, no status. */
 const isUndecided = (streak, keys) => streak.curation === CURATION.MAYBE && streak.selected !== true && !keys.length && clipStatus(streak) === PENDING;
 
@@ -77,7 +80,7 @@ export function collectClips(demos, takeIndex, kept = new Map()) {
 
 /** Whether `clip` is under the tab `tab`. */
 export function isUnderTab(clip, tab) {
-  if (tab === MAYBE_TAB) return clip.waits || clip.streak.curation === CURATION.MAYBE;
+  if (tab === MAYBE_TAB) return clip.waits || isMaybe(clip);
   return !clip.waits && (!tab || clipStatus(clip.streak) === tab);
 }
 
@@ -192,7 +195,7 @@ export function tabCounts(clips) {
   const counted = clips.filter((clip) => clip.counted);
   counted.forEach(({ streak }) => { counts[clipStatus(streak)] += 1; });
   counts[''] = counted.length;
-  counts[MAYBE_TAB] = clips.filter(({ streak }) => streak.curation === CURATION.MAYBE).length;
+  counts[MAYBE_TAB] = clips.filter(isMaybe).length;
   return counts;
 }
 

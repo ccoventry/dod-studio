@@ -49,14 +49,15 @@ function menuOf(toggle, label, getItems) {
   });
 }
 
-/** The two menus' buttons, into the header. `renderList()` is the ⋯ menu's line for the
- *  render list. */
+/** The two menus' buttons, into the header; the answer is the ⋯. `renderList()` is its
+ *  menu's line for the render list. */
 export function buildClipsMenus(parent, renderList) {
   const more = button('clips-control clips-icon-btn', '⋯', { title: S.MORE_LABEL });
   menuOf(more, S.MORE_LABEL, () => [renderList(), ...UPKEEP]);
   const exports = button('clips-control', S.EXPORT);
   menuOf(exports, S.EXPORT_MENU_LABEL, () => EXPORTS);
   parent.append(more, exports);
+  return more;
 }
 
 /** Marks a status line while it only says that it waits (`idle`), which this page leaves out. */

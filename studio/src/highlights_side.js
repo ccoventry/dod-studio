@@ -22,6 +22,7 @@ import { sayInstead } from './instead_words.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { queueRecorderOf } from './master_pane.js';
 import { clockLong } from './time_format.js';
+import { createOpenHint } from './open_hint.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 

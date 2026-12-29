@@ -265,6 +265,8 @@ html.new-ui #detail-pane .highlights-is-dim .highlights-watch {
 /* A press anywhere on it opens it, so all of it answers the pointer. */
 .highlights-line {
   cursor: pointer;
+  /* Its words can be selected to copy. All of it, so a press beside them ends that. */
+  user-select: text;
 }
 
 .highlights-item:not(.highlights-is-open):has(> .highlights-line:hover) {

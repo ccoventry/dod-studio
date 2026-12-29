@@ -68,6 +68,8 @@ function tickBox(view, on) {
   tick.disabled = view.locked;
   tick.title = view.locked ? STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE : S.TICK_TITLE;
   tick.setAttribute('aria-label', S.tick(view.name));
+  // Shift ticks a run of clips here, and would select the words between them too.
+  tick.addEventListener('mousedown', (e) => { if (e.shiftKey) e.preventDefault(); });
   tick.addEventListener('click', (e) => on.shiftTick(e));
   tick.addEventListener('change', () => on.tick(tick.checked));
   return tick;

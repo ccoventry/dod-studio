@@ -19,7 +19,7 @@ import { buildCaptureLine } from './clips_capture_line.js';
 import { buildClipsFilters, buildTabs } from './clips_filters.js';
 import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
 import { askForMissing } from './capture_needs.js';
-import { CLIP_TABS, isUnderTab, MAYBE_TAB, passesFilters, RUN, sortClips } from './clips_page_logic.js';
+import { CLIP_TABS, isMaybe, isUnderTab, MAYBE_TAB, passesFilters, RUN, sortClips } from './clips_page_logic.js';
 import { buildClipsRun } from './clips_run.js';
 import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
@@ -215,15 +215,15 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   /** Why the list is empty, in words. */
   function whyEmpty(all, passing, filtered) {
     if (!all.length) return S.EMPTY;
-    if (!tab && passing.length) return S.ONLY_MAYBES;
+    if (!tab && passing.length) return filtered ? S.MATCH_MAYBES : S.ONLY_MAYBES;
     return filtered ? S.NONE_MATCH : S.noneUnder(CLIP_TABS.find(({ id }) => id === tab).label);
   }
 
   /** How many clips there are, and how many of them are shown. */
   function footWords(all) {
-    if (tab === MAYBE_TAB) return S.maybesShown(shown.length);
+    if (tab === MAYBE_TAB) return S.maybesShown(shown.filter(isMaybe).length);
     const counted = (clips) => clips.filter((clip) => clip.counted).length;
-    const waiting = all.filter((clip) => clip.waits).length;
+    const waiting = all.filter((clip) => clip.waits && isMaybe(clip)).length;
     const uncounted = all.filter((clip) => !clip.counted && !clip.waits);
     const skipped = uncounted.filter(({ streak, keys }) => isSkipped(streak) && keys.length).length;
     return S.clipsShown(counted(shown), counted(all), { skipped, left: uncounted.length - skipped, waiting });
@@ -313,7 +313,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     header.append(el('h1', 'clips-title', STRINGS.NEW_UI.PAGES.CLIPS));
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
     const switchList = () => { root.classList.toggle(RENDER_LIST); draw(); };
-    buildClipsMenus(header, () => (root.classList.contains(RENDER_LIST)
+    const more = buildClipsMenus(header, () => (root.classList.contains(RENDER_LIST)
       ? { label: S.BACK_TO_CLIPS, onSelect: switchList }
       : { label: S.renderList(renderJobs().length), title: S.RENDER_LIST_TITLE, onSelect: switchList }));
     const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
@@ -325,7 +325,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
         source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
       }),
       hint: hint.node,
-      clearFilters: () => { only = null; filters.clear(); },
+      // Its button is gone with that.
+      clearFilters: () => { only = null; filters.clear(); filters.focus(); },
     });
     const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
     const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
@@ -337,7 +338,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
       onAction: (clip, id) => menu.run(clip, source.viewOf(clip), id),
       onMenu: (clip, where) => menu.open(clip, source.viewOf(clip), where),
     });
-    const drawFoot = buildFoot(panel, { undo, onBack: switchList });
+    const drawFoot = buildFoot(panel, { undo, onBack: () => { switchList(); more.focus(); } });
     return { drawTabs, run, batch: batchStrip, filters, strip, table, rows, drawFoot };
   }
 

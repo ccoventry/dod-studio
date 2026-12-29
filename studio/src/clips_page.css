@@ -820,6 +820,8 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   min-height: 58px;
   padding: 8px 10px 8px 16px;
   cursor: pointer;
+  /* Its words can be selected to copy. All of it, so a press beside them ends that. */
+  user-select: text;
 }
 
 /* Rows out of sight aren't laid out, so hundreds open at once. */
@@ -830,7 +832,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 /* All of it can be pressed, so all of it answers the pointer. */
-.clip-item:not(.clip-is-open):has(> .clip-row:hover) {
+.clip-item:not(.clip-is-open):has(> .clip-row:not(.clip-now):hover) {
   background: var(--panel);
 }
 
@@ -858,7 +860,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 /* Greyed by colour, not see-through, so its words stay readable. Not its buttons: they
    work as any other row's. */
-.clip-dimmed > :not(.clip-actions) {
+.clip-dimmed > :not(.clip-actions, .clip-arrow) {
   --text-strong: var(--muted);
   --text: var(--muted);
 }
@@ -1036,7 +1038,6 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   font-size: 13px;
 }
 
-.clip-details [hidden][hidden],
 .clip-picture:empty,
 .clip-tags:empty,
 .clip-details .same-highlight-slot:empty {
@@ -1162,10 +1163,6 @@ html.new-ui.clips-render-list .clips-foot > :is(.clips-total, .clips-capture-lin
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-}
-
-.clips-capture-problems > .clip-problem {
-  color: var(--danger-light);
 }
 
 /* The bottom bar: why a batch can't run, then the renders while there are any. The page's

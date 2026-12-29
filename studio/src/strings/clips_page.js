@@ -7,6 +7,8 @@ import { counted, plural } from '../plural.js';
 
 const clipCount = (n) => counted(n, 'clip', 'clips');
 
+const RENDER_LIST = 'Render list';
+
 export const CLIPS_PAGE_STRINGS = {
   CLIPS_PAGE: {
     // The header
@@ -172,7 +174,8 @@ export const CLIPS_PAGE_STRINGS = {
     commandsOf: (profile) => `the commands of ${profile}`,
     CHANGE: 'Change',
     CHANGE_TITLE: 'Opens Settings, where the size, the frame rate and the codec are set',
-    renderList: (n) => (n ? `Render list · ${n}` : 'Render list'),
+    RENDER_LIST,
+    renderList: (n) => (n ? `${RENDER_LIST} · ${n}` : RENDER_LIST),
     RENDER_LIST_TITLE: 'Every take that was found, with its render settings, speed, size and history',
     BACK_TO_CLIPS: 'Back to the clips',
     ADD_CLIPS: '+ Add clips from Demos',
@@ -180,6 +183,7 @@ export const CLIPS_PAGE_STRINGS = {
     EMPTY: 'No clips yet. In Demos, mark a highlight Keep or tick it, and it shows here.',
     NONE_MATCH: 'No clip matches the search and filters.',
     noneUnder: (tab) => `No clip is under ${tab} now.`,
+    MATCH_MAYBES: 'What matches is all under Maybe.',
     ONLY_MAYBES: 'Nothing picked yet: these clips are all under Maybe. Mark one Keep, or tick it.',
 
     CAPTURE_ONE_LOG: 'Clips page: capturing one clip alone, whatever is ticked.',

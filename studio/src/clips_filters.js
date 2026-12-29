@@ -82,6 +82,8 @@ function buildDemoBox(parent, onChange) {
   let value = '';
   let half = null;
   let options = [];
+  // The choices the box has, so an open list isn't drawn again at a render's news.
+  let filled = '';
   const set = (to) => {
     value = to;
     if (half && value !== half.value) half = null;
@@ -107,7 +109,9 @@ function buildDemoBox(parent, onChange) {
       ];
       // Its last clip can be gone.
       if (!options.some((option) => option.value === value)) set('');
-      box.setOptions(options);
+      const key = JSON.stringify(options);
+      if (key !== filled) box.setOptions(options);
+      filled = key;
     },
   };
 }
@@ -118,12 +122,12 @@ const demosOf = (clips) => [...new Map(clips.map((clip) => [clip.demo.path, clip
 /**
  * @param {HTMLElement} parent
  * @param {() => void} onChange  after each change of them
- * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string, isOn: () => boolean, clear: () => void, empty: () => void, pickDemos: Function }}
+ * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string, isOn: () => boolean, clear: () => void, empty: () => void, pickDemos: Function, focus: () => void }}
  *   refresh() with all the page's clips, for the players and demos to pick from; isOn():
  *   the search or a filter leaves some out; clear() takes them all off as a press would;
  *   empty() does so without a word to onChange, and so does
  *   pickDemos({ paths, name }, clips), which then shows only those demos' clips: one
- *   demo's, or a half's in parts, called `name`.
+ *   demo's, or a half's in parts, called `name`; focus() goes to the search.
  */
 export function buildClipsFilters(parent, onChange) {
   const row = el('div', 'clips-find');
@@ -204,5 +208,5 @@ export function buildClipsFilters(parent, onChange) {
 
   const isOn = () => Object.values(value()).some((text) => text.trim());
 
-  return { refresh, value, sort: () => sort.value, isOn, clear, empty, pickDemos };
+  return { refresh, value, sort: () => sort.value, isOn, clear, empty, pickDemos, focus: () => search.focus() };
 }

@@ -125,11 +125,18 @@ function buildTakes({ demo, streak }, { history, getTakeIndex, getKeys, onLostFo
 /** Which demo it is of, and the way to it. */
 function buildDemoLine({ demo }, showInDemos) {
   const node = el('div', 'highlights-clip-line');
-  const name = el('span', '', demo.name || demo.path);
-  name.title = demo.path;
+  const name = el('span');
   const missing = el('span', 'clip-problem', S.DEMO_MISSING);
   node.append(name, missing, button('highlights-link', S.SHOW_IN_DEMOS, { onClick: showInDemos }));
-  return { node, refresh: () => { missing.hidden = !demo.missing; } };
+  return { node, refresh };
+
+  // A demo that was moved gets its new place, and with it a name, where it stands.
+  function refresh() {
+    const words = demo.name || demo.path;
+    if (name.textContent !== words) name.textContent = words;
+    name.title = demo.path;
+    missing.hidden = !demo.missing;
+  }
 }
 
 /**
@@ -156,9 +163,9 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     const typed = () => afterMove(edited);
 
     const picture = buildPicture(() => thumbOf(clip));
-    const name = buildName(clip, getProjectTeams, edited);
+    const name = buildName(clip, getProjectTeams, typed);
     const kills = buildKills(clip);
-    const range = buildRange(streak, typed);
+    const range = buildRange(streak, typed, () => note.box);
     const note = buildNote(streak, typed);
     const marks = createMarkWords({
       label: S.REVIEW,
