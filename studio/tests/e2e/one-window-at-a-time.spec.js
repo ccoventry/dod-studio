@@ -5,6 +5,8 @@ import { test, expect } from './fixtures.js';
 import { bootPopUps, openPopUp, POP_UPS } from './new-pop-ups-data.js';
 
 const ORPHAN = POP_UPS.obsRecording[2];
+/** Someone Setup opens for by itself: nothing set, answered or skipped. */
+const UNSET = { setup_dismissed: false, setup_use: '' };
 const RECOVERY = POP_UPS.recovery[2].recovery;
 /** Longer than two of a waiting window's looks at whether the screen is free. */
 const TWO_LOOKS_MS = 700;
@@ -16,7 +18,7 @@ for (const on of [true, false]) {
   const look = on ? 'the new look' : 'today’s look';
 
   test(`Setup opens at start only once the interrupted renders are answered, in ${look}`, async ({ page }) => {
-    await bootPopUps(page, { on, settings: { setup_dismissed: false }, recovery: RECOVERY, slow: { diagnose_executable_paths: 1500 } });
+    await bootPopUps(page, { on, settings: UNSET, recovery: RECOVERY, slow: { diagnose_executable_paths: 1500 } });
     const recovery = await openPopUp(page, 'recovery');
     await page.waitForTimeout(1500 + TWO_LOOKS_MS);
     await expect(setupOn(page)).toBeHidden();
@@ -25,7 +27,7 @@ for (const on of [true, false]) {
   });
 
   test(`Setup opened from the menu as Studio starts, then skipped, doesn't open again, in ${look}`, async ({ page }) => {
-    await bootPopUps(page, { on, settings: { setup_dismissed: false }, slow: { find_installs: 2500 } });
+    await bootPopUps(page, { on, settings: UNSET, slow: { find_installs: 2500 } });
     await openSetup(page);
     await expect(setupOn(page)).toBeVisible();
     await page.waitForTimeout(2500 + TWO_LOOKS_MS);
@@ -70,7 +72,7 @@ for (const on of [true, false]) {
 }
 
 test('Setup opens at start only once the question about OBS is answered', async ({ page }) => {
-  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, setup_dismissed: false }, slow: { diagnose_executable_paths: 1500 } });
+  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, ...UNSET }, slow: { diagnose_executable_paths: 1500 } });
   const question = await openPopUp(page, 'obsRecording');
   await page.waitForTimeout(1500 + TWO_LOOKS_MS);
   await expect(setupOn(page)).toBeHidden();
@@ -81,7 +83,7 @@ test('Setup opens at start only once the question about OBS is answered', async 
 });
 
 test('the question about OBS, answered late, opens over the Setup page and leaves it there', async ({ page }) => {
-  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, setup_dismissed: false }, slow: { obs_check_orphan: 2500 } });
+  await bootPopUps(page, { ...ORPHAN, settings: { ...ORPHAN.settings, ...UNSET }, slow: { obs_check_orphan: 2500 } });
   await expect(setupOn(page)).toBeVisible();
   const question = await openPopUp(page, 'obsRecording');
   await question.getByRole('button', { name: 'Leave it' }).click();
@@ -96,7 +98,7 @@ test('Setup stays closed at start with everything set, however often its check i
     setTimeout(() => clearInterval(again), 3000);
   });
   await bootPopUps(page, {
-    settings: { setup_dismissed: false, hl_path: 'D:/Games/HL/hl.exe', hlae_path: 'D:/Games/HLAE/HLAE.exe', target_drives: ['D:/Captures'] },
+    settings: { ...UNSET, hl_path: 'D:/Games/HL/hl.exe', hlae_path: 'D:/Games/HLAE/HLAE.exe', target_drives: ['D:/Captures'] },
     slow: { diagnose_executable_paths: 600 },
   });
   await page.waitForTimeout(3000 + 600 + TWO_LOOKS_MS);
