@@ -82,9 +82,10 @@ export const job = (n, more = {}) => ({
 });
 
 /** Boots the shell in the new look with a project open, on its Clips page. `jobs` are the
- *  render list's rows; `gameRuns`: a game may still capture a batch from before. */
-export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false } = {}) {
-  await bootList(page, { demos: [], gameRuns });
+ *  render list's rows; `gameRuns`: a game may still capture a batch from before;
+ *  `vegasScripts`: the VEGAS scripts' rows, which are read once at the start. */
+export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false, vegasScripts = [] } = {}) {
+  await bootList(page, { demos: [], gameRuns, vegasScripts });
   await page.evaluate((json) => {
     // The backend's list: a take queued by its folder is in it from then on.
     const list = [];
