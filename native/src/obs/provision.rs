@@ -126,8 +126,7 @@ fn setup_with_config_roots(
 ) -> Result<(), ObsError> {
     // First, while nothing has changed: without the collection's name, its
     // scene and mutes could not be put back.
-    let (_, collection) = client.scene_collections()?;
-    loan.drop_mutes_taken_back(client, &collection)?;
+    let collection = loan.check_leftovers(client)?;
     let previous_profile = ensure_profile(client, loan)?;
     // Before the video settings: rebuilding the outputs (see
     // ensure_recording_settings) switches profiles, which reloads the
@@ -162,35 +161,39 @@ fn setup_with_config_roots(
 fn ensure_profile(client: &mut ObsClient, loan: &mut Loan) -> Result<Option<String>, ObsError> {
     let (profiles, current) = client.profile_list()?;
     // Ahead of the create, which switches OBS to the new profile itself.
-    let users_sound = if current != PROFILE_NAME {
-        loan.leaving_profile(&current);
-        sound_settings(client)
-    } else {
-        if !loan.owes_profile() {
-            log_markdown(&crate::messages::obs_setup::already_on_ours(PROFILE_NAME));
-        }
-        Vec::new()
-    };
+    if current != PROFILE_NAME {
+        loan.leaving_profile(&current, sound_settings(client));
+    } else if loan.owed_sound().is_none() {
+        log_markdown(&crate::messages::obs_setup::already_on_ours(PROFILE_NAME));
+    }
     if !profiles.iter().any(|p| p == PROFILE_NAME) {
         client.create_profile(PROFILE_NAME)?;
         log_markdown(&crate::messages::obs_profile_created(PROFILE_NAME));
     }
-    if current == PROFILE_NAME {
-        return Ok(None);
+    let left = (current != PROFILE_NAME).then_some(current);
+    if left.is_some() {
+        client.set_profile(PROFILE_NAME)?;
+        log_markdown(&crate::messages::obs_profile_switched(PROFILE_NAME));
     }
-    client.set_profile(PROFILE_NAME)?;
-    log_markdown(&crate::messages::obs_profile_switched(PROFILE_NAME));
-    // OBS's question holds the switch up until the user answers it, which
-    // fails the check or batch. With the user's own sound settings in our
-    // profile, only the very first switch can ask, not the way back or any
-    // later one. Best-effort: at worst OBS asks.
+    if let Some(users) = loan.owed_sound() {
+        share_sound_settings(client, users);
+    }
+    Ok(left)
+}
+
+/// Gives our profile, the current one, the sound settings of the user's.
+///
+/// OBS's question holds a switch up until the user answers it, which fails
+/// the check or batch. With the same settings in both profiles only the very
+/// first switch can ask, not the way back or any later one. Best-effort: at
+/// worst OBS asks.
+pub(super) fn share_sound_settings(client: &mut ObsClient, users: &[String]) {
     let ours = sound_settings(client);
-    for (name, (users, ours)) in SOUND_SETTINGS.iter().zip(users_sound.iter().zip(&ours)) {
+    for (name, (users, ours)) in SOUND_SETTINGS.iter().zip(users.iter().zip(&ours)) {
         if users != ours {
             let _ = client.set_profile_parameter("Audio", name, users);
         }
     }
-    Ok(Some(current))
 }
 
 /// The current profile's [`SOUND_SETTINGS`], none when OBS won't tell.

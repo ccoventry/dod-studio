@@ -176,7 +176,7 @@ impl ObsSession {
         // output resolution, FPS), so switching it changes exactly what
         // preflight is about to validate. From here every way out ends the
         // loan, a failed start's included, and OBS gets the user's setup back.
-        let mut loan = Loan::take_waiting(&cfg.address(), &cfg.password, &cancel)?;
+        let mut loan = Loan::take(&cfg.address(), &cfg.password).ok_or(ObsError::InUse)?;
         provision::ensure_dod_studio_setup(
             &mut client,
             &mut loan,

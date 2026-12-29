@@ -7,10 +7,12 @@ use std::fmt::Display;
 pub const BUSY: &str = "OBS is recording or streaming";
 
 /// `ObsError::InUse`.
-pub const IN_USE: &str = "another DoD Studio is using this OBS. Wait until it is done, or close it";
+pub const IN_USE: &str = "DoD Studio is still using this OBS (a Test Connection, or another DoD \
+     Studio). Wait until it is done";
 
-pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — another DoD Studio is using this OBS, and puts \
-     your own profile, scene and sound back when it is done.";
+pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — DoD Studio is still using this OBS (a Test \
+     Connection or a batch, or another DoD Studio), and puts your own profile, scene and sound \
+     back when it is done.";
 
 pub fn given_back(what: impl Display) -> String {
     format!("🎬 **OBS** — put your own setup back: {what}.")

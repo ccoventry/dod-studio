@@ -21,13 +21,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::client::{ObsClient, ObsError};
-use super::provision::{PROFILE_NAME, SCENE_NAME};
+use super::provision::{PROFILE_NAME, SCENE_NAME, share_sound_settings};
 use crate::log_markdown;
 use crate::messages::obs_setup;
 
@@ -36,18 +36,21 @@ use crate::messages::obs_setup;
 /// `batch_close_prompt.js`). What is left then stays owed.
 const GIVE_BACK_LIMIT: Duration = Duration::from_secs(8);
 
-/// How long a batch waits for a Test Connection that is still putting OBS
-/// back, or for another Studio's.
-const TAKE_WAIT: Duration = Duration::from_secs(12);
-
 /// What one OBS is owed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Owed {
     /// The profile OBS was on.
-    profile: Option<String>,
+    profile: Option<OwedProfile>,
     /// Scenes and inputs belong to the scene collection they were in.
     collections: BTreeMap<String, OwedCollection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct OwedProfile {
+    name: String,
+    /// Its `provision::sound_settings`, which ours gets too.
+    sound: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -91,37 +94,19 @@ impl Loan {
         })
     }
 
-    /// [`Self::take`], waiting for another loan to end.
-    pub(super) fn take_waiting(
-        address: &str,
-        password: &str,
-        cancel: &AtomicBool,
-    ) -> Result<Self, ObsError> {
-        let since = Instant::now();
-        loop {
-            if let Some(loan) = Self::take(address, password) {
-                return Ok(loan);
-            }
-            if cancel.load(Ordering::Relaxed) {
-                return Err(ObsError::Cancelled);
-            }
-            if since.elapsed() >= TAKE_WAIT {
-                return Err(ObsError::InUse);
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-
-    /// OBS is about to leave the profile `from`. It replaces an older one
-    /// still owed: the user has moved OBS on since.
-    pub(super) fn leaving_profile(&mut self, from: &str) {
-        self.owed.profile = Some(from.to_string());
+    /// OBS is about to leave the profile `from`, which has these sound
+    /// settings. It replaces an older one still owed: the user has moved OBS
+    /// on since.
+    pub(super) fn leaving_profile(&mut self, from: &str, sound: Vec<String>) {
+        let name = from.to_string();
+        self.owed.profile = Some(OwedProfile { name, sound });
         save_owed(&self.address, &self.owed);
     }
 
-    /// Whether the profile OBS was on is known.
-    pub(super) fn owes_profile(&self) -> bool {
-        self.owed.profile.is_some()
+    /// The sound settings of the profile OBS was on, `None` when that isn't
+    /// known.
+    pub(super) fn owed_sound(&self) -> Option<&[String]> {
+        self.owed.profile.as_ref().map(|p| &*p.sound)
     }
 
     /// OBS is about to leave the scene `from`, as [`Self::leaving_profile`].
@@ -143,10 +128,25 @@ impl Loan {
             .or_default()
     }
 
+    /// To be asked before OBS is set up or given a leftover back: the scene
+    /// collection it is on, with the mutes the user has taken back dropped.
+    /// On an error it isn't known whose the mutes are now, so what an earlier
+    /// loan left owed all waits, in the file.
+    pub(super) fn check_leftovers(&mut self, client: &mut ObsClient) -> Result<String, ObsError> {
+        let checked = client.scene_collections().and_then(|(_, collection)| {
+            self.drop_mutes_taken_back(client, &collection)?;
+            Ok(collection)
+        });
+        if checked.is_err() {
+            self.owed = Owed::default();
+        }
+        checked
+    }
+
     /// Drops the mutes an earlier loan left owed when OBS is on neither our
     /// profile nor our scene: the user has set OBS right by hand since, and
     /// an input that is muted now may be muted by them. The log names those.
-    pub(super) fn drop_mutes_taken_back(
+    fn drop_mutes_taken_back(
         &mut self,
         client: &mut ObsClient,
         collection: &str,
@@ -216,12 +216,7 @@ pub(super) fn give_back_leftovers(client: &mut ObsClient, address: &str, passwor
     if loan.owed == Owed::default() {
         return;
     }
-    let checked = client
-        .scene_collections()
-        .and_then(|(_, collection)| loan.drop_mutes_taken_back(client, &collection));
-    if let Err(e) = checked {
-        // Not known whose the mutes are now: all of it waits, in the file.
-        loan.owed = Owed::default();
+    if let Err(e) = loan.check_leftovers(client) {
         log_markdown(&obs_setup::warning_line(&obs_setup::not_given_back_yet(e)));
     }
 }
@@ -274,8 +269,12 @@ fn give_back_parts(
     owed.collections
         .retain(|name, _| collections.contains(name));
     if let Some(profile) = &owed.profile {
-        if client.profile_list()?.1 == PROFILE_NAME && settled(client.set_profile(profile))? {
-            given.push(obs_setup::given_profile(profile));
+        if client.profile_list()?.1 == PROFILE_NAME {
+            // A setup that failed at its own switch never got to it.
+            share_sound_settings(client, &profile.sound);
+            if settled(client.set_profile(&profile.name))? {
+                given.push(obs_setup::given_profile(&profile.name));
+            }
         }
         owed.profile = None;
     }
@@ -385,7 +384,7 @@ impl Loan {
     /// Ends the loan with nothing put back, and gives the profile OBS was to
     /// go back to.
     pub(super) fn owed_profile_of_test(mut self) -> Option<String> {
-        std::mem::take(&mut self.owed).profile
+        std::mem::take(&mut self.owed).profile.map(|p| p.name)
     }
 }
 

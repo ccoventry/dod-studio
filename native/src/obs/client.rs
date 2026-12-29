@@ -160,7 +160,7 @@ pub enum ObsError {
     Transport(String),
     /// The batch was cancelled while a request waited on OBS.
     Cancelled,
-    /// Another use of this OBS didn't end in time (`borrowed::Loan`).
+    /// Another use of this OBS hasn't ended (`borrowed::Loan`).
     InUse,
 }
 

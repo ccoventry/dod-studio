@@ -32,6 +32,9 @@ struct State {
     /// How often OBS asked for a restart: at a switch between two profiles
     /// whose sound settings differ.
     restart_questions: usize,
+    /// Nobody answers that question: the switch is made, but its request gets
+    /// no answer, nor does any later one when this says `true`.
+    unanswered: Option<bool>,
 }
 
 impl State {
@@ -60,6 +63,7 @@ impl UsersObs {
             refuses: Vec::new(),
             settings: BTreeMap::new(),
             restart_questions: 0,
+            unanswered: None,
         }));
         let obs = Arc::clone(&state);
         let fake = serve_all(move |kind, data| answer(&mut obs.lock().unwrap(), kind, data));
@@ -101,12 +105,15 @@ impl UsersObs {
         Ok(())
     }
 
-    /// A batch's session, OBS set up for it.
-    fn batch(&self) -> ObsSession {
+    fn start_batch(&self) -> Result<ObsSession, ObsError> {
         let folders = TakeFolders::by_demo(vec![vec![PathBuf::from("unused")]]);
         let cancel = Arc::new(AtomicBool::new(false));
-        let (session, _) = ObsSession::start(&self.config(), folders, 1280, 720, 120, cancel)
-            .expect("the batch starts");
+        ObsSession::start(&self.config(), folders, 1280, 720, 120, cancel).map(|(s, _)| s)
+    }
+
+    /// A batch's session, OBS set up for it.
+    fn batch(&self) -> ObsSession {
+        let session = self.start_batch().expect("the batch starts");
         let now = self.now();
         assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
         assert!(now.muted.contains(DESKTOP) && now.muted.contains(MIC));
@@ -153,8 +160,13 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
                 "" => "48000".to_string(),
                 rate => rate.to_string(),
             };
-            obs.restart_questions += usize::from(sound(&obs.profile) != sound(&to));
+            let asks = sound(&obs.profile) != sound(&to);
+            obs.restart_questions += usize::from(asks);
             obs.profile = to;
+            if let Some(box_stays_up) = obs.unanswered.filter(|_| asks) {
+                obs.open = !box_stays_up;
+                return None;
+            }
             Reply::ok(json!({}))
         }
         "GetProfileParameter" => {
@@ -206,44 +218,30 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
     })
 }
 
+/// Test Connection and batch after batch from one Studio: each ends with OBS
+/// as the user had it.
 #[test]
-fn a_connection_check_leaves_obs_on_the_users_own_setup() {
-    let obs = UsersObs::new();
-    obs.check().expect("connects");
-    obs.assert_own_setup();
-}
-
-/// Start Capture Batch checks the connection first, and one Studio runs
-/// batch after batch: each ends with OBS as the user had it.
-#[test]
-fn every_batch_after_its_check_gives_obs_back() {
+fn every_check_and_batch_gives_obs_back() {
     let obs = UsersObs::new();
     for _ in 0..2 {
         obs.check().expect("connects");
+        obs.assert_own_setup();
         obs.batch().finish();
         obs.assert_own_setup();
     }
 }
 
-/// A batch that ends before its game starts drops its session unfinished.
+/// Its setup fails half way, or it ends before its game starts and drops its
+/// session unfinished.
 #[test]
-fn a_batch_dropped_unfinished_gives_obs_back() {
-    let obs = UsersObs::new();
-    drop(obs.batch());
-    obs.assert_own_setup();
-}
-
-#[test]
-fn a_setup_that_fails_half_way_gives_obs_back() {
+fn a_batch_that_never_runs_gives_obs_back() {
     let obs = UsersObs::new();
     obs.change(|o| o.refuses = vec!["SetVideoSettings"]);
-    let mut client = ObsClient::connect(&obs.fake.url, "").unwrap();
-    let mut loan = Loan::take(&obs.fake.url, "").unwrap();
-    let quality = Default::default();
-    provision::ensure_dod_studio_setup(&mut client, &mut loan, 1280, 720, 120, quality)
-        .expect_err("OBS refused the video settings");
-    assert_eq!(obs.now().profile, PROFILE_NAME);
-    drop(loan);
+    obs.check().expect_err("OBS refused the video settings");
+    assert!(obs.fake.sent("SetCurrentProfile") > 0, "OBS was changed");
+    obs.assert_own_setup();
+    obs.change(|o| o.refuses.clear());
+    drop(obs.batch());
     obs.assert_own_setup();
 }
 
@@ -370,20 +368,13 @@ fn a_studio_starting_up_leaves_obs_to_another_studios_batch() {
     obs.assert_own_setup();
 }
 
-/// A batch started while Test Connection still has OBS waits for it, or for
-/// the user's Cancel.
 #[test]
-fn a_batch_waits_for_a_check_to_end() {
+fn a_batch_is_refused_while_a_check_has_obs() {
     let obs = UsersObs::new();
     let check = Loan::take(&obs.fake.url, "").unwrap();
-    let cancelled = Loan::take_waiting(&obs.fake.url, "", &AtomicBool::new(true));
-    assert!(matches!(cancelled, Err(ObsError::Cancelled)));
-    let ends = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        drop(check);
-    });
+    assert!(matches!(obs.start_batch(), Err(ObsError::InUse)));
+    drop(check);
     obs.batch().finish();
-    ends.join().unwrap();
     obs.assert_own_setup();
 }
 
@@ -468,6 +459,26 @@ fn only_the_first_switch_can_make_obs_ask_for_a_restart() {
     assert_eq!(obs.now().restart_questions, 1);
 }
 
+/// The question left open fails that one use, and is the only one: neither
+/// the way back asks, nor the next use when the box keeps OBS from being given
+/// back until then.
+#[test]
+fn an_unanswered_restart_question_does_not_come_back() {
+    for box_stays_up in [false, true] {
+        let obs = UsersObs::new();
+        let rate = (MINE.to_string(), "SampleRate".to_string());
+        obs.change(|o| {
+            o.settings.insert(rate, "44100".into());
+            o.unanswered = Some(box_stays_up);
+        });
+        obs.check().expect_err("the switch is never answered");
+        obs.change(|o| o.open = true);
+        obs.check().expect("connects");
+        obs.assert_own_setup();
+        assert_eq!(obs.now().restart_questions, 1, "{box_stays_up}");
+    }
+}
+
 /// OBS closed before the batch ended, and the user set it right by hand. A
 /// mic they mute after that is theirs.
 #[test]
@@ -483,6 +494,10 @@ fn a_mic_the_user_muted_after_taking_obs_back_stays_muted() {
         o.muted = BTreeSet::from([MIC.into()]);
     });
     let before = obs.now();
+    obs.change(|o| o.refuses = vec!["GetProfileList"]);
+    obs.check().expect_err("refused");
+    assert_eq!(obs.now().muted, before.muted, "after a check that failed");
+    obs.change(|o| o.refuses.clear());
     super::super::check_orphan(&obs.config()).expect("connects");
     assert_eq!(obs.now().muted, before.muted, "at Studio's start");
     obs.check().expect("connects");
@@ -538,11 +553,11 @@ fn an_obs_that_never_answers_does_not_hold_up_the_end() {
     let address = format!("ws://{}", listener.local_addr().unwrap());
     remove_files(&address);
     let mut loan = Loan::take(&address, "").unwrap();
-    loan.leaving_profile(MINE);
+    loan.leaving_profile(MINE, Vec::new());
     let since = Instant::now();
     assert!(loan.give_back_within(Duration::from_millis(300)).is_some());
     assert!(since.elapsed() < Duration::from_secs(5));
-    assert_eq!(read_owed(&address).profile.as_deref(), Some(MINE));
+    assert_eq!(read_owed(&address).profile.unwrap().name, MINE);
     drop(loan);
     remove_files(&address);
 }

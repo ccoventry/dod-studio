@@ -63,22 +63,14 @@ impl FakeObs {
     }
 }
 
-/// Serves one connection on a free local port until the client hangs up.
+/// An OBS that is always open, on a free local port.
 pub fn serve(mut handler: impl FnMut(&str, &Value) -> Reply + Send + 'static) -> FakeObs {
-    let (listener, fake) = listen();
-    let log = Arc::clone(&fake.requests);
-    std::thread::spawn(move || {
-        if let Ok((stream, _)) = listener.accept() {
-            drop(listener);
-            answer(stream, &log, |kind, data| Some(handler(kind, data)));
-        }
-    });
-    fake
+    serve_all(move |kind, data| Some(handler(kind, data)))
 }
 
-/// Serves every connection to one free local port, for code that opens a
-/// second one. While `handler` gives `None`, OBS is closed: the connection
-/// that asked, and any made meanwhile, drops.
+/// Serves every connection to one free local port. While `handler` gives
+/// `None`, OBS is closed: the connection that asked, and any made meanwhile,
+/// drops.
 pub fn serve_all(handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static) -> FakeObs {
     let (listener, fake) = listen();
     let log = Arc::clone(&fake.requests);
