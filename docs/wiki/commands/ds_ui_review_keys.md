@@ -28,7 +28,7 @@ The keys:
 - With `0`, the Review tab opens at the end of each highlight instead.
 - For the first second of a highlight, the answer keys do nothing, so a double press can't answer the next one.
 - They aren't binds, so your own keys don't change.
-- On any keyboard, each letter is the key that says it. On one with other letters, like Russian, the box shows the letter on your key.
+- On any keyboard, each letter is the key that says it. With Greek or Cyrillic letters, the box shows the ones on your keys.
 
 ## Related
 

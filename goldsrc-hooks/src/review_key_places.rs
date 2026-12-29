@@ -12,6 +12,9 @@
 //! says, so `GetAsyncKeyState` was asked about the other key and a real press
 //! was logged as one a tool had posted.
 //!
+//! The keys that type a sign have their sign's number, as binds name them;
+//! that it too goes by the English place is not measured.
+//!
 //! ## What this does
 //!
 //! It asks Windows what the keyboard layout has at each place
@@ -41,7 +44,9 @@ use crate::review_keys::{KEY_DOWN_ARROW, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_UP_ARRO
 /// The engine's numbers of the keys that type a letter or a sign, row by
 /// row, each with its first key's scan code; the rest of the row follows
 /// it. A layout can put a letter on any of them: French has M where an
-/// English keyboard has the semicolon.
+/// English keyboard has the semicolon. The extra key left of Z on European
+/// keyboards (scan code 0x56) is left out: no English (US) keyboard has it,
+/// and no layout is known to have one of the review's letters there.
 const ROWS: [(u32, &[u8]); 4] = [
     (0x02, b"1234567890-="),
     (0x10, b"qwertyuiop[]"),
@@ -112,17 +117,23 @@ fn place_of(key: &Key, layout: &impl Layout) -> Place {
     let Some((number, scan)) = own
         .filter(says_it)
         .or_else(|| typing_places().find(says_it))
+        // No key with this letter: the English place it is, even if another
+        // review key is there; that one then answers, and the box shows it.
+        .or(own)
     else {
-        // No key with this letter: the English place it is.
         return english(i32::from(letter));
+    };
+    let virtual_key = match layout.virtual_key(scan) {
+        0 => u32::from(letter),
+        found => found,
     };
     Place {
         number,
         label: layout
-            .typed(scan, u32::from(letter))
+            .typed(scan, virtual_key)
             .and_then(shown_letter)
             .unwrap_or_else(|| key.label.to_string()),
-        ..english(i32::from(letter))
+        ..english(virtual_key as i32)
     }
 }
 
@@ -132,8 +143,9 @@ const LAST_SHOWN: char = '\u{52f}';
 
 /// A typed character as the box shows it: a letter in upper case, as it is
 /// printed on the key. `None` for one that isn't a letter, or that the
-/// engine's font (Tahoma past Latin-1) can't be counted on to have or draws
-/// from right to left; the English letter then stands for it.
+/// engine's font can't be counted on to have (Tahoma past Latin-1,
+/// docs/goldsrc_death_notices.md section 6) or draws from right to left; the
+/// English letter then stands for it.
 fn shown_letter(typed: char) -> Option<String> {
     let upper = typed.to_uppercase().to_string();
     (typed.is_alphabetic() && upper.chars().all(|c| c <= LAST_SHOWN)).then_some(upper)
@@ -208,7 +220,8 @@ fn layout_line(layout: usize, places: &[Place]) -> String {
 
 /// Looks up the review keys' places again when the keyboard layout has
 /// changed since the last call; otherwise one Windows query and one atomic
-/// load. Only on the engine's thread, whose layout the game's window has.
+/// swap. Only on the engine's thread, whose layout the game's window has, and
+/// not while a taken key is held (`review_keys::follow_layout`).
 pub(crate) fn follow_layout() {
     // Safety: a plain query, of the calling thread's layout.
     let layout = unsafe { GetKeyboardLayout(0) };
@@ -227,7 +240,9 @@ struct WindowsLayout(usize);
 /// `MapVirtualKeyExW`'s "scan code to virtual-key code".
 const MAPVK_VSC_TO_VK: u32 = 1;
 /// `ToUnicodeEx`'s "leave the keyboard's own state alone": without it a dead
-/// key looked up here would put its accent on the next letter typed.
+/// key looked up here would put its accent on the next letter typed. Windows
+/// before 10 version 1607 ignores it; only the review's 9 letters are looked
+/// up, and only when the layout changes.
 const LEAVE_STATE_ALONE: u32 = 1 << 2;
 
 impl Layout for WindowsLayout {
@@ -302,4 +317,4 @@ pub(crate) fn is_pressed(key: i32) -> bool {
 
 #[cfg(test)]
 #[path = "review_key_places_tests.rs"]
-mod tests;
+pub(crate) mod tests;

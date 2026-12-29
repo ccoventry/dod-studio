@@ -420,8 +420,17 @@ impl Inputs for System {
 /// few atomic loads more, and a keyboard query only while it is in
 /// [`UNSEEN_UP`].
 pub fn key_event(down: i32, number: i32) -> bool {
-    places::follow_layout();
+    follow_layout();
     places::review_key(number).is_some_and(|key| key_event_with(&System, down != 0, key))
+}
+
+/// Takes in a keyboard layout switched since the last call, but not while a
+/// taken key is still down: the rest of that press comes in under the number
+/// it began with, so its repeats and release still find it.
+fn follow_layout() {
+    if HELD.load(Ordering::Relaxed) == 0 {
+        places::follow_layout();
+    }
 }
 
 fn key_event_with(inputs: &impl Inputs, down: bool, key: i32) -> bool {
@@ -814,7 +823,7 @@ pub unsafe fn draw() {
     {
         let Ok(panel) = PANEL.try_read() else { return };
         let Some(panel) = panel.as_ref() else { return };
-        places::follow_layout();
+        follow_layout();
         // Safety: the caller's.
         unsafe { draw::panel(panel) };
     }

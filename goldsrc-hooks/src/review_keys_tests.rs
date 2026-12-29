@@ -733,3 +733,37 @@ fn the_keys_follow_the_review_tabs_buttons() {
         KEYS_LIST.len() + crate::review_ask::START_BUTTONS.len()
     );
 }
+
+/// A press or release as the engine hands it over, by the key's place.
+fn engine_key(down: bool, place: u8) -> (bool, Option<Action>) {
+    let taken = key_event(i32::from(down), i32::from(place));
+    (taken, take_pending())
+}
+
+#[test]
+fn the_engines_key_events_go_by_the_players_keyboard() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _german = places::tests::german_in_use();
+    // The key that says Y sits where an English keyboard has Z.
+    assert_eq!(engine_key(true, b'z'), (true, Some(Action::Yes)));
+    assert_eq!(engine_key(true, b'z'), (true, None));
+    assert_eq!(engine_key(false, b'z'), (true, None));
+    // The key that says Z is the game's.
+    assert_eq!(engine_key(true, b'y'), (false, None));
+    assert_eq!(engine_key(true, b'x'), (true, Some(Action::Xray)));
+}
+
+#[test]
+fn a_new_layout_is_taken_in_at_the_next_key_but_not_while_one_is_held() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _english = places::tests::english_in_use();
+    assert_eq!(engine_key(true, b'y'), (true, Some(Action::Yes)));
+    // Switched mid-press: the repeat and the release are still that press's.
+    places::tests::switch_layout();
+    assert_eq!(engine_key(true, b'y'), (true, None));
+    assert!(!places::tests::layout_taken_in());
+    assert_eq!(engine_key(false, b'y'), (true, None));
+    // The next key, any key, sees the new one.
+    engine_key(true, b'q');
+    assert!(places::tests::layout_taken_in());
+}

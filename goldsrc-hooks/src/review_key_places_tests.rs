@@ -50,7 +50,7 @@ const ENGLISH: [&str; 4] = [
 
 fn german() -> Keyboard {
     Keyboard::latin([
-        "1234567890ß´",
+        "1234567890ß\u{b4}",
         "qwertzuiopü+",
         "asdfghjklöä^",
         "#yxcvbnm,.-",
@@ -85,6 +85,46 @@ fn russian() -> Keyboard {
         ],
         named: ENGLISH,
     }
+}
+
+/// While it lives, the review keys are where the test put them; then they
+/// are looked up afresh. Only for a test that holds `review_keys_tests`'
+/// lock on the statics. The other tests read the labels and virtual keys
+/// meanwhile, which are the same on an English and a German keyboard.
+pub(crate) struct InUse;
+
+impl InUse {
+    fn new(keyboard: &Keyboard) -> Self {
+        // The PC's own layout counts as taken in, so nothing looks it up.
+        LAYOUT.store(unsafe { GetKeyboardLayout(0) }, Ordering::Relaxed);
+        *write_or_recover(&PLACES) = places_on(keyboard);
+        InUse
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        LAYOUT.store(0, Ordering::Relaxed);
+        write_or_recover(&PLACES).clear();
+    }
+}
+
+pub(crate) fn german_in_use() -> InUse {
+    InUse::new(&german())
+}
+
+pub(crate) fn english_in_use() -> InUse {
+    InUse::new(&Keyboard::latin(ENGLISH))
+}
+
+/// Makes the PC's layout one the review hasn't seen.
+pub(crate) fn switch_layout() {
+    LAYOUT.store(0, Ordering::Relaxed);
+}
+
+/// Whether the PC's layout has been looked up since [`switch_layout`].
+pub(crate) fn layout_taken_in() -> bool {
+    LAYOUT.load(Ordering::Relaxed) != 0
 }
 
 /// The engine's number of the key that is review key `letter`.
@@ -205,6 +245,27 @@ fn a_layout_that_answers_nothing_leaves_the_english_keys() {
 }
 
 #[test]
+fn a_letter_no_key_has_stays_at_its_english_place_as_the_key_there() {
+    // No N anywhere, and Y where an English keyboard has N.
+    let odd = Keyboard::latin([
+        "1234567890-=",
+        "qwert.uiop[]",
+        "asdfghjkl;'`",
+        "\\zxcvbym,./",
+    ]);
+    let places = places_on(&odd);
+    assert_eq!(number_of(&places, b'n'), 'n');
+    assert_eq!(label_of(&places, b'n'), "Y");
+    let no = places.iter().find(|p| p.code == i32::from(b'n'));
+    assert_eq!(no.map(|p| p.virtual_key), Some(i32::from(b'Y')));
+    // One key, one answer: the first in the box's order.
+    assert_eq!(
+        review_key_in(&places, i32::from(b'n')),
+        Some(i32::from(b'y'))
+    );
+}
+
+#[test]
 fn the_keyboard_is_asked_about_the_key_with_the_letter() {
     // Windows names a letter by its upper-case ASCII code, wherever it sits.
     for keyboard in [Keyboard::latin(ENGLISH), german(), french(), russian()] {
@@ -257,12 +318,20 @@ fn the_log_names_only_the_keys_that_moved_or_read_otherwise() {
     assert!(line(russian()).contains("M is the English M, shown as Ь; "));
 }
 
-/// Pins [`ROWS`]' scan codes to Windows' own table, where the PC has an
-/// English (US) layout, as CI's has.
+/// Whether this is CI's own Windows, whose list of layouts a test may add
+/// to; a player's PC keeps its own.
+fn on_ci() -> bool {
+    std::env::var_os("GITHUB_ACTIONS").is_some()
+}
+
+/// Pins [`ROWS`]' scan codes to Windows' own table, where the PC's keyboard
+/// is an English (US) one, whatever its input language; CI must have one.
 #[test]
 fn windows_agrees_on_where_an_english_keyboard_has_the_keys() {
     let layout = unsafe { GetKeyboardLayout(0) };
-    if layout != 0x0409_0409 {
+    // The high word is the keyboard, the low one the language.
+    if (layout >> 16) & 0xffff != 0x0409 {
+        assert!(!on_ci(), "CI's layout is {layout:08x}");
         return;
     }
     let windows = WindowsLayout(layout);
@@ -271,4 +340,33 @@ fn windows_agrees_on_where_an_english_keyboard_has_the_keys() {
         assert_eq!(typed.map(|c| c as i32), Some(number), "scan code {scan:#x}");
     }
     assert_eq!(places_on(&windows), places_on(&Keyboard::latin(ENGLISH)));
+}
+
+/// Windows' own German, French and Russian against the keyboards written out
+/// above. Loading a layout adds it to the session's list, so only on CI.
+#[test]
+fn windows_own_layouts_give_the_places_these_tests_assume() {
+    if !on_ci() {
+        return;
+    }
+    /// `KLF_NOTELLSHELL`: no layout is made the one in use.
+    const DO_NOT_TELL_THE_SHELL: u32 = 0x80;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn LoadKeyboardLayoutW(name: *const u16, flags: u32) -> usize;
+        fn UnloadKeyboardLayout(layout: usize) -> i32;
+    }
+    for (name, keyboard) in [
+        ("00000407", german()),
+        ("0000040c", french()),
+        ("00000419", russian()),
+    ] {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // Safety: a zero-ended string; the handle goes back below.
+        let layout = unsafe { LoadKeyboardLayoutW(wide.as_ptr(), DO_NOT_TELL_THE_SHELL) };
+        assert_ne!(layout, 0, "{name}");
+        let places = places_on(&WindowsLayout(layout));
+        unsafe { UnloadKeyboardLayout(layout) };
+        assert_eq!(places, places_on(&keyboard), "{name}");
+    }
 }

@@ -9,6 +9,7 @@ use super::{Action, DEMO_KEYS, FORM_KEY, KEYS_LIST, Key, KillState, Panel, SPEED
 #[cfg(target_arch = "x86")]
 use crate::review_header::NOTE_LABEL;
 use crate::review_header::Tone;
+#[cfg(target_arch = "x86")]
 use crate::review_key_places as places;
 
 const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
@@ -52,14 +53,14 @@ struct LastLineKey {
 }
 
 impl LastLineKey {
-    /// What its keys say on this keyboard: `Up/Down`.
-    fn label(&self) -> String {
+    /// What its keys say, `label_of` giving each one's: `Up/Down`.
+    fn label(&self, label_of: impl Fn(&Key) -> String) -> String {
         if self.keys.is_empty() {
             return ESC_LABEL.to_string();
         }
         self.keys
             .iter()
-            .map(|k| places::label(k))
+            .map(|k| label_of(k))
             .collect::<Vec<_>>()
             .join("/")
     }
@@ -148,7 +149,8 @@ fn key_line(keys: Vec<(Run, Run)>) -> BoxLine {
     }
 }
 
-fn lines(panel: &Panel) -> Vec<BoxLine> {
+/// The box's lines; `label_of` gives what each key says on this keyboard.
+fn lines(panel: &Panel, label_of: impl Fn(&Key) -> String) -> Vec<BoxLine> {
     let mut lines = Vec::new();
     for line in &panel.header {
         lines.push(BoxLine {
@@ -188,7 +190,7 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
                 (DIM, DIM)
             };
             // A key and its word go in together or not at all.
-            keys.extend(run(&places::label(k), key).zip(run(&format!(" {}", k.word), word)));
+            keys.extend(run(&label_of(k), key).zip(run(&format!(" {}", k.word), word)));
         }
         lines.push(key_line(keys));
         // E, X and the speed keys stay lit through the lockout (#1744)
@@ -208,7 +210,8 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
                 last_key.word.to_string()
             };
             last.extend(
-                run(&last_key.label(), key_colour).zip(run(&format!(" {word}"), word_colour)),
+                run(&last_key.label(&label_of), key_colour)
+                    .zip(run(&format!(" {word}"), word_colour)),
             );
         }
         lines.push(key_line(last));
@@ -279,7 +282,7 @@ pub(super) unsafe fn panel(panel: &Panel) {
         let x = info.width / 40;
         // The box keeps the same margin on the right as on the left.
         let max = info.width - 2 * (x + PADDING);
-        let lines = fit_keys(lines(panel), max, |text| {
+        let lines = fit_keys(lines(panel, places::label), max, |text| {
             let (mut w, mut h) = (0, 0);
             (e.pfn_draw_console_string_len)(text.as_ptr(), &mut w, &mut h);
             w
