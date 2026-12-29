@@ -143,9 +143,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   own settings folder under SCRATCH\<topic>\, user's settings hash checked at stop), `cdp.cjs` to drive the
   page, `dlg.ps1` for native file dialogs. Test projects are named `.dodstudio`.
 - Test output folders: `{{TEST_OUT}}\<topic>\`. Check free space first.
-- Every demo you write, copy or record is named `dstest_...` (docs/pr_rules.md, "A demo a test makes"). One the game
-  plays from an install goes in `dod\dstest\`, never beside the user's demos; delete it when you're done. Studio's
-  scans leave these out unless Show Test Demos is on, or you pick the `dstest` folder or the files themselves.
+- Every demo you write, copy or record is named `dstest_...` and stays in your test folder or worktree (docs/pr_rules.md,
+  "A demo a test makes"). A copy the game needs in its own folder is deleted when the test ends. Studio lists test demos
+  like any other.
 - Real test demos: the PRE install's `dod\` folder (CLAUDE.md, "Tests that need a real demo"; your
   `CLAUDE.local.md` can say which demos you use and where); POST plays them by a `../` path. Never move or delete demos out of the
   game folders.

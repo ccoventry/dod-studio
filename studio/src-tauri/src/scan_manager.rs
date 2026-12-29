@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex};
 use crate::capture_manager::SerializedStreak;
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use hl_demo_auditor::repair::lost_directory_in;
-use hl_demo_auditor::test_demos::TestDemoFilter;
 use native::log_markdown;
 use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
@@ -176,9 +175,6 @@ pub struct ScanOutcome {
     /// (#1737).
     #[serde(default)]
     pub skipped: u32,
-    /// Test-made demos the folder walk left out (#2135).
-    #[serde(default)]
-    pub test_demos: u32,
     /// The folder walk's depth or entry bound stopped it short (#531).
     #[serde(default)]
     pub cap: ScanCap,
@@ -472,8 +468,6 @@ impl VisitedFolders {
 struct Listing {
     /// False when cancelled.
     listed: bool,
-    /// Test-made demos left out ([`TestDemoFilter`]).
-    test_demos: u32,
     cap: ScanCap,
 }
 
@@ -481,8 +475,7 @@ struct Listing {
 /// in file-name order. A picked folder is read through even when it is a
 /// link; links inside it are not, so a junction back up the tree cannot
 /// loop, and no folder is read twice ([`VisitedFolders`]). The Recycle Bin
-/// and System Volume Information are skipped (#843), and test-made demos are
-/// left out and counted (#2135). Without
+/// and System Volume Information are skipped (#843). Without
 /// `include_subfolders` only each folder's own demos are listed (#531);
 /// with it, the walk stops at [`SCAN_MAX_DEPTH`] / [`SCAN_MAX_ENTRIES`] and
 /// says so in the result's `cap`.
@@ -506,8 +499,6 @@ fn list_scan_demos(
         max_entries: SCAN_MAX_ENTRIES as u32,
         ..ScanCap::default()
     };
-    let test_filter = TestDemoFilter::saved(&dirs);
-    let mut test_demos = 0;
     let mut folders = dirs.len() as u32;
     progress(folders, list.len() as u32);
     let outcome = Walker::new()
@@ -532,13 +523,6 @@ fn list_scan_demos(
                     }
                     folders += 1;
                 }
-                Kind::File if found.is_demo() && test_filter.hides(&found.path) => {
-                    // One also picked as a file is in the list already.
-                    if !list.contains(&found.path) {
-                        test_demos += 1;
-                    }
-                    return Step::Enter;
-                }
                 Kind::File if found.is_demo() => {
                     let insert_idx = list
                         .binary_search_by(|p: &PathBuf| {
@@ -558,7 +542,6 @@ fn list_scan_demos(
     cap.entries = !outcome.complete && !was_cancelled;
     Listing {
         listed: outcome.complete || !was_cancelled,
-        test_demos,
         cap,
     }
 }
@@ -756,7 +739,6 @@ fn end_cancelled_before_parse(
         full_reads: 0,
         full_read_bytes: 0,
         skipped: 0,
-        test_demos: 0,
         cap,
     }
 }
@@ -910,12 +892,6 @@ pub async fn scan_directory_impl(
         let cap = listing.cap;
         if cap.hit() {
             log_markdown(&crate::messages::scan::stopped_short(&cap));
-        }
-        if listing.test_demos > 0 {
-            log_markdown(&native::messages::test_demos::left_out(
-                listing.test_demos as usize,
-                "the scan",
-            ));
         }
         if !listing.listed {
             // Cancelled while listing: nothing is parsed, nothing added.
@@ -1193,7 +1169,6 @@ pub async fn scan_directory_impl(
             full_reads: full_reads.load(std::sync::atomic::Ordering::Relaxed),
             full_read_bytes: full_read_bytes.load(std::sync::atomic::Ordering::Relaxed),
             skipped: skipped_count,
-            test_demos: listing.test_demos,
             cap,
         })
     }))

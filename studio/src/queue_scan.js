@@ -391,8 +391,7 @@ export function createQueueScan({
         : STRINGS.MAIN.scanDoneLine(seconds, {
           added, rescanned: rescans.length, unchanged, leftOut: leftOut.length, replaced: replaced.length,
         }))
-        + STRINGS.MAIN.skippedStatusSuffix(Number(outcome.skipped) || 0)
-        + STRINGS.MAIN.testDemosStatusSuffix(Number(outcome.test_demos) || 0);
+        + STRINGS.MAIN.skippedStatusSuffix(Number(outcome.skipped) || 0);
       progress.end(job, endLine);
       if (keptOriginals.length > 0) {
         showToast(STRINGS.MAIN.keptOriginalsToast(keptOriginals.map((c) => ({

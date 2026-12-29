@@ -333,6 +333,54 @@ class RunLaunchTests(unittest.TestCase):
             self.assertIn(data / "logs", [call.args[0].parent for call in tail.call_args_list])
 
 
+class AtLaunchCopyTests(unittest.TestCase):
+    """run() with --at-launch: its copy of the demo never stays in the game's folder (#2135)."""
+
+    def run_at_launch(self, **patches):
+        """What the game's folder held as the game started, and once the run was over."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = game_probe.Path(tmp).resolve()
+            (root / "dod").mkdir()
+            (root / "dod" / "a-b.dem").write_bytes(b"demo")
+            args = SimpleNamespace(out=str(root / "run1"), owner_data=False, fullscreen=False, game="dod",
+                                   width=1280, height=720, addons=False, demoedit=False, launch_args="",
+                                   demo="a-b", play="viewdemo", at_launch=True, quiet=False, install="pre",
+                                   account_label="test", step=[])
+            paths = (root, root / "hl.exe", root / "hlae" / "HLAE.exe", root / "afx.dll", root / "hooks.dll")
+
+            def demos():
+                return sorted(p.name for p in (root / "dod").iterdir())
+
+            during = []
+
+            def start(*_args, **_kwargs):
+                during.extend(demos())
+                if "start_error" in patches:
+                    raise patches["start_error"]
+                return mock.Mock()
+
+            with mock.patch.object(game_probe, "preflight", return_value=paths), \
+                    mock.patch.object(game_probe, "check_account", side_effect=patches.get("account_error")), \
+                    mock.patch.object(game_probe, "pids_named", return_value=set()), \
+                    mock.patch.object(game_probe, "find_new_hl", return_value=None), \
+                    mock.patch.object(game_probe.time, "sleep"), \
+                    mock.patch.object(game_probe.subprocess, "Popen", side_effect=start):
+                try:
+                    game_probe.run(args)
+                except (game_probe.Refused, OSError):
+                    pass
+            return during, demos()
+
+    def test_the_copy_is_there_for_the_game_and_gone_after_the_run(self):
+        self.assertEqual(self.run_at_launch(), (["a-b.dem", "dstest_probe.dem"], ["a-b.dem"]))
+
+    def test_a_run_refused_or_never_started_leaves_no_copy(self):
+        refused = self.run_at_launch(account_error=game_probe.Refused("another account"))
+        self.assertEqual(refused, ([], ["a-b.dem"]))
+        _, after = self.run_at_launch(start_error=OSError("no HLAE"))
+        self.assertEqual(after, ["a-b.dem"])
+
+
 class QuietRunTests(unittest.TestCase):
     """run() with --quiet, on a made-up install whose game saves its volume as it quits."""
 

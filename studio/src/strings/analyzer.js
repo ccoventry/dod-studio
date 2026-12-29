@@ -93,8 +93,6 @@ export const ANALYZER_STRINGS = {
     THIS_PC_LABEL: '💻 This PC',
     PICK_FOLDER_FROM_SIDEBAR: 'Pick a folder from the Explorer sidebar.',
     NO_DEMOS_IN_FOLDER: 'No demos found in this folder.',
-    // Under the folder's demos, when it holds some DoD Studio's own tests made (#2135).
-    testDemosNote: (n) => `${counted(n, 'test demo', 'test demos')} left out (Configuration → Pipeline → Show Test Demos).`,
     // A folder's file names are on their way; a cloud drive can take a while.
     READING_FOLDER: 'Reading this folder…',
     // The Map cell until the start of the demo is read.

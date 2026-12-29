@@ -120,7 +120,7 @@ export const DEMOS_PAGE_STRINGS = {
       },
       MAIN: {
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
-          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'testDemosStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
+          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
           'clearSummaryTracked', 'clearSummaryUntracked', 'filterScopeNote', 'removedUntrackedToast', 'keptWithTrackedWork',
           'exportPoolFree',

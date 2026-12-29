@@ -23,7 +23,6 @@ describe('where a message says a setting is', () => {
     ['a tab with no Configuration', CFG.BANNED_REASONS.mirv_movie_filename, 'location in Settings, under Where files go instead'],
     ['a tab in brackets', CFG.FILTERED_ADVICE, 'Seek Between Clips (Settings, under Advanced) is off'],
     ['a setting by its tab', CFG.SETTING_FOR_CVAR.r_decals, 'Settings, Advanced → Flush Decals Between Clips'],
-    ['the test demos left out', STRINGS.ANALYZER.testDemosNote(2), '(Settings, under Advanced → Show Test Demos)'],
     ['Configuration alone', STRINGS.MAPS.NO_GAME_PATH, 'path in Settings to check'],
     ['the players', STRINGS.PLAYERS.POV_OWN_SPRAY_RETIRED, 'Change it in Players and sprays.'],
   ])('%s: the Settings page’s section in the new look, as written in today’s', (_, text, part) => {

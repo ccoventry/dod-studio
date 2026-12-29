@@ -23,7 +23,7 @@ import { fileNameOf } from './path_display.js';
 import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
 // demo_folders.js redraws the quick links through the pane's interface.
-export { refreshAnalyzerFolders, refreshAnalyzerQuickLinks } from './analyzer_browser.js';
+export { refreshAnalyzerQuickLinks } from './analyzer_browser.js';
 
 function setAnalyzerFileIndicator(text) {
   const titleEl = document.querySelector('#analyzer-current-file');

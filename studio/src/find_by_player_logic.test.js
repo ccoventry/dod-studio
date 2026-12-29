@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { TEST_DEMO_FOLDER, playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
+import { playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
 import { STRINGS } from './strings.js';
 
 describe('playerQuery', () => {
@@ -31,10 +30,6 @@ describe('defaultFolders', () => {
   it('leaves out a folder inside another, since subfolders are searched', () => {
     expect(defaultFolders([{ path: 'C:\\dod\\sub\\a.dem' }], ['C:\\dod'])).toEqual(['C:\\dod']);
     expect(withoutNested(['C:\\dod2', 'C:\\dod'])).toEqual(['C:\\dod2', 'C:\\dod']);
-    // A test folder, which the search of the folder around it leaves out (#2135).
-    expect(withoutNested(['C:\\dod', 'c:/DOD/DsTest', 'C:\\dod\\dstest\\old', 'C:\\dod\\lan'])).toEqual(['C:\\dod', 'c:/DOD/DsTest']);
-    const rust = readFileSync(new URL('../../hl-demo-auditor/src/test_demos.rs', import.meta.url), 'utf8');
-    expect(rust).toContain(`TEST_DEMO_FOLDER: &str = "${TEST_DEMO_FOLDER}"`);
   });
 
   it('is empty for an empty project with no pins', () => {
@@ -126,11 +121,6 @@ describe('progressView', () => {
 });
 
 describe('summaryText', () => {
-  it('counts the test-made demos it left out (#2135)', () => {
-    expect(summaryText({ demosFound: 3, testDemos: 2 }, [], '1 s')).toContain('2 test demos left out');
-    expect(summaryText({ demosFound: 3 }, [], '1 s')).not.toContain('left out');
-  });
-
   it('says what was found, what the project lacks and what was skipped', () => {
     const outcome = { demosFound: 30, copiesSkipped: 4, fromCache: 20, readNow: 6, inCloud: 2, unreadable: 1 };
     const rows = [{ inProject: true }, { inProject: false }, { inProject: false }];
