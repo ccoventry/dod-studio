@@ -2,6 +2,7 @@
 import { test } from './fixtures.js';
 import { bootNewLook } from './new-settings-pages-data.js';
 import { bootSide } from './new-highlights-side-data.js';
+import { bootClips } from './new-clips-page-data.js';
 import { bootPopUps, openPopUp } from './new-pop-ups-data.js';
 
 const shoot = async (page, name) => {
@@ -17,6 +18,13 @@ test('pictures: Auditor', async ({ page }) => {
   await page.locator('.shell-item[data-page="auditor"]').click();
   await quiet(page);
   await shoot(page, 'grey-auditor');
+  await page.evaluate(() => {
+    const banner = document.createElement('div');
+    banner.className = 'analyzer-warning-banner';
+    banner.innerHTML = '4 minutes of this demo are damaged. <button class="primary-btn" disabled>Split now</button> <button class="primary-btn">Repair now</button>';
+    document.querySelector('#run-audit-btn').closest('.egui-panel').prepend(banner);
+  });
+  await shoot(page, 'grey-banner');
 });
 
 test('pictures: Review with nothing to play', async ({ page }) => {
@@ -27,6 +35,14 @@ test('pictures: Review with nothing to play', async ({ page }) => {
   await page.getByRole('button', { name: 'Review options' }).click();
   await quiet(page);
   await shoot(page, 'grey-review');
+});
+
+test('pictures: Clips with nothing ticked', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await bootClips(page);
+  await page.getByRole('button', { name: 'Untick all' }).click();
+  await quiet(page);
+  await shoot(page, 'grey-clips');
 });
 
 test('pictures: Report', async ({ page }) => {

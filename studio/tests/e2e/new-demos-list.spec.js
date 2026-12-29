@@ -254,6 +254,7 @@ test('Review says how many highlights it plays, as its toast then does', async (
   await review(page).click();
   await expect(toast).not.toContainText('Reviewing');
   await covers.selectOption('keep');
+  await page.mouse.move(0, 0);
   await expect(review(page)).toHaveCSS('background-color', 'rgb(46, 125, 91)');
 });
 

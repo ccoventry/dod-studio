@@ -313,7 +313,7 @@ html.new-ui button.primary-btn:hover:not(:disabled) {
   color: var(--button-ink);
 }
 
-/* No fill, and words fainter than any button's that can be pressed. Half as strong, as
+/* No fill, and words fainter than a plain button's. Half as strong, as
    base.css has it, they would be hard to read. */
 html.new-ui button.primary-btn:disabled {
   border-color: var(--line);
@@ -336,6 +336,10 @@ html.new-ui button.primary-btn:focus-visible {
 /* On the banner's yellow the green alone doesn't stand out enough. */
 html.new-ui .analyzer-warning-banner button.primary-btn:not(:disabled) {
   border-color: var(--button-line);
+}
+
+html.new-ui .analyzer-warning-banner button.primary-btn:disabled {
+  background: var(--panel);
 }
 
 /* Every bar that fills and wheel that turns while something runs: today's colours for

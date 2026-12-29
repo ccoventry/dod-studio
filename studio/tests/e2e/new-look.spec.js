@@ -116,6 +116,7 @@ test('a main button shows the keyboard where it is on a page that isn\'t redrawn
   const start = page.locator('#run-audit-btn');
   await expect(start).toBeDisabled();
   await expect(start).toHaveCSS('opacity', '1');
+  await expect(start).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await start.evaluate((button) => { button.disabled = false; });
   await expect(start).toHaveCSS('background-color', 'rgb(46, 125, 91)');
   await page.keyboard.press('Shift');
