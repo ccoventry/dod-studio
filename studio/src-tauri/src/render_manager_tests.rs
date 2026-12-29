@@ -231,6 +231,7 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         thread_share: 1,
         clip_tag: None,
         resumable: handles.resumable.is_on(),
+        colours: handles.colours.now(),
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
     };
@@ -262,6 +263,7 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             thread_share: 3,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: live.clone(),
             segment_runners: Default::default(),
         },
@@ -838,6 +840,7 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         thread_share: 1,
         clip_tag: None,
         resumable: true,
+        colours: RenderColours::Untagged,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
     };

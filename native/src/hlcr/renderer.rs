@@ -8,18 +8,24 @@ use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
+// Also what a combine's test makes its clips with (#2068).
+pub(crate) mod bottom_up_rows;
 mod chroma_siting;
 mod clip_frames;
+mod colour_matrix;
 mod ffmpeg_args;
 mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod picture_filter;
 mod segment_board;
 mod segment_plan;
 pub mod segment_runners;
 mod segment_runs;
 mod segmented;
+#[cfg(test)]
+mod test_renders;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
@@ -419,7 +425,7 @@ pub async fn run_render_job(
             job.take_folder.display(),
         ));
     }
-    job.picture_filter = match chroma_siting::filter_for(&job).await {
+    job.picture_filter = match picture_filter::for_job(&job).await {
         Ok(filter) => filter,
         Err(chroma_siting::GivenUp) => {
             if !is_exiting() {
@@ -479,7 +485,7 @@ pub async fn run_render_job(
     let args = ffmpeg_args::FfmpegArgs {
         clip: &job.clip,
         fps: fps_used,
-        picture_filter: job.picture_filter,
+        picture_filter: job.picture_filter.as_deref(),
         encode: &encode,
         threads,
         out_file: &output.partial,
@@ -624,9 +630,9 @@ struct RenderJob {
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
-    /// The main picture's filter, asked for once the job starts
-    /// (`chroma_siting::filter_for`).
-    picture_filter: Option<&'static str>,
+    /// The picture's filter, put together once the job starts
+    /// (`picture_filter::for_job`).
+    picture_filter: Option<String>,
 }
 
 impl RenderJob {

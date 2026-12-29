@@ -28,6 +28,9 @@ pub struct ClipInfo {
     /// "apcn" for 422, "apcs" for LT), when it prints one.
     pub video_tag: Option<String>,
     pub pix_fmt: String,
+    /// Whether an AVI's raw RGB picture is stored bottom row first, as
+    /// Uncompressed RGB renders are since #2068; false for any other clip.
+    pub bottom_up: bool,
     pub width: u32,
     pub height: u32,
     /// As FFmpeg prints it ("60", "29.97").
@@ -66,8 +69,18 @@ pub async fn probe(ffmpeg: &Path, clip: &Path) -> Result<ClipInfo, String> {
     .await
     .map_err(|e| crate::messages::labeled("FFmpeg", e))?;
     let report = String::from_utf8_lossy(&out.stderr);
-    parse_report(&clip.to_string_lossy(), &report)
-        .ok_or_else(|| crate::messages::combine_unreadable_clip(&clip.to_string_lossy()))
+    let info = parse_report(&clip.to_string_lossy(), &report)
+        .ok_or_else(|| crate::messages::combine_unreadable_clip(&clip.to_string_lossy()))?;
+    Ok(ClipInfo {
+        bottom_up: info.pix_fmt == "bgr24" && is_bottom_up(clip),
+        ..info
+    })
+}
+
+/// Whether `clip` is an AVI whose header says bottom row first. FFmpeg's
+/// report doesn't.
+fn is_bottom_up(clip: &Path) -> bool {
+    super::scanner::avi_stored_height(clip).is_some_and(|(_, height)| height > 0)
 }
 
 /// Picks the first video and first audio stream out of an `ffmpeg -i` report.
@@ -172,7 +185,9 @@ fn parse_clock(text: &str) -> Option<f64> {
 /// video codec and tag, size, frame rate and pixel format, and the same
 /// audio (or none on all of them). The tag keeps ProRes HQ and 422 clips,
 /// which share a codec and pixel format, out of one copied stream that the
-/// file would label with only the first clip's profile.
+/// file would label with only the first clip's profile. Raw clips stored top
+/// row first and bottom row first are kept apart too: the file has one
+/// height, so one of them would play upside down.
 pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
     let Some(first) = clips.first() else {
         return false;
@@ -189,6 +204,7 @@ pub fn can_stream_copy(clips: &[ClipInfo]) -> bool {
             && (c.width, c.height) == (first.width, first.height)
             && c.fps == first.fps
             && c.pix_fmt == first.pix_fmt
+            && c.bottom_up == first.bottom_up
             && c.audio_codec == first.audio_codec
             && c.sample_rate == first.sample_rate
             && c.channels == first.channels
@@ -518,6 +534,7 @@ mod tests {
                 video_codec: "h264".into(),
                 video_tag: Some("avc1".into()),
                 pix_fmt: "yuv420p".into(),
+                bottom_up: false,
                 width: 1920,
                 height: 1080,
                 fps: "60".into(),
@@ -556,6 +573,13 @@ mod tests {
             ..a2
         };
         assert!(!can_stream_copy(&[a.clone(), other_box]));
+        // An Uncompressed RGB clip from before #2068 and one from after.
+        let bottom_up = ClipInfo {
+            bottom_up: true,
+            ..a.clone()
+        };
+        assert!(!can_stream_copy(&[a.clone(), bottom_up.clone()]));
+        assert!(can_stream_copy(&[bottom_up.clone(), bottom_up]));
         let b = parse_report("b.mov", PRORES_SILENT).unwrap();
         assert!(!can_stream_copy(&[a, b.clone()]));
         assert!(!can_stream_copy(&[]));
@@ -682,6 +706,58 @@ mod tests {
             "{}",
             joined.duration_secs
         );
+    }
+
+    /// Uncompressed RGB clips from before #2068 (top row first) and since: two
+    /// new ones join by copy, and an old and a new one re-encode, since one
+    /// height can't be right for both. Either way every frame is the right
+    /// way up.
+    #[tokio::test]
+    #[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+    async fn joins_raw_rgb_clips_the_right_way_up() {
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
+        let dir = crate::test_support::Scratch::new("combine_raw_rgb");
+        let run = |args: &[&str], out: &Path| {
+            let made = std::process::Command::new(&ffmpeg)
+                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg("color=white:duration=1:size=64x48:rate=10")
+                .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest", "-vf"])
+                .args(args)
+                .args(["-c:v", "rawvideo", "-pix_fmt", "bgr24"])
+                .arg(out)
+                .status()
+                .unwrap();
+            assert!(made.success());
+        };
+        // White over black.
+        let picture = "drawbox=y=24:h=24:color=black:t=fill";
+        let old = dir.join("old.avi");
+        run(&[picture], &old);
+        let new = dir.join("new.avi");
+        run(&[&format!("{picture},vflip")], &new);
+        crate::hlcr::renderer::bottom_up_rows::mark_bottom_up(&new).unwrap();
+
+        for (clips, copied, name) in [
+            ([new.clone(), new.clone()], true, "copied.avi"),
+            ([old, new], false, "encoded.mp4"),
+        ] {
+            let plan = plan(&ffmpeg, &clips).await.unwrap();
+            assert_eq!(plan.stream_copy, copied, "{name}");
+            let out = dir.join(name);
+            let cancel = Arc::new(AtomicBool::new(false));
+            combine(&ffmpeg, &plan, &out, cancel, |_| {}).await.unwrap();
+            let gray = std::process::Command::new(&ffmpeg)
+                .args(["-loglevel", "error", "-i"])
+                .arg(&out)
+                .args(["-map", "0:v", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            let frames: Vec<&[u8]> = gray.stdout.chunks(64 * 48).collect();
+            assert!(frames.len() >= 19, "{name}: {} frames", frames.len());
+            for frame in frames {
+                assert!(frame[0] > 200 && frame[64 * 47] < 50, "{name}");
+            }
+        }
     }
 
     /// A ProRes 422 render from before #1854 (`prores_ks`) and one after it

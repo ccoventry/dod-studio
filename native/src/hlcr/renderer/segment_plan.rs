@@ -34,7 +34,7 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, FileTags, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, FileTags, audio_codec_args, hud_graph, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
 
@@ -310,7 +310,7 @@ impl SegmentArgs<'_> {
     fn graph(&self, pictures: usize) -> String {
         let segment = self.segment;
         let picture = if pictures == 2 {
-            HUD_ALPHA_MERGE.to_string()
+            hud_graph(self.picture_filter)
         } else {
             format!("[0:v]{}", self.picture_filter.unwrap_or("null"))
         };
@@ -501,7 +501,7 @@ pub(super) fn peak_bytes(clip_bytes: u64, plan: &SegmentPlan, frames_on_disk: us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hlcr::config::RenderConfig;
+    use crate::hlcr::config::{RenderColours, RenderConfig};
     use crate::hlcr::renderer::ffmpeg_args::encode_settings;
     use std::path::PathBuf;
 
@@ -668,6 +668,7 @@ mod tests {
             fps: 300,
             target_codec: codec,
             custom_codec_args: String::new(),
+            colours: RenderColours::Untagged,
             max_concurrent_renders: 1,
             clip_tag: None,
             resumable_renders: true,
@@ -771,6 +772,16 @@ mod tests {
         );
         assert!(
             line.contains("-profile:v 4444 -pix_fmt yuva444p10le"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_hud_segments_filter_goes_between_the_merge_and_the_cut() {
+        let take = clip(Some("video.avi"), true);
+        let line = filtered_args_line(&take, Pictures::Video, 1, Some("hflip"));
+        assert!(
+            line.contains(";[0:v][alpha]alphamerge,hflip,trim=end_frame=300[v];"),
             "{line}"
         );
     }

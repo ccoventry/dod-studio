@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::*;
+use crate::hlcr::config::RenderColours;
 use crate::hlcr::renderer::{RenderUpdate, run_render_job};
 use crate::test_support::{Scratch, ffmpeg_has_encoder, required_test_ffmpeg};
 
@@ -231,12 +232,19 @@ fn frame_hashes(exe: &Path, video: &Path) -> Vec<String> {
 }
 
 /// Renders `take` as the app does and returns the finished clip's frames.
-async fn rendered_frames(exe: &Path, take: &Path, codec: RenderCodec) -> Vec<String> {
-    let export = take.join(format!("export_{}", codec.to_str_id()));
+async fn rendered_frames(
+    exe: &Path,
+    take: &Path,
+    codec: RenderCodec,
+    colours: RenderColours,
+) -> Vec<String> {
+    let (codec_id, colours_id) = (codec.to_str_id(), colours.to_str_id());
+    let export = take.join(format!("export_{codec_id}_{colours_id}"));
     std::fs::create_dir_all(&export).unwrap();
     let config = RenderConfig {
         ffmpeg_path: exe.to_string_lossy().into_owned(),
         export_directories: vec![export],
+        colours,
         ..config(codec, "")
     };
     let (tx, rx) = mpsc::channel();
@@ -259,7 +267,8 @@ async fn rendered_frames(exe: &Path, take: &Path, codec: RenderCodec) -> Vec<Str
 }
 
 /// The same RGB frames captured with Ut Video and with x264 lossless render
-/// to the same frames, in one piece and in segments, to 4:2:2 and 4:2:0. The
+/// to the same frames, in one piece and in segments, to 4:2:2 and 4:2:0, in
+/// either choice of colours. The
 /// Ut Video take has no tag, so its render is what every FFmpeg made of
 /// either take before 9.1 followed the tag.
 #[tokio::test]
@@ -287,9 +296,11 @@ async fn an_x264_take_renders_to_the_same_frames_as_a_ut_video_one() {
         RenderCodec::HuffYuv,
         RenderCodec::H264Software,
     ] {
-        let expected = rendered_frames(&exe, &utvideo, codec).await;
-        assert_eq!(expected.len(), FRAMES, "{codec:?}");
-        let rendered = rendered_frames(&exe, &x264, codec).await;
-        assert_eq!(rendered, expected, "{codec:?}");
+        for colours in [RenderColours::Bt709, RenderColours::Untagged] {
+            let expected = rendered_frames(&exe, &utvideo, codec, colours).await;
+            assert_eq!(expected.len(), FRAMES, "{codec:?} {colours:?}");
+            let rendered = rendered_frames(&exe, &x264, codec, colours).await;
+            assert_eq!(rendered, expected, "{codec:?} {colours:?}");
+        }
     }
 }

@@ -5,6 +5,7 @@
 
 use std::fmt::{Debug, Display};
 
+use crate::hlcr::config::RenderColours;
 use crate::hlcr::kill_times::NoKillTimes;
 use crate::utils::plural::{counted, plural};
 
@@ -115,6 +116,31 @@ fn no_kill_times(why: NoKillTimes) -> &'static str {
 pub fn rendering_with_silent_track(job_id: impl Display, take_folder: impl Display) -> String {
     format!(
         "[render] job {job_id} — the take at {take_folder} has no sound (the game's sound export was off), so the clip gets a silent sound track"
+    )
+}
+
+/// The colours the job's video is written in, as Configuration > Render's
+/// "Colours" had them when it started (#2128).
+pub fn render_colours(job_id: impl Display, colours: RenderColours) -> String {
+    format!("[render] job {job_id}: colours {}", colours_name(colours))
+}
+
+/// A "Colours" choice (#2128) as the activity log names it.
+pub fn colours_name(colours: RenderColours) -> &'static str {
+    match colours {
+        RenderColours::Bt709 => "BT.709",
+        RenderColours::Untagged => "as in older versions (BT.601, no tags)",
+    }
+}
+
+/// Why an AVI's height can't be corrected (#2068).
+pub const NO_AVI_HEIGHT: &str = "no video header found in the file";
+
+/// An Uncompressed RGB video was written, but the height in its header could
+/// not be corrected, so it would play upside down and is not kept (#2068).
+pub fn avi_height_not_corrected(video: impl Display, error: impl Display) -> String {
+    format!(
+        "The render finished, but the picture height in {video} could not be corrected, so it would play upside down: {error}. The file was removed; render the clip again."
     )
 }
 

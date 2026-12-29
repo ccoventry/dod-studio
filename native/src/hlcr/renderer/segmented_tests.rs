@@ -9,7 +9,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::*;
-use crate::hlcr::config::{RenderCodec, RenderConfig};
+use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
+use crate::hlcr::renderer::colour_matrix;
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::segment_runners::Runners;
@@ -51,6 +52,7 @@ fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> Render
         fps: FPS,
         target_codec: codec,
         custom_codec_args: String::new(),
+        colours: RenderColours::Bt709,
         max_concurrent_renders: 1,
         clip_tag: Some("v1/s/take0000/1/all".to_string()),
         resumable_renders: true,
@@ -61,13 +63,16 @@ fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> Render
 
 fn job_for(clip: ClipData, config: RenderConfig) -> RenderJob {
     let (tx, _rx) = mpsc::channel();
-    RenderJob::new(
+    let mut job = RenderJob::new(
         "9".to_string(),
         clip,
         config,
         tx,
         Arc::new(AtomicBool::new(false)),
-    )
+    );
+    // As `run_render_job` sets it: part of the segment key.
+    job.picture_filter = colour_matrix::filter_for(job.is_hud, &job.config).map(str::to_string);
+    job
 }
 
 /// A take folder whose wav is long enough for its frames, with no frames:
@@ -714,13 +719,15 @@ fn sound_bytes(ffmpeg: &str, file: &Path) -> Vec<u8> {
     out.stdout
 }
 
-/// The same take rendered in one piece, as before segments.
+/// The same take rendered in one piece, as before segments, in the config's
+/// colours.
 fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
-    let encode = encode_settings(clip.clip_type == ClipType::HudOnly, config).unwrap();
+    let is_hud = clip.clip_type == ClipType::HudOnly;
+    let encode = encode_settings(is_hud, config).unwrap();
     let mut args = FfmpegArgs {
         clip,
         fps: config.fps,
-        picture_filter: None,
+        picture_filter: colour_matrix::filter_for(is_hud, config),
         encode: &encode,
         threads: 2,
         out_file: out,

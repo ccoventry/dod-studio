@@ -3,6 +3,7 @@
 //! ones as their reasons say), and skip otherwise.
 
 use super::*;
+use crate::hlcr::config::RenderColours;
 use std::path::PathBuf;
 
 fn config(codec: RenderCodec, custom: &str) -> RenderConfig {
@@ -13,6 +14,7 @@ fn config(codec: RenderCodec, custom: &str) -> RenderConfig {
         fps: 300,
         target_codec: codec,
         custom_codec_args: custom.to_string(),
+        colours: RenderColours::Untagged,
         max_concurrent_renders: 1,
         clip_tag: None,
         resumable_renders: true,
@@ -353,7 +355,7 @@ fn each_take_shape_has_its_inputs() {
         ),
     ];
     for (clip, expected) in cases {
-        assert_eq!(input_args(&clip, 30).join(" "), expected, "{clip:?}");
+        assert_eq!(input_args(&clip, 30, None).join(" "), expected, "{clip:?}");
     }
 }
 
@@ -438,7 +440,7 @@ fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
         ),
     ];
     for (clip, expected) in cases {
-        assert_eq!(input_args(&clip, 30).join(" "), expected, "{clip:?}");
+        assert_eq!(input_args(&clip, 30, None).join(" "), expected, "{clip:?}");
     }
 }
 
@@ -620,6 +622,37 @@ fn a_picture_filter_goes_between_the_inputs_and_the_encoder() {
     );
 }
 
+/// FFmpeg refuses a `-vf` beside the HUD pair's `-filter_complex`, so the
+/// filter follows the merge there (#2128).
+#[test]
+fn a_hud_takes_filter_goes_after_the_alpha_merge() {
+    let clip = clip(
+        ClipType::HudOnly,
+        "hudcolor",
+        Some("sound.wav"),
+        Some("video.avi"),
+        Some("hudalpha"),
+    );
+    let config = config(RenderCodec::H264Software, "");
+    let encode = encode_settings(true, &config).unwrap();
+    let args = FfmpegArgs {
+        clip: &clip,
+        fps: 30,
+        picture_filter: Some("null"),
+        encode: &encode,
+        threads: 8,
+        out_file: Path::new("clip.mov"),
+        tags: FileTags::default(),
+    }
+    .to_args();
+    let line = args.join(" ");
+    assert!(
+        line.contains(";[0:v][alpha]alphamerge,null[hud] -map [hud] -map 2:a -c:v prores_ks"),
+        "{line}"
+    );
+    assert!(!line.contains("-vf"), "{line}");
+}
+
 #[test]
 fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
     let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
@@ -704,10 +737,10 @@ fn a_hud_take_renders_with_a_yuv_or_an_rgb_alpha_video() {
     // turn "before" into a copy of "now".
     const OLD_GRAPH: &str = "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]";
     let args_with = |old_graph: bool| {
-        let mut args: Vec<String> = input_args(&hud, 30)
+        let mut args: Vec<String> = input_args(&hud, 30, None)
             .into_iter()
             .map(|a| {
-                if old_graph && a == HUD_ALPHA_MERGE_TO_HUD {
+                if old_graph && a == hud_graph(None) + "[hud]" {
                     OLD_GRAPH.to_string()
                 } else {
                     a

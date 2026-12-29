@@ -14,14 +14,16 @@ use crate::hlcr::scanner::{ClipData, ClipType};
 /// from a YUV picture and FFmpeg stops the render. Takes captured with the
 /// old "x264 lossless" option have a `yuv444p` `hudalpha` (#1662); for RGB
 /// input (BMP, Ut Video, FFV1, x264 RGB) the conversion changes no pixel.
-macro_rules! hud_alpha_merge {
-    () => {
-        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge"
-    };
+const HUD_ALPHA_MERGE: &str = "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge";
+
+/// The HUD pass's merge followed by the picture's `filter`, if it has one:
+/// the graph a label or more filters go straight after.
+pub(super) fn hud_graph(filter: Option<&str>) -> String {
+    match filter {
+        Some(filter) => format!("{HUD_ALPHA_MERGE},{filter}"),
+        None => HUD_ALPHA_MERGE.to_string(),
+    }
 }
-pub(super) const HUD_ALPHA_MERGE: &str = hud_alpha_merge!();
-/// [`HUD_ALPHA_MERGE`] with its output labelled `[hud]` for `-map`.
-const HUD_ALPHA_MERGE_TO_HUD: &str = concat!(hud_alpha_merge!(), "[hud]");
 
 /// The picture encoder's arguments and the container they go in.
 ///
@@ -276,7 +278,10 @@ fn sound_input(clip: &ClipData, fps: u32) -> Option<Vec<String>> {
 /// The sound `expect`s hold because `check_inputs` refuses a HUD take
 /// without a wav unless it has no sound at all, and the scanner admits a
 /// BMP take only on the same terms (`take_shape_is_renderable`).
-pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
+///
+/// `picture_filter` goes into the HUD pair's graph, the only filter FFmpeg
+/// takes there; any other take gets it as a `-vf` ([`FfmpegArgs::to_args`]).
+pub(super) fn input_args(clip: &ClipData, fps: u32, picture_filter: Option<&str>) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
@@ -287,6 +292,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         .as_ref()
         .map(|args| args.iter().map(String::as_str).collect());
     let fps = &fps.to_string();
+    let hud_graph = format!("{}[hud]", hud_graph(picture_filter));
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -303,7 +309,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
             push(&sound);
             push(&[
                 "-filter_complex",
-                HUD_ALPHA_MERGE_TO_HUD,
+                &hud_graph,
                 "-map",
                 "[hud]",
                 "-map",
@@ -352,7 +358,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         push(&sound);
         push(&[
             "-filter_complex",
-            HUD_ALPHA_MERGE_TO_HUD,
+            &hud_graph,
             "-map",
             "[hud]",
             "-map",
@@ -389,9 +395,7 @@ pub(super) struct FfmpegArgs<'a> {
     pub(super) clip: &'a ClipData,
     /// The rate the BMP frames are read at (`take_meta::render_fps`).
     pub(super) fps: u32,
-    /// A filter for the main picture, before its encoder
-    /// (`chroma_siting::filter_for`). Never one for the HUD pass, whose
-    /// merge is a `-filter_complex`.
+    /// The picture's filter, before its encoder (`picture_filter::for_job`).
     pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
@@ -402,8 +406,9 @@ pub(super) struct FfmpegArgs<'a> {
 impl FfmpegArgs<'_> {
     pub(super) fn to_args(&self) -> Vec<String> {
         let mut args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
-        args.extend(input_args(self.clip, self.fps));
-        if let Some(filter) = self.picture_filter {
+        args.extend(input_args(self.clip, self.fps, self.picture_filter));
+        let is_hud = self.clip.clip_type == ClipType::HudOnly;
+        if let Some(filter) = self.picture_filter.filter(|_| !is_hud) {
             args.extend(["-vf", filter].map(str::to_string));
         }
         args.extend(self.encode.video_args.iter().map(|s| s.to_string()));
