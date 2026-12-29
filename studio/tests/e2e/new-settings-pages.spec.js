@@ -414,6 +414,8 @@ test('leaving Setup keeps the folder picked for Finish', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'scan_directory').length)).toBe(1);
   await openSetup();
   await page.locator('#setup-skip-btn').click();
+  // The keyboard goes on from the title that Demos shows, its own.
+  await expect(page.locator('.demos-title')).toBeFocused();
   await expect.poll(saved).toContain(true);
 });
 
