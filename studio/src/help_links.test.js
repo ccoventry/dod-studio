@@ -22,10 +22,10 @@ describe('the online help pages', () => {
     expect(opened.filter((page) => !existsSync(inWiki(sourceOf(page))))).toEqual([]);
   });
 
-  it('links every page written by hand from the wiki front page', () => {
+  it('links the commands and every page written by hand from the wiki front page', () => {
     const home = readFileSync(inWiki('Home.md'), 'utf8');
     const pages = readdirSync(inWiki('')).filter((f) => f.endsWith('.md') && !['Home.md', 'README.md'].includes(f));
     expect(pages).toContain('Guide.md');
-    expect(pages.filter((f) => !home.includes(`](${f.replace(/\.md$/, '')})`))).toEqual([]);
+    expect([...pages, 'Commands.md'].filter((f) => !home.includes(`](${f.replace(/\.md$/, '')})`))).toEqual([]);
   });
 });

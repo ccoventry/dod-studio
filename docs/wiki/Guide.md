@@ -46,7 +46,7 @@ Everything here is on **Studio > Configuration**.
 
 To try a look on one highlight before you record a batch, press **Watch in Game** on its card. Nothing is recorded. **Test Capture**, beside it, records one second with your real settings.
 
-DoD Studio adds its own commands to the game, which all start with `ds_`. The [Commands](Commands) page lists every one.
+DoD Studio adds its own commands to the game, which all start with `ds_`. The [Commands](Commands-A-to-Z) page lists every one.
 
 ## The other pages
 
