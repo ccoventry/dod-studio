@@ -69,6 +69,8 @@ describe('the ways Studio ends', () => {
     // ipc_bridge.js holds the calls; updater_pane.test.js checks each waits for its question.
     expect(using(js, /\b(installUpdate|restartApp)\(/)).toEqual(['ipc_bridge.js', 'updater_pane.js']);
     expect(using(js, /location\.(reload|assign|replace)\(|location\.href\s*=/)).toEqual([]);
+    // Tauri's own way for a page to end the app, which no question would see.
+    expect(using(js, /@tauri-apps\/plugin-process/)).toEqual([]);
   });
 
   it('are ended by the backend only in the updater, and when Studio could not start', () => {

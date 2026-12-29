@@ -57,6 +57,33 @@ test('a demo that is missing stops it: Start comes back and the line says why', 
   await expect(page.locator('#capture-progress-container')).toBeHidden();
 });
 
+test('checks let go because Studio is closing start no game', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(async () => {
+    (await import('/src/running_work.js')).setEnding(true);
+    window.__demosDone(true);
+  });
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  expect(await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd))).not.toContain('start_capture_batch');
+});
+
+test('a batch counts as handed over from its start to its first report', async ({ page }) => {
+  await loadHarness(page);
+  const handedOver = () => page.evaluate(async () => (await import('/src/capture_pane.js')).isBatchHandedOver());
+  await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
+  expect(await handedOver()).toBe(false);
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  // Still its checks: the question about those is another one.
+  expect(await handedOver()).toBe(false);
+  await page.evaluate(() => window.__demosDone(true));
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+  expect(await handedOver()).toBe(true);
+});
+
 test('a question answered no says it was not started', async ({ page }) => {
   await loadHarness(page);
   await page.click('#start-capture-btn');

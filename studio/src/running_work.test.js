@@ -26,6 +26,29 @@ describe('the list of running work', () => {
     expect(kinds()).toEqual([]);
   });
 
+  it('passes on everything the call was made with, the options with its headers too', async () => {
+    const send = vi.fn(async () => 'saved');
+    const sent = [new Uint8Array(4), { headers: { 'x-overview': 'dod_anzio' } }];
+    for (const command of ['overview_export_hd', 'get_settings']) {
+      await trackCommand(send, command, ...sent);
+      expect(send).toHaveBeenLastCalledWith(command, ...sent);
+    }
+  });
+
+  it('drops a call that throws before it is sent', async () => {
+    await expect(trackCommand(() => { throw new Error('no bridge'); }, 'hd_build', {})).rejects.toThrow('no bridge');
+    expect(kinds()).toEqual([]);
+  });
+
+  it('counts work whose flag cannot be read as not running, so Studio can close', () => {
+    const told = vi.spyOn(console, 'error').mockImplementation(() => {});
+    watchWork('review', () => { throw new Error('no page'); });
+    watchWork('split', () => true);
+    expect(kinds()).toEqual(['split']);
+    expect(told).toHaveBeenCalledTimes(1);
+    told.mockRestore();
+  });
+
   it('leaves out a call that is no work', () => {
     trackCommand(() => new Promise(() => {}), 'get_settings');
     expect(kinds()).toEqual([]);

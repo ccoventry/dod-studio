@@ -48,7 +48,7 @@ function pressKey(key) {
   }
   return e;
 }
-const { drawOverQuestion, initThemedConfirm, themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
+const { drawOverQuestion, initThemedConfirm, themedConfirm, isThemedConfirmOpen, dismissThemedConfirm, wouldStayUnanswered } = await import('./themed_confirm.js');
 
 describe('themedConfirm OK colour', () => {
   const ok = els['#themed-confirm-ok-btn'];
@@ -191,5 +191,18 @@ describe('drawOverQuestion', () => {
     const prompt = opened();
     drawOverQuestion(prompt);
     expect(isOver(prompt)).toBe(false);
+  });
+});
+
+describe('a question another one takes the place of', () => {
+  it('stays unanswered only when it gave no replacedAnswer', async () => {
+    themedConfirm('Delete it?');
+    expect(wouldStayUnanswered()).toBe(true);
+    const asked = themedConfirm('Skip the copies?', { replacedAnswer: 'later' });
+    expect(wouldStayUnanswered()).toBe(false);
+    themedConfirm('Close Studio?');
+    expect(await asked).toBe('later');
+    dismissThemedConfirm(false);
+    expect(wouldStayUnanswered()).toBe(false);
   });
 });

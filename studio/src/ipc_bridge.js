@@ -10,7 +10,7 @@ import { trackCommand } from './running_work.js';
 
 /** Every call below: one that is work is on Studio's list of what is running
  *  until it answers, so closing and updating ask about it (work_commands.js). */
-const invoke = (command, args) => trackCommand(callBackend, command, args);
+const invoke = (command, ...sent) => trackCommand(callBackend, command, ...sent);
 
 /** Writes one line to today's activity log — for frontend-only events (the
  *  Master Queue's Clear Untracked/Selected/All and row-delete actions) that

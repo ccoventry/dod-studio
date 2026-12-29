@@ -150,6 +150,8 @@ export function createObsCaptureTest({ getState, persist }) {
           grace = setTimeout(() => finish(null), TAKES_GRACE_MS);
         }
       }));
+      // Stop pressed during the checks: no game starts.
+      if (stopRequested) return {};
       setObsTestBatch(true);
       batchActive = true;
       await startCaptureBatch(payload);
@@ -197,9 +199,10 @@ export function createObsCaptureTest({ getState, persist }) {
       const conn = obsConnection();
       await obsTestWatchStart(conn.host, conn.port, conn.password);
       const { status, takes } = await runBatch(payload, rate, prefix);
-      if (stopRequested) return { rate, error: STRINGS.OBS_TEST.STOPPED };
+      // Before the stop is looked at, so a stopped test's clip is deleted too.
       const block = (takes?.blocks || [])[0];
       takeFolder = block?.take_folder || null;
+      if (stopRequested) return { rate, error: STRINGS.OBS_TEST.STOPPED };
       if (!block?.captured) {
         return { rate, error: takes ? STRINGS.OBS_TEST.NO_TAKE : STRINGS.OBS_TEST.batchEnded(status?.status || '') };
       }

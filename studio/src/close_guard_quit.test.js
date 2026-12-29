@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // Download & Install run before Studio ends (#2206). The window close asks the
 // same questions, then saves on its own (close_guard.test.js).
 const order = vi.hoisted(() => []);
-const question = vi.hoisted(() => ({ confirmRunningWork: vi.fn(async (way) => { order.push(way); return true; }), QUIT_WAY: { CLOSE: 'close' } }));
+const question = vi.hoisted(() => ({ confirmRunningWork: vi.fn(async (way) => { order.push(way); return true; }), isAskingAboutWork: () => false, QUIT_WAY: { CLOSE: 'close' } }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: () => {}, destroy: vi.fn() }) }));
 vi.mock('./batch_close_prompt.js', () => ({ confirmCloseDuringBatch: async () => true }));
 vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false, isBatchHandedOver: () => false }));

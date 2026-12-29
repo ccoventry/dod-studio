@@ -107,6 +107,22 @@ test('Repair Checked repairs only the ticked demos, and says when a repair was n
     .toHaveText('Not saved: the repaired demo failed a check (3 entity counts disagree with what the game holds).');
 });
 
+test('Repair Checked starts no further demo once Studio is on its way out', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.repair_demo_cmd = () => new Promise((resolve) => { window.__finishRepair = resolve; });
+  });
+  await find(page);
+  await page.click('#repair-checked-btn');
+  await page.waitForFunction(() => typeof window.__finishRepair === 'function');
+  await page.evaluate(async (r) => {
+    (await import('/src/running_work.js')).setEnding(true);
+    window.__finishRepair(r);
+  }, REPAIRED);
+  await expect(page.locator('#repair-status')).toContainText('Repaired 1 of');
+  const calls = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').map((c) => c.args.path));
+  expect(calls).toEqual([ONE]);
+});
+
 // What a repair from the tab came to is Highlight Details' and the queue's
 // too (repair_status.js, #1974), as it is from every other Repair.
 test("a row's Repair remembers what it came to for the rest of Studio, and a repair already running changes nothing", async ({ page }) => {

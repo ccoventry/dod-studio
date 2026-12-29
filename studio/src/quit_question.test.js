@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ getRenderJobs: vi.fn(), logFrontendEvent: vi.fn() }));
-vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), dismissThemedConfirm: vi.fn(), isThemedConfirmOpen: () => false }));
+vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), dismissThemedConfirm: vi.fn(), wouldStayUnanswered: () => false }));
 
 import { confirmRunningWork, countRendering, QUIT_WAY, workItems } from './quit_question.js';
 import { holdWork, isEnding, resetRunningWork, runningWork, watchWork } from './running_work.js';
@@ -49,6 +49,7 @@ describe('the question before Studio ends', () => {
     const { done, shown } = ask(QUIT_WAY.CLOSE);
     expect(await done).toBe(true);
     expect(shown).toEqual([]);
+    expect(isEnding()).toBe(true);
   });
 
   it('names everything running in one window, for each way out', async () => {
@@ -154,7 +155,7 @@ describe('the question before Studio ends', () => {
     const end = holdWork('captureStart');
     let open = true;
     const dismiss = vi.fn(() => { open = false; end(); });
-    const { done, shown } = ask(QUIT_WAY.CLOSE, { isQuestionOpen: () => open, dismiss });
+    const { done, shown } = ask(QUIT_WAY.CLOSE, { staysUnanswered: () => open, dismiss });
     expect(await done).toBe(true);
     expect(dismiss).toHaveBeenCalledWith(false);
     expect(shown).toEqual([]);

@@ -12,7 +12,7 @@
 import { getRenderJobs, logFrontendEvent } from './ipc_bridge.js';
 import { runningWork, setEnding } from './running_work.js';
 import { STRINGS } from './strings.js';
-import { dismissThemedConfirm, isThemedConfirmOpen, themedConfirm } from './themed_confirm.js';
+import { dismissThemedConfirm, themedConfirm, wouldStayUnanswered } from './themed_confirm.js';
 import { ENDS, WORK_KINDS } from './work_commands.js';
 
 /** The ways Studio ends, as STRINGS.QUIT.WAYS names them. */
@@ -71,6 +71,11 @@ const isJobScan = (entry, work) => entry.kind === 'scan' && work.some(({ kind })
 // One question at a time: the title bar's X can be clicked again under it.
 let asking = false;
 
+/** Whether a press still has its question, or its wait for the work, open. */
+export function isAskingAboutWork() {
+  return asking;
+}
+
 /**
  * Asks about everything running, for Studio to end by `way` (QUIT_WAY).
  * Resolves true at once when nothing runs, or once the work the user let go
@@ -82,7 +87,7 @@ export async function confirmRunningWork(way, {
   fetchJobs = getRenderJobs,
   confirm = themedConfirm,
   dismiss = dismissThemedConfirm,
-  isQuestionOpen = isThemedConfirmOpen,
+  staysUnanswered = wouldStayUnanswered,
   wait = delay,
   now = Date.now,
   goAnywayAfterMs = GO_ANYWAY_AFTER_MS,
@@ -123,6 +128,8 @@ export async function confirmRunningWork(way, {
     // A wait the code ends: no buttons until going anyway is offered.
     confirm(words.WAITING, { title: Q.WAITING_TITLE, hideConfirm: true, hideCancel: true });
     if (await Promise.race([ended, wait(goAnywayAfterMs).then(() => 'slow')]) === 'slow') {
+      // The wait above, or a question that work opened over it meanwhile.
+      if (staysUnanswered()) dismiss(false);
       const still = workItems(left());
       const answer = confirm(Q.SLOW, {
         title: Q.WAITING_TITLE,
@@ -130,6 +137,7 @@ export async function confirmRunningWork(way, {
         confirmLabel: words.ANYWAY_BUTTON,
         cancelLabel: words.STAY_BUTTON,
         destructive: true,
+        replacedAnswer: false,
       });
       const how = await Promise.race([ended, answer]);
       log(Q.waitedLog(now() - began, how));
@@ -147,10 +155,11 @@ export async function confirmRunningWork(way, {
     for (;;) {
       const items = await listNow();
       if (items.length === 0) break;
-      // A question already open is answered no, as its Cancel would: put aside
-      // unanswered, what asked it would wait for good. Then the list is read
-      // again, since that no can end the work that asked.
-      if (isQuestionOpen()) {
+      // A question already open that would wait for its answer for good once
+      // this one takes its place is answered no, as its Cancel would. Then the
+      // list is read again, since that no can end the work that asked. One that
+      // knows it was replaced is left to it: a no would be kept as the user's.
+      if (staysUnanswered()) {
         dismiss(false);
         await wait(0);
         continue;
@@ -164,6 +173,9 @@ export async function confirmRunningWork(way, {
         // Red where the yes throws something away; work that finishes first
         // loses nothing.
         destructive: tone !== 'finishes',
+        // Work goes on under the question, and can ask one of its own: Studio
+        // then stays open, and the next press asks again.
+        replacedAnswer: false,
       });
       log(Q.askedLog(way, items.map(({ kind }) => kind), yes));
       if (!yes) return false;
@@ -172,6 +184,8 @@ export async function confirmRunningWork(way, {
       if (!(await letGo())) return false;
     }
     go = true;
+    // With nothing running too: nothing starts behind the questions after this.
+    setEnding(true);
     return true;
   } finally {
     asking = false;

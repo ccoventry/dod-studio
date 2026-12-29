@@ -388,17 +388,29 @@ mod tests {
 
     #[test]
     fn closing_studio_takes_its_map_builds_out() {
-        // The exit handler in lib.rs calls the native release (#1547); a
-        // build left in place would play every later demo of that map on it.
+        // Both of Studio's own ways out, the exit handler in lib.rs and the
+        // updater's restart, run the clean-up that calls the native release
+        // (#1547); a build left in place would play every later demo of that
+        // map on it.
+        let block = |source: &'static str, start: &str| {
+            source
+                .split(start)
+                .nth(1)
+                .and_then(|rest| rest.split('}').next())
+                .unwrap_or_else(|| panic!("no {start}"))
+        };
         let lib = include_str!("lib.rs");
-        let exit = lib
-            .split("if let tauri::RunEvent::Exit = event {")
-            .nth(1)
-            .and_then(|rest| rest.split('}').next())
-            .expect("the exit handler");
+        let exit = block(lib, "if let tauri::RunEvent::Exit = event {");
+        assert!(exit.contains("clean_up_before_exit()"), "{exit}");
+        let restart = block(
+            include_str!("updater_manager.rs"),
+            "pub fn restart_app(app: AppHandle) {",
+        );
+        assert!(restart.contains("clean_up_before_exit()"), "{restart}");
+        let clean_up = block(lib, "pub(crate) fn clean_up_before_exit() {");
         assert!(
-            exit.contains("native::maps::build_placement::release_at_exit()"),
-            "{exit}"
+            clean_up.contains("native::maps::build_placement::release_at_exit()"),
+            "{clean_up}"
         );
     }
 }

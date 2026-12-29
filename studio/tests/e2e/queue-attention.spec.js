@@ -103,6 +103,18 @@ test('Split all splits every demo of the section, one after the other', async ({
   await expect(page.getByRole('button', { name: 'Split all' })).toBeEnabled();
 });
 
+test('Split all starts no further demo once Studio is on its way out', async ({ page }) => {
+  await openWindow(page);
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await page.evaluate(async () => {
+    (await import('/src/running_work.js')).setEnding(true);
+    window.__finishRow();
+  });
+  await expect(page.getByRole('button', { name: 'Split all' })).toBeEnabled();
+  expect(await calls(page)).toEqual(['split two_maps.dem']);
+});
+
 test('Repair in the window runs the same repair', async ({ page }) => {
   await openWindow(page);
   await rowFor(page, 'broken.dem').locator('.damaged-repair-btn').click();

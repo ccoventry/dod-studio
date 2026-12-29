@@ -55,15 +55,16 @@ function nameIn(args) {
   return typeof args?.path === 'string' ? fileNameOf(args.path) : null;
 }
 
-/** Sends `command` to the backend with `send(command, args)`, on the list until
- *  it answers if it is work. */
-export function trackCommand(send, command, args) {
+/** Sends `command` to the backend with `send(command, args, ...more)`, on the
+ *  list until it answers if it is work. */
+export function trackCommand(send, command, ...sent) {
   const work = Object.hasOwn(ASKED_COMMANDS, command) ? ASKED_COMMANDS[command] : null;
-  if (!work) return send(command, args);
+  if (!work) return send(command, ...sent);
+  const [args] = sent;
   const stop = work.stop ? () => send(work.stop.command, work.stop.args(args ?? {})) : null;
   const end = holdWork(work.kind, { name: nameIn(args), stop });
+  const answer = (async () => send(command, ...sent))();
   // Both ways, so the call's own rejection stays its caller's.
-  const answer = Promise.resolve(send(command, args));
   answer.then(end, end);
   return answer;
 }
@@ -71,7 +72,17 @@ export function trackCommand(send, command, args) {
 /** What is under way now: `{ kind, name, stop }` each. Several can be of one
  *  kind: a queue Split and the call that writes its pieces. */
 export function runningWork() {
-  return [...entries, ...watched.filter((w) => w.isRunning())];
+  return [...entries, ...watched.filter(runsNow)];
+}
+
+/** A feature whose flag can't be read must not keep Studio from closing. */
+function runsNow({ kind, isRunning }) {
+  try {
+    return isRunning();
+  } catch (err) {
+    console.error(`Could not tell whether ${kind} is running:`, err);
+    return false;
+  }
 }
 
 /** Whether Studio is on its way out with the user's yes: a run over several

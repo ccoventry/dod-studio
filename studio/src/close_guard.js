@@ -9,7 +9,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
 import { batchSerial } from './batch_serial.js';
 import { isBatchHandedOver, isCaptureRunning } from './capture_pane.js';
-import { confirmRunningWork, QUIT_WAY } from './quit_question.js';
+import { confirmRunningWork, isAskingAboutWork, QUIT_WAY } from './quit_question.js';
 import { runningWork, saveTyped, setEnding } from './running_work.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
 import { drainFrontendLog, logFrontendEvent } from './ipc_bridge.js';
@@ -114,14 +114,15 @@ function createFinalSettingsSave({ persistAppSettings, stayedOpenText, wentOnLog
 const isBatchRunning = () => isCaptureRunning() || isBatchHandedOver();
 
 /** Runs `steps`, which resolve whether Studio may end; when it stays open, new
- *  work may start again. */
+ *  work may start again. Not when this was a second press, answered no while
+ *  the first one's question or wait goes on. */
 async function endingUnlessStopped(steps) {
   let go = false;
   try {
     go = await steps();
     return go;
   } finally {
-    if (!go) setEnding(false);
+    if (!go && !isAskingAboutWork()) setEnding(false);
   }
 }
 

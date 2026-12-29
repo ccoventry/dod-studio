@@ -20,7 +20,7 @@ export const QUIT_STRINGS = {
         goButton: { stops: 'Stop and close', finishes: 'Finish and close', unsaved: 'Close without saving' },
         STAY_BUTTON: 'Keep Studio open',
         ANYWAY_BUTTON: 'Close anyway',
-        WAITING: 'DoD Studio closes as soon as the work has stopped…',
+        WAITING: 'DoD Studio closes as soon as the work has ended…',
       },
       install: {
         message: {
@@ -31,7 +31,7 @@ export const QUIT_STRINGS = {
         goButton: { stops: 'Stop and install', finishes: 'Finish and install', unsaved: 'Install without saving' },
         STAY_BUTTON: 'Install later',
         ANYWAY_BUTTON: 'Install anyway',
-        WAITING: 'The update installs as soon as the work has stopped…',
+        WAITING: 'The update installs as soon as the work has ended…',
       },
       restart: {
         message: {
@@ -42,10 +42,10 @@ export const QUIT_STRINGS = {
         goButton: { stops: 'Stop and restart', finishes: 'Finish and restart', unsaved: 'Restart without saving' },
         STAY_BUTTON: 'Restart later',
         ANYWAY_BUTTON: 'Restart anyway',
-        WAITING: 'DoD Studio restarts as soon as the work has stopped…',
+        WAITING: 'DoD Studio restarts as soon as the work has ended…',
       },
     },
-    WAITING_TITLE: 'Stopping',
+    WAITING_TITLE: 'Finishing up',
     SLOW: 'This is taking a while (a slow or busy drive?). Go on anyway, and the file it is on now may be left unfinished:',
     // Each kind of work: its name, and what becomes of it on the yes. The names
     // are the app's own for it.
@@ -64,8 +64,8 @@ export const QUIT_STRINGS = {
       deleteTakes: { label: 'Deleting takes', after: FINISHES_FIRST },
       tidyTakes: { label: 'Tidy Take Folders', after: FINISHES_FIRST },
       findTidyTakes: { label: 'Looking for take folders to tidy', after: FINDS_NOTHING },
-      scan: { label: 'Scanning demos', after: 'It stops. Demos not in the queue yet are not added.' },
-      rescanRecent: { label: 'Rescan recent sessions', after: 'It stops. Sessions already rescanned are saved.' },
+      scan: { label: 'Scanning demos', after: 'It stops. Demos it has read are added, and the rest are not.' },
+      rescanRecent: { label: 'Rescan recent sessions', after: 'It stops after the session it is on. Sessions already rescanned are saved.' },
       findMissing: { label: 'Looking for missing demos', after: FINDS_NOTHING },
       driveCopies: { label: 'Copying demos to this PC', after: 'It stops. Finished copies stay.' },
       split: { label: 'Split Maps', after: 'The original demo is kept. A split from the queue is finished first, so its marks move with it.' },

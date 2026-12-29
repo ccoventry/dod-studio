@@ -9,7 +9,7 @@ const batchPrompt = vi.hoisted(() => ({ confirmCloseDuringBatch: vi.fn(async () 
 vi.mock('./batch_close_prompt.js', () => batchPrompt);
 const capture = vi.hoisted(() => ({ isCaptureRunning: vi.fn(() => false), isBatchHandedOver: vi.fn(() => false) }));
 vi.mock('./capture_pane.js', () => capture);
-const question = vi.hoisted(() => ({ QUIT_WAY: { CLOSE: 'close' }, confirmRunningWork: vi.fn(async () => true) }));
+const question = vi.hoisted(() => ({ QUIT_WAY: { CLOSE: 'close' }, confirmRunningWork: vi.fn(async () => true), isAskingAboutWork: vi.fn(() => false) }));
 vi.mock('./quit_question.js', () => question);
 // Counts setClosing(true) calls the way toast.js does, so the still-open
 // timer's generation check runs as it would for real (#2012).
@@ -72,6 +72,15 @@ describe('close guard (#1747)', () => {
     guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
     await closeHandler({ preventDefault: () => {} });
     expect(isEnding()).toBe(false);
+  });
+
+  it('a second press of the X while the first still waits lets nothing start again', async () => {
+    setEnding(true);
+    question.confirmRunningWork.mockResolvedValueOnce(false);
+    question.isAskingAboutWork.mockReturnValueOnce(true);
+    guard();
+    await closeHandler({ preventDefault: () => {} });
+    expect(isEnding()).toBe(true);
   });
 
   it('counts a batch handed over and not reported yet as running', async () => {

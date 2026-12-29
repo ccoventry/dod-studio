@@ -657,10 +657,11 @@ export function initHdPane() {
     return { name, def, problem };
   }
 
-  // A named style in the form that my_styles.txt doesn't hold as it is there.
+  // A style in the form that could be saved and that my_styles.txt doesn't
+  // hold as it is there.
   function styleUnsaved() {
-    const { name, def } = formStyle();
-    if (!name) return false;
+    const { name, def, problem } = formStyle();
+    if (problem) return false;
     const saved = lastStatus?.my_styles?.styles.find((style) => style.name === name);
     return !saved || styleValue(saved) !== styleValue(def);
   }
@@ -729,6 +730,8 @@ export function initHdPane() {
     try {
       await hdRemoveStyle(gamePath(), name);
       styleMessage.textContent = STRINGS.HD.styleRemoved(name);
+      // Left in the form, the style just removed would read as one not saved yet.
+      if (styleName.value.trim().toLowerCase() === name) styleName.value = '';
     } catch (err) {
       styleMessage.textContent = String(err);
       return;
