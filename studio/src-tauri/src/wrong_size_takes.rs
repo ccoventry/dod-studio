@@ -79,11 +79,17 @@ impl SizeWatch {
 /// The settled take at `folder` against the size its batch asked for, for
 /// Render While Capturing: a video whose header was not written yet as its clip
 /// stopped went past the [`SizeWatch`], and must not be rendered and deleted.
+/// `session_id` is its batch's: a take can settle after the next one started.
 pub(crate) fn settled_wrong_size(
     manifest: &Mutex<Option<CaptureManifest>>,
+    session_id: &str,
     folder: &Path,
 ) -> Option<WrongSize> {
-    let settings = lock_or_recover(manifest).as_ref()?.settings.clone();
+    let settings = lock_or_recover(manifest)
+        .as_ref()
+        .filter(|m| m.session_id == session_id)?
+        .settings
+        .clone();
     wrong_size(folder, settings.as_ref())
 }
 
@@ -205,9 +211,14 @@ mod tests {
         take(scratch.path(), 0, 640, 480);
         take(scratch.path(), 1, 854, 480);
         let manifest = Mutex::new(Some(manifest(scratch.path())));
-        let settled = |b: &str| settled_wrong_size(&manifest, &scratch.path().join(b));
-        assert_eq!(settled("b0").map(|s| s.got), Some((640, 480)));
-        assert_eq!(settled("b1"), None);
+        let settled = |session: &str, b: &str| {
+            settled_wrong_size(&manifest, session, &scratch.path().join(b))
+        };
+        let found = settled("session_1", "b0").map(|s| s.got);
+        assert_eq!(found, Some((640, 480)));
+        assert_eq!(settled("session_1", "b1"), None);
+        // The next batch's manifest says nothing of an earlier batch's take.
+        assert_eq!(settled("session_0", "b0"), None);
     }
 
     /// A Cancel pressed first stays the user's Cancel.

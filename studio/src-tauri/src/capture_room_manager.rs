@@ -750,7 +750,9 @@ impl CaptureRoom {
                 salvaged,
                 &block.folder,
                 short,
-                settled.and_then(|_| settled_wrong_size(&room.manifest, &block.folder)),
+                settled.and_then(|_| {
+                    settled_wrong_size(&room.manifest, &room.session_id, &block.folder)
+                }),
             );
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());

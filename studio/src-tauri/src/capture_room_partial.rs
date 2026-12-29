@@ -179,6 +179,21 @@ mod tests {
             held_back("obs", false, false, scratch.path(), Some(SHORT), None),
             Some(HeldBack::StoppedEarly(SHORT))
         );
+        let wrong = WrongSize {
+            asked: (854, 480),
+            got: (640, 480),
+        };
+        assert_eq!(
+            held_back(
+                "direct_to_video",
+                false,
+                false,
+                scratch.path(),
+                Some(SHORT),
+                Some(wrong)
+            ),
+            Some(HeldBack::StoppedEarly(SHORT))
+        );
         assert!(
             HeldBack::ObsSalvaged
                 .log_line(2, scratch.path())

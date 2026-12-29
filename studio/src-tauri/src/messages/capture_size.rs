@@ -1,5 +1,5 @@
-//! What Studio says of the picture sizes the game has, and of a take whose picture isn't the size its batch asked
-//! for (`native::hlcr::take_size`).
+//! What Studio says of the picture sizes the game has, and of a take whose
+//! picture isn't the size its batch asked for (`native::hlcr::take_size`).
 
 use std::fmt::Display;
 

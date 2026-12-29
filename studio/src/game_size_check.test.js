@@ -9,7 +9,7 @@ const SIZES = [
 const problem = (width, height, captureMode = 'frame_sequence', sizes = SIZES) => gameSizeProblem({ captureMode, width, height }, sizes);
 
 describe('gameSizeProblem', () => {
-  it('warns of a size the screen does not list, with the nearest it does', () => {
+  it('warns of a size the screen does not list, with sizes it does', () => {
     // The sizes a real game captured at 640x480.
     for (const [w, h] of [[852, 480], [853, 480], [854, 480], [1278, 720]]) {
       expect(problem(w, h)).toContain(`${w}x${h}`);

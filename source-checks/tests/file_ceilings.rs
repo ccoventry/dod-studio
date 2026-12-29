@@ -116,7 +116,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
+    // Raised from 1250: the call that holds a settled take of another picture
+    // size back, its logic in wrong_size_takes.rs.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
