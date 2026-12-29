@@ -1,5 +1,19 @@
 use super::*;
 
+/// [`carry`] under `viewdemo`.
+fn carried(was: Carried, sample: &Sample, same_demo: bool, shaking: bool) -> (Carried, f32) {
+    let player = Player::Viewdemo;
+    carry(
+        was,
+        sample,
+        Render {
+            player,
+            same_demo,
+            shaking,
+        },
+    )
+}
+
 /// A living recorder on the ground with the body at height `z` and the
 /// eye `below` under where it would stand, at client time `time`.
 fn at(z: f32, below: f32, time: f32) -> Sample {
@@ -134,11 +148,11 @@ fn a_clock_that_steps_back_or_a_nan_does_no_harm() {
 fn carry_follows_the_recorded_eye_outside_a_shake_and_works_it_out_inside() {
     let start = Carried::new(read(&at(0.0, 0.0, 1.0)));
     // Outside: read off the recorded eye, nothing drawn.
-    let (state, drawn) = carry(start, &at(16.0, -14.0, 1.01), true, false);
+    let (state, drawn) = carried(start, &at(16.0, -14.0, 1.01), true, false);
     assert_eq!(drawn, 0.0);
     close(state.stair.oldz, 2.0, 1e-4);
     // Inside: carried on from there.
-    let (state, drawn) = carry(state, &at(16.0, 0.0, 1.03), true, true);
+    let (state, drawn) = carried(state, &at(16.0, 0.0, 1.03), true, true);
     close(drawn, -14.0 + 0.02 * SPEED, 1e-3);
     close(state.stair.oldz, 16.0 - 14.0 + 0.02 * SPEED, 1e-3);
     assert_eq!(state.stair.time, 1.03);
@@ -150,7 +164,7 @@ fn carry_reads_the_frame_again_after_a_seek() {
         oldz: -500.0,
         time: 90.0,
     };
-    let (state, drawn) = carry(Carried::new(old), &at(40.0, -6.0, 3.0), false, true);
+    let (state, drawn) = carried(Carried::new(old), &at(40.0, -6.0, 3.0), false, true);
     assert_eq!(drawn, 0.0);
     close(state.stair.oldz, 34.0, 1e-4);
     assert_eq!(state.stair.time, 3.0);
@@ -161,13 +175,13 @@ fn a_respawn_inside_a_shake_is_not_smoothed() {
     // solifotw-m00cat1, 24:01:88: alive, dead for 2 s at -43.97 off the
     // ground inside a shake, then the spawn at 116.03 on the ground.
     let alive = at(100.0, 0.0, 10.0);
-    let (mut state, _) = carry(Carried::new(read(&alive)), &alive, true, true);
+    let (mut state, _) = carried(Carried::new(read(&alive)), &alive, true, true);
     for i in 1..200 {
-        let (next, drawn) = carry(state, &dead(-43.97, 10.0 + i as f32 * 0.01), true, true);
+        let (next, drawn) = carried(state, &dead(-43.97, 10.0 + i as f32 * 0.01), true, true);
         assert_eq!(drawn, 0.0);
         state = next;
     }
-    let (_, drawn) = carry(state, &at(116.03, 0.0, 12.007), true, true);
+    let (_, drawn) = carried(state, &at(116.03, 0.0, 12.007), true, true);
     assert_eq!(drawn, 0.0, "the client's smoothing stood still for 2 s");
 }
 
@@ -176,36 +190,82 @@ fn the_blend_into_a_respawn_is_not_smoothed() {
     // The demo player's renders between the last dead frame (-43.97) and
     // the first living one (116.03), all with the living one's time and
     // `onground`, then between that and the next recorded frame.
-    let (mut state, _) = carry(
+    let (mut state, _) = carried(
         Carried::new(read(&at(-43.97, 0.0, 12.0))),
         &dead(-43.97, 12.0),
         true,
         true,
     );
     for z in [-20.0, 36.0, 90.0, 110.0] {
-        let (next, drawn) = carry(state, &at(z, 0.0, 12.007), true, true);
+        let (next, drawn) = carried(state, &at(z, 0.0, 12.007), true, true);
         assert_eq!(drawn, 0.0, "{z}");
         state = next;
     }
-    let (state, drawn) = carry(state, &at(116.03, 0.0, 12.02), true, true);
+    let (state, drawn) = carried(state, &at(116.03, 0.0, 12.02), true, true);
     assert_eq!(drawn, 0.0, "the first render past the spawn frame");
-    let (state, drawn) = carry(state, &at(116.03, 0.0, 12.02), true, true);
+    let (state, drawn) = carried(state, &at(116.03, 0.0, 12.02), true, true);
     assert_eq!(drawn, 0.0);
     // From there a step up is a step up again.
-    let (_, drawn) = carry(state, &at(132.03, 0.0, 12.03), true, true);
+    let (_, drawn) = carried(state, &at(132.03, 0.0, 12.03), true, true);
     close(drawn, -16.0 + 0.01 * SPEED, 1e-3);
 }
 
 #[test]
+fn the_playdemo_blend_into_a_respawn_is_not_smoothed() {
+    // Dead at -44, then the spawn at 116, 88 frames a second, a shake all
+    // through. The renders name the newest frame and draw 0.02 s behind.
+    let mut frames = RecordedFrames::default();
+    frames.push(&at(-44.0, 0.0, 9.9));
+    for i in 0..120 {
+        let time = 10.0 + i as f32 / 88.0;
+        let sample = if i < 40 {
+            dead(-44.0, time)
+        } else {
+            at(116.0, 0.0, time)
+        };
+        frames.push(&sample);
+    }
+    let spawn = 10.0 + 40.0 / 88.0;
+    for fps in [60.0, 120.0, 300.0] {
+        for phase in 0..5 {
+            let mut state = Carried::new(read(&at(-44.0, 0.0, 9.9)));
+            let start = 10.1 + phase as f32 / (5.0 * fps);
+            for render in 0..(0.9 * fps) as usize {
+                let (time, body, _) = playdemo_view(&frames, start + render as f32 / fps);
+                let sample = Sample {
+                    body,
+                    ..if time < spawn {
+                        dead(0.0, time)
+                    } else {
+                        at(0.0, 0.0, time)
+                    }
+                };
+                let (next, drawn) = carry(
+                    state,
+                    &sample,
+                    Render {
+                        player: Player::Playdemo,
+                        same_demo: true,
+                        shaking: true,
+                    },
+                );
+                assert_eq!(drawn, 0.0, "{fps} fps, phase {phase}, {time}");
+                state = next;
+            }
+        }
+    }
+}
+
+#[test]
 fn a_respawn_just_before_a_shake_is_not_smoothed_either() {
-    let (state, _) = carry(
+    let (state, _) = carried(
         Carried::new(read(&at(0.0, 0.0, 5.0))),
         &dead(0.0, 5.0),
         true,
         false,
     );
-    let (state, _) = carry(state, &at(40.0, -9.0, 5.01), true, false);
-    let (_, drawn) = carry(state, &at(100.0, 0.0, 5.01), true, true);
+    let (state, _) = carried(state, &at(40.0, -9.0, 5.01), true, false);
+    let (_, drawn) = carried(state, &at(100.0, 0.0, 5.01), true, true);
     assert_eq!(drawn, 0.0);
 }
 
@@ -326,7 +386,7 @@ fn a_playdemo_body_behind_its_time_is_found() {
 fn a_playdemo_body_that_stands_is_placed_by_its_time() {
     // The crouch that ends on a step: the body stands from 316.0239 on
     // while the eye climbs. Placed by the newest frame it would be up to
-    // 5 units too high.
+    // 3 units too high.
     let frames = crouch_then_step();
     for clock in [316.056, 316.066, 316.072, 316.083] {
         let (time, body, want) = playdemo_view(&frames, clock);

@@ -8,12 +8,12 @@
 //! anything else (in the air, level, going down, `ref_params_s.smoothing`
 //! set) puts it back on the body. It keeps `oldz` and the time it last ran
 //! (`client.dll+0x197574`, `+0x196cc0`) only while it runs, which is only on
-//! the player's own living view: while he is dead or spectates, both stand
+//! the player's own living view: while dead or spectating, both stand
 //! still, so the first frame after a respawn sees seconds gone by and draws
 //! no smoothing.
 //!
-//! First person on a teammate (`g_iUser1` 4) counts as his own living view
-//! here: the client runs the same code on the body it follows, so
+//! First person on a teammate (`g_iUser1` 4) counts as a living view of the
+//! recorder's own here: the client runs the same code on the body it follows, so
 //! `ref_params_s` holds the watched player's body, health and view height,
 //! and the eye stands on that body with this smoothing. Measured on 969
 //! recorded frames of `solifotw-m00cat1` and `solifotw-bud` watched that way
@@ -198,25 +198,44 @@ impl Carried {
 
 impl Life {
     /// Whether this frame's body is still on its way to the spawn, and where
-    /// the next frame stands. The demo player blends the body from the last
-    /// dead frame to the first living one and hands it over with the living
-    /// one's time, so every render with that time is on the way; the first
-    /// render of the next recorded time has the spawn's height, and the state
-    /// is still at the last blend's.
-    fn next(self, time: f32) -> (bool, Self) {
+    /// the next frame stands. Either player blends the body from the last
+    /// dead frame to the first living one. `viewdemo` hands it over with the
+    /// living one's time, so every render with that time is on the way;
+    /// `playdemo` draws behind the time it names, so its renders are on the
+    /// way for that long after it. The first render past that has the spawn's
+    /// height, and the state is still at the last blend's.
+    fn next(self, time: f32, player: Player) -> (bool, Self) {
         match self {
             Self::Settled => (false, Self::Settled),
             Self::Away => (true, Self::Spawning(time)),
-            Self::Spawning(at) if at == time => (true, self),
+            Self::Spawning(at) if on_the_way(at, time, player) => (true, self),
             Self::Spawning(_) => (true, Self::Settled),
         }
     }
 }
 
+/// Whether a render that names `time` may still be blended into the spawn at
+/// client time `spawn`.
+fn on_the_way(spawn: f32, time: f32, player: Player) -> bool {
+    match player {
+        Player::Viewdemo => time == spawn,
+        Player::Playdemo => time - spawn < PLAYDEMO_TRAILS_BY,
+    }
+}
+
+/// What [`carry`] is told about a rendered frame besides its view.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Render {
+    pub player: Player,
+    /// The clock carries on from the last frame: no seek, restart or other
+    /// demo between.
+    pub same_demo: bool,
+    /// A shake is being taken out, so the recorded eye is shaken.
+    pub shaking: bool,
+}
+
 /// What a rendered frame does with the state when the recorded frames are
-/// not to hand: the new state and the offset to draw. `same_demo` is false
-/// after a seek, a restart or another demo; `shaking` is true while a shake
-/// is being taken out (so the recorded eye is shaken).
+/// not to hand: the new state and the offset to draw.
 ///
 /// Outside a shake the state is read off the recorded eye, which is the
 /// recorder's; inside one it is carried on as the client carries it. A view
@@ -224,12 +243,12 @@ impl Life {
 /// client's own smoothing stands still then, and the way into the spawn
 /// ([`Life::next`]) counts as on the body: worked out from there, a respawn
 /// inside a shake started up to 18 units low (#1760).
-pub(crate) fn carry(
-    was: Carried,
-    sample: &Sample,
-    same_demo: bool,
-    shaking: bool,
-) -> (Carried, f32) {
+pub(crate) fn carry(was: Carried, sample: &Sample, render: Render) -> (Carried, f32) {
+    let Render {
+        player,
+        same_demo,
+        shaking,
+    } = render;
     if !sample.own_eye {
         let stair = if same_demo { was.stair } else { read(sample) };
         let life = Life::Away;
@@ -238,7 +257,7 @@ pub(crate) fn carry(
     if !same_demo {
         return (Carried::new(read(sample)), 0.0);
     }
-    let (into_the_spawn, life) = was.life.next(sample.time);
+    let (into_the_spawn, life) = was.life.next(sample.time, player);
     let (stair, drawn) = if into_the_spawn {
         let on_the_body = Stair {
             oldz: sample.body[2],

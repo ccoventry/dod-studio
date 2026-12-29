@@ -50,9 +50,11 @@
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
 //! recorded path its body was: how many recorded frames from the one whose
-//! time it carries, and how far off the line there, across and up. Renders
-//! the lookup missed (`rendered`) and found (`recorded`) are summed up apart
-//! (#1765: under `playdemo` many are missed). `SHOW=1` prints every render.
+//! time it carries, how far off the line there, across and up, and how far the
+//! smoothing it drew is from what the lookup gives. Add `--playdemo` for a
+//! demo played that way (#1765). Renders drawn from the recorded frames
+//! (`recorded`) and from the fallback (`rendered`) are summed up apart.
+//! `SHOW=1` prints every render.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -68,7 +70,7 @@ use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
 )]
 mod stair_smoothing;
 
-use stair_smoothing::{Carried, Player, RecordedFrames, Sample, Stair, carry, read, step};
+use stair_smoothing::{Carried, Player, RecordedFrames, Render, Sample, Stair, carry, read, step};
 
 const NUDGE: f32 = 1.0 / 32.0;
 /// How long past a shake's own end the hook keeps correcting the view
@@ -509,7 +511,15 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
             old = read(&sample);
             0.0
         };
-        let (state, fallback_drawn) = carry(fallback, &sample, true, in_shake);
+        let (state, fallback_drawn) = carry(
+            fallback,
+            &sample,
+            Render {
+                player,
+                same_demo: true,
+                shaking: in_shake,
+            },
+        );
         fallback = state;
         if !in_shake || !sample.own_eye {
             last_found = None;
@@ -595,7 +605,7 @@ fn hook_survey(paths: &[&String], fps_list: &[f32], player: Player) {
 }
 
 /// One `shake` line of the hook's log.
-struct Render {
+struct Logged {
     time: f32,
     body: [f32; 3],
     drawn: f32,
@@ -607,11 +617,11 @@ fn after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     line.split_once(key)?.1.split_whitespace().next()
 }
 
-fn render(line: &str) -> Option<Render> {
+fn logged(line: &str) -> Option<Logged> {
     let mut numbers = line.split_once(" body ")?.1.split_whitespace();
     let mut next = || numbers.next()?.parse::<f32>().ok();
     let body = [next()?, next()?, next()?];
-    Some(Render {
+    Some(Logged {
         time: after(line, "shake t ")?.parse().ok()?,
         body,
         drawn: after(line, " stair ")?.parse().ok()?,
@@ -624,6 +634,9 @@ fn render(line: &str) -> Option<Render> {
 const SAME_TIME: f32 = 1e-4;
 /// How many recorded frames either way a render's body is looked for.
 const REACH: usize = 24;
+/// A drawn smoothing further than this from the recorder's, in units, is
+/// counted in a log: the log's own rounding is far below it.
+const LOG_MISS: f32 = 0.5;
 
 /// A place on the recorded path.
 struct Place {
@@ -632,19 +645,11 @@ struct Place {
     /// How far the body is off the path there, across and up.
     across: f32,
     up: f32,
-    /// The recorder's stair smoothing there.
-    stair: f32,
 }
 
-/// The place on the line from frame `a` to frame `b` nearest to `body`.
-fn place_on(
-    rows: &[Row],
-    each: &[f32],
-    (a, b): (usize, usize),
-    at: usize,
-    body: [f32; 3],
-) -> Place {
-    let (from, to) = (rows[a].sim, rows[b].sim);
+/// The place on the line from frame `a` to the next nearest to `body`.
+fn place_on(rows: &[Row], a: usize, at: usize, body: [f32; 3]) -> Place {
+    let (from, to) = (rows[a].sim, rows[a + 1].sim);
     let along = [0, 1, 2].map(|i| to[i] - from[i]);
     let length: f32 = along.iter().map(|v| v * v).sum();
     let f = if length > 1e-6 {
@@ -655,32 +660,21 @@ fn place_on(
     };
     let off = [0, 1, 2].map(|i| body[i] - (from[i] + along[i] * f));
     Place {
-        frames: a as f32 + (b - a) as f32 * f - at as f32,
+        frames: a as f32 + f - at as f32,
         across: off[0].hypot(off[1]),
         up: off[2],
-        stair: each[a] + (each[b] - each[a]) * f,
     }
 }
 
-/// The nearest place on the recorded path within [`REACH`] frames of `at`,
-/// frame to frame when `straight` is false, or on the line from any frame
-/// straight to `at` (the frames between them skipped).
-fn nearest(rows: &[Row], each: &[f32], at: usize, body: [f32; 3], straight: bool) -> Option<Place> {
+/// The nearest place on the recorded path within [`REACH`] frames of `at`.
+fn nearest(rows: &[Row], at: usize, body: [f32; 3]) -> Option<Place> {
     let from = at.saturating_sub(REACH);
     let to = (at + REACH).min(rows.len() - 1);
     // To 0.01 unit, so places a standing body can't tell apart go to the one
     // nearest the render's own frame.
     let off = |p: &Place| (p.across.hypot(p.up) * 100.0).round();
-    let lines = (from..to).map(|a| {
-        if straight {
-            (a.min(at), at)
-        } else {
-            (a, a + 1)
-        }
-    });
-    lines
-        .filter(|(a, b)| a < b)
-        .map(|line| place_on(rows, each, line, at, body))
+    (from..to)
+        .map(|a| place_on(rows, a, at, body))
         .min_by(|x, y| {
             off(x)
                 .total_cmp(&off(y))
@@ -688,14 +682,22 @@ fn nearest(rows: &[Row], each: &[f32], at: usize, body: [f32; 3], straight: bool
         })
 }
 
-fn log_places(demo: &str, log: &str) {
+/// What [`log_places`] says of one render.
+struct Placed {
+    place: Place,
+    /// How far the drawn smoothing is from the recorder's there, by the
+    /// lookup itself; `None` when the lookup finds no place.
+    error: Option<f32>,
+}
+
+fn log_places(demo: &str, log: &str, player: Player) {
     let rows = rows(demo).0;
-    let each = client_offsets(&rows);
+    let frames = recorded_frames(&rows);
     let text = String::from_utf8_lossy(&std::fs::read(log).expect("read log")).into_owned();
-    let mut groups: std::collections::BTreeMap<String, Vec<(Place, Place, f32)>> =
+    let mut groups: std::collections::BTreeMap<String, Vec<Placed>> =
         std::collections::BTreeMap::new();
     let mut unknown = 0;
-    for render in text.lines().filter_map(render) {
+    for render in text.lines().filter_map(logged) {
         // The frames with this time; where the clock started over, the one
         // whose body is nearest.
         let distance =
@@ -707,53 +709,46 @@ fn log_places(demo: &str, log: &str) {
             unknown += 1;
             continue;
         };
-        let (Some(path), Some(skip)) = (
-            nearest(&rows, &each, at, render.body, false),
-            nearest(&rows, &each, at, render.body, true),
-        ) else {
+        let Some(place) = nearest(&rows, at, render.body) else {
             unknown += 1;
             continue;
         };
+        let stair = frames.at(rows[at].rtime, render.body, player);
         if std::env::var_os("SHOW").is_some() {
             println!(
-                "{:.6} {:<8} drawn {:+.2} | on the path: {:+.2} frames, off {:.2} across {:+.2} up, stair {:+.2} | \
-                 straight to its frame: from {:+.2}, off {:.2} across {:+.2} up, stair {:+.2}",
+                "{:.6} {:<8} drawn {:+.2}, the recorder's {} | {:+.2} frames from its own, off the path {:.2} across {:+.2} up",
                 render.time,
                 render.source,
                 render.drawn,
-                path.frames,
-                path.across,
-                path.up,
-                path.stair,
-                skip.frames,
-                skip.across,
-                skip.up,
-                skip.stair
+                stair.map_or("none".to_string(), |s| format!("{s:+.2}")),
+                place.frames,
+                place.across,
+                place.up,
             );
         }
+        let error = stair.map(|s| (render.drawn - s).abs());
         groups
             .entry(render.source)
             .or_default()
-            .push((path, skip, render.drawn));
+            .push(Placed { place, error });
     }
     println!("{unknown} renders carry a time no recorded frame has");
     for (source, places) in &groups {
-        let median = |of: &dyn Fn(&(Place, Place, f32)) -> f32| {
+        let spread = |of: &dyn Fn(&Placed) -> f32| {
             let mut values: Vec<f32> = places.iter().map(of).collect();
             values.sort_by(f32::total_cmp);
             (values[values.len() / 2], values[values.len() * 95 / 100])
         };
-        let (frames, frames95) = median(&|p| p.0.frames);
-        let (off, off95) = median(&|p| p.0.across.hypot(p.0.up));
-        let (skip, skip95) = median(&|p| p.1.across.hypot(p.1.up));
+        let (frames, frames95) = spread(&|p| p.place.frames.abs());
+        let (off, off95) = spread(&|p| p.place.across.hypot(p.place.up));
+        let lost = places.iter().filter(|p| p.error.is_none()).count();
         let wrong = places
             .iter()
-            .filter(|p| (p.2 - p.0.stair).abs() > MISS)
+            .filter(|p| p.error.is_some_and(|e| e > LOG_MISS))
             .count();
         println!(
-            "{source}: {} renders; on the path {frames:+.2} frames from their own (p95 {frames95:+.2}), \
-             off it {off:.2} (p95 {off95:.2}); off the straight line {skip:.2} (p95 {skip95:.2}); \
-             {wrong} drawn more than {MISS} units off the stair there",
+            "{source}: {} renders; {frames:.2} frames from their own (p95 {frames95:.2}), off the path {off:.2} \
+             (p95 {off95:.2}); {lost} the lookup can't place, {wrong} drawn more than {LOG_MISS} units off the recorder's",
             places.len()
         );
     }
@@ -768,10 +763,15 @@ fn main() {
         .filter(|(i, a)| !a.starts_with("--") && fps_at.is_none_or(|f| *i != f + 1))
         .map(|(_, a)| a)
         .collect();
+    let player = if args.iter().any(|a| a == "--playdemo") {
+        Player::Playdemo
+    } else {
+        Player::Viewdemo
+    };
     if let [demo, log] = paths.as_slice()
         && args.iter().any(|a| a == "--log")
     {
-        log_places(demo, log);
+        log_places(demo, log, player);
         return;
     }
     if args.iter().any(|a| a == "--hook") {
@@ -780,11 +780,6 @@ fn main() {
             .map_or(vec![30.0, 60.0, 120.0, 300.0], |list| {
                 list.split(',').map(|f| f.parse().expect("fps")).collect()
             });
-        let player = if args.iter().any(|a| a == "--playdemo") {
-            Player::Playdemo
-        } else {
-            Player::Viewdemo
-        };
         hook_survey(&paths, &fps, player);
         return;
     }
@@ -804,7 +799,7 @@ fn main() {
     let from: f32 = args[1].parse().expect("from");
     let to: f32 = args[2].parse().expect("to");
     println!(
-        "svc\ttime\tclient\tsim_x\tsim_y\tsim_z\tvh_z\torg_z\teye_h\teye_up\tground\tduck\thp\tshake"
+        "svc\ttime\tclient\tsim_x\tsim_y\tsim_z\tvh_z\torg_z\teye_h\teye_up\tground\tduck\thp\tshake\tmode\town_entity"
     );
     for r in rows(path).0.iter().filter(|r| r.svc >= from && r.svc <= to) {
         println!(

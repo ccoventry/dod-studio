@@ -78,7 +78,7 @@ use crate::engine::{self, UserMsgHookFn};
 use crate::names::console_name;
 use crate::pov_live_bob::{NUDGE, View};
 use crate::setting::Cvar;
-use crate::stair_smoothing::{self, Carried, Player, RecordedFrames, Sample, Stair};
+use crate::stair_smoothing::{self, Carried, Player, RecordedFrames, Render, Sample, Stair};
 
 pub const FLASH_NAME: &str = console_name!("view_hide_headshot_red_screen");
 pub const SHAKE_NAME: &str = console_name!("view_hide_screen_shake");
@@ -209,6 +209,13 @@ impl Eye {
 const LIVE_SIDEWAYS: f32 = 8.0;
 const LIVE_DOWN: f32 = 20.0;
 
+/// Whether the live view is a living eye on its body: not a spectator's
+/// camera somewhere else. Written so a NaN fails it too.
+fn on_the_body(live: &View) -> bool {
+    let offset = eye_offset(live);
+    alive(live) && offset[0].hypot(offset[1]) <= LIVE_SIDEWAYS && offset[2].abs() <= LIVE_DOWN
+}
+
 /// How fast [`learn`] forgets, per frame.
 const BOB_MEMORY: f32 = 0.99;
 
@@ -219,7 +226,7 @@ const BOB_MEMORY: f32 = 0.99;
 static BOB_SUMS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 fn learn(sums: [f32; 2], live: &View, recorded: &View) -> [f32; 2] {
-    if !alive(live) || !alive(recorded) {
+    if !on_the_body(live) || !alive(recorded) {
         return sums;
     }
     let live_side = dot(eye_offset(live), live.right);
@@ -287,12 +294,10 @@ struct Rebuild {
 /// roll. `None` when the live view is somewhere else, so not an eye the shake
 /// shook.
 fn live_eye(live: &View, bob_scale: f32) -> Option<([f32; 3], f32)> {
-    let mut offset = eye_offset(live);
-    // Written so a NaN fails it too.
-    let on_the_body = offset[0].hypot(offset[1]) <= LIVE_SIDEWAYS && offset[2].abs() <= LIVE_DOWN;
-    if !alive(live) || !on_the_body {
+    if !on_the_body(live) {
         return None;
     }
+    let mut offset = eye_offset(live);
     let side = dot(offset, live.right) * (bob_scale - 1.0);
     for (o, r) in offset.iter_mut().zip(live.right) {
         *o += r * side;
@@ -380,7 +385,12 @@ struct StairFrame<'a> {
 fn stair_at(state: Carried, frame: StairFrame) -> (Carried, Option<(f32, StairSource)>) {
     let own_eye = alive(frame.view) && frame.eye != Eye::Camera;
     let sample = stair_sample(frame.view, own_eye);
-    let (state, rendered) = stair_smoothing::carry(state, &sample, frame.same_demo, frame.shaking);
+    let render = Render {
+        player: frame.player,
+        same_demo: frame.same_demo,
+        shaking: frame.shaking,
+    };
+    let (state, rendered) = stair_smoothing::carry(state, &sample, render);
     if frame.eye == Eye::Camera || !frame.shaking {
         return (state, None);
     }

@@ -491,3 +491,14 @@ fn a_watched_teammates_stairs_are_smoothed() {
     assert_eq!(source, StairSource::Recorded);
     assert!((stair - (-16.0 + 0.01 * 150.0)).abs() < 1e-3, "{stair}");
 }
+
+#[test]
+fn a_live_view_off_the_body_teaches_no_bob() {
+    let sums = [2.0, 4.0];
+    let recorded = view([1.0 + NUDGE, NUDGE, 22.0 + NUDGE], [0.0; 3], 0.0);
+    // Behind the watched player and 5 to the side, which alone could be a bob.
+    let behind = view([5.0, -60.0, 60.0], [0.0; 3], 0.0);
+    assert_eq!(learn(sums, &behind, &recorded), sums);
+    let on_it = view([5.0, 0.0, 22.0], [0.0; 3], 0.0);
+    assert_ne!(learn(sums, &on_it, &recorded), sums);
+}

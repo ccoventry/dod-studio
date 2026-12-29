@@ -720,10 +720,12 @@ pub fn poll() {
             };
         }
         Phase::ReadingFrames { since } => {
-            if recorded_frames::waiting(batch.at, since) {
+            let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading);
+            let step = recorded_frames::wait(batch.at, since, clock.is_some());
+            if step == recorded_frames::Step::Hold {
                 return;
             }
-            let Some(c) = crate::demo_seek::clock().filter(|c| c.active && !c.loading) else {
+            let Some(c) = clock else {
                 skip(&mut guard, "the demo stopped playing".into());
                 return;
             };

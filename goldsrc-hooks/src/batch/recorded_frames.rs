@@ -5,7 +5,8 @@
 //! which can differ by a few units. A clip right after the load could be
 //! drawn one way in one capture and the other way in the next, so passes
 //! laid over each other didn't line up there. The batch waits for the read
-//! before it runs any timed line.
+//! before it runs any timed line, the demo paused so it can't play past one,
+//! or end, meanwhile.
 
 use std::time::{Duration, Instant};
 
@@ -35,30 +36,53 @@ fn decide(needed: bool, reading: bool, waited: Duration) -> Wait {
     }
 }
 
-/// Whether demo number `at`, loaded and its init commands sent at `since`,
-/// still waits for its recorded frames. Asked from the frame after, so a
-/// setting an init command turned on counts; starts the read if nothing has.
-/// Only a POV demo has the frames.
-pub(super) fn waiting(at: usize, since: Instant) -> bool {
+/// What the batch does this frame with a loaded demo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Run no timed line yet.
+    Hold,
+    /// Start the demo's schedule.
+    Start,
+    /// The demo is gone from the player.
+    Stopped,
+}
+
+fn step(wait: Wait, playing: bool) -> Step {
+    match (playing, wait) {
+        (false, _) => Step::Stopped,
+        (true, Wait::Reading) => Step::Hold,
+        (true, Wait::Over | Wait::TimedOut) => Step::Start,
+    }
+}
+
+/// What to do with demo number `at`, loaded and its init commands sent at
+/// `since`; `playing` says the demo player still has it. Asked from the frame
+/// after, so a setting an init command turned on counts. Starts the read if
+/// nothing has, and keeps the demo paused until the answer. Only a POV demo
+/// has the frames.
+pub(super) fn wait(at: usize, since: Instant, playing: bool) -> Step {
     let needed = crate::screen_effects::shake_on() && !spectate_only();
     let waited = since.elapsed();
     let wait = decide(needed, needed && crate::lookahead::reading(), waited);
-    match wait {
-        Wait::Reading => return true,
-        Wait::Over if needed => trace(&format!(
-            "demo {}: waited {:.2} s for its recorded frames ({})",
-            at + 1,
-            waited.as_secs_f64(),
-            crate::screen_effects::SHAKE_NAME
-        )),
-        Wait::Over => {}
-        Wait::TimedOut => trace(&format!(
-            "demo {}: its recorded frames aren't read after {} s; playing on without them",
-            at + 1,
-            READ_WAIT_MAX.as_secs()
-        )),
+    let step = step(wait, playing);
+    // An error means no demo player is running, so nothing plays on.
+    let _ = crate::demo_seek::set_paused(step == Step::Hold);
+    if step == Step::Start && needed {
+        trace(&match wait {
+            Wait::TimedOut => format!(
+                "demo {}: its recorded frames aren't read after {} s; playing on without them",
+                at + 1,
+                READ_WAIT_MAX.as_secs()
+            ),
+            _ => format!(
+                "demo {}: waited {:.2} s for its recorded frames ({})",
+                at + 1,
+                waited.as_secs_f64(),
+                crate::screen_effects::SHAKE_NAME
+            ),
+        });
     }
-    false
+    step
 }
 
 /// Whether an HLTV demo plays: a spectator's view with no player of its own.
@@ -78,6 +102,20 @@ mod tests {
         // Read, or the read failed: either way there is an answer.
         assert_eq!(decide(true, false, soon), Wait::Over);
         assert_eq!(decide(true, true, READ_WAIT_MAX), Wait::TimedOut);
+    }
+
+    #[test]
+    fn a_batch_runs_no_timed_line_until_the_frames_are_read() {
+        let soon = Duration::from_millis(300);
+        let at = |reading, waited| step(decide(true, reading, waited), true);
+        assert_eq!(at(true, Duration::ZERO), Step::Hold);
+        assert_eq!(at(true, soon), Step::Hold);
+        // Read, failed or not found: the schedule starts.
+        assert_eq!(at(false, soon), Step::Start);
+        assert_eq!(at(true, READ_WAIT_MAX), Step::Start);
+        // A demo that is gone is not waited for.
+        assert_eq!(step(Wait::Reading, false), Step::Stopped);
+        assert_eq!(step(Wait::Over, false), Step::Stopped);
     }
 
     #[test]
