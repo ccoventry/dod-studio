@@ -141,6 +141,7 @@ export const AUDITOR_STRINGS = {
     NUMBERED_TITLE: 'Another demo in this folder already has or gets this name, so a number is added.',
     SCORE_BEFORE_TITLE: "* This player had a score when the recording started, so the number counts kills or deaths that aren't in the demo.",
     keptItsName: (error) => `kept its name: ${error}`,
+    notRenamedTo: (name, error) => `not renamed to ${name}: ${error}`,
     notPutBack: (error) => `not put back: ${error}`,
     noUndo: (count, renamed) => `${count === renamed ? 'These' : `${count} of these`} can't be undone: the list of their old names couldn't be saved.`,
     confirmTitle: (count) => `Rename ${count} demo${count === 1 ? '' : 's'}?`,

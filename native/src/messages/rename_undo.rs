@@ -33,3 +33,8 @@ pub fn name_taken_by_batch(name: &str) -> String {
         "another demo of this batch is named {name} until it goes back too; click Undo Last Rename again"
     )
 }
+
+/// The same once the Undo has given both up.
+pub fn name_kept_by_batch(name: &str) -> String {
+    format!("another demo of this batch keeps the name {name}, so it keeps its new name")
+}

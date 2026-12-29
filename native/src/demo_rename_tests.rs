@@ -399,6 +399,37 @@ fn a_journal_held_across_the_last_rename_keeps_its_undo_in_a_log_of_its_own() {
     assert_eq!(undoable(&logs), None);
 }
 
+/// The same with no room for a log of their own: those renames have no Undo.
+#[cfg(windows)]
+#[test]
+fn a_batch_whose_held_journal_and_own_log_both_fail_counts_the_rest() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_journal_and_log_fail");
+    let logs = dir.join("logs");
+    let mut batch = BatchLog::new(&logs);
+    let mut held = None;
+    for (i, (from, to)) in [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")]
+        .into_iter()
+        .enumerate()
+    {
+        if i == 2 {
+            let log = batch.path.clone().unwrap();
+            let mut options = std::fs::OpenOptions::new();
+            held = options.read(true).share_mode(1).open(journal_of(&log)).ok();
+            assert!(held.is_some());
+            // A folder where the next log's temporary file goes.
+            let next = log.to_str().unwrap().replace("_000.json", "_001.json");
+            let tmp = format!("json.{}.tmp", std::process::id());
+            std::fs::create_dir(Path::new(&next).with_extension(tmp)).unwrap();
+        }
+        std::fs::write(dir.join(to), from).unwrap();
+        batch.renamed(logged(&dir, from, to));
+    }
+    assert_eq!(batch.finish().1, 1);
+    drop(held);
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(2));
+}
+
 /// An Undo that can't take the batch's journal aside (another program holds
 /// it open) puts nothing back and reports each rename with why, so the page
 /// says so; the batch stays offered, and the next Undo puts it back (#1945
@@ -1762,4 +1793,84 @@ fn a_batch_undone_elsewhere_whose_rest_could_not_be_saved_counts_it() {
     };
     let outcome = apply_reporting(&pairs, &logs, &records, &mut on_done);
     assert_eq!((outcome.renamed.len(), outcome.without_undo), (4, 2));
+}
+
+/// The same with one rename the other Studio could not put back: its log is
+/// still offered, and its journal read with it, so nothing is lost.
+#[test]
+fn a_batch_undone_in_part_elsewhere_loses_no_undo() {
+    let dir = Scratch::new("rename_undone_in_part");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let names = ["a", "b", "c", "d"];
+    for name in names {
+        std::fs::write(dir.join(format!("{name}.dem")), b"x").unwrap();
+    }
+    let pairs = names.map(|n| pair(&dir, &format!("{n}.dem"), &format!("{n}2.dem")));
+    let mut on_done = |done, _| {
+        if done == 2 {
+            let log = undoable(&logs).unwrap().log;
+            std::fs::write(dir.join("a.dem"), b"in the way").unwrap();
+            assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+            let next = log.replace("_000.json", "_001.json");
+            let tmp = format!("json.{}.tmp", std::process::id());
+            std::fs::create_dir(Path::new(&next).with_extension(tmp)).unwrap();
+        }
+    };
+    let outcome = apply_reporting(&pairs, &logs, &records, &mut on_done);
+    assert_eq!((outcome.renamed.len(), outcome.without_undo), (4, 0));
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(3));
+}
+
+/// A first Undo refused for a convert says nothing of a file that takes the old
+/// name after it: the press that finds the file asks to move it, and the one
+/// after puts the demo back.
+#[test]
+fn a_name_taken_only_since_the_first_undo_gets_its_own_second_try() {
+    let dir = Scratch::new("rename_undo_taken_later");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"mine").unwrap();
+    apply(&[pair(&dir, "a.dem", "b.dem")], &logs, &records);
+    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+    assert!(undo_last(&logs, &records).given_up.is_empty());
+    drop(held);
+    std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
+    let found = undo_last(&logs, &records);
+    assert!(found.given_up.is_empty(), "{found:?}");
+    assert_eq!(
+        found.failed[0].error,
+        crate::messages::rename_undo::name_taken("a.dem")
+    );
+    std::fs::remove_file(dir.join("a.dem")).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("mine"));
+}
+
+/// B to C, then A to B, with a file at B's old name that stays: neither text of
+/// the second press asks for another, which would undo the batch before.
+#[test]
+fn a_mirrored_chain_given_up_together_asks_for_no_more_undo() {
+    use crate::messages::rename_undo as m;
+    let dir = Scratch::new("rename_undo_mirror_given_up");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let pairs = [pair(&dir, "b.dem", "c.dem"), pair(&dir, "a.dem", "b.dem")];
+    assert!(apply(&pairs, &logs, &records).failed.is_empty());
+    std::fs::write(dir.join("a.dem"), b"in the way").unwrap();
+    let texts = |outcome: RenameOutcome| -> Vec<String> {
+        outcome.failed.into_iter().map(|f| f.error).collect()
+    };
+    assert_eq!(
+        texts(undo_last(&logs, &records)),
+        [m::name_taken("a.dem"), m::name_taken_by_batch("b.dem")]
+    );
+    let second = undo_last(&logs, &records);
+    assert_eq!(second.given_up.len(), 2);
+    assert_eq!(
+        texts(second),
+        [
+            m::name_taken_given_up("a.dem"),
+            m::name_kept_by_batch("b.dem")
+        ]
+    );
 }

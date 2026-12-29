@@ -258,7 +258,7 @@ test('the reason stays when the rest of the batch frees a better name for the de
   await page.evaluate((list) => {
     window.__mockInvokeHandlers.demo_rename_list = () => list;
     window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => ({
-      renamed: [renames[1]], failed: [{ ...renames[0], error: 'another program has it open' }], log: 'l', without_undo: 0,
+      renamed: [renames[1]], failed: [{ ...renames[0], error: 'a file with the new name is already there' }], log: 'l', without_undo: 0,
     });
   }, [facts('a.dem'), facts('krod.dem', { name: 'other' })]);
   await page.fill('#rename-pov-template', '{name}');
@@ -267,7 +267,11 @@ test('the reason stays when the rest of the batch frees a better name for the de
   await page.click('#rename-apply-btn');
   await page.click('#themed-confirm-ok-btn');
   await expect(newNames(page).nth(0)).toContainText('krod.dem');
-  await expect(newNames(page).nth(0)).toContainText('kept its name: another program has it open');
+  // The file in the way is not at the name the row plans now.
+  await expect(newNames(page).nth(0)).toContainText('not renamed to krod_2.dem: a file with the new name is already there');
+  // Another type's template changes nothing of it.
+  await page.fill('#rename-hltv-template', '{map}');
+  await expect(newNames(page).nth(0)).toContainText('not renamed to krod_2.dem');
 });
 
 test('a cancelled list gives no match numbers, also once {match} is typed after it', async ({ page }) => {

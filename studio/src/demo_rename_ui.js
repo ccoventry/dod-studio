@@ -59,8 +59,9 @@ let listedOnce = false;
 let listedFolder = '';
 // Whether that list was cancelled, so it holds part of the folder.
 let partial = false;
-// Why the last Rename or Undo left a demo as it is, by its path: `{ error, asked }`,
-// `asked` what the new name was made from (`templatesKey`; none for an Undo).
+// Why the last Rename or Undo left a demo as it is, by its path: `{ error, to,
+// asked }`: `to` the new name refused, `asked` what it was made from
+// (`templateKeys`), both none for an Undo.
 let failures = new Map();
 let cancelRequested = false;
 let busy = false;
@@ -108,11 +109,11 @@ async function runRenames(kind, count, run, toast) {
   const started = Date.now();
   showRenameProgress(null);
   let doneLine = '';
-  const asked = kind === 'undo' ? null : templatesKey();
+  const asked = kind === 'undo' ? null : templateKeys();
   try {
     const outcome = await run();
     doneLine = renameDoneLine(kind, outcome, durationTextMs(Date.now() - started));
-    failures = new Map(outcome.failed.map((f) => [f.from, { error: f.error, asked }]));
+    failures = new Map(outcome.failed.map((f) => [f.from, { error: f.error, to: fileNameOf(f.to), asked }]));
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
     if (outcome.without_undo) showToast(STRINGS.DEMO_RENAME.noUndo(outcome.without_undo, outcome.renamed.length), 'warning', 10000);
@@ -208,7 +209,11 @@ function statusNote(row) {
   }
 }
 
-const templatesKey = () => JSON.stringify(getDemoRenameTemplates());
+/** What each demo type's new names are made from. */
+function templateKeys() {
+  const { pov, hltv, lowercase } = getDemoRenameTemplates();
+  return { pov: `${lowercase} ${pov}`, hltv: `${lowercase} ${hltv}` };
+}
 
 /** Why the last Rename or Undo left `row`'s demo, until another name is asked
  *  for; '' for none. Not told by the name itself: the rest of the batch can
@@ -217,7 +222,9 @@ function failureNote(row) {
   const failed = failures.get(row.path);
   if (!failed) return '';
   if (failed.asked === null) return STRINGS.DEMO_RENAME.notPutBack(failed.error);
-  return failed.asked === templatesKey() ? STRINGS.DEMO_RENAME.keptItsName(failed.error) : '';
+  if (failed.asked[row.demoType] !== templateKeys()[row.demoType]) return '';
+  return row.to === failed.to || row.to === row.from
+    ? STRINGS.DEMO_RENAME.keptItsName(failed.error) : STRINGS.DEMO_RENAME.notRenamedTo(failed.to, failed.error);
 }
 
 function renderTable() {

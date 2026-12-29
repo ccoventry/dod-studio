@@ -1,6 +1,7 @@
 //! One rename in Rename Demos' Undo log, with what tells its demo from
 //! another that has its name when the Undo comes: a recording made over it, a
-//! copy put in its place, or the same path on another USB stick.
+//! copy put in its place, or the same path on another USB stick. And what that
+//! Undo says of a demo whose old name is taken.
 
 use std::path::Path;
 
@@ -45,16 +46,19 @@ pub(super) fn undo_retry(retry: Retry, why: String, back: &RenamePair) -> (Retry
     }
 }
 
-/// Says of each undo given up for a file with its demo's old name that it was:
+/// Says of each undo given up because its demo's old name is taken that it was:
 /// the next Undo is of an older batch, so it must not ask for one.
 pub(super) fn say_given_up(outcome: &mut RenameOutcome) {
     use crate::messages::rename_undo as m;
     for failure in &mut outcome.failed {
         let taken = file_name(Path::new(&failure.to));
-        if failure.error == m::name_taken(&taken)
-            && outcome.given_up.iter().any(|pair| pair.to == failure.from)
-        {
+        if !outcome.given_up.iter().any(|pair| pair.to == failure.from) {
+            continue;
+        }
+        if failure.error == m::name_taken(&taken) {
             failure.error = m::name_taken_given_up(&taken);
+        } else if failure.error == m::name_taken_by_batch(&taken) {
+            failure.error = m::name_kept_by_batch(&taken);
         }
     }
 }
@@ -74,6 +78,10 @@ pub(super) struct LoggedRename {
     /// drive tells none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u32>,
+    /// An Undo of it was refused for a cause not known to clear: the next one
+    /// that puts nothing back gives it up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tried: bool,
 }
 
 impl LoggedRename {
@@ -86,6 +94,7 @@ impl LoggedRename {
             pair,
             size_bytes,
             volume,
+            tried: false,
         }
     }
 

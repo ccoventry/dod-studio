@@ -265,10 +265,8 @@ struct RenameLog {
     renames: Vec<LoggedRename>,
     #[serde(default)]
     undone: bool,
-    /// The renames left are the ones an Undo was refused for now, kept to
-    /// try again. An Undo that then puts none of them back gives them up,
-    /// so a cause that never clears (a write-protected stick) can't hold
-    /// the older batches for ever (#1561).
+    /// An older log's: every rename left was tried before, as
+    /// [`LoggedRename::tried`] says for each now.
     #[serde(default)]
     retrying: bool,
     /// The journal files (by file name) whose renames this log already
@@ -322,7 +320,7 @@ fn refusal(pair: &RenamePair) -> Option<String> {
 enum Retry {
     /// Never as asked: a bad name, the file gone, the name taken by a file
     /// or by another converted demo's record. Only the user can change it. An
-    /// Undo whose old name is taken gets one more try ([`undo_retry`]).
+    /// Undo whose old name is taken gets one more try ([`logged::undo_retry`]).
     Never,
     /// A cause that clears on its own: a protocol-47 convert or Undo holds
     /// the record, or another program has the file open.
@@ -985,7 +983,9 @@ fn retry_with_later_rename(
 /// many Undos as it takes. One refused for an unknown cause gets one more
 /// try: when this pass was that try and put none back (`none_back`), it is
 /// given up, and returned (as renamed) so the page says its demo keeps its
-/// new name. Says in the activity log how many wait or were given up.
+/// new name, and a cause that never clears (a write-protected stick) can't
+/// hold the older batches for ever (#1561). Says in the activity log how many
+/// wait or were given up.
 fn keep_for_next_undo(
     log: &mut RenameLog,
     again: Vec<(LoggedRename, Retry)>,
@@ -993,10 +993,10 @@ fn keep_for_next_undo(
     path: &Path,
 ) -> Vec<RenamePair> {
     use crate::messages as m;
-    let give_up = log.retrying && none_back;
+    let retrying = std::mem::take(&mut log.retrying);
     let (given_up, mut waiting): (Vec<_>, Vec<_>) = again
         .into_iter()
-        .partition(|(_, retry)| give_up && *retry == Retry::Unknown);
+        .partition(|(l, retry)| none_back && (l.tried || retrying) && *retry == Retry::Unknown);
     let given_up: Vec<RenamePair> = given_up.into_iter().map(|(l, _)| l.pair).collect();
     if !given_up.is_empty() {
         crate::log_markdown(&m::rename_undo_given_up(given_up.len(), path.display()));
@@ -1007,8 +1007,11 @@ fn keep_for_next_undo(
         crate::log_markdown(&m::rename_undo_waiting(waiting.len(), path.display()));
         // Back in the order they were renamed, for the next Undo's reverse.
         waiting.reverse();
-        log.renames = waiting.into_iter().map(|(l, _)| l).collect();
-        log.retrying = true;
+        let tried = |(l, retry): (LoggedRename, Retry)| LoggedRename {
+            tried: l.tried || retrying || retry == Retry::Unknown,
+            ..l
+        };
+        log.renames = waiting.into_iter().map(tried).collect();
     }
     given_up
 }
