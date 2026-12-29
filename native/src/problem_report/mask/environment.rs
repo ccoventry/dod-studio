@@ -35,7 +35,7 @@ use std::ops::Range;
 
 use super::bare_values::{BareValues, Source};
 use super::memory::PieceKind;
-use super::units::{Units, Width, is_text_unit, match_literal, run_end, text_of};
+use super::units::{Units, is_text_unit, match_literal, run_end, text_of};
 use super::{PROGRAM_EXTENSIONS, Ticker};
 
 /// Variables whose value stays: Windows' own folders and version, the
