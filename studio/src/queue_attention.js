@@ -23,9 +23,9 @@ import { mapsToSplit, offersRepair, repairableStatus } from './repair_status.js'
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDialogOpenBesides, themedConfirm } from './themed_confirm.js';
 import { isDemoTracked } from './take_index.js';
-import { refuseBusyDemos } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJobRun, refuseBusyDemos } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
-import { holdWork, isEnding } from './running_work.js';
+import { isEnding } from './running_work.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { DECISION } from './demo_groups_logic.js';
@@ -128,17 +128,19 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   }
 
   const ALL = {
-    [KIND.SPLIT]: { what: 'Split', eligible: stillToSplit, start: (demo) => startSplit(demo, getRowActionHandlers().split) },
-    [KIND.REPAIR]: { what: 'Repair', eligible: stillToRepair, start: (demo) => startRepair(demo, getRowActionHandlers().repair.repair) },
+    [KIND.SPLIT]: { what: 'Split', job: DEMO_JOB.SPLIT, eligible: stillToSplit, start: (demo) => startSplit(demo, getRowActionHandlers().split) },
+    [KIND.REPAIR]: { what: 'Repair', job: DEMO_JOB.REPAIR, eligible: stillToRepair, start: (demo) => startRepair(demo, getRowActionHandlers().repair.repair) },
   };
 
   /** Runs one job per demo of the section, one after the other: each demo is
-   *  checked again just before its turn, a throw ends only its own job.
-   *  Ending Studio stops the run after the demo it is on. */
+   *  checked again just before its turn, a throw ends only its own job. The
+   *  project stays open for the whole run, the checks between two demos
+   *  included, since the run goes on with this project's list (#2262). Ending
+   *  Studio stops the run after the demo it is on. */
   async function runAll(kind, items) {
-    const { what, eligible, start } = ALL[kind];
+    const { what, job, eligible, start } = ALL[kind];
     const started = Date.now();
-    const endWork = holdWork(kind === KIND.SPLIT ? 'split' : 'repair');
+    const endRun = beginDemoJobRun(job);
     running.add(what);
     logFrontendEvent(A.allStartLog(what, items.length));
     draw(getDemos());
@@ -161,8 +163,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
         }
       }
     } finally {
+      endRun();
       running.delete(what);
-      endWork();
       logFrontendEvent(A.allEndLog(what, tally, Date.now() - started));
       draw(getDemos());
     }
