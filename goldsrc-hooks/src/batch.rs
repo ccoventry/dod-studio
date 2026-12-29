@@ -517,10 +517,10 @@ fn notice(line: &str) {
 }
 
 /// Something the batch lost, said on its own as [`notice`] says it, and on
-/// the screen once the batch is over (#1602).
+/// the Problems tab (#1602).
 fn problem(line: &str) {
     notice(line);
-    crate::notice::on_screen(&format!("Capture batch: {line}"));
+    crate::notice::note(&format!("Capture batch: {line}"));
 }
 
 /// To the hook's log only, not the console.
@@ -1010,7 +1010,7 @@ fn start(path: &str) {
         Ok(plan) => plan,
         Err(why) => {
             say(&why);
-            crate::notice::on_screen(&format!("Capture batch: {why}"));
+            crate::notice::note(&format!("Capture batch: {why}"));
             crate::events::send(&format!("BATCH_PROBLEM\t{why}"));
             return;
         }

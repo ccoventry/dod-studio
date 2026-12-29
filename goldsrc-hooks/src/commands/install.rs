@@ -145,7 +145,7 @@ pub fn install() {
     }
     // On by default: a problem said only in the closed console goes unseen,
     // and none is ever drawn into a capture (#1602).
-    if let Some(cvar) = register(crate::notice::SETTING.name, "1") {
+    if let Some(cvar) = register(crate::notice::SETTING.name, "0") {
         crate::notice::SETTING.set_cvar(cvar);
     }
 

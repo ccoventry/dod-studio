@@ -86,6 +86,14 @@ pub(crate) fn log_dir() -> Option<std::path::PathBuf> {
 const LOG_FILE_PREFIX: &str = "dodstudio_goldsrc_hooks_";
 const LOG_FILE_SUFFIX: &str = ".log";
 
+/// The PC's clock now, as `20:41`.
+pub(crate) fn clock_text() -> String {
+    // Safety: fills a plain struct we own; cannot fail.
+    let mut now = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut now) };
+    format!("{:02}:{:02}", now.wHour, now.wMinute)
+}
+
 /// Today's log filename. Recomputed on every call rather than cached, so a
 /// session that runs past midnight just starts writing into tomorrow's file
 /// on its own -- the same reasoning as `native`'s `activity_log_path`.

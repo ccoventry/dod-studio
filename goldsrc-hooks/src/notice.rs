@@ -1,6 +1,6 @@
-//! `ds_ui_show_problems` (#1602): a problem the player should know of is
-//! shown on the screen for a few seconds, not only in the console, which is
-//! closed while someone watches a demo.
+//! A problem the player should know of (#1602) goes on the Problems tab of
+//! the DoD Studio window, not only by in the console among everything else.
+//! `ds_ui_show_problems 1` also shows it on the screen for a few seconds.
 //!
 //! ## What is a problem
 //!
@@ -9,21 +9,30 @@
 //! site that says so picks how:
 //!
 //! - [`warn`]: a problem the hook finds on its own. The console gets it as a
-//!   notice (`commands::console_notice`), Studio is told, and the screen
-//!   shows it.
+//!   notice (`commands::console_notice`), Studio is told, and the tab lists
+//!   it.
 //! - [`tell`]: the same, for a site that prints its own console line.
-//! - [`on_screen`]: the screen alone, for a site whose console line is a
-//!   reply and which Studio has no use for (a button in the DoD Studio
-//!   window that did nothing), or that has told Studio itself.
+//! - [`note`]: the tab alone (and the screen, when that is on), for a site
+//!   whose console line is a reply and which Studio has no use for (a button
+//!   in the DoD Studio window that did nothing), or that has told Studio
+//!   itself.
+//! - [`note_shown`]: the tab alone, for one the screen has just said in some
+//!   other way (a centre print).
 //!
 //! Everything else stays in the console: replies to typed commands, status
 //! listings, news that needs nothing done (a demo's load time, a batch
 //! holding), and what the game already shows some other way (the review's
 //! own box and tab, a refused `_restart`, which opens the console).
 //!
+//! ## The tab
+//!
+//! `notice/list.rs` keeps the lines, `studio_panel/hook/problems_tab.rs` puts
+//! them on the tab and the number of new ones in its name. The window never
+//! opens for one.
+//!
 //! ## Never in a clip
 //!
-//! The notices are drawn by this module in each frame's `HUD_Redraw`, never
+//! The notices on the screen are drawn by this module in each frame's `HUD_Redraw`, never
 //! posted to a text of the engine's or the client's that would keep them up
 //! by itself. So a frame with no call to draw has no notice in it, whatever
 //! its age or fade, and [`draw`] makes none unless `capturing::clear` says
@@ -40,6 +49,11 @@
 //! next batch would get this game's old ones.
 
 mod draw;
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window that reads it is 32-bit only")
+)]
+mod list;
 mod queue;
 
 use std::sync::Mutex;
@@ -50,7 +64,7 @@ use lock_recover::lock_or_recover;
 use crate::names::console_name;
 use crate::setting::Setting;
 
-pub static SETTING: Setting = Setting::new(console_name!("ui_show_problems"), true);
+pub static SETTING: Setting = Setting::new(console_name!("ui_show_problems"), false);
 
 /// The label of a problem's line on the events pipe, a tab before the text.
 /// Studio's parser reads it out of this file in its test.
@@ -74,19 +88,21 @@ pub(crate) fn is_problem_line(line: &str) -> bool {
 
 /// The notices. Only the engine's thread takes this.
 static QUEUE: Mutex<queue::Queue> = Mutex::new(queue::Queue::new());
+/// What the Problems tab lists. Only the engine's thread takes this.
+static LIST: Mutex<list::List> = Mutex::new(list::List::new());
 /// What Studio has been told since it began to read the pipe. Only the
 /// engine's thread takes this.
 static TOLD: Mutex<Told> = Mutex::new(Told::new());
 
 /// Says `text`, a problem the hook found on its own, in the console, to a
-/// listening Studio and on the screen. On the engine's thread.
+/// listening Studio and on the Problems tab. On the engine's thread.
 pub(crate) fn warn(text: &str) {
     crate::commands::console_notice(&format!("{}\n", text.trim_end()));
     tell(text);
 }
 
-/// Says `text` to a listening Studio and on the screen: the console line is
-/// the caller's own. On the engine's thread.
+/// Says `text` to a listening Studio and on the Problems tab: the console line
+/// is the caller's own. On the engine's thread.
 pub(crate) fn tell(text: &str) {
     let connected = crate::events::studio_connected();
     let now = Instant::now();
@@ -94,15 +110,50 @@ pub(crate) fn tell(text: &str) {
     if let Some(label) = label {
         crate::events::send(&label);
     }
-    on_screen(text);
+    note(text);
 }
 
-/// Shows `text` on the screen only, once nothing is being captured. On the
-/// engine's thread.
-pub(crate) fn on_screen(text: &str) {
+/// Lists `text` on the Problems tab, and shows it on the screen when that is
+/// on and nothing is being captured. On the engine's thread.
+pub(crate) fn note(text: &str) {
+    note_shown(text);
     if SETTING.on() {
         lock_or_recover(&QUEUE).add(&one_line(text), Instant::now());
     }
+}
+
+/// Lists `text` on the Problems tab only: the screen has said it already. On
+/// the engine's thread.
+pub(crate) fn note_shown(text: &str) {
+    lock_or_recover(&LIST).add(&one_line(text), crate::debug::clock_text());
+}
+
+/// The Problems tab's text, its version, and how many of its lines are new.
+#[cfg(target_arch = "x86")]
+pub(crate) fn problems_text() -> String {
+    lock_or_recover(&LIST).text()
+}
+
+#[cfg(target_arch = "x86")]
+pub(crate) fn problems_version() -> u32 {
+    lock_or_recover(&LIST).version()
+}
+
+#[cfg(target_arch = "x86")]
+pub(crate) fn new_problems() -> usize {
+    lock_or_recover(&LIST).new_count()
+}
+
+/// The player has the Problems tab open.
+#[cfg(target_arch = "x86")]
+pub(crate) fn tab_seen() {
+    lock_or_recover(&LIST).seen();
+}
+
+/// The Problems tab's Clear button.
+#[cfg(target_arch = "x86")]
+pub(crate) fn clear_problems() {
+    lock_or_recover(&LIST).clear();
 }
 
 /// `text` on one line: a notice has one, and so has the pipe.
@@ -159,12 +210,11 @@ impl Told {
 }
 
 /// Says why a button or key of the window `name` opens did nothing: in the
-/// console, as the reply to it, and on the screen, since the console is
-/// another tab.
+/// console, as the reply to it, and on the Problems tab.
 #[cfg(target_arch = "x86")]
 pub(crate) fn press_failed(name: &str, why: &str) {
     crate::commands::console_print(&format!("{name}: {why}\n"));
-    on_screen(why);
+    note(why);
 }
 
 /// Every frame, on the engine's thread.
@@ -203,7 +253,8 @@ pub(crate) unsafe fn draw() {
     }
 }
 
-/// A `ds_debug_status` line, or `None` while on and able to show.
+/// A `ds_debug_status` line for notices on the screen that can't show, or
+/// `None` while they can or are off.
 pub fn status_line() -> Option<String> {
     let waiting = lock_or_recover(&QUEUE).len();
     status(SETTING.on(), crate::capturing::why_not(), waiting)
@@ -213,10 +264,9 @@ pub fn status_line() -> Option<String> {
 /// `why_not`, and `waiting` notices to show.
 fn status(on: bool, why_not: Option<&str>, waiting: usize) -> Option<String> {
     let name = SETTING.name;
-    if !on {
-        return Some(format!("{name} = 0 (problems only in the console)"));
-    }
-    why_not.map(|why| format!("{name} = 1 but nothing shows now, {waiting} waiting: {why}"))
+    why_not
+        .filter(|_| on)
+        .map(|why| format!("{name} = 1 but nothing shows now, {waiting} waiting: {why}"))
 }
 
 #[cfg(test)]
@@ -270,8 +320,7 @@ mod tests {
     #[test]
     fn the_status_says_why_nothing_shows() {
         assert_eq!(status(true, None, 2), None);
-        let off = status(false, Some("HLAE records"), 0).unwrap();
-        assert!(off.contains("= 0"), "{off}");
+        assert_eq!(status(false, Some("HLAE records"), 0), None);
         let held = status(true, Some("HLAE records"), 2).unwrap();
         assert!(held.ends_with("2 waiting: HLAE records"), "{held}");
     }

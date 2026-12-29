@@ -543,9 +543,11 @@ fn report(damage: Damage) {
     if let Some(demo) = &damage.demo {
         tell::remember_for_window(demo, &at_text);
     }
-    if !tell::on_screen(&at_text) {
-        // Not `warn`: Studio hears of the damage below, with more to say.
-        crate::notice::on_screen(&line);
+    // Not `warn`: Studio hears of the damage below, with more to say.
+    if tell::on_screen(&at_text) {
+        crate::notice::note_shown(&line);
+    } else {
+        crate::notice::note(&line);
     }
     tell::tell_studio(damage.at, damage.reason, path);
 }

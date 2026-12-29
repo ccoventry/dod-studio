@@ -321,7 +321,14 @@ fn playback_and_the_console_are_in_view_on_every_tab() {
         .collect();
     assert_eq!(
         tabs,
-        ["Demos", "Highlights", "Settings", "Commands", "Review"]
+        [
+            "Demos",
+            "Highlights",
+            "Settings",
+            "Commands",
+            "Review",
+            "Problems"
+        ]
     );
     for part in [CONSOLE_GRIP, HELP_LINE, LOAD_STRIP] {
         assert!(WINDOW_RES.2.contains(&format!("\"{part}\"")), "{part}");
@@ -332,6 +339,35 @@ fn playback_and_the_console_are_in_view_on_every_tab() {
             .2
             .contains(&format!("\"{}\"", demo_name::DEMO_NAME))
     );
+}
+
+/// The strip neither wraps nor squeezes its tabs. The layouts are 536 wide.
+#[test]
+fn six_tabs_fit_the_window_with_a_count_on_the_last() {
+    assert_eq!(problems_title(0), "Problems");
+    assert_eq!(problems_title(3), "Problems (3)");
+    let tabs = (0..PAGES.len()).filter(|&i| is_tab(i));
+    let wide: i32 = tabs
+        .map(|i| match i {
+            PROBLEMS_PAGE => tab_wide(&problems_title(100), (1, 1)),
+            i => tab_wide(PAGES[i].title.to_str().unwrap(), (1, 1)),
+        })
+        .sum();
+    assert!(wide <= 536, "{wide}");
+    assert_eq!(tab_wide("Problems (3)", (2, 1)), 188, "as the text grows");
+    assert_eq!(
+        PAGES.len() - 1,
+        PROBLEMS_PAGE,
+        "last, so no tab moves for it"
+    );
+}
+
+#[test]
+fn the_problems_tab_has_its_list_and_clear() {
+    let res = PAGES[PROBLEMS_PAGE].res.2;
+    assert!(res.contains("\"RichText\"") && res.contains("\"ProblemList\""));
+    assert!(res.contains("\"Command\"\t\t\"clear_problems\""));
+    assert_eq!(action("clear_problems"), Action::ClearProblems);
 }
 
 #[test]
@@ -360,6 +396,7 @@ fn every_loan_has_its_slot_on_its_tab() {
     assert_eq!(PAGES[SETTINGS_PAGE].name, c"Settings");
     assert_eq!(PAGES[COMMANDS_PAGE].name, c"Commands");
     assert_eq!(PAGES[REVIEW_PAGE].name, c"Review");
+    assert_eq!(PAGES[PROBLEMS_PAGE].name, c"Problems");
 }
 
 #[test]

@@ -433,8 +433,9 @@ not the command.
 Notices go through `commands::console_notice`, which adds the tag once, and
 replies through `commands::console_print`. A notice of a problem (something
 refused, a setting or feature that can't work, a file or demo that can't be
-used) goes through `notice::warn`, which prints it the same way, shows it on
-the screen (`ds_ui_show_problems`, #1602) and tells Studio. News that needs
+used) goes through `notice::warn`, which prints it the same way, lists it on the
+DoD Studio window's Problems tab (#1602), shows it on the screen with
+`ds_ui_show_problems 1`, and tells Studio. News that needs
 nothing done stays in the console. `source-checks/tests/console_notices.rs`
 fails CI on a raw print in a file whose every line is a notice. The batch
 markers Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not

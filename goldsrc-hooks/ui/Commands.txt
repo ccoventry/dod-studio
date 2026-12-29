@@ -219,7 +219,7 @@ DOD STUDIO WINDOW
   ds_ui_review_info 0/1
       Review highlights: while a highlight plays, a box on screen says which one it is and how far the review has come, whose it is, its demo file, its kill range (the original in grey when changed) and how long the range lasts, its whole note and the speed when it isn't 1x, with its kills listed (the next one in amber) under the demo clock now, and the answer keys.
   ds_ui_show_problems 0/1
-      Show a problem (a refused command, a setting that can't work here, a damaged demo) on the game screen for a few seconds, not only in the console. Never while HLAE or a capture batch records: it waits until the capture is over. A recorder you start yourself (OBS, the NVIDIA app) can't be seen from the game: set 0 when you record that way.
+      1: a problem (a refused command, a setting that can't work here, a damaged demo) also shows on the game screen for a few seconds, not only on the Problems tab and in the console. Never while HLAE or a capture batch records: it waits until the capture is over. A recorder you start yourself (OBS, the NVIDIA app) can't be seen from the game: leave it 0 when you record that way.
 
 HD TEXTURES
   ds_hd_enabled 0/1

@@ -29,6 +29,8 @@ GameUI builds its own Load Demo window (`CDemoPlayerFileDialog`):
      `text_entry_vftable`, and its `GetStartDrawIndex` (slot 190) divides the
      box's height by `GetFontTall` (`SURFACE_GET_FONT_TALL`, from
      `deathmsg/font.rs`) of the font at `text_entry_font`, plus one.
+  28. The Problems tab's name (#1602): `PageTab@vgui2`, a tab's button, has
+     `Label`'s own `SetText` in slot `LABEL_SLOT_SET_TEXT`.
 
 Usage:
     python goldsrc-hooks/tools/verify_studio_panel.py [game-folder ...] [--build-7561 <folder>]
@@ -525,6 +527,11 @@ def verify(game, src):
     set_text = vwl.rust_usize(src, "LABEL_SLOT_SET_TEXT")
     got = ui.last_ret(ui.u32(label_vt + 4 * set_text) - ui.base)
     check(got == "ret 4", f"Label's slot {set_text} (SetText(const char *)) returns with {got!r}")
+
+    # 28: the Problems tab's button is renamed through it (#1602).
+    tab_vt = ui.vftable("PageTab@vgui2")
+    check(tab_vt and ui.u32(tab_vt + 4 * set_text) == ui.u32(label_vt + 4 * set_text),
+          f"PageTab, a tab's button, inherits Label's slot {set_text} (SetText)")
 
     # #781: the Player list's hovered row is read through Label::GetText(char
     # *, int), which hands on to its TextImage; the char version converts the

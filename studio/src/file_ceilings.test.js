@@ -31,7 +31,7 @@ const CEILINGS = {
   // command (#2172: its size, 2313, plus 3%).
   'ipc_bridge.js': 2548, // +11: reviewLibraryAll, every saved Review mark, for the Likely Keeps percentages (the UI facelift); +7: stopBatchAfterClip, the batch's end between two clips; +11: playVideo, a finished clip in the PC's own player; +11: captureFolderDrives, the drive a capture folder's files land on past a junction, for the Setup window's free-space line (#2056); +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
-  'strings/capture_config.js': 1014,
+  'strings/capture_config.js': 1015, // +1: the lines for what went wrong in the game during a batch (#1602), beside those for the settings the in-game window used to save (#1825)
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,

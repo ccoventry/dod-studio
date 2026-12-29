@@ -570,8 +570,8 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("ui_show_problems"),
-                "Show problems on the game screen",
-                "a problem shows for a few seconds, never in an HLAE or batch capture. Off: only in the console. Turn it off to record with your own OBS or the NVIDIA app.",
+                "Show problems on the game screen too",
+                "what the Problems tab lists shows for a few seconds, never in an HLAE or batch capture. Keep it off to record with your own OBS or the NVIDIA app.",
             ),
         ],
     },

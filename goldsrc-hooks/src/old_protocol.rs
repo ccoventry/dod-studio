@@ -305,12 +305,15 @@ fn play_copy(copy: &Path) {
     ));
 }
 
-/// Says why the demo didn't play: the console line and the centre print,
-/// or, when that can't show now (something is being captured), a notice for
-/// when it can.
+/// Says why the demo didn't play: the console line, the Problems tab and the
+/// centre print, or, when that can't show now (something is being captured),
+/// a notice for when it can.
 fn cannot_play(console_line: &str) {
     match crate::demo_damage::tell::center_print(CENTRE_CANNOT_PLAY) {
-        Ok(_) => crate::commands::console_notice(console_line),
+        Ok(_) => {
+            crate::commands::console_notice(console_line);
+            crate::notice::note_shown(console_line);
+        }
         Err(why) => {
             log(&format!("no centre print: {why}"));
             crate::notice::warn(console_line);

@@ -117,7 +117,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
                         crate::review::NAME
                     );
                     crate::commands::console_print(&format!("{line}\n"));
-                    crate::notice::on_screen(&line);
+                    crate::notice::note(&line);
                     trace(&format!("not opened: {why}"));
                 }
             }

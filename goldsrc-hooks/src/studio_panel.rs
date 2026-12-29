@@ -52,7 +52,7 @@
 //! `<game>\dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` without
 //! `-addons`, or while only that one exists: [`res_dir`]): `DodStudio.res` for the window, then one per
 //! tab in [`PAGES`] (`Playback.res`, `Demos.res`, `Highlights.res`,
-//! `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and
+//! `Console.res`, `Settings.res`, `Commands.res`, `Review.res`, `Problems.res`), and
 //! `ReviewForm.res` for the review's kill range and note form (#1139, its own
 //! small window over the demo, `hook::review_form`). Our own folder beside
 //! `dodstudio_hd` -- never `dod\resource`, which is the user's. Each default
@@ -161,7 +161,7 @@ pub struct Page {
 }
 
 /// The tabs, in strip order.
-pub const PAGES: [Page; 7] = [
+pub const PAGES: [Page; 8] = [
     Page {
         name: c"Playback",
         title: c"Playback",
@@ -223,6 +223,16 @@ pub const PAGES: [Page; 7] = [
             c"dodstudio_ui/Review.res",
             "Review.res",
             include_str!("../ui/Review.res"),
+        ),
+    },
+    // Last, since its name grows with the number of new ones.
+    Page {
+        name: c"Problems",
+        title: c"Problems",
+        res: (
+            c"dodstudio_ui/Problems.res",
+            "Problems.res",
+            include_str!("../ui/Problems.res"),
         ),
     },
 ];
@@ -535,6 +545,24 @@ const CONSOLE_PAGE: usize = 3;
 const SETTINGS_PAGE: usize = 4;
 /// The review mode's tab (#623).
 const REVIEW_PAGE: usize = 6;
+/// What went wrong in this game (#1602).
+const PROBLEMS_PAGE: usize = 7;
+
+/// The Problems tab's name with `new` problems the player hasn't seen.
+fn problems_title(new: usize) -> String {
+    match new {
+        0 => "Problems".to_string(),
+        new => format!("Problems ({new})"),
+    }
+}
+
+/// How wide a tab named `title` is, at most, with text `scale` times the
+/// size the layouts are made for: 7 px a character, which GameUI's menu font
+/// stays under for a word and a number, and 5 px at each side.
+fn tab_wide(title: &str, scale: (i32, i32)) -> i32 {
+    let wide = title.chars().count() as i32 * 7 + 10;
+    wide * scale.0 / scale.1.max(1)
+}
 
 /// Whether a page is a tab, and not one of the two always in view (#899): the
 /// playback controls over the tabs and the console under them.
@@ -800,6 +828,8 @@ enum Action<'a> {
     ScrollSettings(i32),
     /// Forget the players picked on the Demos tab.
     ClearPlayers,
+    /// Empty the Problems tab.
+    ClearProblems,
     /// The Demos tab's Back, Forward and Up buttons (#779).
     DemoBack,
     DemoForward,
@@ -841,6 +871,9 @@ fn action(command: &str) -> Action<'_> {
     }
     if command.eq_ignore_ascii_case("clear_players") {
         return Action::ClearPlayers;
+    }
+    if command.eq_ignore_ascii_case("clear_problems") {
+        return Action::ClearProblems;
     }
     let vcr = command.strip_prefix("vcr ").unwrap_or(command);
     match VCR_COMMANDS.iter().find(|c| c.eq_ignore_ascii_case(vcr)) {
@@ -1023,6 +1056,8 @@ mod hook {
     mod name_line;
     /// The Demos tab's Player box, a dropdown narrowed as you type (#565).
     mod player_picker;
+    /// The Problems tab (#1602).
+    mod problems_tab;
     /// The review's kill range and note form over the demo (#1139).
     mod review_form;
     /// The Review tab (#623).
@@ -1628,7 +1663,11 @@ mod hook {
                     logged: None,
                 });
                 if is_tab(index) {
+                    let before = vgui.child_list(vpanel_of(sheet));
                     add_page(sheet, object, page.title.as_ptr());
+                    if index == PROBLEMS_PAGE {
+                        problems_tab::note_tab(&vgui, vpanel_of(sheet), &before, page_vp);
+                    }
                 } else {
                     // On the window itself, over and under the tabs.
                     vgui.set_visible(page_vp, true);
@@ -2776,6 +2815,7 @@ mod hook {
                     filter_demo_list(&vgui);
                     streaks_tab::update(&vgui);
                     review_tab::update(&vgui);
+                    problems_tab::update(&vgui);
                     player_picker::update(&vgui);
                     load_progress::update(&vgui);
                     folder_progress::update(&vgui);
@@ -2933,6 +2973,10 @@ mod hook {
             Action::Goto => unsafe { goto_typed_time() },
             Action::ClearPlayers => {
                 lock_or_recover(&PICKED_PLAYERS).clear();
+                Ok(())
+            }
+            Action::ClearProblems => {
+                crate::notice::clear_problems();
                 Ok(())
             }
             Action::DemoBack => unsafe { navigate(crate::demo_list_folders::go_back) },

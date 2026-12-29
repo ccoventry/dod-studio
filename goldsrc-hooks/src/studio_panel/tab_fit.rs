@@ -186,7 +186,14 @@ mod tests {
 
     #[test]
     fn at_its_own_size_a_tab_is_as_drawn() {
-        for page in ["Playback", "Demos", "Highlights", "Console", "Review"] {
+        for page in [
+            "Playback",
+            "Demos",
+            "Highlights",
+            "Console",
+            "Review",
+            "Problems",
+        ] {
             let at = fitted(page, drawn_size(page), 100);
             for (name, _, _, drawn) in layout(page) {
                 assert_eq!(at(&name), drawn, "{page} {name}");
@@ -289,7 +296,11 @@ mod tests {
     /// stays in.
     #[test]
     fn a_tab_shorter_than_its_layout_keeps_its_last_row() {
-        for (page, last) in [("Demos", "DemoLoadSlot"), ("Highlights", "StreakGoSlot")] {
+        for (page, last) in [
+            ("Demos", "DemoLoadSlot"),
+            ("Highlights", "StreakGoSlot"),
+            ("Problems", "ClearProblemsButton"),
+        ] {
             for tall in [TAB.1, TAB.1 - LOAD_STRIP_TALL] {
                 for percent in [100, 200] {
                     let now = (enlarged(TAB.0, percent), enlarged(tall, percent));
@@ -350,9 +361,20 @@ mod tests {
     fn the_layouts_fit_the_smallest_window() {
         // Shown one at a time, in one place.
         let one_at_a_time = ["Hint", "PlayerNote", "FolderProgress", "StreakProgress"];
-        for page in ["Playback", "Demos", "Highlights", "Console", "Review"] {
+        for page in [
+            "Playback",
+            "Demos",
+            "Highlights",
+            "Console",
+            "Review",
+            "Problems",
+        ] {
             let controls = layout(page);
-            let bottom = if page == "Review" { TAB.1 } else { i32::MAX };
+            let bottom = if ["Review", "Problems"].contains(&page) {
+                TAB.1
+            } else {
+                i32::MAX
+            };
             for (i, (name, _, _, a)) in controls.iter().enumerate() {
                 assert!(a.0 >= 8 && a.0 + a.2 <= 528, "{page} {name}");
                 assert!(a.1 + a.3 <= bottom, "{page} {name}");
