@@ -302,14 +302,15 @@ html.new-ui #analyzer-explorer-sidebar {
 }
 
 html.new-ui button.primary-btn {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: var(--button);
+  border-color: var(--button);
+  color: var(--button-ink);
 }
 
 html.new-ui button.primary-btn:hover:not(:disabled) {
-  background: var(--text-soft);
-  color: var(--accent-ink);
+  background: var(--button-hover);
+  border-color: var(--button-hover);
+  color: var(--button-ink);
 }
 
 html.new-ui input[type="checkbox"],

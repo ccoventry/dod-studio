@@ -429,14 +429,14 @@ html.new-ui .demos-review-row #review-highlights-btn {
   padding: 0 12px;
   border: 0;
   border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--button);
+  color: var(--button-ink);
   font-size: 13px;
   font-weight: 700;
 }
 
 html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled) {
-  filter: brightness(0.94);
+  background: var(--button-hover);
 }
 
 .demos-review-row .demos-icon-btn {

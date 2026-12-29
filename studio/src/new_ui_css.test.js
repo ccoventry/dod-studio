@@ -49,3 +49,22 @@ describe('the new look’s stylesheets touch nothing while it is off', () => {
     expect(loose).toEqual([]);
   });
 });
+
+// WCAG's contrast of two `#rrggbb` colours.
+function contrast(...colours) {
+  const [light, dark] = colours.map((hex) => {
+    const [r, g, b] = hex.match(/[0-9a-f]{2}/gi).map((pair) => parseInt(pair, 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }).sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+describe('a main button of the new look', () => {
+  const token = (name) => read('tokens.css').match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
+
+  it.each(['button', 'button-hover'])('--%s: its words can be read, and it and its focus ring stand out', (name) => {
+    const fill = token(name);
+    expect(contrast(fill, token('button-ink'))).toBeGreaterThanOrEqual(4.5);
+    ['bg', 'panel', 'accent'].forEach((beside) => expect(contrast(fill, token(beside)), beside).toBeGreaterThanOrEqual(3));
+  });
+});
