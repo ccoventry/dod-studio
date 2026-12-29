@@ -932,15 +932,112 @@ fn a_demo_that_went_bad_is_saved_before_the_next_one_is_read() {
     assert_eq!(known, Some(false));
 }
 
+/// A folder with something in it can't be replaced by a file.
+fn block(file: &Path) {
+    fs::create_dir_all(file.join("held")).unwrap();
+}
+
+fn unsaved_file(f: &Folders) -> PathBuf {
+    f.cache_file().with_file_name("audit_keys.unsaved.json")
+}
+
 #[test]
 fn a_job_says_when_its_memory_was_not_saved() {
     let f = Folders::new("again_not_saved");
     let demo = f.write("demos/a.dem", &long_demo(1));
     let copy = f.write("backup/a.dem", &long_demo(1));
-    // A folder with something in it can't be replaced by a file.
-    fs::create_dir_all(f.cache_file().join("held")).unwrap();
-    let report = read_again(&f, &[with_copies(&demo, &[&copy])]);
-    assert!(report.not_saved);
+    let pair = [with_copies(&demo, &[&copy])];
+    block(&f.cache_file());
+    assert!(!compare(&f, &pair).not_saved, "it is in the other file");
+    block(&unsaved_file(&f).with_extension("json.tmp"));
+    assert!(compare(&f, &pair).not_saved);
+    // What it finds bad would be lost, so nothing is read again.
+    let report = read_again(&f, &pair);
+    assert!(
+        report
+            .stopped
+            .unwrap()
+            .contains("can't write in its own folder")
+    );
+    assert_eq!(report.compared, []);
+}
+
+/// The PC test's: found bad while another program held the memory file, and
+/// Studio closed before it let go.
+#[test]
+fn a_backup_found_bad_stays_so_when_the_memory_file_was_locked() {
+    let f = Folders::new("again_locked");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    read_again(&f, &pair);
+    spoil(&copy, &damaged());
+    let memory = fs::read(f.cache_file()).unwrap();
+    let mut read = |path: &Path, cancel: &AtomicBool, on_bytes: &mut dyn FnMut(u64)| {
+        if path == copy {
+            fs::remove_file(f.cache_file()).unwrap();
+            block(&f.cache_file());
+        }
+        ReadWhole::from_drive(path, cancel, on_bytes)
+    };
+    let report = read_again_by(&f, &pair, &mut read, &mut |_| {});
+    assert_eq!(found(&report), [Found::Different]);
+    assert!(!report.not_saved);
+    fs::remove_dir_all(f.cache_file()).unwrap();
+    fs::write(f.cache_file(), memory).unwrap();
+    audit_keys::start_anew(&f.cache_file());
+    let scan = f.scan();
+    assert_eq!(scan.demos[0].copies, []);
+    assert_eq!(scan.demos[0].no_backup.len(), 1);
+}
+
+/// Nobody knows what it would have found of the demo at hand.
+#[test]
+fn a_studio_that_ends_while_it_reads_a_backup_again_does_not_trust_that_one() {
+    let f = Folders::new("again_killed");
+    let pairs = [1, 2, 3].map(|i| {
+        let demo = f.write(&format!("demos/{i}.dem"), &long_demo(i));
+        let copy = f.write(&format!("backup/{i}.dem"), &long_demo(i));
+        with_copies(&demo, &[&copy])
+    });
+    read_again(&f, &pairs);
+    let mut note = Vec::new();
+    let at = f.path("backup/2.dem");
+    let mut read = |path: &Path, cancel: &AtomicBool, on_bytes: &mut dyn FnMut(u64)| {
+        if path == at {
+            note = fs::read(unsaved_file(&f)).unwrap();
+        }
+        ReadWhole::from_drive(path, cancel, on_bytes)
+    };
+    read_again_by(&f, &pairs, &mut read, &mut |_| {});
+    // A job that ended leaves none.
+    assert!(!unsaved_file(&f).exists());
+    fs::write(unsaved_file(&f), note).unwrap();
+    audit_keys::start_anew(&f.cache_file());
+    let likeness: Vec<_> = f
+        .scan()
+        .demos
+        .iter()
+        .map(|d| d.copies[0].likeness)
+        .collect();
+    assert_eq!(likeness, [Likeness::Whole, Likeness::Ends, Likeness::Whole]);
+}
+
+/// A second copy that no compare had read, beside a sure one.
+#[test]
+fn a_copy_that_only_looks_right_is_read_with_the_sure_one() {
+    let f = Folders::new("again_second");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let sure = f.write("backup/a.dem", &long_demo(1));
+    compare(&f, &[with_copies(&demo, &[&sure])]);
+    let bad = f.write("backup/b.dem", &damaged());
+    let good = f.write("backup/c.dem", &long_demo(1));
+    let report = read_again(&f, &[with_copies(&demo, &[&sure, &bad, &good])]);
+    assert_eq!(found(&report), [Found::Same, Found::Different, Found::Same]);
+    let scan = f.scan();
+    let likeness: Vec<_> = scan.demos[0].copies.iter().map(|c| c.likeness).collect();
+    assert_eq!(likeness, [Likeness::Whole; 2]);
+    assert_eq!(scan.demos[0].no_backup.len(), 1);
 }
 
 #[test]

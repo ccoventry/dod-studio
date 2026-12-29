@@ -217,10 +217,10 @@ describe('Read Backups Again', () => {
   const early = { ...whole, read_whole_at: 86400 * 400 };
   const late = { path: 'G:\\b\\w.dem', likeness: 'whole', read_whole_at: 86400 * 700 };
 
-  it('takes each whole copy of each backed up demo, and no other', () => {
+  it('takes each copy of each backed up demo, not only the sure ones', () => {
     const doubt = { ...late, may_be_demo: true };
-    expect(demosToReadAgain([demo('a', [early, late, ends]), demo('b', [ends, bySize]), demo('c', [doubt]), demo('d', [early, doubt])]))
-      .toEqual([{ demo: 'a', copies: [early.path, late.path] }, { demo: 'd', copies: [early.path] }]);
+    expect(demosToReadAgain([demo('a', [early, late, ends, bySize]), demo('b', [ends, bySize]), demo('c', [doubt]), demo('d', [early, doubt])]))
+      .toEqual([{ demo: 'a', copies: [early.path, late.path, ends.path] }, { demo: 'd', copies: [early.path] }]);
     // Alike demos share theirs.
     expect(countToReadAgain([demo('a', [early, late]), demo('b', [early])])).toBe(2);
     expect(STRINGS.BACKUPS.againButton(1)).toBe('Read 1 Backup Again');
@@ -265,7 +265,9 @@ describe('Read Backups Again', () => {
   it('names a demo that went bad also when no backup was read after it', () => {
     const report = { compared: [], failed: [], in_cloud: [], went_bad: ['a'], cancelled: true, stopped: null };
     const [cut] = afterCompare([demo('a', [early])], report);
-    expect([demoState(cut), cut.went_bad, cut.went_bad_note]).toEqual(['whole', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    expect([demoState(cut), cut.went_bad, cut.went_bad_note]).toEqual(['missing', true, STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    // The day would be the good copy's, which this demo isn't.
+    expect([lastReadOn(cut), copyNote(cut, cut.copies[0])]).toEqual(['', '']);
     // It is listed first, and says so until it was repaired.
     expect(listedDemos([demo('b'), cut]).map((d) => d.path)).toEqual(['a', 'b']);
     const [later] = afterCompare([cut], { compared: [], failed: [], in_cloud: [], went_bad: [] });

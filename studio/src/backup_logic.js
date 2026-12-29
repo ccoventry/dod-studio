@@ -18,7 +18,9 @@ const STATE_ORDER = ['missing', 'unreadable', 'doubt', 'size', 'ends', 'whole'];
 /// file that may be the demo itself, `size` one matched by its size, `ends` one
 /// matched by its size, start and end, and only `whole` one with every byte the
 /// same, which alone is called backed up.
+/// One that went bad (afterCompare) isn't what its copies are, so it has none.
 export function demoState(demo) {
+  if (demo.went_bad) return 'missing';
   const copies = demo.copies.filter((c) => !c.may_be_demo);
   for (const likeness of ['whole', 'ends']) {
     if (copies.some((c) => c.likeness === likeness)) return likeness;
@@ -34,6 +36,7 @@ const sureCopies = (demo) => demo.copies.filter((c) => c.likeness === 'whole' &&
 /// The day a backed up demo's copy was last read in full, the latest one's of
 /// several; '' when that isn't known, or it isn't backed up.
 export function lastReadOn(demo) {
+  if (demoState(demo) !== 'whole') return '';
   const at = Math.max(0, ...sureCopies(demo).map((c) => c.read_whole_at ?? 0));
   return at ? new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
 }
@@ -60,9 +63,14 @@ export function demosToCompare(demos) {
   }));
 }
 
-/// The backed up demos, each with all the copies that Read Backups Again reads.
+/// The demos with a sure copy, each with all the copies that Read Backups Again
+/// reads: those, and any that only looks like one, which Compare in Full leaves
+/// alone beside a sure one.
 export function demosToReadAgain(demos) {
-  return demos.map((d) => ({ demo: d.path, copies: sureCopies(d).map((c) => c.path) })).filter((d) => d.copies.length);
+  return demos.filter((d) => sureCopies(d).length).map((d) => ({
+    demo: d.path,
+    copies: d.copies.filter((c) => c.likeness !== 'size_only' && !c.may_be_demo).map((c) => c.path),
+  }));
 }
 
 /// The backups that Read Backups Again reads, each once: alike demos share theirs.
@@ -249,7 +257,7 @@ function againEnd(report, elapsed) {
 /// what the row's own state says of it.
 export function copyNote(demo, copy) {
   const own = copyState(copy);
-  return own === demoState(demo) ? '' : S.COPY_NOTE[own];
+  return own === demoState(demo) ? '' : S.COPY_NOTE[own] ?? '';
 }
 
 const copyState = (copy) => (copy.may_be_demo ? 'doubt' : { size_only: 'size' }[copy.likeness] ?? copy.likeness);

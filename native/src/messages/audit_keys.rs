@@ -20,6 +20,19 @@ pub fn not_saved(file: impl Display, err: impl Display) -> String {
     )
 }
 
+/// What couldn't be saved is in `beside`, in the same folder.
+pub fn kept_beside(file: impl Display, beside: impl Display, err: impl Display) -> String {
+    format!(
+        "[audit] {file} could not be saved, so what Studio read is in {beside} until it can: {err}"
+    )
+}
+
+pub fn unsaved_not_read(beside: impl Display, err: impl Display) -> String {
+    format!(
+        "[audit] {beside} could not be read. It says what a check found last and couldn't save, so no backup counts as compared in full until it is compared again: {err}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

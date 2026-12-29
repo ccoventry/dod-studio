@@ -310,6 +310,13 @@ pub fn keep_backups(why: impl Display) -> String {
     format!("{why}. Keep this demo's backups.")
 }
 
+/// The disk of Studio's own folder takes no file.
+pub fn cant_note(err: impl Display) -> String {
+    format!(
+        "Studio can't write in its own folder ({err}), and would forget a backup it finds bad, so the job stopped."
+    )
+}
+
 pub fn read_again_started(copies: usize) -> String {
     format!(
         "[demo backup] reading {} and their demos again",

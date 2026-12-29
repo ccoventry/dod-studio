@@ -130,10 +130,13 @@ struct CacheFile {
     /// [`ARCHIVE_NAMES`] when `archives` was written.
     #[serde(default)]
     archive_names: u32,
+    /// When it was saved, in nanoseconds since 1970 ([`KeyCache::saved_at`]).
+    #[serde(default)]
+    saved_at: u64,
 }
 
 /// What a run did to an entry.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Change {
     Set(KeyEntry),
     /// [`Self::Set`] once what was known before is no proof any more: nothing of
@@ -159,7 +162,7 @@ impl Change {
 }
 
 /// What a run changed and hasn't saved.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Changes {
     entries: HashMap<String, Change>,
     /// `None` for a zip that is gone.
@@ -167,7 +170,7 @@ pub struct Changes {
 }
 
 impl Changes {
-    fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.archives.is_empty()
     }
 
@@ -255,6 +258,7 @@ pub struct KeyCache {
     volumes: Volumes,
     /// Where a file that couldn't be made out went, until a save has said so.
     set_aside: Option<PathBuf>,
+    saved_at: u64,
 }
 
 /// One save at a time in this process; the file is replaced whole.
@@ -265,6 +269,11 @@ static SAVE_LOCK: Mutex<()> = Mutex::new(());
 /// another such file gets.
 fn is_unnameable(path: &Path, stamp: Stamp) -> bool {
     stamp.modified_ns == 0 || path.to_str().is_none()
+}
+
+fn now_ns() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| u64::try_from(now.as_nanos()).unwrap_or(0))
 }
 
 fn text(path: &Path) -> String {
@@ -311,8 +320,16 @@ impl KeyCache {
         Ok(Self {
             entries: saved.entries,
             archives: saved.archives,
+            saved_at: saved.saved_at,
             ..Self::default()
         })
+    }
+
+    /// When the file it was read from was saved, in nanoseconds since 1970, or
+    /// this cache since; 0 for none, and one an older Studio saved. Each save
+    /// has a later one than the last, whatever the clock does.
+    pub fn saved_at(&self) -> u64 {
+        self.saved_at
     }
 
     /// Ties each demo to the drive it is on, by the serial number `serial_of`
@@ -519,15 +536,24 @@ impl KeyCache {
     }
 
     /// Drops what an earlier read of all of `path` found, also as proof of the
-    /// next save, and keeps what tells which file it is.
+    /// next save, and keeps what tells which file it is. One it knows nothing of
+    /// is forgotten there.
     pub fn forget_contents(&mut self, path: &Path) {
         let key = text(path);
         let Some(entry) = self.entries.get_mut(&key) else {
-            return;
+            return self.forget(path);
         };
         (entry.tail, entry.full, entry.full_at) = (None, None, None);
         let change = Change::Replaced(entry.clone());
         self.changes.entries.insert(key, change);
+    }
+
+    /// [`Self::forget_contents`] of every demo it knows.
+    pub fn forget_all_contents(&mut self) {
+        let known: Vec<String> = self.entries.keys().cloned().collect();
+        for key in known {
+            self.forget_contents(Path::new(&key));
+        }
     }
 
     /// Notes that this run's walk found `path`.
@@ -631,11 +657,13 @@ impl KeyCache {
         let mut entries = saved.entries;
         let mut archives = saved.archives;
         self.changes.clone().put_in(&mut entries, &mut archives);
+        let saved_at = now_ns().max(saved.saved_at + 1);
         let json = serde_json::to_vec(&CacheFile {
             version: VERSION,
             entries,
             archives,
             archive_names: ARCHIVE_NAMES,
+            saved_at,
         })
         .map_err(io::Error::other)?;
         if let Some(dir) = file.parent() {
@@ -654,6 +682,7 @@ impl KeyCache {
             self.set_aside = Some(aside);
         }
         rename(&tmp, file)?;
+        self.saved_at = saved_at;
         self.changes = Changes::default();
         Ok(self.set_aside.take())
     }

@@ -59,7 +59,7 @@ export const BACKUPS_STRINGS = {
     COMPARE_TITLE: 'Reads the demos that look backed up and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     AGAIN_BUTTON: 'Read Backups Again',
     againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
-    AGAIN_TITLE: 'Reads every backed up demo and its copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    AGAIN_TITLE: 'Reads every backed up demo and all its copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     SIZE_TOO: 'Also copy size matches',
     SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
     COPY_ASKING: 'Still looking for the backup folders…',

@@ -103,8 +103,8 @@ pub struct CompareReport {
     pub stopped: Option<String>,
     /// The files read only from what Windows held of them.
     pub from_memory: usize,
-    /// The memory file couldn't be written, so a Studio that is closed now
-    /// knows nothing of this.
+    /// What was found couldn't be written anywhere, so a Studio that is closed
+    /// now knows nothing of this.
     pub not_saved: bool,
 }
 
@@ -131,6 +131,8 @@ enum CompareError {
     NotFromScan(String),
     /// The listed folder it is in isn't there any more.
     FolderGone(String),
+    /// A bad file couldn't be kept in mind ([`audit_keys::note_reading`]).
+    CantNote(std::io::Error),
 }
 
 impl std::fmt::Display for CompareError {
@@ -140,6 +142,7 @@ impl std::fmt::Display for CompareError {
             Self::InCloud(path) => messages::only_in_the_cloud(path),
             Self::NotFromScan(path) => messages::not_from_scan(path),
             Self::FolderGone(folder) => messages::folder_gone(folder),
+            Self::CantNote(e) => messages::cant_note(e),
         };
         f.write_str(&text)
     }
@@ -149,6 +152,7 @@ impl std::error::Error for CompareError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Read(e) => std::error::Error::source(e),
+            Self::CantNote(e) => Some(e),
             _ => None,
         }
     }
@@ -245,6 +249,7 @@ pub(super) fn compare_demos_with(
         },
         finished_bytes: 0,
         read_now: HashMap::new(),
+        reading: Vec::new(),
     };
     for (i, (demo, size)) in demos.iter().zip(sizes).enumerate() {
         job.at.demo = i + 1;
@@ -263,6 +268,10 @@ pub(super) fn compare_demos_with(
                 job.report.stopped = Some(messages::backup_folder_gone(gone.join(", ")));
                 break;
             }
+            Err(Ended::CantNote(e)) => {
+                job.report.stopped = Some(messages::cant_note(e));
+                break;
+            }
         }
         job.finished_bytes += size;
         // Unknown to a Studio that starts again, a bad file counts as good.
@@ -277,6 +286,9 @@ pub(super) fn compare_demos_with(
         (job.tools.progress)(&job.at);
     }
     job.save_cache();
+    if job.tools.again {
+        audit_keys::end_reading(job.tools.cache_file);
+    }
     job.report
 }
 
@@ -285,6 +297,8 @@ enum Ended {
     Cancelled,
     /// A drive pulled out would fail every demo after this one.
     NoBackupFolder,
+    /// A bad file found from here on could count as good again.
+    CantNote(std::io::Error),
 }
 
 /// What was learned of a copy that isn't the same, with what to say of it.
@@ -325,6 +339,8 @@ struct CompareJob<'a, 't> {
     finished_bytes: u64,
     /// The files this job read itself, with what was remembered of each before.
     read_now: HashMap<PathBuf, Option<ReadWhole>>,
+    /// The files of the demo at hand that were or are read again.
+    reading: Vec<PathBuf>,
 }
 
 /// Which part of a demo's share of the bar reading a file fills.
@@ -353,6 +369,7 @@ impl CompareJob<'_, '_> {
     /// when the job ended before a copy was read.
     fn compare_one(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
         let compared = self.report.compared.len();
+        self.reading.clear();
         let ended = self.compare_copies(demo, size);
         let results = &self.report.compared[compared..];
         let has = |found: Found| results.iter().any(|c| c.found == found);
@@ -388,6 +405,10 @@ impl CompareJob<'_, '_> {
                     why: CompareError::Read(ReadError::Cancelled),
                     ..
                 }) => return Err(Ended::Cancelled),
+                Err(NotCompared {
+                    why: CompareError::CantNote(e),
+                    ..
+                }) => return Err(Ended::CantNote(e)),
                 Err(NotCompared {
                     why: CompareError::FolderGone(_),
                     ..
@@ -480,9 +501,11 @@ impl CompareJob<'_, '_> {
             before: 0,
             ..of_copy
         };
+        self.note_reading(demo)?;
         let original = self
             .read(demo, of_demo)
             .map_err(|e| NotCompared::for_the_demo(gone_or(e, demo_root)))?;
+        self.note_reading(copy)?;
         let there = match self.read(copy, of_copy) {
             Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
                 // An earlier read of it is no proof any more.
@@ -514,6 +537,16 @@ impl CompareJob<'_, '_> {
         counts
             .then(|| ReadWhole::remembered(path, self.tools.cache))
             .flatten()
+    }
+
+    /// Notes on the disk that `path` is read again, if it is.
+    fn note_reading(&mut self, path: &Path) -> Result<(), CompareError> {
+        if !self.tools.again || self.known(path).is_some() {
+            return Ok(());
+        }
+        self.reading.push(path.to_path_buf());
+        audit_keys::note_reading(self.tools.cache_file, &self.reading)
+            .map_err(CompareError::CantNote)
     }
 
     /// Refuses a file whose data is only in the cloud, unless its contents are
