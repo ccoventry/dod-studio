@@ -70,6 +70,10 @@ const NO_LOG_NEEDED: &[NoLog] = &[
         &["studio/src-tauri/src/audit_manager.rs"],
     ),
     lookup(
+        "studio/src-tauri/src/clipboard_text.rs",
+        "reads the clipboard's text for one paste; the box's page shows and logs a failure",
+    ),
+    lookup(
         "studio/src-tauri/src/config_checks_cmd.rs",
         "read-only report of the game's configs and the roll floors; changes nothing",
     ),

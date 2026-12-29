@@ -8,6 +8,11 @@
 /** Gap kept between the menu and the window edge. */
 const VIEWPORT_MARGIN = 4;
 
+/** What an open menu does something with (`onKeydown`). */
+const MENU_KEYS = new Set(['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Tab']);
+
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta']);
+
 /**
  * Where a menu of `size` goes when asked for `at`, so all of it stays inside
  * `viewport`: slid back from the right and bottom edges, never past the top
@@ -64,10 +69,15 @@ export function nextIndex(items, from, dir) {
 /**
  * @param {object} [opts]
  * @param {Document} [opts.doc]
+ * @param {Window} [opts.win]
+ * @param {boolean} [opts.keepFocus]  leaves the focus where it is, for a menu
+ *   about a text box (text_box_menu.js): leaving the box would save what is
+ *   typed in it and drop its selection. The menu's keys are read off the
+ *   window from the moment it is created, ahead of the dialogs' own Esc, which
+ *   each listens for only while it is open.
  * @returns {{ open: Function, close: Function, isOpen: Function }}
  */
-export function createContextMenu({ doc = document } = {}) {
-  const win = doc.defaultView;
+export function createContextMenu({ doc = document, win = doc.defaultView, keepFocus = false } = {}) {
   let menuEl = null;
   let rows = [];        // [{ item, el }] for the choosable items, in order
   let activeIdx = -1;
@@ -80,7 +90,7 @@ export function createContextMenu({ doc = document } = {}) {
   function setActive(i) {
     activeIdx = i;
     rows.forEach((r, k) => r.el.classList.toggle('active', k === i));
-    if (i >= 0) rows[i].el.focus({ preventScroll: true });
+    if (i >= 0 && !keepFocus) rows[i].el.focus({ preventScroll: true });
   }
 
   function close({ restoreFocus = true } = {}) {
@@ -128,6 +138,20 @@ export function createContextMenu({ doc = document } = {}) {
     }
   }
 
+  /** The keys of an open `keepFocus` menu. They go no further, so the box and
+   *  a dialog around it never see them. Any other key, Ctrl+C and typing
+   *  included, closes the menu and does its own work; a lone modifier waits. */
+  function onWindowKeydown(e) {
+    if (!menuEl || MODIFIER_KEYS.has(e.key)) return;
+    if (!MENU_KEYS.has(e.key) || e.ctrlKey || e.altKey || e.metaKey) {
+      close();
+      return;
+    }
+    e.stopImmediatePropagation();
+    onKeydown(e);
+  }
+  if (keepFocus) win.addEventListener('keydown', onWindowKeydown, true);
+
   /**
    * Shows a menu at `at` (`{ x, y }` in window pixels).
    * @param {object} spec
@@ -142,7 +166,7 @@ export function createContextMenu({ doc = document } = {}) {
     close({ restoreFocus: false });
     const list = normalizeItems(items);
     if (list.length === 0) return;
-    opener = doc.activeElement;
+    opener = keepFocus ? null : doc.activeElement;
     onClose = closed;
 
     menuEl = doc.createElement('div');
@@ -193,7 +217,8 @@ export function createContextMenu({ doc = document } = {}) {
     const away = () => close({ restoreFocus: false });
     // Scrolling the page closes it; scrolling inside the menu itself doesn't.
     const scrolled = (e) => { if (menuEl && !menuEl.contains(e.target)) away(); };
-    menuEl.addEventListener('keydown', onKeydown);
+    if (keepFocus) menuEl.addEventListener('mousedown', (e) => e.preventDefault());
+    else menuEl.addEventListener('keydown', onKeydown);
     menuEl.addEventListener('contextmenu', (e) => e.preventDefault());
     doc.addEventListener('pointerdown', outside, true);
     doc.addEventListener('contextmenu', outside, true);
@@ -210,9 +235,9 @@ export function createContextMenu({ doc = document } = {}) {
       win.removeEventListener('resize', away);
     };
 
-    // Focus goes to the menu either way so Esc and the arrows work; a
+    // Without keepFocus, focus goes to the menu either way so Esc and the arrows work; a
     // keyboard open also lands on the first item, a pointer open waits for the pointer.
-    menuEl.focus({ preventScroll: true });
+    if (!keepFocus) menuEl.focus({ preventScroll: true });
     if (focusFirst) setActive(nextIndex(rows.map((r) => r.item), -1, 1));
   }
 

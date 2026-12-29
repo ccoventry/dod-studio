@@ -84,7 +84,7 @@ export function createSearchableSelect(input, { onPick, onOpen = () => {}, noMat
         btn.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          o.action.run();
+          if (e.button === 0) o.action.run();
         });
         row.appendChild(btn);
       }
@@ -97,7 +97,7 @@ export function createSearchableSelect(input, { onPick, onOpen = () => {}, noMat
       // mousedown, so the box keeps focus and doesn't close the list first.
       row.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        pick(o);
+        if (e.button === 0) pick(o);
       });
       return row;
     }));
@@ -140,7 +140,13 @@ export function createSearchableSelect(input, { onPick, onOpen = () => {}, noMat
     if (changed) onPick(option.value);
   }
 
-  input.addEventListener('mousedown', () => {
+  // A right press is for the text box menu (text_box_menu.js), not the list.
+  let otherPress = false;
+  input.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) {
+      otherPress = document.activeElement !== input;
+      return;
+    }
     if (document.activeElement === input) {
       if (panel.hidden) {
         open();
@@ -156,7 +162,8 @@ export function createSearchableSelect(input, { onPick, onOpen = () => {}, noMat
     justFocused = false;
   });
   input.addEventListener('focus', () => {
-    open();
+    if (!otherPress) open();
+    otherPress = false;
     // Selected, so the first key typed replaces the picked text.
     input.select();
     justFocused = true;

@@ -5340,10 +5340,11 @@ button.setup-skip:hover:not(:disabled) {
 .output-row-status-note { color: var(--text-muted); }
 .output-row-status-bad { color: var(--danger-light); }
 
-/* Right-click menu (#1111): same look as the File / Help dropdowns. */
+/* Right-click menu (#1111): same look as the File / Help dropdowns. Over the
+   dialogs (up to 1200), whose text boxes have a menu too; under the toasts. */
 .context-menu {
   position: fixed;
-  z-index: 1000;
+  z-index: 1300;
   min-width: 180px;
   box-sizing: border-box;
   padding: 4px;
