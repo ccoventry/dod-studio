@@ -12,12 +12,13 @@
 //! Every look at the disk is on the blocking pool, and a render's own is in
 //! that render's task: a drive that doesn't answer can take 20 seconds, which
 //! would hold up the scheduler's loop and with it every other render. Cancel
-//! doesn't wait for it either.
+//! doesn't wait for it either, and a slow "not there" is kept for a while, so
+//! a long batch doesn't wait again and again for the same drive.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::config::{RenderCodec, RenderConfig};
@@ -54,6 +55,14 @@ pub(crate) struct Choice {
     /// For a missing pick that fell back to the bare `ffmpeg`: the PATH file
     /// that runs, for the warning to name (#1658).
     pub using: Option<String>,
+}
+
+impl Choice {
+    /// The FFmpeg that runs, for a log line: its file where that is known,
+    /// not the bare `ffmpeg`.
+    fn shown(&self) -> &str {
+        self.using.as_deref().unwrap_or(&self.path)
+    }
 }
 
 /// [`choose_with`] on this machine: the bundled or PATH FFmpeg as the
@@ -159,7 +168,7 @@ fn announce_missing(app: &AppHandle, choice: &Choice) {
     let Some(picked) = &choice.missing else {
         return;
     };
-    let using = (choice.path != *picked).then(|| choice.using.as_deref().unwrap_or(&choice.path));
+    let using = (choice.path != *picked).then(|| choice.shown());
     native::log_markdown(&crate::messages::render::ffmpeg_pick_missing(picked, using));
     let _ = app.emit(
         "render_ffmpeg_missing",
@@ -232,13 +241,22 @@ impl LiveFfmpegPath {
         &self,
         mut config: RenderConfig,
     ) -> (RenderConfig, FfmpegInUse, Option<Choice>) {
-        let choice = self.snapshot().map(|setting| choose(&setting));
+        let mut slow = None;
+        let choice = self.snapshot().map(|setting| {
+            let started = Instant::now();
+            let choice = choose(&setting);
+            slow = SlowMiss::of(&setting, &choice, started.elapsed());
+            choice
+        });
+        if let Some(slow) = &slow {
+            slow.log();
+        }
         if let Some(choice) = &choice
             && choice.path != config.ffmpeg_path
         {
             native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
                 &config.ffmpeg_path,
-                &choice.path,
+                choice.shown(),
             ));
             config.ffmpeg_path = choice.path.clone();
         }
@@ -251,9 +269,59 @@ impl LiveFfmpegPath {
                 looks: 0,
                 taken: 0,
                 unsaid: None,
+                slow,
             })),
         };
         (config, follower, choice)
+    }
+}
+
+/// A look that takes this long met a drive that doesn't answer: a file that is
+/// there, or a drive that is gone, answers well within it.
+const SLOW_LOOK: Duration = Duration::from_secs(1);
+/// How long the answer of a slow look stands. Without it about every second
+/// render of a batch waited 20 seconds for a network address where nothing
+/// answers (measured on #2485); a drive that comes back is used after this.
+const KEEP_SLOW_MISS: Duration = Duration::from_secs(5 * 60);
+
+/// A pick that a slow look found missing, with another FFmpeg to run: the
+/// batch's next renders take its answer instead of waiting for the same drive.
+#[derive(Clone)]
+struct SlowMiss {
+    setting: Option<String>,
+    choice: Choice,
+    took: Duration,
+    until: Instant,
+}
+
+impl SlowMiss {
+    /// What to keep of a look that took `took`: nothing of a quick one, of one
+    /// that found its pick, or of one with no other FFmpeg, whose render fails.
+    fn of(setting: &Option<String>, choice: &Choice, took: Duration) -> Option<Self> {
+        let picked = choice.missing.as_ref()?;
+        if took < SLOW_LOOK || *picked == choice.path {
+            return None;
+        }
+        Some(Self {
+            setting: setting.clone(),
+            choice: choice.clone(),
+            took,
+            until: Instant::now() + KEEP_SLOW_MISS,
+        })
+    }
+
+    /// Says in the activity log that the answer is kept.
+    fn log(&self) {
+        native::log_markdown(&crate::messages::render::ffmpeg_pick_slow(
+            self.choice.missing.as_deref().unwrap_or_default(),
+            self.took,
+            KEEP_SLOW_MISS,
+        ));
+    }
+
+    /// The kept answer, while it stands and is about `setting`.
+    fn answer(&self, setting: &Option<String>) -> Option<Choice> {
+        (self.setting == *setting && Instant::now() < self.until).then(|| self.choice.clone())
     }
 }
 
@@ -270,6 +338,7 @@ struct LastUsed {
     /// A change found and not said yet: the render that found it was cancelled
     /// before it could, so the next one says it.
     unsaid: Option<Change>,
+    slow: Option<SlowMiss>,
 }
 
 /// An FFmpeg change a render took.
@@ -347,7 +416,7 @@ impl FfmpegInUse {
         if change.old != change.now.path {
             native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
                 &change.old,
-                &change.now.path,
+                change.now.shown(),
             ));
             let now = change.now.path;
             let resumable = config.resumable_renders;
@@ -365,21 +434,25 @@ impl FfmpegInUse {
     /// the path to run: its own answer, or that of a look that started later
     /// and is done already. Stats the disk, so on the blocking pool only.
     fn look(&self) -> String {
-        let (number, now) = loop {
-            let number = {
-                let mut last = lock_or_recover(&self.last);
-                last.looks += 1;
-                last.looks
-            };
+        let (number, now, slow) = loop {
             let setting = self.live.snapshot();
+            let mut last = lock_or_recover(&self.last);
             // Settings not read yet: the path the batch was queued with.
             let Some(setting) = setting else {
-                return lock_or_recover(&self.last).path.clone();
+                return last.path.clone();
             };
+            if let Some(kept) = last.slow.as_ref().and_then(|slow| slow.answer(&setting)) {
+                return kept.path;
+            }
+            last.looks += 1;
+            let number = last.looks;
+            drop(last);
+            let started = Instant::now();
             let now = (self.choose)(&setting);
+            let slow = SlowMiss::of(&setting, &now, started.elapsed());
             // Saved again during a slow look: its answer is out of date.
             if self.live.snapshot().as_ref() == Some(&setting) {
-                break (number, now);
+                break (number, now, slow);
             }
         };
         let mut last = lock_or_recover(&self.last);
@@ -387,6 +460,11 @@ impl FfmpegInUse {
             return last.path.clone();
         }
         last.taken = number;
+        let was_slow = last
+            .slow
+            .as_ref()
+            .is_some_and(|s| s.answer(&s.setting).is_some());
+        last.slow = slow.clone();
         let differs = match last.known.replace(now.clone()) {
             Some(before) => before != now,
             None => now.path != last.path,
@@ -399,6 +477,12 @@ impl FfmpegInUse {
                 old,
                 now: now.clone(),
             });
+        }
+        // Renders that waited side by side found the same: said by the first.
+        let newly_slow = !was_slow && last.slow.is_some();
+        drop(last);
+        if newly_slow && let Some(slow) = &slow {
+            slow.log();
         }
         now.path
     }
@@ -673,6 +757,77 @@ mod tests {
         let change = lock_or_recover(&batch.last).unsaid.take().expect("one");
         assert_eq!(change.now.missing, Some(existing_file()));
         assert_eq!(lock_or_recover(&batch.last).path, "C:/bundled/ffmpeg.exe");
+    }
+
+    /// A drive that takes its time to say "not there" is asked once, by the
+    /// first render; the ones after it take that answer, and it is said once.
+    #[tokio::test]
+    async fn a_slow_miss_is_not_waited_for_again() {
+        static LOOKS: AtomicUsize = AtomicUsize::new(0);
+        let (_, _, mut batch) = started(Some(Some(existing_file())), "ffmpeg");
+        batch.choose = |_| {
+            LOOKS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(SLOW_LOOK);
+            choose_with(&Some(GONE.into()), "C:/bundled/ffmpeg.exe", &none_on_path)
+        };
+        let said = AtomicUsize::new(0);
+        for _ in 0..4 {
+            assert_eq!(next_render(&batch, &said).await, "C:/bundled/ffmpeg.exe");
+        }
+        assert_eq!(LOOKS.load(Ordering::SeqCst), 1);
+        assert_eq!(said.load(Ordering::SeqCst), 1);
+    }
+
+    /// Only a slow miss with another FFmpeg to run is kept: not a quick one,
+    /// not a pick that was found, not one whose renders fail anyway.
+    #[test]
+    fn only_a_slow_miss_with_another_ffmpeg_is_kept() {
+        let setting = Some(GONE.to_string());
+        let miss = choose_with(&setting, "C:/bundled/ffmpeg.exe", &none_on_path);
+        let quick = SLOW_LOOK - Duration::from_millis(1);
+        assert!(SlowMiss::of(&setting, &miss, SLOW_LOOK).is_some());
+        assert!(SlowMiss::of(&setting, &miss, quick).is_none());
+        let no_other = choose_with(&setting, "ffmpeg", &none_on_path);
+        assert!(SlowMiss::of(&setting, &no_other, SLOW_LOOK).is_none());
+        let picked = Some(existing_file());
+        let found = choose_with(&picked, "C:/bundled/ffmpeg.exe", &none_on_path);
+        assert!(SlowMiss::of(&picked, &found, SLOW_LOOK).is_none());
+    }
+
+    /// A kept answer ends with its time, so a drive that is back is used
+    /// again, and with another pick in Settings.
+    #[test]
+    fn a_kept_miss_ends_with_its_time_or_another_pick() {
+        let setting = Some(GONE.to_string());
+        let miss = choose_with(&setting, "C:/bundled/ffmpeg.exe", &none_on_path);
+        let (live, _, batch) = started(Some(setting.clone()), "ffmpeg");
+        let keep = |until| {
+            let kept = SlowMiss {
+                until,
+                ..SlowMiss::of(&setting, &miss, SLOW_LOOK).unwrap()
+            };
+            lock_or_recover(&batch.last).slow = Some(kept);
+        };
+        let looks = || lock_or_recover(&batch.last).looks;
+        keep(Instant::now() + KEEP_SLOW_MISS);
+        assert_eq!(batch.look(), "C:/bundled/ffmpeg.exe");
+        assert_eq!(looks(), 0, "the kept answer");
+        live.saved(&Some(existing_file()));
+        assert_eq!(batch.look(), existing_file());
+        assert_eq!(looks(), 1, "another pick");
+        live.saved(&setting);
+        keep(Instant::now());
+        batch.look();
+        assert_eq!(looks(), 2, "its time is over");
+    }
+
+    /// The log names the file that runs, not the bare `ffmpeg`.
+    #[test]
+    fn a_choice_is_shown_by_its_file_where_that_is_known() {
+        let found = |name: &str| (name == "ffmpeg").then(|| "C:/tools/ffmpeg.exe".to_string());
+        let fallback = choose_with(&Some(GONE.into()), "ffmpeg", &found);
+        assert_eq!(fallback.shown(), "C:/tools/ffmpeg.exe");
+        assert_eq!(choose_with(&None, "ffmpeg", &found).shown(), "ffmpeg");
     }
 
     /// Every render asks, so PATH is not walked for an answer nothing uses.
