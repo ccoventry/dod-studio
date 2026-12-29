@@ -69,11 +69,6 @@ html.new-ui .modal > .find-by-player > .find-by-player-footer {
   background: var(--panel);
 }
 
-/* Setup's box has a head, a body and a foot with room of their own. */
-html.new-ui .modal > .setup-modal-content {
-  padding: 0;
-}
-
 html.new-ui .modal > .modal-content h2 {
   margin: 0 0 8px;
   font-size: 20px;
@@ -137,17 +132,6 @@ html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn {
   color: var(--text);
 }
 
-/* Setup's Skip is a link. */
-html.new-ui .modal .modal-content button.setup-skip {
-  min-height: 0;
-  padding: 4px 0;
-  font-weight: 400;
-}
-
-html.new-ui .modal .modal-content button.setup-skip:hover:not(:disabled) {
-  background: none;
-}
-
 html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -201,7 +185,7 @@ html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
   scroll-padding-block: 4px;
 }
 
-html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list, .setup-content) {
+html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list) {
   scroll-padding-block: 9px;
 }
 

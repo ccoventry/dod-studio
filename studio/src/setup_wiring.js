@@ -58,8 +58,8 @@ export function createSetup({
     hlPath: '', hlaePath: '', targetDrives: [], renderExportDirs: [],
     demoCount: 0, pinnedFolders: [], ffmpegUsable: null,
   };
-  // A slow refresh must not overwrite a newer one's answer.
-  let generation = 0;
+  // A slow refresh must not overwrite a newer one's answer, and answers with it.
+  let latest = null;
 
   // Each folder with the drive its line names, past a junction (#2056), and
   // its free space.
@@ -142,12 +142,14 @@ export function createSetup({
     return checklist;
   }
 
-  async function refresh() {
-    const mine = ++generation;
-    const next = await gather();
-    if (mine !== generation) return setupChecklist(snapshot);
-    snapshot = next;
-    return draw();
+  function refresh() {
+    const mine = gather().then((next) => {
+      if (mine !== latest) return latest;
+      snapshot = next;
+      return draw();
+    });
+    latest = mine;
+    return mine;
   }
 
   // Configuration's own fields, so both Browse buttons share a start.
@@ -309,12 +311,13 @@ export function createSetup({
    *  window opens on that step so the user sees what was picked. */
   async function start() {
     const prefilled = await prefillSingleInstall().catch(() => false);
-    const checklist = await refresh();
-    if (!shouldOpenSetupAtLaunch(checklist, setupDismissed)) return;
+    await refresh();
+    // Not when it was opened from the menu meanwhile, or is done or skipped since.
+    const wanted = () => !win.isOpen() && shouldOpenSetupAtLaunch(setupChecklist(snapshot), setupDismissed);
     // One start-up window at a time: a question that came first (OBS left recording,
     // interrupted renders) is answered first, and Setup would open beneath or over it.
-    while (isAnyDialogOpen()) await waitMs(TURN_POLL_MS);
-    openWindow(prefilled ? stepIndex('hl') : checklist.nextIndex);
+    while (wanted() && isAnyDialogOpen()) await waitMs(TURN_POLL_MS);
+    if (wanted()) openWindow(prefilled ? stepIndex('hl') : setupChecklist(snapshot).nextIndex);
   }
 
   return { refresh, start, isDismissed: () => setupDismissed, isOpen: () => win.isOpen() };

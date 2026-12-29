@@ -228,6 +228,22 @@ describe('createRescanRecent', () => {
     expect(rescanOfferSettings()).toEqual({ rescan_offered_for: '' });
   });
 
+  it('waits for another window to close first, without using up the offer meanwhile', async () => {
+    let open = true;
+    let looks = 0;
+    const { app, reads, rr } = make({
+      dialogOpen: () => open,
+      wait: async () => {
+        expect(app.persistAppSettings).not.toHaveBeenCalled();
+        looks += 1;
+        open = looks < 2;
+      },
+    });
+    await rr.offerAfterUpdate();
+    expect(looks).toBe(2);
+    expect(reads).toEqual(['D:/p/a.json', 'D:/p/b.json']);
+  });
+
   it('does not start while the queue is scanning: that scan would land in the session it opens', async () => {
     const { reads, rr } = make({ isScanning: () => true });
     expect(await rr.offer()).toBe(null);

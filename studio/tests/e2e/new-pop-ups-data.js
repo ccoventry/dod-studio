@@ -46,8 +46,9 @@ const SETTING_VALUES = {
 };
 
 /** Boots the shell with three demos queued. `on` is the new look's switch; `slow` is
- *  how many ms a command takes to answer, by its name. */
-export async function bootPopUps(page, { on = true, settings = {}, recovery = null, orphan = null, slow = {} } = {}) {
+ *  how many ms a command takes to answer, by its name; `project` the text of every
+ *  project file, all of them on disk. */
+export async function bootPopUps(page, { on = true, settings = {}, recovery = null, orphan = null, project = null, slow = {} } = {}) {
   await page.addInitScript(([list, options, reportFiles, notes, values, found]) => {
     window.__mockInvokeHandlers = {
       get_settings: () => ({
@@ -61,8 +62,6 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       queue_match_groups: () => ({ demos: [], matches: [] }),
       scan_demo_folders: () => [],
       diagnose_executable_paths: ({ paths }) => paths.map((p) => (p ? 'ok' : 'empty')),
-      list_game_folders: () => ['dod', 'dod_movies'],
-      game_folder_language_file: () => null,
       check_engine_processes: () => false,
       steam_state: () => 'ready',
       combine_plan: ({ clips }) => ({ stream_copy: true, total_secs: clips.length * 17, clips: clips.map((path) => ({ path, width: 2560, height: 1440, fps: '120' })) }),
@@ -75,13 +74,14 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       discard_ready_report: () => null,
       release_history: () => ({ releases: [{ tag: 'v0.2.0', name: 'DoD Studio v0.2.0', prerelease: false, published_at: '2026-10-22T07:55:25Z', body: notes }], from_cache: false, error: null }),
       ...(options.recovery ? { check_render_autosave: () => options.recovery } : {}),
+      ...(options.project ? { load_project_session: () => options.project, files_exist: ({ paths }) => paths.map(() => true) } : {}),
       ...(options.orphan ? { obs_check_orphan: () => options.orphan } : {}),
     };
     for (const [command, ms] of Object.entries(options.slow)) {
       const answer = window.__mockInvokeHandlers[command];
       window.__mockInvokeHandlers[command] = (args) => new Promise((resolve) => { setTimeout(() => resolve(answer(args)), ms); });
     }
-  }, [demos(), { on, settings, recovery, orphan, slow }, REPORT_FILES, NOTES, SETTING_VALUES, FOUND]);
+  }, [demos(), { on, settings, recovery, orphan, project, slow }, REPORT_FILES, NOTES, SETTING_VALUES, FOUND]);
   await page.route('**/release_notes.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: NOTES }));
   await page.goto('/index.html');
   await waitForBoot(page);
@@ -218,12 +218,6 @@ export const POP_UPS = {
     await page.locator('#report-send-btn').click();
     await page.locator('#report-ready').waitFor();
   }],
-  // Its longest usual first step: Steam's own install with its dod folder.
-  setup: ['#setup-modal', async (page) => {
-    await press('#setup-menu-btn')(page);
-    await page.locator('#setup-steps li').first().click();
-    await page.locator('#setup-hl-play-warning').waitFor();
-  }, { settings: { hl_path: 'C:/Steam/steamapps/common/Half-Life/hl.exe' } }],
 };
 
 /** Opens `name` and answers its window. */

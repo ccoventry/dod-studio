@@ -1657,8 +1657,8 @@ button.danger-btn {
 }
 
 /* The unsaved-changes prompt: closing Studio asks it whatever is open, that
-   question included. Under a themed confirm, which its Save may open, but over one
-   that was open already (drawOverQuestion in themed_confirm.js). */
+   question included. Under a themed confirm that opens after it, but over one that
+   was open already (drawOverQuestion in themed_confirm.js). */
 #unsaved-changes-modal {
   z-index: 1070;
 }

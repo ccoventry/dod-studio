@@ -105,7 +105,7 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
       await expect(box).toHaveCSS('border-radius', '16px');
       // Find by Player's and Needs attention's last buttons bring their own room.
       const lastButtonsStay = ['findByPlayer', 'foundByPlayer', 'needsAttention'].includes(name);
-      if (name !== 'setup') await expect(box).toHaveCSS('padding', lastButtonsStay ? '24px 24px 0px' : '24px');
+      await expect(box).toHaveCSS('padding', lastButtonsStay ? '24px 24px 0px' : '24px');
       expect((await filledButtons(popUp)).length).toBeLessThanOrEqual(1);
       // Again with its lists full, by keyboard.
       expect(await fillLists(popUp) > 0).toBe(LISTS.includes(name));
@@ -136,14 +136,6 @@ test('the check by keyboard sees a ring that a list cuts, and a control under a 
   const found = (await keyboardTrouble(popUp)).join('\n');
   expect(found).toMatch(/ring of BUTTON find-by-player-remove is cut at the left, top/);
   expect(found).toMatch(/INPUT find-by-player-row-cb is (covered by|under) TH/);
-});
-
-test('Setup’s long first step is whole by keyboard in a very low window', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 420 });
-  await bootFor(page, 'setup');
-  const popUp = await openPopUp(page, 'setup');
-  expect(await popUp.locator('.setup-content').evaluate((step) => step.scrollHeight > step.clientHeight)).toBe(true);
-  expect(await keyboardTrouble(popUp)).toEqual([]);
 });
 
 /** Expects a window's last buttons whole inside its box and on screen. */
@@ -369,8 +361,9 @@ const linkInProtectedFolder = (page) => page.evaluate(async () => {
 });
 
 test('the administrator question opens over Setup, and its yes asks Windows', async ({ page }) => {
-  await bootFor(page, 'setup');
-  await openPopUp(page, 'setup');
+  await bootPopUps(page);
+  await page.evaluate(() => document.querySelector('#setup-menu-btn').click());
+  await expect(page.locator('#setup-step-title')).toBeVisible();
   await linkInProtectedFolder(page);
   const asked = page.locator('#themed-confirm-modal');
   await expect(asked.locator('h2')).toHaveText('Administrator rights needed');
@@ -380,7 +373,7 @@ test('the administrator question opens over Setup, and its yes asks Windows', as
 });
 
 test('with the new look off the administrator question is Windows’ box', async ({ page }) => {
-  await bootFor(page, 'setup', { on: false });
+  await bootPopUps(page, { on: false });
   await linkInProtectedFolder(page);
   await expect.poll(async () => (await windowsBoxes(page)).map((box) => box.title)).toEqual(['Administrator rights needed']);
   await expect(page.locator('#themed-confirm-modal')).toBeHidden();

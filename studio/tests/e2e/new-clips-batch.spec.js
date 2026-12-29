@@ -2,7 +2,7 @@
 // over the list and each clip's place in it while it runs, and what came of it after. The
 // real app shell with a project open; the backend's events are sent by hand.
 import { test, expect } from './fixtures.js';
-import { bootClips, job, makeDemos, makeProject, sendJobs, uid } from './new-clips-page-data.js';
+import { bootClips, job, makeDemos, makeProject, sendJobs, uid, openMenu } from './new-clips-page-data.js';
 import { emit, endBatch, goTo, startBatch, status, TICKS } from './new-clips-batch-data.js';
 
 const strip = (page) => page.locator('.clips-strip');
@@ -253,7 +253,7 @@ test('when it ends, one line says what came of it, shows the failed ones and cap
   await expect(page.locator('.clip-item')).toHaveCount(8);
 
   // The partial take can be looked at.
-  await page.locator('.clip-item').filter({ hasText: FOURTH }).locator('.clip-more').click();
+  await openMenu(page.locator('.clip-item').filter({ hasText: FOURTH }));
   await expect(page.locator('.context-menu-item').filter({ hasText: 'Open take folder' })).not.toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
 

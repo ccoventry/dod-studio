@@ -61,7 +61,7 @@ function cancelOnEscape(e) {
 /** Draws `dialog`, a `.modal` element about to open, over the question that is open, if
  *  one is. The question is otherwise over every dialog (styles.css), and closing Studio
  *  asks about unsaved changes whatever is up: underneath it that couldn't be answered.
- *  A question that opens later, as the dialog's own Save may ask, is on top again. */
+ *  A question that opens later is on top again. */
 export function drawOverQuestion(dialog) {
   drawnOver?.classList.toggle('over-question', false);
   drawnOver = pendingResolve ? dialog : null;
@@ -99,10 +99,12 @@ function resolveAndClose(result) {
  * `replacedAnswer`: what the promise resolves to when another themedConfirm
  * takes this one's place. Left out, it then never settles
  * (themed_confirm_turn.js asks again instead).
+ * `redraw`: the open question again with more in it (themed_confirm_merge.js),
+ * so a dialog drawn over it stays there.
  */
-export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, replacedAnswer } = {}) {
+export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, replacedAnswer, redraw = false } = {}) {
   if (pendingResolve && pendingReplacedAnswer !== undefined) pendingResolve(pendingReplacedAnswer);
-  drawOverQuestion(null);
+  if (!redraw) drawOverQuestion(null);
   pendingReplacedAnswer = replacedAnswer;
   if (titleEl) titleEl.textContent = title || STRINGS.THEMED_CONFIRM_MODAL.TITLE_DEFAULT;
   if (messageEl) messageEl.textContent = message;

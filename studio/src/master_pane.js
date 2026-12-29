@@ -8,6 +8,7 @@ import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
 import { groupPlayers } from './player_filter.js';
 import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
+import { isPageCovered } from './nav.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { STRINGS } from './strings.js';
 import { overLimitBadge } from './packet_entity_limit.js';
@@ -459,7 +460,9 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
-    if (activeTab !== 'workspace' || isAnyDialogOpen()) return;
+    if (activeTab !== 'workspace' || isAnyDialogOpen() || isPageCovered()) return;
+    // A field of Configuration or Render keeps its arrows: a list's choice, a number's step.
+    if (e.target?.closest?.(':is(#export-config-panel, #render-studio-panel) :is(select, input, textarea)')) return;
 
     // Group header lines (#685, #823) are not demos, so the arrows step over them.
     const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header)'));
