@@ -14,6 +14,7 @@ mod lanes;
 mod md5;
 pub mod messages;
 pub mod repair;
+mod save_lock;
 pub mod test_demos;
 #[cfg(test)]
 mod test_support;
@@ -28,7 +29,7 @@ pub use folder_backup::{
     BackupSearch, Checksums, Damaged, DemoStatus, DifferentFile, FolderBackups, FolderCopy,
     Likeness, find_folder_backups,
 };
-pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry, new_id};
+pub use key_cache::{Analysed, ArchiveEntry, Changes, KeyCache, KeyEntry, new_id};
 pub use keys::{
     ContentHashes, Stamp, canonical_unopened, content_hashes, get_file_key, stamp, stamp_unopened,
     tail_hash,

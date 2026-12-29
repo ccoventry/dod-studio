@@ -632,3 +632,82 @@ fn a_check_keeps_the_mark_of_a_demo_in_the_cloud_that_went_bad() {
         assert_eq!(found.demos[0].different, good);
     }
 }
+
+/// `path` as Studio's analysis of it leaves it.
+fn analyse(cache: &mut KeyCache, path: &Path, md5: Md5) {
+    let (canonical, stamp) = (canonical_unopened(path), stamp_unopened(path).unwrap());
+    let hashes = content_hashes(path).unwrap();
+    cache.remember_analysed(&canonical, (stamp, None), hashes, md5);
+}
+
+/// The analysis stands for the demo, never for its backup: Windows may have had
+/// that one's bytes in memory still.
+#[test]
+fn an_analysed_demo_needs_no_read_and_its_backup_does() {
+    let f = Folders::new("analysed");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    analyse(&mut cache, &demo[0], md5('a'));
+    analyse(&mut cache, &copy[0], md5('a'));
+    let found = |cache: &mut KeyCache| by_checksum(&find(&demo, &copy, &[], cache));
+    assert_eq!(found(&mut cache), [(Likeness::Ends, false)]);
+    remember(&mut cache, &copy[0], md5('a'));
+    assert_eq!(found(&mut cache), [(Likeness::Whole, false)]);
+
+    // Against the checksum its cloud drive tells of the copy, analysed or not.
+    let mut cache = KeyCache::default();
+    analyse(&mut cache, &demo[0], md5('a'));
+    analyse(&mut cache, &copy[0], md5('a'));
+    let mut told = |digit| {
+        let checksum = |_: &Path| Some(md5(digit));
+        by_checksum(&find_told(&demo, &copy, &copy, &checksum, &mut cache))
+    };
+    assert_eq!(told('a'), [(Likeness::Whole, true)]);
+    assert_eq!(told('b'), []);
+}
+
+/// What proves no backup can still tell that a file is none.
+#[test]
+fn a_file_analysed_as_another_demo_is_no_copy() {
+    let f = Folders::new("analysed_other");
+    let whole = demo_of(1);
+    let mut damaged = whole.clone();
+    let middle = damaged.len() / 2;
+    damaged[middle] ^= 1;
+    let demo = [f.write("demos/a.dem", &whole)];
+    let copy = [f.write("backup/a.dem", &damaged)];
+    for cloud in [&[][..], &copy] {
+        let mut cache = KeyCache::default();
+        analyse(&mut cache, &demo[0], md5('a'));
+        assert_ne!(by_checksum(&find(&demo, &copy, cloud, &mut cache)), []);
+        analyse(&mut cache, &copy[0], md5('b'));
+        assert_eq!(by_checksum(&find(&demo, &copy, cloud, &mut cache)), []);
+    }
+}
+
+/// Two accounts of Google Drive's can show one file, and an analysis reads it
+/// through either.
+#[test]
+fn a_demo_analysed_from_the_cloud_is_not_its_own_backup() {
+    let f = Folders::new("analysed_in_cloud");
+    let demo = [f.write("one/a.dem", &demo_of(1))];
+    let copy = [f.write("other/a.dem", &demo_of(1))];
+    let cloud = [demo[0].clone(), copy[0].clone()];
+    let found = |checksum, cache: &mut KeyCache| {
+        by_checksum(&find_told(&demo, &copy, &cloud, &|_| checksum, cache))
+    };
+    for checksum in [None, Some(md5('a'))] {
+        let mut cache = KeyCache::default();
+        analyse(&mut cache, &demo[0], md5('a'));
+        analyse(&mut cache, &copy[0], md5('a'));
+        assert_eq!(found(checksum, &mut cache), [(Likeness::SizeOnly, false)]);
+        // Nor where the other one was read whole.
+        let (canonical, stamp) = (
+            canonical_unopened(&copy[0]),
+            stamp_unopened(&copy[0]).unwrap(),
+        );
+        cache.remember_contents(&canonical, stamp, content_hashes(&copy[0]).unwrap());
+        assert_eq!(found(checksum, &mut cache), [(Likeness::SizeOnly, false)]);
+    }
+}

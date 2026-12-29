@@ -1,11 +1,14 @@
 //! The text the repair (#15) shows, for the `--repair` command line and for
-//! Studio's Demo Auditor, which passes these through. One place per line, per
-//! CLAUDE.md's strings rule (#237).
+//! Studio's Demo Auditor, which passes these through, and why its memory of
+//! files was not saved. One place per line, per CLAUDE.md's strings rule (#237).
 
 use std::fmt::Display;
 
 use analysis::integrity::clock;
 use analysis::repair::{Hole, Refusal, RepairReport};
+
+/// Why the memory of files (`audit_keys.json`) wasn't saved: `save_lock`.
+pub const SAVING_ELSEWHERE: &str = "another Studio is saving it";
 
 pub fn cannot_read(path: &str, err: impl Display) -> String {
     format!("{path}: cannot read the file: {err}")

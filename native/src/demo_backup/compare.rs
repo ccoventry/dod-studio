@@ -1,7 +1,8 @@
 //! Comparing demos with their backups in full (#1331). A scan matches a copy that
 //! Studio didn't make by its size, start and end, and damage between those
-//! wouldn't show. Here both files are read from start to end; a demo is backed
-//! up for sure once one of its copies has every byte the same.
+//! wouldn't show. Here all of both files is compared: the copy is read from start
+//! to end, and the demo too unless Studio's analysis of it had all of it in
+//! memory. A demo is backed up for sure once one of its copies has every byte the same.
 //!
 //! What was read is remembered (`KeyCache`), so the next scan knows it, and an
 //! unchanged file isn't read again. But a drive can spoil a file and leave its
@@ -485,7 +486,8 @@ impl CompareJob<'_, '_> {
             let Some(&(stamp, full)) = self.told_same.get(path) else {
                 continue;
             };
-            let read = entry_of(path, self.tools.cache).and_then(|entry| entry.full);
+            let entry = entry_of(path, self.tools.cache);
+            let read = entry.and_then(|entry| entry.full_of_demo());
             if read.is_some() && read != full {
                 let name = canonical_unopened(path);
                 self.tools.cache.forget_contents(&name, Some(stamp));
@@ -601,7 +603,7 @@ impl CompareJob<'_, '_> {
     fn md5_before(&self, path: &Path) -> Option<Md5> {
         match self.read_now.get(path) {
             Some(read) => read.md5_before,
-            None => md5_of_held(&entry_of(path, self.tools.cache)?),
+            None => entry_of(path, self.tools.cache)?.md5_held_before(),
         }
     }
 
@@ -696,7 +698,7 @@ impl CompareJob<'_, '_> {
                 }
             }
             (None, there) => {
-                let known = self.known(demo);
+                let known = self.known_demo(demo);
                 let original = self.md5_of(demo, known, of_demo).map_err(|e| match e {
                     CompareError::Read(e) => NotCompared::for_the_demo(gone_or(e, demo_root)),
                     // A copy that is here can still be compared by reading.
@@ -744,11 +746,11 @@ impl CompareJob<'_, '_> {
         // It held what the other one does, and has another checksum.
         let is_another = entry
             .as_ref()
-            .is_some_and(|e| [e.full, e.held_before()].contains(&now.full));
+            .is_some_and(|e| [e.full_of_demo(), e.held_before()].contains(&now.full));
         let read_was_told = self.md5_before(read) == Some(told_now.md5);
         // By its own MD5, or as the other one was when it had that MD5.
         let is_as_told = entry.is_some_and(|e| {
-            let is_as_read_was = e.full.is_none() || e.full == self.before(read);
+            let is_as_read_was = [None, self.before(read)].contains(&e.full_of_demo());
             e.md5 == Some(told_now.md5) || (read_was_told && is_as_read_was)
         });
         let canonical = canonical_unopened(told);
@@ -806,7 +808,7 @@ impl CompareJob<'_, '_> {
             ..of_copy
         };
         self.note_reading(demo)?;
-        let original = match self.known(demo) {
+        let original = match self.known_demo(demo) {
             Some(known) => Ok(known),
             None => self.read(demo, of_demo, false),
         };
@@ -839,6 +841,17 @@ impl CompareJob<'_, '_> {
             (original.hashes, there.hashes),
             (self.before(demo), self.before(copy)),
         )))
+    }
+
+    /// [`Self::known`] of the demo itself: an analysis had all of it in memory.
+    /// As in the scan (`find_folder_backups`) that says nothing of one in the
+    /// cloud, which can be its copy by another account.
+    fn known_demo(&mut self, demo: &Path) -> Option<ReadWhole> {
+        let is_read_now = self.read_now.contains_key(demo);
+        if self.tools.again || is_read_now || (self.tools.in_cloud)(demo) {
+            return self.known(demo);
+        }
+        ReadWhole::remembered_demo(demo, self.tools.cache)
     }
 
     /// [`Self::known`] of a copy of `demo`. One that isn't what it was may have
@@ -1012,11 +1025,6 @@ impl CompareJob<'_, '_> {
 /// What is remembered of the file at `path`, if it is as it was then.
 fn entry_of(path: &Path, cache: &KeyCache) -> Option<KeyEntry> {
     cache.sure_entry(&canonical_unopened(path), stamp_unopened(path)?)
-}
-
-/// The MD5 of what `entry`'s file held when it was good, as far as is known.
-fn md5_of_held(entry: &KeyEntry) -> Option<Md5> {
-    entry.md5.filter(|_| entry.held_before() == entry.full)
 }
 
 /// What to say of `copy`, whose contents aren't its demo's (`now`: the demo's

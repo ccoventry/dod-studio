@@ -69,7 +69,7 @@ export const BACKUPS_STRINGS = {
     },
     COMPARE_BUTTON: 'Compare in Full',
     compareButton: (n) => `Compare ${counted(n, 'Demo', 'Demos')} in Full`,
-    COMPARE_TITLE: 'Reads the demos that look backed up, those that went bad, and their copies from start to end, to be sure they are the same. Of a copy that is only in Google Drive it asks the checksum Drive keeps, so nothing is downloaded. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    COMPARE_TITLE: 'Reads the demos that look backed up, those that went bad, and their copies from start to end, to be sure they are the same. A demo that Studio read whole before is not read again. Of a copy that is only in Google Drive it asks the checksum Drive keeps, so nothing is downloaded. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     AGAIN_BUTTON: 'Read Backups Again',
     againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
     AGAIN_TITLE: 'Reads every backed up demo and all its copies again from start to end, to find a file that went bad since. Of a file that is only in Google Drive it asks the checksum Drive keeps; others that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',

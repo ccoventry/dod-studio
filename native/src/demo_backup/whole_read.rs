@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hl_demo_auditor::{
-    ContentHasher, ContentHashes, KeyCache, Md5, Md5Reader, Stamp, canonical_unopened,
+    ContentHasher, ContentHashes, KeyCache, KeyEntry, Md5, Md5Reader, Stamp, canonical_unopened,
     stamp_unopened,
 };
 
@@ -171,21 +171,38 @@ impl ReadWhole {
     /// it was then. Not of one that went bad: repaired, it has the same size and
     /// time.
     pub(super) fn remembered(path: &Path, cache: &KeyCache) -> Option<Self> {
+        Self::remembered_by(path, cache, |entry| (entry.full, entry.md5))
+    }
+
+    /// [`Self::remembered`] of a demo that is compared with its backups: it may
+    /// also have been analysed (`KeyEntry::full_of_demo`).
+    pub(super) fn remembered_demo(path: &Path, cache: &KeyCache) -> Option<Self> {
+        Self::remembered_by(path, cache, |entry| {
+            (entry.full_of_demo(), entry.md5_of_demo())
+        })
+    }
+
+    fn remembered_by(
+        path: &Path,
+        cache: &KeyCache,
+        found: impl Fn(&KeyEntry) -> (Option<u64>, Option<Md5>),
+    ) -> Option<Self> {
         let stamp = stamp_unopened(path)?;
         let entry = cache.sure_entry(&canonical_unopened(path), stamp)?;
         if entry.went_bad {
             return None;
         }
+        let (full, md5) = found(&entry);
         let hashes = ContentHashes {
             size: entry.size,
             head: entry.head,
             tail: entry.tail?,
-            full: entry.full?,
+            full: full?,
         };
         Some(Self {
             stamp,
             hashes,
-            md5: entry.md5,
+            md5,
             from_memory: false,
         })
     }

@@ -4,7 +4,7 @@ use super::*;
 use crate::demo_backup::compare::{CompareTools, ReadFile, compare_demos_with};
 use crate::demo_backup::whole_read::{ReadError, ReadWhole};
 use crate::shared::partial_copy::CHUNK_BYTES;
-use hl_demo_auditor::{Md5, Md5Reader};
+use hl_demo_auditor::{Md5, Md5Reader, canonical_unopened, stamp_unopened};
 
 /// `long_demo(1)` with one byte changed that neither its start nor its end has.
 fn damaged() -> Vec<u8> {
@@ -2442,4 +2442,174 @@ fn an_older_read_of_a_copy_is_no_proof_once_drive_tells_another_checksum() {
         hl_demo_auditor::stamp_unopened(&copy).unwrap(),
     );
     assert_eq!(entry.and_then(|entry| entry.full), None);
+}
+
+/// `path` as Studio's analysis of it leaves it in Studio's memory.
+fn analyse(f: &Folders, path: &Path) {
+    let hashes = hl_demo_auditor::content_hashes(path).unwrap();
+    let stamp = stamp_unopened(path).unwrap();
+    let mut cache = audit_keys::load(&f.cache_file());
+    let md5 = md5_of(&fs::read(path).unwrap());
+    let canonical = canonical_unopened(path);
+    let volume = crate::sys::volume::serial_of(canonical.parent().unwrap());
+    cache.remember_analysed(&canonical, (stamp, volume), hashes, md5);
+    audit_keys::save(&mut cache, &f.cache_file());
+}
+
+/// The compare reads only what no analysis can stand for: the copy.
+#[test]
+fn a_demo_that_was_analysed_is_not_read_for_its_copies() {
+    let chunks = long_demo(1).len().div_ceil(CHUNK_BYTES);
+    for (tag, copy_holds, is_in_cloud, expected, reads) in [
+        ("here", long_demo(1), false, Found::Same, chunks),
+        ("damaged", damaged(), false, Found::Different, chunks),
+        ("told", long_demo(1), true, Found::Same, 0),
+        ("told_other", long_demo(3), true, Found::Different, 0),
+    ] {
+        let f = Folders::new(&format!("compare_analysed_{tag}"));
+        let demo = f.write("demos/a.dem", &long_demo(1));
+        let copy = f.write("backup/a.dem", &copy_holds);
+        analyse(&f, &demo);
+        analyse(&f, &copy);
+        let mut steps = 0;
+        let report = compare_in_cloud(
+            &f,
+            &[with_copies(&demo, &[&copy])],
+            Answer::Apart,
+            (&mut |path| is_in_cloud && path == copy, &mut |_| {
+                Some(md5_of(&copy_holds))
+            }),
+            &AtomicBool::new(false),
+            &mut |_| steps += 1,
+        );
+        assert_eq!(found(&report), [expected], "{tag}");
+        // One when it starts and one at its end.
+        assert_eq!(steps, 1 + reads + 1, "{tag}");
+    }
+}
+
+/// The demo in the cloud, its backup here: that one is read, whatever an
+/// analysis found of it.
+#[test]
+fn an_analysed_copy_of_a_demo_in_the_cloud_is_read() {
+    let f = Folders::new("compare_analysed_copy");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    analyse(&f, &demo);
+    analyse(&f, &copy);
+    let mut steps = 0;
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |path| path == demo, &mut |_| {
+            Some(md5_of(&long_demo(1)))
+        }),
+        &AtomicBool::new(false),
+        &mut |_| steps += 1,
+    );
+    assert_eq!(found(&report), [Found::Same]);
+    assert_eq!(steps, 1 + long_demo(1).len().div_ceil(CHUNK_BYTES) + 1);
+}
+
+/// An analysis of a demo that is only in the cloud by now opens no way to
+/// download it again.
+#[test]
+fn a_demo_in_the_cloud_that_was_only_analysed_is_not_read() {
+    let f = Folders::new("compare_analysed_freed");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    analyse(&f, &demo);
+    let mut steps = 0;
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |path| path == demo, &mut |_| None),
+        &AtomicBool::new(false),
+        &mut |_| steps += 1,
+    );
+    assert_eq!((report.compared, report.failed.len()), (vec![], 1));
+    assert!(report.failed[0].why.contains("only in the cloud"));
+    // One when it starts and one at its end.
+    assert_eq!(steps, 2);
+}
+
+/// Two accounts of Google Drive's that show one file, where the drive tells its
+/// checksum only by one of them.
+#[test]
+fn a_demo_analysed_from_the_cloud_is_not_the_same_as_itself() {
+    let f = Folders::new("compare_analysed_in_cloud");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let mut cache = audit_keys::load(&f.cache_file());
+    let read = ReadWhole::of(&demo, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    read.remember(&demo, &mut cache);
+    audit_keys::save(&mut cache, &f.cache_file());
+    analyse(&f, &demo);
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |_| true, &mut |path| {
+            (path == copy).then(|| md5_of(&long_demo(1)))
+        }),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!(report.compared, []);
+    assert_eq!(report.failed.len(), 1);
+}
+
+/// The analysis had all of the demo in memory once, so it knows as well as a read
+/// what the demo was. It never stands for reading it again.
+#[test]
+fn an_analysed_demo_that_went_bad_is_told_when_all_are_read_again() {
+    for is_in_cloud in [false, true] {
+        let f = Folders::new(&format!("again_analysed_{is_in_cloud}"));
+        let demo = f.write("demos/a.dem", &long_demo(1));
+        let copy = f.write("backup/a.dem", &long_demo(1));
+        analyse(&f, &demo);
+        analyse(&f, &copy);
+        let pair = [with_copies(&demo, &[&copy])];
+        let compare = |again| {
+            let cloud: InCloud<'_> = (&mut |path| is_in_cloud && path == copy, &mut |_| {
+                Some(md5_of(&long_demo(1)))
+            });
+            let read = &mut ReadWhole::from_drive;
+            let cancel = AtomicBool::new(false);
+            let job = (Answer::Apart, again);
+            compare_job(&f, &pair, job, (cloud, read), &cancel, &mut |_| {})
+        };
+        assert_eq!(found(&compare(false)), [Found::Same]);
+        spoil(&demo, &damaged());
+        // Its size and date are the same, so nothing shows yet.
+        assert_eq!(found(&compare(false)), [Found::Same]);
+        let report = compare(true);
+        assert_eq!(found(&report), [Found::DemoWentBad], "{is_in_cloud}");
+        assert_eq!(report.went_bad, [text(&demo)]);
+        // And the analysis is not gone by any more.
+        assert_eq!(found(&compare(false)), [Found::DemoWentBad]);
+    }
+}
+
+/// Nothing remembered of it counts, but what this job read does.
+#[test]
+fn a_demo_that_went_bad_is_read_once_for_all_its_copies() {
+    let (f, demo, copy) = backed_up_demo("bad_demo_read_once");
+    let copies = ["b", "c"].map(|n| f.write(&format!("backup/{n}.dem"), &long_demo(1)));
+    spoil(&demo, &damaged());
+    let pair = [with_copies(&demo, &[&copy, &copies[0], &copies[1]])];
+    read_again(&f, &pair);
+    let mut reads = 0;
+    let mut read = |path: &Path, cancel: &AtomicBool, on_bytes: &mut dyn FnMut(u64)| {
+        reads += usize::from(path == demo);
+        ReadWhole::from_drive(path, cancel, on_bytes)
+    };
+    let on_disk: InCloud<'_> = (&mut |_| false, &mut |_| None);
+    let cancel = AtomicBool::new(false);
+    let job = (Answer::Apart, false);
+    let report = compare_job(&f, &pair, job, (on_disk, &mut read), &cancel, &mut |_| {});
+    assert_eq!(found(&report), [Found::DemoWentBad; 3]);
+    assert_eq!(reads, 1);
 }
