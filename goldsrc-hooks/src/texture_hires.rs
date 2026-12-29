@@ -640,8 +640,9 @@ fn clean_style(raw: &str) -> Option<String> {
 /// The style cvar's raw text, or `None` if it isn't registered.
 fn style_cvar_bytes() -> Option<&'static [u8]> {
     let cvar = STYLE_CVAR.ptr();
-    // Safety: a cvar_t the engine registered for us and keeps for the
-    // session; its `string` is always a valid C string.
+    // Safety: a cvar_t the engine registered for us and keeps until the
+    // client shuts down, when `ptr` is null; its `string` is always a valid
+    // C string.
     let p = (!cvar.is_null()).then(|| unsafe { (*cvar).string })?;
     (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes())
 }
