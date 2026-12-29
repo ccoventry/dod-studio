@@ -19,6 +19,9 @@ function firstFew(entries, text) {
   return entries.slice(0, NAMED_MAX).map(text).join(', ') + (more > 0 ? ` and ${more} more` : '');
 }
 
+/** How a demo and one that starts the same tell that one of them is damaged. */
+const howTheyDiffer = (endAlike) => (endAlike ? 'start and end the same but differ in between' : 'start the same but end differently');
+
 /** What each part of a highlight's work (covered_demo_work.js's WORK) is called. */
 const WORK_PART_NAMES = {
   mark: 'Review mark', skip: 'tick over the Skip mark', note: 'note', range: 'Kill Range', clipName: 'clip name', status: 'status', tick: 'Skip mark over the tick',
@@ -57,6 +60,13 @@ function movedOrKeptOut({ moved = 0, keptOut = 0 }) {
   return moved > 0 ? ' Your work moved over.' : '';
 }
 
+/** What came along with a switch: "Your 2 marks and 1 note came along." */
+function cameAlong({ marks, notes, moved }) {
+  const said = [marks > 0 && counted(marks, 'mark', 'marks'), notes > 0 && counted(notes, 'note', 'notes')].filter(Boolean).join(' and ');
+  if (said) return ` Your ${said} came along.`;
+  return moved > 0 ? ' Your work came along.' : '';
+}
+
 export const COVERED_DEMOS_STRINGS = {
   // Demos that are copies of others in the project (#1963, queue_covered_demos.js).
   // Each `entries` item is `{ name, keepers }`: the copy's name, and the names
@@ -76,11 +86,12 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording and has all its highlights.`
       : `${entries.length} demos in the project were replaced by the copies you added: ${firstFew(entries, ({ name, keepers }) => `${name} (now ${nameList(keepers)})`)}.`)
       + workNote(work),
-    // Demos just added that start the same as another and end differently (#1972).
+    // Demos just added that start the same as another and end differently (#1972), or
+    // end the same too and differ in between (`endAlike`, #1584).
     eitherDamagedToast: (pairs) => (pairs.length === 1
-      ? `${pairs[0].name} and ${pairs[0].keepers[0]} start the same but end differently, so one of them is a damaged copy. DoD Studio can't tell which, so both are in the queue: keep the one you trust.`
-      : `${pairs.length} demos start the same as another in the queue but end differently, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
-    eitherDamagedLog: (name, other) => `[copies] ${name} and ${other} start the same but end differently: one is a damaged copy, and both stay as the scan can't tell which`,
+      ? `${pairs[0].name} and ${pairs[0].keepers[0]} ${howTheyDiffer(pairs[0].endAlike)}, so one of them is a damaged copy. DoD Studio can't tell which, so both are in the queue: keep the one you trust.`
+      : `${pairs.length} demos start the same as another in the queue but differ later on, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
+    eitherDamagedLog: (name, other, endAlike) => `[copies] ${name} and ${other} ${howTheyDiffer(endAlike)}: one is a damaged copy, and both stay as the scan can't tell which`,
     // Work a damaged demo's scan couldn't match, now on the copy that stays.
     setAsideMovedToast: (n, from, to, leftOut = 0) => `The marks and notes on ${counted(n, 'highlight', 'highlights')} that the last scan of ${from} couldn't match are now on ${to}.${leftOutNote(leftOut)}`,
     setAsideMovedLog: (n, from, to, left) => `[copies] ${from} held work its last scan couldn't match: ${counted(n, 'highlight', 'highlights')} found in ${to}, ${left} still set aside with ${from}`,
@@ -110,6 +121,21 @@ export const COVERED_DEMOS_STRINGS = {
     OFFER_KEEP: 'Keep them',
     KEPT_TOAST: "Kept. You won't be asked about these copies again in this project.",
     removedToast: (n, work) => `Removed ${n} ${n === 1 ? 'copy' : 'copies'} from the project; no file was deleted.${workNote(work)}`,
+    // Switch, on the Demos page, for a demo with a better copy in the project (#1584).
+    KEPT_ONE_TOAST: "Kept. You won't be told about its other copy again in this project.",
+    switchedToast: (name, { marks, notes, more, ...work }) => `Switched to ${name}.${more > 0 ? ` It has ${counted(more, 'more highlight', 'more highlights')}.` : ''}`
+      + cameAlong({ marks, notes, moved: work.moved }) + workNote({ ...work, moved: 0 }),
+    SWITCH_NOTHING: "Nothing was switched: the project doesn't have a better copy of this demo any more.",
+    SWITCH_HELD: 'Not now: a batch or a review is using these demos. You can switch once it has ended.',
+    SWITCH_IN_JOB: 'Not now: this demo is being split or repaired. You can switch once that has ended.',
+    SWITCH_UNREAD: "Nothing was switched: DoD Studio couldn't look at the other copy's file.",
+    switchGone: (name) => `Nothing was switched: the file of ${name} is gone, or changed since it was scanned.`,
+    switchLacksWork: (name, better) => `Nothing was switched: ${name} holds marks or notes from an earlier scan on highlights that ${better} doesn't have.`,
+    SWITCH_UNDO_HELD: 'Not now: a batch, a review, a split or a repair is using these demos. Press Undo once it has ended.',
+    SWITCH_UNDO_GONE: "It can't be undone any more: the demos in the project changed.",
+    switchedLog: (path, better) => `[copies] switched on the Demos page: ${path} left the project for ${better}`,
+    switchUndoneLog: (path, better) => `[copies] switch undone: ${path} is back beside ${better}, with the work as it was`,
+    switchRefusedLog: (path, why) => `[copies] ${path} not switched: ${why}`,
     HELD_TOAST: "Nothing was removed: a batch or a review is using these demos. You'll be asked again when the project is next opened.",
     OFFER_NOTHING_TOAST: 'Nothing was removed: the demos or their files changed while the question was open.',
     // The activity log.

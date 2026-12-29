@@ -21,6 +21,7 @@ import { LOCAL_COPIES_STRINGS } from './strings/local_copies.js';
 import { MISSING_DEMOS_STRINGS } from './strings/missing_demos.js';
 import { HIGHLIGHT_TAGS_STRINGS } from './strings/highlight_tags.js';
 import { HIGHLIGHTS_STRINGS } from './strings/highlights.js';
+import { BETTER_COPY_STRINGS } from './strings/better_copy.js';
 import { COVERED_DEMOS_STRINGS } from './strings/covered_demos.js';
 import { CAPTURE_CONFIG_STRINGS } from './strings/capture_config.js';
 import { CAPTURE_STRINGS } from './strings/capture.js';
@@ -60,6 +61,7 @@ export const STRINGS = {
   ...MISSING_DEMOS_STRINGS,
   ...HIGHLIGHT_TAGS_STRINGS,
   ...HIGHLIGHTS_STRINGS,
+  ...BETTER_COPY_STRINGS,
   ...COVERED_DEMOS_STRINGS,
   ...CAPTURE_CONFIG_STRINGS,
   ...CAPTURE_STRINGS,

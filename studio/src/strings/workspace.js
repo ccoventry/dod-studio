@@ -450,10 +450,11 @@ export const WORKSPACE_STRINGS = {
       const was = last > 0 ? ` (about ${n(last)} last time)` : '';
       return `Looking for demos: ${n(folders)} folder${folders === 1 ? '' : 's'}${was}, ${n(demos)} demo${demos === 1 ? '' : 's'} found`;
     },
-    // Then 64 KB of each, to skip demos already queued and identical copies.
-    keyingLine: (done, total) => {
+    // Then 64 KB of each, to skip demos already queued and identical copies; all of
+    // `whole`, one that looks like another (#1584).
+    keyingLine: (done, total, whole = null) => {
       const n = (x) => Number(x || 0).toLocaleString('en-US');
-      return `Checking which demos are new: ${n(done)} of ${n(total)}`;
+      return `Checking which demos are new: ${n(done)} of ${n(total)}${whole ? `, reading all of ${whole} to tell it from a copy` : ''}`;
     },
     scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
       const parts = [

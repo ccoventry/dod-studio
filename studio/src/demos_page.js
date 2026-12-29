@@ -197,11 +197,12 @@ function keepArrows(undo) {
 
 /**
  * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review
- *   button's count, and persist() saves the settings file.
+ *   button's count, copies.betterOf(demo) says which better copy the project has of a demo
+ *   (queue_covered_demos.js), and persist() saves the settings file.
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   page is already that way.
  */
-export function createDemosPage({ getDemos, reviewMode, persist }) {
+export function createDemosPage({ getDemos, reviewMode, copies, persist }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
 
@@ -246,7 +247,7 @@ export function createDemosPage({ getDemos, reviewMode, persist }) {
       crashed.look(getDemos());
     }
     const look = {
-      ...createDemoCards({ crashedMap: crashed.chipFor }),
+      ...createDemoCards({ crashedMap: crashed.chipFor, betterOf: copies.betterOf }),
       // Once after the draw or the ticks it heard of, however many there were.
       changed({ same }) {
         if (waiting) return;

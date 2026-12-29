@@ -78,8 +78,9 @@ function makeProject(demos) {
   });
 }
 
-/** Boots the shell in the new look with a project of `demos` open and its demo `name` opened. */
-export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE } = {}) {
+/** Boots the shell in the new look with a project of `demos` open and its demo `name` opened.
+ *  `scanned`: they have all that a scan now reads, so Studio doesn't offer to scan them again. */
+export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE, scanned = false } = {}) {
   await bootList(page, { demos: [] });
   await page.evaluate((json) => {
     window.__reviews = [];
@@ -99,9 +100,21 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
     document.querySelector('#load-project-btn').click();
   }, makeProject(demos));
   // The offer to scan the project's demos again.
-  await page.locator('#themed-confirm-cancel-btn').click();
+  if (!scanned) await page.locator('#themed-confirm-cancel-btn').click();
   await page.locator('#master-demo-table-body .demo-card').nth(demos.length - 1).waitFor();
   await openDemo(page, name);
 }
 
 export const openDemo = (page, name) => page.locator('#master-demo-table-body .demo-card').filter({ hasText: name }).locator('.demo-card-file').click();
+
+/** The damaged demo and a whole copy of it on another drive, both as this version scans them. */
+export function makeCopies() {
+  const read = { victims: ['a', 'b', 'c'], spectated: [], shots: [], through: [] };
+  const kills = [[0, 'Bren'], [3, 'Bren'], [5, 'Bren']];
+  const more = { file_key: '200000000-1', lost_directory: false };
+  const damaged = demo(NAMES.DAMAGED, { map: 'dod_kalt', mins: 10 }, [streak(100, kills, { ...read, curation: 'Keep', notes: 'Three on the bridge' })], {
+    ...more, damage: { read_up_to_secs: 600, bytes_unread: 90_000_000, reason: 'a gap' },
+  });
+  const whole = demo('kalt_full.dem', { map: 'dod_kalt', mins: 38 }, [streak(100, kills, read), streak(1500, [[0, 'Garand'], [4, 'Garand']], read)], more);
+  return [damaged, { ...whole, path: 'E:/old league/kalt_full.dem' }];
+}

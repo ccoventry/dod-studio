@@ -72,7 +72,7 @@ const REPAIRED = { repaired: true };
 export const REPAIRABLE_BYTES = 5000 * 30;
 
 /** Whether Repair may bring back part of `demo` that its scan couldn't read. */
-function hasUnreadPart(demo) {
+export function hasUnreadPart(demo) {
   return !!demo.damage && !(demo.damage.bytes_unread < REPAIRABLE_BYTES);
 }
 
@@ -146,7 +146,7 @@ export function piecesOf(demos, all) {
 /** Whether `keeper` can stand in for `demo`: its file is there and was read
  *  to its end, it has no fault `demo` doesn't have, and it isn't one that may
  *  be a damaged copy of `demo`. */
-function canStandIn(keeper, demo, gone) {
+export function canStandIn(keeper, demo, gone) {
   return !gone.has(keeper)
     && !hasUnreadPart(keeper)
     && (!keeper.damage || !!demo.damage)
@@ -156,7 +156,7 @@ function canStandIn(keeper, demo, gone) {
 }
 
 /** One recording's copies, best first (the file's header says why this order). */
-function copiesBestFirst(set, { gone, added }) {
+export function copiesBestFirst(set, { gone, added }) {
   const byPiece = piecesFirst(set, { ...REPAIRED, there: set.filter((d) => !gone.has(d)) });
   const byPlaying = first((d) => !gone.has(d) && plays({ ...d, missing: false }));
   const byClock = first(hasKillClock);
@@ -168,7 +168,7 @@ function copiesBestFirst(set, { gone, added }) {
 
 /** Whether `copy`, a copy of `demo`'s recording, holds all of it: undamaged,
  *  the same maps, and no shorter. */
-function isWholeCopy(copy, demo) {
+export function isWholeCopy(copy, demo) {
   return !copy.damage && demo.signon_maps.every((map, i) => copy.signon_maps?.[i] === map)
     && isAsLong(copy.playback_frames, demo);
 }

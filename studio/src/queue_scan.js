@@ -13,7 +13,7 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
-import { fillFileTails, queuedDemo } from './demo_identity.js';
+import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemo } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
@@ -270,11 +270,12 @@ export function createQueueScan({
         logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
         noteOwnChange();
       }
+      noteWhatTheyHold([...getDemos(), ...scanned], outcome.differing);
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
-      // by key before parsing (`unparsedCopies`, each naming the queued or
-      // scanned demo it copies); the split below is a fallback for any that
-      // reach here parsed.
+      // before parsing (`unparsedCopies`, each naming the queued or scanned
+      // demo it copies); the split below is a fallback for any that reach
+      // here parsed.
       const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned);
       // A protocol-47 original kept beside its converted demo (#1553) is
       // not the same file, so it is never offered in that row's place, and
@@ -308,6 +309,7 @@ export function createQueueScan({
           // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
           const result = matchRescanHighlights(previous, demo);
+          keepWhatItHeld(demo, previous);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
           [...result.carried, ...result.joined].forEach((c) => { if (!c.exact || c.behind) updateStreakVisuals(c.to); });
           keepSetAside(demo, result.setAside);
