@@ -212,7 +212,7 @@ unsafe fn form(vgui: &Vgui) -> Option<(*mut c_void, Vpanel)> {
 
 /// The top of the panel chain GameUI hangs from (`StaticPanel`), which stays
 /// shown with the menu closed.
-unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
+pub(super) unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
     unsafe {
         let mut panel = vpanel_of(base_panel(vgui)?);
         for _ in 0..32 {
@@ -290,10 +290,7 @@ fn laid_out_controls() -> impl Iterator<Item = &'static str> {
 /// file's sizes are the pre-Anniversary font's.
 unsafe fn scale_layout(vgui: &Vgui, vp: Vpanel) {
     unsafe {
-        let Ok((_, build)) = gameui() else { return };
-        let Ok(root) = root(vgui) else { return };
-        let (_, _, _, screen_tall) = vgui.rect(root);
-        let scale = crate::review_form::layout_scale(screen_tall, build.font_scales_with_screen);
+        let scale = text_scale::text_scale(vgui);
         if scale == (1, 1) {
             return;
         }
@@ -410,7 +407,7 @@ unsafe fn fit_then_take_clicks(vgui: &Vgui, vp: Vpanel) {
 
 /// What the form's control `name` is, as a text box to fit: its font's
 /// height once its first layout has given it a font.
-pub(super) unsafe fn box_font(vgui: &Vgui, vp: Vpanel, name: &str) -> BoxFont {
+unsafe fn box_font(vgui: &Vgui, vp: Vpanel, name: &str) -> BoxFont {
     unsafe {
         let Some(child) = vgui.child_named(vp, name) else {
             return BoxFont::Missing;

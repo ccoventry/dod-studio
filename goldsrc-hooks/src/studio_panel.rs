@@ -1115,6 +1115,8 @@ mod hook {
     mod streaks_tab;
     /// Lays each tab out for its size (#899).
     mod tab_layout;
+    /// How much bigger GameUI's text is than the layouts are made for.
+    mod text_scale;
     /// The hidden VCR bar's slider kept in step with playback (#663).
     mod vcr_sync;
 

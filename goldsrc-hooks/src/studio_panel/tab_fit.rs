@@ -24,16 +24,12 @@ pub(super) struct Control {
     pub keeps_size: bool,
 }
 
-/// How tall the 25th Anniversary build's text is where the layouts are drawn
-/// for it, on a screen of 720 lines (measured for #1311).
-const DRAWN_TEXT_TALL: i32 = 24;
-
 /// How big to lay the window out, in percent of its layout files: as much
-/// bigger as its text is, `text_tall` pixels tall, but no more than the
-/// window, `now` in size, has grown from its `design`, and never smaller.
-pub(super) fn layout_percent(text_tall: i32, design: (i32, i32), now: (i32, i32)) -> i32 {
-    let percent = |now: i32, drawn: i32| now.saturating_mul(100) / drawn.max(1);
-    percent(text_tall, DRAWN_TEXT_TALL)
+/// bigger as its text is (`text`, a fraction), but no more than the window,
+/// `now` in size, has grown from its `design`, and never smaller.
+pub(super) fn layout_percent(text: (i32, i32), design: (i32, i32), now: (i32, i32)) -> i32 {
+    let percent = |num: i32, den: i32| num.saturating_mul(100) / den.max(1);
+    percent(text.0, text.1)
         .min(percent(now.0, design.0))
         .min(percent(now.1, design.1))
         .max(100)
@@ -281,15 +277,14 @@ mod tests {
     fn the_layout_grows_with_the_text_as_far_as_the_window_has_room() {
         let window = (560, 336);
         // Twice the text at 1440 lines, in a window with room for it.
-        assert_eq!(layout_percent(48, window, (1446, 1040)), 200);
-        assert_eq!(layout_percent(48, window, (840, 1040)), 150);
+        assert_eq!(layout_percent((1440, 720), window, (1446, 1040)), 200);
+        assert_eq!(layout_percent((1440, 720), window, (840, 1040)), 150);
         // No room, or less than its own size: as laid out.
-        assert_eq!(layout_percent(48, window, window), 100);
-        assert_eq!(layout_percent(48, window, (300, 200)), 100);
-        // Text kept small by the menus' size setting (#985), or not measured
-        // yet.
-        assert_eq!(layout_percent(24, window, (1446, 1040)), 100);
-        assert_eq!(layout_percent(0, window, (1446, 1040)), 100);
+        assert_eq!(layout_percent((1440, 720), window, window), 100);
+        assert_eq!(layout_percent((1440, 720), window, (300, 200)), 100);
+        // Text of one size: the pre-Anniversary build, or the menus' size
+        // setting (#985).
+        assert_eq!(layout_percent((1, 1), window, (1446, 1040)), 100);
         let at = fitted("Console", (TAB.0 * 2, TAB.1 * 2), 200);
         assert_eq!(at("ConsoleEntrySlot"), (16, 416, 664, 48));
     }

@@ -289,6 +289,13 @@ fn restored_size(saved: Saved, design: Option<(i32, i32)>) -> Option<(i32, i32)>
     }
 }
 
+/// `size` for a window put back at `saved` on a screen `screen_tall` tall: no
+/// taller than it was saved when it would pass the bottom.
+fn above_the_bottom(size: (i32, i32), saved: Rect, screen_tall: i32) -> (i32, i32) {
+    let room = (screen_tall - saved.y).max(saved.h);
+    (size.0, size.1.min(room))
+}
+
 /// `module/name<TAB>x y w h [design_w design_h]`, one window per line.
 fn parse(text: &str) -> BTreeMap<String, Saved> {
     let mut out = BTreeMap::new();
@@ -710,12 +717,13 @@ mod hook {
                         let (mut sw, mut sh) = (0, 0);
                         screen(api.surface, &mut sw, &mut sh);
                         let at = on_screen(want.at, sw, sh);
-                        let want = if ours.is_some() {
-                            studio_saved(want, ours)
+                        let size = if ours.is_some() {
+                            restored_size(studio_saved(want, ours), designed)
+                                .map(|size| above_the_bottom(size, at, sh))
                         } else {
-                            want
+                            restored_size(want, designed)
                         };
-                        let size = restored_size(want, designed).filter(|_| api.sizeable(frame));
+                        let size = size.filter(|_| api.sizeable(frame));
                         if let Some((w, h)) = size {
                             set_size(api.panel, vp, w, h);
                             if let Some(design) = &window.design {

@@ -106,6 +106,12 @@ fn the_studio_window_saved_before_grows_by_what_its_default_did() {
         ..line(600, 400)
     };
     assert_eq!(restored(since, Some(now)), Some((600, 400)));
+    // Not past the bottom of the screen, unless it was already.
+    let rect = |y, h| Rect { x: 0, y, w: 560, h };
+    assert_eq!(above_the_bottom(now, rect(9, 320), 1080), now);
+    assert_eq!(above_the_bottom((560, 1096), rect(0, 1080), 1080).1, 1080);
+    assert_eq!(above_the_bottom((560, 336), rect(760, 320), 1080).1, 320);
+    assert_eq!(above_the_bottom((560, 336), rect(900, 320), 1080).1, 320);
     let res = include_str!("../ui/DodStudio.res");
     assert!(
         res.contains("\"tall\"\t\t\"336\""),

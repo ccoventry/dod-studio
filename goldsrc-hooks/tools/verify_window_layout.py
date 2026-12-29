@@ -29,7 +29,12 @@ build in the module's tables:
      arguments (`ret 8`), GetPopupCount none (`ret`) and GetPopup one
      (`ret 4`).
 
-Every constant comes out of `window_layout.rs`.
+  6. On the 25th Anniversary build only: the slot `text_scale.rs` knows it by
+     holds `GetProportionalBaseHD` at its address, which takes two arguments
+     (`ret 8`) and reads the base height from the field that file reads (#899).
+
+Every constant comes out of `window_layout.rs`, and 6's out of
+`studio_panel/hook/text_scale.rs`.
 
 Usage:
     python goldsrc-hooks/tools/verify_window_layout.py [game-folder ...] [--build-7561 <folder>]
@@ -57,6 +62,7 @@ DEFAULT_GAMES = [
     STEAM / "Half-Life - POST-Anniversary for Movies",
 ]
 RUST = Path(__file__).resolve().parent.parent / "src" / "window_layout.rs"
+TEXT_SCALE = RUST.parent / "studio_panel" / "hook" / "text_scale.rs"
 
 
 def num(text):
@@ -238,6 +244,17 @@ def verify(game, src):
         for n, s in surface_slots.items():
             got = hw.last_ret(hw.u32(surface_vt + 4 * s) - hw.base)
             check(got == surface_rets[n], f"ISurface slot {s} ({n}) returns with {got!r}")
+        if hbuild and hbuild["name"] == "25th Anniversary":
+            scale = TEXT_SCALE.read_text(encoding="utf-8")
+            s = rust_usize(scale, "SURFACE_SLOT_GET_BASE_HD")
+            at = rust_usize(scale, "GET_BASE_HD")
+            field = rust_usize(scale, "SURFACE_BASE_TALL_HD")
+            held = hw.u32(surface_vt + 4 * s) - hw.base
+            check(held == at, f"ISurface slot {s} holds +{held:#x}, GetProportionalBaseHD (+{at:#x})")
+            body = hw.body(at)
+            reads = [t for t in body if re.search(rf"\[e\w\w \+ {field:#x}\]", t)]
+            check(len(reads) == 1 and body[-1] == "ret 8", f"it reads the base height once: {reads}, and pops 8 bytes")
+            print("     " + "; ".join(body))
     return ok
 
 

@@ -14,46 +14,15 @@ pub(super) fn enlarged(px: i32) -> i32 {
     tab_fit::enlarged(px, PERCENT.load(Ordering::Acquire))
 }
 
-/// How tall the text in the tabs' boxes is, 0 until a tab with one was shown:
-/// a box has no font before that.
-static TEXT_TALL: AtomicI32 = AtomicI32::new(0);
-/// A text box of each tab that has one, by the tab's place in [`PAGES`].
-const TEXT_BOXES: [(usize, &str); 4] = [
-    (PLAYBACK_PAGE, "GotoTime"),
-    (DEMOS_PAGE, "DemoFilter"),
-    (STREAKS_PAGE, "StreakPlayer"),
-    (REVIEW_PAGE, "ReviewNote"),
-];
-
-/// Reads [`TEXT_TALL`] from the tab showing. Measured rather than worked out
-/// from the screen's height, since a `TrackerScheme.res` can turn the growth
-/// off: Studio's own setting for the menus' size writes one (#985).
-unsafe fn measure_text(vgui: &Vgui) -> i32 {
-    unsafe {
-        for (index, name) in TEXT_BOXES {
-            let page = vpanel_of(PAGE_OBJECTS[index].load(Ordering::Acquire) as *mut c_void);
-            if page != 0
-                && vgui.visible(page)
-                && let Some(tall) = review_form::box_font(vgui, page, name).tall()
-            {
-                TEXT_TALL.store(tall, Ordering::Release);
-            }
-        }
-        TEXT_TALL.load(Ordering::Acquire)
-    }
-}
-
 /// Works out how big to lay the window out. Runs every frame, before the tab
 /// strip and the help line are placed.
 pub(super) unsafe fn update_size(vgui: &Vgui, frame_vp: Vpanel) {
     unsafe {
         let (_, _, wide, tall) = vgui.rect(frame_vp);
-        let percent = match (gameui(), designed_size()) {
-            (Ok((_, build)), Some(design)) if build.font_scales_with_screen => {
-                tab_fit::layout_percent(measure_text(vgui), design, (wide, tall))
-            }
-            _ => 100,
-        };
+        let text = text_scale::text_scale(vgui);
+        let percent = designed_size().map_or(100, |design| {
+            tab_fit::layout_percent(text, design, (wide, tall))
+        });
         if PERCENT.swap(percent, Ordering::AcqRel) != percent {
             crate::debug::report(&format!(
                 "studio_panel: a {wide}x{tall} window, laid out at {percent}%"
