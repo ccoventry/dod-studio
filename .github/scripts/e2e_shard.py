@@ -5,12 +5,12 @@ Playwright's own `--shard` cuts the list into equal runs of neighbours, and the
 slow tests are neighbours: nearly all the new look's `new-*.spec.js` files fell to one
 shard, which took 12 minutes on 2026-12-29 while the others took 7. Dealt out
 one by one, each job gets its share of every file, with no list of timings to
-keep.
+keep. From `studio/`, in Git Bash:
 
     npx playwright test --list > all.txt
-    python .github/scripts/e2e_shard.py all.txt 2/5 > mine.txt
+    python ../.github/scripts/e2e_shard.py all.txt 2/5 > mine.txt
     npx playwright test --test-list mine.txt --list > found.txt
-    python .github/scripts/e2e_shard.py --check mine.txt found.txt
+    python ../.github/scripts/e2e_shard.py --check mine.txt found.txt
     npx playwright test --test-list mine.txt
 
 No test is left out quietly: it fails when the list holds another number of

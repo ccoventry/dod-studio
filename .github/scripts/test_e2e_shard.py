@@ -60,6 +60,9 @@ class E2eShardTests(unittest.TestCase):
             paths[0].write_text("\n".join(mine) + "\n", encoding="utf-8")
             paths[1].write_text("\n".join(["Listing tests:", *found, "Total: 2 tests in 1 file"]), encoding="utf-8")
             self.assertEqual(check(*paths), 1)
+            # As CI calls it: the exit code is what stops the job.
+            done = subprocess.run([sys.executable, str(SCRIPT), "--check", *map(str, paths)], capture_output=True)
+            self.assertEqual(done.returncode, 1)
         self.assertIn("a.spec.js:9:1 › Render › Retry", out.getvalue())
         self.assertIn("A title can't hold", out.getvalue())
 
