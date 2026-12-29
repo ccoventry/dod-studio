@@ -93,18 +93,19 @@ struct Read {
 }
 
 /// Reads `clip` from end to end. An error only when that says nothing about
-/// the clip: cancelled, or an FFmpeg that can't be started or stood still.
+/// the clip: cancelled, or an FFmpeg that can't be started, stood still or gave
+/// no answer in time.
 async fn read_through(ffmpeg: Ffmpeg<'_>, clip: &ClipInfo) -> Result<Read, String> {
     let path = Path::new(&clip.path);
     let now = match ffmpeg.probe(path).await {
         Ok(now) => now,
-        Err(e) if is_cancelled(&e) => return Err(e),
-        Err(_) => {
+        Err(e) if e == crate::messages::combine_unreadable_clip(&clip.path) => {
             return Ok(Read {
                 secs: 0.0,
                 damaged: true,
             });
         }
+        Err(e) => return Err(e),
     };
     let mut args = ["-hide_banner", "-loglevel", "error", "-i", &clip.path].to_vec();
     args.extend(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"]);

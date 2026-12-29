@@ -19,16 +19,32 @@ impl Work {
     fn kept(self) -> &'static str {
         match self {
             Self::Render => "The take is still on the disk",
-            Self::Segments => "The take and its finished segments are still on the disk",
+            Self::Segments => "The take and any finished segments are still on the disk",
             Self::Combine => "No video was saved, and the clips are as they were",
         }
     }
 
+    /// What to do once the PC or FFmpeg is right again.
     fn next(self) -> &'static str {
         match self {
             Self::Render => "Retry the render",
             Self::Segments => "Retry the render to carry on from them",
             Self::Combine => "combine the clips again",
+        }
+    }
+
+    /// The other way out than [`Work::next`], and what it costs: segments are
+    /// kept for the FFmpeg that made them. Only a render's names the versions:
+    /// a copy of whole clips doesn't reach the code in 8.1 that looks to blame.
+    fn or_else(self) -> &'static str {
+        match self {
+            Self::Render => {
+                ", or pick another FFmpeg in Configuration > Paths. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
+            }
+            Self::Segments => {
+                ". You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
+            }
+            Self::Combine => ", or pick another FFmpeg in Configuration > Paths.",
         }
     }
 }
@@ -42,15 +58,6 @@ pub enum Outcome {
     StuckTwice,
     /// It can't be ended, so nothing else is run: given up.
     NotEnded,
-}
-
-/// Added when the FFmpeg is an 8.1.
-fn fault_note(is_8_1: bool) -> &'static str {
-    if is_8_1 {
-        " This is FFmpeg 8.1, which has a known fault that can stop it at the end of a render; FFmpeg 9 has it fixed."
-    } else {
-        ""
-    }
 }
 
 /// The start of the activity log line of a one-piece render's run.
@@ -77,34 +84,33 @@ pub fn clip_read(clip: impl Display) -> String {
 }
 
 /// The activity log's line on a run that stood still.
-pub fn stood_still(who: &str, still: &StoodStill, outcome: Outcome, is_8_1: bool) -> String {
+pub fn stood_still(who: &str, still: &StoodStill, outcome: Outcome) -> String {
     let outcome = match outcome {
         Outcome::TryingAgain => "was ended; trying it once more",
         Outcome::StuckTwice => "was ended, as the try before it was; given up",
         Outcome::NotEnded => "could not be ended; given up",
     };
     format!(
-        "{who}: FFmpeg stood still for {} s and {outcome}. Last frame: {}. While it was watched it used {:.2} s of CPU and read or wrote {} bytes.{}",
+        "{who}: FFmpeg stood still for {} s and {outcome}. Last frame: {}. While it was watched it used {:.2} s of CPU and read or wrote {} bytes.",
         still.quiet.as_secs(),
         still.last_frame.as_deref().unwrap_or("none"),
         still.cpu.as_secs_f64(),
-        still.bytes,
-        fault_note(is_8_1)
+        still.bytes
     )
 }
 
 /// Why there is no video, for the row or the Combine window: the second run
 /// stood still too, or one could not be ended.
-pub fn gave_up(work: Work, outcome: Outcome, is_8_1: bool) -> String {
+pub fn gave_up(work: Work, outcome: Outcome) -> String {
     let (kept, next) = (work.kept(), work.next());
-    let fault = fault_note(is_8_1);
     if outcome == Outcome::NotEnded {
         format!(
-            "FFmpeg stopped responding and could not be ended. {kept}: restart the PC, then {next}.{fault}"
+            "FFmpeg stopped responding and could not be ended. {kept}: restart the PC, then {next}."
         )
     } else {
         format!(
-            "FFmpeg stopped responding twice and was ended. {kept}: {next}, or pick another FFmpeg in Configuration > Paths.{fault}"
+            "FFmpeg stopped responding twice and was ended. {kept}: {next}{}",
+            work.or_else()
         )
     }
 }
@@ -141,27 +147,28 @@ mod tests {
             ended: true,
         };
         assert_eq!(
-            stood_still(&segment("7", 4), &still, Outcome::TryingAgain, false),
+            stood_still(&segment("7", 4), &still, Outcome::TryingAgain),
             "[render] job 7, segment 4: FFmpeg stood still for 331 s and was ended; trying it once more. Last frame: 812. While it was watched it used 0.04 s of CPU and read or wrote 600 bytes."
         );
-        let given_up = stood_still("x", &still, Outcome::StuckTwice, true);
+        let given_up = stood_still("x", &still, Outcome::StuckTwice);
         assert!(given_up.contains("as the try before it was; given up"));
-        assert!(given_up.ends_with("FFmpeg 9 has it fixed."));
-        assert!(stood_still("x", &still, Outcome::NotEnded, false).contains("could not be ended"));
+        assert!(stood_still("x", &still, Outcome::NotEnded).contains("could not be ended"));
     }
 
     #[test]
     fn giving_up_says_what_is_kept_and_what_to_do() {
         assert_eq!(
-            gave_up(Work::Render, Outcome::StuckTwice, false),
-            "FFmpeg stopped responding twice and was ended. The take is still on the disk: Retry the render, or pick another FFmpeg in Configuration > Paths."
+            gave_up(Work::Render, Outcome::StuckTwice),
+            "FFmpeg stopped responding twice and was ended. The take is still on the disk: Retry the render, or pick another FFmpeg in Configuration > Paths. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
         );
-        let segments = gave_up(Work::Segments, Outcome::StuckTwice, true);
-        assert!(segments.contains("finished segments are still on the disk"));
-        assert!(segments.contains("This is FFmpeg 8.1"));
-        assert!(
-            gave_up(Work::Combine, Outcome::NotEnded, false)
-                .contains("restart the PC, then combine")
+        assert_eq!(
+            gave_up(Work::Segments, Outcome::StuckTwice),
+            "FFmpeg stopped responding twice and was ended. The take and any finished segments are still on the disk: Retry the render to carry on from them. You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. FFmpeg 8.1 has done this in our tests; 9.1 hasn't."
         );
+        assert_eq!(
+            gave_up(Work::Combine, Outcome::StuckTwice),
+            "FFmpeg stopped responding twice and was ended. No video was saved, and the clips are as they were: combine the clips again, or pick another FFmpeg in Configuration > Paths."
+        );
+        assert!(gave_up(Work::Combine, Outcome::NotEnded).contains("restart the PC, then combine"));
     }
 }

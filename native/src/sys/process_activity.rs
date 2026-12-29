@@ -11,11 +11,12 @@ pub struct Activity {
     pub cpu: Duration,
     /// Bytes read and written since it started, files and pipes.
     pub bytes: u64,
-    /// Every thread waits for another thread, a timer or a program. False
-    /// while one runs, waits for its turn on a busy CPU, waits inside Windows
-    /// for a drive (a write to a slow USB stick, a file being closed, a virus
-    /// scanner), or is paused.
-    pub at_rest: bool,
+    /// A thread that is at work, by its state and its wait reason as Windows
+    /// numbers them. `None` when every thread waits for another thread, a timer
+    /// or a program. At work is one that runs, waits for its turn on a busy
+    /// CPU, waits inside Windows for a drive (a write to a slow USB stick, a
+    /// file being closed, a virus scanner), or is paused.
+    pub at_work: Option<(u32, u32)>,
 }
 
 /// `pid`'s activity, or `None` when it can't be read. Lists every process on
@@ -77,16 +78,19 @@ mod process_list {
         for count in TRANSFER_COUNTS {
             bytes = bytes.saturating_add(u64_at(list, at + count)?);
         }
-        let mut at_rest = true;
+        let mut at_work = None;
         for n in 0..u32_at(list, at + THREAD_COUNT)? as usize {
             let thread = at + FIRST_THREAD + n * THREAD_SIZE;
-            at_rest &= u32_at(list, thread + THREAD_STATE)? == WAITING
-                && OWN_WAITS.contains(&u32_at(list, thread + WAIT_REASON)?);
+            let state = u32_at(list, thread + THREAD_STATE)?;
+            let reason = u32_at(list, thread + WAIT_REASON)?;
+            if state != WAITING || !OWN_WAITS.contains(&reason) {
+                at_work = Some((state, reason));
+            }
         }
         Some(Activity {
             cpu: Duration::from_micros(ticks / 10),
             bytes,
-            at_rest,
+            at_work,
         })
     }
 
@@ -125,7 +129,7 @@ mod process_list {
                 Some(Activity {
                     cpu: Duration::from_millis(2500),
                     bytes: 123,
-                    at_rest: true
+                    at_work: None
                 })
             );
             assert_eq!(find(&list, 71), None);
@@ -139,7 +143,7 @@ mod process_list {
         fn a_thread_at_work_or_kept_from_it_is_no_rest() {
             for busy in [(2, 6), (1, 6), (5, 0), (5, 19), (5, 5)] {
                 let list = entry(70, 0, &[(5, 6), busy, (5, 37)]);
-                assert!(!find(&list, 70).unwrap().at_rest, "{busy:?}");
+                assert_eq!(find(&list, 70).unwrap().at_work, Some(busy));
             }
         }
     }
@@ -218,17 +222,20 @@ mod os {
             .filter_map(|l| l.strip_prefix("rchar: ").or(l.strip_prefix("wchar: ")))
             .filter_map(|n| n.parse::<u64>().ok())
             .sum();
-        let mut at_rest = true;
+        let mut at_work = None;
         for thread in std::fs::read_dir(format!("/proc/{pid}/task")).ok()? {
             // One that has ended since it was listed is no thread of it.
             if let Ok(stat) = std::fs::read_to_string(thread.ok()?.path().join("stat")) {
-                at_rest &= stat.rsplit_once(") ")?.1.starts_with('S');
+                let state = stat.rsplit_once(") ")?.1.chars().next()?;
+                if state != 'S' {
+                    at_work = Some((state.into(), 0));
+                }
             }
         }
         Some(Activity {
             cpu: Duration::from_millis(ticks * 10),
             bytes,
-            at_rest,
+            at_work,
         })
     }
 }
@@ -250,7 +257,7 @@ mod tests {
     fn settles(child: &Child, wanted: bool) -> bool {
         let began = Instant::now();
         while began.elapsed() < Duration::from_secs(20) {
-            if activity(child.id()).is_some_and(|a| a.at_rest == wanted) {
+            if activity(child.id()).is_some_and(|a| a.at_work.is_none() == wanted) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -273,7 +280,7 @@ mod tests {
     #[test]
     fn this_process_is_at_work() {
         let before = activity(std::process::id()).expect("this process can be read");
-        assert!(before.bytes > 0 && !before.at_rest, "{before:?}");
+        assert!(before.bytes > 0 && before.at_work.is_some(), "{before:?}");
         let began = Instant::now();
         while began.elapsed() < Duration::from_secs(20) {
             let now = activity(std::process::id()).unwrap();
@@ -313,7 +320,8 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert!(
-            seen.iter().all(|a| a.as_ref().is_some_and(|a| !a.at_rest)),
+            seen.iter()
+                .all(|a| a.as_ref().is_some_and(|a| a.at_work.is_some())),
             "{seen:?}"
         );
     }

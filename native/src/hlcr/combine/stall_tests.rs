@@ -140,3 +140,28 @@ async fn a_clip_ffmpeg_says_nothing_about_is_named() {
     let why = ends_in_time(asked).await.unwrap_err();
     assert!(why.contains("a.mp4") && why.contains("in 3 s"), "{why}");
 }
+
+/// Nothing is known of the clip then, so it isn't called cut short.
+#[tokio::test]
+async fn a_clip_that_cannot_be_read_in_time_is_not_called_damaged() {
+    let dir = Scratch::new("combine_stall_reread");
+    let runs = Runs {
+        // Both clips, the joined video, then the first clip again.
+        probes: &[Does::Works, Does::Works, Does::Works, Does::PrintsNothing],
+        ..Runs::default()
+    };
+    let stand_in = StandIn::new(dir.path(), runs);
+    let plan = ends_in_time(plan(&stand_in.path, &clips(&dir))).await;
+    let (mut plan, output) = (plan.unwrap(), dir.join("joined.mp4"));
+    // Longer than the video comes out, so the clips are read again.
+    plan.clips[0].duration_secs = 60.0;
+    let never = AtomicBool::new(false);
+    let joining = combine_with(ffmpeg(&stand_in, &never, LIMIT), &plan, &output, |_| {});
+    let why = ends_in_time(joining).await.unwrap_err();
+    assert!(
+        why.contains("gave no answer about") && why.contains("a.mp4"),
+        "{why}"
+    );
+    assert_eq!(stand_in.probes(), 4);
+    assert_eq!(video(&dir), "older");
+}

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
+use tokio::time::MissedTickBehavior;
 
 use super::{ClipInfo, cancelled_error, out_time_us, probe_within};
 use crate::hlcr::ffmpeg_stall::{AfterStall, Run, StallLimit, StoodStill, end};
@@ -80,7 +81,6 @@ impl Ffmpeg<'_> {
         let run = Run {
             who: pass.who,
             work: msg::Work::Combine,
-            ffmpeg: self.path,
             output: pass.output,
             limit: self.limit,
         };
@@ -100,7 +100,7 @@ impl Ffmpeg<'_> {
 
     async fn once(
         &self,
-        run: &Run<'_>,
+        run: &Run,
         args: &[String],
         what: &'static str,
         reported: &mut impl FnMut(u64),
@@ -131,6 +131,8 @@ impl Ffmpeg<'_> {
         let mut watch = run.watch(&child);
         let mut last_us = 0;
         let mut turn = tokio::time::interval(Duration::from_millis(16));
+        // Not a turn for each one missed while the PC slept.
+        turn.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let status = loop {
             tokio::select! {
                 line = next_line(&mut lines) => {

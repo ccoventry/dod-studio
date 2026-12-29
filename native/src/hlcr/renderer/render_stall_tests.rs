@@ -12,7 +12,7 @@ use super::SEGMENTS_DIR;
 use super::tests::{bare_take, clip_for, config_for, render};
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::ffmpeg_stall::{StallLimit, for_tests::CANNOT_BE_ENDED};
-use crate::hlcr::ffmpeg_stand_in::{Does, Runs, StandIn};
+use crate::hlcr::ffmpeg_stand_in::{Does, Runs, SHIM_WAIT_SECS, StandIn};
 use crate::hlcr::renderer::segment_runners::SegmentRunners;
 use crate::hlcr::renderer::{RenderUpdate, run_render_job};
 use crate::hlcr::scanner::ClipData;
@@ -139,7 +139,6 @@ async fn an_ffmpeg_that_stands_still_twice_fails_its_render() {
             why.starts_with("FFmpeg stopped responding twice and was ended. The take is still"),
             "{name}: {why}"
         );
-        assert!(why.contains("This is FFmpeg 8.1"), "{name}: {why}");
         assert_eq!(tries_again(&updates), 1, "{name}");
         assert_eq!(bench.ffmpeg.writes(), 2, "{name}");
         let older = ("long take.mov".to_string(), "older".to_string());
@@ -194,6 +193,23 @@ async fn a_silent_ffmpeg_that_works_is_left_alone() {
     }
 }
 
+/// The program on PATH may only start the real FFmpeg. What that one does
+/// isn't seen, so it is never ended.
+#[tokio::test]
+async fn an_ffmpeg_behind_a_shim_is_left_alone() {
+    assert!(Duration::from_secs(SHIM_WAIT_SECS) > LIMIT * 3);
+    let runs = Runs {
+        writes: &[Does::IsAShim],
+        ..Runs::default()
+    };
+    let bench = Bench::new("shim", false, runs);
+    let updates = bench.render().await;
+    assert_eq!(ended(&updates), Ok(()));
+    assert_eq!(tries_again(&updates), 0);
+    assert_eq!(bench.ffmpeg.writes(), 1);
+    assert_eq!(bench.videos().len(), 1);
+}
+
 /// Two FFmpegs must not write one file: with the first still there, no second
 /// one is started.
 #[tokio::test]
@@ -228,7 +244,7 @@ async fn a_segment_that_stands_still_twice_keeps_the_finished_ones() {
     let updates = bench.render().await;
     let why = ended(&updates).unwrap_err();
     assert!(
-        why.contains("its finished segments are still on the disk"),
+        why.contains("any finished segments are still on the disk"),
         "{why}"
     );
     assert_eq!(bench.ffmpeg.writes(), 3);
@@ -269,7 +285,7 @@ async fn a_join_that_stands_still_twice_keeps_every_segment() {
     let bench = Bench::new("join", true, runs);
     let why = ended(&bench.render().await).unwrap_err();
     assert!(
-        why.contains("its finished segments are still on the disk"),
+        why.contains("any finished segments are still on the disk"),
         "{why}"
     );
     assert_eq!(
@@ -288,6 +304,26 @@ async fn a_join_that_stands_still_twice_keeps_every_segment() {
     let whole = ("long take.mov".to_string(), WHOLE.to_string());
     assert_eq!(bench.videos(), [whole]);
     assert_eq!(bench.segments(), []);
+}
+
+/// The segments are kept for the FFmpeg that made them, as the row says.
+#[tokio::test]
+async fn another_ffmpeg_starts_the_render_from_the_beginning() {
+    let runs = Runs {
+        writes: &[Does::Works, Does::StopsUnfinished],
+        ..Runs::default()
+    };
+    let mut bench = Bench::new("other_ffmpeg", true, runs);
+    let why = ended(&bench.render().await).unwrap_err();
+    assert!(
+        why.contains("starts this render from the beginning"),
+        "{why}"
+    );
+    let other = StandIn::new(&bench.root.join("other"), Runs::default());
+    bench.config.ffmpeg_path = other.path.to_string_lossy().into_owned();
+    assert_eq!(ended(&bench.render().await), Ok(()));
+    assert_eq!(other.writes(), 3);
+    assert_eq!(bench.videos().len(), 1);
 }
 
 /// Cancel needs no limit to run out, and is no second try.
@@ -350,13 +386,7 @@ async fn each_run_that_is_ended_is_logged_once() {
     let lines: Vec<&str> = log.lines().filter(|l| l.contains(&ours)).collect();
     assert_eq!(lines.len(), 2, "{lines:?}");
     for (line, outcome) in lines.iter().zip(["trying it once more", "given up"]) {
-        for part in [
-            outcome,
-            "Last frame: 100.",
-            " s of CPU",
-            " bytes",
-            "FFmpeg 8.1",
-        ] {
+        for part in [outcome, "Last frame: 100.", " s of CPU", " bytes"] {
             assert!(line.contains(part), "no {part}: {line}");
         }
     }

@@ -643,9 +643,9 @@ pub(super) enum SegmentedEnd {
 /// like `ffmpeg_run::run_ffmpeg`: the segments a stopped render finished are
 /// kept, the rest rendered with one progress bar across them, then all
 /// joined into `render.output` and removed. A cancel or a failure removes
-/// them too, but not an FFmpeg that stood still twice; Studio closing leaves the finished ones for the next start's
-/// recovery to resume from. `RenderWhole`, with nothing sent, when a segment
-/// comes out short.
+/// them too, but not an FFmpeg that stood still twice; Studio closing leaves
+/// the finished ones for the next start's recovery to resume from.
+/// `RenderWhole`, with nothing sent, when a segment comes out short.
 ///
 /// Up to as many segments run at once as the scheduler grants the job
 /// runners (`segment_runners`, #1512): one, unless "renders at once" leaves

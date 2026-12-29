@@ -169,7 +169,6 @@ pub(super) async fn run_to_end(
     let run = Run {
         who,
         work,
-        ffmpeg: Path::new(&job.config.ffmpeg_path),
         output: args.last().map(|output| cwd.join(output)),
         limit: job.config.stall_limit,
     };
@@ -207,7 +206,7 @@ async fn run_once(
     cwd: &Path,
     progress: Option<ProgressTo<'_>>,
     stop: &Stop<'_>,
-    run: &Run<'_>,
+    run: &Run,
 ) -> Once {
     let mut cmd = ffmpeg_command(job, args, cwd);
     if is_exiting() {
@@ -236,6 +235,8 @@ async fn run_once(
     let mut reader = BufReader::new(child.stdout.take().unwrap()).lines();
 
     let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(200));
+    // Not a tick for each one missed while the PC slept.
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut watch = run.watch(&child);
     let reading = read_progress(job, stop, &mut reader, &mut interval, &mut watch, progress).await;

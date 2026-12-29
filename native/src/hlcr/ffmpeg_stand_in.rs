@@ -20,9 +20,15 @@ pub(crate) enum Does {
     StopsUnfinished,
     /// Uses CPU and prints nothing until [`StandIn::go`], then works.
     IsBusy,
+    /// Only starts another program and waits for it, for [`SHIM_WAIT_SECS`],
+    /// then works: the `ffmpeg.exe` Chocolatey and Scoop put on PATH.
+    IsAShim,
     /// Adds to `out` and prints nothing until [`StandIn::go`], then works.
     Grows,
 }
+
+/// How long [`Does::IsAShim`]'s other program runs.
+pub(crate) const SHIM_WAIT_SECS: u64 = 12;
 
 /// What the runs of each kind do, first to last; the last one is also what
 /// every later run does. An empty list works.
@@ -42,7 +48,7 @@ pub(crate) struct StandIn {
 }
 
 impl StandIn {
-    /// Writes the script, an FFmpeg 8.1.2 by its own word, into `folder`.
+    /// Writes the script into `folder`.
     pub(crate) fn new(folder: &Path, runs: Runs<'_>) -> Self {
         let folder = folder.join("stand_in");
         std::fs::create_dir_all(&folder).unwrap();
@@ -66,6 +72,13 @@ impl StandIn {
         }
         let folder = self.folder.display().to_string();
         std::fs::write(&self.path, script::text(&folder, runs)).unwrap();
+        // The program a shim starts: it runs the command line it is given.
+        let shell = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("ComSpec").expect("Windows names its cmd.exe"))
+        } else {
+            PathBuf::from("/bin/sh")
+        };
+        std::fs::copy(shell, self.folder.join("real.exe")).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -115,12 +128,11 @@ fn or_works(does: &[Does]) -> &[Does] {
 
 #[cfg(windows)]
 mod script {
-    use super::{Does, REPORT, Runs, or_works};
+    use super::{Does, REPORT, Runs, SHIM_WAIT_SECS, or_works};
 
     pub(super) fn text(folder: &str, runs: Runs<'_>) -> String {
         let mut lines: Vec<String> = [
             "@echo off",
-            "if \"%~1\"==\"-version\" goto version",
             "set kind=write",
             "if exist join.txt set kind=join",
             "if \"%~1\"==\"-hide_banner\" set kind=read",
@@ -156,14 +168,6 @@ mod script {
             ));
         }
         lines.push("goto %kind%%n%".to_string());
-        lines.extend(
-            [
-                ":version",
-                "echo ffmpeg version 8.1.2-test Copyright",
-                "exit /b 0",
-            ]
-            .map(String::from),
-        );
         for (kind, does) in [
             ("write", runs.writes),
             ("join", runs.segment_joins),
@@ -227,6 +231,14 @@ mod script {
                 out
             }
             Does::IsBusy => until_go(&[]),
+            Does::IsAShim => {
+                let pings = SHIM_WAIT_SECS + 1;
+                let mut out = vec![format!(
+                    "\"{folder}\\real.exe\" /d /c ping -n {pings} 127.0.0.1 >nul"
+                )];
+                out.extend(steps(Does::Works, kind, label, folder));
+                out
+            }
             Does::Grows => until_go(&[">>\"%out%\" echo more", wait]),
         }
     }
@@ -234,12 +246,11 @@ mod script {
 
 #[cfg(not(windows))]
 mod script {
-    use super::{Does, REPORT, Runs, or_works};
+    use super::{Does, REPORT, Runs, SHIM_WAIT_SECS, or_works};
 
     pub(super) fn text(folder: &str, runs: Runs<'_>) -> String {
         let mut lines: Vec<String> = [
             "#!/bin/sh",
-            "[ \"$1\" = -version ] && echo 'ffmpeg version 8.1.2-test Copyright' && exit 0",
             "kind=write",
             "[ -e join.txt ] && kind=join",
             "[ \"$1\" = -hide_banner ] && kind=read",
@@ -297,6 +308,13 @@ mod script {
             Does::RepeatsAFrame => &["while :; do echo frame=5; sleep 0.2; done"],
             Does::StopsUnfinished => &["echo half > \"$out\"; echo frame=100; exec sleep 600"],
             Does::IsBusy => return until_go(":"),
+            Does::IsAShim => {
+                let mut out = vec![format!(
+                    "'{folder}'/real.exe -c 'sleep {SHIM_WAIT_SECS}; :'"
+                )];
+                out.extend(steps(Does::Works, kind, folder));
+                return out;
+            }
             Does::Grows => return until_go("echo more >> \"$out\"; sleep 0.1"),
         };
         lines.iter().map(|line| line.to_string()).collect()

@@ -1,22 +1,25 @@
 //! Telling an FFmpeg that stands still from one that is only slow, and what
 //! Studio does about it.
 //!
-//! An FFmpeg can stop for good without exiting (8.1's scheduler can, as it
-//! ends a run whose sound outlasts its picture), and a render, a join or a
-//! combine that waits for it would wait for ever. But a healthy one can print
-//! nothing for many minutes: finishing a long file on a slow drive, starved
-//! by a game. So a run counts as standing still only when, for the whole
-//! limit, its report, its output file, its CPU time and its bytes stood still
-//! and every thread it has was waiting for another ([`RunWatch`]). Anything
-//! that can't be read counts as work. It is then ended and run once more, and
-//! given up if that one stands still too ([`Run::after_stall`]).
+//! An FFmpeg can stop for good without exiting (8.1 has on CI, as it ended a
+//! run), and a render, a join or a combine that waits for it would wait for
+//! ever. But a healthy one can print nothing for many minutes: finishing a
+//! long file on a slow drive, starved by a game. So a run counts as standing
+//! still only when, for the whole limit, its report, its output file, its CPU
+//! time and its bytes stood still and every thread it has was waiting for
+//! another ([`RunWatch`]). Anything that can't be read counts as work, and so
+//! does a program that only starts the real FFmpeg and waits for it, as the
+//! `ffmpeg.exe` Chocolatey and Scoop put on PATH does. A run that stands still
+//! is ended and run once more, and given up if that one does too
+//! ([`Run::after_stall`]).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tokio::process::Child;
 
 use crate::messages::ffmpeg_stall as msg;
+use crate::sys::process::has_child_besides;
 use crate::sys::process_activity::{Activity, activity};
 
 /// How long a run may stand still: the take checks' figure
@@ -37,6 +40,17 @@ impl Default for StallLimit {
 const STILL_CPU: Duration = Duration::from_millis(500);
 /// The bytes it moves at most: a report that repeats itself is under 200 KB.
 const STILL_BYTES: u64 = 1024 * 1024;
+
+/// The programs an FFmpeg that does its own work may have started: Windows
+/// starts the first for every program without a window.
+const NOT_ITS_WORK: &[&str] = &[
+    "conhost.exe",
+    // How the tests' stand-ins wait.
+    #[cfg(test)]
+    "ping.exe",
+    #[cfg(test)]
+    "sleep",
+];
 
 /// How long a look at the process and its file may take. A drive that has
 /// stopped answering holds the look, not Studio.
@@ -126,6 +140,9 @@ impl StallWatch {
 #[derive(Debug, Clone, PartialEq)]
 struct Look {
     process: Activity,
+    /// It has a program of its own going, which may be the FFmpeg that does
+    /// the work: what the process itself does says nothing then.
+    has_child: bool,
     /// The output file's size, `None` while there is none.
     written: Option<u64>,
 }
@@ -142,6 +159,7 @@ async fn look(pid: Option<u32>, output: Option<PathBuf>) -> Option<Look> {
         };
         Some(Look {
             process: activity(pid?)?,
+            has_child: has_child_besides(pid?, NOT_ITS_WORK)?,
             written,
         })
     });
@@ -191,7 +209,7 @@ pub struct RunWatch {
 }
 
 impl RunWatch {
-    fn new(run: &Run<'_>, child: &Child) -> Self {
+    fn new(run: &Run, child: &Child) -> Self {
         Self {
             limit: run.limit.0,
             pid: child.id(),
@@ -253,8 +271,9 @@ impl RunWatch {
         let (_, before) = self.base.replace((now, look.clone()))?;
         let cpu = look.process.cpu.saturating_sub(before.process.cpu);
         let bytes = look.process.bytes.saturating_sub(before.process.bytes);
-        let still = before.process.at_rest
-            && look.process.at_rest
+        let at_rest = |look: &Look| look.process.at_work.is_none() && !look.has_child;
+        let still = at_rest(&before)
+            && at_rest(&look)
             && look.written == before.written
             && cpu < STILL_CPU
             && bytes < STILL_BYTES;
@@ -283,12 +302,10 @@ pub async fn end(child: &mut Child) -> bool {
 }
 
 /// One job for FFmpeg, run once, and once more if it stands still.
-pub struct Run<'a> {
+pub struct Run {
     /// What it is, as its activity log line starts.
     pub who: String,
     pub work: msg::Work,
-    /// The FFmpeg as it is configured: a path, or a name on PATH.
-    pub ffmpeg: &'a Path,
     /// The file it writes, if it writes one.
     pub output: Option<PathBuf>,
     /// How long it may stand still.
@@ -303,7 +320,7 @@ pub enum AfterStall {
     GiveUp(String),
 }
 
-impl Run<'_> {
+impl Run {
     /// A watch on `child`, this job's FFmpeg, from now on.
     pub fn watch(&self, child: &Child) -> RunWatch {
         RunWatch::new(self, child)
@@ -319,10 +336,9 @@ impl Run<'_> {
             true if tried_before => msg::Outcome::StuckTwice,
             true => msg::Outcome::TryingAgain,
         };
-        let fault = is_8_1(self.ffmpeg).await;
-        crate::log_markdown(&msg::stood_still(&self.who, still, outcome, fault));
+        crate::log_markdown(&msg::stood_still(&self.who, still, outcome));
         if outcome != msg::Outcome::TryingAgain {
-            return AfterStall::GiveUp(msg::gave_up(self.work, outcome, fault));
+            return AfterStall::GiveUp(msg::gave_up(self.work, outcome));
         }
         if let Some(output) = &self.output {
             // One that can't be removed is written over: every run has `-y`.
@@ -330,31 +346,6 @@ impl Run<'_> {
         }
         AfterStall::TryAgain
     }
-}
-
-/// Whether `ffmpeg` is an 8.1, by its own word: asked only once a run stood
-/// still. `sch_stop` there can leave a decoder's queue closed and then wait
-/// for its reader for ever; 9.0 takes the scheduler's lock first
-/// (`fftools/ffmpeg_sched.c`), and 8.0 has no such queue. Only for the text:
-/// what is done never depends on the version.
-async fn is_8_1(ffmpeg: &Path) -> bool {
-    use crate::shared::hlae_ffmpeg::{resolve_absolute, verify_is_ffmpeg};
-    let configured = ffmpeg.to_string_lossy().into_owned();
-    let asking =
-        tokio::task::spawn_blocking(move || verify_is_ffmpeg(&resolve_absolute(&configured)?).ok());
-    // Not told which it is: the text leaves the version out.
-    let banner = asking.await.ok().flatten();
-    banner.is_some_and(|banner| banner_is_8_1(&banner))
-}
-
-/// `ffmpeg version 8.1.2-full_build-www.gyan.dev Copyright ...`, or `n8.1.2`.
-fn banner_is_8_1(banner: &str) -> bool {
-    let version = banner.split_whitespace().nth(2).unwrap_or_default();
-    version
-        .strip_prefix('n')
-        .unwrap_or(version)
-        .strip_prefix("8.1")
-        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// What tests in other files need of the runs. Per thread: a
@@ -368,10 +359,12 @@ pub(crate) mod for_tests {
         /// Set by a test of an FFmpeg that Windows can't end.
         pub(crate) static CANNOT_BE_ENDED: Cell<bool> = const { Cell::new(false) };
         static GOING: RefCell<Vec<Said>> = const { RefCell::new(Vec::new()) };
+        static NEXT_ID: Cell<u32> = const { Cell::new(0) };
     }
 
     /// What is known of an FFmpeg that is going.
     struct Said {
+        id: u32,
         who: String,
         began: Instant,
         report: String,
@@ -379,23 +372,25 @@ pub(crate) mod for_tests {
     }
 
     /// An FFmpeg on the list of those going, until dropped.
-    pub(crate) struct Going(String);
+    pub(crate) struct Going(u32);
 
     impl Going {
         pub(crate) fn new(who: &str) -> Self {
+            let id = NEXT_ID.replace(NEXT_ID.get() + 1);
             let said = Said {
+                id,
                 who: who.to_string(),
                 began: Instant::now(),
                 report: "nothing".to_string(),
                 look: "not yet".to_string(),
             };
             GOING.with_borrow_mut(|going| going.push(said));
-            Self(who.to_string())
+            Self(id)
         }
 
         fn note(&self, note: impl Fn(&mut Said)) {
             GOING.with_borrow_mut(|going| {
-                going.iter_mut().filter(|s| s.who == self.0).for_each(note);
+                going.iter_mut().filter(|s| s.id == self.0).for_each(note);
             });
         }
 
@@ -412,7 +407,7 @@ pub(crate) mod for_tests {
 
     impl Drop for Going {
         fn drop(&mut self) {
-            GOING.with_borrow_mut(|going| going.retain(|said| said.who != self.0));
+            GOING.with_borrow_mut(|going| going.retain(|said| said.id != self.0));
         }
     }
 
@@ -438,8 +433,21 @@ pub(crate) mod for_tests {
 }
 
 #[cfg(test)]
+mod real_ffmpeg_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two going under one name are two.
+    #[test]
+    fn an_ffmpeg_that_ends_takes_only_itself_off_the_list() {
+        let first = for_tests::Going::new("a twin");
+        drop(for_tests::Going::new("a twin"));
+        assert_eq!(for_tests::still_going().matches("a twin").count(), 1);
+        drop(first);
+        assert_eq!(for_tests::still_going(), "");
+    }
 
     #[test]
     fn only_a_changed_frame_or_time_is_progress() {
@@ -558,8 +566,9 @@ mod tests {
             process: Activity {
                 cpu: Duration::from_millis(cpu_ms),
                 bytes,
-                at_rest: true,
+                at_work: None,
             },
+            has_child: false,
             written: Some(written),
         })
     }
@@ -625,14 +634,21 @@ mod tests {
 
     /// A game that takes every CPU, a USB stick that takes 20 minutes to
     /// write what Windows holds for it, a virus scanner: no CPU, no bytes, no
-    /// growth, and a thread that isn't at rest.
+    /// growth, and a thread that isn't at rest. Nor does a program that waits
+    /// for the FFmpeg it started, itself at rest all the time.
     #[test]
     fn a_run_kept_waiting_by_the_pc_never_stands_still() {
         let held = |_| {
             let mut look = at_rest(9, 9, 9)?;
-            look.process.at_rest = false;
+            look.process.at_work = Some((1, 0));
             Some(look)
         };
+        let shim = |_| {
+            let mut look = at_rest(9, 9, 9)?;
+            look.has_child = true;
+            Some(look)
+        };
+        assert_eq!(stands_still_at(HOURS, |_| false, shim), None);
         assert_eq!(stands_still_at(HOURS, |_| false, held), None);
         // Held as the wait begins, but not as it ends.
         let freed = |s| if s < 100 { held(s) } else { at_rest(9, 9, 9) };
@@ -687,36 +703,5 @@ mod tests {
                 ended: false,
             })
         );
-    }
-
-    #[test]
-    fn only_an_8_1_has_the_fault() {
-        for version in [
-            "8.1",
-            "8.1.2-full_build-www.gyan.dev",
-            "n8.1.4-3-gabc",
-            "8.1-essentials",
-        ] {
-            assert!(
-                banner_is_8_1(&format!("ffmpeg version {version} Copyright (c)")),
-                "{version}"
-            );
-        }
-        for version in [
-            "8.0.1",
-            "8.10",
-            "18.1",
-            "7.1.1",
-            "9.0",
-            "n9.1",
-            "N-118810-g8.1",
-            "",
-        ] {
-            assert!(
-                !banner_is_8_1(&format!("ffmpeg version {version} Copyright (c)")),
-                "{version}"
-            );
-        }
-        assert!(!banner_is_8_1(""));
     }
 }
