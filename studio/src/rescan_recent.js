@@ -17,6 +17,7 @@ import { estimateSeconds, formatDuration, rescanTimeLine, getScanReadRate } from
 import { localDate, writeProjectBackup } from './project_file.js';
 import { fileNameOf } from './path_display.js';
 import { showToast } from './toast.js';
+import { holdDemoJobsForRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
@@ -446,6 +447,7 @@ export function createRescanRecent({
       return null;
     }
     busy = true;
+    let releaseDemoJobs = () => {};
     try {
       // From the menu the dialog opens at once, saying what it's doing.
       if (!startup) showReading();
@@ -476,8 +478,12 @@ export function createRescanRecent({
         return null;
       }
       running = true;
+      // No Split or Repair starts from here to the reopen at the end: it
+      // would end in another session (#2262).
+      releaseDemoJobs = holdDemoJobsForRescan();
       return await run(rows);
     } finally {
+      releaseDemoJobs();
       busy = false;
       running = false;
       scanning = null;
