@@ -60,8 +60,8 @@ let listedFolder = '';
 // Whether that list was cancelled, so it holds part of the folder.
 let partial = false;
 // Why the last Rename or Undo left a demo as it is, by its path: `{ error, to,
-// asked }`: `to` the new name refused, `asked` what it was made from
-// (`templateKeys`), both none for an Undo.
+// asked }`: `to` the name refused, `asked` what a new name was made from
+// (`templateKeys`), none for an Undo.
 let failures = new Map();
 let cancelRequested = false;
 let busy = false;

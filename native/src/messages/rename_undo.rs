@@ -23,7 +23,7 @@ pub fn name_taken(name: &str) -> String {
 
 /// The same once the Undo has given that rename up.
 pub fn name_taken_given_up(name: &str) -> String {
-    format!("a file named {name} is still there, so it keeps its new name")
+    format!("a file named {name} is there, so it keeps its new name")
 }
 
 /// An Undo whose demo's old name, `name`, another demo of the same batch has

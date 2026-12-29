@@ -1874,3 +1874,48 @@ fn a_mirrored_chain_given_up_together_asks_for_no_more_undo() {
         ]
     );
 }
+
+/// Tried once stays tried while a convert holds the record: causes that take
+/// turns can't hold back the batches before for ever.
+#[test]
+fn a_demo_tried_once_keeps_its_mark_while_a_convert_runs() {
+    let dir = Scratch::new("rename_undo_mark_kept");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"mine").unwrap();
+    apply(&[pair(&dir, "a.dem", "b.dem")], &logs, &records);
+    std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
+    assert!(undo_last(&logs, &records).given_up.is_empty());
+    std::fs::remove_file(dir.join("a.dem")).unwrap();
+    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+    assert!(undo_last(&logs, &records).given_up.is_empty());
+    drop(held);
+    std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
+    assert_eq!(undo_last(&logs, &records).given_up.len(), 1);
+}
+
+/// A log from before each rename had its mark: `retrying` marks them all, also
+/// once a convert held up a press in between.
+#[test]
+fn an_older_logs_retrying_counts_as_tried() {
+    for convert_first in [false, true] {
+        let dir = Scratch::new("rename_undo_old_mark");
+        let (logs, records) = (dir.join("logs"), dir.join("p47"));
+        std::fs::write(dir.join("b.dem"), b"mine").unwrap();
+        std::fs::create_dir(&logs).unwrap();
+        let log = RenameLog {
+            created_unix_secs: 1,
+            undone: false,
+            retrying: true,
+            renames: vec![logged(&dir, "a.dem", "b.dem")],
+            folded: Vec::new(),
+        };
+        save_log(&logs.join("rename_1.json"), &log).unwrap();
+        if convert_first {
+            let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+            assert!(undo_last(&logs, &records).given_up.is_empty());
+            drop(held);
+        }
+        std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
+        assert_eq!(undo_last(&logs, &records).given_up.len(), 1);
+    }
+}

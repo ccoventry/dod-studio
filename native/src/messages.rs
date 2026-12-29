@@ -700,11 +700,11 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
     )
 }
 
-/// A second Undo put none of the waiting renames back, so they were given
-/// up and the next Undo reaches the batch before.
+/// A second Undo put none of these waiting renames back, so they were given
+/// up. Once none waits, the next Undo reaches the batch before.
 pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
     format!(
-        "[Rename Demos] {} still could not be undone and {} given up; the next Undo reaches the batch before (log {log})",
+        "[Rename Demos] {} still could not be undone and {} given up (log {log})",
         counted(count, "rename", "renames"),
         plural(count, "was", "were")
     )
