@@ -1,0 +1,207 @@
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use serde_json::json;
+
+use super::super::ObsSession;
+use super::super::fake_obs::{FakeObs, Reply, serve_all};
+use super::super::take_state;
+use super::*;
+use crate::patch::ObsConfig;
+use crate::test_support::Scratch;
+
+/// What OBS is up to once Studio's first stop has lost its connection.
+#[derive(Debug, Clone, Default)]
+struct AfterTheDrop {
+    /// The folder it records into, `None` when it isn't recording.
+    recording_into: Option<PathBuf>,
+    /// The first stop did arrive: OBS finishes after it has been asked this
+    /// often whether it records.
+    finishes_after_asks: Option<usize>,
+    /// The connection drops at the second stop too.
+    drops_again: bool,
+}
+
+/// A clip being recorded, whose OBS drops the connection at its stop.
+struct Clip {
+    session: ObsSession,
+    obs: FakeObs,
+    block: PathBuf,
+    dest: PathBuf,
+    _root: Scratch,
+}
+
+const OBS_NAME: &str = "2026-12-29 05-00-00.mp4";
+
+fn dropped_at_the_stop(name: &str, after: impl FnOnce(&Path) -> AfterTheDrop) -> Clip {
+    let root = Scratch::new(format_args!("obs_stop_{name}"));
+    let block = root.join("chain_01_b0");
+    let dest = block.join("take0000").join("all");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join(OBS_NAME), b"clip").unwrap();
+
+    let obs_state = Arc::new(Mutex::new(after(&dest)));
+    let file = dest.join(OBS_NAME).to_string_lossy().into_owned();
+    let (mut stops, mut asks) = (0, 0);
+    let obs = serve_all(move |kind, _| {
+        let mut now = obs_state.lock().unwrap();
+        Some(match kind {
+            "StopRecord" => {
+                stops += 1;
+                if stops == 1 || now.drops_again {
+                    return None;
+                }
+                now.recording_into = None;
+                Reply::ok(json!({ "outputPath": file }))
+                    .then_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED")
+            }
+            "GetRecordStatus" => {
+                asks += 1;
+                if now.finishes_after_asks.is_some_and(|n| asks > n) {
+                    now.recording_into = None;
+                }
+                Reply::ok(json!({ "outputActive": now.recording_into.is_some() }))
+            }
+            "GetRecordDirectory" => {
+                // OBS may hand the folder back in its own spelling.
+                let folder = now.recording_into.clone().unwrap_or_default();
+                Reply::ok(json!({ "recordDirectory": format!("{}/", folder.display()) }))
+            }
+            "StartRecord" => Reply::ok(json!({})).then_record_state("OBS_WEBSOCKET_OUTPUT_STARTED"),
+            _ => Reply::ok(json!({})),
+        })
+    });
+    let port = obs.url.rsplit_once(':').unwrap().1.parse().unwrap();
+    let cfg = ObsConfig {
+        port,
+        ..ObsConfig::default()
+    };
+    let next = vec![vec![root.join("chain_01_b1")]];
+    let session = ObsSession::recording_over_for_test(cfg, &dest, Instant::now(), next);
+    Clip {
+        session,
+        obs,
+        block,
+        dest,
+        _root: root,
+    }
+}
+
+impl Clip {
+    fn stop(&mut self) {
+        self.session.on_marker(&marker("STOP_RECORD - Tick 900"));
+    }
+
+    #[track_caller]
+    fn assert_whole(&mut self) {
+        let skipped = &self.session.skipped;
+        assert_eq!(self.session.recorded.len(), 1, "skipped: {skipped:?}");
+        assert!(!self.session.recorded[0].salvaged);
+        assert_eq!(self.session.recorded[0].video, self.dest.join("video.mp4"));
+        assert_eq!(self.session.take_salvaged(), Vec::<PathBuf>::new());
+        assert_eq!(take_state::read(&self.block), None);
+        assert!(!self.session.is_dead());
+    }
+
+    /// What OBS left is kept as a partial take.
+    #[track_caller]
+    fn assert_partial(&mut self) {
+        assert_eq!(self.session.take_salvaged(), [self.block.clone()]);
+        assert!(take_state::is_salvaged(&self.block));
+        assert!(self.session.recorded.iter().all(|r| r.salvaged));
+        assert!(self.dest.join("video.mp4").is_file());
+    }
+}
+
+fn marker(line: &str) -> crate::obs::Marker {
+    super::super::log_tail::parse_marker(&format!("[dod-studio] {line}")).unwrap()
+}
+
+/// The stop never reached OBS: it still records the clip, so the second one
+/// ends it and the batch goes on to its next clip.
+#[test]
+fn a_clip_obs_still_records_after_the_drop_is_stopped_and_whole() {
+    let mut clip = dropped_at_the_stop("still_recording", |dest| AfterTheDrop {
+        recording_into: Some(dest.to_path_buf()),
+        ..Default::default()
+    });
+    clip.stop();
+    clip.assert_whole();
+    assert_eq!(clip.obs.sent("StopRecord"), 2);
+
+    clip.session.on_marker(&marker("AUDIO_SYNC - Tick 1800"));
+    assert_eq!(clip.obs.sent("StartRecord"), 1);
+    assert!(clip.session.take_unrecorded().is_empty());
+}
+
+/// The stop did reach OBS and only its answer was lost: no second stop, which
+/// would cut off what OBS is still encoding.
+#[test]
+fn a_clip_obs_is_already_finishing_is_whole_without_a_second_stop() {
+    let mut clip = dropped_at_the_stop("finishing", |dest| AfterTheDrop {
+        recording_into: Some(dest.to_path_buf()),
+        finishes_after_asks: Some(2),
+        ..Default::default()
+    });
+    clip.stop();
+    clip.assert_whole();
+    assert_eq!(clip.obs.sent("StopRecord"), 1);
+}
+
+/// OBS closed and was opened again: nobody knows when the clip's recording
+/// ended, so it is partial, but the batch has its OBS back.
+#[test]
+fn a_clip_obs_no_longer_records_is_partial_and_the_batch_goes_on() {
+    let mut clip = dropped_at_the_stop("restarted", |_| AfterTheDrop::default());
+    clip.stop();
+    clip.assert_partial();
+    assert!(!clip.session.is_dead());
+    assert_eq!(clip.obs.sent("StopRecord"), 1);
+
+    clip.session.on_marker(&marker("AUDIO_SYNC - Tick 1800"));
+    assert_eq!(clip.obs.sent("StartRecord"), 1);
+}
+
+/// OBS came back recording something of the user's: that isn't stopped, nor
+/// taken for the clip.
+#[test]
+fn another_recording_is_left_running() {
+    let mut clip = dropped_at_the_stop("users_own", |_| AfterTheDrop {
+        recording_into: Some("C:/Users/<name>/Videos".into()),
+        ..Default::default()
+    });
+    clip.stop();
+    clip.assert_partial();
+    assert_eq!(clip.obs.sent("StopRecord"), 1);
+}
+
+/// OBS came back and was set to record again, into the folder it was last
+/// given: two files, neither of them the whole clip.
+#[test]
+fn a_clip_recorded_in_two_halves_is_partial() {
+    let mut clip = dropped_at_the_stop("two_halves", |dest| {
+        std::fs::write(dest.join("2026-12-29 04-59-50.mp4"), b"first half").unwrap();
+        AfterTheDrop {
+            recording_into: Some(dest.to_path_buf()),
+            ..Default::default()
+        }
+    });
+    clip.stop();
+    clip.assert_partial();
+    assert!(!clip.session.is_dead());
+}
+
+/// The connection drops at the second stop too: the batch ends, as it does
+/// when OBS can't be reached again at all.
+#[test]
+fn a_second_drop_ends_the_batch() {
+    let mut clip = dropped_at_the_stop("second_drop", |dest| AfterTheDrop {
+        recording_into: Some(dest.to_path_buf()),
+        drops_again: true,
+        ..Default::default()
+    });
+    clip.stop();
+    clip.assert_partial();
+    assert!(clip.session.is_dead());
+    assert_eq!(clip.obs.sent("StopRecord"), 2, "one more try, not more");
+}

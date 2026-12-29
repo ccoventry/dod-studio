@@ -28,6 +28,7 @@ use super::borrowed::Loan;
 use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted, SETTLE_WAIT_WORTH_LOGGING};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
+use super::stop_retry::stop_again;
 use super::take_folders::TakeFolders;
 use super::take_state::{self, ObsTakeState};
 use super::{STOP_MARKER, TRIGGER_MARKER};
@@ -437,7 +438,7 @@ impl ObsSession {
             .map(|t| t.elapsed().as_secs_f64())
             .unwrap_or(0.0);
 
-        let path = match self.try_stop() {
+        let path = match self.stop_with_retry(&dest) {
             Ok(p) => {
                 // Studio has seen this recording end: only a late start or an
                 // odd lead-in is left to say.
@@ -488,16 +489,13 @@ impl ObsSession {
                         .skipped
                         .push(format!("OBS failed to stop recording: {e}")),
                 }
-                if e.is_transport() {
-                    self.dead = true;
-                }
                 return;
             }
         };
 
         self.warn_if_frames_dropped();
 
-        match fold_into_take(Path::new(&path), &dest) {
+        match fold_into_take(&path, &dest) {
             Ok(video) => {
                 let take_folder = take_folder_of(&dest);
                 self.recorded.push(RecordedBlock {
@@ -566,6 +564,28 @@ impl ObsSession {
             rate * 100.0,
             effect,
         ));
+    }
+
+    /// Stops the recording into `dest` and gives its file. A dropped
+    /// connection gets one reconnect and one more try (`stop_again`), as at
+    /// a clip's start; the session is dead when that finds no OBS either.
+    /// A failed retry is reported by what went wrong first.
+    fn stop_with_retry(&mut self, dest: &Path) -> Result<PathBuf, ObsError> {
+        let first = match self.try_stop() {
+            Err(e) if e.is_transport() => e,
+            answered => return answered.map(PathBuf::from),
+        };
+        if !self.reconnect() {
+            return Err(first);
+        }
+        let again = match lock_or_recover(&self.client).as_mut() {
+            Some(client) => stop_again(client, dest),
+            None => return Err(first),
+        };
+        if again.as_ref().is_err_and(ObsError::is_transport) {
+            self.dead = true;
+        }
+        again.ok().flatten().ok_or(first)
     }
 
     fn try_stop(&self) -> Result<String, ObsError> {
@@ -708,12 +728,33 @@ impl ObsSession {
         }
     }
 
+    /// A session connected to the OBS of `cfg` and recording into `dest`
+    /// since `obs_started`, with the clips of `next` still to come.
+    pub(super) fn recording_over_for_test(
+        cfg: ObsConfig,
+        dest: &Path,
+        obs_started: std::time::Instant,
+        next: Vec<Vec<PathBuf>>,
+    ) -> Self {
+        let client = ObsClient::connect(&cfg.address(), &cfg.password).unwrap();
+        ObsSession {
+            client: Arc::new(Mutex::new(Some(client))),
+            cfg,
+            take_folders: TakeFolders::by_demo(next),
+            ..Self::recording_for_test(dest, obs_started)
+        }
+    }
+
     /// A session recording into `dest` since `obs_started`, with no OBS
-    /// connection: its stop fails, as it does once OBS's recording ended.
+    /// connection and none to be had (nothing listens on port 1): its stop
+    /// fails, as it does once OBS is gone.
     pub(crate) fn recording_for_test(dest: &Path, obs_started: std::time::Instant) -> Self {
         ObsSession {
             client: Arc::new(Mutex::new(None)),
-            cfg: ObsConfig::default(),
+            cfg: ObsConfig {
+                port: 1,
+                ..ObsConfig::default()
+            },
             cancel: Arc::new(AtomicBool::new(false)),
             dead: false,
             refused: None,
@@ -768,28 +809,26 @@ const ORPHAN_VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "mov", "avi"];
 /// no ambiguity to resolve. Used when the connection dies before `StopRecord`
 /// can report the filename.
 fn salvage_orphan(dest: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(dest).ok()?;
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let ext = path.extension()?.to_string_lossy().to_lowercase();
-        if !ORPHAN_VIDEO_EXTENSIONS.contains(&ext.as_str()) {
-            continue;
-        }
-        if path.file_stem().is_some_and(|s| s == "video") {
-            // Already folded — a previous block's output, or a retry.
-            continue;
-        }
-        let modified = entry.metadata().ok()?.modified().ok()?;
-        if newest.as_ref().is_none_or(|(t, _)| modified > *t) {
-            newest = Some((modified, path));
-        }
-    }
-    let (_, path) = newest?;
-    fold_into_take(&path, dest).ok()
+    let modified = |path: &PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let newest = orphan_videos(dest).into_iter().max_by_key(modified)?;
+    fold_into_take(&newest, dest).ok()
+}
+
+/// The videos in a block's own folder that still have the name OBS gave them.
+pub(super) fn orphan_videos(dest: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dest) else {
+        return Vec::new();
+    };
+    let is_orphan = |path: &PathBuf| {
+        let is_video = path.extension().is_some_and(|ext| {
+            let ext = ext.to_string_lossy().to_lowercase();
+            ORPHAN_VIDEO_EXTENSIONS.contains(&ext.as_str())
+        });
+        // `video`: already folded — a previous block's output, or a retry.
+        is_video && path.is_file() && path.file_stem().is_some_and(|s| s != "video")
+    };
+    let paths = entries.flatten().map(|entry| entry.path());
+    paths.filter(is_orphan).collect()
 }
 
 /// Renames OBS's output into the stream folder as `video.<ext>`.

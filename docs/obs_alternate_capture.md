@@ -727,7 +727,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
 | The hook refuses the batch file | `BATCH_PROBLEM` with no demo named, then the menu | The batch ends at once, with the hook's words as the reason |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
-| OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
+| OBS closed or crashes during a batch | Requests start failing | One reconnect and one more try, at a clip's start and at its end, then abort the batch. A clip OBS still records after the reconnect is stopped then and counts as whole (a stop OBS did get has 3 s to finish first, since a second one would cut it short); one it no longer records is a partial take, and the batch goes on. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
 | dod-studio force-killed, or power cut | — | Nothing |
 

@@ -41,6 +41,7 @@ pub mod pipe_tail;
 pub mod provision;
 pub mod recover;
 pub mod session;
+mod stop_retry;
 pub mod take_folders;
 pub mod take_state;
 

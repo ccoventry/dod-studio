@@ -105,7 +105,7 @@ fn earliest_start(asked: Instant, at: Instant) -> Instant {
 
 /// How a wait for OBS to stop recording ended (`ObsClient::wait_until_not_recording`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Settled {
+pub(super) enum Settled {
     /// OBS says it is not recording; `waited` is how long that took when the
     /// first ask still said "recording".
     NotRecording { waited: Option<Duration> },
@@ -1099,7 +1099,7 @@ impl ObsClient {
     /// ask, the first included, so a cancelled batch sends nothing more.
     /// Once an ask has said "recording", a refused ask counts as still
     /// recording: OBS was recording a moment ago.
-    fn wait_until_not_recording(
+    pub(super) fn wait_until_not_recording(
         &mut self,
         cancel: &AtomicBool,
         timeout: Duration,
