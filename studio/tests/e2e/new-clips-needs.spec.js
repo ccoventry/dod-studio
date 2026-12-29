@@ -2,6 +2,7 @@
 // button is pressed (capture_needs.js, #1599). The real app shell with a project open.
 import { test, expect } from './fixtures.js';
 import { bootClips, openMenu } from './new-clips-page-data.js';
+import { endBatch, goTo, startBatch } from './new-clips-batch-data.js';
 
 const run = (page) => page.locator('.clips-run-btn');
 const dialog = (page) => page.getByRole('dialog', { name: /^Before Studio can/ });
@@ -87,4 +88,18 @@ test('while a start is being checked the button waits, whatever is missing', asy
   await openMenu(page.locator('.clip-item').filter({ hasText: 'Through the window' }));
   await page.locator('.context-menu-item').filter({ hasText: 'Capture again' }).click();
   await expect(run(page)).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('rendering what a stopped batch captured asks for the clip folder too', async ({ page }) => {
+  await bootClips(page, { exportDir: '' });
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await page.locator('#config-finish-clips').evaluate((box) => {
+    box.value = 'finish';
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip' });
+  await page.locator('.clips-strip').getByRole('button', { name: 'Render the 2 captured' }).click();
+  await expect(dialog(page).getByRole('button', { name: 'Render 2 clips' })).toBeDisabled();
+  expect(await calls(page, 'queue_render_batch')).toEqual([]);
 });
