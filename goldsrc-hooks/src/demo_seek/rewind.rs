@@ -265,6 +265,16 @@ mod tests {
         assert_eq!(steps, 19, "10 s in 0.5 s steps, the last one lands");
     }
 
+    /// A step that starts just short of the stretch goes to its start, not
+    /// half a second past where it is.
+    #[test]
+    fn a_step_into_the_short_stretch_stops_at_its_start() {
+        assert_eq!(shortened(Step::To(987.0), 982.0, 984.0), Step::To(984.0));
+        assert_eq!(shortened(Step::Land(986.0), 982.0, 984.0), Step::To(984.0));
+        assert_eq!(shortened(Step::To(984.0), 979.0, 984.0), Step::To(984.0));
+        assert_eq!(shortened(Step::ClearFeed, 982.0, 984.0), Step::ClearFeed);
+    }
+
     /// A seek to 1000 s whose bodies live 16 s: 5 s steps up to 984 s, then no
     /// step above half a second, whatever a kill notice's lifetime is, and the
     /// feed still emptied where that says.

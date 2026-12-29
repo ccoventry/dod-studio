@@ -288,7 +288,9 @@ fn loading_another_demo_drops_a_seek_still_on_its_way() {
     let mut seek = Pending::new(939.0, Some("spec_mode 4".into()), 300.0);
     seek.steps = 60;
     *PENDING.lock().unwrap() = Some(seek);
+    bodies::tests::hold_notes();
     assert_eq!(cancel_pending(), Some(939.0));
+    assert!(!bodies::tests::holds_notes(), "nor its dead bodies' ages");
     assert!(!seeking());
     assert_eq!(cancel_pending(), None);
 }

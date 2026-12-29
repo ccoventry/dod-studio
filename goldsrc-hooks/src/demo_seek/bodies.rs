@@ -21,8 +21,9 @@
 //!
 //! A body is dated to the middle of its step. The steps are short for one body
 //! lifetime before the landing ([`short_steps_from`]), so that is right to a
-//! quarter second for every body still about, up to
-//! `rewind::MAX_SHORT_SECONDS` back.
+//! quarter second for every body still about. With a `cl_corpsestay` so long
+//! that a body outlives `rewind::MAX_SHORT_SECONDS`, one from before those is
+//! right to 2.5 s.
 //!
 //! The bodies there when the seek starts belong to the later position when it
 //! goes back, and are freed ([`rewind`]). A forward stepped seek keeps them
@@ -72,7 +73,7 @@ struct Seeking {
     /// list was there before the seek.
     arriving_at: Option<f64>,
     /// The list has been looked at once, so what was there before the seek is
-    /// noted.
+    /// noted, or a step was taken without that look.
     looked: bool,
     landed: bool,
     noted: Vec<Noted>,
@@ -141,7 +142,13 @@ fn start(callback: Result<usize, String>, clock: f64, clear: bool) {
 /// about at the landing is dated closely.
 pub(super) fn short_steps_from(target: f64) -> f64 {
     let lifetime = f64::from(body_clock::lifetime(body_clock::corpse_stay()));
-    target - (lifetime * super::time_scale()).clamp(0.0, MAX_SHORT_SECONDS)
+    target - short_stretch(lifetime * super::time_scale())
+}
+
+/// How much of the demo a seek takes in short steps, for bodies that last
+/// `lifetime` demo seconds.
+fn short_stretch(lifetime: f64) -> f64 {
+    lifetime.clamp(0.0, MAX_SHORT_SECONDS)
 }
 
 /// Whether the seek may take a step: not before the bodies there from before
@@ -230,6 +237,9 @@ impl Seeking {
     fn step_to(&mut self, to: f64) {
         self.arriving_at = Some((self.reached + to) / 2.0);
         self.reached = to;
+        // The seek waits only so long for the look: with none coming, not
+        // again at every step.
+        self.looked = true;
     }
 
     /// One frame: notes the bodies that turned up, frees those past their time

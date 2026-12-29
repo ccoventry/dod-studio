@@ -19,7 +19,8 @@ checks that they are the ones the game reads:
      address of the export named `HUD_TempEntUpdate`.
 
 The numbers checked come out of the Rust sources rather than being restated
-here. The four offsets below are restated: `engine/sdk.rs` asserts the same ones
+here. The addresses and lengths of the game's own functions are restated, and so
+are the offsets `DIE`, `CALLBACK` and `FUSER2`, which `engine/sdk.rs` asserts too
 when it compiles.
 
 Usage:

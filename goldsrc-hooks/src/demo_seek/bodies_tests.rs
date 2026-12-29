@@ -6,6 +6,15 @@ const SHELL: usize = 0x1234;
 /// Held by the tests that use [`STATE`], one global.
 pub(crate) static STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// A seek on its way, for a test of what stops one.
+pub(crate) fn hold_notes() {
+    start(Ok(BODY), 0.0, true);
+}
+
+pub(crate) fn holds_notes() -> bool {
+    lock_or_recover(&STATE).is_some()
+}
+
 /// The engine's two lists over a pool of its own, and the client's part of a
 /// frame.
 struct Effects {
@@ -569,10 +578,59 @@ fn bodies_made_with_the_console_down_are_not_taken_for_cleared_ones() {
     near(effects.sinks_in(second), 11.0 - 0.5);
 }
 
+/// The seek gives up waiting for a look that never comes, once and not at
+/// every step.
+#[test]
+fn a_step_taken_without_a_look_ends_the_wait() {
+    let _alone = lock_or_recover(&STATE_TEST_LOCK);
+    hold_notes();
+    assert!(!ready_to_step());
+    step_to(5.0);
+    assert!(ready_to_step());
+    cancel();
+}
+
+/// `forward` over a seek on its way starts nothing of its own, and a jump
+/// before that seek has looked at a body leaves them all alone.
+#[test]
+fn a_forward_seek_and_an_early_jump_over_another_seek() {
+    let _alone = lock_or_recover(&STATE_TEST_LOCK);
+    hold_notes();
+    forward(700.0);
+    let reached = lock_or_recover(&STATE).as_ref().map(|s| s.reached);
+    assert_eq!(reached, Some(0.0), "still the first seek's notes");
+    jump(800.0);
+    assert!(!holds_notes());
+    assert!(!ON.load(Ordering::Relaxed));
+}
+
+/// A body made and cleared within one step was never noted.
+#[test]
+fn a_body_cleared_before_it_was_noted_goes() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 990.0, true);
+    effects.frame(&mut seek, 0.0);
+    let body = effects.body();
+    effects.clear_table();
+    seek.step_to(995.0);
+    effects.frame(&mut seek, 0.0);
+    assert!(!effects.is_active(body));
+}
+
+/// The client's clock steps back a millisecond now and then in an HLTV demo.
+#[test]
+fn a_body_is_never_younger_than_new() {
+    let mut effects = Effects::new(1);
+    let body = effects.body();
+    assert_eq!(body_clock::age(unsafe { &*body }, effects.now - 0.5), 0.0);
+}
+
 #[test]
 fn the_short_steps_start_one_body_lifetime_before_the_landing() {
     // `cl_corpsestay` reads 0 with no engine: a body lasts 6 s.
     assert_eq!(short_steps_from(1000.0), 994.0);
+    assert_eq!(short_stretch(16.0), 16.0);
+    assert_eq!(short_stretch(606.0), MAX_SHORT_SECONDS);
 }
 
 #[test]
