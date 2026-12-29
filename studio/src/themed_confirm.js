@@ -12,6 +12,8 @@ let pendingResolve = null;
 // What the open dialog's caller is told when another takes its place;
 // undefined: nothing, as most callers have no use for it.
 let pendingReplacedAnswer;
+// The dialog drawn over the open question (drawOverQuestion), if one is.
+let drawnOver = null;
 let modal, titleEl, messageEl, okBtn, cancelBtn, detailsEl, footerEl, choicesEl;
 
 export function initThemedConfirm() {
@@ -47,12 +49,23 @@ export function initThemedConfirm() {
  *  answer Esc could stand for ("Close anyway" is destructive). The box is
  *  drawn over every other dialog (styles.css), so the key is its own: no other
  *  listener hears it, a dialog's own capturing one on the window added after
- *  this box opened included. */
+ *  this box opened included. A dialog drawn over the question keeps the key off it. */
 function cancelOnEscape(e) {
+  if (drawnOver && drawnOver.style.display !== 'none') return;
   if (e.key !== 'Escape' || !pendingResolve || !cancelBtn || cancelBtn.style.display === 'none') return;
   e.preventDefault();
   e.stopImmediatePropagation();
   resolveAndClose(false);
+}
+
+/** Draws `dialog`, a `.modal` element about to open, over the question that is open, if
+ *  one is. The question is otherwise over every dialog (styles.css), and closing Studio
+ *  asks about unsaved changes whatever is up: underneath it that couldn't be answered.
+ *  A question that opens later is on top again. */
+export function drawOverQuestion(dialog) {
+  drawnOver?.classList.toggle('over-question', false);
+  drawnOver = pendingResolve ? dialog : null;
+  drawnOver?.classList.toggle('over-question', true);
 }
 
 function resolveAndClose(result) {
@@ -86,9 +99,12 @@ function resolveAndClose(result) {
  * `replacedAnswer`: what the promise resolves to when another themedConfirm
  * takes this one's place. Left out, it then never settles
  * (themed_confirm_turn.js asks again instead).
+ * `redraw`: the open question again with more in it (themed_confirm_merge.js),
+ * so a dialog drawn over it stays there.
  */
-export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, replacedAnswer } = {}) {
+export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, replacedAnswer, redraw = false } = {}) {
   if (pendingResolve && pendingReplacedAnswer !== undefined) pendingResolve(pendingReplacedAnswer);
+  if (!redraw) drawOverQuestion(null);
   pendingReplacedAnswer = replacedAnswer;
   if (titleEl) titleEl.textContent = title || STRINGS.THEMED_CONFIRM_MODAL.TITLE_DEFAULT;
   if (messageEl) messageEl.textContent = message;
