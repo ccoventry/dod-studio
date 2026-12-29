@@ -5,7 +5,8 @@
 //! `commands/registration_tests.rs` holds the table to what `install`
 //! registers.
 
-/// Exported so the linker keeps it: nothing in the DLL reads it.
+/// Exported so the linker keeps it. Reset to defaults reads it too
+/// (`studio_panel/saved_settings.rs`, #1824).
 #[unsafe(no_mangle)]
 #[used]
 pub static DODSTUDIO_CVAR_DEFAULTS: [u8; include_bytes!("../cvar_defaults.tsv").len()] =

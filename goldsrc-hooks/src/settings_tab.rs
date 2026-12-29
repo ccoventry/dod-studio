@@ -7,7 +7,8 @@
 //! tests' `layout::settings_res`); a test fails while the file differs and rewrites it
 //! when run with `DS_WRITE_SETTINGS_RES=1`, so a new setting is one line
 //! here. Another test fails while `ui/Commands.txt` names a setting that is
-//! neither here nor in [`LEFT_OUT`].
+//! neither here nor in [`LEFT_OUT`]. [`RECOMMENDED`] names the rows marked
+//! Recommended, which lead their area (#1824).
 //!
 //! Left out: what Studio sets itself for each launch or batch
 //! (`ds_spec_lock`, `ds_capture_*`, `ds_player_overrides`) and the
@@ -233,7 +234,7 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("hud_hide_weapon_list"),
-                "Hide the weapon list (fast switch)",
+                "Hide the weapon list",
                 "with hud_fastswitch 1, the weapon list doesn't show while a demo plays.",
             ),
             check(
@@ -584,6 +585,77 @@ pub const AREAS: &[Area] = &[
         ],
     },
 ];
+
+/// The off-by-default fixes the project recommends turning on (#1824): the
+/// tab marks each one, and its Use recommended button turns on these and
+/// nothing else. Each stays `0` by default (docs/hook_setting_rules.md,
+/// "Stock look by default"). A check box each; the tests hold every one to a
+/// row on the tab that defaults to off, so adding one is a line here and a
+/// line in the tests' table of how it is registered.
+pub const RECOMMENDED: &[&str] = &[
+    console_name!("spec_match_pov"),
+    console_name!("spec_hud_below_bar"),
+    console_name!("hud_ignore_pov_map_keys"),
+    console_name!("hud_hide_weapon_list"),
+    console_name!("hud_crosshair_follow_dynamic"),
+    console_name!("hud_show_scope"),
+    console_name!("sound_restore_gunshots"),
+];
+
+/// The mark after a recommended setting's label, on the tab and in
+/// `ui/Commands.txt`. Only the tests read it: they write the layout and check
+/// the list's text.
+#[cfg(test)]
+const RECOMMENDED_MARK: &str = "(Recommended: ON)";
+
+/// The Use recommended button's command.
+pub const USE_RECOMMENDED_COMMAND: &str = "use_recommended";
+
+/// Whether `cvar` is one of the [`RECOMMENDED`] fixes.
+#[cfg(test)]
+fn is_recommended(cvar: &str) -> bool {
+    RECOMMENDED.iter().any(|r| r.eq_ignore_ascii_case(cvar))
+}
+
+/// What Use recommended does with the [`RECOMMENDED`] fixes, each list in
+/// list order.
+#[derive(Debug, Default, PartialEq)]
+pub struct RecommendedSteps {
+    /// Off now: turned on with `name 1`.
+    pub set: Vec<&'static str>,
+    /// Not saved as on in `settings.cfg`, though it may be on for this
+    /// session (Initial Commands or a `.cfg`): saved, so it is on at the
+    /// next launch too.
+    pub save: Vec<&'static str>,
+}
+
+impl RecommendedSteps {
+    /// How many fixes were turned on or saved, each counted once.
+    pub fn count(&self) -> usize {
+        RECOMMENDED
+            .iter()
+            .filter(|r| self.set.contains(r) || self.save.contains(r))
+            .count()
+    }
+}
+
+/// What Use recommended has to do for each [`RECOMMENDED`] fix: turn on
+/// those `is_on` says are off now, and save those `is_saved_on` says
+/// `settings.cfg` doesn't hold as on. One both on now and saved on is left
+/// as it is.
+pub fn recommended_to_turn_on(
+    is_on: impl Fn(&str) -> bool,
+    is_saved_on: impl Fn(&str) -> bool,
+) -> RecommendedSteps {
+    RecommendedSteps {
+        set: RECOMMENDED.iter().copied().filter(|r| !is_on(r)).collect(),
+        save: RECOMMENDED
+            .iter()
+            .copied()
+            .filter(|r| !is_saved_on(r))
+            .collect(),
+    }
+}
 
 /// Settings `ui/Commands.txt` lists that the tab leaves out, and why.
 #[cfg(test)]
