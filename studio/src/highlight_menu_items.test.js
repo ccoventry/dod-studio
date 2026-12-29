@@ -13,7 +13,7 @@ const find = (list, label) => list.find((item) => item.label === label);
 describe('highlightMenuItems', () => {
   it('opens first, then changes, then copies', () => {
     expect(labels(items({ offer: 'tick' }))).toEqual([
-      'Open in Clips', 'Open in Demo Analyzer', 'Open Folder in Explorer', '-', 'Tick for capture', 'Add a note', '-', 'Copy Time (6:50)',
+      'Open in Clips', 'Open in Demo Analyzer', 'Open Folder in Explorer', '-', 'Tick for capture', 'Add a note', 'Edit kill range', '-', 'Copy Time (6:50)',
     ]);
   });
 
@@ -24,7 +24,7 @@ describe('highlightMenuItems', () => {
   });
 
   it('dims what needs the demo\'s file while the demo is missing, and only that', () => {
-    const dimmed = items({ demo: { missing: true }, clip: {} }).filter((item) => item.disabled);
+    const dimmed = items({ demo: { missing: true }, clip: {}, streak: { kills: [[], []] } }).filter((item) => item.disabled);
     expect(labels(dimmed)).toEqual(['Open in Demo Analyzer', 'Open Folder in Explorer']);
     expect(dimmed[0].disabled).toBe(STRINGS.CONTEXT_MENU.DEMO_MISSING);
   });
@@ -35,6 +35,11 @@ describe('highlightMenuItems', () => {
     find(items({ offer: 'untick' }, { setTick }), S.UNTICK_FOR_CAPTURE).onSelect();
     expect(setTick.mock.calls).toEqual([[true], [false]]);
     expect(labels(items()).filter((label) => /tick/i.test(label))).toEqual([]);
+  });
+
+  it('dims Edit kill range on a highlight with one kill, which has none to leave out', () => {
+    expect(find(items({ streak: { kills: [[0, 0, 'K98']] } }), S.EDIT_RANGE).disabled).toBe(S.ONE_KILL);
+    expect(find(items({ streak: { kills: [[0, 0, 'K98'], [0, 1, 'K98']] } }), S.EDIT_RANGE).disabled).toBe(false);
   });
 
   it('says whether there is a note to edit', () => {

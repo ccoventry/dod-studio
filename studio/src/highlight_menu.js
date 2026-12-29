@@ -19,7 +19,7 @@ const S = STRINGS.HIGHLIGHTS_SIDE;
  * @returns {{ open: (row, opts) => void, close: () => void, closeIfLineGone: () => void }}
  *   open() is on detail_pane.js's `row`. `opts` has its clip (or null); node, the line it
  *   is on, outlined meanwhile; at and byKey, as onMenuAsked tells them; and `on`, what the
- *   line itself does: openInClips(), setTick(on) and openNote(). closeIfLineGone() after
+ *   line itself does: openInClips(), setTick(on), openNote() and openRange(). closeIfLineGone() after
  *   the list was drawn: on a line that left the page its items would do nothing.
  */
 export function createHighlightMenu(ensureDemoFiles) {

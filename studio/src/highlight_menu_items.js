@@ -12,7 +12,7 @@ import { STRINGS } from './strings.js';
  * @param {object} facts  demo, streak; clip, or null while the Clips page doesn't list it;
  *   offer, highlight_line_logic.js's tickOffer(); tickTitle; and time, as the line says it.
  * @param {object} run  what each item does: openInClips, openInAnalyzer, openFolder,
- *   setTick(on), openNote and copyTime.
+ *   setTick(on), openNote, openRange and copyTime.
  */
 export function highlightMenuItems({ demo, streak, clip, offer, tickTitle, time }, run) {
   const S = STRINGS.HIGHLIGHTS_SIDE;
@@ -27,6 +27,7 @@ export function highlightMenuItems({ demo, streak, clip, offer, tickTitle, time 
     offer === 'tick' && { label: S.TICK_FOR_CAPTURE, title: tickTitle, onSelect: () => run.setTick(true) },
     offer === 'untick' && { label: S.UNTICK_FOR_CAPTURE, onSelect: () => run.setTick(false) },
     { label: String(streak.notes || '').trim() ? S.EDIT_NOTE : S.ADD_NOTE, onSelect: run.openNote },
+    { label: S.EDIT_RANGE, title: S.EDIT_RANGE_TITLE, disabled: (streak.kills || []).length < 2 && S.ONE_KILL, onSelect: run.openRange },
     { separator: true },
     { label: S.copyTime(time), title: S.COPY_TIME_TITLE, onSelect: run.copyTime },
   ];

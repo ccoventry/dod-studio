@@ -98,6 +98,22 @@ test('Add a note opens the line in its note, and Edit the note goes to the one t
   await expect(menu(page)).toHaveCount(0);
 });
 
+test('Edit kill range opens the line in its first box, and the line says so once it is closed', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(0);
+  await words(line).click({ button: 'right' });
+  await item(page, 'Edit kill range').click();
+  await expect(line).toHaveClass(/highlights-is-open/);
+  await expect(line.locator('.kr-start-input')).toBeFocused();
+  // Typed over the 1 that is there, not after it.
+  await page.keyboard.type('2');
+  await page.keyboard.press('Tab');
+  await expect(line.locator('.kr-start-input')).toHaveValue('2');
+  await line.locator('.highlights-arrow').click();
+  await expect(line).not.toHaveClass(/highlights-is-open/);
+  await expect(line.locator('.highlights-cut')).toHaveText('Kills 2–4 of 4');
+});
+
 test('Tick for capture puts it on the Clips page, and Open in Clips opens it there', async ({ page }) => {
   await bootSide(page);
   const line = lines(page).nth(4);

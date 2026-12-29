@@ -323,13 +323,19 @@ export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }
       refresh();
     }
 
-    function openNote() {
+    /** Opens the line with the cursor in the box that `selector` finds under it. */
+    function openAt(selector) {
       if (!opened.has(streak)) setOpen(true);
-      open.node.querySelector('.streak-notes-input').focus();
+      const box = open.node.querySelector(selector);
+      box.focus();
+      return box;
     }
+    const openNote = () => { openAt('.streak-notes-input'); };
+    // Selected, so that a number typed takes the place of the one there.
+    const openRange = () => openAt('.kr-start-input').select();
 
     onMenuAsked(item, (where) => openMenu(row, {
-      ...where, node: item, clip: clipOf(part, streak), on: { openInClips: () => openInClips(streak), setTick, openNote },
+      ...where, node: item, clip: clipOf(part, streak), on: { openInClips: () => openInClips(streak), setTick, openNote, openRange },
     }));
     // The words open it too, unless that press selected some of them to copy.
     [number, kills, words.node].forEach((node) => {
