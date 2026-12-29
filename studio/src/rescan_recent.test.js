@@ -244,6 +244,20 @@ describe('createRescanRecent', () => {
     expect(reads).toEqual(['D:/p/a.json', 'D:/p/b.json']);
   });
 
+  it('waits again right before it shows, the offer still unused', async () => {
+    let setupOpen = false;
+    const { app, reads, rr } = make({
+      read: async (p) => { reads.push(p); return project(old('D:/d/1.dem')); },
+      dialogOpen: () => reads.length > 0 && !setupOpen,
+      isSetupOpen: () => setupOpen,
+      wait: async () => { setupOpen = true; },
+    });
+    expect(await rr.offerAfterUpdate()).toBe(null);
+    expect(setupOpen).toBe(true);
+    expect(app.persistAppSettings).not.toHaveBeenCalled();
+    expect(rescanOfferSettings()).toEqual({ rescan_offered_for: '' });
+  });
+
   it('does not start while the queue is scanning: that scan would land in the session it opens', async () => {
     const { reads, rr } = make({ isScanning: () => true });
     expect(await rr.offer()).toBe(null);

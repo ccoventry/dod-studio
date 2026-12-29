@@ -148,12 +148,6 @@ html.new-ui .modal .modal-content td[tabindex="0"]:focus-visible {
   outline-offset: -2px;
 }
 
-/* A switch's own tick box has no size, so what is drawn for it carries the ring. */
-html.new-ui .modal .setting-switch input:focus-visible + .setting-switch-slider {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 /* The Update window's notes scroll, and would cut a ring drawn around their "more". */
 html.new-ui .modal .modal-content .update-modal-notes summary:focus-visible {
   outline-offset: -2px;
@@ -419,14 +413,6 @@ html.new-ui .modal .modal-content .analyzer-choice-demo:focus-visible {
 /* Both mean to be this wide; today `.modal-content` comes later and wins. */
 html.new-ui .modal > :is(.rescan-recent-content, .local-copies-content) {
   max-width: 560px;
-}
-
-html.new-ui #update-modal :is(.input-row label, select) {
-  min-width: 0;
-}
-
-html.new-ui #update-modal .notification-settings-grid {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 html.new-ui :is(.analyzer-choice-name, .moved-demos-name, .rescan-recent-name, .whats-new-version-name) {

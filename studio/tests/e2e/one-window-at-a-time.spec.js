@@ -25,7 +25,7 @@ for (const on of [true, false]) {
   });
 
   test(`Setup opened from the menu as Studio starts, then skipped, doesn't open again, in ${look}`, async ({ page }) => {
-    await bootPopUps(page, { on, settings: { setup_dismissed: false }, slow: { diagnose_executable_paths: 2500 } });
+    await bootPopUps(page, { on, settings: { setup_dismissed: false }, slow: { find_installs: 2500 } });
     await openSetup(page);
     await expect(setupOn(page)).toBeVisible();
     await page.waitForTimeout(2500 + TWO_LOOKS_MS);

@@ -63,6 +63,7 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       scan_demo_folders: () => [],
       diagnose_executable_paths: ({ paths }) => paths.map((p) => (p ? 'ok' : 'empty')),
       check_engine_processes: () => false,
+      find_installs: () => [],
       steam_state: () => 'ready',
       combine_plan: ({ clips }) => ({ stream_copy: true, total_secs: clips.length * 17, clips: clips.map((path) => ({ path, width: 2560, height: 1440, fps: '120' })) }),
       report_files: () => ({ files: reportFiles, desktop_dir: null }),
@@ -86,7 +87,8 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
-  await page.locator('#master-demo-table-body tr').nth(2).waitFor();
+  // In the page, not in sight: Setup, a page of its own in the new look, may cover the queue.
+  await page.locator('#master-demo-table-body tr').nth(2).waitFor({ state: 'attached' });
 }
 
 const press = (selector) => (page) => page.evaluate((s) => document.querySelector(s).click(), selector);

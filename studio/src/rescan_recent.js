@@ -427,8 +427,9 @@ export function createRescanRecent({
   }
 
   /** The offer, then the run. `startup`: only when enough sessions need it,
-   *  and silent when none do. Resolves the run's result, or null. */
-  async function offer({ startup = false } = {}) {
+   *  and silent when none do. `spend` saves that the start-up offer was made,
+   *  right before it shows. Resolves the run's result, or null. */
+  async function offer({ startup = false, spend = async () => {} } = {}) {
     if (busy) {
       if (!startup) showToast(S.BUSY_TOAST, 'info');
       return null;
@@ -452,10 +453,15 @@ export function createRescanRecent({
       const wanted = startup ? worthOfferingAtStartup(rows) : sessionsToRescan(rows).length > 0;
       if (!wanted) {
         if (!startup) showToast(S.ALL_CURRENT_TOAST, 'info');
+        await spend();
         return null;
       }
       // One start-up window at a time; from the menu the dialog is this one's own.
-      if (startup) await screenFree();
+      if (startup) {
+        await screenFree();
+        if (isSetupOpen() || isScanning()) return null;
+        await spend();
+      }
       const yes = await askToStart(rows);
       if (!yes) return null;
       // The open session is replaced: its unsaved changes are asked about
@@ -478,7 +484,7 @@ export function createRescanRecent({
   }
 
   /** The start-up check: once per update (offerStamp), with two or more
-   *  recent sessions. The stamp is saved before asking, so Not now isn't
+   *  recent sessions. The stamp is saved right before asking, so Not now isn't
    *  asked again until the next update. It waits until the screen is free. Not
    *  over the Setup window or a running scan: then it waits for the next
    *  start, stamp unspent. */
@@ -488,10 +494,15 @@ export function createRescanRecent({
     if (isSetupOpen() || isScanning()) return null;
     const stamp = offerStamp(await appVersion());
     if (!stamp || stamp === offeredFor) return null;
-    offeredFor = stamp;
-    await persistAppSettings();
-    if ((getRecent() || []).length < MIN_SESSIONS_AT_STARTUP) return null;
-    return offer({ startup: true });
+    const spend = async () => {
+      offeredFor = stamp;
+      await persistAppSettings();
+    };
+    if ((getRecent() || []).length < MIN_SESSIONS_AT_STARTUP) {
+      await spend();
+      return null;
+    }
+    return offer({ startup: true, spend });
   }
 
   document.querySelector('#rescan-recent-btn')?.addEventListener('click', () => offer());

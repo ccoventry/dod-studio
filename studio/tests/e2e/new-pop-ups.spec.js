@@ -256,14 +256,6 @@ test('Setting Values says in green that its values are the running game’s', as
   await expect(popUp.locator('.setting-values-live')).toHaveCSS('color', on);
 });
 
-test('the keyboard shows which of the Update window’s switches it is on', async ({ page }) => {
-  await bootFor(page, 'update');
-  const popUp = await openPopUp(page, 'update');
-  await page.keyboard.press('Tab');
-  await page.locator('#config-auto-check-updates').focus();
-  await expect(popUp.locator('#config-auto-check-updates + .setting-switch-slider')).toHaveCSS('outline-style', 'solid');
-});
-
 test('with the new look off a window is drawn and worded as today, also after switching it off', async ({ page }) => {
   await bootFor(page, 'gameOpen', { on: false });
   const popUp = await openPopUp(page, 'gameOpen');
