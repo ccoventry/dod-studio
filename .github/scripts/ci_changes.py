@@ -107,7 +107,7 @@ HD_TOOLS = ["goldsrc-hooks/tools/hd/", "native/src/hd/python.rs"]
 # What its other crates do can't change an FFmpeg command line.
 FFMPEG = ["native/"]
 
-# The areas whose jobs run on Windows, 7 to 10 of the 20 jobs GitHub runs at
+# The areas whose jobs run on Windows, up to 11 of the 20 jobs GitHub runs at
 # once for this repo. On 2026-12-26 to 12-29 drafts used 80% of all test time,
 # mostly on pushes that another push followed.
 HELD_ON_DRAFT = ["rust", "hooks", "frontend", "ffmpeg"]

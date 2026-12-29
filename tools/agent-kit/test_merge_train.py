@@ -233,6 +233,16 @@ class TrainTests(unittest.TestCase):
         self.assertIn("Clippy", result.reason)
         self.assertEqual(gh.calls, [])
 
+    def test_a_pr_with_only_a_drafts_quick_checks_stops_after_a_short_wait(self):
+        quick = json.dumps([{"name": "Clippy", "bucket": "skipping"},
+                            {"name": "Rust tests wait until ready for review", "bucket": "pass"}])
+        gh, result, _ = run_train({1: pr([(quick, "")])}, [1])
+        self.assertEqual((result.stopped_at, gh.calls), (1, []))
+        self.assertIn("quick checks", result.reason)
+        # The full run shows a moment after the PR was marked ready.
+        _, result, _ = run_train({1: pr([(quick, ""), (quick, ""), (GREEN, "")])}, [1])
+        self.assertEqual(result.merged, [1])
+
     def test_draft_and_conflict_stop_before_anything_runs(self):
         for extra, word in (({"draft": True}, "draft"), ({"mergeable": "CONFLICTING"}, "conflicts"),
                             ({"base": "main"}, "main")):

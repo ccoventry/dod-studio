@@ -32,6 +32,19 @@ class CiTests(unittest.TestCase):
     def test_a_running_check_is_running(self):
         self.assertEqual(pb.ci_state([run("a"), run("b", "", "IN_PROGRESS")]), "running")
 
+    def test_a_draft_that_owes_its_full_tests_is_quick_only(self):
+        quick = [run("Source checks"), run("Clippy", "SKIPPED"), run("Rust tests wait until ready for review"),
+                 run("Page tests wait until ready for review")]
+        self.assertEqual(pb.ci_state(quick), "quick only")
+        self.assertEqual(pb.ci_state(quick + [run("Rust workspace tests"), run("Frontend e2e tests")]), "pass")
+
+    def test_the_newest_run_of_a_check_counts(self):
+        old = {**run("Clippy", "CANCELLED"), "startedAt": "2026-12-29T10:00:00Z"}
+        new = {**run("Clippy"), "startedAt": "2026-12-29T10:05:00Z"}
+        self.assertEqual(pb.ci_state([old, new]), "pass")
+        self.assertEqual(pb.ci_state([new, old]), "pass")
+        self.assertEqual(pb.ci_state([new, {**run("Clippy", "", "QUEUED"), "startedAt": None}]), "running")
+
     def test_no_checks_is_none(self):
         self.assertEqual(pb.ci_state([]), "none")
 

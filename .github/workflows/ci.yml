@@ -37,8 +37,8 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR cancels that PR's older run, which nobody reads any more
-# (#2155). Pushes to dev each get a group of their own (the commit), so a dev
+# A new push to a PR, or marking it ready, cancels that PR's older run, which
+# nobody reads any more (#2155). Pushes to dev each get a group of their own (the commit), so a dev
 # run is never cancelled or held back: each one saves the Rust cache PRs
 # restore.
 concurrency:
@@ -59,8 +59,8 @@ jobs:
   # required checks "expected" for ever. Fails open: if this job fails, every
   # job runs (`needs.changes.result != 'success'` in each `if:`). Everything
   # runs on the push to dev, on PRs into main, and when a build input or CI
-  # itself changes. A draft into dev runs only the Linux ones. Source checks, Frontend lint and Relay tests
-  # always run.
+  # itself changes. A draft into dev runs only the Linux ones. Source checks,
+  # Frontend lint and Relay tests always run.
   #
   # The PR's merge commit has the base as its first parent, so a two-commit
   # checkout and `HEAD^1..HEAD` list exactly what the PR changes against its
@@ -279,23 +279,40 @@ jobs:
   # or was cancelled turns it red. On a draft that owes these tests it reports
   # under another name, so the required one stays missing: that blocks a merge
   # without a red check on every draft, which a skipped Clippy or Hooks 32-bit
-  # (both count as passed) would not.
+  # (both count as passed) would not. It keeps the required name only on a plain
+  # 'false' or a failed `changes`: an answer that got lost, or a cancelled run,
+  # holds the merge back too.
+  #
+  # It answers for Clippy and Hooks 32-bit as well: re-running a draft's old
+  # quick run reports both as skipped, over a red one of the full run, and only
+  # this name is one no quick run reports.
   rust-tests:
-    name: ${{ needs.changes.outputs.rust_waits == 'true' && 'Rust tests wait until ready for review' || 'Rust workspace tests' }}
-    needs: [changes, rust-tests-part]
+    name: ${{ (needs.changes.outputs.rust_waits == 'false' || needs.changes.result == 'failure') && 'Rust workspace tests' || 'Rust tests wait until ready for review' }}
+    needs: [changes, rust-tests-part, clippy, hooks-32bit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Every part passed, or none was needed
+      - name: Every Rust job passed, or wasn't needed
         shell: bash
         env:
-          PARTS: ${{ needs.rust-tests-part.result }}
           CHANGES: ${{ needs.changes.result }}
-          NEEDED: ${{ needs.changes.outputs.rust }}
+          PARTS: ${{ needs.rust-tests-part.result }}
+          CLIPPY: ${{ needs.clippy.result }}
+          HOOKS: ${{ needs.hooks-32bit.result }}
+          RUST_NEEDED: ${{ needs.changes.outputs.rust }}
+          HOOKS_NEEDED: ${{ needs.changes.outputs.hooks }}
         run: |
-          echo "parts: $PARTS, changes: $CHANGES, rust changed: $NEEDED"
-          [ "$PARTS" = "success" ] || { [ "$PARTS" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$NEEDED" = "false" ]; }
+          echo "changes: $CHANGES"
+          bad=0
+          check() {
+            echo "$1: $2, needed: $3"
+            [ "$2" = "success" ] || { [ "$2" = "skipped" ] && [ "$CHANGES" = "success" ] && [ "$3" = "false" ]; } || bad=1
+          }
+          check "Rust tests" "$PARTS" "$RUST_NEEDED"
+          check "Clippy" "$CLIPPY" "$RUST_NEEDED"
+          check "Hooks 32-bit" "$HOOKS" "$HOOKS_NEEDED"
+          exit "$bad"
 
   clippy:
     name: Clippy
@@ -400,7 +417,7 @@ jobs:
   # passed, or were skipped with no frontend change (the same pattern as
   # `rust-tests`, a draft's other name included).
   frontend-tests:
-    name: ${{ needs.changes.outputs.frontend_waits == 'true' && 'Page tests wait until ready for review' || 'Frontend e2e tests' }}
+    name: ${{ (needs.changes.outputs.frontend_waits == 'false' || needs.changes.result == 'failure') && 'Frontend e2e tests' || 'Page tests wait until ready for review' }}
     needs: [changes, frontend-tests-shard]
     if: always()
     runs-on: ubuntu-latest

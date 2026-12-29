@@ -5,8 +5,13 @@
 
 import contextlib
 import io
+import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -156,8 +161,11 @@ class DraftTests(unittest.TestCase):
 
     def test_ci_holds_the_required_names_back_while_a_draft_owes_them(self):
         ci = (Path(__file__).resolve().parent.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        # The required name only on a plain 'false' or a failed `changes`: a lost
+        # output or a cancelled run gives the other one, and nothing merges.
         for output, required in (("rust_waits", "Rust workspace tests"), ("frontend_waits", "Frontend e2e tests")):
-            self.assertRegex(ci, rf"(?m)^    name: \${{{{ needs\.changes\.outputs\.{output} == 'true' && '[^']+' \|\| '{required}' }}}}$")
+            self.assertIn(f"    name: ${{{{ (needs.changes.outputs.{output} == 'false' || needs.changes.result == "
+                          f"'failure') && '{required}' || '", ci)
         self.assertRegex(ci, r"(?m)^    types: \[opened, synchronize, reopened, ready_for_review\]$")
 
 
@@ -194,6 +202,66 @@ class WiringTests(unittest.TestCase):
             with self.subTest(output=name):
                 self.assertIn(f"{name}: ${{{{ steps.areas.outputs.{name} }}}}", ci)
                 self.assertIn(f"needs.changes.outputs.{name}", ci)
+
+    def test_changes_hands_every_output_on(self):
+        # An output left out reads as empty, and the job that waits for it as
+        # not needed.
+        changes = job("changes")
+        for name in [*OUTPUTS, *WAITS]:
+            if name != "everything":
+                self.assertIn(f"      {name}: ${{{{ steps.areas.outputs.{name} }}}}\n", changes)
+
+    def test_the_step_passes_the_draft_state_and_asks_only_when_marked_ready(self):
+        changes = job("changes")
+        self.assertIn("DRAFT: ${{ github.event.pull_request.draft }}\n", changes)
+        self.assertIn('--draft "$DRAFT" --tested "$tested"', changes)
+        self.assertIn("      checks: read\n", changes)
+        self.assertRegex(changes, r'tested=false\n +if \[ "\$ACTION" = "ready_for_review" \]; then\n +tested="\$\(gh api')
+        self.assertEqual(changes.count("gh api"), 1)
+
+
+def job(name):
+    """The text of one job of ci.yml."""
+    ci = (Path(__file__).resolve().parent.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    return re.search(rf"(?ms)^  {name}:\n.*?(?=^  \S|\Z)", ci).group(0)
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class SummaryJobTests(unittest.TestCase):
+    """The shell of the two jobs the rulesets require, run as CI runs it."""
+
+    def passes(self, name, **env):
+        script = textwrap.dedent(re.search(r"(?ms)^        run: \|\n(.*)", job(name)).group(1))
+        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                              env={**os.environ, **env}, capture_output=True).returncode == 0
+
+    def rust(self, **changed):
+        return self.passes("rust-tests", **{"CHANGES": "success", "PARTS": "success", "CLIPPY": "success",
+                                            "HOOKS": "success", "RUST_NEEDED": "true", "HOOKS_NEEDED": "true",
+                                            **changed})
+
+    def test_the_rust_summary_answers_for_clippy_and_hooks_too(self):
+        self.assertIn("    needs: [changes, rust-tests-part, clippy, hooks-32bit]\n", job("rust-tests"))
+        for line in ("CLIPPY: ${{ needs.clippy.result }}", "HOOKS: ${{ needs.hooks-32bit.result }}"):
+            self.assertIn(line, job("rust-tests"))
+        self.assertTrue(self.rust())
+        for name in ("PARTS", "CLIPPY", "HOOKS"):
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.rust(**{name: result}), (name, result))
+
+    def test_the_rust_summary_takes_a_skip_only_when_it_was_not_needed(self):
+        self.assertTrue(self.rust(HOOKS="skipped", HOOKS_NEEDED="false"))
+        skipped = {"PARTS": "skipped", "CLIPPY": "skipped", "HOOKS": "skipped"}
+        self.assertTrue(self.rust(**skipped, RUST_NEEDED="false", HOOKS_NEEDED="false"))
+        self.assertFalse(self.rust(**skipped, RUST_NEEDED="", HOOKS_NEEDED=""))
+        self.assertFalse(self.rust(**skipped, RUST_NEEDED="false", HOOKS_NEEDED="false", CHANGES="failure"))
+
+    def test_the_page_test_summary_takes_a_skip_only_when_it_was_not_needed(self):
+        for shards, changes, needed, ok in (("success", "success", "true", True), ("failure", "success", "true", False),
+                                            ("skipped", "success", "false", True), ("skipped", "success", "true", False),
+                                            ("skipped", "failure", "", False), ("success", "failure", "", True)):
+            self.assertEqual(self.passes("frontend-tests", SHARDS=shards, CHANGES=changes, NEEDED=needed), ok,
+                             (shards, changes, needed))
 
 
 if __name__ == "__main__":
