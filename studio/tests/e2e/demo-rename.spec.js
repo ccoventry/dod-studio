@@ -59,7 +59,7 @@ test('List Demos previews each type from its own template', async ({ page }) => 
 test('a folder that cannot be listed is not called a failed rename', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {
-    window.__mockInvokeHandlers.demo_rename_list = () => { throw 'C:\\demos is not a folder'; };
+    window.__mockInvokeHandlers.demo_rename_list = () => Promise.reject('C:\\demos is not a folder');
   });
   await page.click('#rename-list-btn');
   await expect(page.locator('#toast-container')).toContainText('Listing demos failed: C:\\demos is not a folder');
