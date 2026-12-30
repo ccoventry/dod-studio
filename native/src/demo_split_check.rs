@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use analysis::fnv1a::Fnv1a;
 use dem::types::{Demo, Frame, FrameData};
+use hl_demo_auditor::repair::date_as_new;
 
 use crate::demo_split::{
     MapSegment, PLAYBACK_ENTRY, extract, header_map, map_stem, segments, starts,
@@ -248,8 +249,8 @@ pub(crate) fn map_ended(
     recorded.checked_sub(after.filter(|a| *a <= LONGEST_REST).unwrap_or_default())
 }
 
-/// Dates the piece at `path` as recorded at `ended`, best effort: a piece
-/// keeps today's date where the drive refuses.
+/// Dates the piece at `path` as recorded at `ended` ([`date_as_new`]), best
+/// effort: a piece keeps today's date where the drive refuses.
 pub(crate) fn date_piece(path: &Path, ended: Option<SystemTime>) {
     if let Some(ended) = ended
         // A virus scan can hold the file just written for a moment (#2013).
@@ -257,7 +258,7 @@ pub(crate) fn date_piece(path: &Path, ended: Option<SystemTime>) {
             std::fs::File::options()
                 .write(true)
                 .open(path)?
-                .set_modified(ended)
+                .set_modified(date_as_new(ended, SystemTime::now()))
         })
     {
         crate::log_markdown(&crate::messages::demo_split::piece_not_dated(

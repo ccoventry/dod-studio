@@ -92,7 +92,7 @@ test("the maps chip's tooltip names each map, and one map recorded twice once", 
   await page.evaluate((found) => {
     const maps = [['dod_anzio', 'dod_anzio'], ['dod_anzio', 'dod_flash']];
     const multi = found.map((d, i) => ({ ...d, maps: maps[i] }));
-    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve(multi); });
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve({ demos: multi, empty: [], bad_start: [], unread: [] }); });
   }, found);
   await find(page);
   const chip = (i) => page.locator('#repair-body tr').nth(i).locator('.split-demo-meta');

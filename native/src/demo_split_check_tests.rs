@@ -204,8 +204,9 @@ fn a_piece_a_frame_off_is_still_the_piece() {
     assert!(!is_piece_length(302.0, 300.0) && !is_piece_length(20.0, 300.0));
 }
 
-/// A piece can have the name, size and date of one deleted before, so the
-/// analyzer mustn't take the old one's analysis for it.
+/// A piece can have the name, size and date (to the second) of one deleted
+/// before. The analyzer mustn't take the old one's analysis for it, nor a scan
+/// what the old one held (`whole_files`), so its time is another one.
 #[test]
 fn a_piece_written_again_forgets_the_old_analysis() {
     let (_dir, path) = demo_in_own_folder("split_check_forgets", &two_map_demo(20.0, false));
@@ -215,8 +216,10 @@ fn a_piece_written_again_forgets_the_old_analysis() {
     let entry = crate::analyzer_cache_path(Path::new(&piece)).unwrap();
     std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
     std::fs::write(&entry, b"old").unwrap();
+    let before = modified(&piece);
     std::fs::remove_file(&piece).unwrap();
     let again = split(&path, Keep::These(&[0])).unwrap();
+    assert_ne!(modified(&piece), before);
     assert_eq!(again.written[0].path, piece);
     assert!(!entry.exists());
 }
@@ -234,13 +237,15 @@ fn a_piece_is_dated_when_its_map_was_recorded() {
         .set_modified(recorded)
         .unwrap();
     let done = split(&path, Keep::These(&[0, 1])).unwrap();
-    assert_eq!(modified(&done.written[1].path), recorded);
-    let before = recorded
+    let last = modified(&done.written[1].path);
+    let after = last.duration_since(recorded).unwrap();
+    assert!(after < Duration::from_secs(1), "{after:?}");
+    let before = last
         .duration_since(modified(&done.written[0].path))
         .unwrap()
         .as_secs_f32();
     let segs = demo_segments(&path).unwrap();
-    assert!((before - segs[1].seconds()).abs() < 1.0, "{before}");
+    assert!((before - segs[1].seconds()).abs() < 2.0, "{before}");
     assert_eq!(modified(&path), recorded, "the demo keeps its own");
 }
 

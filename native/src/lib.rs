@@ -377,8 +377,8 @@ fn store_in_analyzer_cache(
 
 /// Drops the analyzer cache entry of the demo Studio just wrote at `path`. A
 /// repair or a map's piece is dated like the demo it came from, so one written
-/// again under a deleted one's name can have its size and date too, and the
-/// cache would take the old file's analysis for it.
+/// again under a deleted one's name can have its size and date too, to the
+/// second this cache keeps, and it would take the old file's analysis for it.
 pub fn forget_analysis(path: &std::path::Path) {
     if let Some(entry) = analyzer_cache_path(path) {
         // Nearly always not there: the name is new.

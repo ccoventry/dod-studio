@@ -10,6 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::repair::{
     FirstHole, Refusal, RepairHooks, RepairOutcome, RepairReport, find_first_hole,
@@ -178,7 +179,8 @@ pub fn repair_file(path: &Path, hooks: RepairHooks) -> Result<FileRepair, String
 /// temporary file ([`part_path`]) that takes the name once it is whole: a
 /// half-written repair would be listed as a damaged demo of its own. It is
 /// dated like the original, as a copy would be: Rename Demos' `{date}`, the
-/// matches' order and the lists sorted by date all go by the recording's.
+/// matches' order and the lists sorted by date all go by the recording's
+/// ([`date_as_new`]).
 fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let Some(out) = repaired_path(original) else {
         return Err(crate::messages::no_free_name(
@@ -191,7 +193,7 @@ fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
             f.write_all(bytes)?;
             // A date that can't be read or set leaves today's.
             if let Ok(recorded) = fs::metadata(original).and_then(|m| m.modified()) {
-                let _ = f.set_modified(recorded);
+                let _ = f.set_modified(date_as_new(recorded, SystemTime::now()));
             }
             f.sync_all()
         })
@@ -203,6 +205,21 @@ fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
         let _ = fs::remove_file(&part);
     }
     written
+}
+
+/// The modified time of a file written `now` for what was recorded at
+/// `recorded`: that second, with the fraction of `now`'s. One written again
+/// under a deleted one's name can have its size, and every memory of what a
+/// file holds goes by its size and modified time: with the same time too, it
+/// would be taken for the old file.
+pub fn date_as_new(recorded: SystemTime, now: SystemTime) -> SystemTime {
+    let since_1970 = |time: SystemTime| time.duration_since(UNIX_EPOCH).ok();
+    match (since_1970(recorded), since_1970(now)) {
+        (Some(recorded), Some(now)) => {
+            UNIX_EPOCH + Duration::new(recorded.as_secs(), now.subsec_nanos())
+        }
+        _ => recorded,
+    }
 }
 
 /// Checks that the file at `part`, to be named `out`, holds `bytes`: people
@@ -857,6 +874,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A repair written again keeps the recording's second and still has another
+    /// time than the one deleted before.
+    #[test]
+    fn a_file_written_again_is_told_from_the_one_before() {
+        let at = |secs, nanos| UNIX_EPOCH + Duration::new(secs, nanos);
+        let recorded = at(1_200_000_000, 900_000_000);
+        let first = date_as_new(recorded, at(1_800_000_000, 100));
+        let again = date_as_new(recorded, at(1_800_000_009, 200));
+        assert_eq!(first, at(1_200_000_000, 100));
+        assert_eq!(again, at(1_200_000_000, 200));
+    }
+
     /// Rename Demos' `{date}` is the file's: a repair made today named a
     /// match of years ago with today's date.
     #[test]
@@ -864,7 +893,7 @@ mod tests {
         let dir = temp_dir("dated");
         let demo = dir.join("old.dem");
         fs::write(&demo, damaged_fixture()).unwrap();
-        let recorded = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_200_000_000);
+        let recorded = UNIX_EPOCH + Duration::from_secs(1_200_000_000);
         fs::File::options()
             .write(true)
             .open(&demo)
@@ -872,7 +901,8 @@ mod tests {
             .set_modified(recorded)
             .unwrap();
         let out = write_new(&demo, b"x").unwrap();
-        assert_eq!(fs::metadata(out).unwrap().modified().unwrap(), recorded);
+        let dated = fs::metadata(out).unwrap().modified().unwrap();
+        assert!(dated.duration_since(recorded).unwrap() < Duration::from_secs(1));
         let _ = fs::remove_dir_all(&dir);
     }
 }
