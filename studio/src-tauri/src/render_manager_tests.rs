@@ -350,8 +350,8 @@ fn segment_room_is_planned_only_with_the_setting_on_and_a_short_enough_folder() 
     assert_eq!(PieceRoom::for_batch(true, &[long]), PieceRoom::ClipAlone);
 }
 
-/// A job started after "Resumable renders" was changed mid-batch renders
-/// with the new value, like the export folders (#1430).
+/// A job started after "Resumable renders" or "Colours" (#2128) was changed
+/// mid-batch renders with the new value, like the export folders (#1430).
 #[test]
 fn a_job_started_after_the_setting_changes_gets_the_new_value() {
     let manager = RenderManager::new();
@@ -366,13 +366,19 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         thread_share: 1,
         clip_tag: None,
         resumable: handles.resumable.is_on(),
+        colours: handles.colours.now(),
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
     };
     let config = RenderConfig::default();
-    assert!(job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
+    let before = job_config(&config, &jobs[0], per_job(&handles));
+    assert!(before.resumable_renders);
+    assert_eq!(before.colours, RenderColours::Untagged);
     manager.resumable().saved(false);
-    assert!(!job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
+    manager.colours().saved("bt709");
+    let after = job_config(&config, &jobs[0], per_job(&handles));
+    assert!(!after.resumable_renders);
+    assert_eq!(after.colours, RenderColours::Bt709);
     assert!(
         config.resumable_renders,
         "the batch's own config is not what decides"
@@ -397,6 +403,7 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             thread_share: 3,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: live.clone(),
             segment_runners: Default::default(),
         },
@@ -1030,6 +1037,7 @@ async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
             thread_share: 1,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
         };
@@ -2592,6 +2600,7 @@ fn a_take_with_only_its_batchs_rate_renders_at_it() {
             thread_share: 1,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
         };

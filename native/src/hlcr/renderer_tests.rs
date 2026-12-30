@@ -1,5 +1,6 @@
 use super::*;
 use crate::hlcr::config::RenderCodec;
+use crate::hlcr::config::RenderColours;
 use crate::test_support::Scratch;
 
 fn scratch(name: &str) -> Scratch {
@@ -562,6 +563,7 @@ fn source_copy_config(export_dir: &Path) -> RenderConfig {
         fps: 300,
         target_codec: RenderCodec::SourceCopy,
         custom_codec_args: String::new(),
+        colours: RenderColours::Untagged,
         max_concurrent_renders: 1,
         clip_tag: None,
         resumable_renders: true,

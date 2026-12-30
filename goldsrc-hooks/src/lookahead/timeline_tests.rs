@@ -1,12 +1,13 @@
 use super::*;
 use crate::stair_smoothing::Player;
 
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../test-fixtures/ci_fixture.dem"
+);
+
 fn fixture() -> std::fs::File {
-    std::fs::File::open(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../test-fixtures/ci_fixture.dem"
-    ))
-    .unwrap()
+    std::fs::File::open(FIXTURE).unwrap()
 }
 
 /// The ground crouches the reader lists for entity 1 over these
@@ -406,9 +407,9 @@ fn a_small_window_reads_the_same_timeline() {
     // frames split across every refill.
     let whole = read(fixture(), &|| false).unwrap();
     let mut file = fixture();
-    let directory = crate::demo_file::read_directory(&mut file).unwrap();
+    let sections = crate::demo_file::sections(&mut file).unwrap();
     let frames = Frames::with_window(file, 160 << 10, 80 << 10);
-    let small = read_frames(&directory, frames, &|| false).unwrap();
+    let small = read_frames(&sections, frames, &|| false).unwrap();
     assert_eq!(small, whole);
 }
 
@@ -427,6 +428,49 @@ fn a_read_stops_once_superseded() {
 fn a_file_that_isnt_a_demo_says_so() {
     let not_a_demo = std::io::Cursor::new(vec![0u8; 4096]);
     assert_eq!(read(not_a_demo, &|| false), Err(ReadError::NotADemo));
+}
+
+#[test]
+fn a_demo_cut_off_before_its_directory_reads_up_to_the_cut() {
+    let whole = read(fixture(), &|| false).unwrap();
+    let all: Vec<_> = whole.recorder.drawn().collect();
+    let mut file = std::fs::read(FIXTURE).unwrap();
+    let cut = file.len() * 3 / 5;
+    let mut filled_up = file.clone();
+    filled_up[cut..].fill(0);
+    file.truncate(cut);
+    // Cut off afterwards, its header still names a directory past the end;
+    // never finished, it names none.
+    let mut never_finished = file.clone();
+    never_finished[540..544].fill(0);
+    for file in [file, never_finished] {
+        let t = read(std::io::Cursor::new(file), &|| false).unwrap();
+        assert_eq!(t.recording, whole.recording);
+        assert!(
+            t.frames > whole.frames / 3 && t.frames < whole.frames,
+            "{}",
+            t.summary()
+        );
+        // The recorder's frames are the whole demo's, up to the cut.
+        let kept: Vec<_> = t.recorder.drawn().collect();
+        assert!(
+            kept.len() > all.len() / 3,
+            "{} of {}",
+            kept.len(),
+            all.len()
+        );
+        assert!(kept[..] == all[..kept.len()]);
+    }
+    // A copy that stopped there, with zeros up to its whole size: at most the
+    // frame the cut fell in on top, never the zeros.
+    let plain = read(std::io::Cursor::new(&filled_up[..cut]), &|| false).unwrap();
+    let t = read(std::io::Cursor::new(&filled_up), &|| false).unwrap();
+    assert!(t.frames <= plain.frames + 1, "{}", t.summary());
+    assert!(
+        t.recorder.len() <= plain.recorder.len() + 1,
+        "{}",
+        t.summary()
+    );
 }
 
 /// The fixture with its frames from `cut` on replaced by `tail`, and its
@@ -526,7 +570,7 @@ fn the_survey_hltv_demo_gives_its_crouches() {
 }
 
 /// Who made each demo of a pool, as this reader says (#1755's review,
-/// step 15): every demo with a directory must get an answer. Prints one
+/// step 15): every demo must get an answer. Prints one
 /// `kind<TAB>file` line per demo, to set against the analyzer's
 /// `is_hltv_demo` over the same pool (`analysis/examples/weapon_anim_probe`).
 #[test]
@@ -546,7 +590,7 @@ fn every_demo_of_the_pool_says_who_made_it() {
         .collect();
     demos.sort();
     assert!(!demos.is_empty(), "no demos in {folder}");
-    let (mut spectator, mut pov, mut no_directory, mut unknown) = (0, 0, 0, Vec::new());
+    let (mut spectator, mut pov, mut not_demos, mut unknown) = (0, 0, 0, Vec::new());
     for path in &demos {
         let kind = match std::fs::File::open(path).map(|file| read(file, &|| false)) {
             Ok(Ok(t)) => match t.recording {
@@ -564,14 +608,14 @@ fn every_demo_of_the_pool_says_who_made_it() {
                 }
             },
             Ok(Err(_)) | Err(_) => {
-                no_directory += 1;
-                "no directory".to_string()
+                not_demos += 1;
+                "not a demo".to_string()
             }
         };
         eprintln!("{kind}\t{}", path.display());
     }
     eprintln!(
-        "{} demos: {spectator} spectator, {pov} POV, {no_directory} without a directory, {} not known",
+        "{} files: {spectator} spectator, {pov} POV, {not_demos} not demos, {} not known",
         demos.len(),
         unknown.len()
     );

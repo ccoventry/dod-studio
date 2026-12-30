@@ -23,6 +23,7 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { demoJobOf } from './queue_demo_jobs.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -200,7 +201,7 @@ export function createRepairPane() {
     const row = rows.get(d.path);
     // One job per demo: Repair Checked reaching a row whose own Repair or
     // Repair & Split is still going would write a second repair of it.
-    if (!row || busy(d.path)) return false;
+    if (!row || busy(d.path) || queueBusy(d.path, row)) return false;
     repairing += 1;
     refresh();
     row.button.disabled = true;
@@ -238,7 +239,7 @@ export function createRepairPane() {
   /// what it came to. Resolves whether it saved the repair.
   async function repairSplitRow(d) {
     const row = rows.get(d.path);
-    if (!row || busy(d.path)) return false;
+    if (!row || busy(d.path) || queueBusy(d.path, row)) return false;
     repairing += 1;
     refresh();
     row.button.disabled = true;
@@ -272,6 +273,15 @@ export function createRepairPane() {
   /** Whether a repair (alone or with its split) of the demo at `path` runs. */
   function busy(path) {
     return bars.has(path) || splitting.has(path);
+  }
+
+  /** Whether the queue repairs or splits the demo at `path`, the scan of what
+   *  that saved included; its row then says so. Another repair would write a
+   *  second copy of it (#1735). */
+  function queueBusy(path, row) {
+    if (demoJobOf({ path }) === null) return false;
+    row.result.textContent = R.QUEUE_BUSY;
+    return true;
   }
 
   function showResult(row, result) {

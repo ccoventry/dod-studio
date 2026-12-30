@@ -233,7 +233,7 @@ def hide_extra_bodygroups(arm, qc_dir, base):
         if dn in hide or on in hide or any(on.endswith(h) for h in hide):
             mesh.hide_render = True; mesh.hide_viewport = True; n += 1
     if n:
-        log(f"  {base}: hid {n} extra bodygroup mesh(es)")
+        log(f"  {base}: hid {n} extra bodygroup {'mesh' if n == 1 else 'meshes'}")
 
 LIGHT_WATTS_PER_UNIT = 1.5   # GoldSrc light brightness (default 200) -> Blender watts (200 -> 300 W)
 VIEWMODEL_SHRINK = 0.08   # scale v_ models toward the eye so walls can't intersect them (view-invariant)
