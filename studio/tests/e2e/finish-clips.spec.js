@@ -323,7 +323,8 @@ test('a Custom codec with no arguments is said before anything else that is miss
   await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
   await expect(warnings(page)).toContainText('Studio needs FFmpeg.');
   await page.selectOption('#render-codec-select', 'custom');
-  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  // A batch keeps the codec it started with, so this is the next one.
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified({ session_id: 's2' }));
   await expect(warnings(page)).toContainText('the Custom codec has no FFmpeg arguments');
   await expect(warnings(page)).toHaveCount(1);
 });
