@@ -62,13 +62,15 @@ test("a folder's row in Configuration has it beside its box, for what the box sa
   });
   await page.goto('/index.html');
   await waitForBoot(page);
-  await page.evaluate(() => {
+  const openTab = (tab) => page.evaluate((t) => {
     document.querySelector('[data-capture-subtab="configuration"]').click();
-    document.querySelector('[data-tab="tab-drive-overrides"]').click();
-  });
+    document.querySelector(`[data-tab="${t}"]`).click();
+  }, tab);
+  await openTab('tab-render-output');
   await page.locator('#render-export-dir-list .list-editor-browse-btn').click({ button: 'right' });
   await expect(menu(page)).toHaveAccessibleName('Actions for clips');
   await page.keyboard.press('Escape');
+  await openTab('tab-drive-overrides');
   const row = page.locator('#target-drive-list .list-editor-row');
   await row.locator('.list-editor-field').fill('E:/other');
   await row.locator('.list-editor-browse-btn').click({ button: 'right' });
