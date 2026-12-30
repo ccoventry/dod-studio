@@ -18,7 +18,7 @@ const VALUES = [
   { added: 2, rescanned: 1, unchanged: 1, leftOut: 1, replaced: 1 },
   { repair: 1 }, { repair: 1, split: 1, maps: 2, group: 1, camera: 1 },
 ];
-const MORE = [0, 1, 1204];
+const MORE = [0, 1, 1204, []];
 
 /** How `text` ended for each set of values: it can't take them all, but one always. */
 function endings(text) {
