@@ -61,6 +61,12 @@ test('today\'s look has the menu and no ⋯', async ({ page }) => {
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   const heading = headings(page).first();
   await expect(heading.locator('.demo-card-menu')).toBeHidden();
+  // Before the keys: a right click right after a menu key counts as that key's own event (row_menu.js).
+  await still(page, heading);
+  await heading.click({ button: 'right' });
+  await expect(item(page, 'Remove')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(item(page, 'Remove')).toHaveCount(0);
   // The menu's arrows are not the list's, which opens the next demo.
   const opened = page.locator('#master-demo-table-body tr.table-row-selected td:nth-child(2)');
   await page.locator('#master-demo-table-body tr', { hasText: NAMES.SINGLES }).locator('td:nth-child(2) > span').first().click();
@@ -72,9 +78,6 @@ test('today\'s look has the menu and no ⋯', async ({ page }) => {
   await expect(opened).toHaveText(name);
   await page.keyboard.press('Escape');
   await expect(heading.getByRole('checkbox')).toBeFocused();
-  await still(page, heading);
-  await heading.click({ button: 'right' });
-  await expect(item(page, 'Remove')).toBeVisible();
 });
 
 test('the other groups keep their ticks, on the boxes too, when one is removed', async ({ page }) => {
