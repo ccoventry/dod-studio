@@ -447,7 +447,7 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// How many part-file names [`new_part_file`] tries before giving up.
-const PART_FILE_TRIES: u32 = 100;
+pub(crate) const PART_FILE_TRIES: u32 = 100;
 
 /// A part file beside `path` that did not exist before: `<path>.<pid>-<n>.part`,
 /// created new, so no file already there (the demo being converted, or
