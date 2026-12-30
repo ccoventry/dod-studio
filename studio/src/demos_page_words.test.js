@@ -55,7 +55,6 @@ describe('the Demos page\'s words, said from the catalog', () => {
       done: MAIN.scanDoneLine('4 s', { added: n, rescanned: n, unchanged: n, leftOut: n, replaced: n }),
       cancelled: MAIN.scanCancelledLine('4 s', n),
       skipped: MAIN.skippedStatusSuffix(n),
-      testDemos: MAIN.testDemosStatusSuffix(n),
       opened: MAIN.projectOpenedLine(n),
       looking: MAIN.lookingForMissingDemos(n),
       complete: MAIN.scanCompleteToast(n, n),

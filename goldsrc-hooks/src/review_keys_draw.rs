@@ -5,10 +5,12 @@
 
 use std::ffi::CString;
 
-use super::{Action, KEYS_LIST, KillState, LAST_LINE, Panel};
+use super::{Action, DEMO_KEYS, FORM_KEY, KEYS_LIST, Key, KillState, Panel, SPEED_KEYS, XRAY_KEY};
 #[cfg(target_arch = "x86")]
 use crate::review_header::NOTE_LABEL;
 use crate::review_header::Tone;
+#[cfg(target_arch = "x86")]
+use crate::review_key_places as places;
 
 const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
 const GREY: (f32, f32, f32) = (0.75, 0.75, 0.75);
@@ -40,6 +42,63 @@ const PADDING: i32 = 8;
 const GAP: i32 = 4;
 /// Between two keys on a key line.
 const KEY_GAP: &str = "    ";
+
+/// One entry of the line under the keys: the keys it names, what they do and
+/// the action that says whether they do it now.
+struct LastLineKey {
+    keys: &'static [&'static Key],
+    word: &'static str,
+    /// `None` for ESC, which always works and is no key of ours.
+    action: Option<Action>,
+}
+
+impl LastLineKey {
+    /// What its keys say, `label_of` giving each one's: `Up/Down`.
+    fn label(&self, label_of: impl Fn(&Key) -> String) -> String {
+        if self.keys.is_empty() {
+            return ESC_LABEL.to_string();
+        }
+        self.keys
+            .iter()
+            .map(|k| label_of(k))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
+const ESC_LABEL: &str = "ESC";
+
+/// The line under the keys, each key in the key colour, then what it does:
+/// E opens the kill range and note form (#1139), X turns X-ray on or off,
+/// Up and Down change the speed (#1437), PgUp and PgDn move by demo (#1601),
+/// ESC opens the menu on the Review tab, as before.
+const LAST_LINE: [LastLineKey; 5] = [
+    LastLineKey {
+        keys: &[&FORM_KEY],
+        word: FORM_KEY.word,
+        action: Some(Action::Form),
+    },
+    LastLineKey {
+        keys: &[&XRAY_KEY],
+        word: XRAY_KEY.word,
+        action: Some(Action::Xray),
+    },
+    LastLineKey {
+        keys: &[&SPEED_KEYS[0], &SPEED_KEYS[1]],
+        word: "speed",
+        action: Some(Action::Faster),
+    },
+    LastLineKey {
+        keys: &[&DEMO_KEYS[1], &DEMO_KEYS[0]],
+        word: "demo",
+        action: Some(Action::NextDemo),
+    },
+    LastLineKey {
+        keys: &[],
+        word: "Review tab",
+        action: None,
+    },
+];
 
 /// One run of text in one colour.
 struct Run {
@@ -90,7 +149,8 @@ fn key_line(keys: Vec<(Run, Run)>) -> BoxLine {
     }
 }
 
-fn lines(panel: &Panel) -> Vec<BoxLine> {
+/// The box's lines; `label_of` gives what each key says on this keyboard.
+fn lines(panel: &Panel, label_of: impl Fn(&Key) -> String) -> Vec<BoxLine> {
     let mut lines = Vec::new();
     for line in &panel.header {
         lines.push(BoxLine {
@@ -130,7 +190,7 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
                 (DIM, DIM)
             };
             // A key and its word go in together or not at all.
-            keys.extend(run(k.label, key).zip(run(&format!(" {}", k.word), word)));
+            keys.extend(run(&label_of(k), key).zip(run(&format!(" {}", k.word), word)));
         }
         lines.push(key_line(keys));
         // E, X and the speed keys stay lit through the lockout (#1744)
@@ -138,18 +198,21 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
         // speed keys at the end too; the demo keys wait out the lockout
         // as Back and Next do; ESC always works.
         let mut last = Vec::new();
-        for (key, word, action) in LAST_LINE.iter() {
-            let (key_colour, word_colour) = if action.is_none_or(|a| panel.key_live(a)) {
+        for last_key in LAST_LINE.iter() {
+            let (key_colour, word_colour) = if last_key.action.is_none_or(|a| panel.key_live(a)) {
                 (KEY, WHITE)
             } else {
                 (DIM, DIM)
             };
-            let word = if *action == Some(Action::Xray) {
+            let word = if last_key.action == Some(Action::Xray) {
                 super::xray_word(panel.xray)
             } else {
-                word.to_string()
+                last_key.word.to_string()
             };
-            last.extend(run(key, key_colour).zip(run(&format!(" {word}"), word_colour)));
+            last.extend(
+                run(&last_key.label(&label_of), key_colour)
+                    .zip(run(&format!(" {word}"), word_colour)),
+            );
         }
         lines.push(key_line(last));
     }
@@ -219,7 +282,7 @@ pub(super) unsafe fn panel(panel: &Panel) {
         let x = info.width / 40;
         // The box keeps the same margin on the right as on the left.
         let max = info.width - 2 * (x + PADDING);
-        let lines = fit_keys(lines(panel), max, |text| {
+        let lines = fit_keys(lines(panel, places::label), max, |text| {
             let (mut w, mut h) = (0, 0);
             (e.pfn_draw_console_string_len)(text.as_ptr(), &mut w, &mut h);
             w

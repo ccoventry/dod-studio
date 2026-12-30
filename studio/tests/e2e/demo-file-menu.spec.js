@@ -87,6 +87,20 @@ for (const { tab, start, row } of [
   });
 }
 
+test('in Split Maps, a map that is saved already has the menu of its own file', async ({ page }) => {
+  await page.evaluate(() => {
+    const find = window.__mockInvokeHandlers.find_multi_map_demos_cmd;
+    window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => find().map((demo) => ({ ...demo, split_files: ['listed_split1.dem', null] }));
+  });
+  await openAuditor(page, 'split');
+  await page.locator('#split-find-btn').click();
+  await rightClick(page, page.locator('#split-list tr[data-map="0"] .split-map-name'));
+  await expect(menu(page)).toHaveAccessibleName('Actions for listed_split1.dem');
+  await page.keyboard.press('Escape');
+  await rightClick(page, page.locator('#split-list tr[data-map="1"] .split-map-name'));
+  await expect(menu(page)).toHaveAccessibleName('Actions for listed.dem');
+});
+
 test('in Duplicates each copy has its own menu, and one in the queue is not added again', async ({ page }) => {
   await fillQueue(page);
   await openAuditor(page, 'duplicates');

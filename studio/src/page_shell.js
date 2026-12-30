@@ -10,8 +10,11 @@
 import { STRINGS } from './strings.js';
 import { borrow, el, find, icon } from './shell_nodes.js';
 import { follow } from './follow.js';
-import { PAGE_PICKED, setPageCovered } from './nav.js';
+import { PAGE_PICKED, isPageOff, setPageCovered } from './nav.js';
+import { drawPageOff, nameOfTab } from './page_off.js';
 import { createScrollPlaces } from './scroll_places.js';
+import { sidebarItem } from './sidebar_item.js';
+import { startSidebarWidth } from './sidebar_width.js';
 import { MENU_OPEN_EVENT, PAGE_MENU } from './app_menu.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { shellPages, pageAt, coversToday, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
@@ -25,18 +28,6 @@ const BARS = {
   subtab: { bar: '#capture-detail-subtabs', button: '.capture-detail-subtab-btn', key: 'captureSubtab' },
   configTab: { bar: '.config-tabs-nav', button: '.config-tab-btn', key: 'tab' },
 };
-
-/** A line of the sidebar. Its label is its tooltip too, for the narrow window's
- *  icons, unless `title` says more. */
-function sidebarItem({ label, iconPath, title = label, onPick }) {
-  const button = el('button', 'shell-item');
-  button.type = 'button';
-  button.title = title;
-  button.setAttribute('aria-label', label);
-  button.append(icon(iconPath), el('span', 'shell-item-label', label));
-  button.addEventListener('click', onPick);
-  return button;
-}
 
 const barButton = (part, value) =>
   [...document.querySelectorAll(BARS[part].button)].find((b) => b.dataset[BARS[part].key] === value);
@@ -114,6 +105,8 @@ export function createPageShell({ getProject }) {
     const addPage = (page, parent) => {
       const line = sidebarItem({ label: page.label, iconPath: page.icon, onPick: () => (page.own ? openOwn(page.id) : openPage(page, lastSettingsTab)) });
       line.dataset.page = page.id;
+      // Pressing it presses today's tab, which opens nothing.
+      if (page.off) drawPageOff(line, STRINGS.NAV.pageOffReason(page.label), 'shell-item-count');
       if (page.count) {
         const count = el('span', 'shell-item-count');
         line.append(count);
@@ -223,9 +216,10 @@ export function createPageShell({ getProject }) {
 
     const drawCard = addProjectCard(sidebar);
     addFoot(foot);
-    const tabs = [...document.querySelectorAll(BARS.nav.button)].map((b) => ({ nav: b.dataset.nav, label: b.textContent.trim() }));
+    const tabs = [...document.querySelectorAll(BARS.nav.button)].map((b) => ({ nav: b.dataset.nav, label: nameOfTab(b), off: isPageOff(b) }));
     const pages = shellPages(tabs);
     const lines = addPages(pages, nav, foot);
+    undo.push(startSidebarWidth(foot));
     sidebar.append(nav, foot);
     document.querySelector('#app-container').prepend(sidebar, topbar);
     root.classList.add('new-ui');

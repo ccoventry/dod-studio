@@ -61,6 +61,30 @@ class ExtractReleaseNote(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(extract_release_note(f"Release note: {value}\nmore"))
 
+    def test_none_with_its_reason_in_brackets_is_skipped(self):
+        for value in (
+            "none (the unfinished new look, off by default)",
+            "none (part of the new look (#1111))",
+            "None (docs only).",
+            "`none (tests)`",
+            "`none` (tests)",
+            "**none** (tests)",
+            "**none (tests)**",
+            "none\u00a0(tests)",
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(extract_release_note(f"Release note: {value}"))
+        self.assertEqual(classify("Changed: none (tests)"), ("Changed", ""))
+
+    def test_a_note_that_starts_with_none_counts(self):
+        for value in (
+            "None of the demos are scanned twice (faster)",
+            "none (or few) of the clips flicker",
+            "none (or few) of the clips flicker (faster)",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(extract_release_note(f"Release note: {value}"), value)
+
     def test_unfilled_template_is_skipped(self):
         self.assertIsNone(extract_release_note(TEMPLATE_UNFILLED))
 

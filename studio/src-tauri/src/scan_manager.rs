@@ -13,7 +13,6 @@ use crate::known_demos_cmd::{remember_scanned, scanned_as};
 use crate::scan_copies::DifferingDemos;
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use hl_demo_auditor::repair::lost_directory_in;
-use hl_demo_auditor::test_demos::TestDemoFilter;
 use native::known_demos::{KnownDemos, Opened};
 use native::log_markdown;
 use native::maps::crossing::WallMap;
@@ -153,7 +152,7 @@ pub struct ScanOutcome {
     /// differ (#1584). The page has only keys and ends to go by.
     #[serde(default)]
     pub differing: Vec<DifferingDemos>,
-    /// Of the unchanged demos, those whose row has no `file_tail` yet, each
+    /// Of the unchanged demos, those whose row lacks its `file_tail`, each
     /// with it (`scan_known::QueuedDemo::look_at`, #1972).
     #[serde(default)]
     pub file_tails: Vec<KnownDemo>,
@@ -186,9 +185,6 @@ pub struct ScanOutcome {
     /// (#1737).
     #[serde(default)]
     pub skipped: u32,
-    /// Test-made demos the folder walk left out (#2135).
-    #[serde(default)]
-    pub test_demos: u32,
     /// The folder walk's depth or entry bound stopped it short (#531).
     #[serde(default)]
     pub cap: ScanCap,
@@ -490,8 +486,6 @@ impl VisitedFolders {
 struct Listing {
     /// False when cancelled.
     listed: bool,
-    /// Test-made demos left out ([`TestDemoFilter`]).
-    test_demos: u32,
     cap: ScanCap,
 }
 
@@ -499,8 +493,7 @@ struct Listing {
 /// in file-name order. A picked folder is read through even when it is a
 /// link; links inside it are not, so a junction back up the tree cannot
 /// loop, and no folder is read twice ([`VisitedFolders`]). The Recycle Bin
-/// and System Volume Information are skipped (#843), and test-made demos are
-/// left out and counted (#2135). Without
+/// and System Volume Information are skipped (#843). Without
 /// `include_subfolders` only each folder's own demos are listed (#531);
 /// with it, the walk stops at [`SCAN_MAX_DEPTH`] / [`SCAN_MAX_ENTRIES`] and
 /// says so in the result's `cap`.
@@ -524,8 +517,6 @@ fn list_scan_demos(
         max_entries: SCAN_MAX_ENTRIES as u32,
         ..ScanCap::default()
     };
-    let test_filter = TestDemoFilter::saved(&dirs);
-    let mut test_demos = 0;
     let mut folders = dirs.len() as u32;
     progress(folders, list.len() as u32);
     let outcome = Walker::new()
@@ -550,13 +541,6 @@ fn list_scan_demos(
                     }
                     folders += 1;
                 }
-                Kind::File if found.is_demo() && test_filter.hides(&found.path) => {
-                    // One also picked as a file is in the list already.
-                    if !list.contains(&found.path) {
-                        test_demos += 1;
-                    }
-                    return Step::Enter;
-                }
                 Kind::File if found.is_demo() => {
                     let insert_idx = list
                         .binary_search_by(|p: &PathBuf| {
@@ -576,7 +560,6 @@ fn list_scan_demos(
     cap.entries = !outcome.complete && !was_cancelled;
     Listing {
         listed: outcome.complete || !was_cancelled,
-        test_demos,
         cap,
     }
 }
@@ -629,7 +612,7 @@ struct SortedFiles {
     keys: Vec<Option<String>>,
     /// How many queued demos were skipped, their files unchanged.
     unchanged: u32,
-    /// Those of them whose rows have no end yet, with it.
+    /// Those of them whose rows lack the end (`QueuedFile`), with it.
     file_tails: Vec<KnownDemo>,
     copies: Vec<ScanCopy>,
     /// Of `to_scan`, those that only look like copies.
@@ -644,12 +627,13 @@ struct SortedFiles {
 /// copies skipped: files at a path `known` doesn't have that are a queued demo,
 /// or another file in this scan (`scan_copies`). A whole demo over or beside a
 /// copy of it cut off before its end is neither (#2059). Only a file's key
-/// (size and first 64 KB) is read and, where it fits, the last 64 KB, and where
-/// that fits too the demo, once (`whole`). That still takes seconds over a
-/// folder of hundreds of demos on a cold disk, so `on_key(done, total)` reports
-/// each file once all of it was read. `cancelled` is asked before each file is
-/// looked at (#1992): a stop ends the step after the file being read and
-/// returns `None`, so a Cancel Scan click never waits for the whole folder.
+/// (size and first 64 KB) is read and, where it fits, its last 64 KB, or more of
+/// one that ends in zeros, and where that fits too the demo, once (`whole`).
+/// That still takes seconds over a folder of hundreds of demos on a cold disk,
+/// so `on_key(done, total)` reports each file once all of it was read.
+/// `cancelled` is asked before each file is looked at (#1992): a stop ends the
+/// step after the file being read and returns `None`, so a Cancel Scan click
+/// never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[QueuedDemo],
@@ -675,7 +659,7 @@ fn skip_known(
     // tells whether it is a copy (demo_copies.js).
     let rows = known
         .iter()
-        .map(|k| (&k.demo, k.outdated && k.demo.file_tail.is_none()));
+        .map(|k| (k, k.outdated && k.demo.file_tail.is_none()));
     let mut files = crate::scan_copies::ScannedFiles::beside(rows, whole);
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
@@ -786,7 +770,6 @@ fn end_cancelled_before_parse(
         full_reads: 0,
         full_read_bytes: 0,
         skipped: 0,
-        test_demos: 0,
         cap,
     }
 }
@@ -850,7 +833,6 @@ pub struct ScanOptions {
 
 pub async fn scan_directory_impl(
     events: crate::scan_events::ScanEvents,
-    is_scanning: Arc<std::sync::atomic::AtomicBool>,
     stop_requested: Arc<std::sync::atomic::AtomicU64>,
     paths: Vec<String>,
     known: Vec<QueuedDemo>,
@@ -861,16 +843,13 @@ pub async fn scan_directory_impl(
         include_subfolders,
         maps,
     } = options;
-    // ── Reset state flags ─────────────────────────────────────────────────────
+    // ── Cancel ────────────────────────────────────────────────────────────────
     // Cancel names a scan by id (#1737): this scan stops when its own id was
     // asked to, so a click meant for another scan cannot stop it.
     let scan_id = events.scan_id();
     let cancel_token = move || crate::scan_cmd::stop_asked(&stop_requested, scan_id);
-    is_scanning.store(true, std::sync::atomic::Ordering::SeqCst);
 
-    let is_scanning_end = Arc::clone(&is_scanning);
-
-    let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use native::patch::scan_demo_for_highlights_with_analysis;
 
         let mut list = Vec::new();
@@ -940,12 +919,6 @@ pub async fn scan_directory_impl(
         let cap = listing.cap;
         if cap.hit() {
             log_markdown(&crate::messages::scan::stopped_short(&cap));
-        }
-        if listing.test_demos > 0 {
-            log_markdown(&native::messages::test_demos::left_out(
-                listing.test_demos as usize,
-                "the scan",
-            ));
         }
         if !listing.listed {
             // Cancelled while listing: nothing is parsed, nothing added.
@@ -1252,14 +1225,10 @@ pub async fn scan_directory_impl(
             full_reads: full_reads.load(std::sync::atomic::Ordering::Relaxed),
             full_read_bytes: full_read_bytes.load(std::sync::atomic::Ordering::Relaxed),
             skipped: skipped_count,
-            test_demos: listing.test_demos,
             cap,
         })
     }))
-    .await;
-
-    is_scanning_end.store(false, std::sync::atomic::Ordering::SeqCst);
-    result
+    .await
 }
 
 #[cfg(test)]

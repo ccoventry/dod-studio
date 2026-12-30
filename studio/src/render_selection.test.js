@@ -130,6 +130,25 @@ describe('finished takes (#644)', () => {
     expect(takeFinishedAt([job({ status: 'Rendering', history: [done(5)] })])).toBe(null);
   });
 
+  it('a new take is not finished by the render of the take that was at its path (#2365)', () => {
+    // Its row was cancelled before it rendered, and lists the old take's render.
+    const old = done(NOW - 10 * DAY, { may_be_its_render: false });
+    const row = job({ id: '1', status: 'Cancelled', take_folder: TAKE, history: [old] });
+    expect(takeFinishedAt([row])).toBe(null);
+    // Nor by an older render that could be its own, as take cleanup has it.
+    expect(takeFinishedAt([{ ...row, history: [done(NOW - 20 * DAY, { may_be_its_render: true }), old] }])).toBe(null);
+    // Its own render finishes it.
+    expect(takeFinishedAt([{ ...row, history: [old, done(NOW - DAY, { may_be_its_render: true })] }])).toBe(NOW - DAY);
+
+    const rows = [job({ id: '0', status: 'Finished', take_folder: 'D:/x/take0001', history: [done(NOW - 2 * DAY)] }), row];
+    const sel = createRenderSelection({ getJobs: () => rows });
+    sel.sync(rows);
+    sel.selectFinished({ nowMs: NOW, minAgeMs: DAY });
+    expect(sel.tickedJobs().map((j) => j.id)).toEqual(['0']);
+    sel.selectUnrendered();
+    expect(sel.tickedJobs().map((j) => j.id)).toEqual(['1']);
+  });
+
   it('a HUD pair is finished only when both halves are, at the later time', () => {
     const pic = job({ id: '0', status: 'Finished', take_folder: TAKE, history: [done(3)] });
     const hud = job({ id: '1', status: 'Finished', take_folder: TAKE, stream: 'HUD ONLY', history: [done(7)] });

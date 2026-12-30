@@ -23,10 +23,11 @@
 //! - a freeze, or its end, while Studio is not reading the pipe: a game left
 //!   open between batches (#725) keeps its pipe lines until the next batch's
 //!   Studio connects, and an old freeze at the menu, or the end of one a
-//!   cancelled batch stopped reading, must not reach that batch. Studio reads
-//!   the pipe for the whole of a batch, with Seek Between Clips on (the
-//!   hook's batch) or off (patched demos), and for a review, whose reader
-//!   skips lines it doesn't know.
+//!   cancelled batch stopped reading, must not reach that batch. A freeze
+//!   still going on when it connects is told then. Studio reads the pipe for
+//!   the whole of a batch, with Seek Between Clips on (the hook's batch) or
+//!   off (patched demos), and for a review, whose reader skips lines it
+//!   doesn't know.
 
 use std::time::Duration;
 
@@ -37,10 +38,13 @@ const FROZEN: &str = "GAME_FROZEN";
 /// The label of the line that says they came back.
 const RESUMED: &str = "GAME_RESUMED";
 
-/// Whether Studio has been told of the stall now running, so its end is
-/// told only after its start.
+/// Whether the hang now running is news for Studio, and whether the Studio
+/// reading the pipe has been told of it, so its end is told only after its
+/// start. A Studio that goes and another that comes between two looks count as
+/// one.
 #[derive(Debug, Default)]
 pub(super) struct FreezeNotice {
+    running: bool,
     told: bool,
 }
 
@@ -59,11 +63,21 @@ impl FreezeNotice {
     /// The label to send for a hang the watchdog reports, if Studio is to
     /// hear of it.
     pub(super) fn on_hang(&mut self, hang: Hang) -> Option<String> {
-        if hang.on_purpose || !hang.studio_listening {
-            return None;
-        }
-        self.told = true;
-        Some(label(FROZEN, hang.stalled))
+        self.running = !hang.on_purpose;
+        self.told = false;
+        self.still_hung(hang.stalled, hang.studio_listening)
+    }
+
+    /// The label to send while a reported hang goes on, once per Studio that
+    /// reads the pipe: a batch can start on a game that is already frozen.
+    pub(super) fn still_hung(
+        &mut self,
+        stalled: Duration,
+        studio_listening: bool,
+    ) -> Option<String> {
+        let new_reader = studio_listening && !self.told;
+        self.told = studio_listening;
+        (self.running && new_reader).then(|| label(FROZEN, stalled))
     }
 
     /// The label to send when frames come back after a reported hang that
@@ -76,8 +90,8 @@ impl FreezeNotice {
         stalled: Duration,
         studio_listening: bool,
     ) -> Option<String> {
-        let told = std::mem::take(&mut self.told);
-        (told && studio_listening).then(|| label(RESUMED, stalled))
+        let hang = std::mem::take(self);
+        (hang.running && hang.told && studio_listening).then(|| label(RESUMED, stalled))
     }
 }
 
@@ -122,6 +136,7 @@ mod tests {
             ..hang(20)
         };
         assert_eq!(notice.on_hang(test), None);
+        assert_eq!(notice.still_hung(Duration::from_secs(21), true), None);
         assert_eq!(notice.on_resumed(Duration::from_secs(22), true), None);
     }
 
@@ -133,7 +148,37 @@ mod tests {
             ..hang(25)
         };
         assert_eq!(notice.on_hang(idle), None);
+        assert_eq!(notice.still_hung(Duration::from_secs(26), false), None);
         assert_eq!(notice.on_resumed(Duration::from_secs(30), true), None);
+        // Over before Studio came back: nothing is left to tell.
+        assert_eq!(notice.still_hung(Duration::from_secs(1), true), None);
+    }
+
+    #[test]
+    fn a_batch_started_on_a_frozen_game_is_told_once() {
+        let mut notice = FreezeNotice::default();
+        let idle = Hang {
+            studio_listening: false,
+            ..hang(20)
+        };
+        assert_eq!(notice.on_hang(idle), None);
+        assert_eq!(
+            notice.still_hung(Duration::from_secs(47), true).as_deref(),
+            Some("GAME_FROZEN\t47.0")
+        );
+        assert_eq!(notice.still_hung(Duration::from_secs(48), true), None);
+        assert_eq!(
+            notice.on_resumed(Duration::from_secs(60), true).as_deref(),
+            Some("GAME_RESUMED\t60.0")
+        );
+    }
+
+    #[test]
+    fn the_next_batch_on_the_same_frozen_game_is_told_too() {
+        let mut notice = FreezeNotice::default();
+        assert!(notice.on_hang(hang(20)).is_some());
+        assert_eq!(notice.still_hung(Duration::from_secs(30), false), None);
+        assert!(notice.still_hung(Duration::from_secs(40), true).is_some());
     }
 
     /// A hang the watchdog did not report (a debugger, a crash dump being
