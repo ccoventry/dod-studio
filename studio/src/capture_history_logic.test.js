@@ -60,8 +60,8 @@ describe('describeCapture', () => {
   it('an old record has no date, settings or folder, and says so rather than guessing', () => {
     const line = describeCapture(old, ME, undefined, context);
     expect(line.status).toBe('unknown');
-    expect(line.when).toBe('Captured earlier (date not recorded)');
-    expect(line.settings).toBe('settings not recorded');
+    expect(line.when).toBe('Captured earlier (date not saved)');
+    expect(line.settings).toBe('settings not saved');
     expect(line.folder).toBe(null);
   });
 
@@ -172,13 +172,13 @@ describe('capturedWithText (part of #1085)', () => {
     expect(capturedWithText({ settings: old }).text).toContain('gaps over 8 s at 4x');
   });
 
-  it('a take without a record says not recorded, and nothing more', () => {
-    expect(capturedWithText({}).text).toBe('Captured with: not recorded');
-    expect(capturedWithText(undefined).text).toBe('Captured with: not recorded');
+  it('a take without a record says its settings were not saved, and nothing more', () => {
+    expect(capturedWithText({}).text).toBe('Captured with: settings not saved');
+    expect(capturedWithText(undefined).text).toBe('Captured with: settings not saved');
   });
 
   it('describeCapture carries the line for every take, old ones included', () => {
     const [, , old] = capturesOf(index, ME);
-    expect(describeCapture(old, ME, undefined, context).capturedWith.text).toBe('Captured with: not recorded');
+    expect(describeCapture(old, ME, undefined, context).capturedWith.text).toBe('Captured with: settings not saved');
   });
 });

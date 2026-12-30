@@ -159,8 +159,8 @@ export const CLIPS_PAGE_STRINGS = {
     // their own tab.
     clipsShown: (shown, total, { skipped, left, waiting = 0 }) => {
       const all = clipCount(total);
-      const rest = [skipped && `${skipped} skipped with a take`, left && `${left} you took out just now`, waiting && `${waiting} more under Maybe`].filter(Boolean);
-      return [shown === total ? all : `${shown} shown of ${all}`, ...rest].join(', ');
+      const rest = [skipped && `${skipped} skipped, but already captured`, left && `${left} you took out just now`, waiting && `${waiting} more under Maybe`].filter(Boolean);
+      return [shown === total ? all : `${shown} shown of ${all}`, ...rest].join(' · ');
     },
     /** The Maybe tab's own. */
     maybesShown: (n) => `${clipCount(n)} marked Maybe`,

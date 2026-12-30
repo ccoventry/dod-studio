@@ -58,13 +58,13 @@ function scheduledText(c) {
 /**
  * The "Captured with" line under a take, `{ text, title }`: the full settings
  * the capture used (part of #1085), short on the line, every command in its
- * tooltip. A record from before they existed says "not recorded" and nothing
+ * tooltip. A record from before they existed says "settings not saved" and nothing
  * else: it is never read as a difference.
  */
 export function capturedWithText(record) {
   const s = record?.settings;
   const H = STRINGS.CAPTURE_HISTORY;
-  if (!s || typeof s !== 'object') return { text: H.capturedWith(H.NOT_RECORDED), title: H.NOT_RECORDED_TITLE };
+  if (!s || typeof s !== 'object') return { text: H.capturedWith(H.NOT_SAVED), title: H.NOT_SAVED_TITLE };
   const lines = Array.isArray(s.lines) ? s.lines : [];
   const commands = Array.isArray(s.commands) ? s.commands : [];
   // The speed the gaps played at: a take from when the setting took up to 16x

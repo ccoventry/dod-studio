@@ -199,7 +199,7 @@ describe('before a capture', () => {
 describe('the line under the list', () => {
   it('counts the clips, and names the rows that are none', () => {
     expect(S.clipsShown(7, 7, { skipped: 0, left: 0 })).toBe('7 clips');
-    expect(S.clipsShown(4, 7, { skipped: 1, left: 2 })).toBe('4 shown of 7 clips, 1 skipped with a take, 2 you took out just now');
+    expect(S.clipsShown(4, 7, { skipped: 1, left: 2 })).toBe('4 shown of 7 clips · 1 skipped, but already captured · 2 you took out just now');
   });
 });
 

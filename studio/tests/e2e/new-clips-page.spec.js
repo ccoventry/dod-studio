@@ -22,7 +22,7 @@ const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filte
 test('lists the project\'s clips, each with its take and what comes next', async ({ page }) => {
   await bootClips(page);
   await expect(rows(page)).toHaveCount(8);
-  await expect(page.locator('.clips-total')).toHaveText('7 clips, 1 skipped with a take');
+  await expect(page.locator('.clips-total')).toHaveText('7 clips · 1 skipped, but already captured');
   await expect(page.locator('.shell-sidebar .shell-item[data-page="clips"]')).toContainText('7');
   await expect(page.locator('.clips-tab')).toHaveText(['All7', 'Pending2', 'Captured4', 'Rendered1', 'Maybe1']);
   const opening = row(page, 'avalanche_opening_6k');
@@ -47,7 +47,7 @@ test('the tabs, the search and the filters narrow the list, and Clear filters br
   await bootClips(page);
   await tab(page, 'Captured').click();
   await expect(rows(page)).toHaveCount(5);
-  await expect(page.locator('.clips-total')).toHaveText('4 shown of 7 clips, 1 skipped with a take');
+  await expect(page.locator('.clips-total')).toHaveText('4 shown of 7 clips · 1 skipped, but already captured');
   await page.locator('.clips-search').fill('bar anzio');
   await expect(rows(page)).toHaveCount(1);
   await expect(tab(page, 'All')).toHaveText('All1');
@@ -896,7 +896,7 @@ test('a Maybe with nothing done about it is under Maybe alone, until it is ticke
   await bootClips(page, { project: makeProject(demos) });
   await expect(tab(page, 'Maybe')).toHaveText('Maybe2');
   await expect(rows(page)).toHaveCount(8);
-  await expect(page.locator('.clips-total')).toHaveText('7 clips, 1 skipped with a take, 1 more under Maybe');
+  await expect(page.locator('.clips-total')).toHaveText('7 clips · 1 skipped, but already captured · 1 more under Maybe');
   await expect(page.locator('.shell-sidebar .shell-item[data-page="clips"]')).toContainText('7');
   await page.locator('.clips-search').fill('perhaps');
   await expect(page.locator('.clips-empty p')).toHaveText('What matches is all under Maybe.');

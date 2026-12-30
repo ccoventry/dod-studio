@@ -15,7 +15,7 @@
 // inside an entry, not a new top-level key, so every build that knows
 // `takeCaptures` keeps it (attachCaptures and carryCaptures keep whole
 // entries). A take without it was captured before
-// it existed: "not recorded", never a difference.
+// it existed: "settings not saved", never a difference.
 //
 // In memory the map rides on the take index object as a non-enumerable
 // property, so every module that already passes the index around reaches it
