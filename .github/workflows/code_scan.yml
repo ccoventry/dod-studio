@@ -24,6 +24,8 @@ on:
   schedule:
     - cron: "43 13 * * 0" # Sundays, 13:43 UTC
   workflow_dispatch:
+  push: # TEMPORARY: one trial run, taken out in the next commit
+    branches: ["claude/security-policy-weekly-scan-g747tx"]
 
 permissions:
   contents: read
