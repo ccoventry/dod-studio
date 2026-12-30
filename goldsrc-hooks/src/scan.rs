@@ -121,6 +121,25 @@ pub unsafe fn find_unique(module: usize, pattern: &str) -> Result<usize, String>
     })
 }
 
+/// Every address in `module`'s executable sections matching `pattern`, none
+/// included: for a caller that can tell the right one apart itself. A pattern
+/// with few fixed bytes needs that, since code holds absolute addresses: when
+/// Windows loads the module somewhere else, their bytes change, and an
+/// unrelated place can match on that start alone, as in #2363.
+///
+/// Safety: as [`find_unique`].
+pub unsafe fn find_all(module: usize, pattern: &str) -> Result<Vec<usize>, String> {
+    let pattern = Pattern::parse(pattern)?;
+    let (start, len) = unsafe { pe::code_range(module as *mut u8) }
+        .ok_or_else(|| "could not find an executable section in the module".to_string())?;
+    // Safety: as in `find_unique`.
+    let code = unsafe { std::slice::from_raw_parts((module + start) as *const u8, len) };
+    Ok((0..=code.len().saturating_sub(pattern.0.len()))
+        .filter(|&at| pattern.matches_at(code, at))
+        .map(|at| module + start + at)
+        .collect())
+}
+
 /// Every address in `module`'s executable sections matching `pattern`, which
 /// must match exactly `count` times: for code the compiler inlined into
 /// several callers byte for byte, where no window is unique. A different
@@ -132,15 +151,8 @@ pub unsafe fn find_exactly(
     pattern: &str,
     count: usize,
 ) -> Result<Vec<usize>, String> {
-    let pattern = Pattern::parse(pattern)?;
-    let (start, len) = unsafe { pe::code_range(module as *mut u8) }
-        .ok_or_else(|| "could not find an executable section in the module".to_string())?;
-    // Safety: as in `find_unique`.
-    let code = unsafe { std::slice::from_raw_parts((module + start) as *const u8, len) };
-    let found: Vec<usize> = (0..=code.len().saturating_sub(pattern.0.len()))
-        .filter(|&at| pattern.matches_at(code, at))
-        .map(|at| module + start + at)
-        .collect();
+    // Safety: the caller's.
+    let found = unsafe { find_all(module, pattern) }?;
     if found.len() != count {
         let identity = unsafe { pe::image_identity(module as *mut u8) };
         return Err(format!(

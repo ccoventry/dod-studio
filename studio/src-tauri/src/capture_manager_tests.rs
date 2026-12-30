@@ -147,6 +147,8 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         output_size_bytes: Some(10),
         stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     };
     let meta = SessionMeta {
         renders: vec![attempt.clone()],
