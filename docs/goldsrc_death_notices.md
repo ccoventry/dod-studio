@@ -667,9 +667,14 @@ Neither engine build nor either client has a HUD scale: `CHud::VidInit`
 picks the 640 set on any screen 640 or wider and `pfnSPR_Draw*` draws exactly
 `rect` pixels, texture coordinates `(rect ± 0.5) / the frame's logical size`
 (`Draw_Frame`, PRE `hw+0x3d280`, Anniversary `+0x23b1c0`). DoD's
-`d_*` icons are big and uneven -- `d_skull` 74×52, `d_garand` 201×34,
-`d_bren` 168×58, `d_britknife` 76×20 -- so the stock feed's line step already
-varies per line and the names sit at the top of each line.
+`d_*` icons are uneven (the 640 rows of `sprites/hud.txt`): `d_garand` is
+85×16, none is wider than 91 px, and they are 9 to 34 rows tall (§8). So the
+stock feed's line step already varies per line, 15 to 19 px for the rifles,
+and the names sit at the top of each line. In the engine's own font at
+2560×1440 a name is 25 px tall and its capitals are 14 px tall, their foot 19 px
+below the line's top, so on a rifle's line it hangs into the next one. (The icons
+read from `hud.txt` on both builds, the names measured in PRE, both for #2453;
+this section had 201×34 for the Garand, and wrong sizes for three others.)
 
 Everything in a line's layout comes from one `wrect_t` -- the icon's entry in
 `gHUD.m_rgrcRects` (`gHUD+0x18c`, `{left, right, top, bottom}`, 16 bytes per

@@ -46,7 +46,7 @@ Everything here is on **Studio > Configuration**.
 
 To try a look on one highlight before you record a batch, press **Watch in Game** on its card. Nothing is recorded. **Test Capture**, beside it, records one second with your real settings.
 
-DoD Studio adds its own commands to the game, which all start with `ds_`. The [Commands](Commands-A-to-Z) page lists every one.
+DoD Studio adds its own commands to the game, which all start with `ds_`. The wiki's [Commands](Commands-A-to-Z) page lists every one.
 
 ## The other pages
 
@@ -54,6 +54,7 @@ DoD Studio adds its own commands to the game, which all start with `ds_`. The [C
 - **Demo Analyzer** shows a match: scoreboard, flags, rounds, chat, and the kills on the map. You can also use it [in your browser](https://ccoventry.github.io/dod-studio/), without the kill map and with nothing to install.
 - **HD Textures** makes sharper versions of the game's textures, models and icons.
 - **Overviews** makes the picture the game shows as a map's overview.
+- **Commands** says what each command that changes how a clip looks or sounds does, with a line to copy.
 - **Blender** rebuilds a highlight as a 3D scene. Record it with **Capture Mode** set to **AGR for Blender** first. It needs Blender and a few extra tools, which the page lists.
 
 ## When something goes wrong

@@ -210,7 +210,7 @@ HLAE's own
 | subcommand | does |
 | --- | --- |
 | `ds_hud_deathmsg` | status + usage |
-| `ds_hud_deathmsg max <4..127>` | lines of kill feed shown at once (default 4) |
+| `ds_hud_deathmsg max <4..127>` | lines of kill feed shown at once (default 4). The first time you go above 4 in a game, the feed on screen empties until new kills come, since the lines are then kept in a longer list; back at 4 the game's own list shows again, and above 4 once more the longer list as you left it, less the lines whose time ran out |
 | `ds_hud_deathmsg offset <-4096..4096>` | y the feed starts at (default 20); negative pulls it above the top of the screen |
 | `ds_hud_deathmsg offset default` | hand y back to the default layout: the game's, or with `ds_spec_hud_below_bar 1`, while spectating, just below the spectator bar (at the top while it's hidden, under the minimap while `_cl_minimap 2` shows it) |
 | `ds_hud_deathmsg block <id>...` | hide frags involving these players (replaces the set) |
@@ -233,7 +233,7 @@ HLAE's own
 | `ds_hud_deathmsg gap default` | the game's spacing: 5 px between the killer's name and the icon, none between the icon and the victim's name (the default); with the trimmed atlas that is how far every icon now sits, as a rifle always did |
 | `ds_hud_deathmsg outline <0..4> [colour] [alpha]` | outline every name that many px (default black, alpha 255), drawn as the name repeated around itself before the coloured pass; works with the game's font (always opaque there: the engine's text call takes no alpha) and with `font`. `0` is off |
 | `ds_hud_deathmsg outline default` | no outline (the default) |
-| `ds_hud_deathmsg background <alpha> [colour] [padding]` | one translucent box behind each line, from the killer's name to the victim's, `alpha` 0..255, colour default black, `padding` 0..64 px sideways (default 4); the box is the line's height, 2 px short so two lines' boxes don't overlap |
+| `ds_hud_deathmsg background <alpha> [colour] [padding]` | one translucent box behind each line, from the killer's name to the victim's, `alpha` 0..255, colour default black, `padding` 0..64 px sideways (default 4); the box is the line's height, 2 px short. A name taller than its icon makes the box taller than the step to the next line, so on rifles' lines the boxes overlap: 23 px on a 16 px step in the engine's font at 1440p |
 | `ds_hud_deathmsg background team <alpha> [padding]` | a box behind each name instead, in a dark shade (a quarter) of that name's team colour; the icon gets none |
 | `ds_hud_deathmsg background allies <colour>` / `background axis <colour>` | that team's box colour for `background team` (`allies` covers the British, who are team 1 on a British map); `background allies default` goes back to the shade |
 | `ds_hud_deathmsg background default` | no boxes (the default), and `allies`/`axis` back to the shade |
@@ -321,7 +321,7 @@ DoD Studio adds a `ds_` setting only for what no stock cvar reaches.
 | --- | --- |
 | chat | `hud_saytext_internal 0`: the chat element draws nothing while it is 0, exactly what `ds_hud_hide_element saytext 1` did. The `hud_saytext` command toggles it. Not saved to `config.cfg` |
 | objective icons and capture bars, the objective timer, the reinforcement clock | `cl_hud_objectives 0`, `cl_hud_objtimer 0`, `cl_hud_reinforcements 0` (one each; the reinforcement clock never shows while spectating). "Warmup Mode" is `ds_hud_hide_clan_text`'s |
-| the kill feed | `hud_deathnotice_time 0`: each new kill expires as it arrives; a line already up stays until its own time runs out. `ds_hud_deathmsg block` hides chosen players' kills. `hud_draw 0` hides the whole HUD (not the scoreboard, the spectator bars or menus) |
+| the kill feed | `hud_deathnotice_time 0`: each new kill expires as it arrives; a line already up stays until its own time runs out. `ds_hud_deathmsg block` hides chosen players' kills. `hud_draw 0` hides the whole HUD (not the scoreboard, the spectator bars or the command menu) |
 | HUD icons: MG deploy, blood, bandage, the marker arrow | `ds_map_hide_asset add icon_mg_deploy` (`icon_blood`, `icon_bandage`, `hud_mapmarker`); the TNT icon is `sprites/tnt.spr`, and a map's capture-area icon is the sprite its `dod_capture_area` names (`ds_map_hide_asset list` shows the sheets drawn so far) |
 | the teammate name and health under the crosshair | `ds_hud_hide_teammate_info 1` |
 | HUD messages | `ds_hud_hide_map_text`, `ds_hud_hide_plugin_text`, `ds_hud_hide_clan_text`, `ds_spec_hide_text`, `ds_spec_hide_hltv_messages` |
@@ -1049,7 +1049,10 @@ copy: `studio/src/console_renames.js`). Folder and file names that start with
 Manual, like the rest of this crate's docs -- there is no generator from
 `commands.rs`. Each PR that adds or changes a `ds_*` entry should
 update this file the same way it already updates `README.md`'s own
-control-surface list; the two lists should never drift apart. Players
-read the wiki instead, where each name has its own page: `docs/wiki/commands/`
-(`docs/wiki/README.md` says what goes on one). `source-checks` fails while a
-name has no page or its page has the wrong default.
+control-surface list; the two lists should never drift apart. One that changes
+how a clip looks or sounds is also on Studio's Commands page (#1325):
+`studio/src/commands_page_data.js` and `studio/src/strings/commands_page.js`.
+Players also read the wiki, where each name has its own page:
+`docs/wiki/commands/` (`docs/wiki/README.md` says what goes on one).
+`source-checks` fails while a name has no page or its page has the wrong
+default.
