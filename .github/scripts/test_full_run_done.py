@@ -59,7 +59,7 @@ class FullRunDoneTests(unittest.TestCase):
         self.assertTrue(answer([*FULL, check("FFmpeg tests (9.1)")]))
 
     def test_a_cancelled_runs_unsplit_matrix_job_does_not_count(self):
-        # Marked ready right after a push, the draft's quick run is cancelled and leaves this behind (seen on #2562).
+        # A push and marking the PR ready crossed: one of the two runs is cancelled at once and leaves this behind (#2562).
         self.assertTrue(answer([check("FFmpeg tests (${{ matrix.ffmpeg }})", "cancelled"), *FULL]))
 
     def test_another_apps_check_of_the_same_name_is_not_ours(self):
