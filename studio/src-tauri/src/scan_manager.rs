@@ -833,7 +833,6 @@ pub struct ScanOptions {
 
 pub async fn scan_directory_impl(
     events: crate::scan_events::ScanEvents,
-    is_scanning: Arc<std::sync::atomic::AtomicBool>,
     stop_requested: Arc<std::sync::atomic::AtomicU64>,
     paths: Vec<String>,
     known: Vec<QueuedDemo>,
@@ -844,16 +843,13 @@ pub async fn scan_directory_impl(
         include_subfolders,
         maps,
     } = options;
-    // ── Reset state flags ─────────────────────────────────────────────────────
+    // ── Cancel ────────────────────────────────────────────────────────────────
     // Cancel names a scan by id (#1737): this scan stops when its own id was
     // asked to, so a click meant for another scan cannot stop it.
     let scan_id = events.scan_id();
     let cancel_token = move || crate::scan_cmd::stop_asked(&stop_requested, scan_id);
-    is_scanning.store(true, std::sync::atomic::Ordering::SeqCst);
 
-    let is_scanning_end = Arc::clone(&is_scanning);
-
-    let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         use native::patch::scan_demo_for_highlights_with_analysis;
 
         let mut list = Vec::new();
@@ -1232,10 +1228,7 @@ pub async fn scan_directory_impl(
             cap,
         })
     }))
-    .await;
-
-    is_scanning_end.store(false, std::sync::atomic::Ordering::SeqCst);
-    result
+    .await
 }
 
 #[cfg(test)]
