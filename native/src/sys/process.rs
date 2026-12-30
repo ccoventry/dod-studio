@@ -61,6 +61,28 @@ pub fn children_named_in(sys: &System, names: &[&str], parent: u32) -> Vec<u32> 
         .collect()
 }
 
+/// Whether `parent` has a running child whose name is none of `names`, or
+/// `None` when it isn't in the process list itself.
+pub fn has_child_besides(parent: u32, names: &[&str]) -> Option<bool> {
+    let sys = snapshot();
+    let parent = Pid::from_u32(parent);
+    let started = sys.process(parent)?.start_time();
+    // Linux, where only tests run, lists a process's threads as its children.
+    Some(sys.processes().values().any(|p| {
+        p.parent() == Some(parent)
+            && can_be_child(p.start_time(), started)
+            && p.thread_kind().is_none()
+            && !is_named(p, names)
+    }))
+}
+
+/// Whether a process that names a parent's ID can be its child, by when each
+/// started: one from before it names an earlier process, which had the ID
+/// before Windows gave it out again.
+fn can_be_child(started: u64, parent_started: u64) -> bool {
+    started >= parent_started
+}
+
 /// The game's executable. HLAE starts it, so Studio finds it by name rather
 /// than owning a handle to it.
 pub const GAME_EXE: &str = "hl.exe";
@@ -400,6 +422,16 @@ mod tests {
         assert!(!children_named_in(&sys, &[&name], me).contains(&me));
         assert!(children_named_in(&sys, &["no-such-process-dodstudio.exe"], parent).is_empty());
         assert!(pids_named_in(&sys, &[&name]).contains(&me));
+        assert_eq!(has_child_besides(parent, &[]), Some(true));
+        // No process has this ID (`process_activity`'s tests say why).
+        assert_eq!(has_child_besides(u32::MAX, &[]), None);
+    }
+
+    #[test]
+    fn a_process_older_than_its_parent_is_no_child_of_it() {
+        assert!(can_be_child(100, 100));
+        assert!(can_be_child(101, 100));
+        assert!(!can_be_child(99, 100));
     }
 
     /// The parent and start time read with a process are the ones Windows

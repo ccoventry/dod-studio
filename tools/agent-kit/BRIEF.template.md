@@ -88,7 +88,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   the line on #1936. Demo moments in steps, rows and results are the demo bar's `m:ss:cc`, never raw
   seconds, and a console line to paste writes them as `m:ss.cc` (docs/goldsrc_viewdemo.md, "Three clocks";
   `demo_find.py` prints a kill's time on both clocks).
-- Commit WIP to your branch and push as you go (an editor restart kills agents).
+- Commit WIP to your branch and push as you go (an editor restart kills agents). A draft's pushes run only the quick
+  checks; run its full tests before the review and after the last fix (docs/pr_rules.md, "A draft's pushes").
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
 - Last step, every time: `git -C <main checkout> status --short` must list nothing you wrote. A relative path in a
