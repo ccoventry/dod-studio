@@ -13,13 +13,20 @@
 //! file must still be on disk (`render_locate::own_video_in_place`: another
 //! video that took its name since is not it). A failed, cancelled, interrupted
 //! or never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left. Nor is a take that is
-//! not the whole clip (`obs::take_state::PartialTake`: an OBS take's late
-//! start, the batch's end cutting it (#2115), a failed stop, a recording Studio
-//! never saw stop, or a state file that can't be read, #2110; or a sound file
-//! never finished), however its render went: only the user deletes that one. Nor
-//! is a take whose video stops before it does (`take_meta::StopsShort`): it
-//! couldn't be read whole.
+//! touched: the take would be the only copy left. Only renders of the take
+//! as it is now count (`take_recorded`, #2365: the take's recorded time each
+//! render stored, or for an older build's render its start), so a new
+//! recording or another take at a cleaned-up take's path never reads as its
+//! render. Nor is a take that is not the whole clip
+//! (`obs::take_state::PartialTake`: an OBS take's late start, the batch's end
+//! cutting it (#2115), a failed stop, a recording Studio never saw stop, or a
+//! state file that can't be read, #2110; or a sound file never finished),
+//! however its render went: only the user deletes that one. Nor is a take
+//! whose video stops before it does (`take_meta::StopsShort`): it couldn't be
+//! read whole.
+//! Takes side by side in one folder share its history (#2316): an attempt
+//! there that no take owns keeps the take it may belong to while it is the
+//! newest on its stream.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,6 +37,7 @@ use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_length::why_partial;
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
+use crate::hlcr::take_recorded::renders_since_recorded;
 use crate::obs::take_state::PartialTake;
 use crate::sys::cloud_file::CloudCheck;
 
@@ -129,6 +137,29 @@ pub fn finished_at(
     Some(latest)
 }
 
+/// Whether an attempt that may be this take's but can't be told to be
+/// (`take_meta::TakeHistory::uncertain`, #2316) is on one of `streams` and
+/// as new as, or newer than, the take's last counted attempt there: it may
+/// be this take's later Retry, failed or cancelled, so the take is not
+/// counted finished.
+fn held_by_uncertain(
+    history: &[RenderAttempt],
+    uncertain: &[RenderAttempt],
+    streams: &[String],
+) -> bool {
+    streams.iter().any(|stream| {
+        let last = history
+            .iter()
+            .filter(|a| &a.stream == stream)
+            .map(|a| a.started_unix_ms)
+            .max()
+            .unwrap_or(0);
+        uncertain
+            .iter()
+            .any(|a| &a.stream == stream && a.started_unix_ms >= last)
+    })
+}
+
 /// Whether a take's clip was finished but isn't where it was rendered any
 /// more (moved, renamed or deleted by the user, or its name taken by another
 /// video since): every one of `streams` has a last attempt that finished, and
@@ -179,7 +210,9 @@ pub enum KeptAfterFinish {
     /// only the user deletes it.
     Partial(PartialTake),
     /// Its render history doesn't show every stream finished with its clip
-    /// file still there.
+    /// file still there, by renders surely its own, or an attempt that may
+    /// be its own may be a later render of it (#2316,
+    /// `take_meta::TakeHistory`).
     Unfinished,
     /// A stream's finished video stops before the take does: the take
     /// couldn't be read whole, so its files are still the only whole copy.
@@ -196,14 +229,16 @@ pub fn kept_after_finish(
     if let Some(partial) = why_partial(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
     }
-    let history = take_meta::read_history(take_folder);
+    let history = take_meta::read_take_history(take_folder);
+    let counted = renders_since_recorded(take_folder, history.counted);
     let streams = streams_on_disk(take_folder);
-    if finished_at(&history, &streams, output_exists).is_some() {
+    let held = held_by_uncertain(&counted, &history.uncertain, &streams);
+    if !held && finished_at(&counted, &streams, output_exists).is_some() {
         return None;
     }
     let short = streams
         .iter()
-        .find_map(|stream| last_attempt(&history, stream)?.stops_short);
+        .find_map(|stream| last_attempt(&counted, stream)?.stops_short);
     Some(short.map_or(KeptAfterFinish::Unfinished, KeptAfterFinish::StopsShort))
 }
 
@@ -465,13 +500,18 @@ fn scan_takes(
         if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
         }
-        let history = take_meta::read_history(Path::new(&folder));
-        if let Some(at) = finished_at(&history, &streams, |r| own_video_in_place(r, &mut cloud)) {
+        let take = Path::new(&folder);
+        let history = take_meta::read_take_history(take);
+        let counted = renders_since_recorded(take, history.counted);
+        if held_by_uncertain(&counted, &history.uncertain, &streams) {
+            continue;
+        }
+        if let Some(at) = finished_at(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),
                 finished_unix_ms: at,
             });
-        } else if clip_moved(&history, &streams, |r| own_video_in_place(r, &mut cloud)) {
+        } else if clip_moved(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
             moved.push(PathBuf::from(folder));
         }
     }

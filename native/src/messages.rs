@@ -29,6 +29,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod ffmpeg_stall;
 pub mod game_cfgs_line;
 pub mod game_folder;
 pub mod game_freeze;

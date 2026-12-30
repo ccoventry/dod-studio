@@ -233,7 +233,7 @@ export const RENDER_STRINGS = {
       : `${rendering} takes are rendering. Stop them and empty the list?`),
     CLEAR_QUEUE_CONFIRM_BUTTON: 'Stop and clear',
     SELECT_UNRENDERED_BUTTON: 'Select unrendered',
-    SELECT_UNRENDERED_TITLE: 'Tick only the takes with no finished render in their history.',
+    SELECT_UNRENDERED_TITLE: 'Tick only the takes with no finished render of their own.',
     SELECT_FINISHED_BUTTON: 'Select finished',
     SELECT_FINISHED_TITLE: 'Tick only the takes whose clips are done: the last render of each part finished and the clip file is still there. Then Delete Take folders clears them in one go.',
     FINISHED_AGE_TITLE: 'Which finished takes Select finished ticks: all of them, or only those rendered at least this long ago.',
