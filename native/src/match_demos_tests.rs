@@ -106,7 +106,7 @@ impl Library {
     ) -> PathBuf {
         let path = self.file(name);
         let stamp = hl_demo_auditor::stamp(&path).unwrap();
-        self.rosters.put_key(&path, stamp, name);
+        self.rosters.put_key(&path, stamp, name, None);
         let players = (0..12).map(|n| RosterPlayer {
             steam_id: Some(steam_id(n)),
             names: vec![format!("player {n}")],

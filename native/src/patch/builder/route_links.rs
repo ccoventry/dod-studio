@@ -156,7 +156,7 @@ impl CaptureLinks {
 
 /// `capture_dir`'s session folder for this batch, which its link points
 /// at: `<capture_dir>/<session_id>`, made absolute.
-fn session_dir(
+pub(super) fn session_dir(
     config: &crate::patch::PatcherConfig,
     capture_dir: &Path,
 ) -> std::io::Result<PathBuf> {

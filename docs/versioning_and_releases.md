@@ -25,7 +25,7 @@ Four files carry a `version` field, but they don't all mean the same thing:
 | `studio/package.json` | Same — display/tooling only, stamped to match. |
 | Root `Cargo.toml` | The Cargo **workspace's** own version (currently `0.10.0`) — unrelated to the app's version above. This is the whole `dod-studio` workspace (native/analysis/dem-patch/etc.), not studio specifically. Don't confuse the two when checking "what version are we on."
 
-**Important:** the release workflows stamp `tauri.conf.json`/`package.json`/`Cargo.toml` with the computed release version *during the CI run only* — that stamp is **not committed back** to the repo. The checked-in versions in these files stay whatever they were (`Cargo.toml` is `0.2.0`, starting the 0.2 line; `tauri.conf.json`/`package.json` still say `0.1.0`, display-only) until someone deliberately bumps them as part of a release PR (see "Bumping minor/major" below). So `git grep version` in this repo will not tell you what's actually been released — check GitHub Releases instead.
+**Important:** the release workflows stamp `tauri.conf.json`/`package.json`/`Cargo.toml` with the computed release version *during the CI run only* — that stamp is **not committed back** to the repo. The checked-in versions in these files stay whatever they were (`Cargo.toml` is `0.3.0`, starting the 0.3 line; `tauri.conf.json`/`package.json` still say `0.1.0`, display-only) until someone deliberately bumps them as part of a release PR (see "Bumping minor/major" below). So `git grep version` in this repo will not tell you what's actually been released — check GitHub Releases instead.
 
 ## Stable channel — automatic
 
@@ -83,7 +83,7 @@ Both release workflows build their release body with `.github/scripts/release_no
 
     Release note: Fixed: The game no longer crashes on the first frame of a preview.
 
-One plain-language line for players. The optional prefix (`New:`, `Fixed:`, `Changed:`) picks the group; without one, a `bug` label means Fixed, `enhancement` means New, and anything else is Changed. `none` (or an empty or unfilled line) means internal work: the PR appears only in the full list. Only the first such line in a body counts, and HTML comments are ignored, so the template's guidance never becomes a note.
+One plain-language line for players. The optional prefix (`New:`, `Fixed:`, `Changed:`) picks the group; without one, a `bug` label means Fixed, `enhancement` means New, and anything else is Changed. `none`, with or without a reason in brackets (`none (tests only)`), means internal work, and so does an empty or unfilled line: the PR appears only in the full list. Only the first such line in a body counts, and HTML comments are ignored, so the template's guidance never becomes a note.
 
 **The `Supersedes release note:` line.** When a PR renames or changes something an earlier PR in the same release added, its body can say so (v0.2.0's notes otherwise named the `dodstudio_*` commands that #719 had renamed to `ds_*`):
 
@@ -130,7 +130,7 @@ Not automatic on either channel — deliberately a human decision. Edit `studio/
 
 `tauri.conf.json` holds three values that are the installed app's identity, not just labels: `productName` (`DoD Studio`: the install folder `%LOCALAPPDATA%\DoD Studio`, the Apps entry and its uninstall registry key, the Start-menu shortcut), `identifier` (`com.dodstudio.app`: the WebView2 profile in `%LOCALAPPDATA%\com.dodstudio.app`, which holds the panes' `localStorage`, and the notification app id) and `mainBinaryName` (`dod-studio`, so the shipped exe is `dod-studio.exe` whatever the cargo package is called). A new `productName` makes the next installer install beside the old one instead of upgrading it; a new identifier starts an empty WebView2 profile; a new `mainBinaryName` orphans shortcuts that point at the old exe.
 
-They changed once, from `DoD Tools Studio` / `com.dodtools.studio` / `desktop-studio.exe` (#258). The NSIS hook `studio/src-tauri/windows/installer_hooks.nsh` handles that move: after installing, it copies the old profile's `Local Storage` into the new one and runs the old install's uninstaller silently. It is NSIS only: an MSI install of the old name has to be uninstalled by hand. Rename again only with a hook like it. The app's own data in `%APPDATA%\dod-studio` (`native::shared::paths::APPDATA_DIR_NAME`) does not depend on any of the three.
+They changed once, from `DoD Tools Studio` / `com.dodtools.studio` / `desktop-studio.exe` (#258). The NSIS hook `studio/src-tauri/windows/installer_hooks.nsh` handles that move: after installing, it copies the old profile's `Local Storage` into the new one and runs the old install's uninstaller silently. It is NSIS only: an MSI install of the old name has to be uninstalled by hand. Rename again only with a hook like it, and with the old identifier added to `form_history.rs`, which deletes the typed text the old profile's browser saved (#2459). The app's own data in `%APPDATA%\dod-studio` (`native::shared::paths::APPDATA_DIR_NAME`) does not depend on any of the three.
 
 A push to `main` also runs `.github/workflows/sync_wiki.yml`, which publishes `docs/wiki/`, with its page per console command, to the GitHub wiki (#493); that is separate from the releases.
 

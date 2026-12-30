@@ -114,16 +114,17 @@ export function renderEntriesOf(capture, state) {
   return [...onDisk, ...recordedOnly].sort((a, b) => a.started_unix_ms - b.started_unix_ms);
 }
 
-/** An attempt's key in the answers of `locateRenderedVideos`. Not its path, which a
- *  later render can have too. */
-const videoKey = (attempt) => `${attempt.started_unix_ms}|${attempt.stream}`;
+/** An attempt's key in the answers of `locateRenderedVideos`: its capture's take
+ *  key too, as renders of two captures can start in the same millisecond. Not its
+ *  path, which a later render can have too and Find Moved Videos can change. */
+const videoKey = (takeKey, attempt) => `${takeKey}|${attempt.started_unix_ms}|${attempt.stream}`;
 
 /** Every finished video of `captures` (one disk state each, in order), by its
  *  key, as one `locateRenderedVideos` call asks about it. */
 export function videosToLocate(captures, states) {
   return new Map(captures.flatMap((capture, i) => renderEntriesOf(capture, states?.[i])
     .filter((attempt) => attempt.outcome === 'finished' && attempt.output_path)
-    .map((attempt) => [videoKey(attempt), videoToLocate(attempt, { bySize: true })])));
+    .map((attempt) => [videoKey(capture.takeKey, attempt), videoToLocate(attempt, { bySize: true })])));
 }
 
 /**
@@ -131,9 +132,10 @@ export function videosToLocate(captures, states) {
  * null when it was looked for and not found). Not looked up yet: the disk's own
  * answer for a take-folder attempt, and no video for a recorded one.
  */
-function placeOf(attempt, located) {
-  if (located.has(videoKey(attempt))) {
-    const where = located.get(videoKey(attempt));
+function placeOf(takeKey, attempt, located) {
+  const key = videoKey(takeKey, attempt);
+  if (located.has(key)) {
+    const where = located.get(key);
     return where ? { path: where, missing: false } : { path: null, missing: true };
   }
   if (attempt.output_exists === undefined) return { path: null, missing: false };
@@ -143,12 +145,12 @@ function placeOf(attempt, located) {
 /** The take's renders, newest first: the attempt's line, the video's path
  *  when it finished and the file is there (or was found again under another
  *  folder), and `missing` when it was moved or deleted and not found. */
-function rendersOf(entries, located, formatSize) {
+function rendersOf(takeKey, entries, located, formatSize) {
   return [...entries].reverse().map((attempt) => {
     if (attempt.outcome !== 'finished') {
       return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false };
     }
-    const place = placeOf(attempt, located);
+    const place = placeOf(takeKey, attempt, located);
     const shown = { ...attempt, output_path: place.path || attempt.output_path, output_exists: !place.missing };
     return { text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing };
   });
@@ -172,6 +174,6 @@ export function describeCapture(capture, uid, state, { labelOfUid, formatSize, l
     status: takeStatus(record, state),
     shared: uids.filter((other) => other !== uid)
       .map((other) => labelOfUid(other) || STRINGS.CAPTURE_HISTORY.UNKNOWN_HIGHLIGHT),
-    renders: rendersOf(renderEntriesOf(capture, state), located, formatSize),
+    renders: rendersOf(takeKey, renderEntriesOf(capture, state), located, formatSize),
   };
 }

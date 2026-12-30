@@ -1,4 +1,5 @@
 import { STRINGS } from './strings.js';
+import { followSwaps, noteSent } from './batch_highlights.js';
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
@@ -14,9 +15,17 @@ const DISPATCHES_KEPT = 20;
 export function createDispatches() {
   let sent = [];
   return {
-    add(dispatch) { sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT); },
-    /** The batch `sessionId`, or null when this window didn't send it. */
-    of: (sessionId) => sent.find((dispatch) => dispatch.sessionId === sessionId) ?? null,
+    add(dispatch) {
+      noteSent(dispatch.streaks || []);
+      sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
+    },
+    /** The batch `sessionId`, or null when this window didn't send it. Its highlights are
+     *  the ones in the queue now: a split or a repair can end while it runs (#1735). */
+    of(sessionId) {
+      const dispatch = sent.find((d) => d.sessionId === sessionId);
+      if (!dispatch) return null;
+      return dispatch.streaks ? followSwaps(dispatch) : dispatch;
+    },
   };
 }
 

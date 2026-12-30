@@ -428,16 +428,16 @@ fn same_server(a: &[Vec<String>], b: &[Vec<String>]) -> bool {
 /// its first row (by `rows`' order) was, first half first (by spawn count),
 /// the HLTV demo first within a half, then by path; every row of a match of
 /// two or more rows numbered in `same_match` from 1, in the order shown.
-/// `roster_of` gives a row's roster by its key. When `cancel` is set the
+/// `roster_of` gives a row's roster. When `cancel` is set the
 /// rows come back as they went in, unnumbered.
 pub fn group<'a>(
     rows: Vec<DemoMatch>,
-    roster_of: impl Fn(&str) -> Option<&'a Roster>,
+    roster_of: impl Fn(&DemoMatch) -> Option<&'a Roster>,
     cancel: &AtomicBool,
 ) -> Vec<DemoMatch> {
     let facts: Vec<Option<Facts>> = rows
         .iter()
-        .map(|r| roster_of(&r.key).and_then(Facts::of))
+        .map(|r| roster_of(r).and_then(Facts::of))
         .collect();
     let Some(Halves { half_of, links, .. }) = halves(&facts, cancel) else {
         return rows;
