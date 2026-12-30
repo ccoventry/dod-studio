@@ -179,7 +179,9 @@ fn a_stop_refused_because_obs_is_already_finishing_is_whole() {
 }
 
 /// Long enough for the slowest stop measured (4.5 s, #2027), and short enough
-/// that the next clip's start is still inside the game's wait for it.
+/// that the next clip's start is still inside the game's wait for it. The
+/// setup that comes before that start (about 0.35 s measured) isn't counted: it
+/// has the 3 s left over.
 #[test]
 fn the_first_stop_gets_its_time_within_the_games_wait() {
     use super::super::client::{GAME_RECORDING_WAIT_MAX, RECORD_START_FIRST_WAIT};

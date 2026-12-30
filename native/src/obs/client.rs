@@ -499,7 +499,8 @@ impl ObsClient {
         else {
             return Err(ObsError::Request {
                 request: "StartRecord".into(),
-                detail: "OBS is already recording. Stop it before starting a batch.".into(),
+                detail: "OBS is already recording. Stop that recording, then start the batch."
+                    .into(),
             });
         };
         if self.is_streaming()? {
