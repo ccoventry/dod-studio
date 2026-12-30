@@ -324,49 +324,99 @@ fn unix_ms_now() -> u64 {
     since.unwrap().as_millis() as u64
 }
 
+/// A take record with one render, as it stands in the block folder.
+fn write_render(block: &Path, render: RenderAttempt) {
+    let mut record = SessionMeta::new("s", 60);
+    record.renders.push(render);
+    take_meta::write(block, &record).unwrap();
+}
+
 /// The video or frames were rendered and removed, and the sound and the empty
 /// stream folder stayed: FFmpeg did start.
 #[test]
 fn a_take_with_only_its_sound_left_after_its_render_was_rendered() {
+    let whose = Answer::CantTell(vec![Unread::WhoseRender]);
     for mode in [CaptureMode::DirectToVideo, CaptureMode::FrameSequence] {
         let block = Scratch::new("evidence_sound_left");
         write_video_take(block.path());
-        let direct = take(block.path(), mode);
-        let after = |render: RenderAttempt| {
-            let mut record = SessionMeta::new("s", 60);
-            record.renders.push(render);
-            take_meta::write(block.path(), &record).unwrap();
-            gather_unprobed(&direct).answer()
+        let movie_take = take(block.path(), mode);
+        let after = |render| {
+            write_render(block.path(), render);
+            gather_unprobed(&movie_take).answer()
         };
-        let render = |take: Option<&str>, started_unix_ms| RenderAttempt {
+        let render = |take: Option<&str>, video: &str| RenderAttempt {
             take: take.map(str::to_string),
-            started_unix_ms,
+            output_path: format!("D:/out/{video}"),
+            started_unix_ms: unix_ms_now(),
             ..finished_render()
         };
-        let now = unix_ms_now();
         // While the video is there, it is judged.
-        assert_eq!(notes(after(render(None, now))), vec![]);
+        assert_eq!(notes(after(render(None, "clip.mp4"))), vec![]);
         std::fs::remove_file(block.join("take0000/all/video.avi")).unwrap();
         // An older build named no take.
         for named in [None, Some("take0000")] {
-            assert_eq!(after(render(named, now)), Answer::RenderedAndDeleted);
+            let rendered = after(render(named, "clip.mp4"));
+            assert_eq!(rendered, Answer::RenderedAndDeleted);
         }
         let failed = RenderAttempt {
             outcome: RenderOutcome::Failed,
-            ..render(None, now)
+            ..render(None, "clip.mp4")
         };
-        // One that failed, one of another recording that was here before, and
-        // one of another take.
-        for other in [failed, render(None, 1), render(Some("take0000_old"), now)] {
+        for other in [failed, render(Some("take0000_old"), "clip.mp4")] {
             assert_eq!(refusal(after(other)), Refusal::NoVideo);
         }
-        // Another take is there, so a render that names none may be its own.
+        // From before the sound was written: another recording's, or its own
+        // by a clock that is off.
+        let before = RenderAttempt {
+            started_unix_ms: 1,
+            ..render(None, "clip.mp4")
+        };
+        assert_eq!(after(before), whose);
+        // With another take there, a render that names none goes by its
+        // video's name.
         write(&block.join("take0001/sound.wav"), &whole_wav());
-        assert_eq!(refusal(after(render(None, now))), Refusal::NoVideo);
+        let name = block.path().file_name().unwrap().to_string_lossy();
+        let of = |take: &str| render(None, &format!("{name}_{take}_all_1a2b.mp4"));
+        assert_eq!(after(of("take0001")), Answer::RenderedAndDeleted);
+        assert_eq!(refusal(after(of("take0000"))), Refusal::NoVideo);
+        assert_eq!(after(render(None, "clip.mp4")), whose);
         write(&block.join(take_meta::TAKE_FILE), b"{\"format\":2,");
         let untold = Answer::CantTell(vec![Unread::TakeRecord]);
-        assert_eq!(gather_unprobed(&direct).answer(), untold);
+        assert_eq!(gather_unprobed(&movie_take).answer(), untold);
     }
+}
+
+#[test]
+fn a_take_right_in_its_block_folder_with_only_its_sound_left_was_rendered() {
+    let block = Scratch::new("evidence_sound_left_flat");
+    write(&block.join("sound.wav"), &whole_wav());
+    std::fs::create_dir_all(block.join("all")).unwrap();
+    write_render(
+        block.path(),
+        RenderAttempt {
+            started_unix_ms: unix_ms_now(),
+            ..finished_render()
+        },
+    );
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    assert_eq!(
+        gather_unprobed(&direct).answer(),
+        Answer::RenderedAndDeleted
+    );
+}
+
+/// An AGR take's folder holds nothing but its sound until that is moved
+/// beside the `.agr`.
+#[test]
+fn an_agr_take_is_captured_whatever_its_record_says() {
+    let block = Scratch::new("evidence_agr_record");
+    write(&block.join("a.agr"), &[1; 40]);
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    let agr = take(block.path(), CaptureMode::Agr);
+    let whole = gather_unprobed(&agr).answer();
+    assert!(matches!(&whole, Answer::Judged(verdict) if verdict.is_captured()));
+    write(&block.join(take_meta::TAKE_FILE), b"{\"format\":2,");
+    assert_eq!(gather_unprobed(&agr).answer(), whole);
 }
 
 /// The older take stays when only the newest was rendered and deleted: it is
@@ -400,12 +450,15 @@ fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() 
     for (named, outcome) in [
         (Some("take0000 - Copy"), RenderOutcome::Finished),
         (Some("take0000/take0001"), RenderOutcome::Finished),
-        (Some("take0000"), RenderOutcome::Finished),
-        (None, RenderOutcome::Finished),
         (Some("take0001"), RenderOutcome::Failed),
     ] {
         record(named, outcome);
         assert_eq!(refusal(gather_unprobed(&direct).answer()), Refusal::NoVideo);
+    }
+    let whose = Answer::CantTell(vec![Unread::WhoseRender]);
+    for named in [Some("take0000"), None] {
+        record(named, RenderOutcome::Finished);
+        assert_eq!(gather_unprobed(&direct).answer(), whose);
     }
     // A copy of the older take is not the newest.
     record(Some("take0001"), RenderOutcome::Finished);

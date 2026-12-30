@@ -87,6 +87,10 @@ pub fn unread(what: &Unread) -> String {
             "The take's folder holds files, but none that Studio knows as a take".to_string()
         }
         Unread::TakeRecord => "Studio's own record of this take can't be read".to_string(),
+        Unread::WhoseRender => {
+            "The take has only its sound left, and it isn't known whether its video was rendered"
+                .to_string()
+        }
         Unread::ObsState => {
             "Studio's own note of how OBS recorded this clip can't be read".to_string()
         }
@@ -550,6 +554,7 @@ mod tests {
             Unread::Folder(why()),
             Unread::UnknownFiles,
             Unread::TakeRecord,
+            Unread::WhoseRender,
             Unread::ObsState,
             Unread::Stream("hudcolor".to_string()),
             Unread::Video {
@@ -570,6 +575,7 @@ mod tests {
                 "The take's folder can't be read: Access is denied.",
                 "The take's folder holds files, but none that Studio knows as a take",
                 "Studio's own record of this take can't be read",
+                "The take has only its sound left, and it isn't known whether its video was rendered",
                 "Studio's own note of how OBS recorded this clip can't be read",
                 "The take's hudcolor folder holds no video that Studio can read",
                 "The length of the video in the take's hudalpha folder can't be read: Access is denied.",

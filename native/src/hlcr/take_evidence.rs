@@ -153,6 +153,9 @@ pub enum Unread {
     /// can't be read, and no picture is: the take may have been rendered and
     /// deleted, or never recorded.
     TakeRecord,
+    /// Only the sound is left, and the record lists a finished render that may
+    /// be another take's, or of an older recording that was here before.
+    WhoseRender,
     /// `dodstudio_obs_take.json` is there and can't be read, so whether OBS
     /// started late or was stopped isn't known.
     ObsState,
@@ -263,10 +266,10 @@ fn gather_from(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gat
     let folder_was_read = matches!(folder, BlockFolder::Empty | BlockFolder::HoldsFiles(_));
     let mut found = match folder {
         BlockFolder::HoldsFiles(listing) => {
-            match newest_was_rendered_from(take.block_folder, &listing) {
-                Ok(true) => return Gathered::RenderedAndDeleted,
-                Ok(false) => {}
-                Err(TakeRecordUnread) => unread.push(Unread::TakeRecord),
+            match picture_gone(take, &listing) {
+                PictureGone::Rendered => return Gathered::RenderedAndDeleted,
+                PictureGone::Untold(why) => unread.push(why),
+                PictureGone::No => {}
             }
             Found::Files(listing)
         }
@@ -347,33 +350,66 @@ fn rendered_from_here(block: &Path) -> Result<bool, TakeRecordUnread> {
     Ok(read_record(block)?.is_some_and(|record| was_rendered(&record)))
 }
 
-/// Whether the picture of the newest take in `block` was rendered and is gone,
-/// with files still in the folder. Either HLAE numbered that take after the
-/// newest one `listing` still holds: an older take beside it (a render of its
-/// own that failed, a stub with only sound) stays, and is not the take the
-/// batch heard of. Or it is the newest there, with only its sound left. A
-/// record that can't be read matters for that one alone; a take with a picture
-/// is read from its files.
-fn newest_was_rendered_from(block: &Path, listing: &TakeListing) -> Result<bool, TakeRecordUnread> {
-    let newest = listing.newest_take();
-    let only_sound = listing.holds_only_sound(newest);
-    let record = match read_record(block) {
-        Err(unread) if only_sound => return Err(unread),
-        record => record.ok().flatten(),
-    };
-    let sound_written = only_sound.then(|| take_recorded::recorded_unix_ms(newest));
-    let was_of_what_is_gone = |render: &RenderAttempt| {
-        let take = render.take.as_deref();
-        take.is_some_and(|take| listing.is_gone_newer_take(take))
-            || sound_written.is_some_and(|written| {
-                listing.is_newest_take(take)
-                    && take_recorded::may_have_rendered_what_is_gone(render, written)
-            })
-    };
-    Ok(record.is_some_and(|record| {
+/// Whether the newest take's picture was rendered and is gone, with files
+/// still in its block folder.
+enum PictureGone {
+    /// It is there, or was never rendered.
+    No,
+    Rendered,
+    /// It is gone, and this keeps from telling whether it was rendered.
+    Untold(Unread),
+}
+
+/// The newest take's picture is gone in two ways. HLAE numbered that take
+/// after the newest one `listing` still holds: an older take beside it (a
+/// render of its own that failed, a stub with only sound) stays, and is not
+/// the take the batch heard of. Or the take is the newest there, with only its
+/// sound left. An AGR take has no picture, and an OBS take's sound is in its
+/// video, so the second is a movie's alone.
+fn picture_gone(take: &TakeToRead, listing: &TakeListing) -> PictureGone {
+    let record = read_record(take.block_folder);
+    if let Ok(Some(record)) = &record {
         let mut finished = record.renders.iter().filter(|render| is_finished(render));
-        finished.any(was_of_what_is_gone)
-    }))
+        let gone = |name: &str| listing.is_gone_newer_take(name);
+        if finished.any(|render| render.take.as_deref().is_some_and(gone)) {
+            return PictureGone::Rendered;
+        }
+    }
+    let newest = listing.newest_take();
+    let is_movie = matches!(
+        take.mode,
+        CaptureMode::FrameSequence | CaptureMode::DirectToVideo
+    );
+    if !is_movie || !listing.holds_only_sound(newest) {
+        return PictureGone::No;
+    }
+    match record {
+        Ok(Some(_)) => rendered_all_but_the_sound(newest),
+        Ok(None) => PictureGone::No,
+        Err(TakeRecordUnread) => PictureGone::Untold(Unread::TakeRecord),
+    }
+}
+
+/// Whether the take in `take_folder`, with only its sound left, was rendered:
+/// by a finished render that is the take's own (`take_meta::read_take_history`)
+/// and started once the sound was there. A finished render that may be another
+/// take's, or from before the sound, tells nothing either way.
+fn rendered_all_but_the_sound(take_folder: &Path) -> PictureGone {
+    let history = take_meta::read_take_history(take_folder);
+    let sound_written = take_recorded::recorded_unix_ms(take_folder);
+    let mut own = history.own.iter().filter(|render| is_finished(render));
+    if own.any(|render| take_recorded::may_have_rendered_what_is_gone(render, sound_written)) {
+        return PictureGone::Rendered;
+    }
+    if history
+        .own
+        .iter()
+        .chain(&history.uncertain)
+        .any(is_finished)
+    {
+        return PictureGone::Untold(Unread::WhoseRender);
+    }
+    PictureGone::No
 }
 
 /// The block's take record, in the folder or kept in app data.
@@ -433,9 +469,9 @@ fn read_streams(listing: &TakeListing, folder: &Path, unread: &mut Vec<Unread>) 
         |holds: &StreamHolds| matches!(holds, StreamHolds::Video(_) | StreamHolds::Frames(_));
     if !streams.iter().any(|stream| is_video(&stream.holds)) {
         if listing.holds_only_sound(folder) {
-            // A record that can't be read may say that the video was rendered
-            // and is gone since.
-            let untold = unread.contains(&Unread::TakeRecord);
+            // The video may have been rendered and be gone since.
+            let untold = [Unread::TakeRecord, Unread::WhoseRender];
+            let untold = untold.iter().any(|why| unread.contains(why));
             return if untold {
                 Measure::Unread
             } else {
