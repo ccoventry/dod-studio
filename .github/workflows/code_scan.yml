@@ -1,0 +1,100 @@
+name: Code scan
+
+# CodeQL, GitHub's scanner for risky code (an unchecked path or size, a command
+# built from outside text), over the Rust, JavaScript and Python on dev. What
+# it finds is listed in the repo's Security tab under Code scanning, where only
+# people who can push see it. That page opens on main's alerts, which this never
+# fills: add `branch:dev` to its search box.
+#
+# Weekly, and by hand from the Actions tab. Never on a PR or a push: GitHub runs
+# 20 jobs at once for this repo, and three more on every push would hold the
+# merges up. So it blocks nothing, and it is not a required check.
+#
+# GitHub starts a schedule, and shows the "Run workflow" button, only for a
+# workflow file on the default branch. That is main, so both start with the
+# first release that carries this file. Each run checks out dev and files its
+# results under dev, whichever branch it was started from.
+#
+# Leave GitHub's own "Default setup" for CodeQL off (Settings > Advanced
+# Security): it scans on PRs too, and turning it on disables this workflow.
+on:
+  schedule:
+    - cron: "43 13 * * 0" # Sundays, 13:43 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One scan at a time: a second one waits for the first.
+concurrency:
+  group: code-scan
+  cancel-in-progress: false
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    permissions:
+      contents: read
+      security-events: write # to file the results in the Security tab
+    strategy:
+      # One language's failure doesn't stop the others.
+      fail-fast: false
+      matrix:
+        include:
+          # On Windows, since CodeQL leaves out Rust code that isn't built for
+          # the machine it runs on, and most of this app's is Windows-only.
+          - language: rust
+            os: windows-latest
+          - language: javascript-typescript
+            os: ubuntu-latest
+          - language: python
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          # The Rust scan runs the dependencies' build scripts, which have no
+          # business with the token checkout would leave in .git/config.
+          persist-credentials: false
+
+      - name: Commit being scanned
+        id: scanned
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # studio's build script fails without this bundled file; only its
+      # existence is checked (ci.yml, "Placeholder for the 32-bit hook DLL").
+      - name: Placeholder for the 32-bit hook DLL
+        if: matrix.language == 'rust'
+        shell: bash
+        run: mkdir -p target/i686-pc-windows-msvc/release && touch target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.dll
+
+      # No build for any of the three. For Rust, CodeQL installs the Rust
+      # version it needs itself. Left out: tests, and the examples folders (R&D
+      # probes), neither of which ships. dem-patch stays in, though it began as
+      # a copy of another project: it reads demos made by strangers.
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - '**/tests/**'
+              - '**/examples/**'
+              - '**/test_fixtures/**'
+              - '**/tests.rs'
+              - '**/tests_*.rs'
+              - '**/*_tests.rs'
+              - '**/*.test.js'
+              - '**/*.test.mjs'
+              - '**/test_*.py'
+
+      # `ref` and `sha` because a scheduled run belongs to main, and the
+      # results would be filed there against lines main doesn't have.
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
+          ref: refs/heads/dev
+          sha: ${{ steps.scanned.outputs.sha }}
