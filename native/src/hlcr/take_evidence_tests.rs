@@ -444,9 +444,8 @@ fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() 
     std::fs::remove_dir_all(&newest).unwrap();
     let gathered = gather_unprobed(&direct);
     assert_eq!(gathered.answer(), Answer::RenderedAndDeleted);
-    // The older take's own render, one of a copy or of a take in a folder
-    // below, one that names none, and one that failed say nothing of a newer
-    // take.
+    // A render of a copy or of a take in a folder below, and one that failed,
+    // say nothing of a newer take.
     for (named, outcome) in [
         (Some("take0000 - Copy"), RenderOutcome::Finished),
         (Some("take0000/take0001"), RenderOutcome::Finished),
@@ -455,6 +454,8 @@ fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() 
         record(named, outcome);
         assert_eq!(refusal(gather_unprobed(&direct).answer()), Refusal::NoVideo);
     }
+    // Nor does the older take's own render, or one that names none, and both
+    // started before its sound was written.
     let whose = Answer::CantTell(vec![Unread::WhoseRender]);
     for named in [Some("take0000"), None] {
         record(named, RenderOutcome::Finished);

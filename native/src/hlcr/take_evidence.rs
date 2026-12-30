@@ -392,7 +392,8 @@ fn picture_gone(take: &TakeToRead, listing: &TakeListing) -> PictureGone {
 
 /// Whether the take in `take_folder`, with only its sound left, was rendered:
 /// by a finished render that is the take's own (`take_meta::read_take_history`)
-/// and started once the sound was there. A finished render that may be another
+/// and started once the sound was there; one whose video names no take is its
+/// own while no other take is beside it. A finished render that may be another
 /// take's, or from before the sound, tells nothing either way.
 fn rendered_all_but_the_sound(take_folder: &Path) -> PictureGone {
     let history = take_meta::read_take_history(take_folder);
