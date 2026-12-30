@@ -25,10 +25,20 @@ const madeWith = (what, fps, size) => [what, size, fps > 0 && T.fps(fps)].filter
 /** The picture's size, where the take kept it. */
 const sizeOf = ({ settings }) => settings?.width > 0 && settings.height > 0 && H.size(settings.width, settings.height);
 
-/** `3 takes, 2 videos`: a deleted take and a video that is gone count too, as both are listed. */
-export function takesCount(lines) {
-  const videos = lines.flatMap((line) => line.renders).filter(isVideo).length;
-  return [T.takes(lines.length), videos && T.videos(videos)].filter(Boolean).join(', ');
+/** A clip's `lines`, the newest first, as `{ main, folded }`: the newest take that is on the
+ *  disk, or the newest while none is, and the others, which fold into one line. */
+export function foldTakes(lines) {
+  const main = lines.find((line) => line.status === 'exists') ?? lines[0];
+  return { main, folded: lines.filter((line) => line !== main) };
+}
+
+/** What the line of the folded takes says, `bytes` being what those on the disk take up
+ *  together, null while that isn't known. `lines` are all of the clip's. */
+export function foldedWords(lines, bytes, formatSize) {
+  const { main, folded } = foldTakes(lines);
+  const gone = folded.every((line) => line.status === 'gone');
+  const size = gone ? T.foldedGone(folded.length) : bytes != null && formatSize(bytes);
+  return T.foldedTakes(folded.length, lines[0] !== main, size);
 }
 
 /** What the take's Status says, `{ status, statusTitle }`: where its folder stands, else

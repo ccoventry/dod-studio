@@ -109,6 +109,7 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
       load_project_session: () => json,
       files_exist: ({ paths }) => paths.map(() => true),
       take_capture_states: ({ takeFolders }) => takeFolders.map((folder) => ({ exists: !lost.includes(folder), renders: [] })),
+      take_folder_sizes: ({ takeFolders }) => takeFolders.map((folder) => (lost.includes(folder) ? null : 7.5 * 1024 ** 3)),
       changed_demos: () => [],
       locate_missing_demos: () => [],
       steam_state: () => 'ready',

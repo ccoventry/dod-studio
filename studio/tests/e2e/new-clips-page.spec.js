@@ -676,20 +676,29 @@ test('typing a note keeps the caret, and the row says it once it is closed', asy
   await expect(note).toBeFocused();
 });
 
-test('an open clip lists its takes and their videos in columns, the ones that are gone too', async ({ page }) => {
+/** The line the other takes of the open clip fold into. */
+const foldedLine = (page) => page.locator('.clip-takes-toggle');
+
+test('an open clip shows its newest take, and the others in one line that opens', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await bootClips(page, {
     project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001', 'E:/clips/anzio_5k_lost.mov'],
   });
   const clip = inTheWindow(page);
-  // The deleted one counts, as the open clip lists it.
-  await expect(clip.locator('.clip-status-word')).toHaveText('Captured 3 takes');
-  await expect(row(page, 'avalanche_opening_6k').locator('.clip-take-count')).toHaveCount(0);
+  await expect(clip.locator('.clip-status-word')).toHaveText('Captured');
+  // Nothing is measured for a clip that isn't open.
+  expect(await calls(page, 'take_folder_sizes')).toEqual([]);
   await clip.locator('.clip-open').click();
   const table = page.getByRole('table', { name: 'Takes and renders' });
-  await expect(page.locator('.clip-takes-count')).toHaveText('3 takes, 2 videos');
   const takes = table.locator('.clip-takes-take');
-  await expect(takes.locator('.clip-takes-row:first-child > .clip-takes-name')).toHaveText(['take0003', 'take0007', 'take0001']);
+  const names = takes.locator('.clip-takes-row:first-child > .clip-takes-name');
+  await expect(names.filter({ visible: true })).toHaveText(['take0003']);
+  // The one that is on the disk still, of the two.
+  await expect(foldedLine(page)).toHaveText('2 older takes, 7.5 GB');
+  expect(await calls(page, 'take_folder_sizes')).toEqual([{ takeFolders: ['H:/captures/session_0/take0007'] }]);
+  await foldedLine(page).click();
+  await expect(foldedLine(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(names.filter({ visible: true })).toHaveText(['take0003', 'take0007', 'take0001']);
   await expect(takes.locator('.clip-takes-row:first-child > td:nth-child(4)')).toHaveText(['Not rendered', 'Rendered', 'Take deleted']);
   const videos = takes.nth(1).locator('.clip-takes-video');
   await expect(videos.locator('.clip-takes-name')).toHaveText(['anzio_5k_v2.mov', 'anzio_5k_lost.mov']);
@@ -705,11 +714,52 @@ test('an open clip lists its takes and their videos in columns, the ones that ar
   expect(await table.evaluate((node) => [node, ...node.querySelectorAll('th, td, button')].filter((one) => one.scrollWidth > one.clientWidth + 1).length)).toBe(0);
 });
 
+test('Delete on the older takes\' line asks, and leaves the newest take', async ({ page }) => {
+  await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001'] });
+  await inTheWindow(page).locator('.clip-open').click();
+  const remove = page.locator('.clip-takes-folded').getByRole('button', { name: 'Delete…' });
+  // Studio deletes only what the render list has.
+  await expect(remove).toHaveAttribute('aria-disabled', 'true');
+  await expect(remove).toHaveAttribute('title', /Scan for Takes first/);
+  const older = (more) => job(7, { take_key: 'session_0/take0007', take_folder: 'H:/captures/session_0/take0007', ...more });
+  await sendJobs(page, [job(3), older({ status: 'Rendering' })]);
+  await expect(remove).toHaveAttribute('title', 'This take is rendering.');
+  await sendJobs(page, [job(3), older({ status: 'Finished' })]);
+  await expect(remove).toHaveAttribute('aria-disabled', 'false');
+  await page.evaluate(() => {
+    const sized = ({ takeFolders }) => takeFolders.map((f) => ({ take_folder: f, take_key: 'k', size_bytes: 1024 }));
+    Object.assign(window.__mockInvokeHandlers, { measure_take_folders: sized, delete_take_folders: (args) => ({ deleted: sized(args), failed: [] }) });
+  });
+  await remove.click();
+  const question = page.locator('#themed-confirm-modal');
+  await expect(question).toContainText('H:/captures/session_0/take0007');
+  await question.getByRole('button', { name: 'Recycle Bin' }).click();
+  await expect.poll(() => calls(page, 'delete_take_folders')).toEqual([{ takeFolders: ['H:/captures/session_0/take0007'] }]);
+  // The rows go first, and the folder is there until Studio says the take is deleted.
+  await sendJobs(page, [job(3)]);
+  await expect(foldedLine(page)).toHaveText('2 older takes, 7.5 GB');
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: folder.includes('session_1'), renders: [] }));
+    window.__mockEmit('takes_deleted', [{ take_folder: 'H:/captures/session_0/take0007', take_key: 'session_0/take0007', rendered: true }]);
+  });
+  await expect(foldedLine(page)).toHaveText('2 older takes, all deleted');
+  await expect(remove).toBeHidden();
+});
+
+test('a clip whose newest take is gone shows the newest one that is there', async ({ page }) => {
+  await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_1/take0003', 'H:/captures/session_0/take0001'] });
+  await inTheWindow(page).locator('.clip-open').click();
+  await expect(foldedLine(page)).toHaveText('2 other takes, all deleted');
+  await expect(page.locator('.clip-takes-take').first().locator('.clip-takes-name').first()).toHaveText('take0007');
+  await expect(page.locator('.clip-takes-folded').getByRole('button', { name: 'Delete…' })).toBeHidden();
+});
+
 test('each take has its own Render, which says what it does', async ({ page }) => {
   await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001'] });
   const clip = inTheWindow(page);
   await expect(clip.locator('.clip-action')).toHaveAttribute('title', /newest take, take0003/);
   await clip.locator('.clip-open').click();
+  await foldedLine(page).click();
   const takes = page.locator('.clip-takes-take');
   const press = takes.locator('.clip-takes-row:first-child .clips-control');
   await expect(press.nth(0)).toHaveText('Render');

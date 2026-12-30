@@ -372,6 +372,7 @@ pub fn run() {
             remove_render_jobs,
             clear_render_queue,
             capture_history_manager::take_capture_states,
+            capture_history_manager::take_folder_sizes,
             capture_history_manager::locate_rendered_videos,
             play_video::play_video,
             clip_relink_manager::relink_rendered_clips,

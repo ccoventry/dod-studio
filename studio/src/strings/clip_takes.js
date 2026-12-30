@@ -1,15 +1,19 @@
 // strings/clip_takes.js: the app's text for an open clip's takes and renders on the new
-// look's Clips page (clip_takes_rows.js, clip_takes_table.js). What it shares with
+// look's Clips page (clip_takes_rows.js, clip_takes_table.js, clip_takes_folded.js). What it shares with
 // Highlight Details' list is CAPTURE_HISTORY's, in highlights.js.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-import { counted } from '../plural.js';
+import { counted, plural } from '../plural.js';
 
 export const CLIP_TAKES_STRINGS = {
   CLIP_TAKES: {
     TITLE: 'Takes and renders',
-    takes: (n) => counted(n, 'take', 'takes'),
-    videos: (n) => counted(n, 'video', 'videos'),
+    // The line the takes but the one shown fold into. `newer`: one of them came after it,
+    // and was deleted. `size` once it is known.
+    foldedTakes: (n, newer, size) => [counted(n, `${newer ? 'other' : 'older'} take`, `${newer ? 'other' : 'older'} takes`), size].filter(Boolean).join(', '),
+    foldedGone: (n) => plural(n, 'deleted', 'all deleted'),
+    DELETE_FOLDED: 'Delete…',
+    DELETE_FOLDED_TITLE: 'Moves these takes to the Recycle Bin. Asks first.',
     // The columns
     NAME: 'Name',
     DATE: 'Date',

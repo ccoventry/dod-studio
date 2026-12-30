@@ -1,14 +1,16 @@
 // clip_takes_table.js
 // "Takes and renders" in an open clip on the new look's Clips page (clip_details.js): a
-// table with a row per take, the newest first, and under each a row per render of it. What
+// table with a row for the newest take and under it a row per render of it. The takes before
+// it fold into one line (clip_takes_folded.js), which shows them the same way. What
 // it was captured with is the take row's tooltip, and a press on its Made with shows the
 // same under the row, for the keyboard and a screen. Each take has its own Render, which
 // the clip's row has for the newest one only. clip_takes_rows.js has the words;
 // capture_history.js asks the disk and says when to draw.
 
 import { button, el, icon } from './shell_nodes.js';
-import { renderRow, takeRow, takesCount, takeWork } from './clip_takes_rows.js';
+import { foldTakes, renderRow, takeRow, takeWork } from './clip_takes_rows.js';
 import { withoutBrackets } from './clips_capture_words.js';
+import { FOLDED_KEY } from './clip_takes_folded.js';
 import { STRINGS } from './strings.js';
 
 const T = STRINGS.CLIP_TAKES;
@@ -52,15 +54,16 @@ function folderButton(path, name, key, reveal) {
 }
 
 /** Runs `draw`, which makes `node`'s table anew, and gives the focus back to the same
- *  button, or to its take's Made with when that one is gone. Whether the focus is where it
- *  was: a take that is gone too has none to give it to. */
+ *  button, or to its take's Made with when that one is gone, or to the line its take is
+ *  folded into. Whether the focus is where it was: a take that is gone too has none to
+ *  give it to. */
 export function keepFocus(node, draw) {
   const had = node.contains(document.activeElement);
   const key = had && document.activeElement.dataset.key;
   draw();
   if (!key) return !had;
-  const at = (wanted) => [...node.querySelectorAll('[data-key]')].find((one) => one.dataset.key === wanted && !one.hidden);
-  const now = at(key) ?? at(settingsKey(key.split('|')[0]));
+  const at = (wanted) => [...node.querySelectorAll('[data-key]')].find((one) => one.dataset.key === wanted && !one.closest('[hidden]'));
+  const now = at(key) ?? at(settingsKey(key.split('|')[0])) ?? at(FOLDED_KEY);
   now?.focus({ preventScroll: true });
   return !!now;
 }
@@ -68,13 +71,14 @@ export function keepFocus(node, draw) {
 /**
  * @param {object} app  reveal(path) shows a folder or a video in Explorer, runningOf(takeKey)
  *   lists the renders of a take that run now, by when they started, workOf(takeKey) says
- *   what its renders are doing (takeWork()'s), and onAction(takeKey, id) hears its button.
+ *   what its renders are doing (takeWork()'s), onAction(takeKey, id) hears its button, and
+ *   foldedTakes (clip_takes_folded.js) is the line of the others.
  * @returns {{ draw: (list: HTMLElement, lines: object[]) => void, refresh: (node: HTMLElement) => void }}
  *   draw() puts capture_history_logic.js's describeCapture() lines into `list`. refresh()
  *   writes what the renders are doing into the table that is in `node`, where it stands.
  */
-export function createTakesTable({ reveal, runningOf, workOf, onAction }) {
-  /** What refresh() runs for a table, one per take. */
+export function createTakesTable({ reveal, runningOf, workOf, onAction, foldedTakes }) {
+  /** What refresh() runs for a table, one per take and one for the line of the others. */
   const refreshers = new WeakMap();
   // The takes whose settings are shown under them, for as long as the page is there: the
   // disk's answer, and a clip opened again, draw the table anew.
@@ -160,7 +164,7 @@ export function createTakesTable({ reveal, runningOf, workOf, onAction }) {
 
   function draw(list, lines) {
     const heading = el('div', 'clip-takes-heading');
-    heading.append(el('span', 'highlights-label', T.TITLE), el('span', 'clip-takes-count', takesCount(lines)));
+    heading.append(el('span', 'highlights-label', T.TITLE));
     const table = el('table', 'clip-takes-table');
     table.setAttribute('aria-label', T.TITLE);
     const head = el('thead');
@@ -172,7 +176,14 @@ export function createTakesTable({ reveal, runningOf, workOf, onAction }) {
     }), el('td'));
     head.append(names);
     const takeRefreshers = [];
-    table.append(head, ...lines.map((line) => takeRows(line, takeRefreshers)));
+    const { main, folded } = foldTakes(lines);
+    const rows = (line) => takeRows(line, takeRefreshers);
+    table.append(head, rows(main));
+    if (folded.length) {
+      const others = foldedTakes.build(lines, { columns: COLUMNS.length, bodies: folded.map(rows) });
+      takeRefreshers.push(others.refresh);
+      table.append(others.node, ...others.bodies);
+    }
     keepFocus(list, () => list.replaceChildren(heading, table));
     refreshers.set(list, takeRefreshers);
   }

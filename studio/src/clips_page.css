@@ -949,15 +949,6 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--clip-status);
 }
 
-/* Beside the status of a clip with more than one take. */
-.clip-take-count {
-  display: inline-block;
-  margin-left: 4px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--muted);
-}
-
 /* Where it is in the running batch: a dot only for the clip at work and what the status
    colours have a word for. */
 .clip-place-now { --clip-status: var(--status-captured); }
@@ -1124,7 +1115,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   font-size: 12px;
 }
 
-.clip-takes-capture > .clips-text-btn {
+.clip-takes :is(.clip-takes-buttons, .clip-takes-capture) > .clips-text-btn {
   font-size: 12px;
 }
 
@@ -1138,11 +1129,6 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   gap: 10px;
   min-height: 28px;
   margin-bottom: 8px;
-}
-
-.clip-takes-count {
-  font-size: 12px;
-  color: var(--text);
 }
 
 /* clip_takes_table.js. A width per column, so the names line up from clip to clip. */
@@ -1178,8 +1164,35 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 .clip-takes-table thead th:nth-child(4) { width: 130px; }
 .clip-takes-table thead td { width: 164px; }
 
-.clip-takes-take > .clip-takes-row:first-child > * {
+.clip-takes-take > .clip-takes-row:first-child > *,
+.clip-takes-folded td {
   border-top: 1px solid var(--line);
+}
+
+/* The other takes' line (clip_takes_folded.js): words that open it, as a clip's arrow does. */
+.clip-takes-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+}
+
+.clip-takes-toggle:hover:not(:disabled) {
+  background: none;
+  color: var(--text-strong);
+}
+
+.clip-takes-toggle > .shell-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.clip-takes-toggle[aria-expanded="true"] > .shell-icon {
+  transform: rotate(180deg);
 }
 
 .clip-takes-row > td {
@@ -1248,7 +1261,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   font-size: 12px;
 }
 
-.clip-takes .clips-control[aria-disabled="true"] {
+.clip-takes :is(.clips-control, .clips-text-btn)[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
 }

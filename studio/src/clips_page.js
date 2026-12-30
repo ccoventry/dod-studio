@@ -8,9 +8,12 @@
 // the renders the Render tab's, so nothing here is kept twice. Off, everything is back
 // where it was.
 
+import { listen } from '@tauri-apps/api/event';
+import { renderSizeText } from './byte_size.js';
 import { borrow, button, el, find } from './shell_nodes.js';
 import { createCaptureHistory } from './capture_history.js';
 import { createClipDetails } from './clip_details.js';
+import { createFoldedTakes } from './clip_takes_folded.js';
 import { createTakesTable } from './clip_takes_table.js';
 import { cancelRenders, createClipMenu } from './clip_menu.js';
 import { CLIP_ACTION } from './clip_view.js';
@@ -27,8 +30,8 @@ import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
 import { buildClipsTickBar } from './clips_tick_bar.js';
 import { refreshLaunchGuard } from './capture_pane.js';
-import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
-import { deleteNotes } from './clip_takes.js';
+import { locateRenderedVideos, revealInExplorer, takeCaptureStates, takeFolderSizes } from './ipc_bridge.js';
+import { deleteNotes, takesToDelete } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
 import { createOpenHint } from './open_hint.js';
 import { watchRenderStarts } from './render_queue.js';
@@ -133,9 +136,14 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
   // A take has two at once with Separate HUD.
   const runningOf = (key) => renderJobs().filter((job) => job.take_key === key && job.current_attempt != null).map((job) => job.current_attempt);
-  // A take that is deleted takes its rows along.
-  const listState = (key) => [source.byTake().get(key)?.length ?? 0, runningOf(key)];
-  const takesTable = createTakesTable({ reveal: revealInExplorer, runningOf, workOf: source.workOf, onAction: takeAction });
+  // How often Studio deleted takes: a take's rows go before its folder does, so an open
+  // clip looks at the disk again after that too.
+  let deletes = 0;
+  listen('takes_deleted', () => { deletes += 1; drawSoon(); })
+    .catch((err) => console.error('Failed to register takes_deleted listener (Clips page):', err));
+  const listState = (key) => [source.byTake().get(key)?.length ?? 0, runningOf(key), deletes];
+  const foldedTakes = createFoldedTakes({ sizesOf: takeFolderSizes, formatSize: (bytes) => renderSizeText(bytes, 1), deleteOf });
+  const takesTable = createTakesTable({ reveal: revealInExplorer, runningOf, workOf: source.workOf, onAction: takeAction, foldedTakes });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
     drawLines: takesTable.draw,
@@ -283,6 +291,18 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const jobs = source.byTake();
     if (id === CLIP_ACTION.CANCEL) cancelRenders(jobs.get(key) ?? []);
     else render([takeFolderOf(getTakeIndex(), [key], jobs)]);
+  }
+
+  /** Delete for some takes of the open clip, as the tick bar's: why it can't start, or '',
+   *  and the start of it. */
+  function deleteOf(keys) {
+    const jobs = renderJobs();
+    const { folders, rendering } = takesToDelete([{ keys }], { byTake: source.byTake(), jobs });
+    const run = () => {
+      const clip = source.all().filter(({ streak }) => streak === parts.rows.openStreak());
+      deleteTakes(folders, deleteNotes(clip, folders, { jobs, takeIndex: getTakeIndex(), all: source.all() }));
+    };
+    return { off: folders.length ? '' : (rendering ? S.TAKE_IN_RENDER : S.NEEDS_SCAN), run };
   }
 
   function showInDemos({ demo }) {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { capturesOf, describeCapture } from './capture_history_logic.js';
 import { recordCapture } from './take_record.js';
-import { renderRow, takeRow, takesCount, takeWork } from './clip_takes_rows.js';
+import { foldedWords, foldTakes, renderRow, takeRow, takeWork } from './clip_takes_rows.js';
 
 const ME = 'd.dem#1#10#20';
 const OTHER = 'd.dem#2#12#30';
@@ -102,8 +102,31 @@ describe('a render', () => {
   });
 });
 
-it('counts every take and video listed, the ones that are gone too, and no failed render', () => {
-  const rendered = lineOf(TAKE, { exists: false, renders: [video(), video({ started_unix_ms: 1, output_exists: false }), video({ started_unix_ms: 2, outcome: 'failed' })] });
-  expect(takesCount([rendered, lineOf(TAKE, undefined)])).toBe('2 takes, 2 videos');
-  expect(takesCount([lineOf(TAKE, undefined)])).toBe('1 take');
+describe('the takes that fold', () => {
+  const standing = (...states) => states.map((status, i) => ({ takeKey: `s/take${9 - i}`, status }));
+  const mb = (bytes) => `${bytes} MB`;
+
+  it('are all but the newest on the disk', () => {
+    const lines = standing('exists', 'exists', 'gone');
+    expect(foldTakes(lines)).toEqual({ main: lines[0], folded: lines.slice(1) });
+    const lost = standing('gone', 'exists', 'exists');
+    expect(foldTakes(lost)).toEqual({ main: lost[1], folded: [lost[0], lost[2]] });
+    const none = standing('gone', 'unknown');
+    expect(foldTakes(none).main).toBe(none[0]);
+    expect(foldTakes(standing('exists')).folded).toEqual([]);
+  });
+
+  it('are counted, with their size once it is known', () => {
+    expect(foldedWords(standing('exists', 'exists', 'gone'), null, mb)).toBe('2 older takes');
+    expect(foldedWords(standing('exists', 'exists', 'gone'), 14, mb)).toBe('2 older takes, 14 MB');
+    expect(foldedWords(standing('exists', 'exists'), 3, mb)).toBe('1 older take, 3 MB');
+    // One of them is newer.
+    expect(foldedWords(standing('gone', 'exists', 'exists'), 3, mb)).toBe('2 other takes, 3 MB');
+  });
+
+  it('say when none of them is there any more', () => {
+    expect(foldedWords(standing('exists', 'gone'), null, mb)).toBe('1 older take, deleted');
+    expect(foldedWords(standing('exists', 'gone', 'gone'), null, mb)).toBe('2 older takes, all deleted');
+    expect(foldedWords(standing('exists', 'gone', 'unknown'), null, mb)).toBe('2 older takes');
+  });
 });

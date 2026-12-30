@@ -118,8 +118,6 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     weapons: killsLine(streak),
     status,
     place,
-    // As many as the open clip lists, the deleted ones too.
-    takes: !place && keys.length > 1 ? STRINGS.CLIP_TAKES.takes(keys.length) : '',
     byHand: !place && streak.statusByHand === true,
     line: place ? place.line ?? null : stateLine(state),
     day: place ? null : captureDay(keys, takeIndex),
