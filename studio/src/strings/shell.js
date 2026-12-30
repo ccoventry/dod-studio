@@ -68,6 +68,7 @@ export const SHELL_STRINGS = {
     HD_TEXTURES_TAB: 'HD Textures',
     BLENDER_TAB: 'Blender',
     OVERVIEWS_TAB: 'Overviews',
+    COMMANDS_TAB: 'Commands',
     NO_SESSION_LOADED: 'No session loaded',
     FILE_MENU: 'File',
     NEW_SESSION_BUTTON: 'New Session',

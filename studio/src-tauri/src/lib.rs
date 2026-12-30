@@ -40,6 +40,8 @@ mod drop_paths;
 mod executable_paths_cmd;
 mod export_space_cmd;
 mod file_replace;
+#[cfg(windows)]
+mod form_history;
 mod game_folder;
 mod game_process_manager;
 mod hand_over;
@@ -275,6 +277,9 @@ pub fn run() {
             // The folders earlier in-app updates unpacked into the temp
             // folder, which the updater keeps for its installer (#1595).
             update_leftovers::clean_at_start(app.package_info().name.clone());
+            // What older versions' window saved of typed text (#2459).
+            #[cfg(windows)]
+            form_history::clear_at_start(app.handle());
             // A protocol-47 convert or Undo an earlier run left half done
             // (#1553).
             protocol47_convert_manager::put_right_at_start(app.handle());
