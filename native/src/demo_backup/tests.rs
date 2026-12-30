@@ -19,7 +19,11 @@ mod compare_tests;
 
 /// A folder of demos, a backup folder and a key cache file.
 struct Folders {
-    dir: Scratch,
+    /// Removed with this.
+    _dir: Scratch,
+    /// The folder by its real name, as Studio names a file that it remembers: a
+    /// temporary folder can be given by a short one (`RUNNER~1`) or a link.
+    root: PathBuf,
 }
 
 impl Folders {
@@ -28,11 +32,13 @@ impl Folders {
         for folder in ["demos", "backup"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
-        Self { dir }
+        let root = fs::canonicalize(dir.join("")).unwrap();
+        let root = PathBuf::from(hl_demo_auditor::shown_path(&root));
+        Self { _dir: dir, root }
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        name.split('/').fold(self.dir.join(""), |p, n| p.join(n))
+        name.split('/').fold(self.root.clone(), |p, n| p.join(n))
     }
 
     fn write(&self, name: &str, contents: &[u8]) -> PathBuf {
