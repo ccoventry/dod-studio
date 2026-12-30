@@ -508,7 +508,7 @@ async fn join_whole(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{FFMPEG_TEST_LIMIT, ends_in_time, run_in_time};
+    use crate::test_support::{FFMPEG_TEST_LIMIT, ends_in_time, output_in_time, run_in_time};
 
     thread_local! {
         /// The list file the last `combine` on this thread named.
@@ -810,16 +810,14 @@ mod tests {
         let dir = crate::test_support::Scratch::new("combine_colours");
         let make = |name: &str, filter: &str, encoder: &[&str]| {
             let out = dir.join(name);
-            let made = std::process::Command::new(&ffmpeg)
-                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            let mut cmd = std::process::Command::new(&ffmpeg);
+            cmd.args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
                 .arg("color=0xff0000:duration=1:size=256x144:rate=10,format=gbrp")
                 .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest"])
                 .args(["-vf", filter])
                 .args(encoder)
-                .arg(&out)
-                .status()
-                .unwrap();
-            assert!(made.success(), "{name}");
+                .arg(&out);
+            run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
             out
         };
         let prores = ["-c:v", "prores_aw", "-pix_fmt", "yuv422p10le"];
@@ -859,20 +857,21 @@ mod tests {
         ] {
             for clips in [[one.clone(), two.clone()], [two.clone(), one.clone()]] {
                 let names = format!("{} and {}", clips[0].display(), clips[1].display());
-                let plan = plan(&ffmpeg, &clips).await.unwrap();
+                let plan = ends_in_time(plan(&ffmpeg, &clips)).await.unwrap();
                 assert_eq!(plan.stream_copy, copied, "{names}");
                 let out = dir.join(if copied { "joined.avi" } else { "joined.mp4" });
                 let cancel = Arc::new(AtomicBool::new(false));
-                combine(&ffmpeg, &plan, &out, cancel, |_| {}).await.unwrap();
-                let joined = probe(&ffmpeg, &out).await.unwrap();
+                ends_in_time(combine(&ffmpeg, &plan, &out, cancel, |_| {}))
+                    .await
+                    .unwrap();
+                let joined = ends_in_time(probe(&ffmpeg, &out)).await.unwrap();
                 assert_eq!(joined.colours, ClipColours::Bt709, "{names}");
-                let brightness = std::process::Command::new(&ffmpeg)
-                    .args(["-loglevel", "error", "-i"])
+                let mut cmd = std::process::Command::new(&ffmpeg);
+                cmd.args(["-loglevel", "error", "-i"])
                     .arg(&out)
                     .args(["-map", "0:v", "-vf", "extractplanes=y", "-f", "rawvideo"])
-                    .arg("-")
-                    .output()
-                    .unwrap();
+                    .arg("-");
+                let brightness = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
                 let frames: Vec<&[u8]> = brightness.stdout.chunks(256 * 144).collect();
                 assert!(frames.len() >= 19, "{names}: {} frames", frames.len());
                 // Red is 63 in BT.709 and 81 in BT.601.
@@ -893,16 +892,14 @@ mod tests {
         let ffmpeg = crate::test_support::required_test_ffmpeg();
         let dir = crate::test_support::Scratch::new("combine_raw_rgb");
         let run = |filter: &str, more: &[&str], out: &Path| {
-            let made = std::process::Command::new(&ffmpeg)
-                .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            let mut cmd = std::process::Command::new(&ffmpeg);
+            cmd.args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
                 .arg("color=white:duration=1:size=64x48:rate=10")
                 .args(["-f", "lavfi", "-i", "sine=duration=1", "-shortest"])
                 .args(["-vf", filter, "-c:v", "rawvideo", "-pix_fmt", "bgr24"])
                 .args(more)
-                .arg(out)
-                .status()
-                .unwrap();
-            assert!(made.success());
+                .arg(out);
+            run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
         };
         // White over black.
         let picture = "drawbox=y=24:h=24:color=black:t=fill";
@@ -919,24 +916,25 @@ mod tests {
             ([new.clone(), new.clone()], true, "copied.avi"),
             ([old, new], false, "encoded.mp4"),
         ] {
-            let plan = plan(&ffmpeg, &clips).await.unwrap();
+            let plan = ends_in_time(plan(&ffmpeg, &clips)).await.unwrap();
             assert_eq!(plan.stream_copy, copied, "{name}");
             let out = dir.join(name);
             let cancel = Arc::new(AtomicBool::new(false));
-            combine(&ffmpeg, &plan, &out, cancel, |_| {}).await.unwrap();
+            ends_in_time(combine(&ffmpeg, &plan, &out, cancel, |_| {}))
+                .await
+                .unwrap();
             let expected = if copied {
                 ClipColours::Rgb
             } else {
                 ClipColours::Bt709
             };
-            let joined = probe(&ffmpeg, &out).await.unwrap();
+            let joined = ends_in_time(probe(&ffmpeg, &out)).await.unwrap();
             assert_eq!(joined.colours, expected, "{name}");
-            let gray = std::process::Command::new(&ffmpeg)
-                .args(["-loglevel", "error", "-i"])
+            let mut cmd = std::process::Command::new(&ffmpeg);
+            cmd.args(["-loglevel", "error", "-i"])
                 .arg(&out)
-                .args(["-map", "0:v", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
-                .output()
-                .unwrap();
+                .args(["-map", "0:v", "-pix_fmt", "gray", "-f", "rawvideo", "-"]);
+            let gray = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
             let frames: Vec<&[u8]> = gray.stdout.chunks(64 * 48).collect();
             assert!(frames.len() >= 19, "{name}: {} frames", frames.len());
             for frame in frames {

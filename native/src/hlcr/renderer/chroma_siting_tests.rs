@@ -293,10 +293,10 @@ async fn rendered(
 }
 
 /// The same RGB frames captured with Ut Video and with x264 lossless render
-/// to the same frames, in one piece and in segments, to 4:2:2 and 4:2:0, in
-/// either choice of colours. The
-/// Ut Video take has no tag, so its render is what every FFmpeg made of
-/// either take before 9.1 followed the tag.
+/// to the same frames, in one piece and in segments, to 4:2:2 and 4:2:0, and in
+/// either choice of colours where the codec takes one (Custom doesn't). The Ut
+/// Video take has no tag, so its render is what every FFmpeg made of either
+/// take before 9.1 followed the tag.
 ///
 /// The app's own H.264 render is held to "nearly the same" and a lossless one
 /// to "the same": x264 at a CRF doesn't always write the same file twice. On a
@@ -325,26 +325,30 @@ async fn an_x264_take_renders_to_the_same_frames_as_a_ut_video_one() {
     let x264 = "-c:v libx264rgb -preset ultrafast -qp 0 -pix_fmt bgr24";
     let x264 = take_from(&exe, root.path(), "x264", &source, x264);
     let lossless = "-c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p";
-    for (codec, custom) in [
-        (RenderCodec::ProRes422, ""),
-        (RenderCodec::HuffYuv, ""),
-        (RenderCodec::Custom, lossless),
+    use RenderColours::{Bt709, Untagged};
+    for (codec, colours, custom) in [
+        (RenderCodec::ProRes422, Bt709, ""),
+        (RenderCodec::ProRes422, Untagged, ""),
+        (RenderCodec::HuffYuv, Bt709, ""),
+        (RenderCodec::HuffYuv, Untagged, ""),
+        (RenderCodec::Custom, Untagged, lossless),
     ] {
-        for colours in [RenderColours::Bt709, RenderColours::Untagged] {
-            let expected = rendered(&exe, &utvideo, codec, colours, custom).await;
-            let expected = frame_hashes(&exe, &expected);
-            assert_eq!(expected.len(), FRAMES, "{codec:?} {colours:?}");
-            let rendered = rendered(&exe, &x264, codec, colours, custom).await;
-            let rendered = frame_hashes(&exe, &rendered);
-            assert_eq!(rendered, expected, "{codec:?} {colours:?}");
-        }
+        let expected = rendered(&exe, &utvideo, codec, colours, custom).await;
+        let expected = frame_hashes(&exe, &expected);
+        assert_eq!(expected.len(), FRAMES, "{codec:?} {colours:?}");
+        let rendered = rendered(&exe, &x264, codec, colours, custom).await;
+        let rendered = frame_hashes(&exe, &rendered);
+        assert_eq!(rendered, expected, "{codec:?} {colours:?}");
     }
     let codec = RenderCodec::H264Software;
-    let expected = rendered(&exe, &utvideo, codec, RenderColours::Bt709, "").await;
-    let rendered = rendered(&exe, &x264, codec, RenderColours::Bt709, "").await;
-    let differences = plane_differences(&exe, &rendered, &expected);
-    // Measured: x264's files are up to 1.7 apart in Y and 1.4 in U and V.
-    // Following the tag moves U and V by 3.5 or more in every frame, and the
-    // next frame in place of this one moves every plane by 6 or more.
-    assert!(differences.iter().all(|d| *d < 2.5), "{differences:?}");
+    for colours in [Bt709, Untagged] {
+        let expected = rendered(&exe, &utvideo, codec, colours, "").await;
+        let rendered = rendered(&exe, &x264, codec, colours, "").await;
+        let differences = plane_differences(&exe, &rendered, &expected);
+        // Measured: x264's files are up to 1.7 apart in Y and 1.4 in U and V.
+        // Following the tag moves U and V by 3.5 or more in every frame, and the
+        // next frame in place of this one moves every plane by 6 or more.
+        let near = differences.iter().all(|d| *d < 2.5);
+        assert!(near, "{colours:?}: {differences:?}");
+    }
 }

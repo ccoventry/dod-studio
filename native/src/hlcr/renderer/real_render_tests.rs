@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::{RenderUpdate, run_render_job};
 use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::test_support::{FFMPEG_TEST_LIMIT, ends_in_time, output_in_time};
 
 /// The rate the takes are read at.
 const FPS: u32 = 3;
@@ -30,11 +31,10 @@ pub(super) struct TestTake<'a> {
 
 /// Runs FFmpeg and returns what it wrote to stdout.
 pub(super) fn ffmpeg(exe: &Path, args: &[&str]) -> Vec<u8> {
-    let out = std::process::Command::new(exe)
-        .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(args)
-        .output()
-        .expect("FFmpeg starts");
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(args);
+    let out = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
     let log = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{args:?}: {log}");
     out.stdout
@@ -87,14 +87,14 @@ impl TestTake<'_> {
             ..RenderConfig::default()
         };
         let (tx, rx) = mpsc::channel();
-        run_render_job(
+        ends_in_time(run_render_job(
             "2128".to_string(),
             self.clip(),
             config,
             tx,
             Arc::new(AtomicBool::new(false)),
             Arc::new(Mutex::new(HashMap::new())),
-        )
+        ))
         .await;
         let updates: Vec<RenderUpdate> = rx.try_iter().collect();
         let output = updates.iter().find_map(|update| match update {
