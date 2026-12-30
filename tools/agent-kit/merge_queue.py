@@ -1,4 +1,5 @@
-"""The merge train's queue and its one-train-at-a-time lock (used by merge_train.py).
+"""The merge train's queue and its one-train-at-a-time lock (used by merge_train.py;
+merge_batch.py takes the lock too, so the two never merge at once in one clone).
 
 Both live in `<git common dir>/merge-train/`: inside `.git`, so no worktree tracks them,
 every worktree of the repo shares them (they all report the same common dir), and a
@@ -7,7 +8,7 @@ every worktree of the repo shares them (they all report the same common dir), an
               (skip_findings: PRs whose review-findings check the owner waived, kept so a
               continued or joined train still honours the waiver; only queued PRs keep
               one, and a PR that leaves the queue takes its waiver with it);
-  lock.json   {pid, started}: the running train;
+  lock.json   {pid, start, started, tool}: the running train, or the tool that merges instead;
   mutex       held for a moment around every read-modify-write of the two above.
 
 Every change takes the mutex, then writes a temp file and `os.replace`s it, so a second
@@ -31,6 +32,7 @@ MUTEX_WAIT_SECS = 10
 MUTEX_STALE_SECS = 30
 REPLACE_TRIES = 20
 STILL_ACTIVE = 259
+TRAIN = "merge_train.py"
 
 
 def default_dir():
@@ -247,6 +249,12 @@ class QueueStore(MemoryQueue):
         with self.mutex():
             return self._holder()
 
+    def other_tool(self):
+        """The tool that holds the lock when it isn't the train, or None. It doesn't read the queue."""
+        with self.mutex():
+            tool = (self._read_json(self.lock_file, None) or {}).get("tool", TRAIN) if self._holder() else TRAIN
+            return None if tool == TRAIN else tool
+
     def _release_locked(self):
         lock = self._read_json(self.lock_file, None)
         if lock and lock.get("pid") == self.pid():
@@ -259,7 +267,7 @@ class QueueStore(MemoryQueue):
 
     # -- what the commands do ------------------------------------------------
 
-    def acquire(self, prs, skips=()):
+    def acquire(self, prs, skips=(), tool=TRAIN):
         """Queue `prs` (and the findings-check waivers `skips`) and become the running train.
         If another train is alive they are queued for it instead. Returns (owned, added, ignored)."""
         with self.mutex():
@@ -271,7 +279,8 @@ class QueueStore(MemoryQueue):
                     self.state = {**empty_state()}
                 self.state["current"] = None
                 self.state["stopped"] = None
-                self._write_json(self.lock_file, {"pid": self.pid(), "start": self.start(self.pid()), "started": self.clock()})
+                self._write_json(self.lock_file, {"pid": self.pid(), "start": self.start(self.pid()),
+                                                  "started": self.clock(), "tool": tool})
             added, ignored = self._append(prs, skips)
             self._save()
         return owned, added, ignored
@@ -369,8 +378,9 @@ class QueueStore(MemoryQueue):
             self._save()
 
 
-def status_lines(state, holder):
-    """`status` output for a loaded state and the live train's PID (or None)."""
+def status_lines(state, holder, other=None):
+    """`status` output for a loaded state, the lock holder's PID (or None) and its name when it
+    isn't the train."""
     def nums(items):
         return ", ".join(f"#{n}" for n in items) or "none"
 
@@ -378,7 +388,8 @@ def status_lines(state, holder):
     # With no live train, `current` is a PR whose train died mid-way; it is retried first.
     interrupted = state["current"] if not holder else None
     held = {state["current"], stopped}
-    lines = [f"Train: running (pid {holder})" if holder else "Train: not running"]
+    lines = ([f"{other}: merging a group (pid {holder}); the queue waits for a train"] if other else
+             [f"Train: running (pid {holder})" if holder else "Train: not running"])
     if holder and state["current"]:
         lines.append(f"Merging now: #{state['current']}")
     if interrupted:
