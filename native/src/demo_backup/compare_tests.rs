@@ -2024,3 +2024,57 @@ fn reading_again_takes_no_pair_of_bad_files_for_a_repair() {
     spoil(&copy, &long_demo(1));
     assert!(!went_bad(compare_and_check(&f, pair(), true)));
 }
+
+/// Its copy was damaged at the same byte, and is the same as what is remembered
+/// of the demo from before the repair.
+#[test]
+fn a_repaired_demo_is_read_before_it_is_called_the_same_as_a_bad_copy() {
+    let (f, demo, copy) = backed_up_demo("again_repaired_same_bytes");
+    let pair = || vec![with_copies(&demo, &[&copy])];
+    spoil(&demo, &damaged());
+    compare_and_check(&f, pair(), true);
+    spoil(&copy, &damaged());
+    compare_and_check(&f, pair(), true);
+    spoil(&demo, &long_demo(1));
+    f.scan();
+    let report = compare_and_check(&f, pair(), false);
+    assert_eq!(found(&report), [Found::Different]);
+    assert_eq!(
+        (&report.repaired, &report.went_bad),
+        (&vec![text(&demo)], &vec![])
+    );
+    let row = report.checked.unwrap().demos.remove(0);
+    assert_eq!((row.went_bad, row.copies.len()), (false, 0), "{row:?}");
+}
+
+/// The good file it was repaired from lies outside the backup folders, and the
+/// bad copy keeps its name.
+#[test]
+fn a_repaired_demo_is_not_said_to_be_bad_once_it_is_copied() {
+    let f = Folders::new("again_repaired_then_copied");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let outside = f.write("outside.dem", &long_demo(1));
+    read_elsewhere(&f, &outside);
+    let copy = PathBuf::from(&f.copy(&[&demo]).copied[0].to);
+    let pair = || vec![with_copies(&demo, &[&copy])];
+    spoil(&demo, &damaged());
+    let mut worse = damaged();
+    worse[1024 * 1024 + 9] ^= 1;
+    spoil(&copy, &worse);
+    let report = compare_and_check(&f, pair(), true);
+    assert_eq!(
+        (report.repaired, report.went_bad),
+        (vec![], vec![text(&demo)])
+    );
+    spoil(&demo, &long_demo(1));
+    assert!(f.scan().demos[0].went_bad);
+    let report = compare_and_check(&f, pair(), false);
+    assert_eq!(report.repaired, [text(&demo)]);
+    let report = f.copy(&[&demo]);
+    assert_eq!((report.copied.len(), report.went_bad), (1, vec![]));
+    let row = f.scan().demos.remove(0);
+    assert_eq!(
+        (row.went_bad, row.copies.len(), row.copies[0].likeness),
+        (false, 1, Likeness::Whole)
+    );
+}

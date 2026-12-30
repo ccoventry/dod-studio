@@ -103,6 +103,9 @@ pub struct CompareReport {
     /// The demos that aren't what they were when they were last read, with no
     /// copy that is the same.
     pub went_bad: Vec<String>,
+    /// The demos that went bad before this job, and hold what they did before that
+    /// again.
+    pub repaired: Vec<String>,
     /// The copies that aren't what they were when they were last read, or can't
     /// be read: another demo is no more backed up by one than before that read.
     pub changed: Vec<String>,
@@ -418,6 +421,7 @@ impl CompareJob<'_, '_> {
     fn compare_one(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
         let (compared, failed) = (self.report.compared.len(), self.report.failed.len());
         self.reading.clear();
+        let was_bad = self.is_known_bad(Path::new(&demo.demo));
         let ended = self.compare_copies(demo, size);
         self.name_good_file(demo, compared);
         let results = &self.report.compared[compared..];
@@ -441,6 +445,9 @@ impl CompareJob<'_, '_> {
         } else if !same.is_empty() {
             same.iter().for_each(|copy| self.found_good(copy));
             self.found_good(path);
+        }
+        if was_bad && !self.is_known_bad(path) {
+            self.report.repaired.push(demo.demo.clone());
         }
         for copy in &demo.copies {
             let path = Path::new(copy);

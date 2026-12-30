@@ -229,6 +229,7 @@ export function afterCompare(demos, report) {
   report.compared.forEach((c) => byDemo.set(c.demo, [...(byDemo.get(c.demo) ?? []), c]));
   const inCloud = new Set(report.in_cloud);
   const wentBad = new Set(report.went_bad);
+  const repaired = new Set(report.repaired ?? []);
   const changed = new Set(report.changed ?? []);
   const inDoubt = (copy) => copy.likeness === 'whole' && changed.has(copy.path);
   const known = (copy) => (inDoubt(copy) ? { ...copy, likeness: 'ends', read_whole_at: null } : copy);
@@ -241,7 +242,7 @@ export function afterCompare(demos, report) {
     };
     const compared = byDemo.get(demo.path) ?? [];
     const has = (found) => compared.some((c) => c.found === found);
-    const isRepaired = has('same') && !wentBad.has(demo.path);
+    const isRepaired = (has('same') || repaired.has(demo.path)) && !wentBad.has(demo.path);
     const went_bad = !isRepaired && (demo.went_bad || wentBad.has(demo.path));
     const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path).join(' ')) : demo.failed;
     if (!compared.length) return { ...demo, went_bad, failed, copies: sureFirst(demo.copies) };
@@ -350,7 +351,8 @@ const copyState = (copy) => (copy.may_be_demo ? 'doubt' : { size_only: 'size' }[
 
 /// The demos after a copy job, ended at `now` (ms): each copied one has its
 /// copy, each failed one says why, and one that the job found to be another than
-/// it was says so: that is what its copy is of.
+/// it was says so: that is what its copy is of. The job read each copied demo,
+/// so one that it doesn't name is repaired, whatever its row said.
 export function afterCopy(demos, report, now = Date.now()) {
   const copies = new Map(report.copied.map((c) => [c.from, c.to]));
   const failures = new Map(report.failed.map((f) => [f.path, f.why]));
@@ -358,7 +360,9 @@ export function afterCopy(demos, report, now = Date.now()) {
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      return { ...demo, in_cloud: false, went_bad: demo.went_bad || wentBad.has(demo.path), failed: '', copies: [wholeCopy(to, Math.floor(now / 1000)), ...demo.copies] };
+      const went_bad = wentBad.has(demo.path);
+      const no_backup = (demo.no_backup ?? []).filter((c) => went_bad || !c.is_good);
+      return { ...demo, in_cloud: false, went_bad, no_backup, failed: '', copies: [wholeCopy(to, Math.floor(now / 1000)), ...demo.copies] };
     }
     return failures.has(demo.path) ? { ...demo, failed: S.notCopied(failures.get(demo.path)) } : demo;
   });

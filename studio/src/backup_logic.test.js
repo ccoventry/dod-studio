@@ -315,8 +315,19 @@ describe('Read Backups Again', () => {
     expect(copyQuestion([left, demo('c')], [])).toMatch(/^1 demo went bad: it isn't what it was .* no good copy is in the backup folders\. .* Back up anyway\?$/);
     expect(copyQuestion([demo('c')], [])).toBe('');
     // Its copy is of the damaged file: it stays said until the two were compared.
-    const [copied] = afterCopy([left], { copied: [{ from: 'a', to: 'E:\\b\\a.dem' }], failed: [] });
+    const [copied] = afterCopy([left], { copied: [{ from: 'a', to: 'E:\\b\\a.dem' }], failed: [], went_bad: ['a'] });
     expect([demoState(copied), wentBadNote(copied), demosToCopy([copied])]).toEqual(['missing', STRINGS.BACKUPS.DEMO_WENT_BAD, []]);
+  });
+
+  it('takes a repaired demo for good once a job has read it', () => {
+    const outside = { path: 'x', why: 'Copy it over the demo.', is_good: true, is_elsewhere: true };
+    const bad = demo('a', [ends], { went_bad: true, no_backup: [outside] });
+    const worse = { demo: 'a', copy: ends.path, found: 'different', why: 'The copy was damaged.' };
+    const [read] = afterCompare([bad], { compared: [worse], failed: [], in_cloud: [], went_bad: [], repaired: ['a'] });
+    expect([read.went_bad, whys(read), demosToCopy([read])]).toEqual([false, ['The copy was damaged.'], [read]]);
+    // Also where its row still says so: the copy job knows better.
+    const [copied] = afterCopy([{ ...bad, copies: [] }], { copied: [{ from: 'a', to: 'E:\\b\\a (2).dem' }], failed: [], went_bad: [] });
+    expect([demoState(copied), wentBadNote(copied), whys(copied)]).toEqual(['whole', '', []]);
   });
 
   it('counts the demos that went bad in the status line and the footer', () => {
