@@ -41,7 +41,7 @@ A release is cut from `dev` onto a branch of its own, `release/X.Y.Z`, so `dev` 
 
 **Back into `dev`, right after:** a PR from a new branch off `dev` that merges `origin/release/X.Y.Z` (a merge commit, never a squash or a cherry-pick, so the release notes know the fix has shipped). Its body says `Release note: none`; the fix's own PR carries the note. Never open that PR from the release branch itself: bringing it up to date would merge all of `dev` into the release. Its fixes are reviewed already, so with no clash its findings comment is `## Review findings` / `none`, and the merge train takes it; a clash solved by hand is reviewed like any change.
 
-A fix that is already on `dev` is the one case for `git cherry-pick -x`, onto a branch off the release branch. The next release would then list it again, so once this one is out, set the `dev` PR's line to `Release note: none (shipped in X.Y.Z)`.
+A fix that is already merged into `dev` is brought over with `git cherry-pick -x`, onto a branch off the release branch. The next release would then list it again, so once this one is out, set the `dev` PR's line to `Release note: none (shipped in X.Y.Z)`.
 
 **Trying it:** the experimental build takes the branch as an input (below). Start it from `dev`, never from `main`, whose copy of the workflow is the last release's (0.2.1's knows no `branch` and always builds `dev`): `gh workflow run release_experimental.yml --ref dev -f version=X.Y.Z -f branch=release/X.Y.Z`. While a release is being tested, publish experimental builds from its branch only: the channel holds one build at a time, so one from `dev` would replace the release's for everyone testing it. The first line of its notes names the branch it was built from.
 
