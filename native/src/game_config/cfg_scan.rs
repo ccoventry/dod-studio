@@ -808,12 +808,12 @@ pub const SCHEDULED_BANNED_COMMANDS: &[&str] = &[
 // filter as `svc_stufftext` before it reaches the command buffer (`hw+0x1dce0`
 // pre-Anniversary, `hw+0x1aaa30` on the 25th Anniversary build;
 // `docs/goldsrc_hw_dll_survey.md` §13.3). A command it matches is dropped with
-// nothing printed. A patched batch (one that can't seek) writes Initial and Scheduled Commands into the demo as
-// `ConsoleCommand` frames (`engine.rs`), so both are filtered there. A
-// seeking batch doesn't: the hook DLL runs both lists through
-// `ClientCmd` (`runtime_batch.rs`, goldsrc-hooks `batch.rs`), which skips the
-// filter, so the Commands tab reports this tier only for a patched
-// batch. A config the engine execs at start-up is a different path and is not
+// nothing printed. A patched batch (one that can't seek) writes Initial and
+// Scheduled Commands into the demo as `ConsoleCommand` frames (`engine.rs`),
+// so both are filtered there. A seeking batch doesn't: the hook DLL runs both
+// lists through `ClientCmd` (`runtime_batch.rs`, goldsrc-hooks `batch.rs`),
+// which skips the filter, so the Commands tab reports this tier only for a
+// patched batch. A config the engine execs at start-up is a different path and is not
 // filtered either. The lists below are the filter's own, read offline from
 // `hw.dll`.
 //

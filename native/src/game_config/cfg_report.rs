@@ -274,7 +274,8 @@ pub struct CfgReport {
     /// Initial / Scheduled Commands the engine's demo command filter drops
     /// (#679). A patched batch puts both lists in the demo, so both are
     /// filtered; a seeking batch runs them through the hook DLL, which skips the
-    /// filter, so both stay empty for one. A config the engine execs is not filtered, so configs are not checked.
+    /// filter, so both stay empty for one. A config the engine execs is not
+    /// filtered, so configs are not checked.
     pub filtered_init: Vec<FilteredCommandRow>,
     pub filtered_scheduled: Vec<FilteredCommandRow>,
     /// Whether the filter above applied: a batch in this game can't seek, so it is patched.

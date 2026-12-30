@@ -273,9 +273,10 @@ const patchedLine = () => (patchedWhy ? STRINGS.BATCH_RESULTS.patched(patchedWhy
 /**
  * The last batch in the words of the panel, or null while there is none to show: when
  * it `ended`, which tells one batch from the next, `outcome`, `noTakeCheck` with its
- * `line`, `patchedLine` (why it played patched copies, or ''), `obsLine`, and `rows` (null until the take check). Each row has its
- * highlights' `uids`, its `status`, what it says (`text`), its `folder` while a take is
- * there to open, and what OBS lost (`obs`: `{ text, title }`) or null.
+ * `line`, `patchedLine` (why it played patched copies, or ''), `obsLine`, and `rows`
+ * (null until the take check). Each row has its highlights' `uids`, its `status`, what it
+ * says (`text`), its `folder` while a take is there to open, and what OBS lost (`obs`:
+ * `{ text, title }`) or null.
  */
 export function lastBatch() {
   if (!state) return null;
