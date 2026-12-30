@@ -43,12 +43,12 @@ test('a batch on patched copies still says why once it ended, and the next batch
   await loadHarness(page);
   await page.evaluate(([p, d]) => {
     window.__started();
-    window.__patched("DoD Studio's hook DLL isn't installed");
+    window.__patched("this game's DemoPlayer.dll is missing or not a build DoD Studio knows");
     window.__ended('completed', '');
     window.__verified(p, d);
   }, [PAYLOAD, DISPATCH]);
   const summary = page.locator('.batch-results-summary');
-  await expect(summary).toContainText("couldn't jump to its clips: DoD Studio's hook DLL isn't installed.");
+  await expect(summary).toContainText("couldn't jump to its clips: this game's DemoPlayer.dll is missing or not a build DoD Studio knows.");
   await page.evaluate(() => { window.__started(); window.__ended('completed', ''); });
   await expect(summary).not.toContainText('patched');
 });

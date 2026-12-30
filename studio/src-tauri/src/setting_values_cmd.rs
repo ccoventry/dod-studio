@@ -10,7 +10,7 @@ use native::game_config::cfg_report::CfgReportRequest;
 use native::game_config::values_view::{NotLive, SettingValues, setting_values as build_view};
 use native::log_markdown;
 use native::patch::CustomCommand;
-use native::patch::seek_route::cannot_seek;
+use native::patch::seek_route::patches_batches;
 
 /// Lists every setting. Asking the game can wait seconds for a frame, so it
 /// runs on a blocking thread, never the window's.
@@ -36,7 +36,7 @@ pub async fn setting_values(
     log_markdown(crate::messages::setting_values::STARTED);
     let started = std::time::Instant::now();
     let view = tokio::task::spawn_blocking(move || {
-        request.hook_runs_batch = cannot_seek(&launch).is_none();
+        request.hook_runs_batch = !patches_batches(&launch);
         build_view(&request, launch.goldsrc_hooks_dll().as_deref())
     })
     .await

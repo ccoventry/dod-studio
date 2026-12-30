@@ -6,7 +6,7 @@
 use crate::capture_manager::CustomCommandPayload;
 use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use native::game_config::cfg_report::{CfgReport, CfgReportRequest, cfg_report};
-use native::patch::seek_route::cannot_seek;
+use native::patch::seek_route::patches_batches;
 use native::patch::{CustomCommand, PatcherConfig};
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,7 @@ pub async fn scan_game_configs(
         hook_runs_batch: true,
     };
     tokio::task::spawn_blocking(move || {
-        request.hook_runs_batch = cannot_seek(&launch).is_none();
+        request.hook_runs_batch = !patches_batches(&launch);
         cfg_report(request)
     })
     .await
@@ -43,7 +43,7 @@ pub async fn scan_game_configs(
 }
 
 /// What a batch in `game_path`'s game would launch with, for
-/// [`cannot_seek`]: a batch that can't seek is patched, and the game then
+/// [`patches_batches`]: a batch that can't seek is patched, and the game then
 /// filters its commands. The path is the page's, which may not be saved yet.
 pub(crate) fn launch_for(app: &tauri::AppHandle, game_path: &str) -> PatcherConfig {
     let request = LaunchRequest {

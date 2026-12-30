@@ -653,7 +653,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // #679: the engine's filter for commands a demo carries.
     FILTERED_TITLE: 'The game drops these commands without running them:',
     FILTERED_ADVICE:
-      "Studio can't jump to each clip in this game (its hook DLL is missing, or the game's DemoPlayer.dll isn't a build it knows), so a batch plays patched copies of your demos. Initial and Scheduled Commands are then part of the demo, and the game filters every command a demo carries. With no message, it drops any command whose name contains bind, _set, kill, exit, quit, retry, _restart, writecfg, motdfile or motd_write, any name starting with connect, any alias, and any line containing exec. A config file the game runs at start-up isn't filtered.",
+      "Studio can't jump to each clip in this game (its DemoPlayer.dll is missing or isn't a build it knows), so a batch plays patched copies of your demos. Initial and Scheduled Commands are then part of the demo, and the game filters every command a demo carries. With no message, it drops any command whose name contains bind, _set, kill, exit, quit, retry, _restart, writecfg, motdfile or motd_write, any name starting with connect, any alias, and any line containing exec. A config file the game runs at start-up isn't filtered.",
     // An Initial Command `exec <file>` the game refuses or won't find.
     MISSING_EXEC_TITLE: "The game won't run the file these Initial Commands exec:",
     MISSING_EXEC_ADVICE:

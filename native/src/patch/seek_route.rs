@@ -16,8 +16,8 @@ use crate::sys::engine_build::{EngineDll, installed_build};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CannotSeek {
     /// Studio finds no hook DLL to start the game with. A batch without it is
-    /// refused before this is asked (studio's `capture_guards`, #2409); the
-    /// config checks ask it with no batch.
+    /// refused before this is asked (studio's `capture_guards`, #2409), so it
+    /// is never the reason for a patched batch ([`patches_batches`]).
     NoHookDll,
     /// The install's `DemoPlayer.dll` is missing or a build the hook wasn't
     /// checked against. The hook then reads no demo clock: it would wait
@@ -41,6 +41,17 @@ pub fn cannot_seek(config: &PatcherConfig) -> Option<CannotSeek> {
     first_reason(config.goldsrc_hooks_dll().is_some(), || {
         EngineDll::DemoPlayer.accepts(installed_build(EngineDll::DemoPlayer, game))
     })
+}
+
+/// Whether batches with `config`'s game play patched copies, for the checks
+/// made with no batch. With no hook DLL there is no batch to patch (#2409),
+/// and with it back one seeks.
+pub fn patches_batches(config: &PatcherConfig) -> bool {
+    patches(cannot_seek(config))
+}
+
+fn patches(why: Option<CannotSeek>) -> bool {
+    why == Some(CannotSeek::UnknownDemoPlayer)
 }
 
 /// No hook DLL comes first: without one the game's own DLL doesn't matter.
@@ -86,9 +97,11 @@ mod tests {
         };
         let player = dir.path().join("DemoPlayer.dll");
         assert_eq!(cannot_seek(&config), Some(CannotSeek::UnknownDemoPlayer));
+        assert!(patches_batches(&config));
         for &id in EngineDll::DemoPlayer.accepted() {
             std::fs::write(&player, demo_player(id)).unwrap();
             assert_eq!(cannot_seek(&config), None, "{id:?}");
+            assert!(!patches_batches(&config), "{id:?}");
         }
         let other = Identity {
             time_date_stamp: 1,
@@ -103,6 +116,8 @@ mod tests {
         for known in [true, false] {
             assert_eq!(first_reason(false, || known), Some(CannotSeek::NoHookDll));
         }
+        // No batch starts without it, so none is patched for it (#2409).
+        assert!(!patches(Some(CannotSeek::NoHookDll)));
         assert_eq!(first_reason(true, || true), None);
     }
 }
