@@ -111,6 +111,9 @@ describe('the takes that fold', () => {
     expect(foldTakes(lines)).toEqual({ main: lines[0], folded: lines.slice(1) });
     const lost = standing('gone', 'exists', 'exists');
     expect(foldTakes(lost)).toEqual({ main: lost[1], folded: [lost[0], lost[2]] });
+    // Just captured: not asked about yet.
+    const fresh = standing('checking', 'exists');
+    expect(foldTakes(fresh).main).toBe(fresh[0]);
     const none = standing('gone', 'unknown');
     expect(foldTakes(none).main).toBe(none[0]);
     expect(foldTakes(standing('exists')).folded).toEqual([]);

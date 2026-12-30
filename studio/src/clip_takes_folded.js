@@ -16,15 +16,16 @@ export const FOLDED_KEY = '|folded';
  * @param {object} app  sizesOf(folders) what each take folder takes up, in order, null for
  *   one that isn't known; formatSize(bytes); and deleteOf(takeKeys) `{ off, run }`, why a
  *   delete of those takes can't start, or '', and what asks and then deletes them.
- * @returns {{ build: Function }}  build(lines, { columns, bodies }) makes the line for a
+ * @returns {{ build: Function, forgetSizes: () => void }}  build(lines, { columns, bodies }) makes the line for a
  *   clip's `lines` (capture_history_logic.js), whose folded takes are drawn in `bodies`:
- *   `{ node, bodies, refresh }`, refresh() bringing its button up to date.
+ *   `{ node, bodies, refresh }`, refresh() bringing its button up to date. forgetSizes()
+ *   after a delete, which can leave part of a take behind.
  */
 export function createFoldedTakes({ sizesOf, formatSize, deleteOf }) {
   // Which clips' lines are open, by the clip's first take: a redraw, and a clip captured
   // again, keep it.
   const open = new Set();
-  // Each take's size, asked for once: a take doesn't change once it is captured.
+  // Each take's size, asked for once: a take is as big as when it was captured, until a delete.
   const sizes = new Map();
   const asked = new Map();
 
@@ -91,5 +92,11 @@ export function createFoldedTakes({ sizesOf, formatSize, deleteOf }) {
     return { node, bodies, refresh };
   }
 
-  return { build };
+  return {
+    build,
+    forgetSizes() {
+      sizes.clear();
+      asked.clear();
+    },
+  };
 }

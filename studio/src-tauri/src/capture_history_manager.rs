@@ -51,10 +51,13 @@ pub fn take_capture_states(take_folders: Vec<String>) -> Vec<TakeCaptureState> {
 
 /// What each take folder takes up on disk, in order; `None` for one that isn't
 /// there. Asked for a clip's older takes only while it is open: a take of
-/// thousands of frames is a walk of them all, so off the main thread too.
-#[tauri::command(async)]
-pub fn take_folder_sizes(take_folders: Vec<String>) -> Vec<Option<u64>> {
-    take_folders.iter().map(|f| size_of(f)).collect()
+/// thousands of frames is a walk of them all.
+#[tauri::command]
+pub async fn take_folder_sizes(take_folders: Vec<String>) -> Result<Vec<Option<u64>>, String> {
+    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+        take_folders.iter().map(|f| size_of(f)).collect()
+    }))
+    .await
 }
 
 fn size_of(take_folder: &str) -> Option<u64> {

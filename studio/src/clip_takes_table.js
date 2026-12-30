@@ -1,10 +1,10 @@
 // clip_takes_table.js
 // "Takes and renders" in an open clip on the new look's Clips page (clip_details.js): a
-// table with a row for the newest take and under it a row per render of it. The takes before
-// it fold into one line (clip_takes_folded.js), which shows them the same way. What
-// it was captured with is the take row's tooltip, and a press on its Made with shows the
-// same under the row, for the keyboard and a screen. Each take has its own Render, which
-// the clip's row has for the newest one only. clip_takes_rows.js has the words;
+// table with a row for the newest take and under it a row per render of it. The takes
+// before it fold into one line (clip_takes_folded.js), which shows them the same way. What
+// a take was captured with is its row's tooltip, and a press on its Made with shows the same
+// under the row, for the keyboard and a screen. Each take has its own Render, which the
+// clip's row has for the newest one only. clip_takes_rows.js has the words;
 // capture_history.js asks the disk and says when to draw.
 
 import { button, el, icon } from './shell_nodes.js';

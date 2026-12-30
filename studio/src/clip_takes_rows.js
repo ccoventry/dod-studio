@@ -26,9 +26,10 @@ const madeWith = (what, fps, size) => [what, size, fps > 0 && T.fps(fps)].filter
 const sizeOf = ({ settings }) => settings?.width > 0 && settings.height > 0 && H.size(settings.width, settings.height);
 
 /** A clip's `lines`, the newest first, as `{ main, folded }`: the newest take that is on the
- *  disk, or the newest while none is, and the others, which fold into one line. */
+ *  disk, or the newest while none is, and the others, which fold into one line. One the
+ *  disk wasn't asked about yet, just captured, holds its place until it was. */
 export function foldTakes(lines) {
-  const main = lines.find((line) => line.status === 'exists') ?? lines[0];
+  const main = lines.find(({ status }) => status === 'exists' || status === 'checking') ?? lines[0];
   return { main, folded: lines.filter((line) => line !== main) };
 }
 

@@ -9,7 +9,7 @@
 // where it was.
 
 import { listen } from '@tauri-apps/api/event';
-import { renderSizeText } from './byte_size.js';
+import { BYTES_PER_GB, renderSizeText } from './byte_size.js';
 import { borrow, button, el, find } from './shell_nodes.js';
 import { createCaptureHistory } from './capture_history.js';
 import { createClipDetails } from './clip_details.js';
@@ -139,10 +139,13 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // How often Studio deleted takes: a take's rows go before its folder does, so an open
   // clip looks at the disk again after that too.
   let deletes = 0;
-  listen('takes_deleted', () => { deletes += 1; drawSoon(); })
-    .catch((err) => console.error('Failed to register takes_deleted listener (Clips page):', err));
+  listen('takes_deleted', () => {
+    deletes += 1;
+    foldedTakes.forgetSizes();
+    drawSoon();
+  }).catch((err) => console.error('Failed to register takes_deleted listener (Clips page):', err));
   const listState = (key) => [source.byTake().get(key)?.length ?? 0, runningOf(key), deletes];
-  const foldedTakes = createFoldedTakes({ sizesOf: takeFolderSizes, formatSize: (bytes) => renderSizeText(bytes, 1), deleteOf });
+  const foldedTakes = createFoldedTakes({ sizesOf: takeFolderSizes, formatSize: (bytes) => renderSizeText(bytes, bytes < 10 * BYTES_PER_GB ? 1 : 0), deleteOf });
   const takesTable = createTakesTable({ reveal: revealInExplorer, runningOf, workOf: source.workOf, onAction: takeAction, foldedTakes });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
