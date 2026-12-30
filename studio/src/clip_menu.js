@@ -24,6 +24,11 @@ const VIDEO_GONE_TOAST_MS = 8000;
 const jobButton = (job, name) =>
   document.querySelector(`#render-jobs-tbody tr[data-job-id="${CSS.escape(job.id)}"] .render-job-${name}-btn`);
 
+const pressAll = (jobs, name) => jobs.forEach((job) => jobButton(job, name)?.click());
+
+/** Cancels the renders of the render list's rows `jobs`. */
+export const cancelRenders = (jobs) => pressAll(jobs, 'cancel');
+
 const reveal = (path) => revealInExplorer(path).catch(() => {}); // it toasts and logs its own failure
 const play = (path) => playVideo(path).catch(() => {}); // so does this
 
@@ -39,13 +44,14 @@ async function withVideo(video, show) {
  * @param {object} app  jobsOf(clip) the render list's rows of its newest take,
  *   render(takes), notesFor(clip, folder) what a delete's question says of the take
  *   (clip_takes.js), and showInDemos(clip).
- * @returns {{ run: (clip, view, id) => void, open: (clip, view, at) => void }}
- *   run() does what the row's button says; open() shows the menu at `{ at, byKey, onClose }`.
+ * @returns {{ run: (clip, view, id) => void, open: (clip, view, at) => void, captureItem: (clip, view) => object }}
+ *   run() does what the row's button says; open() shows the menu at `{ at, byKey, onClose }`;
+ *   captureItem() is the menu's Capture as it is now.
  */
 export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
   const menu = createContextMenu();
 
-  const press = (clip, name) => jobsOf(clip).forEach((job) => jobButton(job, name)?.click());
+  const press = (clip, name) => pressAll(jobsOf(clip), name);
 
   function run(clip, view, id) {
     if (id === CLIP_ACTION.RENDER) render([view.take]);
@@ -103,7 +109,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
         captureItem(clip, view),
         view.busy
           ? { label: S.CANCEL_RENDER, onSelect: () => press(clip, 'cancel') }
-          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => render([view.take]) },
+          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, title: view.renderTitle, onSelect: () => render([view.take]) },
         view.failed && { label: S.SHOW_LOG, onSelect: () => press(clip, 'view-log') },
         { separator: true },
         { label: S.PLAY, title: S.PLAY_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, play) },
@@ -119,5 +125,5 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
     });
   }
 
-  return { run, open };
+  return { run, open, captureItem };
 }

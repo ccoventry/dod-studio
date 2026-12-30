@@ -119,6 +119,8 @@ export const CLIPS_PAGE_STRINGS = {
     RENDER_FAILED: 'Render failed',
     RENDER: 'Render',
     RENDER_AGAIN: 'Render again',
+    // On a clip with more than one take.
+    rendersNewest: (take) => `Renders the newest take, ${take}. Open the clip to render another.`,
     CANCEL_RENDER: 'Cancel render',
     CAPTURE_ONE: 'Capture',
     CAPTURE_AGAIN: 'Capture again',
@@ -164,15 +166,18 @@ export const CLIPS_PAGE_STRINGS = {
     /** The Maybe tab's own. */
     maybesShown: (n) => `${clipCount(n)} marked Maybe`,
     // How the ticked clips are captured, and what they are finished as.
-    captures: ({ width, height, fps }) => `Captures ${width}×${height} at ${fps} fps`,
-    capturesObs: ({ width, height, obsFps }) => `Captures ${width}×${height} with OBS at ${obsFps} fps`,
-    capturesAgr: (fps) => (fps > 0 ? `Captures for Blender at ${fps} fps` : 'Captures for Blender, with no frame rate set'),
+    captures: (what) => `Captures ${what}`,
+    captureSize: ({ width, height, fps }) => `${width}×${height} at ${fps} fps`,
+    captureSizeObs: ({ width, height, obsFps }) => `${width}×${height} with OBS at ${obsFps} fps`,
+    captureAgr: (fps) => (fps > 0 ? `for Blender at ${fps} fps` : 'for Blender, with no frame rate set'),
     finishedAs: (codec) => `, finished as ${codec}`,
     KEPT_AS_CAPTURED: ', kept as captured',
     withCommands: (what) => `, with ${what}`,
     commandsOf: (profile) => `the commands of ${profile}`,
     CHANGE: 'Change',
     CHANGE_TITLE: 'Opens Settings, where the size, the frame rate and the codec are set',
+    // Beside Capture again in an open clip.
+    CHANGE_CAPTURE_TITLE: 'Opens Settings. What you change there is for every clip captured from then on.',
     RENDER_LIST,
     renderList: (n) => (n ? `${RENDER_LIST} · ${n}` : RENDER_LIST),
     RENDER_LIST_TITLE: 'Every take that was found, with its render settings, speed, size and history',

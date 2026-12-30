@@ -6,7 +6,7 @@
 import { clipNameFor } from './clip_name.js';
 import { getClipNameTemplate } from './clip_name_ui.js';
 import { clipView } from './clip_view.js';
-import { collectClips, jobsByTake, NO_RECORDER } from './clips_page_logic.js';
+import { collectClips, jobsByTake, NO_RECORDER, renderState } from './clips_page_logic.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { queueRecorderOf } from './master_pane.js';
 import { isRenderBatchRunning, isTakeStarting, renderJobs } from './render_pane.js';
@@ -51,6 +51,9 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
     return chip ? { label: chip.textContent, title: chip.title } : null;
   }
 
+  /** What the renders of one take are doing: renderState()'s, or that it is `starting`. */
+  const workOf = (key) => (isTakeStarting(key) ? { kind: 'starting' } : renderState(byTake.get(key), isRenderBatchRunning()));
+
   function viewOf(clip) {
     if (!views.has(clip)) {
       views.set(clip, clipView(clip, {
@@ -68,6 +71,7 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
     byTake: () => byTake,
     /** The render list's rows of the clip's newest take. */
     jobsOf,
+    workOf,
     viewOf,
     /** The render list's picture of the newest take, or null. */
     thumbOf: (clip) => jobsOf(clip).map((job) => jobRows.get(job.id)?.querySelector('img.rj-thumb')).find(Boolean) ?? null,

@@ -12,6 +12,13 @@ import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
 
+/** Opens Settings at the capture's size, or at its frame rate for Blender. */
+export function openCaptureSettings() {
+  const setup = captureSetup();
+  const { tab, field } = summaryParts(setup).at(setup.mode === 'agr' ? 0 : 1);
+  openSetting(tab, field);
+}
+
 /** Builds the line into `parent`; `undo` collects what stops it. */
 export function buildCaptureLine(parent, undo) {
   const line = el('div', 'clips-capture-line');
@@ -19,10 +26,7 @@ export function buildCaptureLine(parent, undo) {
   const problems = el('span', 'clips-capture-problems');
   const change = button('clips-text-btn', S.CHANGE, {
     title: S.CHANGE_TITLE,
-    onClick: () => {
-      const { tab, field } = summaryParts(captureSetup()).at(captureSetup().mode === 'agr' ? 0 : 1);
-      openSetting(tab, field);
-    },
+    onClick: openCaptureSettings,
   });
   line.append(problems, words, change);
   parent.append(line);

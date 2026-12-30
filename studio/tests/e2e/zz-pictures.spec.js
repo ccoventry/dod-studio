@@ -1,6 +1,6 @@
 // Temporary: pictures of a clip with three takes for the draft's review, printed into the job's log.
 import { test } from './fixtures.js';
-import { bootClips, makeDemos, makeOlderTakes, makeProject } from './new-clips-page-data.js';
+import { bootClips, job, sendJobs, makeDemos, makeOlderTakes, makeProject } from './new-clips-page-data.js';
 
 const shoot = async (page, name) => {
   await page.waitForTimeout(500);
@@ -21,7 +21,7 @@ for (const [width, height] of [[1440, 900], [1200, 800], [800, 600]]) {
     await page.locator('.clip-takes-table').scrollIntoViewIfNeeded();
     await page.locator('.clips-title').hover();
     await shoot(page, `takes-open-${width}`);
-    await page.locator('.clip-takes-made').nth(1).click();
-    await shoot(page, `takes-settings-${width}`);
+    await sendJobs(page, [job(7, { take_key: 'session_0/take0007', take_folder: 'H:/captures/session_0/take0007', status: 'Rendering', progress: 45 })]);
+    await shoot(page, `takes-rendering-${width}`);
   });
 }

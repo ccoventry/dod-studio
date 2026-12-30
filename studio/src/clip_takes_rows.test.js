@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { capturesOf, describeCapture } from './capture_history_logic.js';
 import { recordCapture } from './take_record.js';
-import { renderRow, takeRow, takesCount } from './clip_takes_rows.js';
+import { renderRow, takeRow, takesCount, takeWork } from './clip_takes_rows.js';
 
 const ME = 'd.dem#1#10#20';
 const OTHER = 'd.dem#2#12#30';
@@ -20,25 +20,50 @@ const TAKE = { captured_at: at(12, 18, 18, 0), capture_mode: 'obs', capture_fps:
 const video = (more = {}) => ({ started_unix_ms: at(12, 20, 10, 15), stream: 'all', codec: 'prores', fps: 60, outcome: 'finished', output_path: 'E:/out/a_v2.mov', output_exists: true, output_size_bytes: 10, ...more });
 const rowOf = (line, n = 0) => renderRow(line.renders[n], { codecName, now: NOW });
 
+/** The take's row with what its Status and button say, `work` being its renders'. */
+const takeOf = (line, work = null) => ({ ...takeRow(line, NOW), ...takeWork(line, work) });
+
 describe('a take', () => {
   it('has its name, date, what it was made with, whether it was rendered, and its folder', () => {
-    expect(takeRow(lineOf(TAKE, { exists: true, renders: [video()] }), NOW)).toMatchObject({
+    expect(takeOf(lineOf(TAKE, { exists: true, renders: [video()] }))).toMatchObject({
       name: 'take0003', date: 'Dec 18, 18:00', madeWith: 'OBS, 120 fps', status: 'Rendered', gone: false, folder: 'D:/caps/s1/take0003', notes: [],
     });
-    expect(takeRow(lineOf(TAKE, { exists: true, renders: [] }), NOW).status).toBe('Not rendered');
+    expect(takeOf(lineOf(TAKE, { exists: true, renders: [] })).status).toBe('Not rendered');
     // Only a finished render of the picture makes it one.
-    expect(takeRow(lineOf(TAKE, { exists: true, renders: [video({ stream: 'hud:hudcolor' })] }), NOW).status).toBe('Not rendered');
-    expect(takeRow(lineOf(TAKE, { exists: true, renders: [video({ outcome: 'failed' })] }), NOW).status).toBe('Not rendered');
+    expect(takeOf(lineOf(TAKE, { exists: true, renders: [video({ stream: 'hud:hudcolor' })] })).status).toBe('Not rendered');
+    expect(takeOf(lineOf(TAKE, { exists: true, renders: [video({ outcome: 'failed' })] })).status).toBe('Not rendered');
+  });
+
+  it('says its size where it was kept', () => {
+    const sized = (width, height) => takeOf(lineOf({ ...TAKE, settings: { width, height } }, undefined)).madeWith;
+    expect(sized(1920, 1080)).toBe('OBS, 1920×1080, 120 fps');
+    expect(sized(0, 0)).toBe('OBS, 120 fps');
+  });
+
+  it('renders, and again once it has a video, but not while it does', () => {
+    const line = lineOf(TAKE, { exists: true, renders: [] });
+    const rendered = lineOf(TAKE, { exists: true, renders: [video()] });
+    expect(takeOf(line).action).toMatchObject({ id: 'render', label: 'Render', title: '' });
+    expect(takeOf(rendered).action).toMatchObject({ id: 'render', label: 'Render again' });
+    expect(takeOf(line, { kind: 'starting' }).action.off).toBe(true);
+    expect(takeOf(rendered, { kind: 'rendering', percent: 45 })).toMatchObject({ status: 'Rendering, 45%', action: { id: 'cancel' } });
+    expect(takeOf(line, { kind: 'queued' })).toMatchObject({ status: 'Waiting to render', action: { id: 'cancel' } });
+    expect(takeOf(line, { kind: 'failed' })).toMatchObject({ status: 'Render failed', problem: true, action: { label: 'Render again', title: '' } });
+  });
+
+  it('that is for Blender, or whose folder is not there, has nothing to render', () => {
+    expect(takeOf(lineOf({ ...TAKE, capture_mode: 'agr' }, { exists: true, renders: [] })).action).toBe(null);
+    [{ exists: false, renders: [] }, undefined, null].forEach((state) => expect(takeOf(lineOf(TAKE, state)).action).toBe(null));
   });
 
   it('that was deleted, or that nothing was found out of, says so and has no folder to open', () => {
-    expect(takeRow(lineOf(TAKE, { exists: false, renders: [] }), NOW)).toMatchObject({ status: 'Take deleted', gone: true, folder: null });
-    expect(takeRow(lineOf(TAKE, undefined), NOW)).toMatchObject({ status: 'Checking…', gone: false, folder: null });
-    expect(takeRow(lineOf(TAKE, null), NOW)).toMatchObject({ status: 'Not checked', folder: null });
+    expect(takeOf(lineOf(TAKE, { exists: false, renders: [] }))).toMatchObject({ status: 'Take deleted', gone: true, folder: null });
+    expect(takeOf(lineOf(TAKE, undefined))).toMatchObject({ status: 'Checking…', gone: false, folder: null });
+    expect(takeOf(lineOf(TAKE, null))).toMatchObject({ status: 'Not checked', folder: null });
   });
 
   it('from before Studio kept them says what was not saved', () => {
-    const row = takeRow(lineOf(null, undefined), NOW);
+    const row = takeOf(lineOf(null, undefined));
     expect(row).toMatchObject({ date: 'Not saved', madeWith: 'Not saved', status: 'Folder not saved', folder: null });
     expect(row.settings).toMatch(/^Captured with: settings not saved\n/);
   });

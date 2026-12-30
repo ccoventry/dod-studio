@@ -1114,10 +1114,30 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   font-size: 13px;
 }
 
+/* It floats beside the heading, which the table's own drawing makes. */
+.clip-takes-capture {
+  float: right;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px 14px;
+  font-size: 12px;
+}
+
+.clip-takes-capture > .clips-text-btn {
+  font-size: 12px;
+}
+
+.clip-takes-with {
+  color: var(--muted);
+}
+
 .clip-takes-heading {
   display: flex;
+  align-items: center;
   gap: 10px;
-  margin-bottom: 6px;
+  min-height: 28px;
+  margin-bottom: 8px;
 }
 
 .clip-takes-count {
@@ -1154,9 +1174,9 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clip-takes-table thead th:nth-child(2) { width: 130px; }
-.clip-takes-table thead th:nth-child(3) { width: 160px; }
+.clip-takes-table thead th:nth-child(3) { width: 200px; }
 .clip-takes-table thead th:nth-child(4) { width: 130px; }
-.clip-takes-table thead td { width: 136px; }
+.clip-takes-table thead td { width: 164px; }
 
 .clip-takes-take > .clip-takes-row:first-child > * {
   border-top: 1px solid var(--line);
@@ -1212,14 +1232,25 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--text-faint);
 }
 
-.clip-takes-table .clip-takes-open {
+.clip-takes-table .clip-takes-buttons {
+  white-space: nowrap;
   text-align: right;
 }
 
-.clip-takes-open > .clips-control {
+.clip-takes-buttons > .clip-icon-btn {
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.clip-takes :is(.clip-takes-buttons, .clip-takes-capture) > .clips-control {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
+}
+
+.clip-takes .clips-control[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
 }
 
 /* Words until the take is pointed at or the keyboard is on them. */
@@ -1250,11 +1281,14 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--muted);
 }
 
-/* The button keeps its words on one line, and the name the most room. */
+/* The buttons keep their words on one line, and the name the most room left. */
 @container clips (max-width: 900px) {
   .clip-takes-table thead th:nth-child(2) { width: 96px; }
-  .clip-takes-table thead th:nth-child(3) { width: 104px; }
-  .clip-takes-table thead th:nth-child(4) { width: 92px; }
+  .clip-takes-table thead th:nth-child(3) { width: 112px; }
+  .clip-takes-table thead th:nth-child(4) { width: 84px; }
+
+  .clip-takes-table .clip-takes-video > .clip-takes-name { padding-left: 36px; }
+  .clip-takes-name > .shell-icon { left: 14px; }
 }
 
 @container clips (max-width: 900px) {

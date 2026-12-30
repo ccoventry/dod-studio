@@ -12,7 +12,8 @@ import { borrow, button, el, find } from './shell_nodes.js';
 import { createCaptureHistory } from './capture_history.js';
 import { createClipDetails } from './clip_details.js';
 import { createTakesTable } from './clip_takes_table.js';
-import { createClipMenu } from './clip_menu.js';
+import { cancelRenders, createClipMenu } from './clip_menu.js';
+import { CLIP_ACTION } from './clip_view.js';
 import { refreshClipNamePreview } from './clip_name_ui.js';
 import { createClipsBatch } from './clips_batch.js';
 import { buildBatchStrip } from './clips_batch_strip.js';
@@ -20,7 +21,7 @@ import { buildCaptureLine } from './clips_capture_line.js';
 import { buildClipsFilters, buildTabs } from './clips_filters.js';
 import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
 import { askForMissing } from './capture_needs.js';
-import { CLIP_TABS, isMaybe, isUnderTab, MAYBE_TAB, passesFilters, RUN, sortClips } from './clips_page_logic.js';
+import { CLIP_TABS, isMaybe, isUnderTab, MAYBE_TAB, passesFilters, RUN, sortClips, takeFolderOf } from './clips_page_logic.js';
 import { buildClipsRun } from './clips_run.js';
 import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
@@ -131,9 +132,10 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
   // A take has two at once with Separate HUD.
   const runningOf = (key) => renderJobs().filter((job) => job.take_key === key && job.current_attempt != null).map((job) => job.current_attempt);
+  const takesTable = createTakesTable({ reveal: revealInExplorer, runningOf, workOf: source.workOf, onAction: takeAction });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
-    drawLines: createTakesTable({ reveal: revealInExplorer, runningOf }),
+    drawLines: takesTable.draw,
   });
   const hint = createOpenHint('clip', 'clips-open-hint', S.OPEN_HINT);
   // What hide() undoes, last first; null while hidden.
@@ -273,6 +275,13 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   const render = (takes) => toRender(takes.length, () => renderTakes(takes, draw));
   const finish = (takes) => toRender(takes.length, () => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key)));
 
+  /** What a take's own button in an open clip does. */
+  function takeAction(key, id) {
+    const jobs = source.byTake();
+    if (id === CLIP_ACTION.CANCEL) cancelRenders(jobs.get(key) ?? []);
+    else render([takeFolderOf(getTakeIndex(), [key], jobs)]);
+  }
+
   function showInDemos({ demo }) {
     const at = getDemos().indexOf(demo);
     if (at >= 0) queue.select(demo, at);
@@ -334,7 +343,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
     const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
     const rows = createClipsTable(table.list, {
-      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, runningOf, thumbOf: source.thumbOf, showInDemos, onEdit: changed }),
+      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, takesTable, runningOf, thumbOf: source.thumbOf, showInDemos,
+        captureItem: (clip) => menu.captureItem(clip, source.viewOf(clip)), onEdit: changed }),
       onOpen: hint.opened,
       same: sameHighlights,
       onTick: changed,
@@ -380,7 +390,9 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     undo.push(watchRenderStarts(renders));
     // Its clock redraws it every second, and the time left in the strip with it.
     follow('#batch-status', { childList: true }, { work: stripSoon, undo });
-    follow('#cancel-batch-btn', { attributeFilter: ['disabled'] }, { work: stripSoon, undo });
+    // An open clip's Capture again is off while these are, and says the settings.
+    ['#start-capture-btn', '#cancel-batch-btn'].forEach((id) => follow(id, { attributeFilter: ['disabled'] }, { work: drawSoon, undo }));
+    follow('#capture-summary-strip', { childList: true }, { work: drawSoon, undo });
     const look = () => turn(root.dataset.page === PAGE);
     follow(':root', { attributeFilter: ['data-page'] }, { work: look, undo });
     // The arrow keys open the next demo from anywhere on the Studio tab (master_pane.js);

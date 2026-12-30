@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { captureLine } from './clips_capture_words.js';
+import { captureLine, captureWith } from './clips_capture_words.js';
 import { STRINGS } from './strings.js';
 
 const base = {
@@ -20,6 +20,11 @@ describe('how the clips are captured, in a line', () => {
     expect(text({ mode: 'obs' })).toBe('Captures 1280×720 with OBS at 60 fps, finished as ProRes 422.');
     expect(text({ mode: 'agr', agrFps: 30 })).toBe('Captures for Blender at 30 fps.');
     expect(text({ mode: 'agr', agrFps: 0 })).toBe('Captures for Blender, with no frame rate set.');
+  });
+
+  it('says the settings alone beside Capture again', () => {
+    expect(captureWith(base)).toBe('1280×720 at 120 fps');
+    expect(captureWith({ ...base, mode: 'obs' })).toBe('1280×720 with OBS at 60 fps');
   });
 
   it('names commands only when there are some', () => {

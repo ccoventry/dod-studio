@@ -698,9 +698,55 @@ test('an open clip lists its takes and their videos in columns, the ones that ar
   await expect(videos.nth(1)).toContainText('Moved or deleted');
   // A way to what is there, and none to what isn't.
   await expect(table.getByRole('button', { name: 'Show in folder' })).toHaveCount(1);
-  await expect(table.getByRole('button', { name: 'Open Folder' })).toHaveCount(2);
+  await expect(table.getByRole('button', { name: 'Open take folder' })).toHaveCount(2);
+  await expect(takes.nth(1).locator('.clip-takes-made')).toHaveText('OBS, 1920×1080, 120 fps');
+  await expect(takes.nth(0).locator('.clip-takes-made')).toHaveText('OBS, 120 fps');
   // Everything fits, buttons and all.
   expect(await table.evaluate((node) => [node, ...node.querySelectorAll('th, td, button')].filter((one) => one.scrollWidth > one.clientWidth + 1).length)).toBe(0);
+});
+
+test('each take has its own Render, which says what it does', async ({ page }) => {
+  await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001'] });
+  const clip = inTheWindow(page);
+  await expect(clip.locator('.clip-action')).toHaveAttribute('title', /newest take, take0003/);
+  await clip.locator('.clip-open').click();
+  const takes = page.locator('.clip-takes-take');
+  const press = takes.locator('.clip-takes-row:first-child .clips-control');
+  await expect(press.nth(0)).toHaveText('Render');
+  await expect(press.nth(1)).toHaveText('Render again');
+  await expect(press.nth(1)).toHaveAttribute('title', 'Makes a new video. The old one stays.');
+  await expect(press.nth(2)).toBeHidden();
+  await press.nth(1).click();
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).map((c) => c.payload.render_directories)).toEqual([['H:/captures/session_0/take0007']]);
+  await expect(press.nth(1)).toBeFocused();
+  // Its progress is written where it stands, and it can be stopped there.
+  const older = (more) => job(7, { take_key: 'session_0/take0007', take_folder: 'H:/captures/session_0/take0007', ...more });
+  await sendJobs(page, [older({ status: 'Rendering', progress: 30 })]);
+  const status = takes.nth(1).locator('.clip-takes-row:first-child > td:nth-child(4)');
+  await expect(status).toHaveText('Rendering, 30%');
+  await expect(takes.nth(0)).toContainText('Not rendered');
+  await expect(press.nth(1)).toHaveText('Cancel render');
+  await press.nth(1).click();
+  await expect.poll(async () => (await calls(page, 'cancel_render_job')).length).toBe(1);
+});
+
+test('an open clip captures again from beside its takes, with the settings it says', async ({ page }) => {
+  await bootClips(page);
+  await inTheWindow(page).locator('.clip-open').click();
+  const beside = page.locator('.clip-takes-capture');
+  await expect(beside.locator('.clip-takes-with')).toHaveText(/^\d+×\d+ .*at \d+ fps$/);
+  const again = beside.getByRole('button', { name: 'Capture again' });
+  await again.click();
+  const payload = await sentBatch(page);
+  expect(payload.one_alone).toBe(true);
+  await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
+  await expect(again).toHaveAttribute('aria-disabled', 'true');
+  await expect(again).toHaveAttribute('title', /batch is running/);
+  await endBatch(page, payload);
+  await expect(page.locator('.clip-takes-take')).toHaveCount(2);
+  await expect(again).toHaveAttribute('aria-disabled', 'false');
+  await beside.getByRole('button', { name: 'Change' }).click();
+  await expect(page.locator('.settings-page')).toBeVisible();
 });
 
 test('what a take was captured with shows on its row, and under it with a press or a key', async ({ page }) => {

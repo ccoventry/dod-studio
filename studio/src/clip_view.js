@@ -24,13 +24,13 @@ const B = STRINGS.CLIPS_BATCH;
 export const CLIP_ACTION = { RENDER: 'render', CANCEL: 'cancel', VIDEO: 'video' };
 
 /** The row's one button, or null for a clip with nothing to do but be captured. */
-function mainAction({ state, take, video, status }) {
+function mainAction({ state, take, video, status, renderTitle }) {
   // Off until its render is there to cancel.
   if (state?.kind === 'starting') return { id: CLIP_ACTION.RENDER, label: S.RENDER, off: true };
   if (state?.kind === 'rendering' || state?.kind === 'queued') return { id: CLIP_ACTION.CANCEL, label: S.CANCEL_RENDER };
-  if (state?.kind === 'failed' && take) return { id: CLIP_ACTION.RENDER, label: S.RENDER_AGAIN };
+  if (state?.kind === 'failed' && take) return { id: CLIP_ACTION.RENDER, label: S.RENDER_AGAIN, title: renderTitle };
   if (video && status === HIGHLIGHT_STATUS.RENDERED) return { id: CLIP_ACTION.VIDEO, label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE };
-  if (take && status === HIGHLIGHT_STATUS.CAPTURED) return { id: CLIP_ACTION.RENDER, label: S.RENDER };
+  if (take && status === HIGHLIGHT_STATUS.CAPTURED) return { id: CLIP_ACTION.RENDER, label: S.RENDER, title: renderTitle };
   return null;
 }
 
@@ -104,6 +104,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : renderState(jobs, running);
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
+  // Which one its Render takes, once that isn't plain.
+  const renderTitle = take && keys.length > 1 ? S.rendersNewest(take.key.split('/').pop()) : '';
   const place = placeInBatch(spot, status);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';
@@ -126,7 +128,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
       ...(place ? [] : [...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)]),
     ],
     // A clip in the batch has nothing to do but wait for it.
-    action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
+    action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status, renderTitle }),
+    renderTitle,
     renderable: canRender({ streak, take, state, forBlender }),
     renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, keys, forBlender }),
     needsScan: !take && keys.length > 0,

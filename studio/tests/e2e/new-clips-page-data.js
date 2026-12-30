@@ -67,9 +67,10 @@ function takesOf(demos) {
 export function makeOlderTakes(demos = makeDemos()) {
   const { uid: clip } = takesOf(demos).find(({ key }) => key === 'session_1/take0003');
   const of = (n, more) => ({ key: `session_0/take${n}`, uid: clip, folder: `H:/captures/session_0/take${n}`, ...more });
+  const settings = (width, height) => ({ width, height, fov: 90, hook: 'bundled', before: 5, after: 1, lines: ['hud_draw 0'], commands: [], hash: 'v1', app_version: '0.3.0' });
   const render = (at, name) => ({ started_unix_ms: at, stream: 'all', codec: 'prores_422', fps: 120, output_path: `E:/clips/${name}.mov`, output_size_bytes: 1_520_000_000 });
   return [
-    of('0007', { at: NOW - 12 * DAY_MS, renders: [render(NOW - 11 * DAY_MS, 'anzio_5k_lost'), render(NOW - 10 * DAY_MS, 'anzio_5k_v2')] }),
+    of('0007', { at: NOW - 12 * DAY_MS, settings: settings(1920, 1080), renders: [render(NOW - 11 * DAY_MS, 'anzio_5k_lost'), render(NOW - 10 * DAY_MS, 'anzio_5k_v2')] }),
     of('0001', { at: NOW - 20 * DAY_MS, mode: 'frame_sequence', fps: 300 }),
   ];
 }
@@ -81,7 +82,7 @@ export function makeProject(demos = makeDemos(), older = []) {
   return JSON.stringify({
     version: '1', demos,
     takeIndex: each((take) => [take.uid]),
-    takeCaptures: each((take) => ({ captured_at: take.at, capture_mode: take.mode ?? 'obs', capture_fps: take.fps ?? 120, take_folder: take.folder })),
+    takeCaptures: each((take) => ({ captured_at: take.at, capture_mode: take.mode ?? 'obs', capture_fps: take.fps ?? 120, take_folder: take.folder, settings: take.settings })),
     takeRenders: Object.fromEntries(takes.filter((take) => take.rendered || take.renders)
       .map((take) => [take.key, take.renders ?? [{ started_unix_ms: take.at, stream: 'all', codec: 'prores_422', fps: 120, output_path: `E:/clips/${take.key}.mov` }]])),
   });

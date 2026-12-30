@@ -11,9 +11,10 @@ const C = STRINGS.CAPTURE_SUMMARY;
 /** A setting's label without what its brackets add: `ProRes 422 (2/3 the size of HQ)`. */
 export const withoutBrackets = (label) => label.replace(/\s*\(.*\)$/, '');
 
-function sizeWords(setup) {
-  if (setup.mode === 'agr') return S.capturesAgr(setup.agrFps);
-  return setup.mode === 'obs' ? S.capturesObs(setup) : S.captures(setup);
+/** What `setup` (capture_pane.js's) captures: `1920×1080 at 120 fps`. */
+export function captureWith(setup) {
+  if (setup.mode === 'agr') return S.captureAgr(setup.agrFps);
+  return setup.mode === 'obs' ? S.captureSizeObs(setup) : S.captureSize(setup);
 }
 
 function finishWords({ mode, finish }) {
@@ -35,7 +36,7 @@ function commandWords({ commandProfile, scheduledCount }) {
 export function captureLine(setup) {
   const parts = summaryParts(setup);
   return {
-    text: `${sizeWords(setup)}${finishWords(setup)}${commandWords(setup)}.`,
+    text: `${S.captures(captureWith(setup))}${finishWords(setup)}${commandWords(setup)}.`,
     title: parts.map((part) => part.text).join(' · '),
     problems: parts.filter((part) => part.blocking || (part.key === 'finish' && setup.finish?.needs)),
   };
