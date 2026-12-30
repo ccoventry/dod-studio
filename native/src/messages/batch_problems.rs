@@ -33,7 +33,7 @@ pub fn unknown_label(label: &str) -> String {
 /// Why a patched batch ended whose demo stopped on damaged data. Reads after
 /// "Capture aborted:", like the others here.
 pub const DEMO_DAMAGED_REASON: &str = "a demo is damaged and stopped playing partway, so the \
-    clips after that point weren't captured. DoD Studio can repair it (Demo Auditor, Repair)";
+    clips after that point weren't captured. DoD Studio can repair it: press Repair on its row";
 
 pub const DEMO_ENTITY_LIMIT_REASON: &str = "a demo stopped playing partway: it shows more objects \
     at once than this version of the game can hold, so the clips after that point weren't captured";
