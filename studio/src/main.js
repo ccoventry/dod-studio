@@ -32,6 +32,7 @@ import { startOpenFromExplorer } from './open_from_explorer.js';
 import { initHdPane } from './hd_pane.js';
 import { initBlenderPane } from './blender_pane.js';
 import { initOverviewsPane } from './overviews_pane.js';
+import { startCommandsPage } from './commands_page.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
@@ -216,6 +217,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   initHdPane();
   initBlenderPane();
   initOverviewsPane();
+  startCommandsPage(); // what each ds_ command does (#1325)
   initTeamsPane({
     getDemos: queue.getDemos,
     getProjectTeams: () => projectTeams,

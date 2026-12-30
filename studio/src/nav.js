@@ -79,8 +79,9 @@ export function switchNavTab(navKey) {
   const hdPane = document.querySelector('#pane-hd-textures');
   const blenderPane = document.querySelector('#pane-blender');
   const overviewsPane = document.querySelector('#pane-overviews');
+  const commandsPane = document.querySelector('#pane-commands');
 
-  [workspacePane, detailsPane, captureSubtabsBar, detailPane, exportPanel, renderPanel, auditorPane, analyzerPane, hdPane, blenderPane, overviewsPane]
+  [workspacePane, detailsPane, captureSubtabsBar, detailPane, exportPanel, renderPanel, auditorPane, analyzerPane, hdPane, blenderPane, overviewsPane, commandsPane]
     .forEach((el) => { if (el) el.style.display = 'none'; });
 
   const footerCaptureStudio = document.querySelector('#footer-capture-studio');
@@ -117,6 +118,8 @@ export function switchNavTab(navKey) {
     if (overviewsPane) overviewsPane.style.display = 'flex';
     if (footerOverviews) footerOverviews.style.display = 'flex';
     overviewsPane?.dispatchEvent(new CustomEvent('overviews-shown'));
+  } else if (navKey === 'commands') {
+    if (commandsPane) commandsPane.style.display = 'flex';
   }
 
   document.querySelectorAll('.nav-tab-btn').forEach((b) => {
