@@ -317,7 +317,9 @@ export function createQueueScan({
           const result = matchRescanHighlights(previous, demo);
           keepWhatItHeld(demo, previous);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
-          [...result.carried, ...result.joined].forEach((c) => { if (!c.exact || c.behind) updateStreakVisuals(c.to); });
+          // The scan worked out the ticks, kill count and texts for every kill; the Kill
+          // Range just carried over may be narrower.
+          [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
           keepSetAside(demo, result.setAside);
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
