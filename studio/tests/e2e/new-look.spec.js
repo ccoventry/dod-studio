@@ -210,11 +210,17 @@ test('switching it on and off again saves each and leaves the window as it was',
   await toggle.click();
   await expect(page.locator('.shell-title')).toHaveText('Settings');
   await expect(page.locator('#top-navbar')).toBeHidden();
+  // Collapsed too, it leaves nothing on the page, and is so again the next time.
+  await sidebar(page).locator('[data-action="sidebar-width"]').click();
+  await expect(page.locator('html')).toHaveClass(/shell-thin/);
   await toggle.click();
   await expect(sidebar(page)).toHaveCount(0);
+  await expect(page.locator('html')).not.toHaveClass(/shell-thin/);
   await expect(page.locator('#top-navbar')).toBeVisible();
   expect(await app()).toBe(before);
   await expect.poll(() => page.evaluate(() => window.__saved)).toEqual([true, false]);
+  await toggle.click();
+  await expect(page.locator('html')).toHaveClass(/shell-thin/);
 });
 
 test('a narrow window keeps the sidebar to its icons, and both panes of Demos in reach', async ({ page }) => {
