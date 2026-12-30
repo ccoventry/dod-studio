@@ -16,7 +16,8 @@ import { createClipsBatch } from './clips_batch.js';
 import { buildBatchStrip } from './clips_batch_strip.js';
 import { buildClipsFilters, buildTabs } from './clips_filters.js';
 import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
-import { clipStatus, passesFilters, sortClips } from './clips_page_logic.js';
+import { askForMissing } from './capture_needs.js';
+import { clipStatus, passesFilters, RUN, sortClips } from './clips_page_logic.js';
 import { buildClipsRun } from './clips_run.js';
 import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
@@ -103,14 +104,23 @@ function follow(selector, options, { work, undo }) {
  * @param {object} app  getDemos(), getTakeIndex(), getProjectTeams(), markDirty() for a
  *   change to the project, queue (queue_state.js) and sameHighlights
  *   (queue_same_highlights.js), whose drawings show the changes made here.
- * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the page is
- *   already that way.
+ * @returns {{ show: () => void, hide: () => void, openOn: Function, batch: object }}  The
+ *   first two do nothing when the page is already that way. openOn({ paths, name, streak }) opens it
+ *   with only those demos' clips, all for no paths, and with `streak`'s details open.
+ *   batch is the capture batch for the other pages, the look on or off: isRunning(), no
+ *   test's; last(), clips_batch.js's result(); and onNews(listener).
  */
 export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markDirty, queue, sameHighlights }) {
   const root = document.documentElement;
   const drawSoon = oncePerFrame(draw);
   const stripSoon = oncePerFrame(() => { if (open) parts.batch.refresh(); });
-  const batch = createClipsBatch({ onNews: ({ rows }) => (rows ? drawSoon : stripSoon)() });
+  const listeners = []; // batch.onNews()'s
+  const batch = createClipsBatch({
+    onNews({ rows }) {
+      (rows ? drawSoon : stripSoon)();
+      listeners.forEach((listener) => listener());
+    },
+  });
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
@@ -130,6 +140,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // Today's drawings of the highlights are behind what was changed here: drawn again once
   // the page is left, not at every tick.
   let behind = false;
+  // What openOn() asked for, until the window is here.
+  let wanted = null;
   let drawing = false;
   let drawAgain = false;
 
@@ -229,14 +241,38 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     collect();
   }
 
-  const render = (takes) => renderTakes(takes, draw);
-  const finish = (takes) => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key));
+  /** `run()` renders `n` takes, after asking for the clip folder where there is none. */
+  const toRender = (n, run) => askForMissing({ mode: RUN.RENDER, label: STRINGS.CAPTURE_NEEDS.render(n), run });
+  const render = (takes) => toRender(takes.length, () => renderTakes(takes, draw));
+  const finish = (takes) => toRender(takes.length, () => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key)));
 
   function showInDemos({ demo }) {
     const at = getDemos().indexOf(demo);
     if (at >= 0) queue.select(demo, at);
     behind = true;
     openDemos();
+  }
+
+  /** Shows what openOn() asked for: whatever the page was cut down to before is over. */
+  function showWanted() {
+    if (!open || !wanted) return;
+    const { paths, name, streak } = wanted;
+    wanted = null;
+    only = null;
+    tab = '';
+    root.classList.remove(RENDER_LIST);
+    parts.filters.pickDemos({ paths, name }, source.all());
+    if (streak) parts.rows.openOn(streak);
+    else parts.rows.close();
+    draw();
+  }
+
+  function openOn(pick) {
+    // Pressed in a toast from before the look was off, it opens today's page.
+    wanted = undo && pick;
+    // As the sidebar opens it (page_shell.js): today's buttons, the outer one first.
+    ['.nav-tab-btn[data-nav="workspace"]', '.capture-detail-subtab-btn[data-capture-subtab="render"]'].forEach((bar) => find(bar).click());
+    showWanted();
   }
 
   function build() {
@@ -280,6 +316,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
       const back = [borrow(find('#watch-progress'), parts.strip), parts.batch.borrowLines()];
       parts.giveBack = () => back.forEach((giveBack) => giveBack());
       collect();
+      showWanted();
       return;
     }
     parts.giveBack();
@@ -319,8 +356,16 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     if (!undo) return;
     const steps = undo.reverse();
     undo = null;
+    wanted = null;
     steps.forEach((step) => step());
   }
 
-  return { show, hide };
+  return {
+    show, hide, openOn,
+    batch: {
+      isRunning: () => !!batch.run() && !batch.run().test,
+      last: batch.result,
+      onNews: (listener) => listeners.push(listener),
+    },
+  };
 }

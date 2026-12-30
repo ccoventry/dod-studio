@@ -51,6 +51,8 @@ class El {
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   click() { (this.listeners.click || []).forEach((fn) => fn({ target: this })); }
   focus() { document.activeElement = this; }
+  get isConnected() { return modal.contains(this); }
+  getClientRects() { return [{}]; }
   contains(other) {
     for (let at = other; at; at = at.parentNode) if (at === this) return true;
     return false;
@@ -61,11 +63,15 @@ class El {
       yield* child.descendants();
     }
   }
-  querySelector(sel) {
-    const cls = sel.replace(/^\./, '');
-    for (const el of this.descendants()) if (el.className.split(' ').includes(cls)) return el;
+  matches(sel) {
+    return this.tagName === sel || this.className.split(' ').includes(sel.replace(/^\./, ''));
+  }
+  closest(sel) {
+    for (let at = this; at; at = at.parentNode) if (at.matches(sel)) return at;
     return null;
   }
+  querySelectorAll(sel) { return [...this.descendants()].filter((el) => el.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
   createTHead() {
     const head = new El('thead');
     head.insertRow = () => {
@@ -89,7 +95,10 @@ for (const id of ['queue-attention-modal', 'queue-attention-rows', 'queue-attent
 }
 const modal = byId['#queue-attention-modal'];
 modal.style.display = 'none';
-modal.append(byId['#queue-attention-rows'], byId['#queue-attention-close-btn']);
+const box = new El('div');
+box.className = 'modal-content';
+box.append(byId['#queue-attention-rows'], byId['#queue-attention-close-btn']);
+modal.append(box);
 const body = new El('body');
 globalThis.document = {
   activeElement: null,
@@ -134,11 +143,100 @@ beforeEach(() => {
   vi.clearAllMocks();
   demos = [camera('a.dem'), camera('b.dem')];
   modal.style.display = 'none';
-  view.draw(demos);
+  view.reset();
   document.activeElement = body;
   removeQueuedDemo.mockImplementation((demo) => {
     demos = demos.filter((d) => d.path !== demo.path);
     return true;
+  });
+});
+
+describe('the focus after a row of Needs attention is dismissed (#2273)', () => {
+  const dismissOf = (at) => section().querySelectorAll('.queue-attention-dismiss')[at];
+
+  it('goes to the × of the row that took its place, then to Close', () => {
+    openWindow();
+    dismissOf(0).focus();
+    dismissOf(0).click();
+    expect(section().querySelectorAll('.queue-attention-row')).toHaveLength(1);
+    expect(document.activeElement).toBe(dismissOf(0));
+    dismissOf(0).click();
+    expect(section()).toBeUndefined();
+    expect(document.activeElement).toBe(byId['#queue-attention-close-btn']);
+  });
+
+  it('stays where it was when a redraw comes from elsewhere', () => {
+    openWindow();
+    garbageCan().focus();
+    const before = garbageCan();
+    view.draw(demos);
+    expect(garbageCan()).not.toBe(before);
+    expect(document.activeElement).toBe(garbageCan());
+  });
+
+  it("goes to the window's box, not to another row, when its own row goes by itself", () => {
+    openWindow();
+    dismissOf(0).focus();
+    demos = demos.slice(1);
+    view.draw(demos);
+    expect(section().querySelectorAll('.queue-attention-row')).toHaveLength(1);
+    expect(document.activeElement).toBe(box);
+    demos = [];
+    dismissOf(0).focus();
+    view.draw(demos);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("goes to the window's box when a section goes by itself, not to Close", () => {
+    openWindow();
+    section().querySelector('.queue-attention-dismiss-all').focus();
+    demos = [];
+    view.draw(demos);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('forgets a dismissed row once it is drawn: one that came back leaves by itself', () => {
+    openWindow();
+    const [first, second] = demos;
+    dismissOf(0).focus();
+    dismissOf(0).click();
+    demos = [second];
+    view.draw(demos);
+    demos = [first, second];
+    view.draw(demos);
+    dismissOf(0).focus();
+    demos = [second];
+    view.draw(demos);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("goes to the window's box while its button is disabled", async () => {
+    openWindow();
+    let during = null;
+    themedConfirm.mockImplementationOnce(async () => {
+      during = document.activeElement;
+      return false;
+    });
+    removeAll().focus();
+    removeAll().click();
+    expect(during).toBe(box);
+    expect(removeAll().disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(removeAll()));
+  });
+
+  it("keeps a table where it was scrolled to", () => {
+    openWindow();
+    section().querySelector('.queue-attention-table-wrap').scrollTop = 120;
+    view.draw(demos);
+    expect(section().querySelector('.queue-attention-table-wrap').scrollTop).toBe(120);
+  });
+
+  it('goes to Close when Dismiss all took the section', () => {
+    openWindow();
+    const all = section().querySelector('.queue-attention-dismiss-all');
+    all.focus();
+    all.click();
+    expect(document.activeElement).toBe(byId['#queue-attention-close-btn']);
   });
 });
 

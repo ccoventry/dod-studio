@@ -219,7 +219,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
     start: (queued) => handOver(queued),
-    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
+    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode, { sessionId: clip.session_id }),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(
       reason === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR,
@@ -237,6 +237,14 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     markClipCaptured(event.payload);
     renders.clipReady(event.payload || {});
   }).catch((err) => console.error('Failed to register capture_clip_ready listener:', err));
+
+  // A take still changing two minutes after its clip stopped: nothing renders
+  // it. Its batch can have ended by then, and the next one have its own clip
+  // of that number.
+  listen('capture_clip_unsettled', (event) => {
+    const { clip, batch_ended: batchEnded } = event.payload ?? {};
+    showToast(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(clip, batchEnded), 'warning', 12000);
+  }).catch((err) => console.error('Failed to register capture_clip_unsettled listener:', err));
 
   listen('capture_room_status', (event) => {
     // Through the footer's own line, which redraws every second: written

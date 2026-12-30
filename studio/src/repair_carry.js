@@ -4,7 +4,7 @@
 // (split_carry.js): the repaired demo is the one piece, holding every
 // highlight the original listed, at the same times. Pure.
 
-import { workLossLines } from './split_carry.js';
+import { queuedPieceCounts, workLossLines } from './split_carry.js';
 import { gaveWayCount } from './set_aside.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -16,17 +16,20 @@ export function repairCarryReport(original, result, repairedPath) {
   const R = STRINGS.REPAIR;
   const name = fileNameOf(original.path);
   const kept = result.carried.length + result.joined.length;
-  const gaveWay = gaveWayCount(result);
+  // Add its repair of a copy that was in the queue already (#1735).
+  const { keptOwn, replaced } = queuedPieceCounts(result);
+  const gaveWay = gaveWayCount(result) - keptOwn - replaced;
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
   return {
     toast: {
-      text: R.carryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay),
-      type: kept === total && gaveWay === 0 ? 'success' : 'warning',
+      text: R.carryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay)
+        + STRINGS.COVERED_DEMOS.queuedPieceNote(keptOwn, true) + STRINGS.COVERED_DEMOS.queuedPieceReplacedNote(replaced, true),
+      type: kept === total && gaveWay === 0 && keptOwn === 0 ? 'success' : 'warning',
     },
     log: [
       R.carryLog(name, kept, total, fileNameOf(repairedPath)),
-      ...workLossLines(original, result, { narrowed: R.narrowedLog, uncarried: R.uncarriedLog, reasons: R.UNCARRIED_REASON }),
+      ...workLossLines(original, result, { narrowed: R.narrowedLog, uncarried: R.uncarriedLog, reasons: R.UNCARRIED_REASON, repaired: true }),
     ],
   };
 }

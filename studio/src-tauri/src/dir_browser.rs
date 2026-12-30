@@ -7,7 +7,6 @@
 // scan_demo_folders_async) — see docs/archive/tauri_parity_audit.md Area 3 for the
 // full corrected design this was rebuilt against.
 
-use hl_demo_auditor::test_demos::TestDemoFilter;
 use native::sys::folder_walk::{Kind, Step, Walker};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -50,9 +49,6 @@ pub struct DirListing {
     pub parent: Option<String>,
     pub subdirs: Vec<DirEntryLite>,
     pub demos: Vec<DemoFileEntry>,
-    /// Test-made demos left out (#2135): this folder's own, and those in a
-    /// `dstest` folder that `subdirs` leaves out.
-    pub test_demos: usize,
 }
 
 fn is_dem_file(path: &Path) -> bool {
@@ -62,16 +58,15 @@ fn is_dem_file(path: &Path) -> bool {
 }
 
 /// Non-recursive count of `.dem` files directly inside `dir`. Mirrors dev's
-/// `tree.rs::count_demo_files`, less the test-made demos (#2135).
+/// `tree.rs::count_demo_files` exactly.
 fn count_demo_files(dir: &Path) -> usize {
-    let test_filter = TestDemoFilter::saved(&[dir]);
     std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
                 .filter(|e| {
                     let p = e.path();
-                    !p.is_dir() && is_dem_file(&p) && !test_filter.hides(&p)
+                    !p.is_dir() && is_dem_file(&p)
                 })
                 .count()
         })
@@ -191,7 +186,6 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
             parent: None,
             subdirs: native_roots(),
             demos: Vec::new(),
-            test_demos: 0,
         });
     };
 
@@ -202,8 +196,6 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
 
     let mut subdirs = Vec::new();
     let mut demos = Vec::new();
-    let test_filter = TestDemoFilter::saved(&[&dir]);
-    let mut test_demos = 0;
 
     let entries =
         std::fs::read_dir(&dir).map_err(|e| crate::messages::failed_to_read_file(&path, e))?;
@@ -215,18 +207,12 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
             if name.starts_with('.') || name.starts_with('$') {
                 continue;
             }
-            if test_filter.hides_folder(&entry_path) {
-                test_demos += Walker::new().demos(&entry_path).len();
-                continue;
-            }
             let demo_count = count_demo_files(&entry_path);
             subdirs.push(DirEntryLite {
                 name,
                 path: entry_path.to_string_lossy().into_owned(),
                 demo_count,
             });
-        } else if is_dem_file(&entry_path) && test_filter.hides(&entry_path) {
-            test_demos += 1;
         } else if is_dem_file(&entry_path) {
             let meta = entry.metadata().ok();
             let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -261,7 +247,6 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
         parent,
         subdirs,
         demos,
-        test_demos,
     })
 }
 
@@ -323,37 +308,6 @@ mod tests {
         assert_eq!(head.path, listing.demos[0].path);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn a_listing_leaves_test_made_demos_out_and_counts_them() {
-        let scratch = crate::test_support::Scratch::new("dir_browser_test_demos");
-        let dir = scratch.path();
-        std::fs::create_dir_all(dir.join("dstest/run1")).unwrap();
-        for f in [
-            "match_split1_anzio.dem",
-            "dstest_a.dem",
-            "dstest/b.dem",
-            "dstest/run1/c.dem",
-        ] {
-            std::fs::write(dir.join(f), b"").unwrap();
-        }
-        let names = |listing: &DirListing| -> Vec<String> {
-            listing.demos.iter().map(|d| d.name.clone()).collect()
-        };
-        let listing = list_directory(Some(dir.to_string_lossy().into_owned())).unwrap();
-        assert_eq!(names(&listing), ["match_split1_anzio.dem"]);
-        assert_eq!(listing.test_demos, 3);
-        assert!(listing.subdirs.is_empty(), "the test folder isn't listed");
-        assert_eq!(count_demo_files(dir), 1);
-        let hits = demo_folders_under(dir);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].demo_count, 1);
-        // Opened itself, the test folder shows what is in it.
-        let inside = dir.join("dstest");
-        let listing = list_directory(Some(inside.to_string_lossy().into_owned())).unwrap();
-        assert_eq!(names(&listing), ["b.dem"]);
-        assert_eq!(count_demo_files(&inside), 1);
-    }
 }
 
 /// Non-recursive `.dem` count for a single folder — used by the Explorer
@@ -407,8 +361,7 @@ pub async fn scan_demo_folders(root: Option<String>) -> Result<Vec<DemoFolderHit
 
 /// The folders under `root_dir` with a `.dem` directly in them, sorted by
 /// path. Four folder levels down, 2000 folders at most, skipping `.`/`$`
-/// folders, build trees and test-made demos (#2135); a drive root is only
-/// looked at itself. Junctions
+/// folders and build trees; a drive root is only looked at itself. Junctions
 /// and symlinks are never entered (`folder_walk`, #376).
 fn demo_folders_under(root_dir: &Path) -> Vec<DemoFolderHit> {
     if !root_dir.is_dir() {
@@ -418,7 +371,6 @@ fn demo_folders_under(root_dir: &Path) -> Vec<DemoFolderHit> {
     let max_folders_checked = 2000;
     let mut folders_checked = 1;
     let mut counts: BTreeMap<PathBuf, usize> = BTreeMap::new();
-    let test_filter = TestDemoFilter::saved(&[root_dir]);
     Walker::new()
         .max_depth(max_depth)
         .skip_system_folders()
@@ -428,7 +380,6 @@ fn demo_folders_under(root_dir: &Path) -> Vec<DemoFolderHit> {
                 let skip = name.starts_with('.')
                     || name.starts_with('$')
                     || SCAN_SKIP_DIRS.contains(&name.to_lowercase().as_str())
-                    || test_filter.hides_folder(&found.path)
                     || folders_checked >= max_folders_checked;
                 if !skip {
                     folders_checked += 1;
@@ -437,7 +388,6 @@ fn demo_folders_under(root_dir: &Path) -> Vec<DemoFolderHit> {
             }
             Kind::File => {
                 if is_dem_file(&found.path)
-                    && !test_filter.hides(&found.path)
                     && let Some(dir) = found.path.parent()
                 {
                     *counts.entry(dir.to_path_buf()).or_default() += 1;
