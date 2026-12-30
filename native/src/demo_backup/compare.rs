@@ -82,7 +82,8 @@ pub struct ComparedCopy {
     pub demo: String,
     pub copy: String,
     pub found: Found,
-    /// When all of the copy was read, in seconds since 1970, if that is known.
+    /// When all of the copy was read, in seconds since 1970, if that is known. Of
+    /// one that is the same, the time of the demo's read where that is earlier.
     pub read_whole_at: Option<u64>,
     /// What to say of a copy that isn't the same.
     pub why: Option<String>,
@@ -364,6 +365,8 @@ struct ReadNow {
     whole: ReadWhole,
     /// The hash it had before ([`KeyEntry::held_before`]).
     held_before: Option<u64>,
+    /// The hash an earlier read found that wasn't that any more.
+    bad_before: Option<u64>,
 }
 
 /// One compare job under way.
@@ -428,7 +431,11 @@ impl CompareJob<'_, '_> {
         let unreadable = copies(Found::Unreadable);
         // One that is the same can have gone bad with it, or be made since.
         let are_all_read = ended.is_ok() && self.report.failed.len() == failed;
-        let is_repaired = !same.is_empty() && are_all_read;
+        // As bad as it was, it is no repair, whatever was put over its copy:
+        // only Compare in Full, asked for once it is repaired, takes it for one.
+        let read = self.read_now.get(path);
+        let is_as_bad = read.is_some_and(|r| r.bad_before == Some(r.whole.hashes.full));
+        let is_repaired = !same.is_empty() && are_all_read && !(self.tools.again && is_as_bad);
         if has_good_copy || (self.has_changed(path) && !is_repaired) {
             self.report.went_bad.push(demo.demo.clone());
         } else if !same.is_empty() {
@@ -485,7 +492,11 @@ impl CompareJob<'_, '_> {
             demo: demo.demo.clone(),
             found: Found::DemoWentBad,
             read_whole_at,
-            why: Some(messages::demo_went_bad(&copy, read_whole_at)),
+            why: Some(messages::demo_went_bad(
+                &copy,
+                read_whole_at,
+                root_of(Path::new(&copy), self.folders.1).is_some(),
+            )),
             copy,
         });
     }
@@ -571,7 +582,10 @@ impl CompareJob<'_, '_> {
                 demo: demo.demo.clone(),
                 copy: copy.clone(),
                 found,
-                read_whole_at: self.read_whole_at(Path::new(copy)),
+                read_whole_at: match found {
+                    Found::Same => self.same_until(Path::new(&demo.demo), Path::new(copy)),
+                    _ => self.read_whole_at(Path::new(copy)),
+                },
                 why,
             });
             is_backed_up |= found == Found::Same;
@@ -605,6 +619,12 @@ impl CompareJob<'_, '_> {
             let now = read.whole.hashes.full;
             read.held_before.is_some_and(|before| before != now)
         })
+    }
+
+    /// [`hl_demo_auditor::FolderCopy::read_whole_at`] of `copy`.
+    fn same_until(&self, demo: &Path, copy: &Path) -> Option<u64> {
+        let both = self.read_whole_at(demo).zip(self.read_whole_at(copy));
+        both.map(|(demo, copy)| demo.min(copy))
     }
 
     fn read_whole_at(&self, copy: &Path) -> Option<u64> {
@@ -758,7 +778,11 @@ impl CompareJob<'_, '_> {
             progress,
             ..
         } = &mut *self.tools;
-        let held_before = entry_of(path, cache).and_then(|entry| entry.held_before());
+        let before = entry_of(path, cache);
+        let held_before = before.as_ref().and_then(|entry| entry.held_before());
+        let bad_before = before
+            .filter(|entry| entry.went_bad)
+            .and_then(|entry| entry.full);
         let finished = self.finished_bytes;
         let at = &mut self.at;
         let mut on_bytes = |bytes: u64| {
@@ -772,6 +796,7 @@ impl CompareJob<'_, '_> {
         let now = ReadNow {
             whole: read,
             held_before,
+            bad_before,
         };
         self.read_now.insert(path.to_path_buf(), now);
         Ok(read)
@@ -799,7 +824,7 @@ fn why_different(
     if demo_changed && !copy_changed {
         return (
             Found::DemoWentBad,
-            messages::demo_went_bad(copy, read_whole_at),
+            messages::demo_went_bad(copy, read_whole_at, true),
         );
     }
     // What the scan matched them by.

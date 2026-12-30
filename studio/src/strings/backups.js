@@ -101,7 +101,7 @@ export const BACKUPS_STRINGS = {
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same. Check Backups sees when a file's size, date, start or end changed since, but not damage in its middle: Read Backups Again finds that.`,
     // Under "Backed up": that is known of the day of the last full read, no later.
-    asOf: (on) => (on ? `as of ${on}` : 'day not known'),
+    asOf: (on) => `as of ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
     DEMO_WENT_BAD: 'This demo is not what it was when Studio compared it before: it was damaged on its drive, or changed. If you have a backup of it from before, keep that and copy it over the demo. Then check the backups again and compare it in full.',

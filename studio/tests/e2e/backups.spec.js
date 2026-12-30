@@ -308,6 +308,23 @@ test('a backed up demo gives the day, and its backups can be read again', async 
   }]);
 });
 
+test('a full read ends with a check, and the list shows what that found', async ({ page }) => {
+  await openTab(page);
+  const good = { path: `${USB}\\flash.dem`, why: 'Keep that copy.', is_good: true };
+  await check(page, found([demo('flash.dem', [], { went_bad: true, no_backup: [good] })]));
+  await page.getByRole('button', { name: 'Read 1 Backup Again' }).click();
+  await page.evaluate(() => window.__mockEmit('demo_backup_scan_progress', { folders: 3, total: 8, done: 2, current: '' }));
+  await expect(status(page)).toContainText('Comparing demos: 2 / 8');
+  const repaired = demo('flash.dem', [{ path: good.path, likeness: 'whole', read_whole_at: 86400 * 900 }], { no_backup: [] });
+  await finish(page, 'Compare', {
+    compared: [{ demo: repaired.path, copy: good.path, found: 'same', read_whole_at: 86400 * 900, why: null }],
+    failed: [], in_cloud: [], went_bad: [], changed: [], cancelled: false, stopped: null, checked: found([repaired]),
+  });
+  await expect(status(page)).toHaveText(/^Read again in \d+\.\d s: 1 backup is still good\.$/);
+  await expect(rows(page).locator('.backup-state')).toHaveText('Backed up');
+  await expect(rows(page).locator('.backup-failed')).toHaveCount(0);
+});
+
 test('a copy that an earlier compare found different is still named after a new check', async ({ page }) => {
   await openTab(page);
   await check(page, found([demo('flash.dem', [], { no_backup: [{ path: `${USB}\\flash.dem`, why: `\\\\?\\${USB}\\flash.dem: keep both until you know which.` }] })]));

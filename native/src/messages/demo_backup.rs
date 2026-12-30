@@ -299,14 +299,19 @@ pub fn copy_went_bad(copy: impl Display) -> String {
 }
 
 /// Read again, a demo isn't what it was, and its copy still was when that was
-/// last read, at `read_at` (seconds since 1970): it can have gone bad since.
-pub fn demo_went_bad(copy: impl Display, read_at: Option<u64>) -> String {
+/// last read, at `read_at` (seconds since 1970): it can have gone bad since, which
+/// reading the backups again tells of one that `is_a_backup`.
+pub fn demo_went_bad(copy: impl Display, read_at: Option<u64>, is_a_backup: bool) -> String {
     let when = match read_at.and_then(day) {
         Some(day) => format!("on {day}"),
         None => "when it was last read".to_string(),
     };
+    let repair = match is_a_backup {
+        true => "Read the backups again to be sure of it, and then copy it over the demo",
+        false => "Copy it over the demo",
+    };
     format!(
-        "This demo is not what it was when Studio compared it before, and {copy} still was {when}: the demo was damaged on its drive, or changed. Keep that copy. Read the backups again to be sure of it, and then copy it over the demo to repair it. After that, check the backups again and compare the demo in full."
+        "This demo is not what it was when Studio compared it before, and {copy} still was {when}: the demo was damaged on its drive, or changed. Keep that copy. {repair} to repair it. After that, check the backups again and compare the demo in full."
     )
 }
 

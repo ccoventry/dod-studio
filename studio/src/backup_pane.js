@@ -249,10 +249,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     stateText.textContent = S.STATE[state];
     stateText.title = stateTitle(demo);
     stateCell.append(stateText);
-    if (state === 'whole') {
+    const asOf = lastReadOn(demo);
+    if (asOf) {
       const day = document.createElement('div');
       day.className = 'backup-read-on';
-      day.textContent = S.asOf(lastReadOn(demo));
+      day.textContent = S.asOf(asOf);
       stateCell.append(day);
     }
 

@@ -304,7 +304,7 @@ fn an_entry_without_its_drive_is_read_anew_by_a_scan() {
 }
 
 #[test]
-fn a_whole_copy_says_when_it_was_read_not_when_the_demo_was() {
+fn a_whole_copy_says_when_the_first_of_the_two_was_read() {
     let f = Folders::new("read_when");
     let demo = [f.write("demos/a.dem", &demo_of(1))];
     let copy = [f.write("backup/a.dem", &demo_of(1))];
@@ -314,13 +314,15 @@ fn a_whole_copy_says_when_it_was_read_not_when_the_demo_was() {
     let file = f.0.join("audit_keys.json");
     cache.save(&file).unwrap();
     let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    for (path, at) in [(&demo[0], 7), (&copy[0], 9)] {
-        let name = canonical_unopened(path).to_string_lossy().into_owned();
-        json["entries"][&name]["full_at"] = at.into();
+    for times in [(7, 9), (9, 7)] {
+        for (path, at) in [(&demo[0], times.0), (&copy[0], times.1)] {
+            let name = canonical_unopened(path).to_string_lossy().into_owned();
+            json["entries"][&name]["full_at"] = at.into();
+        }
+        fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+        let found = find(&demo, &copy, &[], &mut KeyCache::load(&file));
+        assert_eq!(found.demos[0].copies[0].read_whole_at, Some(7));
     }
-    fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
-    let found = find(&demo, &copy, &[], &mut KeyCache::load(&file));
-    assert_eq!(found.demos[0].copies[0].read_whole_at, Some(9));
 }
 
 #[test]

@@ -84,7 +84,8 @@ fn told(scan: &Scan) -> Vec<&str> {
 /// What is said of a demo that went bad where `copy`, read today, is good.
 fn went_bad_text(copy: &Path) -> String {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    messages::demo_went_bad(copy.display(), Some(now.unwrap().as_secs()))
+    let is_a_backup = copy.components().any(|part| part.as_os_str() == "backup");
+    messages::demo_went_bad(copy.display(), Some(now.unwrap().as_secs()), is_a_backup)
 }
 
 /// Changes `demo`'s date, as a tool that touches files does.
@@ -1979,4 +1980,43 @@ fn a_good_copy_of_a_bad_demo_that_went_bad_too_is_no_longer_named() {
     worse[1024 * 1024 + 9] ^= 1;
     spoil(&copy, &worse);
     assert_eq!(good(compare_and_check(&f, pair(), true)), (true, false));
+}
+
+/// The copy was made by hand long after the demo was last read, and compared
+/// with what was remembered of that.
+#[test]
+fn a_demo_is_backed_up_as_of_the_earlier_read_of_the_two() {
+    let f = Folders::new("compare_as_of");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    read_elsewhere(&f, &demo);
+    let saved = fs::read_to_string(f.cache_file()).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    for entry in saved["entries"].as_object_mut().unwrap().values_mut() {
+        entry["full_at"] = 1000.into();
+    }
+    fs::write(f.cache_file(), saved.to_string()).unwrap();
+    let day = |again: bool| {
+        let report = compare_and_check(&f, vec![with_copies(&demo, &[&copy])], again);
+        let checked = report.checked.unwrap().demos[0].copies[0].read_whole_at;
+        assert_eq!(report.compared[0].read_whole_at, checked);
+        checked.unwrap()
+    };
+    assert_eq!(day(false), 1000);
+    assert!(day(true) > 1000);
+}
+
+/// A bad demo put over its one good copy, under that one's size and date.
+#[test]
+fn reading_again_takes_no_pair_of_bad_files_for_a_repair() {
+    let (f, demo, copy) = backed_up_demo("again_bad_pair");
+    let pair = || vec![with_copies(&demo, &[&copy])];
+    let went_bad = |report: CompareReport| report.checked.unwrap().demos[0].went_bad;
+    spoil(&demo, &damaged());
+    assert!(went_bad(compare_and_check(&f, pair(), true)));
+    spoil(&copy, &damaged());
+    assert!(went_bad(compare_and_check(&f, pair(), true)));
+    spoil(&demo, &long_demo(1));
+    spoil(&copy, &long_demo(1));
+    assert!(!went_bad(compare_and_check(&f, pair(), true)));
 }

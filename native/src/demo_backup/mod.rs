@@ -137,7 +137,7 @@ pub struct ScanRequest {
 pub struct BackupCopy {
     pub path: String,
     pub likeness: Likeness,
-    /// When all of it was last read, in seconds since 1970, if it was.
+    /// See [`hl_demo_auditor::FolderCopy::read_whole_at`].
     pub read_whole_at: Option<u64>,
     /// It may be the demo itself, shown a second time by a server, another Google
     /// account or another program's drive: the drives don't tell.
@@ -155,11 +155,13 @@ pub struct NoBackup {
     pub is_elsewhere: bool,
 }
 
-impl From<DifferentFile> for NoBackup {
-    fn from(file: DifferentFile) -> Self {
+impl NoBackup {
+    /// What to say of `file`, which `is_elsewhere` when it is in none of the
+    /// backup folders.
+    fn of(file: DifferentFile, is_elsewhere: bool) -> Self {
         let path = file.path.display();
         let why = match file.damaged {
-            Damaged::Demo => messages::demo_went_bad(path, file.read_at),
+            Damaged::Demo => messages::demo_went_bad(path, file.read_at, !is_elsewhere),
             Damaged::File => messages::copy_went_bad(path),
             Damaged::Either => messages::differs_in_the_middle(path),
         };
@@ -167,7 +169,7 @@ impl From<DifferentFile> for NoBackup {
             path: text(&file.path),
             why,
             is_good: file.damaged == Damaged::Demo,
-            is_elsewhere: false,
+            is_elsewhere,
         }
     }
 }
@@ -386,9 +388,9 @@ fn judge_copies(
             no_backup: demo
                 .different
                 .into_iter()
-                .map(|file| NoBackup {
-                    is_elsewhere: root_of(&file.path, backups).is_none(),
-                    ..NoBackup::from(file)
+                .map(|file| {
+                    let is_elsewhere = root_of(&file.path, backups).is_none();
+                    NoBackup::of(file, is_elsewhere)
                 })
                 .collect(),
             went_bad: demo.went_bad,

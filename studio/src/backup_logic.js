@@ -33,8 +33,8 @@ export function demoState(demo) {
 /** The copies that make a demo backed up. */
 const sureCopies = (demo) => demo.copies.filter((c) => c.likeness === 'whole' && !c.may_be_demo);
 
-/// The day a backed up demo's copy was last read in full, the latest one's of
-/// several; '' when that isn't known, or it isn't backed up.
+/// The day up to which a backed up demo and a copy are known to be the same, the
+/// latest of several copies; '' when that isn't known, or it isn't backed up.
 export function lastReadOn(demo) {
   if (demoState(demo) !== 'whole') return '';
   const at = Math.max(0, ...sureCopies(demo).map((c) => c.read_whole_at ?? 0));
@@ -268,12 +268,21 @@ export function afterCompareJob(demos, report) {
   return report.checked.demos.map((demo) => {
     const row = byPath.get(demo.path);
     if (!row) return demo;
-    const told = (row.no_backup ?? []).filter((c) => ['unreadable', 'the_demo'].includes(c.found));
-    const isTold = (copy) => told.some((c) => c.path === copy.path);
+    const has = (list, path) => list.some((c) => c.path === path);
+    // The check doesn't know why a file couldn't be read, or, of a demo that went
+    // bad, that a copy did too. One that an alike demo's turn did read counts.
+    const only = {
+      unreadable: (c) => !has(demo.copies.filter((copy) => copy.likeness === 'whole'), c.path),
+      the_demo: () => true,
+      different: (c) => demo.went_bad && !has(demo.no_backup, c.path),
+    };
+    const told = (row.no_backup ?? []).filter((c) => only[c.found]?.(c));
+    const isTold = (copy) => has(told, copy.path);
     const mayBeDemo = (copy) => row.copies.some((c) => c.path === copy.path && c.may_be_demo);
     const left = demo.copies.filter((copy) => !isTold(copy));
     return {
       ...demo,
+      in_cloud: demo.in_cloud || report.in_cloud.includes(demo.path),
       failed: row.failed,
       copies: left.map((copy) => (mayBeDemo(copy) ? { ...copy, may_be_demo: true } : copy)),
       no_backup: [...demo.no_backup.filter((copy) => !isTold(copy)), ...told],
@@ -318,7 +327,9 @@ function compareEnd(report, elapsed) {
 /** The lines of a job that read the backups again. What it found bad is in them
  *  also when it ended early. */
 function againEnd(report, elapsed) {
-  const copies = (found) => new Set(report.compared.filter((c) => found.includes(c.found)).map((c) => c.copy)).size;
+  // One can be the same as a demo that went bad.
+  const isOfBad = (c) => c.found === 'same' && (report.went_bad ?? []).includes(c.demo);
+  const copies = (found) => new Set(report.compared.filter((c) => found.includes(c.found) && !isOfBad(c)).map((c) => c.copy)).size;
   const bad = { wentBad: (report.went_bad ?? []).length, noBackup: copies(NO_BACKUP.filter((found) => found !== WENT_BAD)) };
   const endedEarly = report.stopped ? S.againStopped(report.stopped) : report.cancelled && S.AGAIN_CANCELLED;
   const lines = endedEarly

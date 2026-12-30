@@ -54,7 +54,6 @@ describe('a demo\'s state (#1331)', () => {
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
     const day = new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
     expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toContain(`Compared in full on ${day}: every`);
-    expect([STRINGS.BACKUPS.asOf(day), STRINGS.BACKUPS.asOf('')]).toEqual([`as of ${day}`, 'day not known']);
     expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
   });
@@ -367,6 +366,13 @@ describe('Read Backups Again', () => {
     const rows = afterCompareJob(before, { ...report, checked: { demos: checked } });
     expect(rows.map((d) => [d.path, demoState(d)])).toEqual([['a', 'whole'], ['b', 'ends'], ['c', 'missing'], ['d', 'doubt'], ['new', 'missing']]);
     expect([rows[1].failed, whys(rows[2])]).toEqual(['Not compared: In use.', ['It could not be read.']]);
+    // Its alike demo's turn read the copy after all.
+    const [read] = afterCompareJob([before[2]], { ...report, checked: { demos: [{ ...checked[2], copies: [{ ...ends, likeness: 'whole' }] }] } });
+    expect([demoState(read), whys(read)]).toEqual(['whole', []]);
+    // Both went bad, each its own way; and backing it up would download it.
+    const both = { compared: [{ demo: 'a', copy: ends.path, found: 'different', why: 'Keep both.' }], failed: [], in_cloud: ['a'], went_bad: ['a'] };
+    const [bad] = afterCompareJob([demo('a', [ends])], { ...both, checked: { demos: [demo('a', [ends], { went_bad: true, no_backup: [] })] } });
+    expect([whys(bad), bad.copies, bad.in_cloud]).toEqual([['Keep both.'], [], true]);
     expect(afterCompareJob(before, report)).toEqual(afterCompare(before, report));
   });
 

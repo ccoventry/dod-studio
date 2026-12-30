@@ -41,8 +41,9 @@ pub enum Likeness {
 pub struct FolderCopy {
     pub path: PathBuf,
     pub likeness: Likeness,
-    /// When all of the backup file was last read, in seconds since 1970. `None`
-    /// when it wasn't, or for a short one of which that isn't known.
+    /// The time up to which both files are known to be the same, in seconds since
+    /// 1970: when all of each was last read, the earlier of the two. `None` when
+    /// one wasn't, or for a short one of which that isn't known.
     pub read_whole_at: Option<u64>,
     /// Studio made it from the demo at this path, so it was another file then.
     pub made_from_it: bool,
@@ -530,8 +531,9 @@ fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCo
             let mut read_whole_at = None;
             let likeness = match (&demo.contents, &file.contents) {
                 (a, b) if surely_same(a, b) => match (a.whole_file(), b.whole_file()) {
-                    (Some(_), Some(copy)) => {
-                        read_whole_at = copy.read_at;
+                    (Some(demo), Some(copy)) => {
+                        // The later one says nothing of the other file since.
+                        read_whole_at = demo.read_at.zip(copy.read_at).map(|(a, b)| a.min(b));
                         Likeness::Whole
                     }
                     // Its start and end are all of it.
