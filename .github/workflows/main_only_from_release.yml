@@ -15,7 +15,8 @@ on:
     branches: [main]
     types: [opened, edited, reopened, synchronize]
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   source-branch:
@@ -44,3 +45,25 @@ jobs:
           fi
           echo "::error::PRs into main must come from a release branch, release/X.Y.Z (this one is from '${HEAD_LABEL}'). A fix or a feature goes into dev: gh pr edit ${PR_NUMBER} --base dev. A release is cut from dev first: docs/versioning_and_releases.md"
           exit 1
+
+      # What the merge would leave on main.
+      - uses: actions/checkout@v7
+
+      # The stable release takes its number from Cargo.toml and the tags, never
+      # from the branch, so a forgotten bump would ship `release/0.4.0` to
+      # everyone as 0.3.1. Worked out as release_stable.yml's "Compute release
+      # version" does; test_release_branches.py runs both and compares them.
+      - name: The branch's number is the version that ships
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          MAJOR_MINOR=$(grep -m1 '^version = ' studio/src-tauri/Cargo.toml | sed -E 's/version = "([0-9]+\.[0-9]+)\.[0-9]+.*/\1/')
+          TAGS=$(git ls-remote --tags --refs origin "v${MAJOR_MINOR}.*")
+          LATEST_PATCH=$(sed -nE "s#.*refs/tags/v${MAJOR_MINOR}\.##p" <<< "$TAGS" | sort -n | tail -1)
+          SHIPS="${MAJOR_MINOR}.$(( ${LATEST_PATCH:--1} + 1 ))"
+          if [ "$SHIPS" != "${HEAD_REF#release/}" ]; then
+            echo "::error::${HEAD_REF} would ship as ${SHIPS}: that is the next version after the tags for studio/src-tauri/Cargo.toml's ${MAJOR_MINOR}. Fix the version on the release branch, or the branch's name."
+            exit 1
+          fi
+          echo "OK: ships as ${SHIPS}"

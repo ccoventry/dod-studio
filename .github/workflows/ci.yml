@@ -61,8 +61,8 @@ jobs:
   # required checks "expected" for ever. Fails open: if this job fails, every
   # job runs (`needs.changes.result != 'success'` in each `if:`). Everything
   # runs on the push to dev, on PRs into main, and when a build input or CI
-  # itself changes. A draft into dev or a release branch runs only the Linux ones. Source checks,
-  # Frontend lint and Relay tests always run.
+  # itself changes. A draft into dev or a release branch runs only the Linux
+  # ones. Source checks, Frontend lint and Relay tests always run.
   #
   # The PR's merge commit has the base as its first parent, so a two-commit
   # checkout and `HEAD^1..HEAD` list exactly what the PR changes against its

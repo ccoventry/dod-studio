@@ -17,15 +17,16 @@ from test_release_ref import IDENT, WORKFLOWS, git, run_script
 
 EXPERIMENTAL_GUARD = "Allow only dev or this version's release branch"
 MAIN_GUARD = "Allow only a release branch of this repo"
+NUMBER_GUARD = "The branch's number is the version that ships"
 
 
 def text(workflow):
     return (WORKFLOWS / workflow).read_text(encoding="utf-8")
 
 
-def run_guard(workflow, name, **env):
+def run_guard(workflow, name, cwd=None, **env):
     return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run_script(workflow, name)],
-                          env={**os.environ, **env}, capture_output=True, text=True)
+                          cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True)
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
@@ -56,13 +57,94 @@ class MainGuardTests(unittest.TestCase):
         self.assertIn("\n    name: PR into main comes from dev\n", text("main_only_from_release.yml"))
 
 
-@unittest.skipUnless(shutil.which("bash"), "needs bash")
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
+class ShippedVersionTests(unittest.TestCase):
+    """The guard on the branch's number, beside the step that works out the stable version."""
+
+    def outcome(self, cargo, tags, branch):
+        """(the guard's result, the version release_stable.yml would publish)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q")
+            git(tmp, *IDENT, "commit", "-q", "--allow-empty", "-m", "start")
+            for tag in tags:
+                git(tmp, "tag", tag)
+            git(tmp, "remote", "add", "origin", tmp)
+            os.makedirs(os.path.join(tmp, "studio", "src-tauri"))
+            with open(os.path.join(tmp, "studio", "src-tauri", "Cargo.toml"), "w", encoding="utf-8") as f:
+                f.write(f'[package]\nname = "desktop-studio"\nversion = "{cargo}"\n')
+            output = os.path.join(tmp, "output")
+            stable = run_guard("release_stable.yml", "Compute release version", cwd=tmp, MANUAL_VERSION="",
+                               GITHUB_OUTPUT=output)
+            self.assertEqual(stable.returncode, 0, stable.stdout + stable.stderr)
+            with open(output, encoding="utf-8") as f:
+                ships = f.read().strip().removeprefix("RELEASE_VERSION=")
+            return run_guard("main_only_from_release.yml", NUMBER_GUARD, cwd=tmp, HEAD_REF=branch), ships
+
+    def test_only_the_branch_of_the_version_that_ships_is_allowed(self):
+        old = ["v0.2.0", "v0.2.1", "experimental-latest"]
+        cases = [
+            ("0.3.0", old, "0.3.0"),
+            ("0.3.0", [*old, "v0.3.0"], "0.3.1"),
+            ("0.3.0", [*old, *(f"v0.3.{n}" for n in range(11))], "0.3.11"),
+            ("0.4.0", [*old, "v0.3.0", "v0.40.2"], "0.4.0"),
+        ]
+        for cargo, tags, version in cases:
+            with self.subTest(cargo=cargo, version=version):
+                done, ships = self.outcome(cargo, tags, f"release/{version}")
+                self.assertEqual(ships, version)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_any_other_number_is_refused_and_told_what_would_ship(self):
+        cases = [
+            ("0.3.0", ["v0.3.0"], "0.4.0", "0.3.1"),  # the bump on dev was forgotten
+            ("0.4.0", ["v0.2.1"], "0.3.0", "0.4.0"),  # cut after the bump
+            ("0.3.0", ["v0.3.0"], "0.3.2", "0.3.1"),
+            ("0.3.0", ["v0.3.0"], "0.3.0", "0.3.1"),  # already out
+        ]
+        for cargo, tags, version, really in cases:
+            with self.subTest(cargo=cargo, version=version):
+                done, ships = self.outcome(cargo, tags, f"release/{version}")
+                self.assertEqual(ships, really)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f"::error::release/{version} would ship as {really}:", done.stdout)
+
+    def test_a_failed_look_at_the_tags_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q")
+            os.makedirs(os.path.join(tmp, "studio", "src-tauri"))
+            with open(os.path.join(tmp, "studio", "src-tauri", "Cargo.toml"), "w", encoding="utf-8") as f:
+                f.write('version = "0.3.0"\n')
+            done = run_guard("main_only_from_release.yml", NUMBER_GUARD, cwd=tmp, HEAD_REF="release/0.3.0")
+            self.assertNotEqual(done.returncode, 0)
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
 class ExperimentalGuardTests(unittest.TestCase):
-    def guard(self, branch, version="0.3.0"):
-        return run_guard("release_experimental.yml", EXPERIMENTAL_GUARD, BRANCH=branch, RELEASE_VERSION=version)
+    """In a repo where release/0.3.0 has been cut and dev goes on to 0.4.0."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.remote = tmp.name
+        git(cls.remote, "init", "-q", "-b", "dev")
+        git(cls.remote, *IDENT, "commit", "-q", "--allow-empty", "-m", "start")
+        git(cls.remote, "branch", "release/0.3.0")
+
+    def guard(self, branch, version="0.3.0", remote=None):
+        return run_guard("release_experimental.yml", EXPERIMENTAL_GUARD, BRANCH=branch, RELEASE_VERSION=version,
+                         REMOTE=remote or self.remote)
+
+    def test_dev_under_the_version_of_a_release_branch_is_refused(self):
+        done = self.guard("dev", "0.3.0")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("::error::0.3.0 has its own branch", done.stdout)
+
+    def test_a_failed_look_for_the_release_branch_fails(self):
+        self.assertNotEqual(self.guard("dev", "0.4.0", remote=self.remote + "/nothing").returncode, 0)
 
     def test_dev_and_the_versions_own_release_branch_are_allowed(self):
-        for branch, version in (("dev", "0.3.0"), ("dev", "0.4.0"), ("release/0.3.0", "0.3.0")):
+        for branch, version in (("dev", "0.4.0"), ("dev", "0.3.1"), ("release/0.3.0", "0.3.0")):
             with self.subTest(branch=branch, version=version):
                 done = self.guard(branch, version)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -94,6 +176,18 @@ class WiringTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 pull_request = re.search(r"(?ms)^  pull_request:\n(.*?)^(?:  )?\w", text(name)).group(1)
                 self.assertRegex(pull_request, r'(?m)^    branches: \[dev, .*"release/\*"\]$')
+
+
+    def test_a_release_branchs_merges_are_built_but_not_the_push_that_makes_it(self):
+        workflow = text("release_build_check.yml")
+        self.assertIn('  push:\n    branches: [dev, "release/*"]\n', workflow)
+        self.assertIn("\n    if: github.event.created != true\n", workflow)
+
+    def test_the_number_is_checked_on_what_main_would_get_after_the_source(self):
+        workflow = text("main_only_from_release.yml")
+        order = [workflow.index(s) for s in (f"- name: {MAIN_GUARD}", "uses: actions/checkout@", f"- name: {NUMBER_GUARD}")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("ref:", workflow[order[1]:order[2]])
 
 
 class PlumbingTests(unittest.TestCase):

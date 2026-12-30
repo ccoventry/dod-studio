@@ -2,9 +2,8 @@ name: Release studio (Experimental)
 
 # Manual only, on demand — this is a separate, deliberately lower-friction
 # channel for trying dev, or the release branch cut from it, before it reaches
-# main, not a build that fires
-# on every push to dev (that would mean a full multi-platform Tauri build on
-# every merge). See issue #133 and updater_manager.rs: this republishes a
+# main, not a build that fires on every push to dev (that would mean a full
+# multi-platform Tauri build on every merge). See issue #133 and updater_manager.rs: this republishes a
 # single fixed release (tag `experimental-latest`) in place each run, since
 # the app's "experimental" update channel polls a fixed URL under that tag,
 # not `/releases/latest` (which never resolves to a prerelease).
@@ -38,14 +37,22 @@ jobs:
       # dev, or `release/X.Y.Z` with that same version given, and nothing else:
       # any other branch would publish untried code to everyone on the
       # experimental channel (#2158), and a release branch under another number
-      # would test a version that never ships. Before anything is checked out.
+      # would test a version that never ships. Nor dev under the number of a
+      # release that has its branch: dev has moved on, and `dev` is what a
+      # forgotten `branch` input means. Before anything is checked out.
       - name: Allow only dev or this version's release branch
         shell: bash
         env:
           BRANCH: ${{ github.event.inputs.branch || 'dev' }}
           RELEASE_VERSION: ${{ github.event.inputs.version }}
+          REMOTE: ${{ github.server_url }}/${{ github.repository }}
         run: |
           if [ "$BRANCH" = "dev" ]; then
+            CUT=$(git ls-remote "$REMOTE" "refs/heads/release/${RELEASE_VERSION}")
+            if [ -n "$CUT" ]; then
+              echo "::error::${RELEASE_VERSION} has its own branch: set the branch input to release/${RELEASE_VERSION}, or give dev's build a later version"
+              exit 1
+            fi
             exit 0
           fi
           if [[ ! "$BRANCH" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

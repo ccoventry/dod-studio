@@ -8,11 +8,12 @@ name: Release build check
 # does, with the same toolchain pins, and publishes nothing: no version stamp,
 # no signing key, no release.
 #
-# Not on PRs (a full release build is ~15-20 min of Windows runner per run):
-# on each push to dev or a release branch, so a break shows against the merge
-# that caused it, and weekly, building dev. A schedule fires only from the default branch, so the
-# weekly run starts once this file is on main. A newer push to a branch cancels
-# its older run still building: the newer commit has everything the older one had.
+# Not on PRs (a full release build is ~15-20 min of Windows runner per run): on
+# each push to dev or a release branch, so a break shows against the merge that
+# caused it, and weekly, building dev. A schedule fires only from the default
+# branch, so the weekly run starts once this file is on main. A newer push to a
+# branch cancels its older run still building: the newer commit has everything
+# the older one had.
 on:
   push:
     branches: [dev, "release/*"]
@@ -36,7 +37,8 @@ concurrency:
 jobs:
   release-build:
     name: Release build
-    # Not for the push that makes a release branch: dev built that commit already.
+    # Not for the push that makes a release branch: it is cut from a commit this
+    # built already (docs/versioning_and_releases.md, "Release branches").
     if: github.event.created != true
     runs-on: windows-latest
     # 16.5 min with no Rust cache on its trial run (PR #2197): hook DLL 2.5,

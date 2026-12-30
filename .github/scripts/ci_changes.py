@@ -15,13 +15,13 @@ Everything runs when:
   lock, npm manifests and lock, toolchain, `.cargo/`), CI itself (`.github/`)
   and the shared test demos.
 
-A draft into dev or a release branch waits with the Windows jobs (HELD_ON_DRAFT): its pushes run
-only the quick Linux ones, and the full tests run when the pull request is
-marked ready for review. `rust_waits` and `frontend_waits` say which of them a
-draft still owes; ci.yml's two aggregators then report under another name, so
-the required check of that name stays missing and the PR can't merge. A PR
-marked ready on a commit that had its full tests already (full_run_done.py)
-skips them, and owes nothing.
+A draft into dev or a release branch waits with the Windows jobs
+(HELD_ON_DRAFT): its pushes run only the quick Linux ones, and the full tests
+run when the pull request is marked ready for review. `rust_waits` and
+`frontend_waits` say which of them a draft still owes; ci.yml's two aggregators
+then report under another name, so the required check of that name stays
+missing and the PR can't merge. A PR marked ready on a commit that had its full
+tests already (full_run_done.py) skips them, and owes nothing.
 
 Usage (CI):
 

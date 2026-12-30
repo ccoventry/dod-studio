@@ -1,9 +1,9 @@
 # An issue closes when the PR that fixes it merges into `dev`, or into the
 # release branch it was found on (`release/X.Y.Z`, which is merged back into
-# `dev`), not when that work later reaches `main` in a release. Open means "work left to do"; which
-# release shipped a fix is the release notes' job. Keeping done issues open
-# until a release buried them among the real work (2026-09-22: six finished
-# issues found by hand among 112 open ones).
+# `dev`), not when that work later reaches `main` in a release. Open means
+# "work left to do"; which release shipped a fix is the release notes' job.
+# Keeping done issues open until a release buried them among the real work
+# (2026-09-22: six finished issues found by hand among 112 open ones).
 #
 # GitHub's own closing keywords never fire here, because `dev` isn't the
 # default branch (`main` is, deliberately). So this does it instead, from two
