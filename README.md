@@ -89,8 +89,9 @@ page keeps a checklist until the required items are set.
   skies, built from the HD Textures page.
 - **Players:** give each player their own spray and crosshair in your clips.
 - **Demo tools:** a match analyzer (scoreboard, kills on the map, flags, chat,
-  rounds), and an auditor that renames demos, splits demos that span several
-  maps, and finds duplicates across every drive.
+  rounds), and **Repair** and **Split** for demos that are damaged or span
+  several maps. An auditor that renames demos and finds duplicates across every
+  drive is still being tested, so its tab is greyed out in released versions.
 
 The full list for each release is on the
 [Releases page](https://github.com/ccoventry/dod-studio/releases), and every
@@ -275,7 +276,7 @@ before judging the codebase by whichever part you happen to open.
 | `dod/` — DoD 1.3 message parsers | **Stable** | Hand-written parsers for the mod's user messages. No public library covers this layer. |
 | `analysis/` — match analytics | **Stable** | Players, scoreboard, kills, rounds, chat, survival times, highlights. Validated across 624 demos; derived kill counts reconcile exactly with the game server's own frag counter for ~75% of players and within one kill for ~90%. |
 | `dem-patch/` — demo reader/writer | **Stable** | Vendored fork of the [`dem`](https://github.com/khanghugo/dem) crate. See *Why the fork* below. |
-| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it. |
+| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it; released versions have that page switched off while it is being tested. |
 | `native/` — capture engine & patcher | **Active development** | Capture planning, batch scheduling, take management and FFmpeg. Changes often. |
 | `goldsrc-hooks/` — in-game DLL | **Active development** | The `ds_*` console surface, HLTV fixes, HUD control and HD textures, on both engine builds. See its [README](goldsrc-hooks/README.md). |
 | `studio/` — Tauri desktop app | **Released, changing fast** | Ships as DoD Studio. Expect new features and UI changes between releases. |

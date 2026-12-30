@@ -50,7 +50,7 @@ DoD Studio adds its own commands to the game, which all start with `ds_`. The wi
 
 ## The other pages
 
-- **Demo Auditor** finds duplicate demos, splits demos that hold more than one map, repairs damaged demos and renames them.
+- **Demo Auditor** finds duplicate demos and renames demos. After version 0.2.1 it is switched off for now while it is being tested, so its tab is greyed out. Demos you renamed or converted with it stay as they are, and its Undo comes back with the page. To repair a damaged demo, or split one that holds more than one map, press **Repair** or **Split** on its row in **Studio > Highlights**.
 - **Demo Analyzer** shows a match: scoreboard, flags, rounds, chat, and the kills on the map. You can also use it [in your browser](https://ccoventry.github.io/dod-studio/), without the kill map and with nothing to install.
 - **HD Textures** makes sharper versions of the game's textures, models and icons.
 - **Overviews** makes the picture the game shows as a map's overview.

@@ -58,6 +58,12 @@ export const SHELL_STRINGS = {
     },
     STUDIO_TAB: 'Studio',
     DEMO_AUDITOR_TAB: 'Demo Auditor',
+    // A page this version has switched off (page_off.js): the small word in its
+    // tab, and why, on hover, on keyboard focus and to a screen reader.
+    PAGE_OFF_WORD: 'disabled',
+    PAGE_OFF_REASON: "Temporarily disabled while it's being tested",
+    // The new look's sidebar can be only icons, so its line names the page too.
+    pageOffReason: (page) => `${page}: temporarily disabled while it's being tested`,
     DEMO_ANALYZER_TAB: 'Demo Analyzer',
     HD_TEXTURES_TAB: 'HD Textures',
     BLENDER_TAB: 'Blender',

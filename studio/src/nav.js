@@ -67,7 +67,13 @@ export function setCaptureDetailSubtab(subtab) {
   announce();
 }
 
+/** Whether a top tab's page is switched off in this version (page_off.js). */
+export const isPageOff = (button) => button?.getAttribute?.('aria-disabled') === 'true';
+
+/** Shows the page of the top tab `navKey`, or nothing new when that page is switched
+ *  off in this version, whoever asks. */
 export function switchNavTab(navKey) {
+  if (isPageOff(document.querySelector(`.nav-tab-btn[data-nav="${navKey}"]`))) return;
   const workspacePane = document.querySelector('#pane-workspace');
   const detailsPane = document.querySelector('#pane-details-config');
   const captureSubtabsBar = document.querySelector('#capture-detail-subtabs');
