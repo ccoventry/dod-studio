@@ -377,10 +377,10 @@ jobs:
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # The e2e suite in three shards on three runners: 561 tests took ~250 s on one
-  # 4-core runner with 2 workers, ~200 s with 4 (the browsers and the Vite
-  # server share the cores), and about a third of that per shard. The check the
-  # rulesets require by the old name is the job below it.
+  # The e2e suite in five shards on five runners, dealt out test by test
+  # (e2e_shard.py): on 2026-12-29 its 1,431 tests took 23 minutes of one 4-core
+  # runner with 4 workers, and Playwright's own three shards took 12, 7 and 7.
+  # The check the rulesets require by the old name is the job below it.
   frontend-tests-shard:
     name: Frontend e2e shard ${{ matrix.shard }}
     needs: changes
@@ -390,7 +390,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         working-directory: studio
@@ -411,7 +411,15 @@ jobs:
       # doesn't need that feature to run these tests.
       - run: npx playwright install chromium
 
-      - run: npx playwright test --shard=${{ matrix.shard }}/3
+      - name: Page tests, every fifth
+        shell: bash
+        run: |
+          npx playwright test --list > "$RUNNER_TEMP/all.txt"
+          python ../.github/scripts/e2e_shard.py "$RUNNER_TEMP/all.txt" "${{ matrix.shard }}/5" > "$RUNNER_TEMP/mine.txt"
+          # Playwright says nothing of a listed test it can't find.
+          npx playwright test --test-list "$RUNNER_TEMP/mine.txt" --list > "$RUNNER_TEMP/found.txt"
+          python ../.github/scripts/e2e_shard.py --check "$RUNNER_TEMP/mine.txt" "$RUNNER_TEMP/found.txt"
+          npx playwright test --test-list "$RUNNER_TEMP/mine.txt"
 
   # The check the rulesets require by this name: green only when every shard
   # passed, or were skipped with no frontend change (the same pattern as
