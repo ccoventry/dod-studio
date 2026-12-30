@@ -34,10 +34,15 @@ export function createFoldedTakes({ sizesOf, formatSize, deleteOf }) {
     const missing = lines.filter(({ takeKey }) => !asked.has(takeKey));
     if (missing.length) {
       const answer = sizesOf(missing.map(({ folder }) => folder));
-      missing.forEach(({ takeKey }, i) => asked.set(takeKey, answer.then((all) => {
-        if (all?.[i] == null) asked.delete(takeKey);
-        else sizes.set(takeKey, all[i]);
-      })));
+      missing.forEach(({ takeKey }, i) => {
+        const mine = answer.then((all) => {
+          // Forgotten since, and perhaps asked for again.
+          if (asked.get(takeKey) !== mine) return;
+          if (all?.[i] == null) asked.delete(takeKey);
+          else sizes.set(takeKey, all[i]);
+        });
+        asked.set(takeKey, mine);
+      });
     }
     await Promise.all(lines.map(({ takeKey }) => asked.get(takeKey)));
   }

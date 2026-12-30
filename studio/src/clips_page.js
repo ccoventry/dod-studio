@@ -139,11 +139,12 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // How often Studio deleted takes: a take's rows go before its folder does, so an open
   // clip looks at the disk again after that too.
   let deletes = 0;
-  listen('takes_deleted', () => {
+  const lookAgain = () => {
     deletes += 1;
     foldedTakes.forgetSizes();
     drawSoon();
-  }).catch((err) => console.error('Failed to register takes_deleted listener (Clips page):', err));
+  };
+  listen('takes_deleted', lookAgain).catch((err) => console.error('Failed to register takes_deleted listener (Clips page):', err));
   const listState = (key) => [source.byTake().get(key)?.length ?? 0, runningOf(key), deletes];
   const foldedTakes = createFoldedTakes({ sizesOf: takeFolderSizes, formatSize: (bytes) => renderSizeText(bytes, bytes < 10 * BYTES_PER_GB ? 1 : 0), deleteOf });
   const takesTable = createTakesTable({ reveal: revealInExplorer, runningOf, workOf: source.workOf, onAction: takeAction, foldedTakes });
@@ -301,9 +302,11 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   function deleteOf(keys) {
     const jobs = renderJobs();
     const { folders, rendering } = takesToDelete([{ keys }], { byTake: source.byTake(), jobs });
-    const run = () => {
+    // Looked at again however it ended: one that failed part way says no take is deleted.
+    const run = async () => {
       const clip = source.all().filter(({ streak }) => streak === parts.rows.openStreak());
-      deleteTakes(folders, deleteNotes(clip, folders, { jobs, takeIndex: getTakeIndex(), all: source.all() }));
+      await deleteTakes(folders, deleteNotes(clip, folders, { jobs, takeIndex: getTakeIndex(), all: source.all() }));
+      lookAgain();
     };
     return { off: folders.length ? '' : (rendering ? S.TAKE_IN_RENDER : S.NEEDS_SCAN), run };
   }
