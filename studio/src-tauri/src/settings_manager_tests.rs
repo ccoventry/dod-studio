@@ -7,7 +7,8 @@ use super::*;
 /// serde must silently ignore the stale key rather than fail deserialization
 /// — otherwise every existing user's settings would revert to defaults on
 /// their next launch after upgrading. The same goes for
-/// `auto_clear_previews`, dropped with Launch Preview's patched copies (#2269).
+/// `auto_clear_previews`, dropped with Launch Preview's patched copies (#2269),
+/// and `show_test_demos`, which only builds from dev ever saved (#2135).
 #[test]
 fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     let legacy_json = r#"{
@@ -20,7 +21,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
         "pre_roll_seconds": 2.0,
         "post_roll_seconds": 0.6,
         "allocation_strategy": "Chronological",
-        "auto_clear_previews": true
+        "auto_clear_previews": true,
+        "show_test_demos": true
     }"#;
 
     let settings: AppSettings = serde_json::from_str(legacy_json)
@@ -64,8 +66,6 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert!(!settings.pinned_folders_reviewed);
     // Settings saved before #531 keep walking into subfolders.
     assert!(settings.scan_include_subfolders);
-    // Settings saved before #2135 leave test-made demos out of scans.
-    assert!(!settings.show_test_demos);
 }
 
 #[test]

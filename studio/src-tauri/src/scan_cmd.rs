@@ -6,10 +6,9 @@ use crate::scan_manager;
 use native::maps::wall_check::WallMaps;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct ScanManager {
-    pub is_scanning: Arc<AtomicBool>,
     /// The id of the scan Cancel was last clicked for (#1737; 0 = none). Each
     /// scan stops only when this is its own id, so a click for one scan
     /// cannot stop another, and nothing is reset when a scan starts.
@@ -43,7 +42,6 @@ impl ScanManager {
 impl Default for ScanManager {
     fn default() -> Self {
         Self {
-            is_scanning: Arc::new(AtomicBool::new(false)),
             stop_requested: Arc::new(AtomicU64::new(0)),
             running_id: AtomicU64::new(0),
         }
@@ -69,7 +67,6 @@ pub async fn scan_directory(
     scan_state.started(scan_id);
     scan_manager::scan_directory_impl(
         crate::scan_events::ScanEvents::new(app_handle, scan_id),
-        Arc::clone(&scan_state.is_scanning),
         Arc::clone(&scan_state.stop_requested),
         paths,
         known.unwrap_or_default(),
