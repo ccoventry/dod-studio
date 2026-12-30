@@ -233,7 +233,7 @@ def main():
                 x0, y0 = max(0, ref[0] // 2 - CELL // 2), max(0, ref[1] // 2 - CELL // 2)
                 sheet.paste(im.crop((x0, y0, x0 + CELL, y0 + CELL)), (c * CELL, y + 18))
     sheet.save(out)
-    print(f"wrote {out}: {len(rows)} sample(s)")
+    print(f"wrote {out}: {C.counted(len(rows), 'sample', 'samples')}")
 
 
 if __name__ == "__main__":

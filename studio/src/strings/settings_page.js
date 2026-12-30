@@ -82,7 +82,6 @@ export const SETTINGS_PAGE_STRINGS = {
       decals: { label: 'Clean the walls between clips', hint: "Bullet holes and blood from one clip don't show in the next." },
       scanWorkers: { label: 'Demos read at once' },
       tempDemos: { label: 'Clear temporary demos automatically' },
-      testDemos: { label: 'Show test demos', hint: "Ones DoD Studio's own tests made. Off: scans and lists leave them out." },
       patchedCopy: { label: 'Keep a copy of each patched demo' },
       hookDll: { label: 'Hook DLL', hint: 'Only for testing another build of it' },
     },

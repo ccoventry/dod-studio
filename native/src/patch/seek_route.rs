@@ -15,7 +15,9 @@ use crate::sys::engine_build::{EngineDll, installed_build};
 /// Why no batch can seek with a config's game and hook DLL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CannotSeek {
-    /// Studio finds no hook DLL to start the game with.
+    /// Studio finds no hook DLL to start the game with. A batch without it is
+    /// refused before this is asked (studio's `capture_guards`, #2409); the
+    /// config checks ask it with no batch.
     NoHookDll,
     /// The install's `DemoPlayer.dll` is missing or a build the hook wasn't
     /// checked against. The hook then reads no demo clock: it would wait
