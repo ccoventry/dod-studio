@@ -10,7 +10,9 @@ name: CI
 
 on:
   pull_request:
-    branches: [dev, main]
+    # A release branch takes fixes by PR, held to the same checks as dev
+    # (docs/versioning_and_releases.md, "Release branches").
+    branches: [dev, main, "release/*"]
     # The default three, and "ready for review": a draft's pushes run only the
     # quick Linux checks (ci_changes.py, HELD_ON_DRAFT), and marking it ready
     # starts the full run. Labels are not a trigger: every label event would
@@ -59,7 +61,7 @@ jobs:
   # required checks "expected" for ever. Fails open: if this job fails, every
   # job runs (`needs.changes.result != 'success'` in each `if:`). Everything
   # runs on the push to dev, on PRs into main, and when a build input or CI
-  # itself changes. A draft into dev runs only the Linux ones. Source checks,
+  # itself changes. A draft into dev or a release branch runs only the Linux ones. Source checks,
   # Frontend lint and Relay tests always run.
   #
   # The PR's merge commit has the base as its first parent, so a two-commit

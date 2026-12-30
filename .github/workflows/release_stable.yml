@@ -1,9 +1,9 @@
 name: Release studio (Stable)
 
 # Fires automatically on every push to main — in this repo's flow, main is
-# ruleset-protected (PR-only, non-fast-forward), so every push is really a
-# dev->main release-cutover merge; there's no other kind of push that lands
-# here. See issue #133 and studio/src-tauri/src/updater_manager.rs:
+# ruleset-protected (PR-only, non-fast-forward), so every push is really the
+# merge of a release branch (release/X.Y.Z); there's no other kind of push that
+# lands here. See issue #133 and studio/src-tauri/src/updater_manager.rs:
 # this workflow's GitHub Release is exactly what the app's "stable" update
 # channel polls, via GitHub's `/releases/latest` alias (works because this
 # release is neither a draft nor a prerelease).
@@ -13,7 +13,7 @@ name: Release studio (Stable)
 # `v<major>.<minor>.*` tag and incrementing it (0 if none exist yet), so a
 # routine merge to main just becomes the next patch with no manual step.
 # Bumping to a new minor/major (0.1 -> 0.2, or eventually 0.x -> 1.0) is
-# just editing Cargo.toml's version as part of the release PR — there's no
+# just editing Cargo.toml's version on dev before the release is cut — there's no
 # existing tag under the new prefix yet, so the next patch computes to 0.
 # workflow_dispatch's version input is a manual override for the rare case
 # that needs one; leave it blank to use the same auto-computed version.

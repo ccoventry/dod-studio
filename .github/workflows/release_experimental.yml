@@ -1,7 +1,8 @@
 name: Release studio (Experimental)
 
 # Manual only, on demand — this is a separate, deliberately lower-friction
-# channel for trying dev before it's promoted to main, not a build that fires
+# channel for trying dev, or the release branch cut from it, before it reaches
+# main, not a build that fires
 # on every push to dev (that would mean a full multi-platform Tauri build on
 # every merge). See issue #133 and updater_manager.rs: this republishes a
 # single fixed release (tag `experimental-latest`) in place each run, since
@@ -13,6 +14,10 @@ on:
       version:
         description: "Version this build is heading toward (e.g. 0.11.0 — no leading 'v'); the actual build gets '-<run number>' appended so it always compares as newer than the last experimental build and never collides with a stable release of the same number."
         required: true
+      branch:
+        description: "Branch to build: dev, or that version's release branch (e.g. release/0.11.0)."
+        required: false
+        default: dev
 
 permissions:
   contents: write
@@ -30,14 +35,36 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
       CARGO_PROFILE_RELEASE_STRIP: none
     steps:
-      - name: Checkout dev
+      # dev, or `release/X.Y.Z` with that same version given, and nothing else:
+      # any other branch would publish untried code to everyone on the
+      # experimental channel (#2158), and a release branch under another number
+      # would test a version that never ships. Before anything is checked out.
+      - name: Allow only dev or this version's release branch
+        shell: bash
+        env:
+          BRANCH: ${{ github.event.inputs.branch || 'dev' }}
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$BRANCH" = "dev" ]; then
+            exit 0
+          fi
+          if [[ ! "$BRANCH" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::branch '${BRANCH}' is neither dev nor a release branch (release/X.Y.Z)"
+            exit 1
+          fi
+          if [ "$RELEASE_VERSION" != "${BRANCH#release/}" ]; then
+            echo "::error::branch ${BRANCH} needs the version input ${BRANCH#release/}, not '${RELEASE_VERSION}'"
+            exit 1
+          fi
+
+      - name: Checkout the branch being built
         uses: actions/checkout@v7
         with:
-          ref: dev
-          fetch-depth: 0 # all tags and history: the release notes span the last stable tag..dev
+          ref: refs/heads/${{ github.event.inputs.branch || 'dev' }}
+          fetch-depth: 0 # all tags and history: the release notes span the last stable tag..this branch
 
       # The commit actually built. `github.sha` is the commit of the branch the
-      # workflow was *started* from (often main), not dev's.
+      # workflow was *started* from (often main), not the one built.
       - name: Record the commit being built
         id: commit
         shell: bash
@@ -73,11 +100,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ github.event.inputs.version }}
+          BRANCH: ${{ github.event.inputs.branch || 'dev' }}
           SHA: ${{ steps.commit.outputs.SHA }}
         run: |
           python .github/scripts/release_notes.py --target "$SHA" --version "$RELEASE_VERSION" \
             --since-experimental \
-            --header 'On-demand experimental build from `dev` — not for general use. Built from commit '"$SHA"'.' \
+            --header 'On-demand experimental build from `'"$BRANCH"'` — not for general use. Built from commit '"$SHA"'.' \
             --output "$RUNNER_TEMP/release_notes.md"
           {
             echo "BODY<<RELEASE_NOTES_EOF_${GITHUB_RUN_ID}"
@@ -92,9 +120,9 @@ jobs:
       # Nothing is published from a tree CI hasn't passed. CI already ran every
       # test on this code before it merged, so this asks GitHub for those
       # results instead of running the Rust and frontend tests again (~2.5-10
-      # min, #915): every required check of `dev`'s ruleset must have passed on
-      # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going, at
+      # min, #915): every required check of `dev`'s ruleset, which release
+      # branches share, must have passed on this commit or on a commit with the
+      # same tree (its PR head; a merge commit has no CI of its own). It waits while a run is still going, at
       # most 25 minutes: the wait plus the slowest build (23 min) and the
       # symbols' steps stay under the job's 60-minute limit, so the limit
       # never fires mid-release after experimental-latest is deleted (#2155).
@@ -217,7 +245,7 @@ jobs:
         with:
           projectPath: studio
           tagName: experimental-latest
-          # The tag goes on the commit built (dev's head), not on `github.sha`,
+          # The tag goes on the commit built, not on `github.sha`,
           # the branch the run was dispatched from (#2158).
           releaseCommitish: ${{ steps.commit.outputs.SHA }}
           # After `--`, to cargo: the build uses the lock checked above and

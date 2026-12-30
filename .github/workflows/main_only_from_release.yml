@@ -1,0 +1,46 @@
+# `main` only ever receives a release branch, `release/X.Y.Z`: every change
+# lands on `dev` first, the release is cut from there, and only fixes go into
+# it (docs/versioning_and_releases.md, "Release branches"). A PR from any other
+# branch straight into `main` skips `dev`, and the commit it leaves on `main`
+# has to be merged back afterwards: #325 did exactly that and took #340 and
+# #341 to undo. `main` stays the default branch, so a PR opened without an
+# explicit base (e.g. `gh pr create` with no `-B dev`) targets it by accident.
+#
+# main-protection requires this job by name, so such a PR cannot merge.
+# `edited` is listed so retargeting an open PR re-runs the check.
+name: Main only from a release branch
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  source-branch:
+    # The name from before release branches, kept on purpose. main-protection
+    # requires it, and rebuilding an old release looks for every check main
+    # requires now on that release's own commit (require_ci_passed.py): under a
+    # new name, v0.2.1 could no longer be rebuilt.
+    name: PR into main comes from dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Allow only a release branch of this repo
+        shell: bash
+        # Through env, not `${{ }}` in the script: the head label is the PR
+        # author's branch name, and an expression in `run:` is pasted into the
+        # shell script before it runs (#2165).
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_LABEL: ${{ github.event.pull_request.head.label }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] && [[ "$HEAD_REF" =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "OK: ${HEAD_REF}"
+            exit 0
+          fi
+          echo "::error::PRs into main must come from a release branch, release/X.Y.Z (this one is from '${HEAD_LABEL}'). A fix or a feature goes into dev: gh pr edit ${PR_NUMBER} --base dev. A release is cut from dev first: docs/versioning_and_releases.md"
+          exit 1

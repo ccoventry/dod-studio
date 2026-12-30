@@ -12,8 +12,8 @@ What it does:
    (all of them, not just first-parent, so a stable release on `main` reaches
    the PRs that landed on `dev`, and a PR merged into another PR's branch is
    counted too), plus squash merges (`... (#N)`) on the target's first-parent
-   history. Release plumbing PRs (`dev` -> `main` cutovers, `main` -> `dev`
-   syncs) are left out.
+   history. Release plumbing PRs (one trunk into another: `release/X.Y.Z` ->
+   `main`, or an older `dev` -> `main`) are left out.
 2. Fetches each PR's title, body and labels with `gh api graphql` (the `gh`
    CLI reads GH_TOKEN in CI and the logged-in account locally).
 3. Takes the first `Release note:` line of each body (case-insensitive;
@@ -475,8 +475,20 @@ _PR_FIELDS = (
 )
 
 
+_RELEASE_BRANCH_RE = re.compile(r"^release/\d+\.\d+\.\d+$")
+
+
+def is_plumbing(node: dict) -> bool:
+    """Whether a PR only carries one trunk of this repo into another: a release
+    into `main`, or a sync. Its changes are in the range as PRs of their own."""
+    def trunk(ref: str) -> bool:
+        return ref in ("dev", "main") or bool(_RELEASE_BRANCH_RE.match(ref))
+
+    return not node["isCrossRepository"] and trunk(node["headRefName"]) and trunk(node["baseRefName"])
+
+
 def fetch_prs(repo: str, numbers: list[int], chunk: int = 50) -> list[PullRequest]:
-    """Merged PRs among `numbers`; release plumbing (dev<->main) is dropped."""
+    """Merged PRs among `numbers`; release plumbing is dropped."""
     owner, name = repo.split("/", 1)
     prs: list[PullRequest] = []
     for start in range(0, len(numbers), chunk):
@@ -502,12 +514,7 @@ def fetch_prs(repo: str, numbers: list[int], chunk: int = 50) -> list[PullReques
                 continue
             if node["state"] != "MERGED":
                 continue
-            plumbing = (
-                not node["isCrossRepository"]
-                and node["headRefName"] in ("dev", "main")
-                and node["baseRefName"] in ("dev", "main")
-            )
-            if plumbing:
+            if is_plumbing(node):
                 continue
             prs.append(
                 PullRequest(

@@ -1,7 +1,7 @@
 # Versioning & Releases (studio)
 
 How version numbers get assigned, where they live, and how the two update
-channels (`stable`, `experimental`) relate to `main`/`dev`. Written up because
+channels (`stable`, `experimental`) relate to `main`, `dev` and the release branches. Written up because
 this isn't obvious from the workflow files alone and is easy to forget
 between releases — refer back here instead of re-deriving it.
 
@@ -27,9 +27,32 @@ Four files carry a `version` field, but they don't all mean the same thing:
 
 **Important:** the release workflows stamp `tauri.conf.json`/`package.json`/`Cargo.toml` with the computed release version *during the CI run only* — that stamp is **not committed back** to the repo. The checked-in versions in these files stay whatever they were (`Cargo.toml` is `0.3.0`, starting the 0.3 line; `tauri.conf.json`/`package.json` still say `0.1.0`, display-only) until someone deliberately bumps them as part of a release PR (see "Bumping minor/major" below). So `git grep version` in this repo will not tell you what's actually been released — check GitHub Releases instead.
 
+## Release branches
+
+A release is cut from `dev` onto a branch of its own, `release/X.Y.Z`, so `dev` can take new work while the release is tested. Only fixes for that release go into it, and it is the only kind of branch `main` accepts.
+
+**Cutting one:**
+1. Check that `studio/src-tauri/Cargo.toml` on `dev` says the release's `X.Y` ("Bumping to a new minor or major version", below), that `main` has been merged back into `dev` (`git log origin/dev..origin/main` lists nothing), and that `dev`'s own CI run on its newest commit is green: GitHub refuses a release branch on a commit without its required checks.
+2. Make `release/X.Y.Z` on that commit: `git push origin <commit>:refs/heads/release/X.Y.Z`.
+3. Move `dev` on to the next version in a PR of its own, with a number the owner picks, so nothing built from `dev` calls itself the release being tested. The release branch never changes that line, so the two don't clash.
+
+**A fix for the release** starts from the release branch and is a PR into it (`gh pr create -B release/X.Y.Z`), with the same checks, review and findings comment as a PR into `dev`. The merge tools take PRs into `dev` only, so this one goes in by hand, one at a time: up to date, required checks green, findings comment finished, then `gh pr merge N --merge --match-head-commit <the commit that was checked>`. Its issue closes then.
+
+**Back into `dev`, right after:** a PR from a new branch off `dev` that merges `origin/release/X.Y.Z` (a merge commit, never a squash or a cherry-pick, so the release notes know the fix has shipped). Its body says `Release note: none`; the fix's own PR carries the note. Never open that PR from the release branch itself: bringing it up to date would merge all of `dev` into the release. A clash solved by hand is reviewed like any change.
+
+A fix that is already on `dev` is the one case for `git cherry-pick -x`, onto a branch off the release branch. The next release would then list it again, so once this one is out, set the `dev` PR's line to `Release note: none (shipped in X.Y.Z)`.
+
+**Trying it:** the experimental build takes the branch as an input (below). While a release is being tested, publish experimental builds from its branch only. A build from `dev` carries the higher number, so whoever installed it would be offered neither the next build of the release nor the release itself.
+
+**Releasing it:** a PR from `release/X.Y.Z` into `main`. Then `main` goes back into `dev` ("Right after each stable release", below), which also brings any fix not yet merged back.
+
+**A patch to a release that is out** (`X.Y.1` while `dev` is on the next minor): make `release/X.Y.1` on the last commit of `release/X.Y.0`, not on `main`, whose merge commit has no checks of its own. Make the fix's branch from `origin/main`, so its PR brings that merge commit along: a PR into `main` must contain all of `main`. When another release is being tested meanwhile, merge `main` into its branch by PR too.
+
+**Rulesets:** `dev-protection` covers `dev` and `release/*`, so a release branch takes PRs only, with `dev`'s required checks, and can't be deleted or force-pushed. `main-protection` requires the check that refuses any other source (`.github/workflows/main_only_from_release.yml`); its job is still called "PR into main comes from dev", for the reason given there.
+
 ## Stable channel — automatic
 
-`.github/workflows/release_stable.yml` fires on every push to `main`. Since `main` is ruleset-protected (PR-only, no direct pushes), every push here really is a `dev` → `main` release-cutover merge — there's no other kind of push that lands on `main`. `.github/workflows/main_only_from_dev.yml` enforces the other half: a PR into `main` from any branch but `dev` fails its required check.
+`.github/workflows/release_stable.yml` fires on every push to `main`. Since `main` is ruleset-protected (PR-only, no direct pushes), every push here really is the merge of a release branch — there's no other kind of push that lands on `main`. `.github/workflows/main_only_from_release.yml` enforces the other half: a PR into `main` from any branch but `release/X.Y.Z` fails its required check.
 
 **Version is auto-computed, no manual entry required:**
 1. Read `Cargo.toml`'s checked-in version, take just the `major.minor` (e.g. `0.1`).
@@ -40,7 +63,7 @@ So a routine merge to `main` just becomes the next patch automatically — `0.1.
 
 The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path.
 
-**No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, docs/pr_rules.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
+**No release with unchecked test steps (#1909).** Before the release PR into `main`, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, docs/pr_rules.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands on the release branch before the release.
 
 **Right after each stable release, check the web analyzer.** The same push to `main` publishes the site (`.github/workflows/deploy_web.yml`), and a failed run leaves the previous site up with no other sign. Check that:
 - the "Deploy Web App to GitHub Pages" run on `main` is green (if it failed on a download, re-run it);
@@ -54,7 +77,7 @@ Published as a real (non-draft, non-prerelease) GitHub Release tagged `v<version
 
 ## Experimental channel — manual, on-demand
 
-`.github/workflows/release_experimental.yml` is `workflow_dispatch`-only — it never fires automatically, not even on push to `dev`. You trigger it by hand whenever you want to publish a build for experimental-channel testing.
+`.github/workflows/release_experimental.yml` is `workflow_dispatch`-only — it never fires automatically, not even on push to `dev`. It builds `dev`, or the release branch its `branch` input names (`release/X.Y.Z`, with the same `X.Y.Z` as the version; anything else is refused). You trigger it by hand whenever you want to publish a build for experimental-channel testing.
 
 **Version entry is currently required, and free-text:**
 - The `version` input asks for "the version this build is heading toward" (e.g. `0.1.2`) — your own guess at what the *next* stable version will eventually be, not a value read from anywhere.
@@ -67,9 +90,9 @@ Published as a **prerelease** named `DoD Studio <version> (experimental)`, with 
 
 ## No tests in the release job: CI's results instead
 
-Neither release workflow runs the tests. Every commit on `dev` and `main` arrives through a PR whose required checks passed, so rerunning them cost 2.5-10 minutes a release for nothing (#915). Instead, a "Require passing CI on this commit" step early in the job runs `.github/scripts/require_ci_passed.py`, which reads the required status checks of the branch's ruleset (`dev` for experimental, `main` for stable) and fails the release, naming each check, unless every one has a passing run by its exact job name:
+Neither release workflow runs the tests. Every commit on `dev` and `main` arrives through a PR whose required checks passed, so rerunning them cost 2.5-10 minutes a release for nothing (#915). Instead, a "Require passing CI on this commit" step early in the job runs `.github/scripts/require_ci_passed.py`, which reads the required status checks of the branch's ruleset (`dev` for experimental, whose ruleset release branches share, `main` for stable) and fails the release, naming each check, unless every one has a passing run by its exact job name:
 
-- **On the commit itself, or on a commit with the same tree.** A stable release builds main's `dev` → `main` merge commit, and CI never runs on main, so its CI is on the merge's second parent (`dev`'s tip) or the PR head. That counts because the rulesets require an up-to-date branch: the merge commit's tree equals the PR head's, and CI's pull_request run tested exactly that tree. A commit no CI run tested (an admin push, say) fails.
+- **On the commit itself, or on a commit with the same tree.** A stable release builds main's merge commit of the release branch, and CI never runs on main, so its CI is on the merge's second parent: the release branch's tip, where the PR into `main` ran it. That counts because the rulesets require an up-to-date branch: the merge commit's tree equals the PR head's, and CI's pull_request run tested exactly that tree. A commit no CI run tested (an admin push, say) fails.
 - **The latest run per commit counts**, so a re-run replaces a failure. `success`, `neutral` and `skipped` pass, as in the rulesets.
 - **It waits** (up to 25 minutes, the workflows' `--timeout`) while a run is still going, e.g. dev's push CI right after a merge.
 
@@ -93,9 +116,9 @@ Matched like the `Release note:` line (case-insensitive, `notes` too, bold or li
 
 **What the script does:**
 1. **Previous tag.** The highest stable `vX.Y.Z` tag on `origin`: for experimental, the latest one (never `experimental-latest`); for stable, the highest one below the version being released (`--before`). Only tags on the remote count, since a local clone can also carry the upstream dod-tools tags (`v0.2.0` .. `v0.10.0`), which are not this project's releases. `--from` overrides it.
-2. **PRs in the range.** Every `Merge pull request #N` merge commit in `<previous tag>..<target>`, not just first-parent ones (so a stable release on `main` reaches the PRs that landed on `dev`, and a PR merged into another PR's branch counts too), plus squash merges (`... (#N)`) on the target's first-parent history. The range works for experimental even though the last stable tag sits on `main`, not `dev`: the release merge's second parent is `dev`'s tip at that release, so everything shipped is excluded. Release plumbing PRs (`dev` → `main` cutovers and `main` → `dev` syncs) are dropped.
+2. **PRs in the range.** Every `Merge pull request #N` merge commit in `<previous tag>..<target>`, not just first-parent ones (so a stable release on `main` reaches the PRs that landed on `dev`, and a PR merged into another PR's branch counts too), plus squash merges (`... (#N)`) on the target's first-parent history. The range works for experimental even though the last stable tag sits on `main`, not `dev`: the release merge's second parent is the release branch's tip, so everything that branch held is excluded, its own fixes too, once `dev` has them by a merge. Release plumbing PRs (`release/X.Y.Z` → `main`, and `dev` → `main` before release branches) are dropped.
 3. **Bodies.** One `gh api graphql` call per 50 PRs reads title, body and labels (`pull-requests: read` on the workflows).
-4. **Output.** The workflow's first line ("On-demand experimental build from `dev` …" / "See assets below to download."), then "What's new" (the summary file, below), then `## New`, `## Fixed`, `## Changed` with `- <note> (#N)` bullets, then a collapsed `<details>` list of every merged PR title, then a "Full diff" compare link.
+4. **Output.** The workflow's first line ("On-demand experimental build from `<branch>` …" / "See assets below to download."), then "What's new" (the summary file, below), then `## New`, `## Fixed`, `## Changed` with `- <note> (#N)` bullets, then a collapsed `<details>` list of every merged PR title, then a "Full diff" compare link.
 
 **A hand-written summary per version.** When `.github/release_notes/<version>.md` exists, its content is printed first under "What's new". The version is the experimental workflow's input without the `-<run number>` (an experimental `0.2.0-57` build reads `0.2.0.md`) or the stable workflow's computed version, so one file serves both the experimental builds heading to a version and its stable release. Write it for a release worth a summary (0.2.0 has one); routine patches need none.
 
@@ -124,7 +147,7 @@ Reports that came in before the symbols did stay as they are. Sentry removes sym
 
 ## Bumping to a new minor or major version
 
-Not automatic on either channel — deliberately a human decision. Edit `studio/src-tauri/Cargo.toml`'s `version` field (e.g. `0.1.0` → `0.2.0`) as part of whatever PR is landing the milestone that justifies it, same as any other code change. The next push to `main` after that lands will have no existing `v0.2.*` tags yet, so `release_stable.yml`'s patch computation naturally starts that new line at `0.2.0`.
+Not automatic on either channel — deliberately a human decision. Edit `studio/src-tauri/Cargo.toml`'s `version` field (e.g. `0.1.0` → `0.2.0`) on `dev`, before the release is cut: right after the previous cut, or as part of whatever PR is landing the milestone that justifies it. Run `python .github/scripts/stamp_lock_version.py --package desktop-studio --version X.Y.0` too, so `Cargo.lock` says the same. The next push to `main` after that lands will have no existing `v0.2.*` tags yet, so `release_stable.yml`'s patch computation naturally starts that new line at `0.2.0`.
 
 ## The app's Windows identity
 
@@ -142,7 +165,7 @@ The owner answered these on the standing question list: auto-detect waits until 
 Right now it asks you to type a version guess every time. It *could* mirror stable's approach — read `dev`'s own `Cargo.toml` major.minor and auto-compute a patch guess the same way (highest existing `v<major>.<minor>.*` tag + 1), making the input optional with that as the default and a manual override still available for a deliberate minor/major signal. The one thing that computation can't know on its own is *intent* — whether the work currently on `dev` is heading toward a patch or a minor/major bump — so it would still occasionally need a manual override, just less often than every single dispatch. Worth doing if the manual entry keeps being a "wait, what number was I on" moment; not worth doing if it rarely comes up. (This would mean editing `release_experimental.yml`, when the owner asks for it.)
 
 **Should a stable release also trigger a matching experimental release, so the experimental channel doesn't fall behind?** No.
-Depends on what "falls behind" means at the moment it happens. Right after a `dev` → `main` merge, `dev` and `main` are usually at the *same commit* (the merge that cut the stable release is the same commit dev was already on) — so re-cutting an experimental release in that exact window would just republish identical code under a different version string. The real risk isn't "the experimental channel is missing what stable has" (it never is, right after a merge) — it's "`experimental-latest` still points at an *older* prerelease build from before that merge," which could look stale to someone checking the experimental channel even though `dev` the branch has already moved on. So the trigger is: cut a fresh experimental release whenever meaningful new work has landed on `dev` *since* the last experimental release — not automatically lockstep with every stable cutover, which would frequently be a same-commit no-op.
+Depends on what "falls behind" means at the moment it happens. Right after a stable release, the last experimental build is usually the *same code* (the release branch it was tested from) — so re-cutting an experimental release in that exact window would just republish identical code under a different version string. The real risk isn't "the experimental channel is missing what stable has" (it never is, right after a merge) — it's "`experimental-latest` still points at an *older* prerelease build from before that merge," which could look stale to someone checking the experimental channel even though `dev` the branch has already moved on. So the trigger is: cut a fresh experimental release whenever meaningful new work has landed on `dev` *since* the last experimental release — not automatically lockstep with every stable cutover, which would frequently be a same-commit no-op.
 
 **Should the installer, the app and the hook DLL be code-signed?** Not now.
 None of them is, so Windows SmartScreen and antivirus can warn, most of all about a DLL loaded into another program. Signing needs a certificate, usually from a paid service with an account in the owner's name (SignPath Foundation signs some open source projects free, but whether it would take a tool that loads a DLL into a game is unchecked), and a newly signed file still gets the SmartScreen warning until enough people have run it. So the README's "If Windows warns you" tells players what the warnings mean instead. Look at it again if warnings start costing players. The updater's files are a separate thing: they are signed with the project's minisign key (`TAURI_SIGNING_PRIVATE_KEY` in the release workflows, `plugins.updater.pubkey` in `tauri.conf.json`), and an update without that signature isn't installed.
