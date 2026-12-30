@@ -67,6 +67,8 @@ mod packet_limit_manager;
 mod panic_log;
 mod patched_route;
 mod pick_paths;
+#[cfg(windows)]
+mod pipe_security;
 mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -124,7 +126,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{launch_demo_preview, send_preview_to_running_game};
+use demo_preview::{launch_demo_preview, preview_hook_dll_missing, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -157,12 +159,17 @@ pub fn run() {
     // starts: copies started together (one per file Explorer opens) then end
     // up in one window (#2051).
     let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
+    let opened_beside = open_files::OpenedBeside::default();
     #[cfg(windows)]
     let open_files_app = match open_files::own_pipe_name()
         .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
         Some(open_files::Launch::Forwarded) => return,
         Some(open_files::Launch::Serving(server) | open_files::Launch::Alone(server)) => {
+            Some(server.serve_into(pending_open_files.clone()))
+        }
+        Some(open_files::Launch::Beside(server)) => {
+            opened_beside.set();
             Some(server.serve_into(pending_open_files.clone()))
         }
         None => None,
@@ -222,6 +229,7 @@ pub fn run() {
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
         .manage(pending_open_files)
+        .manage(opened_beside)
         .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
@@ -323,6 +331,7 @@ pub fn run() {
             analyzer_cmd::load_map_overview,
             capture_batch_cmd::start_capture_batch,
             launch_demo_preview,
+            preview_hook_dll_missing,
             obs_manager::obs_test_connection,
             obs_manager::obs_check_orphan,
             obs_manager::obs_recover_orphan,
@@ -332,6 +341,7 @@ pub fn run() {
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
             watch_in_game::watch_in_game,
+            watch_in_game::watch_hook_dll_missing,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
@@ -524,8 +534,12 @@ pub fn run() {
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            capture_guards::capture_hook_dll_missing,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
+            open_files::take_opened_beside,
+            open_files::stop_taking_open_files,
+            open_files::take_open_files_again,
             dem_open_with::dem_open_with_status,
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,

@@ -567,6 +567,7 @@ fn source_copy_config(export_dir: &Path) -> RenderConfig {
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     }
 }
 

@@ -29,6 +29,7 @@ use native::hlcr::renderer::{
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::{attempt_stream, folder_key};
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
+use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::hlcr::take_writing::leave_out_being_written;
 use native::log_markdown;
 use native::shared::paths::take_key;
@@ -160,21 +161,35 @@ struct RenderJobRuntime {
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
-/// whether its own video was still there when last looked at
-/// (`render_locate::video_in_place`).
+/// what a look at the disk said of it.
 #[derive(Clone, Serialize)]
 pub struct HistoryEntry {
     #[serde(flatten)]
     attempt: RenderAttempt,
+    /// Its own video was still there when last looked at
+    /// (`render_locate::video_in_place`).
     output_exists: bool,
+    /// It can be a render of the take as it was when last looked at
+    /// (`take_recorded::may_be_its_render`). The row lists the others too, as
+    /// the history of that path, but none of them finishes the take (#2365).
+    may_be_its_render: bool,
 }
 
 /// A take's render history. `cloud` is the caller's one check for all its takes.
 pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
-    native::hlcr::take_meta::read_history(std::path::Path::new(take_folder))
+    let take_folder = std::path::Path::new(take_folder);
+    let attempts = native::hlcr::take_meta::read_history(take_folder);
+    // A take with no history needs no look at its files.
+    let recorded = if attempts.is_empty() {
+        None
+    } else {
+        recorded_unix_ms(take_folder)
+    };
+    attempts
         .into_iter()
         .map(|attempt| HistoryEntry {
             output_exists: video_in_place(&attempt, cloud),
+            may_be_its_render: may_be_its_render(&attempt, recorded),
             attempt,
         })
         .collect()
@@ -183,7 +198,12 @@ pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<Hist
 /// The newest finished render of this job's stream whose file is still
 /// there (#438): `(output_path, size)`. A scan stages such a job as Finished
 /// rather than Queued (#70), so Start Render Batch renders only what has no
-/// render yet; Retry queues it again.
+/// render yet; Retry queues it again. Only a render of the take as it is now
+/// counts (`HistoryEntry::may_be_its_render`), so a new recording or another
+/// take where a cleaned-up take was is never staged as rendered (#2365).
+/// Unlike take cleanup (`take_recorded::renders_since_recorded`), this doesn't
+/// drop the renders started before a newer turned-down attempt, so such a take
+/// can scan Finished from an older render and still be kept.
 fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(String, Option<u64>)> {
     history
         .iter()
@@ -192,6 +212,7 @@ fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(Strin
             h.attempt.stream == stream
                 && h.attempt.outcome == RenderOutcome::Finished
                 && h.output_exists
+                && h.may_be_its_render
         })
         .map(|h| {
             let size = h.attempt.output_size_bytes.or_else(|| {
@@ -1217,6 +1238,10 @@ fn spawn_scheduler(
                                 output_size_bytes: None,
                                 stops_short: None,
                                 error: None,
+                                // `record_render_start` names the take (#2316)
+                                // and fills in when it was recorded (#2365).
+                                take: None,
+                                take_recorded_unix_ms: None,
                             };
                             job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.
@@ -1228,6 +1253,7 @@ fn spawn_scheduler(
                             job.history.push(HistoryEntry {
                                 attempt: attempt.clone(),
                                 output_exists: false,
+                                may_be_its_render: true,
                             });
                             attempts_started.push((job.clip.take_folder.clone(), attempt));
                             let job_id = job.id.clone();
@@ -1531,6 +1557,7 @@ async fn scan_and_merge(
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     };
     let new_job_settings = NewJobSettings {
         codec: config.target_codec,

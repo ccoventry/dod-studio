@@ -121,8 +121,29 @@ export const REPAIR_STRINGS = {
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
-    progressWriting: (map, part, parts, pct) => `Writing ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
-    progressChecking: (map, part, parts, pct) => `Checking ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
+    progressWriting: (map, pct) => `Writing ${map}… ${pct}%`,
+    progressChecking: (map, pct) => `Checking ${map}… ${pct}%`,
+    // Several maps are written and checked side by side (#876).
+    progressMaps: (done, parts, pct) => `Writing and checking ${parts} maps: ${done} done… ${pct}%`,
+    // split_job_rows.js: each map's row while it's split (#876).
+    COL_STATUS: 'Status',
+    COL_PROGRESS: 'Progress',
+    COL_SIZE: 'Size',
+    STATUS_WAITING: 'Waiting',
+    statusReading: (pct) => `Reading the demo… ${pct}%`,
+    STATUS_WRITING: 'Writing…',
+    statusChecking: (pct) => `Checking… ${pct}%`,
+    STATUS_FINISHED: 'Finished',
+    statusFailed: (e) => `Failed: ${e}`,
+    STATUS_CANCELLED: 'Cancelled',
+    NOT_WRITTEN: 'not written',
+    sizeMb: (mb) => `${mb} MB`,
+    splitSummary: (wrote, failed, cancelled) => {
+      const parts = [`Wrote ${wrote} demo${wrote === 1 ? '' : 's'}`];
+      if (failed) parts.push(`${failed} failed`);
+      if (cancelled) parts.push(`${cancelled} cancelled`);
+      return `${parts.join(', ')}.`;
+    },
     TITLE: 'Demos With More Than One Map',
     HINT: "A demo that kept recording through a map change holds every map, but viewdemo only shows the first. Tick the maps to keep: each becomes its own demo next to the original, which is never changed.",
     RECURSIVE: 'Include subfolders',
@@ -143,11 +164,8 @@ export const REPAIR_STRINGS = {
     SPLIT_BUTTON: 'Split Checked Maps',
     CANCEL_SPLIT_BUTTON: 'Cancel',
     CANCELLING_SPLIT: 'Cancelling after this step…',
-    cancelledSplit: (n) => n === 0 ? 'Cancelled. Nothing was written.' : `Cancelled after ${n} demo${n === 1 ? '' : 's'}:`,
     SHOW_IN_FOLDER: 'Show in folder',
     NOTHING_TICKED: 'Tick at least one map to split.',
-    wrote: (n) => `Wrote ${n} demo${n === 1 ? '' : 's'}:`,
-    writtenLine: (name, length, mb) => `${name} (${length}, ${mb} MB)`,
     splitFailed: (e) => `Split failed: ${e}`,
     // A Split now's maps left out as under a minute (split_left_out.js,
     // #2368): the end of its done message.
@@ -339,9 +357,31 @@ export const REPAIR_STRINGS = {
     gameRepairEndLog: (name, verdict, elapsed) => `[repair] from the game's notice: ${name}: ${verdict} in ${elapsed}`,
     queueStartLog: (name) => `[repair] queue: repairing ${name}`,
     queueEndLog: (name, elapsed) => `[repair] queue: ${name} swapped for its repair in ${elapsed}`,
+    // The scan of the repaired demo (or its maps) was cancelled or failed:
+    // the original's row stays (queue_swap.js, #1735).
+    queueKept: (name) => `${name} stays in the queue: its repair was saved next to it, but the scan of it did not finish. Press Add its repair on its row to add it.`,
+    queueRepairSplitKept: (name) => `${name} stays in the queue: its repair and its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    // Add its repair: a row whose repair is already saved next to it puts
+    // that file in its place, without repairing again (queue_repair.js).
+    QUEUE_ADD_REPAIR_BUTTON: 'Add its repair',
+    queueAddRepairTitle: (file) => `Put the repair already saved next to this demo (${file}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is repaired again.`,
+    queueAddRepairHead: (name) => `Adding the repair of ${name}`,
+    queueAddRepairDoneLine: (elapsed) => `Done in ${elapsed}: added the repair of 1 demo`,
+    queueAddRepairStartLog: (name) => `[repair] queue: adding the repair already saved next to ${name}`,
+    // A repair refused while a Split or Add its maps of the same demo runs
+    // (queue_repair_hint.js, queue_repair.js).
+    queueRepairBusySplitLog: (name) => `[repair] queue: ${name} not repaired: it is being split or its maps are being added to the queue. Try again once that ends.`,
+    // Its toast, for the game's damaged-demo notice, which has no bar to show the running job.
+    queueRepairBusySplitToast: (name) => `${name} isn't repaired: it is being split or its maps are being added. Try again once that ends.`,
+    queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, its repair not put in its place`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',
     ANALYZER_BUTTON_TITLE: 'Try to cut the damage out and save the repaired demo next to this one (<name>_repaired.dem), then open it. It may not get back everything after the damage. This demo is not changed.',
+    // In place of its buttons while the queue repairs or splits the same demo,
+    // the scan of what that saved included; the Damaged Demos tab's row says the
+    // second one when pressed meanwhile.
+    ANALYZER_QUEUE_BUSY: 'The demo queue is repairing or splitting this demo now. Repair is back here once that ends.',
+    QUEUE_BUSY: 'Not started: the demo queue is repairing or splitting this demo now. Try again once that ends.',
     analyzerDone: (name) => `Repaired, saved as ${name}`,
     // A demo both damaged and multi-map: repair first, then split (#15).
     SPLIT_NEEDS_REPAIR: 'Repair it first: the damage stops a split. Repair & Split does both.',

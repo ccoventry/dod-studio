@@ -16,7 +16,8 @@ use std::path::Path;
 use hl_demo_auditor::repair::repairs_beside;
 
 use crate::demo_maps_scan::whole_split_files;
-use crate::demo_split::{keep_at_least, quick_demo_segments};
+use crate::demo_split::quick_demo_segments;
+use crate::demo_split_run::keep_at_least;
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
