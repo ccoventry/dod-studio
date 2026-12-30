@@ -49,6 +49,8 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         output_size_bytes: Some(7),
         stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     }
 }
 
@@ -87,6 +89,7 @@ fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> Hist
     HistoryEntry {
         attempt: attempt(stream, outcome, path),
         output_exists: exists,
+        may_be_its_render: true,
     }
 }
 
@@ -107,6 +110,24 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
         Some(("E:/out/hud.mov".to_string(), Some(7)))
     );
     assert_eq!(last_finished_output(&history, "other"), None);
+}
+
+/// #2365: a finished render that can't be of the take as it is now is another
+/// recording's at the same path, never this one's; an older one that can be
+/// still counts.
+#[test]
+fn a_render_of_another_take_at_the_same_path_does_not_count() {
+    let mut other = entry("all", RenderOutcome::Finished, "E:/out/other.mov", true);
+    other.may_be_its_render = false;
+    let own = entry("all", RenderOutcome::Finished, "E:/out/own.mov", true);
+    assert_eq!(
+        last_finished_output(std::slice::from_ref(&other), "all"),
+        None
+    );
+    assert_eq!(
+        last_finished_output(&[own, other], "all"),
+        Some(("E:/out/own.mov".to_string(), Some(7)))
+    );
 }
 
 /// A take whose finished render's video had 7 bytes (`attempt`), and that
@@ -329,8 +350,8 @@ fn segment_room_is_planned_only_with_the_setting_on_and_a_short_enough_folder() 
     assert_eq!(PieceRoom::for_batch(true, &[long]), PieceRoom::ClipAlone);
 }
 
-/// A job started after "Resumable renders" was changed mid-batch renders
-/// with the new value, like the export folders (#1430).
+/// A job started after "Resumable renders" or "Colours" (#2128) was changed
+/// mid-batch renders with the new value, like the export folders (#1430).
 #[test]
 fn a_job_started_after_the_setting_changes_gets_the_new_value() {
     let manager = RenderManager::new();
@@ -345,13 +366,19 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         thread_share: 1,
         clip_tag: None,
         resumable: handles.resumable.is_on(),
+        colours: handles.colours.now(),
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
     };
     let config = RenderConfig::default();
-    assert!(job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
+    let before = job_config(&config, &jobs[0], per_job(&handles));
+    assert!(before.resumable_renders);
+    assert_eq!(before.colours, RenderColours::Untagged);
     manager.resumable().saved(false);
-    assert!(!job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
+    manager.colours().saved("bt709");
+    let after = job_config(&config, &jobs[0], per_job(&handles));
+    assert!(!after.resumable_renders);
+    assert_eq!(after.colours, RenderColours::Bt709);
     assert!(
         config.resumable_renders,
         "the batch's own config is not what decides"
@@ -376,6 +403,7 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             thread_share: 3,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: live.clone(),
             segment_runners: Default::default(),
         },
@@ -1009,6 +1037,7 @@ async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
             thread_share: 1,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
         };
@@ -1605,6 +1634,7 @@ fn new_take(folder: &str) -> ScannedTake {
         history: Vec::new(),
         finished_output: None,
         take_fps: None,
+        recorded_unix_ms: None,
     }
 }
 
@@ -2570,6 +2600,7 @@ fn a_take_with_only_its_batchs_rate_renders_at_it() {
             thread_share: 1,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
         };

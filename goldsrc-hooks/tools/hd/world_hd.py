@@ -74,8 +74,9 @@ def main():
             jobs.setdefault(key, (name, w, h, idx, pal))
     todo = {k: v for k, v in jobs.items()
             if not C.built(os.path.join(out_dir, k + ".tga"), C.pot(v[1] * 4), C.pot(v[2] * 4))}
-    print(f"{len(jobs)} unique textures across {len(maps)} map(s), {len(todo)} still to build"
-          + (f" ({len(blank)} blank placeholder(s) skipped)" if blank else ""))
+    print(f"{C.counted(len(jobs), 'unique texture', 'unique textures')} across "
+          f"{C.counted(len(maps), 'map', 'maps')}, {len(todo)} still to build"
+          + (f" ({C.counted(len(blank), 'blank placeholder', 'blank placeholders')} skipped)" if blank else ""))
 
     masks = {}
 
@@ -112,7 +113,7 @@ def main():
         C.save_output(img, os.path.join(out_dir, key + ".tga"))
 
     done = S.upscale_batches(work, style, todo, prepare, finish)
-    print(f"wrote {done} replacement(s) to {out_dir}")
+    print(f"wrote {C.counted(done, 'replacement', 'replacements')} to {out_dir}")
 
 
 if __name__ == "__main__":
