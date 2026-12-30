@@ -94,7 +94,7 @@ jobs:
 
       # The release body: the `Release note:` lines of the PRs merged since
       # the latest stable vX.Y.Z tag, grouped New / Fixed / Changed, then every
-      # PR title (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
+      # PR title if they fit (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
       # From the latest stable tag, never experimental-latest or an older one,
       # so the notes say what this build has that the stable channel lacks.
       # `--since-experimental` opens them with what is new since the current

@@ -114,7 +114,7 @@ jobs:
 
       # The release body: the `Release note:` lines of the PRs merged since
       # the previous stable vX.Y.Z tag (the highest one below this version),
-      # grouped New / Fixed / Changed, then every PR title
+      # grouped New / Fixed / Changed, then every PR title if they fit
       # (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
       # `.github/release_notes/<version>.md`, when it exists, comes first.
       # This early so a failure costs seconds, not a build.
