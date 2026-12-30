@@ -419,7 +419,8 @@ def render(
     else:
         out += _notes_lines(prs, "##")
         if noted == 0 and not (summary and summary.strip()):
-            out += ["No release notes were written for these changes; the full list is below.", ""]
+            below = "; the full list is below" if with_titles else ""
+            out += [f"No release notes were written for these changes{below}.", ""]
         if with_titles:
             out.append(f"<details><summary>All {len(ordered)} pull requests</summary>")
             out.append("")

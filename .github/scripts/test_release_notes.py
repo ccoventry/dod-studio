@@ -3,6 +3,8 @@
     python -m unittest discover -s .github/scripts -p "test_*.py"
 """
 
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -467,6 +469,34 @@ class Fit(unittest.TestCase):
         prs = [PullRequest(n, "t", "Release note: Fixed: " + "n" * 300) for n in range(1000, 1500)]
         with self.assertRaisesRegex(SystemExit, "shorten the longest notes"):
             self.body(prs)
+
+    def test_a_list_that_is_left_out_is_not_pointed_at(self):
+        prs = [PullRequest(2, "Internal", "Release note: none")]
+        self.assertIn("the full list is below", render(prs, "o/r", "v0.2.0", "abc"))
+        self.assertNotIn("below", render(prs, "o/r", "v0.2.0", "abc", with_titles=False))
+
+    def test_main_writes_only_notes_that_fit(self):
+        import release_notes as rn
+
+        def run(note, out):
+            prs = [PullRequest(n, "t" * 200, "Release note: Fixed: " + note) for n in range(1000, 1500)]
+            stderr = io.StringIO()
+            with mock.patch.object(rn, "git", return_value="deadbeef"), \
+                    mock.patch.object(rn, "range_subjects", return_value=([], [])), \
+                    mock.patch.object(rn, "fetch_prs", return_value=prs), \
+                    contextlib.redirect_stderr(stderr):
+                rn.main(["--from", "v0.2.0", "--target", "T", "--repo", "o/r", "--output", str(out)])
+            return stderr.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fits, too_long = Path(tmp) / "fits.md", Path(tmp) / "too_long.md"
+            self.assertIn("without the list of pull requests", run("n" * 100, fits))
+            text = fits.read_text(encoding="utf-8")
+            self.assertLessEqual(len(text), MAX_BODY_CHARS)
+            self.assertNotIn("ttt", text)
+            with self.assertRaises(SystemExit):
+                run("n" * 300, too_long)
+            self.assertFalse(too_long.exists())
 
     def test_the_limit_leaves_room_under_githubs(self):
         self.assertLess(MAX_BODY_CHARS, 125_000)
