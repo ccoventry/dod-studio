@@ -430,7 +430,16 @@ fn watch(seconds: &AtomicU32) {
         let count = HEARTBEAT.load(Ordering::Relaxed);
         let loads = LOAD_STEPS.load(Ordering::Relaxed);
         match state.step(count, loads, epoch.elapsed(), watched_threshold(seconds)) {
-            Event::Nothing => {}
+            Event::Nothing => {
+                if state.reported
+                    && let Some(label) = notice.still_hung(
+                        epoch.elapsed().saturating_sub(state.since),
+                        crate::events::studio_connected(),
+                    )
+                {
+                    crate::events::send(&label);
+                }
+            }
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
                 // not a freeze, and dbghelp can't write two dumps at once.

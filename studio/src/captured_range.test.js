@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { carryCapturedRange, changedSinceCapture, killRangeOf } from './captured_range.js';
 import { applyCaughtUpBatch } from './batch_catch_up.js';
+import { takesPlace } from './batch_highlights.js';
 import { createDispatches } from './capture_pane_logic.js';
 import { moveWork } from './covered_demo_work.js';
 import { stateHtml } from './highlight_card.js';
@@ -64,6 +65,28 @@ describe('a Kill Range changed since the capture', () => {
     expect(word(highlight({ status: 'Captured', end_index: 1 }))).toBe('');
     setStatusByHand(streak, 'Captured');
     expect(word(streak)).toBe('');
+  });
+
+  it('goes by the kills of the highlight that took its place while the batch ran', () => {
+    // A repair found a kill in front and put a new highlight in the queue (#1735).
+    const swapped = (original, { before, range }) => {
+      const dispatches = createDispatches();
+      dispatches.add({ sessionId: 's', streaks: [original], demoPaths: [PATH] });
+      dispatches.sent({ session_id: 's' });
+      Object.assign(original, before);
+      const repaired = highlight({ kills: [[50, 0.5, 'K98'], ...KILLS], ...range });
+      takesPlace({ from: original, to: repaired, piece: { path: PATH }, ...range });
+      markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0] }, dispatches.of('s'), {});
+      return repaired;
+    };
+    const sent = { start_index: 0, end_index: 1 };
+    const repaired = swapped(highlight(sent), { range: { start_index: 1, end_index: 2 } });
+    expect([repaired.status, repaired.capturedRange, word(repaired)]).toEqual(['Captured', { start: 1, end: 2 }, '']);
+    repaired.end_index = 4;
+    expect(changedSinceCapture(repaired).title).toContain('kills 2–3');
+    // Changed before the repair ended: which kills the take has isn't known.
+    const wider = swapped(highlight(sent), { before: { end_index: 2 }, range: { start_index: 1, end_index: 3 } });
+    expect([wider.status, wider.capturedRange, word(wider)]).toEqual(['Captured', undefined, '']);
   });
 
   it('names one kill as one', () => {

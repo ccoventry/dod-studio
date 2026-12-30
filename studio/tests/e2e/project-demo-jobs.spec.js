@@ -4,8 +4,8 @@
 import { test, expect, waitForBoot } from './fixtures.js';
 
 const GIB = 1024 ** 3;
-const SPLIT_REFUSED = '"two_maps.dem" is being split: this project stays open until the split ends.';
-const REPAIR_REFUSED = '"damaged.dem" is being repaired: this project stays open until the repair ends.';
+const SPLIT_REFUSED = '"two_maps.dem" is being split or its maps are added: this project stays open until that ends.';
+const REPAIR_REFUSED = '"damaged.dem" is being repaired or its repair is added: this project stays open until that ends.';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript((gib) => {

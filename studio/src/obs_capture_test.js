@@ -15,6 +15,7 @@ import {
 import { batchSettingsPayload, isCaptureRunning } from './capture_pane.js';
 import { runObsConnectionTest, launchObsAndRetry } from './obs_connection_ui.js';
 import { isObsConnected } from './obs_status.js';
+import { hookDllRefusal } from './hook_dll_check.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { setObsTestBatch } from './obs_test_flag.js';
 import { numberField } from './number_field.js';
@@ -25,6 +26,7 @@ import {
   gameCell, FRAME_TIMES_ON, FRAME_TIMES_OFF,
 } from './obs_capture_test_logic.js';
 import { fileNameOf } from './path_display.js';
+import { placesNow } from './place_names.js';
 
 /** How long after the batch's last status line its takes may still arrive. */
 const TAKES_GRACE_MS = 5000;
@@ -109,6 +111,9 @@ export function createObsCaptureTest({ getState, persist }) {
   // the test can't run, or null.
   const precheck = async () => {
     if (isCaptureRunning()) return STRINGS.OBS_TEST.BATCH_RUNNING;
+    // Ahead of OBS, Steam and the test clip, none of which a batch refused for its hook DLL needs (#2409).
+    const noHookDll = await hookDllRefusal();
+    if (noHookDll) return noHookDll;
     step(STRINGS.OBS_TEST.CHECKING_OBS);
     await runObsConnectionTest({ auto: true, setUp: false });
     if (!isObsConnected() && !(await launchObsAndRetry())) return STRINGS.OBS_TEST.OBS_NOT_CONNECTED;
@@ -238,7 +243,7 @@ export function createObsCaptureTest({ getState, persist }) {
     setRunning(true);
     const refusal = await precheck();
     if (refusal) {
-      showResult([refusal], 'error');
+      showResult([placesNow(refusal)], 'error');
       setRunning(false);
       return false;
     }

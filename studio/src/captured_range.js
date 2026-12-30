@@ -10,6 +10,7 @@
 // while Studio was closed, or no longer holds its take's kills: its range is not known,
 // never a difference.
 
+import { killsSentFor } from './batch_highlights.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
 
@@ -49,6 +50,17 @@ export function noteCapturedRange(streak, range) {
   if (range) streak.capturedRange = range;
   else delete streak.capturedRange;
   return !sameRange(before, earlierRange(streak));
+}
+
+/** `range`, the Kill Range a batch was sent with, in the kills of `streak`: when it took the
+ *  place of the highlight sent (batch_highlights.js), its kills can be numbered another way.
+ *  Null when the kills found there are more or fewer: two highlights joined into one, or a
+ *  range changed before the swap. */
+export function rangeSentFor(streak, range) {
+  const now = killsSentFor(streak);
+  if (!now || !range) return range;
+  const { start_index: start, end_index: end } = now;
+  return end - start === range.end - range.start ? { start, end } : null;
 }
 
 /** Gives `to` the range `from`'s take has, as its status moves there. `at` is where
