@@ -29,6 +29,7 @@
 //!   grouped.
 
 pub mod bundle;
+mod code_page;
 pub mod console_log;
 pub mod console_secrets;
 pub mod crash_notices;

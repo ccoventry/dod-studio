@@ -584,17 +584,6 @@ fn demos_are_found_in_subfolders_and_nothing_else_is() {
     assert_eq!(found, vec!["two.DEM", "one.dem"]);
 }
 
-#[test]
-fn a_test_made_demo_is_not_listed() {
-    let dir = Scratch::new("demo_rename_test_made");
-    std::fs::create_dir_all(dir.join("dstest")).unwrap();
-    for f in ["match_split1_anzio.dem", "dstest_a.dem", "dstest/b.dem"] {
-        std::fs::write(dir.join(f), b"").unwrap();
-    }
-    let found: Vec<String> = demos_in(&dir).iter().map(|p| file_name(p)).collect();
-    assert_eq!(found, vec!["match_split1_anzio.dem"]);
-}
-
 /// The original an in-place convert kept is never listed, so never
 /// renamed apart from its converted demo (#1553).
 #[test]

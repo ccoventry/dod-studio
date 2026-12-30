@@ -74,6 +74,36 @@ export async function takeOpenFiles() {
     });
 }
 
+/** Whether this window opened beside another Studio window that did not take
+ *  its files (#2080, opened_beside.js); true at most once. */
+export async function takeOpenedBeside() {
+  return invoke("take_opened_beside")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_opened_beside):", err);
+      return false;
+    });
+}
+
+/** Tells the backend Studio is closing, so a file opened from Explorer from
+ *  now on opens in a new window rather than in this one, which is about to
+ *  go (#2080). Best-effort: a failure only leaves that short gap, so it is
+ *  logged to the console and the close goes on. */
+export async function stopTakingOpenFiles() {
+  return invoke("stop_taking_open_files")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_taking_open_files):", err);
+    });
+}
+
+/** Undoes stopTakingOpenFiles() when a close leaves Studio open after all, so
+ *  files opened from Explorer open in this window again (#2080, #2012). */
+export async function takeOpenFilesAgain() {
+  return invoke("take_open_files_again")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_open_files_again):", err);
+    });
+}
+
 /** The `.dodstudio` name a just-loaded `.json` project could switch to
  *  (#528, project_convert.js), or null when there's nothing to offer or the
  *  check failed. */
@@ -162,6 +192,28 @@ export async function scanDirectory(scanId, scanPaths, known = [], workers = und
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');
       throw err;
+    });
+}
+
+/** For each of `demos` (outside_copies.js's), in order, the other files of its recording
+ *  that Studio knows of (#1584); null when that couldn't be asked. No toast: only a hint
+ *  goes missing. */
+export async function otherDemoCopies(demos, opened) {
+  return invoke("other_demo_copies", { demos, opened })
+    .catch((err) => {
+      console.error("IPC Execution Error (other_demo_copies):", err);
+      return null;
+    });
+}
+
+/** The demos of the match of the demo at `path` that Studio knows of (#1584): its HLTV
+ *  demos, or for an HLTV demo the POV ones; `loads`: the map loads it goes through. Each `{ path, files }`, `files` all of that
+ *  recording and `path` null for one not to be offered; null when that couldn't be asked. No toast: only a hint goes missing. */
+export async function matchDemosOf(path, isHltv, loads) {
+  return invoke("match_demos_of", { path, isHltv, loads })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demos_of):", err);
+      return null;
     });
 }
 
@@ -640,12 +692,12 @@ export async function takePovOwnSprayNotice() {
 }
 
 /** The settings values this version couldn't read, as paths into the
- *  settings file: the list once after the load, then empty (#1623). */
-export async function takeUnreadSettingsNotice() {
-  return invoke('take_unread_settings_notice')
+ *  settings file (#1623), or null when it couldn't be asked. */
+export async function unreadSettingsPaths() {
+  return invoke('unread_settings_paths')
     .catch((err) => {
-      console.error("IPC Execution Error (take_unread_settings_notice):", err);
-      return [];
+      console.error("IPC Execution Error (unread_settings_paths):", err);
+      return null;
     });
 }
 
@@ -920,6 +972,39 @@ export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
     });
 }
 
+/** The refusal a capture batch with these paths would get for a missing hook
+ *  DLL, or null when it's found (capture_guards.rs, #2409). Resolves null
+ *  when the check itself fails: the batch's own guard still refuses. */
+export async function hookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("capture_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Watch in Game's refusal for a missing hook DLL with these paths, or null
+ *  when it's found (watch_in_game.rs, #2409). Resolves null when the check
+ *  itself fails: the watch's own plan still refuses. */
+export async function watchHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("watch_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Launch Preview's refusal for a missing hook DLL with these paths, or
+ *  null when it's found (demo_preview.rs, #2409). Resolves null when the
+ *  check itself fails: the preview's own commands still refuse. */
+export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })
@@ -966,7 +1051,7 @@ export async function launchObs() {
 
 /** Configuration's Test OBS Connection (#147): connects with `settings`
  *  (`{ host, port, password, gameWidth, gameHeight, obsCaptureFps,
- *  obsRecordingQuality }`) and resolves the report. Rejects with the
+ *  obsRecordingQuality, setUp }`) and resolves the report. Rejects with the
  *  backend's reason, which the panel shows. */
 export async function obsTestConnection(settings) {
   return invoke("obs_test_connection", settings)
@@ -1184,11 +1269,11 @@ export async function takeCaptureStates(takeFolders) {
     });
 }
 
-/** The project's rendered videos (#1264): where each of `paths` is now, in
- *  order, the path itself, the same file name found in a render export
- *  folder, or null when missing. Resolves to null when the lookup failed. */
-export async function locateRenderedVideos(paths) {
-  return invoke("locate_rendered_videos", { paths })
+/** Where each of the project's rendered `videos` (`videoToLocate`) is now (#1264),
+ *  in order: its own path, the file of its name in a render export folder that is
+ *  it, or null when missing. Resolves to null when the lookup failed. */
+export async function locateRenderedVideos(videos) {
+  return invoke("locate_rendered_videos", { videos })
     .catch((err) => {
       console.error("IPC Execution Error (locate_rendered_videos):", err);
       return null;
@@ -1898,6 +1983,15 @@ export async function localGitBranch() {
 export async function hookDllOverrideAllowed() {
   return invoke("hook_dll_override_allowed").catch((err) => {
     console.error("IPC Execution Error (hook_dll_override_allowed):", err);
+    return false;
+  });
+}
+
+/** Whether this build has the Demo Auditor (auditor_build.rs): one made on
+ *  this PC. Best-effort: false on error, which only keeps the page shut. */
+export async function demoAuditorAllowed() {
+  return invoke("demo_auditor_allowed").catch((err) => {
+    console.error("IPC Execution Error (demo_auditor_allowed):", err);
     return false;
   });
 }

@@ -303,7 +303,7 @@ pub(super) async fn render_segment(
         clip: &job.clip,
         plan: render.plan,
         segment,
-        picture_filter: job.picture_filter,
+        picture_filter: job.picture_filter.as_deref(),
         encode: render.encode,
         threads,
         out_file: &held.partial,
@@ -314,7 +314,7 @@ pub(super) async fn render_segment(
         index: segment.index,
     };
     match run_to_end(job, args, &job.take_folder, Some(to), Some(&stop)).await {
-        RunEnd::Succeeded { last_frame } => {
+        RunEnd::Succeeded { last_frame, .. } => {
             let container = count_frames(&held.partial, render.encode.file_ext);
             if let FrameCheck::Short(frames) = check_frames(container, last_frame, segment.frames) {
                 remove_partial_output(&held.partial).await;

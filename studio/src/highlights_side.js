@@ -14,6 +14,7 @@ import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { wrapAtUnderscores } from './demo_card.js';
 import { setDetailLook, tickShownForCapture, untickAgain } from './detail_pane.js';
 import { refreshLaunchGuard } from './capture_pane.js';
+import { createBetterCopyNotice } from './better_copy_notice.js';
 import { follow } from './follow.js';
 import { createHighlightLines } from './highlight_line.js';
 import { createHighlightsFoot } from './highlights_foot.js';
@@ -71,13 +72,14 @@ function greyWhileSending(review) {
 }
 
 /**
- * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), and
- *   the Clips page's openClips(pick) and what it knows of the capture batch, `batch`
- *   (clips_page.js).
+ * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), copies
+ *   (queue_covered_demos.js) for a demo with a better copy, addDemos(paths), which scans
+ *   them into the project, and the Clips page's
+ *   openClips(pick) and what it knows of the capture batch, `batch` (clips_page.js).
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   side is already that way.
  */
-export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch, openClips }) {
+export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, addDemos, batch, openClips }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
   // The demos listed and what their list is called.
@@ -85,7 +87,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
   // streak -> its clip, per demo, for those the Clips page lists; read again before
   // each draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
-  const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips });
+  const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips, addDemos });
 
   const clipsOf = (demo) => {
     if (!clips.has(demo)) clips.set(demo, new Map(collectClips([demo], getTakeIndex()).map((clip) => [clip.streak, clip])));
@@ -148,10 +150,15 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
     const more = button('highlights-control highlights-more', '⋯', { onClick: (e) => openMenu(more, { menu, byKey: e.detail === 0 }) });
     more.setAttribute('aria-haspopup', 'menu');
     header.append(words, review, more);
-    pane.prepend(header);
-    undo.push(() => header.remove(), greyWhileSending(review));
+    const better = createBetterCopyNotice(copies, {
+      focusAfter: () => review.focus({ preventScroll: true }),
+      onFilled: (saysDamage) => pane.classList.toggle('highlights-says-damage', saysDamage),
+    });
+    pane.prepend(header, better.node);
+    undo.push(better.stop, () => [header, better.node].forEach((node) => node.remove()), () => pane.classList.remove('highlights-says-damage'), greyWhileSending(review));
     return ({ demos, name, whole }) => {
       header.hidden = demos.length === 0;
+      better.fill(demos);
       if (!demos.length) return;
       title.textContent = name;
       wrapAtUnderscores(title);

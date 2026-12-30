@@ -195,7 +195,7 @@ fn obs_session_messages_match_their_original_inline_text() {
 #[test]
 fn obs_log_lines_match_their_original_inline_text() {
     assert_eq!(
-        obs_profile_switched("[DoD-Studio]"),
+        obs_setup::profile_switched("[DoD-Studio]"),
         "🎬 **OBS** — switched to profile `[DoD-Studio]` (restored afterwards)."
     );
     assert_eq!(

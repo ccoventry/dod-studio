@@ -65,7 +65,8 @@ const PAGE_GROUPS = [
 const NEW_TAB_ICON = 'M4 6h16v12H4zM8 10l3 2-3 2M13 15h4';
 
 /**
- * The sidebar for the window's top tabs, `[{ nav, label }]`: `{ groups, foot }`.
+ * The sidebar for the window's top tabs, `[{ nav, label, off }]`: `{ groups, foot }`.
+ * A page whose tab is switched off in this version is `off` too (page_off.js).
  * A tab no page opens goes at the end of Tools under its own name, so one added
  * to the bar can't go missing here.
  */
@@ -74,7 +75,12 @@ export function shellPages(tabs) {
   const extra = tabs
     .filter((tab) => !known.has(tab.nav))
     .map((tab) => ({ id: tab.nav, label: tab.label, opens: { nav: tab.nav }, icon: NEW_TAB_ICON }));
-  const groups = PAGE_GROUPS.map((g) => (g.label === GROUPS.TOOLS ? { ...g, pages: [...g.pages, ...extra] } : g));
+  const off = new Set(tabs.filter((tab) => tab.off).map((tab) => tab.nav));
+  const groups = PAGE_GROUPS.map((g) => ({
+    ...g,
+    pages: [...g.pages, ...(g.label === GROUPS.TOOLS ? extra : [])]
+      .map((page) => (off.has(page.opens.nav) ? { ...page, off: true } : page)),
+  }));
   return { groups, foot: [HELP_PAGE, SETTINGS_PAGE] };
 }
 

@@ -216,14 +216,12 @@ fn file_name(path: &Path) -> String {
 /// the original an in-place convert kept beside its converted demo
 /// (`protocol47_files::kept`, #1553): it is that recording again, and its
 /// `_p47` name is what ties it to the converted one, so it is renamed with
-/// that one instead. Never a test-made demo (`test_demos`): a new name would
-/// lose the prefix that tells it from a player's. Nor one Studio writes for a
-/// batch: the batch still plays it, and the clean-up knows it by its name.
+/// that one instead. Nor one Studio writes for a batch: the batch still plays
+/// it, and the clean-up knows it by its name.
 pub fn demos_in(folder: &Path) -> Vec<PathBuf> {
     let mut demos = crate::sys::folder_walk::Walker::new()
         .skip_system_folders()
         .demos(folder);
-    crate::test_demos::leave_out(folder, &mut demos);
     demos.retain(|demo| !crate::shared::paths::is_studio_demo_filename(&file_name(demo)));
     crate::patch::protocol47_files::kept::without_kept_originals(demos).0
 }

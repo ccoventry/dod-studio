@@ -4,7 +4,7 @@ import { pruneTakeIndex, markBlockCaptured, resolveTake } from './take_index.js'
 import { attachCaptures, capturesToSave, recordCapture } from './take_record.js';
 import {
   rendersOf, recordRender, recordTakeFolderRenders, attachRenders, rendersToSave, carryRenders,
-  projectRenderedVideos, existingVideos, relocateRender, movedFromOf, forgetRender, unforgetRender,
+  projectRenderedVideos, withoutTakenNames, existingVideos, relocateRender, movedFromOf, forgetRender, unforgetRender,
 } from './take_renders.js';
 import * as before1085Renders from './test_fixtures/take_renders_before_1085.js';
 import * as before1264Index from './test_fixtures/take_index_before_1264.js';
@@ -205,6 +205,23 @@ describe('projectRenderedVideos (the whole-project export list)', () => {
     expect(projectRenderedVideos(index).map((v) => v.takeKey)).toEqual(['dated', 'a', 'b']);
   });
 
+  it('withoutTakenNames leaves a file name two renders share to the newest one', () => {
+    const video = (takeKey, started, output_path, stream = 'all') => ({ takeKey, started_unix_ms: started, stream, output_path });
+    const other = video('old', 5, 'D:/v/other.mov');
+    const newest = video('new', 30, 'd:\\v\\CLIP.mov');
+    // `old` was rendered at 1 and again at 2 to a name its video had left, and
+    // then `new` got that name: a file with no tag there is `new`'s.
+    expect(withoutTakenNames([
+      video('old', 1, 'D:/v/clip.mov'), video('old', 2, 'D:/v/clip.mov'), other, newest,
+    ])).toEqual([
+      { ...video('old', 2, 'D:/v/clip.mov'), name_taken: true }, other, newest,
+    ]);
+    // The one take rendered again: its older video was replaced, not lost.
+    expect(withoutTakenNames([
+      video('a', 1, 'D:/v/clip.mov'), video('a', 2, 'D:/v/clip.mov'),
+    ])).toEqual([video('a', 2, 'D:/v/clip.mov')]);
+  });
+
   it('existingVideos keeps the found ones at their current paths', () => {
     const videos = [{ output_path: 'a' }, { output_path: 'b' }, { output_path: 'c' }];
     expect(existingVideos(videos, ['a', null, 'E:/moved/c'])).toEqual([{ output_path: 'a' }, { output_path: 'E:/moved/c' }]);
@@ -275,6 +292,12 @@ describe('relocateRender (#1442)', () => {
     before1085Renders.attachRenders(old, JSON.parse(json).takeRenders);
     expect(before1085Renders.rendersOf(old, KEY)[0].output_path).toBe('E:/sorted/a.mov');
     expect(before1085Renders.rendersToSave(old)[KEY][0].moved_from).toEqual(['D:/exports/clip_1.mov']);
+  });
+
+  it('keeps where a video that ends before its take stops, once the take is gone', () => {
+    const index = { [KEY]: [FIRST] };
+    recordRender(index, KEY, finished(1, { stops_short: { frames: 70, of: 120 } }));
+    expect(rendersOf(loadProject(saveProject(index, new Set([FIRST]))), KEY)[0].stops_short).toEqual({ frames: 70, of: 120 });
   });
 
   it('keeps a fingerprint the render recorded through a save and load', () => {

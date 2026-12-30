@@ -46,6 +46,12 @@ export function isDamagedDemo(demo) {
   return demo?.damage != null;
 }
 
+/** Whether a queued demo's connection stall stops it outside DoD Studio
+ *  (#2297) and nothing else is wrong with it: Repair first puts it right. */
+export function isStalledDemo(demo) {
+  return Number.isFinite(demo?.stall_stop_secs) && !isDamagedDemo(demo);
+}
+
 /** `{ pct, text }` for one RepairProgress: pct 0-100, whole numbers. */
 export function repairProgressView(p) {
   const pct = Math.max(0, Math.min(100, Math.round((p?.fraction || 0) * 100)));
