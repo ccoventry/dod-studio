@@ -29,8 +29,9 @@ class CodeScanTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"cron:", triggers)), 1)
         self.assertRegex(triggers, r'cron: "\d+ \d+ \* \* [0-6]"')
 
-    def test_it_caches_no_database(self):
+    def test_it_saves_nothing_to_the_actions_cache(self):
         self.assertRegex(self.text, r"(?m)^      CODEQL_OVERLAY_DATABASE_MODE: none$")
+        self.assertRegex(self.text, r"(?m)^          trap-caching: false$")
 
     def test_it_scans_dev_and_files_the_results_under_dev(self):
         checkout = self.text.split("uses: actions/checkout@", 1)[1].split("\n      - ", 1)[0]

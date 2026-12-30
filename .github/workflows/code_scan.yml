@@ -40,9 +40,10 @@ jobs:
       contents: read
       security-events: write # to file the results
     env:
-      # A run belongs to main, so CodeQL may take it for a base that PR scans
-      # start from and cache its database. No PR scan exists to read that, and it
-      # would push dev's Rust caches out.
+      # A run belongs to main, so CodeQL would cache its database and its
+      # extraction results for PR scans to start from. No PR scan exists to read
+      # them, and they would push dev's Rust caches out. This turns off the
+      # first, `trap-caching: false` below the second.
       CODEQL_OVERLAY_DATABASE_MODE: none
     strategy:
       # One language's failure doesn't stop the others.
@@ -90,6 +91,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
+          trap-caching: false
           config: |
             paths-ignore:
               - '**/tests/**'
