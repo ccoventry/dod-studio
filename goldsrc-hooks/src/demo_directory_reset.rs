@@ -70,12 +70,14 @@
 //!
 //! ## When it installs
 //!
-//! `Core.dll` loads at the first `viewdemo`, whose reader is new; [`poll`]
-//! looks it up each frame, as `fast_load` does, so the patch is in long before
-//! a second load. Two loads in one command buffer (`viewdemo a; viewdemo b` on
-//! one line, an alias, a cfg) both run before that first `poll`, so `b` still
-//! reads with `a`'s count when `a` had a directory; Studio never loads that way
-//! (each load is a frame apart or more), and `fast_load` has the same window.
+//! `Core.dll` loads inside the first `viewdemo`, which reads the demo's
+//! directory in that same command: too late for the section count of a cut-off
+//! demo played first. So [`before_viewdemo`], which `demo_reload`'s wrapper of
+//! the command calls, loads it from the game's folder a moment earlier and
+//! patches it; the game's own load then finds it there. [`poll`] looks each
+//! frame too, for a `viewdemo` that ran before the command was wrapped (its
+//! first cut-off demo then plays as in the stock game) and for a `Core.dll`
+//! that was loaded again.
 //! Every engine build is patched, 7561 included (its `Core.dll` matches the
 //! pre-Anniversary signature, at `+0x752c`):
 //! `tools/verify_demo_directory_reset_offsets.py` checks all three.
@@ -167,6 +169,13 @@ fn stub(build: &Build, resume_slot: usize) -> Vec<u8> {
     code
 }
 
+/// [`BOGUS_COUNT`] with [`SECTIONS`] in it.
+fn raised_count() -> [u8; 6] {
+    let mut code = BOGUS_COUNT;
+    code[COUNT_IN_IT..].copy_from_slice(&SECTIONS.to_le_bytes());
+    code
+}
+
 /// Makes the "bogus" path at `at` count to [`SECTIONS`] instead of 2.
 ///
 /// # Safety
@@ -176,6 +185,10 @@ fn stub(build: &Build, resume_slot: usize) -> Vec<u8> {
 unsafe fn raise_section_count(at: usize) -> Result<(), String> {
     // Safety: the caller's; six bytes of that function.
     let present = unsafe { std::slice::from_raw_parts(at as *const u8, BOGUS_COUNT.len()) };
+    if present == raised_count() {
+        // Put in before, and only the jump was lost since.
+        return Ok(());
+    }
     if present != BOGUS_COUNT {
         return Err(format!("expected {BOGUS_COUNT:02x?}, found {present:02x?}"));
     }
@@ -256,7 +269,32 @@ fn core_dll() -> usize {
     0
 }
 
-/// Installs the patch when `Core.dll` is loaded and doesn't have it. Runs
+/// Loads the game's own `Core.dll`, as the `viewdemo` about to run does. It
+/// stays loaded, as it does in the stock game once a demo has played.
+#[cfg(target_arch = "x86")]
+fn load_core_dll() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+    let path = crate::game_folder::game_root().join("Core.dll");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // Safety: a NUL-terminated path that lives through the call. A file that
+    // isn't there loads nothing, and `poll` patches whichever the game loads.
+    unsafe { LoadLibraryW(wide.as_ptr()) };
+}
+
+#[cfg(not(target_arch = "x86"))]
+fn load_core_dll() {}
+
+/// Has the patches in before a `viewdemo` reads its demo; the engine's thread,
+/// right before the game's own command.
+pub fn before_viewdemo() {
+    if ENABLED.load(Ordering::Relaxed) && core_dll() == 0 {
+        load_core_dll();
+    }
+    poll();
+}
+
+/// Installs the patches when `Core.dll` is loaded and doesn't have them. Runs
 /// every frame from `commands::poll`: a module lookup, and a one-byte read
 /// once the patch is in.
 pub fn poll() {
@@ -264,7 +302,7 @@ pub fn poll() {
         if !REPORTED_OFF.swap(true, Ordering::Relaxed) {
             unsafe {
                 crate::debug::report(
-                    "demo_directory_reset: off (GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0) -- a demo cut off before its end loads nothing after another demo (#1983)",
+                    "demo_directory_reset: off (GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0) -- a demo cut off before its end loads nothing after another demo (#1983), or ends at its start when it has two section marks in a row there (#2273)",
                 )
             };
         }
@@ -299,7 +337,7 @@ pub fn poll() {
                     count_at - base
                 ),
                 Err(why) => format!(
-                    "the section count is not raised -- {why}; a cut-off demo with two section marks in a row ends there (#2273)"
+                    "the section count is not raised -- {why}; a cut-off demo with two section marks in a row at its start ends there (#2273)"
                 ),
             };
             PATCHED_BASE.store(base, Ordering::Relaxed);
@@ -318,7 +356,7 @@ pub fn poll() {
             FAILED_BASE.store(base, Ordering::Relaxed);
             unsafe {
                 crate::debug::report(&format!(
-                    "demo_directory_reset: not installed -- {why}; a demo cut off before its end loads nothing after another demo (#1983)"
+                    "demo_directory_reset: not installed -- {why}; a demo cut off before its end loads nothing after another demo (#1983), or ends at its start when it has two section marks in a row there (#2273)"
                 ))
             };
         }
@@ -334,7 +372,7 @@ pub fn status_line() -> Option<String> {
     let marks = if COUNT_RAISED.load(Ordering::Relaxed) {
         ""
     } else {
-        ", but one with two section marks in a row ends there"
+        ", but one with two section marks in a row at its start ends there"
     };
     Some(format!(
         "demo directory reset: on ({build} Core.dll), a cut-off demo loads after another{marks}"
@@ -386,6 +424,10 @@ mod tests {
         // Safety: this test's own bytes.
         unsafe { raise_section_count(code.as_mut_ptr() as usize) }.unwrap();
         assert_eq!(code, [0xc7, 0x06, 0x00, 0x04, 0x00, 0x00]); // mov dword ptr [esi], 0x400
+        // Asked again, once only the jump beside it was lost.
+        // Safety: as above.
+        unsafe { raise_section_count(code.as_mut_ptr() as usize) }.unwrap();
+        assert_eq!(code, raised_count());
     }
 
     #[test]

@@ -119,7 +119,9 @@ the first 80% of `ktps8w8-dyelife_ih_saints_h1_p1` loaded 58 packets and none of
 its playback, with the hook and without it, while two demos with one such frame
 played up to their cut (PRE, 2026-12-29, #2273). How many demos have two hasn't
 been counted. `demo_directory_reset` makes that count 1,024, the most a
-directory may have, so a cut-off demo ends where its frames do.
+directory may have, so a cut-off demo ends where its frames do. That number is
+written while the demo loads, in the same command that loads `Core.dll`, so the
+hook loads it a moment before the first `viewdemo` runs and patches it then.
 
 The patcher (`native/src/patch/engine.rs`) shifts each later entry's offset by
 the bytes injected before it, grows each entry's length by what it injected,

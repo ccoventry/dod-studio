@@ -186,6 +186,9 @@ unsafe extern "C" fn wrapped_viewdemo() {
     if let Some(name) = &name {
         crate::map_cfgs::before_demo(name);
     }
+    // The command loads Core.dll and reads the demo's directory in one go: a
+    // cut-off demo played first needs the patch in before (#2273).
+    crate::demo_directory_reset::before_viewdemo();
     unsafe { call_real(&REAL_VIEWDEMO) };
     // The loader stops at a damaged frame without saying so to the engine:
     // watch the load (#1373).
