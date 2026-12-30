@@ -119,6 +119,14 @@ class PidTests(unittest.TestCase):
                 self.assertEqual(gb.main([]), code)
 
 
+class OutputTests(unittest.TestCase):
+    def test_text_outside_the_consoles_encoding_is_no_error(self):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with mock.patch.object(gb, "Window", FakeWindow), mock.patch.object(gb.os, "name", "nt"), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(gb.main(["type", "42", "\u0436"]), 0)
+
+
 class PictureTests(unittest.TestCase):
     def test_one_colour_throughout_is_flat(self):
         self.assertTrue(gb.is_flat([(0, 0), (12, 12), (0, 0)]))

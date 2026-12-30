@@ -367,10 +367,10 @@ def cmd_start(args):
     return 0 if cdp_up else 1
 
 
-def stayed_hidden(program, desktop, sleep=time.sleep):
+def stayed_hidden(program, desktop):
     """Gives a late window the time to show, and says whether Studio runs and kept off the user's
     desktop."""
-    sleep(HIDDEN_SETTLE_S)
+    time.sleep(HIDDEN_SETTLE_S)
     if not program.kept_hidden():
         print("FAIL: Studio opened a window on the user's desktop and was ended; `stop` ends Vite")
         return False

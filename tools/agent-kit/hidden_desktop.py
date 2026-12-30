@@ -109,9 +109,10 @@ class Program:
     def kept_hidden(self):
         """Whether no window of it has shown on the user's desktop. When one has, the program is gone
         by the time this answers."""
-        if self.shown:
+        shown = self.shown
+        if shown:
             self.watcher.join()
-        return not self.shown
+        return not shown
 
     def watch(self):
         """Ends the program once it has a window on the user's desktop."""

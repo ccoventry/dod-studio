@@ -26,6 +26,7 @@ from pathlib import Path
 WINDOW_POLL_S = 0.01
 PROCESS_POLL_S = 0.05
 CREATE_NO_WINDOW = 0x08000000
+TASKLIST_TIMEOUT_S = 10
 NO_ANSWER = "NO ANSWER from tasklist: new processes are not logged"
 CONSOLE_PROGRAMS = {"taskkill.exe", "openconsole.exe", "windowsterminal.exe"}
 
@@ -51,9 +52,9 @@ def program_lines(before, now):
 
 def watch(before, look, lines, log, until, poll_s):
     """Calls `look` until `until()` and logs what `lines` says is new since the last look, the first
-    time since `before`. A look that gives None had no answer: that is logged once, and what is new
-    is told from the last answer there was."""
-    answering = True
+    time since `before`. None, there too, is a look that had no answer: when the answers stop or come
+    back is logged once, and what is new is told from the last answer there was."""
+    answering = before is not None
     while not until():
         time.sleep(poll_s)
         now = look()
@@ -73,8 +74,8 @@ def running_console_programs():
     """The console programs running now, or None when `tasklist` fails."""
     try:
         answer = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
-                                creationflags=CREATE_NO_WINDOW)
-    except OSError:
+                                creationflags=CREATE_NO_WINDOW, timeout=TASKLIST_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return console_programs(answer.stdout) if answer.returncode == 0 else None
 
@@ -143,6 +144,8 @@ def main(argv=None):
         programs, windows = running_console_programs(), desktop.visible_windows()
         # Only now: what a test does after this line is new.
         log(f"start: {len(windows)} windows and {len(programs or ())} console programs are there already")
+        if programs is None:
+            log(NO_ANSWER)
         # A daemon, so that Ctrl+C ends the run at once.
         process_watch = threading.Thread(daemon=True, target=watch, args=(
             programs, running_console_programs, program_lines, log, over, PROCESS_POLL_S))

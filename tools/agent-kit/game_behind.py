@@ -10,11 +10,11 @@ user's mouse and keyboard are never used.
     game_behind.py front                      which window is in front, to check that the user's still is
 
 The pid is that of an hl.exe your own test started (game_probe.py, play_through.py), never the
-user's game. `game_probe.py`'s own `key`, `click` and `grab` steps are the real thing, but bring
-the game to the front; these post messages to its window instead. Click on the pre-Anniversary build
-only; on the 25th Anniversary build `grab`, `key` and `type` are untested. The picture comes from Windows' PrintWindow, menus and console included; when it is one flat
-colour the game drew nothing, and the tool says so. For a frame of a demo use game_probe's `shot`
-step, which HLAE records.
+user's game. `game_probe.py`'s own `key`, `click` and `grab` steps are the real thing, but bring the
+game to the front; these post messages to its window instead. Click on the pre-Anniversary build
+only; on the 25th Anniversary build `grab`, `key` and `type` are untested. The picture comes from
+Windows' PrintWindow, menus and console included; when it is one flat colour the game drew nothing,
+and the tool says so. For a frame of a demo use game_probe's `shot` step, which HLAE records.
 
 Exit 0 done (a posted click or key is sent, not confirmed: look with `grab`), 1 it failed, 2
 refused. `grab` needs Pillow. Windows only.
@@ -90,12 +90,6 @@ def key_messages(name, scan_code):
 def is_flat(extrema):
     """Whether a picture is one colour throughout, from Pillow's `getextrema()`."""
     return all(low == high for low, high in extrema)
-
-
-def refuse_other_programs(pid):
-    """Nothing is sent to a program that isn't a game."""
-    if pid not in game_probe.pids_named(GAME):
-        raise Refused(f"{pid} is not a running {GAME}")
 
 
 # ── The game's window ────────────────────────────────────────────────────────
@@ -174,6 +168,12 @@ class Window:
         if not drawn or rows != height:
             raise Failed(f"Windows gave no picture (PrintWindow {drawn}, {rows} of {height} rows)")
         return buffer
+
+
+def refuse_other_programs(pid):
+    """Nothing is sent to a program that isn't a game."""
+    if pid not in game_probe.pids_named(GAME):
+        raise Refused(f"{pid} is not a running {GAME}")
 
 
 # ── Commands ─────────────────────────────────────────────────────────────────
@@ -260,6 +260,9 @@ def parse(argv):
 
 def main(argv=None):
     args = parse(argv)
+    # A window title or a typed character may not fit the console's own encoding.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if os.name != "nt":
         print("REFUSED: game_behind works the game through Win32 and only runs on Windows")
         return 2

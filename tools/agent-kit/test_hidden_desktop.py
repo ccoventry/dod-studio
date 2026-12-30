@@ -65,8 +65,9 @@ class KeptHiddenTests(unittest.TestCase):
         program.watcher = threading.Thread(target=program.watch)
         with mock.patch.object(hd.subprocess, "run", end):
             program.watcher.start()
-            while not program.shown:
+            while not program.shown and program.watcher.is_alive():
                 time.sleep(0.001)
+            self.assertTrue(program.shown)
             threading.Timer(0.05, asked.set).start()
             order.append(program.kept_hidden())
         self.assertEqual(order, ["ended", False])

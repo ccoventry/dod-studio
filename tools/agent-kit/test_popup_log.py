@@ -50,14 +50,16 @@ class WatchTests(unittest.TestCase):
         running = {("taskkill.exe", "12")}
         self.assertEqual(watched([running, None, None, running], pl.program_lines),
                          [pl.NO_ANSWER, "tasklist answers again"])
-        self.assertEqual(watched([None, None, None], pl.program_lines), [pl.NO_ANSWER])
-        self.assertEqual(watched([None, running, running], pl.program_lines), [])
+        # A first look without an answer is said by the caller.
+        self.assertEqual(watched([None, None, running, running], pl.program_lines), ["tasklist answers again"])
 
-    def test_a_tasklist_that_fails_or_is_not_there_is_no_answer(self):
+    def test_a_tasklist_that_fails_hangs_or_is_not_there_is_no_answer(self):
         with mock.patch.object(pl.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
             self.assertIsNone(pl.running_console_programs())
-        with mock.patch.object(pl.subprocess, "run", side_effect=FileNotFoundError):
-            self.assertIsNone(pl.running_console_programs())
+        for error in (FileNotFoundError(), pl.subprocess.TimeoutExpired("tasklist", 10)):
+            with self.subTest(error=error), mock.patch.object(pl.subprocess, "run", side_effect=error) as run:
+                self.assertIsNone(pl.running_console_programs())
+                self.assertEqual(run.call_args.kwargs["timeout"], pl.TASKLIST_TIMEOUT_S)
 
 
 class RunTests(unittest.TestCase):
