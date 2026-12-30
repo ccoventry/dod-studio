@@ -1,7 +1,11 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import studio_live as sl
 
@@ -156,6 +160,84 @@ class LiveDirTests(unittest.TestCase):
             (live / "dod-studio" / "settings.json").write_text("{}", encoding="utf-8")
             with self.assertRaises(sl.Refused):
                 sl.prepare_fresh(live)
+
+
+class HiddenStartTests(unittest.TestCase):
+    """`start --desktop`, with every process and port made up."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.worktree, self.live = Path(folder.name) / "worktree", Path(folder.name) / "live"
+        (self.worktree / sl.PATHS_RS).parent.mkdir(parents=True)
+        (self.worktree / sl.PATHS_RS).write_text(sl.patched_paths_source(PATHS_RS), encoding="utf-8")
+        self.exe = self.worktree / "desktop-studio.exe"
+        self.exe.touch()
+        self.spawned, self.hidden, self.killed = [], [], []
+        self.shown = False
+        self.start_fails = None
+        for name, stand_in in (("port_free", lambda port: True), ("wait_for_url", lambda url, timeout: True),
+                               ("spawn", self.spawn), ("kill_tree", self.killed.append)):
+            self.patch(sl, name, stand_in)
+        self.patch(sl.hidden_desktop, "Program", self.start_hidden)
+        self.patch(sl.time, "sleep", lambda seconds: None)
+        self.patch(sl.kit_paths, "studio_appdata", lambda: Path(folder.name) / "user" / "dod-studio")
+
+    def patch(self, target, name, stand_in):
+        patcher = mock.patch.object(target, name, stand_in)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def spawn(self, args, cwd, env, log):
+        self.spawned.append((args, env))
+        return 100 + len(self.spawned)
+
+    def start_hidden(self, args, cwd, env, desktop):
+        if self.start_fails:
+            raise self.start_fails
+        self.hidden.append((args, env, desktop))
+        return SimpleNamespace(pid=555, shown=self.shown)
+
+    def start(self, *more):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = sl.main(["start", str(self.worktree), str(self.live), "--vite-port", "5222", "--cdp-port", "9322",
+                            "--exe", str(self.exe), "--fresh", *more])
+        return code, out.getvalue()
+
+    def state(self):
+        return json.loads((self.live / "state.json").read_text(encoding="utf-8"))
+
+    def test_without_a_desktop_studio_starts_as_before(self):
+        self.assertEqual(self.start()[0], 0)
+        (_vite, (args, env)) = self.spawned
+        self.assertEqual((args, self.hidden), ([str(self.exe)], []))
+        self.assertEqual(env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"], "--remote-debugging-port=9322")
+        self.assertEqual((self.state()["studio_pid"], "desktop" in self.state()), (102, False))
+
+    def test_with_one_only_studio_goes_there_with_its_page_kept_awake(self):
+        self.assertEqual(self.start("--desktop", "dod-test")[0], 0)
+        ((args, env, desktop),) = self.hidden
+        self.assertEqual((args, desktop, len(self.spawned)), ([self.exe], "dod-test", 1))
+        flags = env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"].split()
+        self.assertEqual(flags, ["--remote-debugging-port=9322", *sl.KEEP_PAGE_AWAKE.split()])
+        self.assertEqual((self.state()["studio_pid"], self.state()["desktop"]), (555, "dod-test"))
+
+    def test_a_window_on_the_users_desktop_fails_the_start(self):
+        self.shown = True
+        code, out = self.start("--desktop", "dod-test")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL", out)
+
+    def test_the_users_own_desktop_is_refused_before_anything_starts(self):
+        for name in ("Default", "winlogon", ""):
+            with self.subTest(name=name):
+                self.assertEqual(self.start("--desktop", name)[0], 2)
+        self.assertEqual((self.spawned, self.live.exists()), ([], False))
+
+    def test_a_studio_that_cannot_start_there_takes_vite_down_with_it(self):
+        self.start_fails = OSError(5, "no desktop")
+        self.assertEqual(self.start("--desktop", "dod-test")[0], 2)
+        self.assertEqual(self.killed, [101])
 
 
 if __name__ == "__main__":

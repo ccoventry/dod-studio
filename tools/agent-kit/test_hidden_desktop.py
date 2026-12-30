@@ -1,0 +1,48 @@
+import unittest
+from unittest import mock
+
+import hidden_desktop as hd
+
+
+class FakeWin32:
+    """A PC whose program shows its windows on the user's desktop from the look `shows_at` on, and
+    ends by itself after `lives` looks."""
+
+    def __init__(self, shows_at=None, lives=5):
+        self.kernel = self
+        self.looks, self.shows_at, self.lives = 0, shows_at, lives
+
+    def WaitForSingleObject(self, _process, _timeout):
+        return 0 if self.looks >= self.lives else 258
+
+    def windows_of(self, _desktop, _pid):
+        self.looks += 1
+        return [1] if self.looks == self.shows_at else []
+
+
+def watched(win):
+    """What the watch made of the program: (shown, the commands it ran)."""
+    program = hd.Program.__new__(hd.Program)
+    program.win, program.shown, program.users_desktop, program.pid, program.process = win, False, 7, 42, 9
+    with mock.patch.object(hd.subprocess, "run") as run, mock.patch.object(hd.time, "sleep"):
+        program.watch()
+    return program.shown, [call.args[0] for call in run.call_args_list]
+
+
+class WatchTests(unittest.TestCase):
+    def test_a_window_on_the_users_desktop_ends_the_program_and_what_it_started(self):
+        self.assertEqual(watched(FakeWin32(shows_at=3)), (True, [["taskkill", "/PID", "42", "/T", "/F"]]))
+
+    def test_a_program_that_stays_hidden_is_left_to_run(self):
+        win = FakeWin32()
+        self.assertEqual(watched(win), (False, []))
+        self.assertEqual(win.looks, win.lives)
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_the_block_is_sorted_by_name_in_any_case_each_ended_by_a_null(self):
+        self.assertEqual(hd.environment_block({"b": "2", "A": "1=x", "C": ""}), "A=1=x\0b=2\0C=\0")
+
+
+if __name__ == "__main__":
+    unittest.main()
