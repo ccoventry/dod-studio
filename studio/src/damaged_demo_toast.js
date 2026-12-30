@@ -57,7 +57,8 @@ export function isWorkingCopy(path) {
  * repairQueuedDemo(demo) queue_repair.js's, repair(path) (repairDemo),
  * listenProgress(fn) for repair_progress events, and progress (the queue's
  * line). Resolves the verdict ('repaired', 'not_damaged', ..., 'failed', or
- * 'not started' while another repair of the demo runs).
+ * 'not started' while another repair of the demo runs; for a queued demo
+ * 'repaired', 'kept', 'not repaired' or 'not started').
  */
 export async function repairFromNotice(notice, {
   getDemos, repairQueuedDemo, repair = repairDemo,
@@ -68,7 +69,10 @@ export async function repairFromNotice(notice, {
   if (queued) {
     const answer = await repairQueuedDemo(queued);
     if (answer === ALREADY_REPAIRING) return 'not started';
-    return answer ? 'repaired' : 'not repaired';
+    if (answer === false) return 'not repaired';
+    // true: repaired, but the scan of the copy did not finish and the
+    // damaged row stays in the queue (queue_repair.js, #1735).
+    return answer === true ? 'kept' : 'repaired';
   }
   const name = fileNameOf(path);
   const head = R.queueHead(name);

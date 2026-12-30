@@ -3,12 +3,16 @@
 // that draw (the master list, the detail view) are handed in so the rules can
 // be tested on their own.
 
+import { getCheckedDemoPaths, setCheckedDemoPaths } from './master_pane.js';
+
 /**
  * @param {object} deps
  * @param {(demos: object[], selectedIdx: number|null, onSelect?: Function) => void} deps.renderList
  *   Draws the Master Queue; `onSelect` is the row-click handler.
  * @param {(demo: object|null, idx: number|null) => void} deps.renderDetail
  * @param {() => void} deps.clearChecked   Unticks every row's checkbox.
+ * @param {{ get: () => string[], set: (paths: string[]) => void }} [deps.checkedRows]
+ *   The paths of the ticked rows (master_pane.js).
  * @param {() => void} deps.resetMapWarnings
  * @param {(demoPaths: string[]) => void} deps.keepMapWarningsFor  Keeps the
  *   map banner to these demos (map_warnings.js).
@@ -18,6 +22,7 @@
  */
 export function createQueueState({
   renderList, renderDetail, clearChecked, resetMapWarnings, keepMapWarningsFor, updateFooter, markDirty, afterLoad,
+  checkedRows = { get: getCheckedDemoPaths, set: setCheckedDemoPaths },
 }) {
   let demos = [];
   let selectedIdx = null;
@@ -44,6 +49,14 @@ export function createQueueState({
   function select(demo, idx) {
     selectedIdx = idx;
     renderDetail(demo, selectedIdx);
+  }
+
+  // Opens `demo`'s row from elsewhere than the list, when it is still in the queue.
+  function open(demo) {
+    const idx = demos.indexOf(demo);
+    if (idx < 0) return;
+    select(demo, idx);
+    renderQueue();
   }
 
   // Redraws the selected demo's details, when one is selected.
@@ -118,8 +131,19 @@ export function createQueueState({
     return selectedIdx;
   }
 
-  // Shared by all three Clear actions: swaps the scanned-demo list,
-  // resets checkboxes, and re-renders both the queue and the detail view.
+  // The ticks of the demos still in the queue stay, for Review or Clear
+  // Selected: the others left, whether the list draws a row or a search
+  // hides them all. Cleared first, which also resets the select-all box.
+  function keepTicksInQueue() {
+    const queued = new Set(demos.map((d) => d.path));
+    const kept = checkedRows.get().filter((path) => queued.has(path));
+    clearChecked();
+    checkedRows.set(kept);
+  }
+
+  // Shared by the three Clear actions, New Project, a Split's or Repair's
+  // swap and the covered demos leaving: swaps the scanned-demo list and
+  // re-renders both the queue and the detail view.
   //
   // Selection is preserved by object identity, not just reset to row 0:
   // Clear Untracked/Selected/All can all leave the previously-selected demo
@@ -134,7 +158,7 @@ export function createQueueState({
     markDirty();
     const preservedIdx = previouslySelectedDemo ? demos.indexOf(previouslySelectedDemo) : -1;
     selectedIdx = preservedIdx !== -1 ? preservedIdx : (demos.length > 0 ? 0 : null);
-    clearChecked();
+    keepTicksInQueue();
     updateFooter(demos);
     renderList(demos, selectedIdx);
     renderDetail(selectedIdx !== null ? demos[selectedIdx] : null, selectedIdx);
@@ -143,6 +167,6 @@ export function createQueueState({
 
   return {
     getDemos, getSelectedIdx, setSelectedIdx, selectedDemo,
-    select, redrawSelected, renderQueue, redrawDemos, load, refreshAfterRelocation, remove, replace,
+    select, open, redrawSelected, renderQueue, redrawDemos, load, refreshAfterRelocation, remove, replace,
   };
 }

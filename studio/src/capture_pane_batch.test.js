@@ -94,9 +94,11 @@ describe('a demo whose row was swapped while its batch ran', () => {
     ipc.answers.split_demo_auto = () => ({ written: [{ path: PIECE, index: 0 }], already: [], left_out: [], cut_short: [] });
     return createQueueSplit({
       getDemos: () => demos, removeDemo: (demo) => { demos = demos.filter((d) => d !== demo); },
-      scan: async () => {
+      scan: async (_paths, { onAdded }) => {
         await scanned();
         demos.push({ path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio', streaks: [highlight({ status: undefined })] });
+        onAdded([PIECE]);
+        return { ok: true, cancelled: false, added: [PIECE] };
       },
       getTakeIndex: () => takeIndex, refreshQueue() {}, pickedDemosPresent: async () => true,
     }).splitQueuedDemo(demos[0]);
@@ -167,7 +169,11 @@ describe('a demo whose row was swapped while its batch ran', () => {
     ipc.answers.repair_demo_cmd = () => ({ verdict: 'repaired', written: COPY, percent_kept: 99.9, holes: [], stall_updates: 1 });
     const repair = createQueueRepair({
       getDemos: () => demos, removeDemo: (demo) => { demos = demos.filter((d) => d !== demo); },
-      scan: async () => { demos.push({ path: COPY, name: 'two_maps_repaired.dem', map_name: 'dod_anzio', streaks: [highlight()] }); },
+      scan: async (_paths, { onAdded }) => {
+        demos.push({ path: COPY, name: 'two_maps_repaired.dem', map_name: 'dod_anzio', streaks: [highlight()] });
+        onAdded([COPY]);
+        return { ok: true, cancelled: false, added: [COPY] };
+      },
       getTakeIndex: () => takeIndex, refreshQueue() {}, renderQueue() {},
     });
     expect(await repair.repairQueuedDemo(demos[0])).toBe(demos[0]);

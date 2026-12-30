@@ -9,7 +9,8 @@
 //
 // To add a tag: a rule in `highlightTags`, its label and tooltip in
 // STRINGS.HIGHLIGHT_TAGS. A tag that can be wrong stays out until its
-// detection is reliable (docs/highlight_finding.md, #621).
+// detection is reliable (docs/highlight_finding.md, #621), or says that it is a
+// work in progress, as the flick does.
 
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
@@ -36,6 +37,18 @@ export const LONE_ROUND_SECONDS = 1.5;
 /** ...and the victim at least this far, in world units (an inch each, so
  *  about 15 m): closer, one bullet that finishes someone off is no snipe. */
 export const SNIPE_UNITS = 600;
+
+/** A flick: the view turned at least this many degrees on the screen in the
+ *  0.25 s before the shot... */
+export const FLICK_DEGREES = 16;
+
+/** ...at least this fast at its fastest, in degrees a second... */
+export const FLICK_PEAK = 240;
+
+/** ...and in one motion: at least this much of its turn over the last 0.6 s
+ *  came in those 0.25 s. The three cutoffs were set on clips a player judged
+ *  (docs/highlight_finding.md, "Flicks"). */
+export const FLICK_ONE_MOTION = 0.7;
 
 const METRES_PER_UNIT = 0.0254;
 
@@ -114,6 +127,12 @@ function longestFastRun(shots) {
  *  for it. Only `false` says so: `null` is a demo that didn't tell. */
 export const isNoscope = ({ weapon, fired }) => isSniperRifle(weapon) && fired?.zoomed === false;
 
+/** A rifle's kill the mouse moved to fast and in one motion. Only a rifle's,
+ *  scoped or not: an automatic's turn could be its burst's sweep. */
+const isFlick = ({ kind, fired }) => kind === 'rifle'
+  && fired?.turn?.degrees >= FLICK_DEGREES && fired.turn.peak >= FLICK_PEAK
+  && fired.turn.degrees >= FLICK_ONE_MOTION * fired.turn.degrees_longer;
+
 /** A lone bullet from an automatic or a pistol, from a distance. */
 const isSnipe = ({ kind, fired, distance }) => SNIPE_KINDS.has(kind)
   && fired?.quiet_before >= LONE_ROUND_SECONDS && fired?.quiet_after >= LONE_ROUND_SECONDS
@@ -150,6 +169,7 @@ export function highlightTags(streak) {
     { id: 'wallshot', label: T.WALLSHOT, title: T.WALLSHOT_TITLE, count: shots.filter((s) => s.through === 'wall').length },
     { id: 'corner_shot', label: T.CORNER_SHOT, title: T.CORNER_SHOT_TITLE, count: shots.filter((s) => s.through === 'corner').length },
     { id: 'noscope', label: T.NOSCOPE, title: T.NOSCOPE_TITLE, count: shots.filter(isNoscope).length },
+    { id: 'flick', label: T.FLICK, title: T.FLICK_TITLE, count: shots.filter(isFlick).length },
     ...snipeTags(shots),
   ];
   const fast = longestFastRun(shots);

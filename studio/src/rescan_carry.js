@@ -61,7 +61,8 @@ function findIn(all, fresh, worked, taken) {
  * Matches `previous`'s worked-on highlights, and the ones earlier rescans set
  * aside with it, to `fresh`'s (the same demo, scanned again). The demo's own
  * go first, as work done since wins. Pure: changes nothing. Same shape as
- * matchSplitHighlights, with `exact: true` on the matches by id.
+ * matchSplitHighlights, with `exact: true` on the matches by id; `pick` is where
+ * those a running batch was sent with went when they have no work on them.
  */
 export function matchRescanHighlights(previous, fresh) {
   const own = (previous?.streaks || []).filter(hasWork);
@@ -79,6 +80,17 @@ export function matchSetAside(row, fresh) {
   const taken = new Set((fresh.streaks || []).filter(hasWork));
   const found = withinRecording(findIn({ streaks: allHighlights(row) }, fresh, highlightsSetAside(row), null), fresh.file_key);
   return addSetAside({ carried: [], uncarried: [], holder: row }, found, taken);
+}
+
+/** Whether `copies`, `[{ found }]`, have all the work set aside with `row` between them. */
+export function allFound(row, copies) {
+  return highlightsSetAside(row).every((s) => copies.some(({ found }) => found.has(s)));
+}
+
+/** Which of the highlights set aside with `row` are in `copy`. */
+export function setAsideFoundIn(row, copy) {
+  const lacks = new Set(matchSetAside(row, copy).setAside);
+  return new Set(highlightsSetAside(row).filter((s) => !lacks.has(s)));
 }
 
 /**

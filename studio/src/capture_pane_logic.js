@@ -1,6 +1,7 @@
 import { allHighlights } from './set_aside.js';
 import { STRINGS } from './strings.js';
 import { streakUid } from './take_index.js';
+import { followSwaps, noteSent, rangeOf, takesPlace } from './batch_highlights.js';
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
@@ -20,16 +21,17 @@ const DISPATCHES_KEPT = 20;
 export function createDispatches() {
   let sent = [];
   return {
-    /** `dispatch`: `{ sessionId, streaks, demoPaths }`, each highlight beside its demo's path. */
-    add(dispatch) { sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT); },
-    /** `to` stands for `from` now. */
-    follow(from, to) {
-      sent.forEach((dispatch) => { dispatch.streaks = dispatch.streaks?.map((streak) => (streak === from ? to : streak)); });
+    add(dispatch) {
+      noteSent(dispatch.streaks || []);
+      sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT);
     },
-    /** Whether a batch was sent with `streak`: it is followed even with no work on it. */
-    has: (streak) => sent.some((dispatch) => dispatch.streaks?.includes(streak)),
-    /** The batch `sessionId`, or null when this window didn't send it. */
-    of: (sessionId) => sent.find((dispatch) => dispatch.sessionId === sessionId) ?? null,
+    /** The batch `sessionId`, or null when this window didn't send it. Its highlights are
+     *  the ones in the queue now: a split or a repair can end while it runs (#1735). */
+    of(sessionId) {
+      const dispatch = sent.find((d) => d.sessionId === sessionId);
+      if (!dispatch) return null;
+      return dispatch.streaks ? followSwaps(dispatch) : dispatch;
+    },
   };
 }
 
@@ -49,8 +51,12 @@ export function pointAtQueue(dispatch, demos) {
     pathOf.set(streak, demo.path);
     byUid.set(streakUid(demo.path, streak), streak);
   }));
-  dispatch.streaks = dispatch.streaks.map((streak, i) => (pathOf.has(streak) ? streak
-    : byUid.get(streakUid(dispatch.demoPaths[i], streak)) ?? streak));
+  dispatch.streaks.forEach((from, i) => {
+    const to = pathOf.has(from) ? null : byUid.get(streakUid(dispatch.demoPaths[i], from));
+    // The same kills by the same numbers, so its Kill Range is the same there.
+    if (to) takesPlace({ from, to, piece: { path: pathOf.get(to) }, ...rangeOf(from) });
+  });
+  followSwaps(dispatch);
   dispatch.demoPaths = dispatch.demoPaths.map((path, i) => pathOf.get(dispatch.streaks[i]) ?? path);
 }
 

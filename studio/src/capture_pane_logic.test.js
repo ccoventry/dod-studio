@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { takesPlace, wasSent } from './batch_highlights.js';
 import { markBlockCaptured } from './take_index.js';
 import { batchMarkedText, createDispatches, pointAtQueue } from './capture_pane_logic.js';
 
@@ -21,13 +22,14 @@ describe('pointAtQueue', () => {
     return { dispatches, dispatch };
   };
 
-  it('follows a highlight through a repair and then a split', () => {
-    const [first, repaired, piece] = ['a.dem', 'a_repaired.dem', 'a_map1.dem'].map((path) => ({ path, streaks: [highlight(5)] }));
+  it('finds one taken out and added again, and follows it through a split after that', () => {
+    const [first, again, piece] = ['a.dem', 'a.dem', 'a_map1.dem'].map((path) => ({ path, streaks: [highlight(5)] }));
     const { dispatches, dispatch } = sentFrom(first);
-    dispatches.follow(first.streaks[0], repaired.streaks[0]);
-    dispatches.follow(repaired.streaks[0], piece.streaks[0]);
-    expect([first, repaired, piece].map((demo) => dispatches.has(demo.streaks[0]))).toEqual([false, false, true]);
-    pointAtQueue(dispatch, [piece]);
+    pointAtQueue(dispatch, [again]);
+    expect(dispatch.streaks[0]).toBe(again.streaks[0]);
+    expect(wasSent(again.streaks[0])).toBe(true);
+    takesPlace({ from: again.streaks[0], to: piece.streaks[0], piece, start_index: 0, end_index: 0 });
+    pointAtQueue(dispatches.of('s'), [piece]);
     expect(dispatch.streaks[0]).toBe(piece.streaks[0]);
     expect(dispatch.demoPaths).toEqual(['a_map1.dem']);
   });

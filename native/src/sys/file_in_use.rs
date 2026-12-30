@@ -1,9 +1,13 @@
 //! A remove refused because another program has the file open, and trying it
 //! again for a moment (#2013): a virus scan or a thumbnail reader opens a new
 //! video briefly, and a take delete should wait that out rather than fail.
+//! A file replaced by a rename (`rename_over`) waits the same way.
 
+use std::path::Path;
 use std::time::Duration;
 
+/// Windows' "access is denied".
+const ERROR_ACCESS_DENIED: i32 = 5;
 /// Windows' "the process cannot access the file because it is being used by
 /// another process".
 pub const ERROR_SHARING_VIOLATION: i32 = 32;
@@ -37,11 +41,55 @@ pub fn is_in_use(error: &std::io::Error) -> bool {
 /// Runs `remove` again, up to [`IN_USE_TRIES`] times [`IN_USE_PAUSE`] apart,
 /// while it fails with [`is_in_use`]. Blocking. `remove` must pick up where it
 /// stopped (`remove_dir_all` does); its last result is returned.
-pub fn retry_while_in_use<T>(mut remove: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub fn retry_while_in_use<T>(remove: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_while(is_in_use, remove)
+}
+
+/// Opens `path` the way deleting it would, and lets it go again: an error is
+/// why it can't be deleted now ([`is_in_use`] when another program holds it).
+/// A link is opened itself, never what it points to; a path already gone is
+/// no error. Elsewhere than on Windows an open file doesn't stop a delete.
+pub fn open_to_delete(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        // What opening a folder takes.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let opened = std::fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path);
+        match opened {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
+/// Renames `from` over `to`, tried again like [`retry_while_in_use`] while
+/// another program has either of them open. Windows mostly answers that with
+/// [`ERROR_ACCESS_DENIED`], so that counts too here; a read-only `to` answers
+/// the same, so check for one first or it is waited on for nothing. Blocking.
+pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_while(
+        |e| is_in_use(e) || (cfg!(windows) && e.raw_os_error() == Some(ERROR_ACCESS_DENIED)),
+        || std::fs::rename(from, to),
+    )
+}
+
+fn retry_while<T>(
+    refused_for_now: impl Fn(&std::io::Error) -> bool,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     let mut tries = 1;
     loop {
-        match remove() {
-            Err(e) if is_in_use(&e) && tries < IN_USE_TRIES => {
+        match op() {
+            Err(e) if refused_for_now(&e) && tries < IN_USE_TRIES => {
                 tries += 1;
                 std::thread::sleep(IN_USE_PAUSE);
             }

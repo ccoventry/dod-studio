@@ -23,7 +23,7 @@ const closingFlag = vi.hoisted(() => {
   };
 });
 vi.mock('./toast.js', () => closingFlag);
-const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}) }));
+const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}), stopTakingOpenFiles: vi.fn(async () => {}), takeOpenFilesAgain: vi.fn(async () => {}) }));
 vi.mock('./ipc_bridge.js', () => ipc);
 
 const { startCloseGuard } = await import('./close_guard.js');
@@ -60,6 +60,53 @@ describe('close guard (#1747)', () => {
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
     expect(app.persistAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('stops taking files from Explorer once closing is decided, before saving (#2080)', async () => {
+    ipc.stopTakingOpenFiles.mockClear();
+    const order = [];
+    ipc.stopTakingOpenFiles.mockImplementationOnce(async () => { order.push('stop'); });
+    const app = guard({ persistAppSettings: vi.fn(async () => { order.push('save'); }) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(order).toEqual(['stop', 'save']);
+    expect(app.persistAppSettings).toHaveBeenCalled();
+  });
+
+  it('keeps taking files from Explorer when the close is cancelled (#2080)', async () => {
+    ipc.stopTakingOpenFiles.mockClear();
+    guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.stopTakingOpenFiles).not.toHaveBeenCalled();
+  });
+
+  it('takes files from Explorer again when a failed settings save keeps Studio open (#2080, #2012)', async () => {
+    ipc.takeOpenFilesAgain.mockClear();
+    let fail = true;
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: fail, error: 'disk full' })) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
+    fail = false;
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes files from Explorer again when the question about unsaved Review marks keeps Studio open (#2080, #2439)', async () => {
+    ipc.takeOpenFilesAgain.mockClear();
+    guard({ flushReviewLibrary: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes files from Explorer again when the window is still there well after its destroy rejected (#2080, #2012)', async () => {
+    vi.useFakeTimers();
+    ipc.takeOpenFilesAgain.mockClear();
+    destroy.mockRejectedValueOnce(new Error('window gone wrong'));
+    guard();
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('window gone wrong');
+    vi.advanceTimersByTime(9999);
+    expect(ipc.takeOpenFilesAgain).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
   });
 
   it('asks nothing when there is nothing unsaved', async () => {
@@ -126,6 +173,40 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.setClosing.mock.calls).toEqual([[true]]);
     expect(closingFlag.showToast).not.toHaveBeenCalled();
     expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG('review library write failed', err.stack));
+  });
+
+  it('a flush answered Keep Studio open saves no settings, keeps the window and clears the closing flag (#2439)', async () => {
+    closingFlag.setClosing.mockClear();
+    destroy.mockClear();
+    const app = guard({ flushReviewLibrary: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(app.persistAppSettings).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('two closes whose settings save fails leave a message the next close takes down (#2439)', async () => {
+    const toast = { remove: vi.fn() };
+    closingFlag.showToast.mockReturnValueOnce(toast); // the second is the same text: nothing new is shown
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: true, error: 'locked' })) });
+    await Promise.all([closeHandler({ preventDefault: () => {} }), closeHandler({ preventDefault: () => {} })]);
+    expect(closingFlag.showToast).toHaveReturnedWith(toast);
+    toast.remove.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(toast.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a close answered Keep Studio open, a failed settings save is said again before one quits (#2439)', async () => {
+    destroy.mockClear();
+    const flushReviewLibrary = vi.fn(async () => true);
+    guard({ flushReviewLibrary, persistAppSettings: vi.fn(async () => ({ failed: true, error: 'locked' })) });
+    await closeHandler({ preventDefault: () => {} }); // says the settings aren't saved
+    flushReviewLibrary.mockResolvedValueOnce(false);
+    await closeHandler({ preventDefault: () => {} }); // Keep Studio open
+    closingFlag.showToast.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(closingFlag.showToast).toHaveBeenCalledTimes(1);
+    expect(destroy).not.toHaveBeenCalled();
   });
 
   it("the settings save's own answer reaches the guard, so a failed save keeps Studio open (#2012)", async () => {
