@@ -480,6 +480,7 @@ A highlight is one life's kills by one player, at least one kill, for every conn
 | HLAE FFmpeg link | `<HLAE>\ffmpeg\ffmpeg.ini` |
 | OBS | a `[DoD-Studio]` profile and scene inside your OBS |
 | Your own OBS setup while DoD Studio uses OBS | `%APPDATA%\dod-studio\obs_borrowed\<host>_<port>.json`: the profile (with its sample rate and channels) and scene OBS was on and the inputs DoD Studio muted, there only until they are put back. The empty `.lock` file beside it keeps OBS to one batch or check at a time, another Studio's included |
+| The window's own browser data | `%LOCALAPPDATA%\com.dodstudio.app\EBWebView\`. It holds a few panes' choices, and no typed text: the browser's form history is off, and each start clears what an older version kept there, or in the folder of the app's old name (`com.dodtools.studio`) (#2459) |
 
 `DOD_STUDIO_LOG_DIR` redirects both logs. Every game launch passes Studio's own `%APPDATA%\dod-studio` to the hook DLL in `DOD_STUDIO_DATA_DIR`, so the hook's files (window layout, Demos tab state, players table, analyzer cache, frame times, its log) are always the launching Studio's (#1923). An old `%APPDATA%\dod-tools` folder is migrated once, without overwriting.
 
