@@ -47,8 +47,8 @@ stopped by PID, never the user's Studio or the user's settings.
     studio_live.py stop <live-dir>
         Closes Studio (WM_CLOSE on its own windows, then its PID), stops Vite's
         PID tree, and fails loudly (exit 3) if the user's settings.json changed.
-        A Studio started with `--desktop` gets no WM_CLOSE (it doesn't reach
-        another desktop) and is ended by its PID after 15 s.
+        A Studio started with `--desktop` is ended by its PID at once: a
+        WM_CLOSE doesn't reach another desktop.
     studio_live.py status <live-dir>
 
 Then drive it with `node cdp.cjs --port 9322 -e "return document.title"` and
@@ -85,7 +85,7 @@ PATCHED_FNS = (
 CREATE_NO_WINDOW = 0x08000000
 WM_CLOSE = 0x0010
 EXIT_SETTINGS_CHANGED = 3
-# WebView2 slows down or stops a page nobody can see, as one on a hidden desktop.
+# Chromium, which WebView2 is, slows down a page whose window it takes for covered or hidden.
 KEEP_PAGE_AWAKE = ("--disable-backgrounding-occluded-windows --disable-background-timer-throttling "
                    "--disable-renderer-backgrounding")
 # How long after its page answers a hidden Studio's window could still show on the user's desktop.
@@ -368,13 +368,17 @@ def cmd_start(args):
 
 
 def stayed_hidden(program, desktop, sleep=time.sleep):
-    """Gives a late window the time to show, and says whether Studio kept off the user's desktop."""
+    """Gives a late window the time to show, and says whether Studio runs and kept off the user's
+    desktop."""
     sleep(HIDDEN_SETTLE_S)
-    if program.shown:
+    if not program.kept_hidden():
         print("FAIL: Studio opened a window on the user's desktop and was ended; `stop` ends Vite")
-    else:
-        print(f'Studio is on the desktop "{desktop}"; no window of it showed on the user\'s')
-    return not program.shown
+        return False
+    if not program.running():
+        print("FAIL: Studio has already exited; `stop` ends Vite")
+        return False
+    print(f'Studio is on the desktop "{desktop}"; no window of it showed on the user\'s')
+    return True
 
 
 def cmd_stop(args):
@@ -382,10 +386,11 @@ def cmd_stop(args):
     state = json.loads((live / "state.json").read_text(encoding="utf-8"))
     studio = state.get("studio_pid")
     if studio and pid_alive(studio):
-        close_windows_of(studio)
-        end = time.time() + 15
-        while time.time() < end and pid_alive(studio):
-            time.sleep(0.5)
+        if not state.get("desktop"):
+            close_windows_of(studio)
+            end = time.time() + 15
+            while time.time() < end and pid_alive(studio):
+                time.sleep(0.5)
         if pid_alive(studio):
             kill_tree(studio)
     if state.get("vite_pid"):

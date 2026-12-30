@@ -1,13 +1,12 @@
-r"""Logs what pops up on the desktop while a test runs: every window that appears, and every console
-program Windows shows one for.
+r"""Logs what pops up on the desktop while a test runs: every window that appears, and every new
+taskkill, OpenConsole or Windows Terminal process, whether or not it shows a window.
 
     popup_log.py <seconds> <log file>
 
 To catch a console window that flashes for a moment, or a test's window that should have stayed
 hidden (`focus_log.ps1` is for which window is in front). It looks for new windows about every
-10 ms, and for new taskkill, OpenConsole and Windows Terminal processes as fast as `tasklist`
-answers. conhost isn't among them: every console program gets one, `tasklist` itself included, whether
-or not a window shows.
+10 ms, and for new processes as fast as `tasklist` answers. conhost isn't among them: every console
+program gets one, `tasklist` itself included.
 
 It only looks. It sees the desktop it runs on, so not what shows on a hidden one. The log holds
 the titles of the user's own windows that open meanwhile: keep it in the test's folder and quote
@@ -27,6 +26,7 @@ from pathlib import Path
 WINDOW_POLL_S = 0.01
 PROCESS_POLL_S = 0.05
 CREATE_NO_WINDOW = 0x08000000
+NO_ANSWER = "NO ANSWER from tasklist: new processes are not logged"
 CONSOLE_PROGRAMS = {"taskkill.exe", "openconsole.exe", "windowsterminal.exe"}
 
 WindowInfo = namedtuple("WindowInfo", "kind title pid")
@@ -49,13 +49,17 @@ def program_lines(before, now):
     return [f"NEW PROCESS {name} pid {pid}" for name, pid in sorted(now - before)]
 
 
-def watch(look, lines, log, until, poll_s):
-    """Calls `look` until `until()` and logs what `lines` says is new since the last look. A look
-    that gives None (no answer) is passed over."""
-    before = look()
+def watch(before, look, lines, log, until, poll_s):
+    """Calls `look` until `until()` and logs what `lines` says is new since the last look, the first
+    time since `before`. A look that gives None had no answer: that is logged once, and what is new
+    is told from the last answer there was."""
+    answering = True
     while not until():
         time.sleep(poll_s)
         now = look()
+        if (now is not None) != answering:
+            answering = not answering
+            log("tasklist answers again" if answering else NO_ANSWER)
         if now is None:
             continue
         for line in lines(before, now) if before is not None else ():
@@ -67,8 +71,11 @@ def watch(look, lines, log, until, poll_s):
 
 def running_console_programs():
     """The console programs running now, or None when `tasklist` fails."""
-    answer = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
-                            creationflags=CREATE_NO_WINDOW)
+    try:
+        answer = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
+                                creationflags=CREATE_NO_WINDOW)
+    except OSError:
+        return None
     return console_programs(answer.stdout) if answer.returncode == 0 else None
 
 
@@ -132,12 +139,16 @@ def main(argv=None):
         def over():
             return time.monotonic() >= end
 
-        log("start")
-        programs = threading.Thread(
-            target=watch, args=(running_console_programs, program_lines, log, over, PROCESS_POLL_S))
-        programs.start()
-        watch(Desktop().visible_windows, window_lines, log, over, WINDOW_POLL_S)
-        programs.join()
+        desktop = Desktop()
+        programs, windows = running_console_programs(), desktop.visible_windows()
+        # Only now: what a test does after this line is new.
+        log(f"start: {len(windows)} windows and {len(programs or ())} console programs are there already")
+        # A daemon, so that Ctrl+C ends the run at once.
+        process_watch = threading.Thread(daemon=True, target=watch, args=(
+            programs, running_console_programs, program_lines, log, over, PROCESS_POLL_S))
+        process_watch.start()
+        watch(windows, desktop.visible_windows, window_lines, log, over, WINDOW_POLL_S)
+        process_watch.join()
         log("end")
     print(f"done: {args.log}")
     return 0

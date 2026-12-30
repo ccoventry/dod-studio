@@ -67,10 +67,14 @@ class KeyTests(unittest.TestCase):
     def test_type_sends_every_character(self):
         self.assertEqual([w for _, w, _ in run("type", "42", "map x")], [ord(c) for c in "map x"])
 
+    def test_text_that_starts_with_a_dash_is_typed_not_read_as_an_option(self):
+        self.assertEqual([w for _, w, _ in run("type", "42", "-hello", "you")], [ord(c) for c in "-hello you"])
+
 
 class CommandTests(unittest.TestCase):
-    def sent(self, *argv, answer=None):
-        with mock.patch.object(gb.game_probe, "send_commands", return_value=answer) as send:
+    def sent(self, *argv, answer=None, games=(42,)):
+        with mock.patch.object(gb.game_probe, "send_commands", return_value=answer) as send, \
+                mock.patch.object(gb.game_probe, "pids_named", return_value=set(games)):
             run_args = gb.parse(["cmd", "42", *argv])
             with contextlib.redirect_stdout(io.StringIO()):
                 run_args.run(run_args)
@@ -86,14 +90,25 @@ class CommandTests(unittest.TestCase):
         with self.assertRaises(gb.Failed):
             self.sent("status", answer="could not open the pipe")
 
-    def test_no_command_is_a_usage_error(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            gb.parse(["cmd", "42"])
+    def test_a_command_to_no_game_is_refused_without_waiting_for_a_pipe(self):
+        with self.assertRaises(gb.Refused):
+            self.sent("status", games=())
+
+    def test_nothing_to_send_is_a_usage_error(self):
+        for argv in (["cmd", "42"], ["type", "42"], ["type", "42", ""]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                gb.parse(argv)
 
 
 class PidTests(unittest.TestCase):
     def test_a_pid_that_is_no_game_is_refused(self):
         with mock.patch.object(gb.game_probe, "pids_named", return_value={7}), self.assertRaises(gb.Refused):
+            gb.Window(42)
+
+    def test_a_game_without_a_window_is_a_failure(self):
+        with mock.patch.object(gb.game_probe, "pids_named", return_value={42}), \
+                mock.patch.object(gb.game_probe, "game_hwnd", return_value=None), self.assertRaises(gb.Failed):
             gb.Window(42)
 
     def test_a_refusal_is_exit_code_2_and_a_failure_1(self):

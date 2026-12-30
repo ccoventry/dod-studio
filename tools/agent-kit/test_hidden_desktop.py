@@ -1,7 +1,13 @@
+import threading
+import time
 import unittest
 from unittest import mock
 
 import hidden_desktop as hd
+
+
+USERS_DESKTOP, HIDDEN_DESKTOP = 7, 8
+PID = 42
 
 
 class FakeWin32:
@@ -15,15 +21,23 @@ class FakeWin32:
     def WaitForSingleObject(self, _process, _timeout):
         return 0 if self.looks >= self.lives else 258
 
-    def windows_of(self, _desktop, _pid):
+    def windows_of(self, desktop, pid):
+        assert pid == PID, pid
         self.looks += 1
-        return [1] if self.looks == self.shows_at else []
+        return [1] if desktop == USERS_DESKTOP and self.looks == self.shows_at else []
+
+
+def program_on(win):
+    """A Program that was started on `win`, not yet watched."""
+    program = hd.Program.__new__(hd.Program)
+    program.win, program.shown, program.pid, program.process = win, False, PID, 9
+    program.users_desktop, program.desktop = USERS_DESKTOP, HIDDEN_DESKTOP
+    return program
 
 
 def watched(win):
     """What the watch made of the program: (shown, the commands it ran)."""
-    program = hd.Program.__new__(hd.Program)
-    program.win, program.shown, program.users_desktop, program.pid, program.process = win, False, 7, 42, 9
+    program = program_on(win)
     with mock.patch.object(hd.subprocess, "run") as run, mock.patch.object(hd.time, "sleep"):
         program.watch()
     return program.shown, [call.args[0] for call in run.call_args_list]
@@ -37,6 +51,29 @@ class WatchTests(unittest.TestCase):
         win = FakeWin32()
         self.assertEqual(watched(win), (False, []))
         self.assertEqual(win.looks, win.lives)
+
+
+class KeptHiddenTests(unittest.TestCase):
+    def test_a_program_that_showed_is_gone_before_it_is_said(self):
+        program = program_on(FakeWin32(shows_at=1))
+        order, asked = [], threading.Event()
+
+        def end(*_args, **_kwargs):
+            asked.wait(5)
+            order.append("ended")
+
+        program.watcher = threading.Thread(target=program.watch)
+        with mock.patch.object(hd.subprocess, "run", end):
+            program.watcher.start()
+            while not program.shown:
+                time.sleep(0.001)
+            threading.Timer(0.05, asked.set).start()
+            order.append(program.kept_hidden())
+        self.assertEqual(order, ["ended", False])
+
+    def test_one_that_did_not_show_is_not_waited_for(self):
+        program = program_on(FakeWin32())
+        self.assertTrue(program.kept_hidden())
 
 
 class EnvironmentTests(unittest.TestCase):

@@ -5,14 +5,14 @@ user's mouse and keyboard are never used.
     game_behind.py click <pid> <x> <y> [2]    a left click, in the same pixels as a grab; 2 double-clicks
     game_behind.py key <pid> <name>           one key: enter, esc, tab, backspace, up, down, home, end, or a
                                               letter, digit or sign
-    game_behind.py type <pid> <text>          each character of the text
+    game_behind.py type <pid> <text...>       each character of the text
     game_behind.py cmd <pid> <command...>     a console command, over the hook DLL's remote pipe
     game_behind.py front                      which window is in front, to check that the user's still is
 
 The pid is that of an hl.exe your own test started (game_probe.py, play_through.py), never the
 user's game. `game_probe.py`'s own `key`, `click` and `grab` steps are the real thing, but bring
 the game to the front; these post messages to its window instead. Click on the pre-Anniversary build
-only. The picture comes from Windows' PrintWindow, menus and console included; when it is one flat
+only; on the 25th Anniversary build `grab`, `key` and `type` are untested. The picture comes from Windows' PrintWindow, menus and console included; when it is one flat
 colour the game drew nothing, and the tool says so. For a frame of a demo use game_probe's `shot`
 step, which HLAE records.
 
@@ -83,13 +83,19 @@ def key_messages(name, scan_code):
     extended = (1 << 24) if name in EXTENDED_KEYS else 0
     down = [(WM_KEYDOWN, key, held | extended)]
     if name == "backspace":
-        down.append((WM_CHAR, key, held))  # the console's edit line acts on the character
+        down.append((WM_CHAR, key, held))  # a text field erases on the character, not on the key
     return down + [(WM_KEYUP, key, held | extended | 0xC0000000)]
 
 
 def is_flat(extrema):
     """Whether a picture is one colour throughout, from Pillow's `getextrema()`."""
     return all(low == high for low, high in extrema)
+
+
+def refuse_other_programs(pid):
+    """Nothing is sent to a program that isn't a game."""
+    if pid not in game_probe.pids_named(GAME):
+        raise Refused(f"{pid} is not a running {GAME}")
 
 
 # ── The game's window ────────────────────────────────────────────────────────
@@ -101,8 +107,7 @@ class Window:
         import ctypes
         from ctypes import wintypes
         self.ct, self.wt = ctypes, wintypes
-        if pid not in game_probe.pids_named(GAME):
-            raise Refused(f"{pid} is not a running {GAME}")
+        refuse_other_programs(pid)
         self.hwnd = game_probe.game_hwnd(pid)
         if not self.hwnd:
             raise Failed(f"game {pid} has no visible window on this desktop")
@@ -197,12 +202,14 @@ def cmd_key(args):
 
 
 def cmd_type(args):
-    Window(args.pid).post(text_messages(args.text))
-    print(f"typed {len(args.text)} characters")
+    text = " ".join(args.words)
+    Window(args.pid).post(text_messages(text))
+    print(f"typed {text!r}")
 
 
 def cmd_cmd(args):
-    why = game_probe.send_commands(args.pid, [" ".join(args.command)])
+    refuse_other_programs(args.pid)
+    why = game_probe.send_commands(args.pid, [" ".join(args.words)])
     if why:
         raise Failed(why)
     print("sent")
@@ -241,13 +248,13 @@ def parse(argv):
     s.add_argument("y", type=int)
     s.add_argument("count", type=int, nargs="?", choices=(1, 2), default=1)
     on_a_game("key", cmd_key).add_argument("name")
-    on_a_game("type", cmd_type).add_argument("text")
     # Everything after the pid, so that a command such as `-attack` isn't read as an option.
-    on_a_game("cmd", cmd_cmd).add_argument("command", nargs=argparse.REMAINDER)
+    on_a_game("type", cmd_type).add_argument("words", nargs=argparse.REMAINDER)
+    on_a_game("cmd", cmd_cmd).add_argument("words", nargs=argparse.REMAINDER)
     action("front", cmd_front)
     args = p.parse_args(argv)
-    if args.action == "cmd" and not args.command:
-        p.error("cmd wants a console command")
+    if args.action in ("type", "cmd") and not any(args.words):
+        p.error(f"{args.action} wants something to send")
     return args
 
 

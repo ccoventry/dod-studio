@@ -5,7 +5,7 @@ has no desktop. Not a Task View desktop but one of `CreateDesktop`'s, which exis
 program on it runs, or this process.
 
 The program is watched while this process lives: when it opens a window on the user's desktop all
-the same, it is ended, and `Program.shown` says so. Only its own windows count, not those of
+the same, it is ended, and `Program.kept_hidden` says so. Only its own windows count, not those of
 programs it starts. Loads on any system; the rest is Windows only.
 """
 import subprocess
@@ -100,10 +100,18 @@ class Program:
             raise win.failure(f"{args[0]} did not start")
         win.kernel.CloseHandle(process.thread)
         self.pid, self.process = process.pid, process.process
-        threading.Thread(target=self.watch, daemon=True).start()
+        self.watcher = threading.Thread(target=self.watch, daemon=True)
+        self.watcher.start()
 
     def running(self):
         return self.win.kernel.WaitForSingleObject(self.process, 0) != 0
+
+    def kept_hidden(self):
+        """Whether no window of it has shown on the user's desktop. When one has, the program is gone
+        by the time this answers."""
+        if self.shown:
+            self.watcher.join()
+        return not self.shown
 
     def watch(self):
         """Ends the program once it has a window on the user's desktop."""

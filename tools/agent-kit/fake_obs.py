@@ -98,13 +98,12 @@ def read_exactly(stream, count):
 
 
 def read_message(stream):
-    """The client's next message, or None once it closes. A client's frames are always masked."""
+    """The client's next message, or None once it closes. A client's frames are always masked, and
+    none of these requests is near the 64 KB that would need a longer size."""
     kind, size = read_exactly(stream, 2)
     size &= 0x7F
     if size == 126:
         size = struct.unpack(">H", read_exactly(stream, 2))[0]
-    elif size == 127:
-        size = struct.unpack(">Q", read_exactly(stream, 8))[0]
     mask = read_exactly(stream, 4)
     body = bytes(byte ^ mask[i % 4] for i, byte in enumerate(read_exactly(stream, size)))
     return json.loads(body) if kind & 0x0F == TEXT else None

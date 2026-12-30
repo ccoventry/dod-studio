@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -174,9 +175,9 @@ class HiddenStartTests(unittest.TestCase):
         self.exe = self.worktree / "desktop-studio.exe"
         self.exe.touch()
         self.spawned, self.hidden, self.killed = [], [], []
-        self.shown = False
+        self.shown, self.exited, self.cdp_up = False, False, True
         self.start_fails = None
-        for name, stand_in in (("port_free", lambda port: True), ("wait_for_url", lambda url, timeout: True),
+        for name, stand_in in (("port_free", lambda port: True), ("wait_for_url", self.answers),
                                ("spawn", self.spawn), ("kill_tree", self.killed.append)):
             self.patch(sl, name, stand_in)
         self.patch(sl.hidden_desktop, "Program", self.start_hidden)
@@ -188,6 +189,9 @@ class HiddenStartTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def answers(self, url, _timeout):
+        return self.cdp_up or "/json/version" not in url
+
     def spawn(self, args, cwd, env, log):
         self.spawned.append((args, env))
         return 100 + len(self.spawned)
@@ -196,7 +200,7 @@ class HiddenStartTests(unittest.TestCase):
         if self.start_fails:
             raise self.start_fails
         self.hidden.append((args, env, desktop))
-        return SimpleNamespace(pid=555, shown=self.shown)
+        return SimpleNamespace(pid=555, kept_hidden=lambda: not self.shown, running=lambda: not self.exited)
 
     def start(self, *more):
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -227,6 +231,30 @@ class HiddenStartTests(unittest.TestCase):
         code, out = self.start("--desktop", "dod-test")
         self.assertEqual(code, 1)
         self.assertIn("FAIL", out)
+
+    def test_a_studio_that_has_exited_is_not_said_to_be_hidden(self):
+        self.exited = True
+        code, out = self.start("--desktop", "dod-test")
+        self.assertEqual(code, 1)
+        self.assertIn("already exited", out)
+
+    def test_a_hidden_studio_whose_page_never_answers_fails_the_start(self):
+        self.cdp_up = False
+        self.assertEqual(self.start("--desktop", "dod-test")[0], 1)
+
+    def test_stop_ends_a_hidden_studio_without_waiting_for_its_window_to_close(self):
+        closed = []
+        self.patch(sl, "pid_alive", lambda pid: pid not in self.killed)
+        self.patch(sl, "close_windows_of", lambda pid: closed.append(pid) or self.killed.append(pid))
+        for more, windows_closed in ((("--desktop", "dod-test"), []), ((), [102])):
+            with self.subTest(more=more):
+                self.spawned.clear(), self.killed.clear(), closed.clear()
+                shutil.rmtree(self.live, ignore_errors=True)
+                self.start(*more)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(sl.main(["stop", str(self.live)]), 0)
+                self.assertEqual(closed, windows_closed)
+                self.assertEqual(self.killed, [self.state()["studio_pid"], 101])
 
     def test_the_users_own_desktop_is_refused_before_anything_starts(self):
         for name in ("Default", "winlogon", ""):

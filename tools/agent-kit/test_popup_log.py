@@ -1,4 +1,10 @@
+import contextlib
+import io
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import popup_log as pl
 
@@ -12,9 +18,9 @@ INFO: something else
 
 
 def watched(looks, lines):
-    """The lines logged over `looks`, one answer per look."""
-    looks, logged = list(looks), []
-    pl.watch(lambda: looks.pop(0), lines, logged.append, lambda: not looks, 0)
+    """The lines logged over `looks`, one answer per look; the first is what was there before."""
+    (before, *looks), logged = looks, []
+    pl.watch(before, lambda: looks.pop(0), lines, logged.append, lambda: not looks, 0)
     return logged
 
 
@@ -40,10 +46,43 @@ class WatchTests(unittest.TestCase):
         line = "NEW WINDOW 0x1 class 'ConsoleWindowClass' title 'taskkill' pid 12"
         self.assertEqual(watched([{}, {1: CONSOLE}, {1: CONSOLE}, {}, {1: CONSOLE}], pl.window_lines), [line, line])
 
-    def test_a_look_without_an_answer_makes_nothing_new(self):
+    def test_looks_without_an_answer_are_said_once_and_make_nothing_new(self):
         running = {("taskkill.exe", "12")}
-        self.assertEqual(watched([running, None, running], pl.program_lines), [])
+        self.assertEqual(watched([running, None, None, running], pl.program_lines),
+                         [pl.NO_ANSWER, "tasklist answers again"])
+        self.assertEqual(watched([None, None, None], pl.program_lines), [pl.NO_ANSWER])
         self.assertEqual(watched([None, running, running], pl.program_lines), [])
+
+    def test_a_tasklist_that_fails_or_is_not_there_is_no_answer(self):
+        with mock.patch.object(pl.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertIsNone(pl.running_console_programs())
+        with mock.patch.object(pl.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertIsNone(pl.running_console_programs())
+
+
+class RunTests(unittest.TestCase):
+    def test_what_starts_after_the_start_line_is_logged(self):
+        """The first look at both is over before `start` is written."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "run" / "popups.log"
+
+            class FakeDesktop:
+                def visible_windows(self):
+                    return {1: CONSOLE} if log.stat().st_size else {}
+
+            def programs():
+                return {("taskkill.exe", "12")} if log.stat().st_size else set()
+
+            system = SimpleNamespace(name="nt")
+            with mock.patch.object(pl, "Desktop", FakeDesktop), mock.patch.object(pl, "os", system), \
+                    mock.patch.object(pl, "running_console_programs", programs), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(pl.main(["0.5", str(log)]), 0)
+            lines = [line.split("  ", 1)[1] for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(lines[0], "start: 0 windows and 0 console programs are there already")
+        self.assertEqual([line.split(" 0x1")[0] for line in sorted(lines[1:-1])],
+                         ["NEW PROCESS taskkill.exe pid 12", "NEW WINDOW"])
+        self.assertEqual(lines[-1], "end")
 
 
 if __name__ == "__main__":

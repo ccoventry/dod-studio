@@ -49,7 +49,7 @@ class ServerTests(unittest.TestCase):
         self.port = server.getsockname()[1]
         self.now = 100.0
         self.running = True
-        recorder = fo.Recorder("D:/tests/clip.mp4", clock=lambda: self.now)
+        recorder = fo.Recorder("clip.mp4", clock=lambda: self.now)
         thread = threading.Thread(
             target=fo.serve, args=(server, recorder, 1), kwargs={"clock": lambda: 0 if self.running else 2})
         thread.start()
@@ -76,15 +76,16 @@ class ServerTests(unittest.TestCase):
 
         reply = client.request("StartRecord", "7")
         self.assertEqual((reply["requestId"], reply["requestStatus"]["result"]), ("7", True))
-        self.assertEqual(client.read()["d"]["eventData"]["outputState"], "OBS_WEBSOCKET_OUTPUT_STARTED")
+        started = client.read()["d"]["eventData"]
+        self.assertEqual((started["outputState"], started["outputPath"]), ("OBS_WEBSOCKET_OUTPUT_STARTED", None))
         self.now = 102.5
         self.assertEqual(client.request("GetRecordStatus")["responseData"],
                          {"outputActive": True, "outputDuration": 2500})
 
-        self.assertEqual(client.request("StopRecord")["responseData"], {"outputPath": "D:/tests/clip.mp4"})
+        self.assertEqual(client.request("StopRecord")["responseData"], {"outputPath": "clip.mp4"})
         stopped = client.read()["d"]["eventData"]
         self.assertEqual((stopped["outputState"], stopped["outputPath"]),
-                         ("OBS_WEBSOCKET_OUTPUT_STOPPED", "D:/tests/clip.mp4"))
+                         ("OBS_WEBSOCKET_OUTPUT_STOPPED", "clip.mp4"))
         self.assertFalse(client.request("GetRecordStatus")["responseData"]["outputActive"])
         self.assertEqual([line.split()[1] for line in self.printed.getvalue().splitlines()], ["STARTED", "STOPPED"])
 
