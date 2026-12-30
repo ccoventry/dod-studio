@@ -11,13 +11,14 @@
 
 use crate::render_custom_args_log::{log_custom_args_once, take_codec};
 use crate::render_export_dirs::LiveExportDirs;
+use crate::render_live_colours::LiveRenderColours;
 use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
 use crate::render_log_stats::{self, BatchTotals, RenderStats};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
-use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::kill_list;
 use native::hlcr::render_locate::video_in_place;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
@@ -29,6 +30,7 @@ use native::hlcr::renderer::{
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::{attempt_stream, folder_key};
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
+use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::hlcr::take_writing::leave_out_being_written;
 use native::log_markdown;
 use native::shared::paths::take_key;
@@ -160,21 +162,35 @@ struct RenderJobRuntime {
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
-/// whether its own video was still there when last looked at
-/// (`render_locate::video_in_place`).
+/// what a look at the disk said of it.
 #[derive(Clone, Serialize)]
 pub struct HistoryEntry {
     #[serde(flatten)]
     attempt: RenderAttempt,
+    /// Its own video was still there when last looked at
+    /// (`render_locate::video_in_place`).
     output_exists: bool,
+    /// It can be a render of the take as it was when last looked at
+    /// (`take_recorded::may_be_its_render`). The row lists the others too, as
+    /// the history of that path, but none of them finishes the take (#2365).
+    may_be_its_render: bool,
 }
 
 /// A take's render history. `cloud` is the caller's one check for all its takes.
 pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
-    native::hlcr::take_meta::read_history(std::path::Path::new(take_folder))
+    let take_folder = std::path::Path::new(take_folder);
+    let attempts = native::hlcr::take_meta::read_history(take_folder);
+    // A take with no history needs no look at its files.
+    let recorded = if attempts.is_empty() {
+        None
+    } else {
+        recorded_unix_ms(take_folder)
+    };
+    attempts
         .into_iter()
         .map(|attempt| HistoryEntry {
             output_exists: video_in_place(&attempt, cloud),
+            may_be_its_render: may_be_its_render(&attempt, recorded),
             attempt,
         })
         .collect()
@@ -183,7 +199,12 @@ pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<Hist
 /// The newest finished render of this job's stream whose file is still
 /// there (#438): `(output_path, size)`. A scan stages such a job as Finished
 /// rather than Queued (#70), so Start Render Batch renders only what has no
-/// render yet; Retry queues it again.
+/// render yet; Retry queues it again. Only a render of the take as it is now
+/// counts (`HistoryEntry::may_be_its_render`), so a new recording or another
+/// take where a cleaned-up take was is never staged as rendered (#2365).
+/// Unlike take cleanup (`take_recorded::renders_since_recorded`), this doesn't
+/// drop the renders started before a newer turned-down attempt, so such a take
+/// can scan Finished from an older render and still be kept.
 fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(String, Option<u64>)> {
     history
         .iter()
@@ -192,6 +213,7 @@ fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(Strin
             h.attempt.stream == stream
                 && h.attempt.outcome == RenderOutcome::Finished
                 && h.output_exists
+                && h.may_be_its_render
         })
         .map(|h| {
             let size = h.attempt.output_size_bytes.or_else(|| {
@@ -322,6 +344,8 @@ pub struct RenderManager {
     export_dirs: LiveExportDirs,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
+    /// "Colours" as Settings saved it last (#2128).
+    colours: LiveRenderColours,
     ffmpeg: LiveFfmpegPath,
     /// "Max Concurrent Renders" as Settings saved it last.
     renders_at_once: LiveRendersAtOnce,
@@ -350,19 +374,21 @@ struct SchedulerHandles {
     room_volume: Arc<RwLock<Option<String>>>,
     export_dirs: LiveExportDirs,
     resumable: LiveResumable,
+    colours: LiveRenderColours,
     renders_at_once: LiveRendersAtOnce,
 }
 
 /// What one job's config takes from the moment it starts rather than from
-/// the batch's: the export folders (#1430) and "Resumable renders" (#1451)
-/// as Settings has them now, its share of the threads (and the live one its
-/// segments recount from, #1512), the runners its segments may use (#1512),
-/// and its clip tag.
+/// the batch's: the export folders (#1430), "Resumable renders" (#1451)
+/// and "Colours" (#2128) as Settings has them now, its share of the threads
+/// (and the live one its segments recount from, #1512), the runners its
+/// segments may use (#1512), and its clip tag.
 struct PerJob {
     export_directories: Vec<PathBuf>,
     thread_share: usize,
     clip_tag: Option<String>,
     resumable: bool,
+    colours: RenderColours,
     live_thread_share: LiveThreadShare,
     segment_runners: SegmentRunners,
 }
@@ -380,6 +406,7 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         max_concurrent_renders: per_job.thread_share,
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
+        colours: per_job.colours,
         live_thread_share: per_job.live_thread_share,
         segment_runners: per_job.segment_runners,
         ..config.clone()
@@ -420,6 +447,7 @@ impl RenderManager {
             room_volume: Arc::new(RwLock::new(None)),
             export_dirs: LiveExportDirs::default(),
             resumable: LiveResumable::default(),
+            colours: LiveRenderColours::default(),
             ffmpeg: LiveFfmpegPath::default(),
             renders_at_once: LiveRendersAtOnce::default(),
         }
@@ -457,6 +485,11 @@ impl RenderManager {
     /// and `save_settings` update: each render reads it as it starts.
     pub(crate) fn resumable(&self) -> LiveResumable {
         self.resumable.clone()
+    }
+
+    /// "Colours" as Settings has it (#2128), followed like `resumable`.
+    pub(crate) fn colours(&self) -> LiveRenderColours {
+        self.colours.clone()
     }
 
     /// FFmpeg as Settings has it (#1658), read again by Start and each render.
@@ -697,6 +730,7 @@ impl RenderManager {
             room_volume: self.room_volume.clone(),
             export_dirs: self.export_dirs.clone(),
             resumable: self.resumable.clone(),
+            colours: self.colours.clone(),
             renders_at_once: self.renders_at_once.clone(),
         }
     }
@@ -1217,6 +1251,10 @@ fn spawn_scheduler(
                                 output_size_bytes: None,
                                 stops_short: None,
                                 error: None,
+                                // `record_render_start` names the take (#2316)
+                                // and fills in when it was recorded (#2365).
+                                take: None,
+                                take_recorded_unix_ms: None,
                             };
                             job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.
@@ -1228,6 +1266,7 @@ fn spawn_scheduler(
                             job.history.push(HistoryEntry {
                                 attempt: attempt.clone(),
                                 output_exists: false,
+                                may_be_its_render: true,
                             });
                             attempts_started.push((job.clip.take_folder.clone(), attempt));
                             let job_id = job.id.clone();
@@ -1241,6 +1280,7 @@ fn spawn_scheduler(
                                     thread_share: starting_share,
                                     clip_tag,
                                     resumable: handles.resumable.is_on(),
+                                    colours: handles.colours.now(),
                                     live_thread_share: live_thread_share.clone(),
                                     segment_runners: runner_book.link(&job_id),
                                 },
@@ -1526,11 +1566,14 @@ async fn scan_and_merge(
         fps: payload.fps.max(1),
         target_codec: RenderCodec::from_str_id(&payload.codec),
         custom_codec_args: payload.custom_codec_args.clone(),
+        // Each job takes the setting as it starts (`job_config`).
+        colours: RenderColours::Untagged,
         max_concurrent_renders: payload.max_concurrent_renders.max(1),
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     };
     let new_job_settings = NewJobSettings {
         codec: config.target_codec,

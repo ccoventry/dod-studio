@@ -1,5 +1,5 @@
 """Reads a PR's `## Review findings` comment and says what is missing from it (docs/pr_rules.md,
-"Every review finding gets an outcome before merge"). Used by merge_train.py; pure, no `gh`.
+"Every review finding gets an outcome before merge"). Used by merge_train.py and merge_batch.py; pure, no `gh`.
 
 The comment's first line is exactly `## Review findings`. What follows is either the single
 word `none` and nothing else, or one table holding every finding, with notes before it if
