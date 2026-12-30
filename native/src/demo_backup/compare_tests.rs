@@ -3,6 +3,8 @@
 use super::*;
 use crate::demo_backup::compare::{CompareTools, ReadFile, compare_demos_with};
 use crate::demo_backup::whole_read::{ReadError, ReadWhole};
+use crate::shared::partial_copy::CHUNK_BYTES;
+use hl_demo_auditor::{Md5, Md5Reader};
 
 /// `long_demo(1)` with one byte changed that neither its start nor its end has.
 fn damaged() -> Vec<u8> {
@@ -28,17 +30,36 @@ fn compare_with(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&CompareProgress),
 ) -> CompareReport {
-    let read = &mut ReadWhole::from_drive;
-    compare_job(f, demos, (told, false), (in_cloud, read), cancel, progress)
+    let cloud: InCloud<'_> = (in_cloud, &mut |_| None);
+    compare_in_cloud(f, demos, told, cloud, cancel, progress)
 }
 
-/// [`compare_with`], or with `again` the job that reads all backups again, its
-/// files read by `read`.
+/// Which files are only in the cloud, and the checksum its drive tells of one.
+type InCloud<'a> = (
+    &'a mut dyn FnMut(&Path) -> bool,
+    &'a mut dyn FnMut(&Path) -> Option<Md5>,
+);
+
+/// [`compare_with`] on a cloud drive that tells checksums.
+fn compare_in_cloud(
+    f: &Folders,
+    demos: &[DemoAndCopies],
+    told: Answer,
+    cloud: InCloud<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&CompareProgress),
+) -> CompareReport {
+    let read = &mut ReadWhole::from_drive;
+    compare_job(f, demos, (told, false), (cloud, read), cancel, progress)
+}
+
+/// [`compare_in_cloud`], or with `again` the job that reads all backups again,
+/// its files read by `read`.
 fn compare_job(
     f: &Folders,
     demos: &[DemoAndCopies],
     (told, again): (Answer, bool),
-    (in_cloud, read): (&mut dyn FnMut(&Path) -> bool, &mut ReadFile<'_>),
+    ((in_cloud, checksum), read): (InCloud<'_>, &mut ReadFile<'_>),
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&CompareProgress),
 ) -> CompareReport {
@@ -47,6 +68,7 @@ fn compare_job(
     let mut ask = |_: &Pair<'_>| of_trees(told);
     let mut tools = CompareTools {
         in_cloud,
+        checksum,
         own: OwnFolders::new(&mut ask),
         read,
         cache: &mut audit_keys::load(&f.cache_file()),
@@ -677,7 +699,7 @@ fn read_again_by(
     read: &mut ReadFile<'_>,
     progress: &mut dyn FnMut(&CompareProgress),
 ) -> CompareReport {
-    let on_disk = &mut |_: &Path| false;
+    let on_disk: InCloud<'_> = (&mut |_| false, &mut |_| None);
     let cancel = AtomicBool::new(false);
     let job = (Answer::Apart, true);
     compare_job(f, demos, job, (on_disk, read), &cancel, progress)
@@ -1056,21 +1078,25 @@ fn each_backup_that_is_only_in_the_cloud_is_named_and_not_downloaded() {
     read_again(&f, &pair);
     spoil(&copies[1], &damaged());
     let mut read = Vec::new();
+    let demo_read = std::cell::Cell::new(false);
     let mut read_file = |path: &Path, cancel: &AtomicBool, on_bytes: &mut dyn FnMut(u64)| {
         read.push(path.to_path_buf());
+        demo_read.set(true);
         ReadWhole::from_drive(path, cancel, on_bytes)
     };
-    let demo_read = std::cell::Cell::new(false);
     let report = compare_job(
         &f,
         &pair,
         (Answer::Apart, true),
         (
-            // The demo's sync program frees its space once it was read.
-            &mut |path| match path == demo {
-                true => demo_read.replace(true),
-                false => copies[2..].iter().any(|c| c == path),
-            },
+            (
+                // The demo's sync program frees its space once it was read.
+                &mut |path| match path == demo {
+                    true => demo_read.get(),
+                    false => copies[2..].iter().any(|c| c == path),
+                },
+                &mut |_| None,
+            ),
             &mut read_file,
         ),
         &AtomicBool::new(false),
@@ -1433,7 +1459,7 @@ fn a_compare_that_did_not_reach_the_good_copy_leaves_a_demo_bad() {
                 &f,
                 &both,
                 (Answer::Apart, false),
-                (&mut in_cloud, &mut read),
+                ((&mut in_cloud, &mut |_| None), &mut read),
                 &cancel,
                 &mut |_| {},
             );
@@ -1644,7 +1670,14 @@ fn the_good_copy_of_a_bad_demo_is_read_before_it_is_called_so() {
     let cancel = AtomicBool::new(false);
     let job = (Answer::Apart, false);
     let read = &mut bad_sector_in(&copy);
-    let report = compare_job(&f, &pair, job, (&mut |_| false, read), &cancel, &mut |_| {});
+    let report = compare_job(
+        &f,
+        &pair,
+        job,
+        ((&mut |_| false, &mut |_| None), read),
+        &cancel,
+        &mut |_| {},
+    );
     assert_eq!(found(&report), [Found::Unreadable]);
     assert!(!has_good_copy(&f.scan()));
 }
@@ -1659,7 +1692,14 @@ fn reads_of(copy: &Path, f: &Folders, demos: &[DemoAndCopies], is_in_cloud: bool
     let in_cloud = &mut |path: &Path| is_in_cloud && path == copy;
     let cancel = AtomicBool::new(false);
     let job = (Answer::Apart, false);
-    let report = compare_job(f, demos, job, (in_cloud, read), &cancel, &mut |_| {});
+    let report = compare_job(
+        f,
+        demos,
+        job,
+        ((in_cloud, &mut |_| None), read),
+        &cancel,
+        &mut |_| {},
+    );
     assert!(found(&report).iter().all(|&f| f == Found::DemoWentBad));
     reads
 }
@@ -1727,7 +1767,7 @@ fn a_shared_copy_that_changed_is_named_and_saved_at_once() {
             &f,
             &demos,
             job,
-            (&mut |_| false, read),
+            ((&mut |_| false, &mut |_| None), read),
             &cancel,
             &mut |_| {},
         );
@@ -1792,4 +1832,614 @@ fn a_copy_that_went_after_it_was_the_same_is_no_sure_one_of_an_earlier_demo() {
     let report = read_again_by(&f, &all, read, &mut remove_before_the_last);
     assert_eq!(found(&report), [Found::Unreadable]);
     assert_eq!(report.changed, [text(&copy)]);
+}
+
+fn md5_of(contents: &[u8]) -> Md5 {
+    let mut reader = Md5Reader::new(contents);
+    std::io::copy(&mut reader, &mut std::io::sink()).unwrap();
+    reader.finish()
+}
+
+/// [`compare_in_cloud`] of `demo` with `copy`, each only in the cloud when
+/// `told` answers for it: the checksum its drive tells.
+fn compare_told(
+    f: &Folders,
+    demo: &Path,
+    copy: &Path,
+    told: &dyn Fn(&Path) -> Option<Option<Md5>>,
+) -> CompareReport {
+    compare_in_cloud(
+        f,
+        &[with_copies(demo, &[copy])],
+        Answer::Apart,
+        (&mut |path| told(path).is_some(), &mut |path| told(path)?),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+}
+
+/// What Google Drive tells of a copy settles it. What stands in for the copy
+/// holds other bytes, so opening it would show.
+#[test]
+fn a_copy_in_the_cloud_is_compared_by_the_checksum_its_drive_tells() {
+    let f = Folders::new("compare_checksum");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(9));
+    let f = &f;
+    let of =
+        |md5: Option<Md5>| move |path: &Path| path.starts_with(f.path("backup")).then_some(md5);
+    let right = Some(md5_of(&long_demo(1)));
+
+    let report = compare_told(f, &demo, &copy, &of(right));
+    assert_eq!(
+        (found(&report), &report.failed),
+        (vec![Found::Same], &vec![])
+    );
+    let compared = &report.compared[0];
+    assert!(compared.by_checksum && compared.read_whole_at.is_none());
+
+    // The next scan knows the demo's own, and asks the drive again.
+    let scan = |told: Option<Md5>| {
+        let request = ScanRequest {
+            folders: vec![text(&f.path("demos"))],
+            backups: vec![text(&f.path("backup"))],
+        };
+        let mut tools = ScanTools {
+            in_cloud: &mut |path| path == copy,
+            checksum: &mut |_| told,
+            ask_drives: &mut |_| of_trees(Answer::Apart),
+            cancel: &AtomicBool::new(false),
+            progress: None,
+        };
+        let scan = super::super::scan_with(&request, &f.cache_file(), &mut tools).unwrap();
+        let copies = scan.demos[0].copies.iter();
+        copies
+            .map(|c| (c.likeness, c.by_checksum))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(scan(right), [(Likeness::Whole, true)]);
+    assert_eq!(scan(None), [(Likeness::SizeOnly, false)]);
+    assert_eq!(scan(Some(md5_of(b"other"))), []);
+
+    // Other contents there, by the checksum alone.
+    let report = compare_told(f, &demo, &copy, &of(Some(md5_of(&damaged()))));
+    assert_eq!(found(&report), [Found::Different]);
+    let why = report.compared[0].why.as_deref().unwrap();
+    assert!(why.contains("holds something else"), "{why}");
+    assert!(why.ends_with("Keep both until you know which."), "{why}");
+    assert!(!report.compared[0].by_checksum);
+
+    // Not asked for by any answer that is no checksum.
+    let report = compare_told(f, &demo, &copy, &of(None));
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("only in the cloud"));
+
+    // The demo is another one since: its old MD5 says nothing.
+    fs::write(&demo, long_demo(2)).unwrap();
+    touch(&demo, SystemTime::now() + Duration::from_secs(5));
+    let report = compare_told(f, &demo, &copy, &of(right));
+    assert_eq!(found(&report), [Found::Different]);
+}
+
+/// Read again: the demo from its drive, and of its copy what Google Drive says
+/// now. What the demo was before says which of the two changed.
+#[test]
+fn a_backup_in_the_cloud_is_asked_for_its_checksum_when_all_are_read_again() {
+    let f = Folders::new("again_checksum");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(9));
+    let pair = [with_copies(&demo, &[&copy])];
+    let right = md5_of(&long_demo(1));
+    let again = |there: &Path, told: Md5| {
+        let cloud: InCloud<'_> = (&mut |path| path == there, &mut |_| Some(told));
+        let read = &mut ReadWhole::from_drive;
+        let cancel = AtomicBool::new(false);
+        let job = (Answer::Apart, true);
+        compare_job(&f, &pair, job, (cloud, read), &cancel, &mut |_| {})
+    };
+    let report = again(&copy, right);
+    assert_eq!(found(&report), [Found::Same]);
+    assert!(report.compared[0].by_checksum);
+    // Another copy there, the demo as it was.
+    let report = again(&copy, md5_of(b"other"));
+    assert_eq!(found(&report), [Found::Different]);
+    assert!(whys(&report)[0].contains("Keep both"));
+
+    spoil(&demo, &damaged());
+    // A plain compare goes by the last read, and can't know.
+    let told = |path: &Path| (path == copy).then_some(Some(right));
+    assert_eq!(found(&compare_told(&f, &demo, &copy, &told)), [Found::Same]);
+    let report = again(&copy, right);
+    assert_eq!(found(&report), [Found::DemoWentBad]);
+    assert_eq!(report.went_bad, [text(&demo)]);
+    assert!(whys(&report)[0].contains("Keep that copy"));
+
+    // The demo there, and its copy here went bad.
+    fs::write(&copy, long_demo(1)).unwrap();
+    assert_eq!(found(&again(&demo, right)), [Found::Same]);
+    spoil(&copy, &damaged());
+    let report = again(&demo, right);
+    assert_eq!(found(&report), [Found::Different]);
+    assert!(whys(&report)[0].contains("the copy was damaged"));
+    assert_eq!(report.went_bad, Vec::<String>::new());
+}
+
+/// [`compare_job`] that reads all again, `there` being the one file in Google
+/// Drive, which tells `told` of it.
+fn again_told(f: &Folders, pair: &[DemoAndCopies], there: &Path, told: Md5) -> CompareReport {
+    let cloud: InCloud<'_> = (&mut |path| path == there, &mut |path| {
+        (path == there).then_some(told)
+    });
+    let read = &mut ReadWhole::from_drive;
+    let cancel = AtomicBool::new(false);
+    let job = (Answer::Apart, true);
+    compare_job(f, pair, job, (cloud, read), &cancel, &mut |_| {})
+}
+
+/// Both were read whole before. That is no proof any more once Drive tells
+/// another checksum, or the next check would call it backed up again.
+#[test]
+fn a_file_of_which_drive_tells_another_checksum_is_no_backup_at_the_next_check() {
+    for is_copy_there in [true, false] {
+        let (f, demo, copy) = backed_up_demo(&format!("again_disproved_{is_copy_there}"));
+        let likeness = || Vec::from_iter(f.scan().demos[0].copies.iter().map(|c| c.likeness));
+        assert_eq!(likeness(), [Likeness::Whole]);
+        let (there, expected) = match is_copy_there {
+            true => (
+                &copy,
+                (Found::Different, messages::copy_went_bad(copy.display())),
+            ),
+            false => (
+                &demo,
+                (Found::DemoWentBad, messages::demo_went_bad(copy.display())),
+            ),
+        };
+        let pair = [with_copies(&demo, &[&copy])];
+        let report = again_told(&f, &pair, there, md5_of(&damaged()));
+        assert_eq!(
+            (found(&report), whys(&report)),
+            (vec![expected.0], vec![&*expected.1])
+        );
+        assert_eq!(report.went_bad.is_empty(), is_copy_there);
+        // Another demo it is a copy of has it no more either.
+        assert_eq!(report.changed.is_empty(), !is_copy_there);
+        assert_eq!(likeness(), [Likeness::Ends], "{is_copy_there}");
+        assert_eq!(f.scan().demos[0].went_bad, !is_copy_there);
+        // Right again in Drive, it is a backup, and what went bad is forgotten.
+        let report = again_told(&f, &pair, there, md5_of(&long_demo(1)));
+        assert_eq!(found(&report), [Found::Same]);
+        assert_eq!(report.went_bad, Vec::<String>::new());
+        assert!(!f.scan().demos[0].went_bad);
+    }
+}
+
+/// Studio's own copies and most reads keep no MD5, so what Drive tells can't be
+/// held against what the demo was. That the demo changed shows all the same.
+#[test]
+fn a_file_that_went_bad_is_told_without_an_md5_of_it_from_before() {
+    let f = Folders::new("again_no_md5");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let here = f.write("backup/b.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy, &here])];
+    assert_eq!(found(&read_again(&f, &pair)), [Found::Same; 2]);
+    spoil(&demo, &damaged());
+    let report = again_told(&f, &pair, &copy, md5_of(&long_demo(1)));
+    assert_eq!(found(&report), [Found::DemoWentBad; 2]);
+    assert!(whys(&report)[0].contains("check that copy before"));
+    assert!(whys(&report)[1].contains("Keep that copy"));
+    assert_eq!(report.went_bad, [text(&demo)]);
+
+    let f = Folders::new("again_no_md5_copy");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    assert_eq!(found(&read_again(&f, &pair)), [Found::Same]);
+    spoil(&copy, &damaged());
+    let report = again_told(&f, &pair, &demo, md5_of(&long_demo(1)));
+    assert_eq!(found(&report), [Found::Different]);
+    assert!(whys(&report)[0].contains("the copy was damaged"));
+    assert_eq!(report.went_bad, Vec::<String>::new());
+}
+
+/// The copy was never read, as one that Drive's checksum settled, and is here by
+/// now.
+#[test]
+fn a_demo_that_went_bad_is_told_by_a_copy_that_was_never_read() {
+    let f = Folders::new("again_copy_unread");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pair = [with_copies(&demo, &[&copy])];
+    let right = md5_of(&long_demo(1));
+    assert_eq!(found(&again_told(&f, &pair, &copy, right)), [Found::Same]);
+    spoil(&demo, &damaged());
+    let report = read_again(&f, &pair);
+    assert_eq!(found(&report), [Found::DemoWentBad]);
+    assert_eq!(report.went_bad, [text(&demo)]);
+}
+
+/// Neither is damaged, and copying one over the other would lose a demo.
+#[test]
+fn a_demo_and_copy_that_were_swapped_are_both_kept() {
+    let f = Folders::new("again_swapped");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &damaged());
+    let pair = [with_copies(&demo, &[&copy])];
+    assert_eq!(found(&read_again(&f, &pair)), [Found::Different]);
+    spoil(&demo, &damaged());
+    spoil(&copy, &long_demo(1));
+    let report = read_again(&f, &pair);
+    assert_eq!(found(&report), [Found::Different]);
+    assert!(whys(&report)[0].contains("Keep both"));
+}
+
+/// Both changed: that one is now what the other was says nothing of which is good.
+#[test]
+fn a_file_that_became_what_the_other_was_is_not_called_the_good_one() {
+    for (tag, demo_is, copy_is) in [
+        ("copy_is_the_demo", long_demo(3), long_demo(1)),
+        ("demo_is_the_copy", damaged(), long_demo(3)),
+    ] {
+        let f = Folders::new(&format!("again_became_{tag}"));
+        let demo = f.write("demos/a.dem", &long_demo(1));
+        let copy = f.write("backup/a.dem", &damaged());
+        let pair = [with_copies(&demo, &[&copy])];
+        assert_eq!(found(&read_again(&f, &pair)), [Found::Different]);
+        spoil(&demo, &demo_is);
+        spoil(&copy, &copy_is);
+        let report = read_again(&f, &pair);
+        assert_eq!(found(&report), [Found::Different], "{tag}");
+        assert!(whys(&report)[0].contains("Keep both"), "{tag}");
+    }
+}
+
+/// The demo is in the cloud with nothing told of it, and was read before without
+/// its MD5: only the copy on this PC can be compared with it.
+#[test]
+fn a_copy_that_can_not_be_told_leaves_the_ones_that_can_be_read() {
+    let f = Folders::new("told_or_read");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let there = f.write("backup/a.dem", &long_demo(1));
+    let here = f.write("backup/b.dem", &long_demo(1));
+    let mut cache = audit_keys::load(&f.cache_file());
+    let read = ReadWhole::of(&demo, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    read.remember(&demo, &mut cache);
+    audit_keys::save(&mut cache, &f.cache_file());
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&there, &here])],
+        Answer::Apart,
+        (&mut |path| path != here, &mut |path| {
+            (path == there).then(|| md5_of(&long_demo(1)))
+        }),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!(found(&report), [Found::Same]);
+    assert_eq!(report.compared[0].copy, text(&here));
+    // With two of them there, the row says once that the demo is in the cloud.
+    let also_there = f.write("backup/c.dem", &long_demo(1));
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&there, &also_there])],
+        Answer::Apart,
+        (&mut |_| true, &mut |path| {
+            (path != demo).then(|| md5_of(&long_demo(1)))
+        }),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!((report.compared, report.failed.len()), (vec![], 1));
+}
+
+/// Its sync program frees the copy's space while the demo is read.
+#[test]
+fn a_copy_that_goes_to_the_cloud_meanwhile_is_not_downloaded() {
+    let f = Folders::new("freed_meanwhile");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let is_demo_read = std::cell::Cell::new(false);
+    let mut read = |path: &Path, cancel: &AtomicBool, on_bytes: &mut dyn FnMut(u64)| {
+        assert_eq!(path, demo);
+        is_demo_read.set(true);
+        ReadWhole::from_drive(path, cancel, on_bytes)
+    };
+    let cloud: InCloud<'_> = (&mut |path| path == copy && is_demo_read.get(), &mut |_| {
+        None
+    });
+    let cancel = AtomicBool::new(false);
+    let pair = [with_copies(&demo, &[&copy])];
+    let job = (Answer::Apart, false);
+    let report = compare_job(&f, &pair, job, (cloud, &mut read), &cancel, &mut |_| {});
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("only in the cloud"));
+}
+
+/// Reading the demo takes minutes, and the copy can change meanwhile.
+#[test]
+fn a_checksum_that_changes_while_the_demo_is_read_settles_nothing() {
+    let f = Folders::new("compare_checksum_late");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let right = md5_of(&long_demo(1));
+    for later in [None, Some(md5_of(&damaged()))] {
+        let asked = std::cell::Cell::new(0);
+        let report = compare_in_cloud(
+            &f,
+            &[with_copies(&demo, &[&copy])],
+            Answer::Apart,
+            (&mut |path| path == copy, &mut |_| {
+                asked.set(asked.get() + 1);
+                if asked.get() == 1 { Some(right) } else { later }
+            }),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        );
+        assert_eq!((report.compared, asked.get()), (vec![], 2));
+        assert!(report.failed[0].why.contains("changed while"));
+    }
+}
+
+#[test]
+fn a_demo_in_the_cloud_is_compared_with_a_copy_here_or_there() {
+    let f = Folders::new("compare_checksum_demo");
+    let demo = f.write("demos/a.dem", &long_demo(9));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let right = Some(md5_of(&long_demo(1)));
+    let demo_told = |path: &Path| (path == demo).then_some(right);
+    let report = compare_told(&f, &demo, &copy, &demo_told);
+    assert_eq!(found(&report), [Found::Same]);
+    // The copy was read, all of it, for that.
+    assert!(report.compared[0].read_whole_at.is_some());
+
+    // Both there, where one file can show twice; then one that tells none, first
+    // unknown and then remembered without its MD5, which would be downloaded.
+    let there = f.write("backup/there.dem", &long_demo(8));
+    let refused = |of_copy: Option<Md5>| {
+        let told = |path: &Path| Some(if path == demo { right } else { of_copy });
+        let report = compare_told(&f, &demo, &there, &told);
+        assert_eq!(report.compared, []);
+        assert!(report.failed[0].why.contains("only in the cloud"));
+    };
+    refused(right);
+    refused(None);
+    let mut cache = audit_keys::load(&f.cache_file());
+    let no_cancel = AtomicBool::new(false);
+    let read = ReadWhole::of(&there, &no_cancel, &mut |_| {}).unwrap();
+    read.remember(&there, &mut cache);
+    audit_keys::save(&mut cache, &f.cache_file());
+    refused(None);
+}
+
+/// A program can replace the copy while the demo is read, and its drive can go
+/// on telling the old checksum for a while.
+#[test]
+fn a_copy_replaced_behind_its_checksum_is_not_the_same() {
+    let f = Folders::new("compare_checksum_stale");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let right = Some(md5_of(&long_demo(1)));
+    let told = |path: &Path| (path == copy).then_some(right);
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |path| path == copy, &mut |_| right),
+        &AtomicBool::new(false),
+        &mut |p| {
+            if p.done_bytes > 0 {
+                touch(&copy, SystemTime::now() + Duration::from_secs(9));
+            }
+        },
+    );
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("changed while"));
+    // Replaced before the compare, by a file of another size.
+    f.write("backup/a.dem", b"short");
+    let report = compare_told(&f, &demo, &copy, &told);
+    assert_eq!(found(&report), [Found::Different]);
+    let compared = &report.compared[0];
+    assert!(!compared.by_checksum && compared.why.as_deref().unwrap().contains("any more"));
+    // The same with the demo in the cloud: no checksum is asked for.
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |path| path == demo, &mut |_| unreachable!()),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!(found(&report), [Found::Different]);
+}
+
+#[test]
+fn a_demo_whose_checksum_changes_while_its_copy_is_read_settles_nothing() {
+    let f = Folders::new("compare_checksum_demo_late");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let mut asked = 0;
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |path| path == demo, &mut |_| {
+            asked += 1;
+            Some(md5_of(&long_demo(asked)))
+        }),
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    assert_eq!((report.compared, asked), (vec![], 2));
+    assert!(report.failed[0].why.contains("a.dem changed while"));
+}
+
+/// Google Drive that was closed meanwhile takes its letter along.
+#[test]
+fn a_drive_that_goes_away_while_the_demo_is_read_stops_the_job() {
+    let f = Folders::new("compare_checksum_gone");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let report = compare_in_cloud(
+        &f,
+        &[with_copies(&demo, &[&copy])],
+        Answer::Apart,
+        (&mut |path| path.ends_with("backup/a.dem"), &mut |_| {
+            Some(md5_of(&long_demo(1)))
+        }),
+        &AtomicBool::new(false),
+        &mut |p| {
+            if p.done_bytes > 0 {
+                let _ = fs::remove_dir_all(f.path("backup"));
+            }
+        },
+    );
+    assert_eq!((report.compared, report.failed), (vec![], vec![]));
+    assert!(report.stopped.is_some());
+}
+
+/// A copy here, then one in the cloud that settles it: only the demo is read.
+/// What Drive told is another demo's: that one read serves the copy here too.
+#[test]
+fn a_copy_in_the_cloud_is_compared_before_one_that_must_be_read() {
+    for (tag, of_there, expected, reads) in [
+        ("same", long_demo(1), vec![Found::Same], 1),
+        (
+            "other",
+            long_demo(3),
+            vec![Found::Different, Found::Same],
+            2,
+        ),
+    ] {
+        let f = Folders::new(&format!("compare_checksum_first_{tag}"));
+        let demo = f.write("demos/a.dem", &long_demo(1));
+        let here = f.write("backup/a.dem", &long_demo(1));
+        let there = f.write("backup/there.dem", &long_demo(1));
+        // Read whole before, for a copy that needed no MD5.
+        let mut cache = audit_keys::load(&f.cache_file());
+        let no_cancel = AtomicBool::new(false);
+        let read = ReadWhole::of(&demo, &no_cancel, &mut |_| {}).unwrap();
+        read.remember(&demo, &mut cache);
+        audit_keys::save(&mut cache, &f.cache_file());
+        let mut steps = Vec::new();
+        let report = compare_in_cloud(
+            &f,
+            &[with_copies(&demo, &[&here, &there])],
+            Answer::Apart,
+            (&mut |path| path == there, &mut |_| Some(md5_of(&of_there))),
+            &no_cancel,
+            &mut |p| steps.push(p.done_bytes),
+        );
+        assert_eq!(found(&report), expected);
+        // One when it starts, one for each chunk, one at its end.
+        let chunks = long_demo(1).len().div_ceil(CHUNK_BYTES);
+        assert_eq!(steps.len(), 1 + reads * chunks + 1, "{steps:?}");
+    }
+}
+
+/// Its drive was pulled out: the copy is no worse for it.
+#[test]
+fn a_demo_that_is_gone_says_nothing_of_its_copy_in_the_cloud() {
+    let f = Folders::new("compare_checksum_no_demo");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let told = |path: &Path| (path == copy).then(|| Some(md5_of(&long_demo(1))));
+    let with_demo = compare_told(&f, &demo, &copy, &told);
+    fs::remove_file(&demo).unwrap();
+    let report = compare_told(&f, &demo, &copy, &told);
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("a.dem could not be read"));
+
+    // One file was read there, two are where both are here.
+    let demo = f.write("demos/b.dem", &long_demo(2));
+    let copy = f.write("backup/b.dem", &long_demo(2));
+    let both_here = compare(&f, &[with_copies(&demo, &[&copy])]);
+    assert_eq!(2 * with_demo.from_memory, both_here.from_memory);
+}
+
+/// Its drive tells the checksum of before the change until it has uploaded it.
+#[test]
+fn a_copy_overwritten_since_its_checksum_was_told_is_not_the_same() {
+    let f = Folders::new("compare_checksum_old");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let told = |path: &Path| (path == copy).then(|| Some(md5_of(&long_demo(1))));
+    assert_eq!(found(&compare_told(&f, &demo, &copy, &told)), [Found::Same]);
+    fs::write(&copy, long_demo(3)).unwrap();
+    touch(&copy, SystemTime::now() + Duration::from_secs(5));
+    let report = compare_told(&f, &demo, &copy, &told);
+    assert_eq!(report.compared, []);
+    assert_eq!(report.failed.len(), 1);
+}
+
+/// The demo is only in Drive, where it was replaced with a damaged one that has a
+/// copy too: whichever is looked at first, the good copy says that it went bad.
+#[test]
+fn a_demo_in_the_cloud_that_went_bad_with_one_copy_is_told_by_the_other() {
+    for is_bad_first in [true, false] {
+        let (f, demo, good) = backed_up_demo(&format!("told_bad_twice_{is_bad_first}"));
+        let bad = f.write("backup/bad.dem", &damaged());
+        let copies = match is_bad_first {
+            true => [&bad, &good],
+            false => [&good, &bad],
+        };
+        let pair = [with_copies(&demo, &copies.map(|c| c.as_path()))];
+        let told = |path: &Path| (path == demo).then_some(Some(md5_of(&damaged())));
+        let cloud: InCloud<'_> = (&mut |path| told(path).is_some(), &mut |path| told(path)?);
+        let cancel = AtomicBool::new(false);
+        let report = compare_in_cloud(&f, &pair, Answer::Apart, cloud, &cancel, &mut |_| {});
+        let mut found = found(&report);
+        found.sort_by_key(|found| *found != Found::Same);
+        assert_eq!(found, [Found::Same, Found::DemoWentBad], "{is_bad_first}");
+        assert_eq!(report.went_bad, [text(&demo)]);
+        assert!(f.scan().demos[0].went_bad);
+    }
+}
+
+/// The copy in Drive was read once as the good demo, and holds what the demo went
+/// bad to by now: no later check takes it for the good one.
+#[test]
+fn an_older_read_of_a_copy_that_went_bad_with_its_demo_is_no_proof() {
+    let (f, demo, good) = backed_up_demo("told_bad_with_demo");
+    let bad = f.write("backup/bad.dem", &long_demo(1));
+    read_elsewhere(&f, &bad);
+    spoil(&demo, &damaged());
+    spoil(&bad, &damaged());
+    let pair = [with_copies(&demo, &[&bad, &good])];
+    let report = again_told(&f, &pair, &bad, md5_of(&damaged()));
+    assert_eq!(found(&report), [Found::Same, Found::DemoWentBad]);
+    let named = f.scan();
+    let good_ones = named.demos[0].no_backup.iter().filter(|file| file.is_good);
+    assert_eq!(
+        Vec::from_iter(good_ones.map(|file| &file.path)),
+        [&text(&good)]
+    );
+    // Repaired from the good one, which is gone then.
+    spoil(&demo, &long_demo(1));
+    fs::remove_file(&good).unwrap();
+    read_elsewhere(&f, &demo);
+    let copies = f.scan().demos.remove(0).copies;
+    assert!(copies.iter().all(|copy| copy.likeness != Likeness::Whole));
+}
+
+/// What Drive tells is what the demo was, but the copy was read as something
+/// else before: the next check must not take it for a backup of that.
+#[test]
+fn an_older_read_of_a_copy_is_no_proof_once_drive_tells_another_checksum() {
+    let f = Folders::new("told_older_read");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &damaged());
+    let pair = [with_copies(&demo, &[&copy])];
+    assert_eq!(
+        found(&again_told(&f, &pair, &copy, md5_of(&long_demo(1)))),
+        [Found::Same]
+    );
+    read_elsewhere(&f, &copy);
+    spoil(&demo, &long_demo(3));
+    let report = again_told(&f, &pair, &copy, md5_of(&long_demo(1)));
+    assert_eq!(found(&report), [Found::DemoWentBad]);
+    let entry = audit_keys::load(&f.cache_file()).entry(
+        &hl_demo_auditor::canonical_unopened(&copy),
+        hl_demo_auditor::stamp_unopened(&copy).unwrap(),
+    );
+    assert_eq!(entry.and_then(|entry| entry.full), None);
 }

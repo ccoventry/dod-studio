@@ -236,6 +236,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // batch's end or at Undo, and the log read split by which journals it
     // adds) took it over the prompt.
     ("native/src/demo_rename.rs", 1050),
+    // Added by #1331 at their sizes plus 3%, each still its one job: what is
+    // remembered of a demo's contents and whether that still holds, also by the
+    // checksum a cloud drive tells, and the compare that goes by it.
+    ("hl-demo-auditor/src/key_cache.rs", 1199),
+    ("native/src/demo_backup/compare.rs", 1083),
 ];
 
 #[test]

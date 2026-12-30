@@ -3,7 +3,7 @@
 
 use std::fmt::Display;
 
-use hl_demo_auditor::Likeness;
+use hl_demo_auditor::{Checksums, Likeness};
 
 use crate::demo_backup::{CompareReport, CopyReport, FailedDemo, Found, Scan, ScannedDemo};
 use crate::utils::duration_text::duration_text;
@@ -170,8 +170,10 @@ pub fn scan_cancelled(secs: f64) -> String {
     )
 }
 
-/// How a scan ended; `reads` files had to be opened.
-pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
+/// How a scan ended; `reads` files had to be opened, and `checksums` says how
+/// many of the ones in the cloud told theirs: none at all may be Google Drive
+/// not keeping them any more.
+pub fn scan_ended(scan: &Scan, (reads, checksums): (usize, Checksums), secs: f64) -> String {
     let count = |which: fn(&ScannedDemo) -> bool| scan.demos.iter().filter(|d| which(d)).count();
     // As `backup_logic.js`'s demoState has them.
     let surest = |d: &ScannedDemo| {
@@ -201,12 +203,21 @@ pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
             counted(count, "file", "files")
         ),
     };
+    let cloud = match checksums.told + checksums.not_told {
+        0 => String::new(),
+        asked => format!(
+            "; {} of {} that may match and {} only in the cloud told a checksum",
+            checksums.told,
+            counted(asked, "file", "files"),
+            plural(asked, "is", "are")
+        ),
+    };
     let not_sure = match in_doubt {
         0 => String::new(),
         count => format!(", {count} with only a match that may be the demo itself"),
     };
     format!(
-        "[demo backup] compared in {}: {}, {whole} backed up, {ends} matched by start and end, {size_only} by size only, {} not backed up, {unreadable} unreadable{not_sure}; opened {}, the rest remembered{not_there}{unread}{}",
+        "[demo backup] compared in {}: {}, {whole} backed up, {ends} matched by start and end, {size_only} by size only, {} not backed up, {unreadable} unreadable{not_sure}; opened {}, the rest remembered{cloud}{not_there}{unread}{}",
         duration_text(secs),
         demos(scan.demos.len()),
         scan.demos.len() - whole - ends - size_only - in_doubt - unreadable,
@@ -291,6 +302,13 @@ pub fn differs_since_the_check(copy: impl Display) -> String {
     )
 }
 
+/// The checksum the cloud drive keeps isn't the demo's.
+pub fn other_checksum(copy: impl Display) -> String {
+    format!(
+        "{copy} is as big as this demo but holds something else, by the checksum Google Drive keeps. If it should be a copy, one of the two is damaged or was changed. Keep both until you know which."
+    )
+}
+
 /// Read again, a copy isn't what it was, and its demo is.
 pub fn copy_went_bad(copy: impl Display) -> String {
     format!(
@@ -302,6 +320,22 @@ pub fn copy_went_bad(copy: impl Display) -> String {
 pub fn demo_went_bad(copy: impl Display) -> String {
     format!(
         "This demo is not what it was when Studio compared it before, and {copy} is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it. Then check the backups again and compare it in full."
+    )
+}
+
+/// [`copy_went_bad`] of a demo of which only Google Drive's checksum is known:
+/// whether that one is what it was can't be said.
+pub fn copy_changed(copy: impl Display) -> String {
+    format!(
+        "{copy} is not what it was when Studio last read it, and not this demo by the checksum Google Drive keeps: the copy was damaged on its drive, or changed. Keep the demo, and back it up again."
+    )
+}
+
+/// [`demo_went_bad`] with a copy of which only Google Drive's checksum is known:
+/// whether that one is what it was can't be said.
+pub fn demo_changed(copy: impl Display) -> String {
+    format!(
+        "This demo is not what it was when Studio last read it: it was damaged on its drive, or changed. {copy} holds something else, by the checksum Google Drive keeps, so it is probably the good one. Keep both, and check that copy before you copy it over the demo."
     )
 }
 
@@ -370,8 +404,12 @@ pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
         count(Found::Same),
         count(Found::Different) + count(Found::DemoWentBad),
     );
+    let by_checksum = match report.compared.iter().filter(|c| c.by_checksum).count() {
+        0 => String::new(),
+        count => format!(" ({count} by the checksum Google Drive keeps)"),
+    };
     lines.push(format!(
-        "[demo backup] {ended} after {}: {same} the same, {different} different, {} unreadable or in doubt, {} not compared",
+        "[demo backup] {ended} after {}: {same} the same{by_checksum}, {different} different, {} unreadable or in doubt, {} not compared",
         duration_text(secs),
         others.len() - different,
         counted(report.failed.len(), "file", "files")
@@ -427,6 +465,7 @@ mod tests {
                     likeness,
                     read_whole_at: None,
                     may_be_demo: false,
+                    by_checksum: false,
                 })
                 .collect(),
             no_backup: Vec::new(),
@@ -444,28 +483,30 @@ mod tests {
             ..Scan::default()
         };
         assert_eq!(
-            scan_ended(&scan, 4, 2.1),
+            scan_ended(&scan, (4, Checksums::default()), 2.1),
             "[demo backup] compared in 2.1 s: 4 demos, 1 backed up, 1 matched by start and end, 1 by size only, 1 not backed up, 0 unreadable; opened 4 files, the rest remembered"
         );
         scan.unread_backups = vec!["E:/x.dem".into()];
         // Its other copy is matched by its size.
         scan.demos[0].copies[0].may_be_demo = true;
         assert!(
-            scan_ended(&scan, 4, 2.1).contains(
+            scan_ended(&scan, (4, Checksums::default()), 2.1).contains(
                 "1 backed up, 0 matched by start and end, 2 by size only, 1 not backed up,"
             )
         );
         scan.demos[1].copies[0].may_be_demo = true;
-        let line = scan_ended(&scan, 4, 2.1);
+        let line = scan_ended(&scan, (4, Checksums::default()), 2.1);
         assert!(line.contains(
             "1 by size only, 1 not backed up, 0 unreadable, 1 with only a match that may be the demo itself;"
         ));
         assert!(line.ends_with("; 1 file in the backup folders couldn't be read"));
         scan.unread_backups.clear();
         scan.missing_backups = vec!["E:/backup".into()];
-        assert!(scan_ended(&scan, 4, 2.1).ends_with("not looked in: E:/backup"));
+        assert!(
+            scan_ended(&scan, (4, Checksums::default()), 2.1).ends_with("not looked in: E:/backup")
+        );
         scan.left_out = (1..8).map(|i| format!("D:/{i}")).collect();
-        assert!(scan_ended(&scan, 4, 2.1).ends_with(
+        assert!(scan_ended(&scan, (4, Checksums::default()), 2.1).ends_with(
             "E:/backup; 7 folders left out (links, or folders Studio can't open): D:/1, D:/2, D:/3, D:/4, D:/5 and 2 more"
         ));
     }
@@ -510,6 +551,7 @@ mod tests {
             copy: copy.into(),
             found,
             read_whole_at: None,
+            by_checksum: copy == "E:/3.dem",
             why: (found != Found::Same).then(|| format!("{copy} is bad")),
         };
         let mut report = CompareReport {
@@ -534,7 +576,7 @@ mod tests {
                 "[demo backup] damaged, or changed with its old date: D:/c.dem",
                 "[demo backup] not compared: why",
                 "[demo backup] 1 file could only be compared with what Windows holds in memory: the drive takes no other read",
-                "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 unreadable or in doubt, 1 file not compared",
+                "[demo backup] compared in full after 2.1 s: 1 the same (1 by the checksum Google Drive keeps), 1 different, 1 unreadable or in doubt, 1 file not compared",
             ]
         );
         report.cancelled = true;

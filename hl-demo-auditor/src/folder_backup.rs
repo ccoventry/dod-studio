@@ -7,7 +7,10 @@
 //! Google Drive's streaming drive) is never opened, since that would download
 //! it. It is compared by what an earlier read of it left in the [`KeyCache`],
 //! as Studio's own copies do, and otherwise by its size alone, which the
-//! answer says ([`Likeness::SizeOnly`]).
+//! answer says ([`Likeness::SizeOnly`]). Google Drive tells the checksum it
+//! keeps of a file without a download, and that settles it against a file whose
+//! own is remembered. Two files in the cloud it only rules out: neither was read,
+//! and two accounts can show one file.
 //!
 //! The archives a demo can be backed up in are `backup.rs`'s.
 
@@ -19,7 +22,7 @@ use std::sync::mpsc::Sender;
 use crate::keys::head_hash;
 use crate::lanes::{Readers, drive_of};
 use crate::{
-    AuditProgress, KEY_BYTES, KeyCache, Stamp, canonical_unopened, stamp_unopened, tail_hash,
+    AuditProgress, KEY_BYTES, KeyCache, Md5, Stamp, canonical_unopened, stamp_unopened, tail_hash,
 };
 
 /// How a backup file was matched with a demo, the surest first.
@@ -27,7 +30,8 @@ use crate::{
 #[serde(rename_all = "snake_case")]
 pub enum Likeness {
     /// Every byte: both whole-file hashes are remembered, as for the copies
-    /// Studio makes, or the files are short enough to be read whole.
+    /// Studio makes, or one is and the cloud drive tells the other, or the files
+    /// are short enough to be read whole.
     Whole,
     /// The same size, first 64 KiB and last 64 KiB. What is between them was
     /// not compared.
@@ -46,6 +50,9 @@ pub struct FolderCopy {
     pub read_whole_at: Option<u64>,
     /// Studio made it from the demo at this path, so it was another file then.
     pub made_from_it: bool,
+    /// The cloud drive told the checksum of one of the two: a whole match was
+    /// made by it, and one by size can be, once all of the other file is read.
+    pub by_checksum: bool,
 }
 
 /// One demo and where it is backed up: nowhere when `copies` is empty.
@@ -91,6 +98,15 @@ pub struct FolderBackups {
     /// Files opened; the rest were remembered, in the cloud, or have a size
     /// nothing on the other side has.
     pub reads: usize,
+    pub checksums: Checksums,
+}
+
+/// How many files that are only in the cloud, and may match one on the other
+/// side, had a checksum to tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Checksums {
+    pub told: usize,
+    pub not_told: usize,
 }
 
 /// What an earlier read of all of a file left.
@@ -124,12 +140,35 @@ impl Contents {
     }
 }
 
+/// How a file's MD5 is known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum KnownMd5 {
+    #[default]
+    Not,
+    /// Its cloud drive told it.
+    Told(Md5),
+    /// All of it was read, now or for an earlier scan.
+    Read(Md5),
+}
+
+impl KnownMd5 {
+    fn md5(self) -> Option<Md5> {
+        match self {
+            Self::Not => None,
+            Self::Told(md5) | Self::Read(md5) => Some(md5),
+        }
+    }
+}
+
 /// One file of either side.
 struct Side {
     path: PathBuf,
     canonical: PathBuf,
     stamp: Option<Stamp>,
     contents: Contents,
+    md5: KnownMd5,
+    /// Its data is only in the cloud; false when that wasn't asked.
+    in_cloud: bool,
     /// The demo Studio made it from.
     copy_of: Option<PathBuf>,
     /// [`crate::KeyEntry::was`], and [`crate::KeyEntry::went_bad`].
@@ -147,6 +186,9 @@ impl Side {
 pub struct BackupSearch<'a> {
     /// Whether reading a file would download it; such a file is not opened.
     pub in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// The checksum its cloud drive keeps of such a file, if it tells one.
+    /// Downloads nothing.
+    pub checksum: &'a mut dyn FnMut(&Path) -> Option<Md5>,
     /// Every file's contents as an earlier read left them, added to.
     pub cache: &'a mut KeyCache,
     pub cancel: &'a AtomicBool,
@@ -203,6 +245,13 @@ pub fn find_folder_backups(
             by_size.entry(size).or_default().push(file);
         }
     }
+    let was_asked = |f: &&Side| f.in_cloud && f.contents.whole_file().is_none();
+    let asked = demos.iter().chain(&backups).filter(was_asked);
+    let (told, not_told): (Vec<_>, Vec<_>) = asked.partition(|f| f.md5 != KnownMd5::Not);
+    let checksums = Checksums {
+        told: told.len(),
+        not_told: not_told.len(),
+    };
     let unread_backups = backups
         .iter()
         .filter(|file| file.stamp.is_none() || file.contents == Contents::Unreadable)
@@ -242,6 +291,7 @@ pub fn find_folder_backups(
         demos,
         unread_backups,
         reads,
+        checksums,
     })
 }
 
@@ -263,6 +313,8 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
             canonical: canonical_unopened(path),
             stamp: stamp_unopened(path),
             contents: Contents::NotNeeded,
+            md5: KnownMd5::Not,
+            in_cloud: false,
             copy_of: None,
             was: None,
             went_bad: false,
@@ -289,13 +341,22 @@ fn note_marks<'a>(files: impl Iterator<Item = &'a mut Side>, cache: &KeyCache) {
 /// that. What a demo that went bad holds isn't known here ([`Learn`]).
 fn remember_the_same(demos: &[Side], by_size: &HashMap<u64, Vec<&Side>>, cache: &mut KeyCache) {
     let hash = |side: &Side| side.contents.whole_file().map(|whole| whole.hash);
-    for demo in demos {
+    let is_same = |demo: &Side, file: &Side| {
+        let by_reading = hash(demo).is_some() && hash(file) == hash(demo);
+        by_reading || proven_by_checksum(demo, file) == Some(true)
+    };
+    // One that went bad in the cloud can be there with its own damaged copy.
+    for demo in demos.iter().filter(|demo| !demo.went_bad) {
         let same_size = demo.size().and_then(|size| by_size.get(&size));
-        let is_same = |file: &&&Side| file.canonical != demo.canonical && hash(file) == hash(demo);
-        let copies = same_size.into_iter().flatten().filter(is_same);
-        for file in copies.filter(|_| hash(demo).is_some()) {
+        let files = same_size.into_iter().flatten();
+        let others = files.filter(|file| file.canonical != demo.canonical);
+        for file in others.filter(|file| is_same(demo, file)) {
             for side in [demo, *file] {
-                if let Some(stamp) = side.stamp {
+                let Some(stamp) = side.stamp else { continue };
+                if matches!(side.md5, KnownMd5::Told(_)) {
+                    let full = hash(demo).or(hash(file));
+                    cache.told_good(&side.canonical, stamp, full);
+                } else {
                     cache.found_good(&side.canonical, stamp);
                 }
             }
@@ -343,6 +404,17 @@ fn learn_contents(
         let remembered = cache
             .sure_entry(&file.canonical, stamp)
             .filter(|_| !(learn.reads_bad_anew && file.went_bad));
+        file.in_cloud = (search.in_cloud)(&file.path);
+        let is_read_whole = remembered.as_ref().is_some_and(|e| e.full.is_some());
+        let md5 = match file.in_cloud {
+            true if !is_read_whole => (search.checksum)(&file.path)
+                // The stamp can be minutes old.
+                .filter(|_| stamp_unopened(&file.path) == Some(stamp))
+                .filter(|&md5| cache.is_told_of_it_now(&file.canonical, stamp, md5))
+                .map(KnownMd5::Told),
+            _ => remembered.as_ref().and_then(|e| e.md5).map(KnownMd5::Read),
+        };
+        file.md5 = md5.unwrap_or_default();
         if let Some((entry, tail)) = remembered.and_then(|e| e.tail.map(|tail| (e, tail))) {
             let full = entry.full.map(|hash| WholeFile {
                 hash,
@@ -355,12 +427,12 @@ fn learn_contents(
             };
             file.copy_of = entry.copy_of;
             let is_doubted = full.is_some_and(|full| learn.held_by_bad.contains(&full.hash));
-            if is_doubted && !(search.in_cloud)(&file.path) {
+            if is_doubted && !file.in_cloud {
                 to_read.push((i, stamp));
             } else {
                 hashing(&file.path);
             }
-        } else if (search.in_cloud)(&file.path) {
+        } else if file.in_cloud {
             file.contents = Contents::InCloud;
             hashing(&file.path);
         } else {
@@ -405,6 +477,10 @@ fn learn_contents(
             }
             None => Contents::Unreadable,
         };
+        // It goes with the rest of what was read before.
+        if file.contents.whole_file().is_none() {
+            file.md5 = KnownMd5::Not;
+        }
     }
     (!cancel.load(Ordering::Relaxed)).then_some(reads)
 }
@@ -412,17 +488,16 @@ fn learn_contents(
 /// The sizes that more than one different demo has: there a file in the cloud
 /// of that size could be a copy of any of them.
 fn sizes_of_different_demos(demos: &[Side]) -> HashSet<u64> {
-    let mut first: HashMap<u64, Contents> = HashMap::new();
+    let mut first: HashMap<u64, &Side> = HashMap::new();
     let mut crowded = HashSet::new();
     for demo in demos {
-        let (Some(size), contents) = (demo.size(), demo.contents) else {
-            continue;
-        };
+        let Some(size) = demo.size() else { continue };
         match first.get(&size) {
             None => {
-                first.insert(size, contents);
+                first.insert(size, demo);
             }
-            Some(other) if surely_same(other, &contents) => {}
+            Some(other) if same_checksum(other, demo) == Some(true) => {}
+            Some(other) if surely_same(&other.contents, &demo.contents) => {}
             Some(_) => {
                 crowded.insert(size);
             }
@@ -472,6 +547,22 @@ fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
     })
 }
 
+/// Whether two files hold the same bytes, by the checksum a cloud drive told of
+/// one of them. `None` when it told none, or the other one's isn't known.
+fn same_checksum(a: &Side, b: &Side) -> Option<bool> {
+    let is_told = |side: &Side| matches!(side.md5, KnownMd5::Told(_));
+    let (one, other) = a.md5.md5().zip(b.md5.md5())?;
+    (is_told(a) || is_told(b)).then_some(one == other)
+}
+
+/// [`same_checksum`] where all of one of the two was read. Of two that are only
+/// told of it is no proof: the drives of two Google accounts can show one file,
+/// which has one checksum.
+fn proven_by_checksum(a: &Side, b: &Side) -> Option<bool> {
+    let is_read = |side: &Side| matches!(side.md5, KnownMd5::Read(_));
+    same_checksum(a, b).filter(|_| is_read(a) || is_read(b))
+}
+
 /// Whether two files of one size hold the same demo, as far as both are read.
 fn surely_same(a: &Contents, b: &Contents) -> bool {
     have_the_same_ends(a, b) && !differ_inside(a, b)
@@ -491,31 +582,46 @@ fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCo
         // A link in a scanned folder to the backup itself is no second copy.
         .filter(|file| file.canonical != demo.canonical)
         .filter_map(|file| {
-            let mut read_whole_at = None;
-            let likeness = match (&demo.contents, &file.contents) {
+            let found = |likeness, read_whole_at, by_checksum| FolderCopy {
+                path: file.path.clone(),
+                likeness,
+                read_whole_at,
+                made_from_it: file.copy_of.as_ref() == Some(&demo.canonical),
+                by_checksum,
+            };
+            let same_checksum = same_checksum(demo, file);
+            match (demo.md5, file.md5) {
+                _ if same_checksum == Some(false) => return None,
+                // No proof (`proven_by_checksum`), nor are the same ends.
+                (KnownMd5::Told(_), KnownMd5::Told(_)) => {
+                    return Some(found(Likeness::SizeOnly, None, false));
+                }
+                _ if same_checksum == Some(true) => {
+                    return Some(found(Likeness::Whole, None, true));
+                }
+                _ => {}
+            }
+            match (&demo.contents, &file.contents) {
                 (a, b) if surely_same(a, b) => match (a.whole_file(), b.whole_file()) {
-                    (Some(_), Some(copy)) => {
-                        read_whole_at = copy.read_at;
-                        Likeness::Whole
-                    }
+                    (Some(_), Some(copy)) => Some(found(Likeness::Whole, copy.read_at, false)),
                     // Its start and end are all of it.
-                    _ if demo.size().is_some_and(|size| size <= 2 * KEY_BYTES) => Likeness::Whole,
-                    _ => Likeness::Ends,
+                    _ if demo.size().is_some_and(|size| size <= 2 * KEY_BYTES) => {
+                        Some(found(Likeness::Whole, None, false))
+                    }
+                    _ => Some(found(Likeness::Ends, None, false)),
                 },
                 (Contents::InCloud, Contents::InCloud | Contents::Known { .. })
                 | (Contents::Known { .. }, Contents::InCloud)
                     if !crowded || same_name(file) =>
                 {
-                    Likeness::SizeOnly
+                    let can_be_read = !demo.in_cloud || !file.in_cloud;
+                    let is_told = [demo, file]
+                        .iter()
+                        .any(|side| matches!(side.md5, KnownMd5::Told(_)));
+                    Some(found(Likeness::SizeOnly, None, can_be_read && is_told))
                 }
-                _ => return None,
-            };
-            Some(FolderCopy {
-                path: file.path.clone(),
-                likeness,
-                read_whole_at,
-                made_from_it: file.copy_of.as_ref() == Some(&demo.canonical),
-            })
+                _ => None,
+            }
         })
         .collect();
     copies.sort_by(|a, b| (a.likeness, &a.path).cmp(&(b.likeness, &b.path)));

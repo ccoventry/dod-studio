@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hl_demo_auditor::{
-    ContentHasher, ContentHashes, KeyCache, Stamp, canonical_unopened, stamp_unopened,
+    ContentHasher, ContentHashes, KeyCache, Md5, Md5Reader, Stamp, canonical_unopened,
+    stamp_unopened,
 };
 
 use crate::messages::demo_backup as messages;
@@ -74,6 +75,8 @@ pub(super) fn check_cancel(cancel: &AtomicBool) -> Result<(), ReadError> {
 pub(super) struct ReadWhole {
     pub(super) stamp: Stamp,
     pub(super) hashes: ContentHashes,
+    /// `None` when it isn't known, since most reads don't need it.
+    pub(super) md5: Option<Md5>,
     /// It was read just now, and only from what Windows held of it: its drive
     /// takes no other read.
     pub(super) from_memory: bool,
@@ -99,16 +102,43 @@ impl ReadWhole {
         cancel: &AtomicBool,
         on_bytes: &mut dyn FnMut(u64),
     ) -> Result<Self, ReadError> {
+        let (read, _) = Self::from_drive_by(path, cancel, on_bytes, |file| file)?;
+        Ok(read)
+    }
+
+    /// [`Self::from_drive`] with the file's MD5, to compare it with the checksum
+    /// a cloud drive keeps of its copy.
+    pub(super) fn from_drive_with_md5(
+        path: &Path,
+        cancel: &AtomicBool,
+        on_bytes: &mut dyn FnMut(u64),
+    ) -> Result<Self, ReadError> {
+        let (read, reader) = Self::from_drive_by(path, cancel, on_bytes, Md5Reader::new)?;
+        Ok(Self {
+            md5: Some(reader.finish()),
+            ..read
+        })
+    }
+
+    /// [`Self::from_drive`] through what `reader` makes of the open file.
+    fn from_drive_by<R: Read>(
+        path: &Path,
+        cancel: &AtomicBool,
+        on_bytes: &mut dyn FnMut(u64),
+        reader: impl Fn(DriveFile) -> R,
+    ) -> Result<(Self, R), ReadError> {
         // Keeps writers out while the other handle reads.
         let _unwritten = open_unwritten(path)?;
         let file = DriveFile::open(path, CHUNK_BYTES).map_err(read_error(path))?;
         let size = file.len().map_err(read_error(path))?;
         let from_memory = !file.is_past_memory();
-        let read = Self::of_open(file, size, path, cancel, on_bytes)?;
-        Ok(Self {
+        let mut reader = reader(file);
+        let read = Self::of_open(&mut reader, size, path, cancel, on_bytes)?;
+        let read = Self {
             from_memory,
             ..read
-        })
+        };
+        Ok((read, reader))
     }
 
     fn of_open(
@@ -126,6 +156,7 @@ impl ReadWhole {
             Ok(hashes) if now == Some(stamp) => Ok(Self {
                 stamp,
                 hashes,
+                md5: None,
                 from_memory: false,
             }),
             Ok(_) => Err(changed()),
@@ -154,6 +185,7 @@ impl ReadWhole {
         Some(Self {
             stamp,
             hashes,
+            md5: entry.md5,
             from_memory: false,
         })
     }
@@ -161,7 +193,11 @@ impl ReadWhole {
     /// Keeps it in `cache` for the next scan, under the name the scan looks
     /// `path` up by.
     pub(super) fn remember(self, path: &Path, cache: &mut KeyCache) {
-        cache.remember_contents(&canonical_unopened(path), self.stamp, self.hashes);
+        let canonical = canonical_unopened(path);
+        cache.remember_contents(&canonical, self.stamp, self.hashes);
+        if let Some(md5) = self.md5 {
+            cache.set_md5(&canonical, self.stamp, md5);
+        }
     }
 }
 

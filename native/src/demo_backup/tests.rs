@@ -64,6 +64,7 @@ impl Folders {
     ) -> Result<Scan, BackupError> {
         let mut tools = ScanTools {
             in_cloud,
+            checksum: &mut |_| None,
             ask_drives,
             cancel,
             progress: None,
@@ -238,6 +239,7 @@ fn a_scan_says_which_demos_are_backed_up_and_where() {
             likeness: Likeness::Whole,
             read_whole_at: None,
             may_be_demo: false,
+            by_checksum: false,
         }]
     );
     assert_eq!(scan.demos[1].size_bytes, 10);

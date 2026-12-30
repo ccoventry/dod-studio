@@ -24,7 +24,8 @@ export const BACKUPS_STRINGS = {
     HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder, where Studio checks the copy on this PC and the sync program does the upload. '
       + 'Demos are only copied, never moved, replaced or deleted, and only when you press Back Up.',
     HINT_MATCHING: 'Backed up means every byte was compared on the day shown, as Studio does with each copy it makes. A drive can spoil a file later: Read Backups Again finds that. Looks backed up means a file\'s size, start and end are the demo\'s, under any name: damage in its middle would not show until you compare it in full. '
-      + 'A folder that a sync program keeps the same as the demos\' own is no backup: a demo deleted in one goes in both. '
+      + 'A demo that is only in Google Drive is compared in full by the checksum Drive keeps of it, with no download. '
+      + 'A folder that a sync program keeps the same as the demos\' own is no backup, and neither is Google Drive\'s own view of a folder it syncs from this PC: a demo deleted in one goes in both. '
       + 'The Duplicates tab lists backups as duplicates: leave the backup folders out of its check.',
 
     DEMO_FOLDERS_LABEL: 'Folders with demos:',
@@ -50,11 +51,14 @@ export const BACKUPS_STRINGS = {
     COPY_BUTTON: 'Back Up',
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
-    copyNothing: ({ sizeOnly, looks, wentBad }) => {
+    copyNothing: ({ sizeOnly, looks, wentBad, byDrive = 0 }) => {
       const bad = wentBad ? `${demos(wentBad)} went bad (see the list).` : '';
       const every = `Every ${wentBad ? 'other ' : ''}demo that could be read has a match`;
       const parts = [bad];
-      if (sizeOnly) {
+      if (byDrive && byDrive === sizeOnly) {
+        const n = byDrive + looks;
+        parts.push(`${every}, but ${counted(n, 'is', 'are')} not backed up for sure. Compare ${plural(n, 'it', 'them')} in full to find out.`);
+      } else if (sizeOnly) {
         parts.push(`${every}, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`);
       } else if (looks) {
         parts.push(`${every}, but ${counted(looks, 'only looks', 'only look')} backed up. Compare ${plural(looks, 'it', 'them')} in full to be sure.`);
@@ -65,12 +69,12 @@ export const BACKUPS_STRINGS = {
     },
     COMPARE_BUTTON: 'Compare in Full',
     compareButton: (n) => `Compare ${counted(n, 'Demo', 'Demos')} in Full`,
-    COMPARE_TITLE: 'Reads the demos that look backed up, those that went bad, and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    COMPARE_TITLE: 'Reads the demos that look backed up, those that went bad, and their copies from start to end, to be sure they are the same. Of a copy that is only in Google Drive it asks the checksum Drive keeps, so nothing is downloaded. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     AGAIN_BUTTON: 'Read Backups Again',
     againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
-    AGAIN_TITLE: 'Reads every backed up demo and all its copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    AGAIN_TITLE: 'Reads every backed up demo and all its copies again from start to end, to find a file that went bad since. Of a file that is only in Google Drive it asks the checksum Drive keeps; others that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     SIZE_TOO: 'Also copy size matches',
-    SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
+    SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio has not compared the two',
     COPY_ASKING: 'Still looking for the backup folders…',
     COPY_NO_FOLDER: 'No backup folder is connected.',
     TARGET_LABEL: 'to',
@@ -94,10 +98,13 @@ export const BACKUPS_STRINGS = {
       missing: 'No .dem file in the backup folders Studio could look in is this demo. A copy inside a .zip is not looked for.',
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
       doubt: "The file found may be this demo itself: some drives can show one file in two places, like a network drive, another program's drive or two Google accounts. Back it up to another folder to be sure of a copy.",
-      size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
+      size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them. If it changed in Google Drive in the last days, check again later: Drive may not know its new contents yet.',
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
     WENT_BAD_TITLE: 'This demo is not what it was when Studio compared it before, so its old copies don\'t match it any more. The line beside it says what to do.',
+    // Google Drive told the checksum of the file there.
+    SIZE_TITLE_WITH_CHECKSUM: "Matched by size only so far: one of the two is only in Google Drive. Compare in Full reads the one on this PC and compares it with the checksum Drive keeps of the other, and downloads nothing.",
+    COMPARED_BY_CHECKSUM: 'Compared in full by the checksum Google Drive keeps of the whole file: every byte is the same.',
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     // Under "Backed up".

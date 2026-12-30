@@ -1,6 +1,8 @@
 use super::*;
+use crate::content_hashes;
 use crate::test_support::Scratch;
 use std::fs;
+use std::time::{Duration, SystemTime};
 
 /// A folder of demos and a backup folder.
 struct Folders(Scratch);
@@ -30,11 +32,23 @@ fn find(
     cloud: &[PathBuf],
     cache: &mut KeyCache,
 ) -> FolderBackups {
+    find_told(demos, backups, cloud, &|_| None, cache)
+}
+
+/// [`find`] on a cloud drive that tells `checksum` of a file.
+fn find_told(
+    demos: &[PathBuf],
+    backups: &[PathBuf],
+    cloud: &[PathBuf],
+    checksum: &dyn Fn(&Path) -> Option<Md5>,
+    cache: &mut KeyCache,
+) -> FolderBackups {
     find_folder_backups(
         demos,
         backups,
         &mut BackupSearch {
             in_cloud: &mut |path| cloud.iter().any(|c| c == path),
+            checksum: &mut |path| checksum(path),
             cache,
             cancel: &AtomicBool::new(false),
             progress: &None,
@@ -205,6 +219,7 @@ fn a_cancel_gives_no_answer() {
         &demo,
         &mut BackupSearch {
             in_cloud: &mut |_| false,
+            checksum: &mut |_| None,
             cache: &mut KeyCache::default(),
             cancel: &AtomicBool::new(true),
             progress: &None,
@@ -375,5 +390,245 @@ fn the_good_copy_of_a_bad_demo_is_looked_at_anew_unless_that_downloads_it() {
         let found = find(std::slice::from_ref(&demo), &backups, cloud, &mut cache);
         assert_eq!(found.reads, reads);
         assert!(found.demos[0].went_bad);
+    }
+}
+
+/// Stands in for a file's MD5.
+fn md5(digit: char) -> Md5 {
+    digit.to_string().repeat(32).parse().unwrap()
+}
+
+/// `path` as a compare that read all of it leaves it, with its MD5.
+fn remember(cache: &mut KeyCache, path: &Path, md5: Md5) {
+    let (canonical, stamp) = (canonical_unopened(path), stamp_unopened(path).unwrap());
+    cache.remember_contents(&canonical, stamp, content_hashes(path).unwrap());
+    cache.set_md5(&canonical, stamp, md5);
+}
+
+/// How each copy of the first demo was matched.
+fn by_checksum(found: &FolderBackups) -> Vec<(Likeness, bool)> {
+    let copies = found.demos[0].copies.iter();
+    copies.map(|c| (c.likeness, c.by_checksum)).collect()
+}
+
+/// The checksum a cloud drive tells against the one remembered of the demo.
+#[test]
+fn a_checksum_settles_a_file_in_the_cloud_either_way() {
+    let f = Folders::new("checksum");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(9))];
+    let mut cache = KeyCache::default();
+    let told =
+        |digit, cache: &mut KeyCache| find_told(&demo, &copy, &copy, &|_| Some(md5(digit)), cache);
+    // Nothing is known of the demo's own yet: a compare can settle it.
+    let found = told('a', &mut cache);
+    assert_eq!(by_checksum(&found), [(Likeness::SizeOnly, true)]);
+    assert_eq!(
+        found.checksums,
+        Checksums {
+            told: 1,
+            not_told: 0
+        }
+    );
+    remember(&mut cache, &demo[0], md5('a'));
+    let found = told('a', &mut cache);
+    assert_eq!(by_checksum(&found), [(Likeness::Whole, true)]);
+    assert_eq!(
+        (found.demos[0].copies[0].read_whole_at, found.reads),
+        (None, 0)
+    );
+    // The same name and size, and other contents.
+    assert_eq!(by_checksum(&told('b', &mut cache)), []);
+    // The drive stopped telling them.
+    let found = find(&demo, &copy, &copy, &mut cache);
+    assert_eq!(by_checksum(&found), [(Likeness::SizeOnly, false)]);
+    assert_eq!(
+        found.checksums,
+        Checksums {
+            told: 0,
+            not_told: 1
+        }
+    );
+}
+
+/// By its size and name alone, the file would count for the wrong demo.
+#[test]
+fn a_checksum_finds_the_right_one_of_the_demos_of_a_size() {
+    let f = Folders::new("checksum_crowded");
+    let a = f.write("demos/a.dem", &demo_of(1));
+    let b = f.write("demos/b.dem", &demo_of(2));
+    let copy = [f.write("backup/a.dem", &demo_of(9))];
+    let mut cache = KeyCache::default();
+    remember(&mut cache, &a, md5('a'));
+    remember(&mut cache, &b, md5('b'));
+    let found = find_told(&[a, b], &copy, &copy, &|_| Some(md5('b')), &mut cache);
+    assert_eq!(copies(&found.demos[0]), []);
+    assert_eq!(copies(&found.demos[1]), [(&*copy[0], Likeness::Whole)]);
+}
+
+/// Two accounts of Google Drive's can show one file: it is no backup of itself,
+/// and nothing told says that it isn't.
+#[test]
+fn two_files_in_the_cloud_are_only_ruled_out_by_their_checksums() {
+    let f = Folders::new("checksum_both");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let copy = f.write("backup/a.dem", &demo_of(9));
+    let cloud = [demo.clone(), copy.clone()];
+    let mut cache = KeyCache::default();
+    let mut told = |of_copy: Option<char>| {
+        let checksum = |path: &Path| match path == copy {
+            true => of_copy.map(md5),
+            false => Some(md5('a')),
+        };
+        let found = find_told(&cloud[..1], &cloud[1..], &cloud, &checksum, &mut cache);
+        by_checksum(&found)
+    };
+    // No compare can settle it: reading either would download it.
+    assert_eq!(told(Some('a')), [(Likeness::SizeOnly, false)]);
+    assert_eq!(told(None), [(Likeness::SizeOnly, false)]);
+    assert_eq!(told(Some('b')), []);
+    // Nor once their starts and ends are known, as the Duplicates check leaves
+    // them.
+    let copy = f.write("backup/a.dem", &demo_of(1));
+    let mut cache = KeyCache::default();
+    find(&cloud[..1], &cloud[1..], &[], &mut cache);
+    let same = |_: &Path| Some(md5('a'));
+    let found = find_told(&cloud[..1], &[copy], &cloud, &same, &mut cache);
+    assert_eq!(by_checksum(&found), [(Likeness::SizeOnly, false)]);
+}
+
+/// As the Duplicates check leaves them: it reads the ends of a file in Drive.
+#[test]
+fn a_file_in_the_cloud_with_known_ends_is_still_asked_for_its_checksum() {
+    let f = Folders::new("checksum_ends");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    // Both are here: their ends are read.
+    find(&demo, &copy, &[], &mut cache);
+    let told = |digit, cache: &mut KeyCache| {
+        by_checksum(&find_told(
+            &demo,
+            &copy,
+            &copy,
+            &|_| Some(md5(digit)),
+            cache,
+        ))
+    };
+    assert_eq!(told('a', &mut cache), [(Likeness::Ends, false)]);
+    remember(&mut cache, &demo[0], md5('a'));
+    assert_eq!(told('a', &mut cache), [(Likeness::Whole, true)]);
+    assert_eq!(told('b', &mut cache), []);
+}
+
+/// A demo remembered from when it was here, and only in the cloud by now.
+#[test]
+fn a_checksum_can_not_be_compared_with_a_demo_that_would_be_downloaded() {
+    let f = Folders::new("checksum_not_here");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let copy = f.write("backup/a.dem", &demo_of(1));
+    let mut cache = KeyCache::default();
+    let stamp = stamp_unopened(&demo).unwrap();
+    let hashes = content_hashes(&demo).unwrap();
+    cache.remember_contents(&canonical_unopened(&demo), stamp, hashes);
+    let cloud = [demo.clone(), copy.clone()];
+    let told = |path: &Path| (path == copy).then(|| md5('a'));
+    let found = find_told(&cloud[..1], &cloud[1..], &cloud, &told, &mut cache);
+    assert_eq!(by_checksum(&found), [(Likeness::SizeOnly, false)]);
+    // With its own MD5 remembered nothing has to be read any more.
+    let mut known = KeyCache::default();
+    remember(&mut known, &demo, md5('a'));
+    let compared = |digit, cache: &mut KeyCache| {
+        let told = |path: &Path| (path == copy).then(|| md5(digit));
+        by_checksum(&find_told(&cloud[..1], &cloud[1..], &cloud, &told, cache))
+    };
+    assert_eq!(compared('a', &mut known), [(Likeness::Whole, true)]);
+    assert_eq!(compared('b', &mut known), []);
+    // Here, it can.
+    let found = find_told(&cloud[..1], &cloud[1..], &cloud[1..], &told, &mut cache);
+    assert_eq!(by_checksum(&found), [(Likeness::SizeOnly, true)]);
+}
+
+#[test]
+fn two_files_here_are_compared_by_what_was_read_of_them() {
+    let f = Folders::new("checksum_none_told");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let copy = f.write("backup/a.dem", &demo_of(1));
+    let mut cache = KeyCache::default();
+    remember(&mut cache, &demo, md5('a'));
+    remember(&mut cache, &copy, md5('a'));
+    let found = find(&[demo], &[copy], &[], &mut cache);
+    let copy = &found.demos[0].copies[0];
+    assert_eq!((copy.likeness, copy.by_checksum), (Likeness::Whole, false));
+    assert!(copy.read_whole_at.is_some());
+}
+
+/// One demo in two scanned folders of the cloud doesn't crowd its size.
+#[test]
+fn demos_in_the_cloud_with_one_checksum_are_one_demo() {
+    let f = Folders::new("checksum_uncrowded");
+    let demos = [
+        f.write("demos/1/a.dem", &demo_of(1)),
+        f.write("demos/2/b.dem", &demo_of(1)),
+    ];
+    let copy = [f.write("backup/renamed.dem", &demo_of(1))];
+    let told = |same: bool| {
+        let checksum = |path: &Path| Some(md5(if same || path == demos[0] { 'a' } else { 'b' }));
+        let found = find_told(&demos, &copy, &demos, &checksum, &mut KeyCache::default());
+        found
+            .demos
+            .iter()
+            .map(|d| d.copies.len())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(true), [1, 1]);
+    assert_eq!(told(false), [0, 0]);
+}
+
+/// Its drive tells the checksum of before the change until it has uploaded it.
+#[test]
+fn a_copy_overwritten_since_its_checksum_was_told_is_a_size_match() {
+    let f = Folders::new("checksum_old");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    remember(&mut cache, &demo[0], md5('a'));
+    let found = |cache: &mut KeyCache| {
+        by_checksum(&find_told(&demo, &copy, &copy, &|_| Some(md5('a')), cache))
+    };
+    assert_eq!(found(&mut cache), [(Likeness::Whole, true)]);
+    fs::write(&copy[0], demo_of(9)).unwrap();
+    let later = SystemTime::now() + Duration::from_secs(5);
+    let file = fs::File::options().write(true).open(&copy[0]).unwrap();
+    file.set_modified(later).unwrap();
+    assert_eq!(found(&mut cache), [(Likeness::SizeOnly, false)]);
+}
+
+/// Its damaged copy has the checksum too, and the good one still says what the
+/// demo was: only a compare of all of them can call it good again.
+#[test]
+fn a_check_keeps_the_mark_of_a_demo_in_the_cloud_that_went_bad() {
+    let f = Folders::new("checksum_marked");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let backups = [
+        f.write("backup/bad.dem", &demo_of(9)),
+        f.write("backup/good.dem", &demo_of(1)),
+    ];
+    let mut cache = KeyCache::default();
+    remember(&mut cache, &backups[0], md5('b'));
+    remember(&mut cache, &backups[1], md5('a'));
+    let (name, stamp) = (canonical_unopened(&demo), stamp_unopened(&demo).unwrap());
+    cache.remember_contents(&name, stamp, content_hashes(&demo).unwrap());
+    cache.found_good(&name, stamp);
+    cache.found_another(&name, stamp);
+    let cloud = [demo.clone()];
+    for _ in 0..2 {
+        let found = find_told(&cloud, &backups, &cloud, &|_| Some(md5('b')), &mut cache);
+        assert!(found.demos[0].went_bad);
+        let good = [DifferentFile {
+            path: backups[1].clone(),
+            damaged: Damaged::Demo,
+        }];
+        assert_eq!(found.demos[0].different, good);
     }
 }

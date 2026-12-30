@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::Scratch;
 
 const STAMP: Stamp = Stamp {
     size: 10,
@@ -1086,4 +1087,173 @@ fn a_file_with_another_end_is_not_what_was_read() {
     assert_eq!(known(&job), (Some(WHOLE.full), None, false));
     job.set_tail(a(), STAMP, WHOLE.tail + 1);
     assert_eq!(known(&job), (None, Some(WHOLE.full), true));
+}
+
+fn md5(digit: char) -> Md5 {
+    digit.to_string().repeat(32).parse().unwrap()
+}
+
+/// Google Drive goes on telling the old checksum until a change is uploaded.
+#[test]
+fn a_checksum_that_stays_while_its_file_changes_counts_for_nothing() {
+    const LATER: Stamp = Stamp {
+        modified_ns: 2_000,
+        ..STAMP
+    };
+    const AGAIN: Stamp = Stamp {
+        modified_ns: 3_000,
+        ..STAMP
+    };
+    const LONGER: Stamp = Stamp { size: 11, ..LATER };
+    const WEEK: u64 = ONLY_THE_DATE_SECONDS;
+    let demo = Path::new("a.dem");
+    let mut cache = KeyCache::default();
+    for (when, stamp, digit, counts) in [
+        (0, STAMP, 'a', true),
+        (5, STAMP, 'a', true),
+        (10, LATER, 'a', false),
+        (20, LATER, 'a', false),
+        // Uploaded.
+        (30, LATER, 'b', true),
+        (40, LATER, 'b', true),
+        // Its own old checksum is as old as any other's.
+        (50, AGAIN, 'b', false),
+        (60, STAMP, 'b', false),
+        (60 + WEEK - 1, STAMP, 'b', false),
+        (60 + WEEK, STAMP, 'b', true),
+        (61 + WEEK, STAMP, 'b', true),
+        // The clock was ahead, and is set right.
+        (100 * WEEK, LATER, 'b', false),
+        (5, LATER, 'b', false),
+        (5 + WEEK, LATER, 'b', true),
+        // Another size is no other date.
+        (6 + WEEK, LONGER, 'b', false),
+        (9 + 3 * WEEK, LONGER, 'b', false),
+    ] {
+        let found = cache.is_told_at(demo, stamp, md5(digit), when);
+        assert_eq!(found, counts, "after {when} s");
+    }
+    // Without a date nothing shows a change.
+    let undated = Stamp {
+        modified_ns: 0,
+        ..STAMP
+    };
+    assert!(!cache.is_told_at(demo, undated, md5('c'), 0));
+}
+
+#[test]
+fn what_a_drive_told_is_remembered_past_a_delete() {
+    let dir = Scratch::new("key_cache_told");
+    let file = dir.join("keys.json");
+    let root = std::fs::canonicalize(&*dir).unwrap();
+    let (demo, other) = (root.join("a.dem"), root.join("b.dem"));
+    let later = Stamp {
+        modified_ns: 2_000,
+        ..STAMP
+    };
+    let mut cache = KeyCache::load(&file);
+    for path in [&demo, &other] {
+        assert!(cache.is_told_of_it_now(path, STAMP, md5('a')));
+    }
+    cache.forget(&demo);
+    cache.save(&file).unwrap();
+    assert!(!cache.has_changes());
+    let mut cache = KeyCache::load(&file);
+    assert!(!cache.is_told_of_it_now(&demo, later, md5('a')));
+    // Gone at the next scan.
+    cache.mark_seen(&demo);
+    cache.prune_unseen_under(&[root], &[], false);
+    cache.save(&file).unwrap();
+    let mut cache = KeyCache::load(&file);
+    assert!(!cache.is_told_of_it_now(&demo, later, md5('a')));
+    assert!(cache.is_told_of_it_now(&other, later, md5('a')));
+}
+
+#[test]
+fn what_a_drive_told_two_runs_is_all_kept() {
+    let dir = Scratch::new("key_cache_told_twice");
+    let file = dir.join("keys.json");
+    let root = std::fs::canonicalize(&*dir).unwrap();
+    let (one, other) = (root.join("a.dem"), root.join("b.dem"));
+    let later = Stamp {
+        modified_ns: 2_000,
+        ..STAMP
+    };
+    let mut before = KeyCache::load(&file);
+    before.is_told_of_it_now(&one, STAMP, md5('a'));
+    before.save(&file).unwrap();
+    // One run misses a file that the other is told anew.
+    let (mut walk, mut asks) = (KeyCache::load(&file), KeyCache::load(&file));
+    asks.is_told_of_it_now(&one, later, md5('b'));
+    asks.save(&file).unwrap();
+    walk.is_told_of_it_now(&other, STAMP, md5('a'));
+    walk.mark_seen(&other);
+    walk.prune_unseen_under(&[root], &[], false);
+    walk.save(&file).unwrap();
+    let mut after = KeyCache::load(&file);
+    assert!(!after.is_told_of_it_now(&one, STAMP, md5('b')));
+    assert!(!after.is_told_of_it_now(&other, later, md5('a')));
+}
+
+#[test]
+fn what_a_drive_told_outlives_a_save_that_failed() {
+    let (demo, other) = (Path::new("a.dem"), Path::new("b.dem"));
+    let later = Stamp {
+        modified_ns: 2_000,
+        ..STAMP
+    };
+    let mut failed = KeyCache::default();
+    failed.is_told_of_it_now(demo, STAMP, md5('a'));
+    failed.is_told_of_it_now(other, STAMP, md5('a'));
+    let mut next = KeyCache::default();
+    // Asked anew since: that is the newer.
+    next.is_told_of_it_now(other, later, md5('b'));
+    next.take_in(failed.unsaved());
+    assert!(!next.is_told_of_it_now(demo, later, md5('a')));
+    assert!(next.is_told_of_it_now(other, later, md5('b')));
+    assert!(!next.is_told_of_it_now(other, STAMP, md5('b')));
+}
+
+#[test]
+fn an_md5_stays_with_the_contents_it_is_of() {
+    let dir = Scratch::new("key_cache_md5");
+    let (file, demo) = (dir.join("keys.json"), Path::new("/demos/a.dem"));
+    let stamp = Stamp {
+        size: 3,
+        modified_ns: 5,
+    };
+    let hashes = |full| ContentHashes {
+        size: 3,
+        head: 1,
+        tail: 0,
+        full,
+    };
+    let md5: Md5 = "a".repeat(32).parse().unwrap();
+    let of = |cache: &KeyCache| cache.entry(demo, stamp).and_then(|e| e.md5);
+
+    let mut cache = KeyCache::default();
+    // Of a file whose contents aren't known it says nothing.
+    cache.put(demo, stamp, 1);
+    cache.set_md5(demo, stamp, md5);
+    assert_eq!(of(&cache), None);
+    cache.remember_contents(demo, stamp, hashes(7));
+    cache.set_md5(demo, stamp, md5);
+    cache.save(&file).unwrap();
+    assert_eq!(of(&KeyCache::load(&file)), Some(md5));
+
+    // A run that read the same contents and knows no MD5 keeps it.
+    let mut other = KeyCache::default();
+    other.remember_contents(demo, stamp, hashes(7));
+    other.save(&file).unwrap();
+    assert_eq!(of(&KeyCache::load(&file)), Some(md5));
+    cache.remember_contents(demo, stamp, hashes(7));
+    assert_eq!(of(&cache), Some(md5));
+    // Other contents, though the size and date are the same.
+    cache.remember_contents(demo, stamp, hashes(8));
+    assert_eq!(of(&cache), None);
+    cache.set_md5(demo, stamp, md5);
+    assert_eq!(of(&cache), Some(md5));
+    cache.forget_contents(demo, None);
+    cache.save(&file).unwrap();
+    assert_eq!(of(&KeyCache::load(&file)), None);
 }

@@ -178,13 +178,12 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     checkBtn.title = canCheck ? S.CHECK_TITLE : S.CHECK_NEEDS_FOLDERS;
     cancelBtn.disabled = !job || cancelling;
     renderTarget();
-    const { sizeOnly } = backupTotals(demos ?? []);
-    const looks = demosToCompare(demos ?? []).length;
+    const { sizeOnly, toCompare } = backupTotals(demos ?? []);
     sizeWrap.hidden = sizeOnly === 0;
     sizeBox.disabled = !!job;
-    compareBtn.hidden = looks === 0;
+    compareBtn.hidden = toCompare === 0;
     compareBtn.disabled = !!job;
-    compareBtn.textContent = S.compareButton(looks);
+    compareBtn.textContent = S.compareButton(toCompare);
     const again = countToReadAgain(demos ?? []);
     againBtn.hidden = again === 0;
     againBtn.disabled = !!job;

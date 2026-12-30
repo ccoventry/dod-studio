@@ -17,8 +17,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use hl_demo_auditor::Md5;
+
 use crate::log_markdown;
 use crate::messages::cloud::{LEFT_UNREAD, SLOW_IN_GAME, streaming_drive_line};
+use crate::sys::cloud_checksum::google_drive_md5;
 use crate::sys::streaming_drive::{StreamingDrives, VolumeSigns};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -80,6 +83,14 @@ impl CloudCheck {
     pub fn is_on_streaming_drive(&mut self, path: &Path) -> bool {
         let (file, _) = linked_file(path);
         self.count_streaming(&file)
+    }
+
+    /// The checksum of all of `path` that the cloud drive it is on keeps, if it
+    /// tells one: only Google Drive's streaming drive does. Downloads nothing.
+    pub fn checksum(&mut self, path: &Path) -> Option<Md5> {
+        let (file, _) = linked_file(path);
+        self.streaming_drive_of(file.parent().unwrap_or(&file))?;
+        google_drive_md5(&file)
     }
 
     /// Whether `file` (no link) is on a streaming drive, counting it in `met`.
@@ -226,6 +237,10 @@ mod tests {
         std::fs::write(&file, b"demo").unwrap();
         let mut check = CloudCheck::new();
         assert!(!check.is_online_only(&file));
+        // A stream or file of the checksum's name on another disk says nothing.
+        let md5 = "d41d8cd98f00b204e9800998ecf8427e";
+        std::fs::write(dir.join("x.dem:user.drive.md5"), md5).unwrap();
+        assert_eq!(check.checksum(&file), None);
         // A path that doesn't exist reads as local too: the walk reports its error.
         assert!(!check.is_online_only(&dir.join("missing.dem")));
         // Both share a folder: its drive was asked about once.
