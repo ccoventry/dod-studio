@@ -116,8 +116,8 @@ class PullRequest:
 
 def _is_none(note: str) -> bool:
     """Whether a note says there is none, with or without a reason in brackets."""
-    bare = _REASON_RE.sub("", note.rstrip(". \t"))
-    return bare.strip("`*_. \t").lower() in _NONE_VALUES
+    bare = _REASON_RE.sub("", note.rstrip("`*_. \t"))
+    return bare.strip().strip("`*_. \t").lower() in _NONE_VALUES
 
 
 def extract_release_note(body: str | None) -> str | None:

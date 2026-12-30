@@ -69,6 +69,8 @@ class ExtractReleaseNote(unittest.TestCase):
             "`none (tests)`",
             "`none` (tests)",
             "**none** (tests)",
+            "**none (tests)**",
+            "none\u00a0(tests)",
         ):
             with self.subTest(value=value):
                 self.assertIsNone(extract_release_note(f"Release note: {value}"))
