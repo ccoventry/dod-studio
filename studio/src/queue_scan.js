@@ -271,7 +271,7 @@ export function createQueueScan({
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
       } = outcome;
       const addedNothingCancelled = cancelled && scanned.length === 0;
-      const endsFilled = fillFileTails(getDemos(), outcome.file_tails);
+      const endsFilled = fillFileTails(getDemos(), outcome.file_tails, known);
       if (endsFilled > 0) {
         logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
         noteOwnChange();
