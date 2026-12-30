@@ -49,8 +49,8 @@ const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
 const { DEMO_JOB, beginDemoJob } = await import('./queue_demo_jobs.js');
 
-const SPLIT_REFUSED = '"two_maps.dem" is being split: this project stays open until the split ends.';
-const REPAIR_REFUSED = '"damaged.dem" is being repaired: this project stays open until the repair ends.';
+const SPLIT_REFUSED = '"two_maps.dem" is being split or its maps are added: this project stays open until that ends.';
+const REPAIR_REFUSED = '"damaged.dem" is being repaired or its repair is added: this project stays open until that ends.';
 
 /** A session with a project open, unsaved work in it when `dirty`. */
 function makeSession({ dirty = true } = {}) {

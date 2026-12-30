@@ -10,8 +10,10 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
-use dem::demo_parser::parse_frame;
+use dem::demo_parser::{is_zero_frame_header, parse_frame};
 use dem::types::{AuxRefCell, Frame, MessageDataParseMode};
+
+use crate::demo_file::Section;
 
 /// The most of the file held at once.
 pub const WINDOW_BYTES: usize = 1 << 20;
@@ -63,14 +65,24 @@ impl<R: Read + Seek> Frames<R> {
         Ok(())
     }
 
+    /// Goes to the start of `section`; the one before it has been read to its
+    /// end when it is [`Section::Next`].
+    pub(crate) fn start(&mut self, section: Section) -> std::io::Result<()> {
+        match section {
+            Section::At(offset) => self.seek(offset),
+            Section::Next => Ok(()),
+        }
+    }
+
     /// The next frame, or `None` at the end of the file, at a frame that
     /// doesn't parse (a truncated or damaged file: the caller keeps what it
-    /// had), or when the file can't be read. `aux` is the parser's state
+    /// had), at the zeros a copy that stopped before its end is filled up
+    /// with, or when the file can't be read. `aux` is the parser's state
     /// across frames: the same one for every frame of a demo.
     pub fn next_frame(&mut self, aux: &AuxRefCell) -> Option<Frame> {
         self.top_up().ok()?;
         let input = &self.window[self.at..];
-        if input.is_empty() {
+        if input.is_empty() || is_zero_frame_header(input) {
             return None;
         }
         let (rest, frame) = parse_frame(input, MessageDataParseMode::Parse, aux.clone()).ok()?;
