@@ -11,6 +11,7 @@ export const RENDER_STRINGS = {
     removeJobFailed: (err) => `Could not remove the render job: ${err}`,
     PANEL_TITLE: 'Render Studio',
     CODEC_LABEL: 'Codec:',
+    CODEC_TITLE: 'What clips are saved as. A running capture batch keeps the codec it started with, unless its renders fail: a change counts from the next one.',
     CODEC_PRORES: 'ProRes 422 HQ',
     CODEC_PRORES_422: 'ProRes 422 (2/3 the size of HQ)',
     CODEC_PRORES_LT: 'ProRes 422 LT (about 2/5 the size of HQ)',
@@ -439,7 +440,7 @@ export const RENDER_STRINGS = {
     CODEC_OBS_LABEL: 'OBS clips:',
     CODEC_VIDEO_LABEL: 'Video clips:',
     CODEC_FRAMES_LABEL: 'Frame sequence clips:',
-    CODEC_TITLE: 'What each finished clip is saved as, for batches captured in this mode.',
+    CODEC_TITLE: 'What each finished clip is saved as, for batches captured in this mode. A running capture batch keeps the codec it started with, unless its renders fail: a change counts from the next one.',
     CODEC_KEEP: 'Keep as captured (copy, seconds)',
     CODEC_RENDER_TAB: 'Same as the Codec setting above',
     progressStatus: (finished, total, rendering) =>

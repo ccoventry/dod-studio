@@ -334,6 +334,49 @@ fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
     assert!(!settings.migrate_console_names());
 }
 
+/// `ds_hud_hide_voice_menus` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_hud_hide_command_menus` in every list at load, and so does the
+/// pre-#555 name. Clean clips applied before the rename still matches.
+#[test]
+fn the_old_voice_menus_name_moves_to_command_menus_on_load() {
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_hud_hide_command_menus", "ds_hud_hide_voice_menus"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![CustomCommandPayload {
+            command: "DS_Hud_Hide_Voice_Menus 0".to_string(),
+            relation: "After".to_string(),
+            offset_seconds: 0.5,
+        }],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_hide_voice_menus 1".to_string()],
+            custom_commands: Vec::new(),
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_hud_hide_command_menus 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_hud_hide_command_menus 1"]
+    );
+    assert!(!settings.migrate_console_names());
+}
+
 #[test]
 fn test_default_settings_serialize_and_deserialize_roundtrip() {
     let original = AppSettings::default();

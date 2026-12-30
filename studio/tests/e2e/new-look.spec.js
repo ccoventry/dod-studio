@@ -62,6 +62,7 @@ test('each line opens its page, is the one marked and names the page on top', as
     ['analyzer', 'Analyzer', '#pane-demo-analyzer'],
     ['auditor', 'Auditor', '#pane-demo-auditor'],
     ['overviews', 'Overviews', '#pane-overviews'],
+    ['commands', 'Commands', '#pane-commands'],
     ['demos', 'Demos', '#pane-workspace'],
   ];
   for (const [id, title, panel] of pages) {
@@ -333,4 +334,11 @@ test('today\'s look keeps the Explorer\'s limit at 500px short of the window', a
   await boot(page);
   await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
   expect(await widestExplorer(page)).toBe(700);
+});
+
+test('a command that names a place of Configuration names the new look\'s', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'commands').click();
+  await page.locator('#commands-list .cp-row[title="ds_player_overrides"]').click();
+  await expect(page.locator('#commands-page .cp-what')).toContainText('(Players and sprays)');
 });
