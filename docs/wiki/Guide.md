@@ -59,7 +59,7 @@ DoD Studio adds its own commands to the game, which all start with `ds_`. The [C
 ## When something goes wrong
 
 - **Start Capture Batch is greyed out.** The line under the button says why, one thing at a time: no highlight ticked, no capture folder, `hl.exe` or HLAE not set, a command DoD Studio refuses, or too little room on the drive.
-- **A clip looks wrong.** On **Studio > Render**, each take has a chip under its picture: **OK** or a warning count. Point at it to see what is wrong and whether capturing it again would help.
+- **A clip looks wrong.** On **Studio > Render**, each take has a chip under its picture: **OK** or a warning count. Point at it to see what is wrong and whether capturing the clip again would help.
 - **The game closed or froze during a batch.** Clips captured before that are kept. If it stays frozen, press **Cancel Batch**.
 - **You want to see what happened.** **Help > View Logs** opens today's activity log.
 - **You found a bug or have an idea.** **Help > Report a problem / Suggest something…** You see what it would send before you send it.
