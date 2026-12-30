@@ -1,4 +1,4 @@
-# No speaker icons on the overview
+# Hide speaker icons on the overview
 
 Leaves the speaker icon off the players on the overview map.
 

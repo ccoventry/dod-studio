@@ -12,7 +12,7 @@ use native::hlcr::autosave::{
     EndedRow, RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
 };
 use native::hlcr::autosave_lock::{self, Claim};
-use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
@@ -433,6 +433,8 @@ pub(super) fn recovered_config(
         fps: session.fps.max(1),
         target_codec: RenderCodec::from_str_id(&session.target_codec),
         custom_codec_args: session.target_custom_codec_args.clone(),
+        // Each job takes the setting as it starts (`job_config`).
+        colours: RenderColours::Untagged,
         // The Render tab's own range for this field.
         max_concurrent_renders: settings.max_concurrent_renders.clamp(1, 8) as usize,
         clip_tag: None,
