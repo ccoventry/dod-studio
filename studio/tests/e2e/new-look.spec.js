@@ -228,6 +228,53 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
 });
 
+test('the sidebar collapses to its icons and opens again, also from the keyboard, and stays so the next time', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await boot(page, { on: true });
+  const width = async () => (await sidebar(page).boundingBox()).width;
+  const toggle = sidebar(page).locator('[data-action="sidebar-width"]');
+  const label = line(page, 'clips').locator('.shell-item-label');
+  expect(await width()).toBe(232);
+  await toggle.click();
+  expect(await width()).toBe(58);
+  await expect(label).toBeHidden();
+  await expect(line(page, 'clips')).toHaveAttribute('title', 'Clips');
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await expect(toggle).toHaveAttribute('title', 'Expand sidebar');
+  // The page takes the room.
+  expect((await page.locator('#main-content-split').boundingBox()).x).toBe(58);
+
+  await page.reload();
+  await waitForBoot(page);
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  expect(await width()).toBe(58);
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  expect(await width()).toBe(232);
+  await expect(label).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+});
+
+test('a narrow window has no line to open the sidebar, and a wide one gives back the width chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await boot(page, { on: true });
+  const toggle = sidebar(page).locator('[data-action="sidebar-width"]');
+  const width = async () => (await sidebar(page).boundingBox()).width;
+  await expect(toggle).toBeHidden();
+  expect(await width()).toBe(58);
+  await page.setViewportSize({ width: 1151, height: 800 });
+  await expect(toggle).toBeVisible();
+  expect(await width()).toBe(232);
+  await toggle.click();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(toggle).toBeHidden();
+  await expect(line(page, 'settings')).toBeFocused();
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect(toggle).toBeVisible();
+  expect(await width()).toBe(58);
+});
+
 test('at the smallest window both sides of Demos fit, and the Analyzer shows every tab', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await boot(page, { on: true });
@@ -245,6 +292,7 @@ test('in a low window every page has its line in view, the open one always', asy
   await boot(page, { on: true });
   await expect(line(page, 'demos')).toBeInViewport({ ratio: 0.9 });
   await expect(line(page, 'overviews')).toBeInViewport({ ratio: 0.9 });
+  await expect(sidebar(page).locator('[data-action="sidebar-width"]')).toBeInViewport({ ratio: 0.9 });
   // Lower than the window can go, so the list has to scroll.
   await page.setViewportSize({ width: 1200, height: 420 });
   await expect(line(page, 'overviews')).not.toBeInViewport({ ratio: 0.9 });
