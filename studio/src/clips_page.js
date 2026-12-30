@@ -29,7 +29,6 @@ import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
 import { deleteNotes } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
-import { JOB_STATUS } from './render_jobs.js';
 import { createOpenHint } from './open_hint.js';
 import { watchRenderStarts } from './render_queue.js';
 import { isSkipped } from './take_index.js';
@@ -130,10 +129,11 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     },
   });
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
-  const isRendering = (key) => renderJobs().some((job) => job.take_key === key && job.status === JOB_STATUS.RENDERING);
+  // A take has two at once with Separate HUD.
+  const runningOf = (key) => renderJobs().filter((job) => job.take_key === key && job.current_attempt != null).map((job) => job.current_attempt);
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
-    drawLines: createTakesTable({ reveal: revealInExplorer, isRendering }),
+    drawLines: createTakesTable({ reveal: revealInExplorer, runningOf }),
   });
   const hint = createOpenHint('clip', 'clips-open-hint', S.OPEN_HINT);
   // What hide() undoes, last first; null while hidden.
@@ -334,7 +334,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
     const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
     const rows = createClipsTable(table.list, {
-      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, isRendering, thumbOf: source.thumbOf, showInDemos, onEdit: changed }),
+      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, runningOf, thumbOf: source.thumbOf, showInDemos, onEdit: changed }),
       onOpen: hint.opened,
       same: sameHighlights,
       onTick: changed,

@@ -53,8 +53,8 @@ function renderedWith({ codec, fps }, codecName) {
   return codec === 'source_copy' ? T.KEPT : madeWith(codecName(codec), fps);
 }
 
-/** The row of one render; `video` is null when there is none to show. `running`: it is
- *  the one its take is rendering now, which the history can't tell from one cut off. */
+/** The row of one render; `video` is null when there is none to show. `running`: it
+ *  runs now, which its history can't tell from one that was cut off. */
 export function renderRow(render, { codecName, now, running = false }) {
   const { attempt, missing, sizeText } = render;
   const finished = isVideo(render);

@@ -131,7 +131,8 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     lastStates.set(uid, states);
     const located = await locate(captures, states);
     lastLocated.set(uid, located);
-    if (list.isConnected) draw(list, uid, captures, states, located);
+    // Out of the page too: an open clip that was closed meanwhile is shown again as it is.
+    draw(list, uid, captures, states, located);
   }
 
   function showList(card, uid, captures) {

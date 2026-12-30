@@ -718,6 +718,21 @@ test('what a take was captured with shows on its row, and under it with a press 
   await expect(settings).toBeHidden();
 });
 
+test('a render that runs says so in the open clip\'s takes, and one that was cut off says that', async ({ page }) => {
+  await bootClips(page);
+  const started = (at) => ({ started_unix_ms: at, stream: 'all', codec: 'prores_422', fps: 120, outcome: 'started', output_path: '' });
+  await page.evaluate((renders) => {
+    window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders }));
+  }, [started(1_700_000_000_000), started(1_700_000_100_000)]);
+  await sendJobs(page, [job(3, { status: 'Rendering', progress: 5, current_attempt: 1_700_000_100_000 })]);
+  await inTheWindow(page).locator('.clip-open').click();
+  const states = page.locator('.clip-takes-video > td:nth-child(4)');
+  await expect(states).toHaveText(['Rendering…', 'Interrupted']);
+  // Its end draws the takes again.
+  await sendJobs(page, [job(3, { status: 'Cancelled' })]);
+  await expect(states).toHaveText(['Interrupted', 'Interrupted']);
+});
+
 test('a finished render shows in the open clip\'s takes, and leaves the focus on its button', async ({ page }) => {
   await bootClips(page);
   await row(page, 'avalanche_opening_6k').locator('.clip-open').click();

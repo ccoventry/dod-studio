@@ -67,11 +67,11 @@ export function keepFocus(node, draw) {
 
 /**
  * @param {object} app  reveal(path) shows a folder or a video in Explorer, and
- *   isRendering(takeKey) whether a take is rendering now.
+ *   runningOf(takeKey) lists the renders of a take that run now, by when they started.
  * @returns {(list: HTMLElement, lines: object[]) => void}  draws capture_history_logic.js's
  *   describeCapture() lines into `list`.
  */
-export function createTakesTable({ reveal, isRendering }) {
+export function createTakesTable({ reveal, runningOf }) {
   // The takes whose settings are shown under them, for as long as the page is there: the
   // disk's answer, and a clip opened again, draw the table anew.
   const settingsOpen = new Set();
@@ -114,7 +114,8 @@ export function createTakesTable({ reveal, isRendering }) {
       nameCell(row), el('td', '', row.date), made, status,
       openCell({ path: row.folder, label: H.OPEN_FOLDER, title: H.OPEN_FOLDER_TITLE }, `${line.takeKey}|folder`, reveal),
     );
-    body.append(take, under, ...line.renders.map((render, i) => videoRow(render, line, i === 0 && isRendering(line.takeKey))));
+    const running = runningOf(line.takeKey);
+    body.append(take, under, ...line.renders.map((render) => videoRow(render, line, running.includes(render.attempt.started_unix_ms))));
     return body;
   }
 
