@@ -392,6 +392,7 @@ pub(super) fn recovered_config(
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     })
 }
 

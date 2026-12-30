@@ -1531,6 +1531,7 @@ async fn scan_and_merge(
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     };
     let new_job_settings = NewJobSettings {
         codec: config.target_codec,
