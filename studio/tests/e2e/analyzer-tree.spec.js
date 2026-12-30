@@ -115,3 +115,46 @@ test("a cloud folder's demos with no cache entry are not read", async ({ page })
     .filter((c) => c.cmd === 'index_demo_players' && c.args.paths.length > 0).length);
   expect(reads).toBe(0);
 });
+
+test('a right click on a demo in the list offers to add it, and opens nothing by itself (#1111)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  const other = row(page, 'D:\\Users\\name\\a.dem');
+  await other.click({ button: 'right' });
+  await expect(other).not.toHaveClass(/selected/);
+  await expect(page.locator('.context-menu-item')).toHaveText(['Add to Queue', 'Open Folder in Explorer', 'Copy Demo Name', 'Copy Path']);
+  await page.locator('.context-menu-item', { hasText: 'Add to Queue' }).click();
+  expect(await page.evaluate(() => window.__added)).toEqual([['D:\\Users\\name\\a.dem']]);
+});
+
+test('the keys of a demo\'s menu leave the list behind it alone, and Shift+F10 opens it at the cursor (#1111)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  // The keys are the list's, as after a click in it.
+  await page.locator('#analyzer-demo-table').dispatchEvent('click');
+  const other = row(page, 'D:\\Users\\name\\a.dem');
+  await other.click({ button: 'right' });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.context-menu')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__added)).toEqual([['D:\\Users\\name\\a.dem']]);
+  await expect(page.locator('#analyzer-demo-tbody .keyboard-selected')).toHaveCount(0);
+  await expect(other).not.toHaveClass(/selected/);
+  await page.keyboard.press('ArrowDown');
+  const cursor = page.locator('#analyzer-demo-tbody .keyboard-selected');
+  await expect(cursor).toHaveCount(1);
+  await page.keyboard.press('Shift+F10');
+  await expect(page.locator('.context-menu-item.active')).toHaveText('Add to Queue');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.context-menu')).toHaveCount(0);
+  await expect(cursor).toBeFocused();
+});
+
+test('the menu keys in an open menu leave it as it is, not the cursor\'s (#1111)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  await page.locator('#analyzer-demo-table').dispatchEvent('click');
+  await row(page, 'D:\\Users\\name\\a.dem').click({ button: 'right' });
+  await page.keyboard.press('Shift+F10');
+  await expect(page.locator('.context-menu')).toHaveAccessibleName('Actions for a.dem');
+});

@@ -5475,7 +5475,7 @@ button.setup-skip:hover:not(:disabled) {
 }
 
 /* The queue row a menu is open on, and the row the keyboard is on. */
-#master-demo-table-body tr.context-target,
+.context-target,
 #master-demo-table-body tr:focus-visible {
   outline: 1px solid var(--primary-accent);
   outline-offset: -1px;

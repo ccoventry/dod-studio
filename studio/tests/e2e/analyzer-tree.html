@@ -10,12 +10,15 @@
   <title>analyzer_pane.js Explorer tree harness</title>
 </head>
 <body>
+  <!-- What the list's keys look for: they work while this page shows. -->
+  <div id="pane-demo-analyzer">
   <div id="analyzer-quick-links"></div>
   <button id="analyzer-tree-refresh-btn">Refresh</button>
   <div id="analyzer-tree"></div>
   <table id="analyzer-demo-table"><tbody id="analyzer-demo-tbody"></tbody></table>
   <div id="analyzer-tab-content"></div>
   <div id="analyzer-player-status"></div>
+  </div>
 
   <script type="module">
     const folders = {
@@ -70,6 +73,10 @@
     const { initAnalyzerPane, openAnalyzerDemo } = await import('/src/analyzer_pane.js');
     initAnalyzerPane({ getPinnedFolders: () => [], getDemoFolderHistory: () => [] });
     window.__openDemo = openAnalyzerDemo;
+    // The Demos list's right-click menu (#1111), with nothing in the queue.
+    const { startDemoFileMenu } = await import('/src/demo_file_menu.js');
+    window.__added = [];
+    startDemoFileMenu({ getDemos: () => [], addDemos: (paths) => { window.__added.push(paths); }, ensureDemoFiles: async () => true });
     window.__harnessReady = true;
   </script>
 </body>

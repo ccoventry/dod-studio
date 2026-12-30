@@ -163,6 +163,7 @@ export function initSplitPane() {
     const box = document.createElement('div');
     box.className = 'split-demo';
     box.dataset.demo = String(i);
+    box.dataset.demoPath = d.path;
     box.innerHTML = `
         <div class="split-demo-head">
           <strong class="split-demo-name" title="${escapeHtml(d.path)}">${escapeHtml(fileNameOf(d.path))}</strong>
@@ -249,6 +250,8 @@ export function initSplitPane() {
     btn.title = path;
     btn.addEventListener('click', () => revealInExplorer(path).catch(() => {})); // revealInExplorer already toasts and logs the failure
     cell.replaceChildren(btn);
+    // The row's right-click menu is the saved file's then (demo_file_menu.js).
+    cell.parentElement.dataset.demoPath = path;
   }
 
   /// Each ticked map's Status, bar, size and Show in folder (#876).

@@ -64,6 +64,7 @@ import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
 import { createQueueScan } from './queue_scan.js';
 import { startFindByPlayer } from './find_by_player.js';
+import { startDemoFileMenu } from './demo_file_menu.js';
 import { createProjectRescan } from './project_rescan.js';
 import { createRescanRecent, isRescanRecentRunning } from './rescan_recent.js';
 import { createQueueMatchGroups } from './queue_match_groups.js';
@@ -589,9 +590,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     // One startup prompt at a time: the rescan offer (#938) waits for the pins review.
     .finally(() => rescanRecent.offerAfterUpdate().catch((err) => console.error("Rescan recent sessions:", err)));
 
-  startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(),
-    addDemosToQueue: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
-  startFindByPlayer({ getDemos: queue.getDemos, getPinnedFolders: demoFolders.pinned, addDemos: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
+  const addPickedDemos = (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true });
+  startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(), addDemosToQueue: addPickedDemos });
+  startFindByPlayer({ getDemos: queue.getDemos, getPinnedFolders: demoFolders.pinned, addDemos: addPickedDemos });
+  startDemoFileMenu({ getDemos: queue.getDemos, addDemos: addPickedDemos, ensureDemoFiles });
 
   // Ctrl+N/O/S, swallowed reload keys, no browser context menu: app_shortcuts.js.
   startAppShortcuts();

@@ -269,6 +269,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
         const notCopy = !kept && isNotCopy(group, file.path);
         const tr = document.createElement('tr');
         tr.className = kept ? 'audit-file-row audit-kept' : 'audit-file-row';
+        tr.dataset.demoPath = file.path;
         // The kept copy stands out where it is: rows don't move when
         // another copy is picked.
         if (kept) tr.style.background = 'var(--keep-wash)';
@@ -407,6 +408,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
     backedUp.forEach((file) => {
       const tr = document.createElement('tr');
       tr.className = 'audit-file-row audit-backed-up-file';
+      tr.dataset.demoPath = file.path;
       const tdStatus = document.createElement('td');
       tdStatus.className = 'audit-file-status';
       if (file.in_use) tdStatus.textContent = STRINGS.AUDITOR.IN_USE[file.in_use];

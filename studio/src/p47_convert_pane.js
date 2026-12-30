@@ -208,6 +208,7 @@ export function createP47ConvertPane() {
 
   function addRow(d) {
     const tr = document.createElement('tr');
+    tr.dataset.demoPath = d.path;
     const note = rowNote(d);
     tr.innerHTML = `
       <td><input type="checkbox" class="p47-tick" ${tickedByDefault(d) ? 'checked' : ''} /></td>
@@ -227,6 +228,7 @@ export function createP47ConvertPane() {
     convertedWrap.hidden = list.length === 0;
     list.forEach((c) => {
       const tr = document.createElement('tr');
+      tr.dataset.demoPath = c.path;
       const note = convertedNote(c);
       const undoOff = undoOffTitle(c);
       tr.innerHTML = `

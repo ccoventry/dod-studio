@@ -155,6 +155,11 @@ export const DEMOS_PAGE_STRINGS = {
           ? `${counted(demos, 'demo is', 'demos are')} damaged`
           : attentionText(demos, counts).replace(/^⚠ /, '').replace(/\d{4,}/g, withCommas)),
       },
+      DEMO_FILE_MENU: {
+        ADD: 'Add to Demos',
+        ALREADY_ADDED: 'This demo is in Demos already.',
+        adding: (name) => `Adding ${name} to Demos.`,
+      },
     },
 
     EMPTY: 'No demos yet. Add some with + Add demos, or drop demos or folders here.',

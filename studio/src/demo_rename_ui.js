@@ -214,6 +214,7 @@ function renderTable() {
   }
   body.replaceChildren(...rows.map((row) => {
     const tr = document.createElement('tr');
+    tr.dataset.demoPath = row.path;
     // An unticked row stays listed, dimmed: it's left as it is.
     tr.classList.toggle('rename-unticked', !selected.has(row.path));
     const tdCb = document.createElement('td');
