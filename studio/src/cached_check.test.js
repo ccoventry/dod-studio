@@ -31,6 +31,17 @@ describe('createCachedCheck', () => {
     expect(await cached.check('C:/demos/a.dem')).toBe('yes');
   });
 
+  it('asks again after a drop too, and tells nobody', async () => {
+    const answers = ['no', 'yes'];
+    const cached = createCachedCheck({ ask: async () => answers.shift(), keepMs: KEEP_MS, now: () => 0 });
+    const heard = vi.fn();
+    cached.onForgotten(heard);
+    expect(await cached.check('C:/demos/a.dem')).toBe('no');
+    cached.drop('c:\\demos\\a.dem');
+    expect(await cached.check('C:/demos/a.dem')).toBe('yes');
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it('a check under way at a forget is neither shared nor remembered', async () => {
     const { answers, ask, cached } = held();
     const before = cached.check('a.dem');
