@@ -350,3 +350,30 @@ fn the_walk_names_the_folders_it_left_out() {
     left_out.sort();
     assert_eq!(left_out, [f.0.join("demos").join(deep), gone]);
 }
+
+/// It may have been replaced along with the demo, under the same size and date.
+#[test]
+fn the_good_copy_of_a_bad_demo_is_looked_at_anew_unless_that_downloads_it() {
+    let f = Folders::new("good_copy_anew");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let copy = f.write("backup/a.dem", &demo_of(1));
+    let mut cache = KeyCache::default();
+    for path in [&demo, &copy] {
+        let name = canonical_unopened(path);
+        let stamp = crate::stamp_unopened(path).unwrap();
+        cache.remember_contents(&name, stamp, crate::content_hashes(path).unwrap());
+        cache.found_good(&name, stamp);
+    }
+    let stamp = crate::stamp_unopened(&demo).unwrap();
+    let mut spoiled = demo_of(1);
+    spoiled[100 * 1024] = 2;
+    let other = f.write("spoiled.dem", &spoiled);
+    let hashes = crate::content_hashes(&other).unwrap();
+    cache.remember_contents(&canonical_unopened(&demo), stamp, hashes);
+    let backups = [copy];
+    for (cloud, reads) in [(&backups[..], 1), (&[], 2)] {
+        let found = find(std::slice::from_ref(&demo), &backups, cloud, &mut cache);
+        assert_eq!(found.reads, reads);
+        assert!(found.demos[0].went_bad);
+    }
+}

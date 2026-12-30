@@ -462,6 +462,23 @@ fn group_names(audit: &Audit) -> Vec<Vec<String>> {
     groups
 }
 
+/// Another job couldn't read it whole, which says nothing of its start.
+#[test]
+fn a_demo_whose_contents_were_forgotten_is_still_a_duplicate() {
+    let d = Demos::new("forgotten");
+    let files = [
+        d.file("a.dem", b"twelve bytes"),
+        d.file("b.dem", b"twelve bytes"),
+    ];
+    let mut cache = KeyCache::default();
+    let forgotten = canonical_unopened(&files[0]);
+    cache.forget_contents(&forgotten, stamp_unopened(&files[0]));
+    assert_eq!(
+        group_names(&key_pass(&files, &mut cache)),
+        [["a.dem", "b.dem"]]
+    );
+}
+
 #[test]
 fn a_size_no_other_demo_has_is_never_read() {
     let d = Demos::new("lone_size");

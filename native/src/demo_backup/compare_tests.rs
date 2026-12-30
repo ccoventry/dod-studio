@@ -1608,3 +1608,79 @@ fn a_demo_that_went_bad_in_its_start_shows_its_repair_after_a_check() {
         assert_eq!(compared.demos[0].copies[0].likeness, Likeness::Whole);
     }
 }
+
+/// The demo was replaced first, and its copy with the same file once the demo
+/// had been found to be another: Explorer keeps the date of both.
+#[test]
+fn a_demo_and_its_copy_replaced_one_after_the_other_are_a_backup() {
+    let mut other_start = long_demo(1);
+    other_start[100] ^= 1;
+    let mut other_end = long_demo(1);
+    *other_end.last_mut().unwrap() ^= 1;
+    for new in [damaged(), other_start, other_end] {
+        let (f, demo, copy) = backed_up_demo("again_replaced_in_turn");
+        let pair = [with_copies(&demo, &[&copy])];
+        spoil(&demo, &new);
+        assert_eq!(found(&read_again(&f, &pair)), [Found::DemoWentBad]);
+        assert!(has_good_copy(&f.scan()));
+        spoil(&copy, &new);
+        assert_eq!(f.scan().demos[0].copies[0].likeness, Likeness::Ends);
+        assert_eq!(found(&compare(&f, &pair)), [Found::Same]);
+        let compared = f.scan();
+        assert_eq!(verdict(&compared), (false, false, vec![]));
+        assert_eq!(compared.demos[0].copies[0].likeness, Likeness::Whole);
+    }
+}
+
+#[test]
+fn the_good_copy_of_a_bad_demo_is_read_before_it_is_called_so() {
+    let (f, demo, copy) = backed_up_demo("again_good_copy_read");
+    let pair = [with_copies(&demo, &[&copy])];
+    spoil(&demo, &damaged());
+    read_again(&f, &pair);
+    let cancel = AtomicBool::new(false);
+    let job = (Answer::Apart, false);
+    let read = &mut bad_sector_in(&copy);
+    let report = compare_job(&f, &pair, job, (&mut |_| false, read), &cancel, &mut |_| {});
+    assert_eq!(found(&report), [Found::Unreadable]);
+    assert!(!has_good_copy(&f.scan()));
+}
+
+/// Compares `demos` of which `copy` is a backup. How often that was read.
+fn reads_of(copy: &Path, f: &Folders, demos: &[DemoAndCopies], is_in_cloud: bool) -> usize {
+    let mut reads = 0;
+    let read: &mut ReadFile<'_> = &mut |path, cancel, on_bytes| {
+        reads += usize::from(path == copy);
+        ReadWhole::from_drive(path, cancel, on_bytes)
+    };
+    let in_cloud = &mut |path: &Path| is_in_cloud && path == copy;
+    let cancel = AtomicBool::new(false);
+    let job = (Answer::Apart, false);
+    let report = compare_job(f, demos, job, (in_cloud, read), &cancel, &mut |_| {});
+    assert!(found(&report).iter().all(|&f| f == Found::DemoWentBad));
+    reads
+}
+
+/// Reading it would download it, and what was read of it still tells.
+#[test]
+fn the_good_copy_of_a_bad_demo_stays_known_when_it_is_only_in_the_cloud() {
+    let (f, demo, copy) = backed_up_demo("again_good_copy_in_cloud");
+    spoil(&demo, &damaged());
+    read_elsewhere(&f, &demo);
+    assert_eq!(
+        reads_of(&copy, &f, &[with_copies(&demo, &[&copy])], true),
+        0
+    );
+}
+
+#[test]
+fn the_good_copy_of_two_bad_demos_is_read_once() {
+    let f = Folders::new("again_shared_good_copy");
+    let demos = ["a", "b"].map(|n| f.write(&format!("demos/{n}.dem"), &long_demo(1)));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pairs = demos.each_ref().map(|demo| with_copies(demo, &[&copy]));
+    read_again(&f, &pairs);
+    demos.iter().for_each(|demo| spoil(demo, &damaged()));
+    demos.iter().for_each(|demo| read_elsewhere(&f, demo));
+    assert_eq!(reads_of(&copy, &f, &pairs, false), 1);
+}

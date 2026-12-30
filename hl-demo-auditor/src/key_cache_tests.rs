@@ -964,6 +964,8 @@ fn a_file_says_what_it_has_taken_in() {
     let file = scratch("taken_in").join("audit_keys.json");
     let save = |ids: &[u64], head| {
         let mut job = KeyCache::load(&file);
+        // That number takes no place.
+        job.mark_taken_in(0);
         ids.iter().for_each(|&id| job.mark_taken_in(id));
         job.put(Path::new("a.dem"), STAMP, head);
         job.save(&file).unwrap();
@@ -1039,4 +1041,49 @@ fn a_zip_read_in_full_is_known_after_a_save_that_failed() {
         job.take_in(unsaved.clone());
         assert_eq!(hashes(&job), Some(WHOLE));
     }
+}
+
+#[test]
+fn two_jobs_that_could_not_read_a_file_keep_what_it_was() {
+    let file = scratch("both_unread").join("audit_keys.json");
+    let mut job = KeyCache::default();
+    let mut other = KeyCache::default();
+    read_good(&mut job, WHOLE);
+    for job in [&mut job, &mut other] {
+        job.forget_contents(a(), Some(STAMP));
+        job.save(&file).unwrap();
+    }
+    assert_eq!(
+        known(&KeyCache::load(&file)),
+        (None, Some(WHOLE.full), false)
+    );
+}
+
+#[test]
+fn a_start_that_was_not_read_is_not_known() {
+    let file = scratch("no_start").join("audit_keys.json");
+    let mut job = KeyCache::default();
+    job.put(a(), STAMP, 5);
+    job.save(&file).unwrap();
+    let mut other = KeyCache::default();
+    other.forget_contents(a(), Some(STAMP));
+    assert_eq!(other.head(a(), STAMP), None);
+    other.save(&file).unwrap();
+    let mut saved = KeyCache::load(&file);
+    assert_eq!(saved.head(a(), STAMP), Some(5));
+    other.put(a(), STAMP, 6);
+    assert_eq!(other.head(a(), STAMP), Some(6));
+    saved.take_in(other.unsaved());
+    assert_eq!(saved.head(a(), STAMP), Some(6));
+}
+
+/// A drive can spoil only the end of a file, too.
+#[test]
+fn a_file_with_another_end_is_not_what_was_read() {
+    let mut job = KeyCache::default();
+    read_good(&mut job, WHOLE);
+    job.set_tail(a(), STAMP, WHOLE.tail);
+    assert_eq!(known(&job), (Some(WHOLE.full), None, false));
+    job.set_tail(a(), STAMP, WHOLE.tail + 1);
+    assert_eq!(known(&job), (None, Some(WHOLE.full), true));
 }

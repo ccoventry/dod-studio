@@ -213,8 +213,7 @@ pub fn save(cache: &mut KeyCache, file: &Path) -> bool {
     with_unsaved(file, |unsaved| {
         cache.take_in(std::mem::take(&mut unsaved.own.changes));
         let ids = unsaved.settled.iter().chain([&unsaved.own.id]);
-        ids.filter(|&&id| id != 0)
-            .for_each(|&id| cache.mark_taken_in(id));
+        ids.for_each(|&id| cache.mark_taken_in(id));
         let mut changes = cache.unsaved();
         let error = match retry_replace_in_use(|| cache.save(file)) {
             Ok(aside) => {
@@ -719,13 +718,42 @@ mod tests {
 
     #[test]
     fn a_note_that_can_not_be_read_puts_all_in_doubt() {
-        let (dir, file, demos) = remembered("audit_keys_note_broken");
-        std::fs::write(dir.join(UNSAVED_NAME), b"{").unwrap();
-        start_anew(&file);
-        for demo in &demos {
-            assert!(!is_known_whole(&file, demo));
+        for is_older_version in [false, true] {
+            let (dir, file, demos) = remembered("audit_keys_note_broken");
+            if is_older_version {
+                drop_findings(&file);
+            }
+            std::fs::write(dir.join(UNSAVED_NAME), b"{").unwrap();
+            start_anew(&file);
+            for demo in &demos {
+                assert!(!is_known_whole(&file, demo));
+            }
+            assert!(save(&mut load(&file), &file));
+            assert!(!dir.join(UNSAVED_NAME).exists());
         }
-        assert!(save(&mut load(&file), &file));
-        assert!(!dir.join(UNSAVED_NAME).exists());
+    }
+
+    /// Makes `file` one by a Studio that gave what it found no names.
+    fn drop_findings(file: &Path) {
+        let mut all: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        for entry in all["entries"].as_object_mut().unwrap().values_mut() {
+            let finding = entry.as_object_mut().unwrap().remove("finding");
+            assert!(finding.is_some());
+        }
+        std::fs::write(file, all.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_note_that_is_held_puts_all_in_doubt_until_it_is_read() {
+        for is_older_version in [false, true] {
+            let (dir, file, demos) = remembered("audit_keys_note_held");
+            if is_older_version {
+                drop_findings(&file);
+            }
+            block(&dir.join(UNSAVED_NAME));
+            start_anew(&file);
+            assert!(demos.iter().all(|demo| !is_known_whole(&file, demo)));
+        }
     }
 }

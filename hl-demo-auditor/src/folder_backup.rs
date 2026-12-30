@@ -183,15 +183,19 @@ pub fn find_folder_backups(
     let of_demos = Learn {
         other_sizes: &backup_sizes,
         reads_bad_anew: true,
+        held_by_bad: &HashSet::new(),
     };
+    let mut reads = learn_contents(&mut demos, &of_demos, &readers, search)?;
+    // A start or an end that isn't what it was tells of the rest too.
+    note_marks(demos.iter_mut(), search.cache);
+    let bad_demos = demos.iter().filter(|demo| demo.went_bad);
     let of_backups = Learn {
         other_sizes: &demo_sizes,
         reads_bad_anew: false,
+        held_by_bad: &bad_demos.filter_map(|demo| demo.was).collect(),
     };
-    let mut reads = learn_contents(&mut demos, &of_demos, &readers, search)?;
     reads += learn_contents(&mut backups, &of_backups, &readers, search)?;
-    // A start or an end that isn't what it was tells of the rest too.
-    note_marks(demos.iter_mut().chain(&mut backups), search.cache);
+    note_marks(backups.iter_mut(), search.cache);
 
     let mut by_size: HashMap<u64, Vec<&Side>> = HashMap::new();
     for file in &backups {
@@ -306,6 +310,9 @@ struct Learn<'a> {
     /// Not what is remembered of a file that went bad: its good backup, put over
     /// it, gives it the same size and time.
     reads_bad_anew: bool,
+    /// Nor of one that held one of these: put over the demo that went bad, or
+    /// replaced with it, its start and end can be others by now.
+    held_by_bad: &'a HashSet<u64>,
 }
 
 /// Fills in the contents of the `files` that `learn` is of; how many had to be
@@ -337,16 +344,22 @@ fn learn_contents(
             .sure_entry(&file.canonical, stamp)
             .filter(|_| !(learn.reads_bad_anew && file.went_bad));
         if let Some((entry, tail)) = remembered.and_then(|e| e.tail.map(|tail| (e, tail))) {
+            let full = entry.full.map(|hash| WholeFile {
+                hash,
+                read_at: entry.full_at,
+            });
             file.contents = Contents::Known {
                 head: entry.head,
                 tail,
-                full: entry.full.map(|hash| WholeFile {
-                    hash,
-                    read_at: entry.full_at,
-                }),
+                full,
             };
             file.copy_of = entry.copy_of;
-            hashing(&file.path);
+            let is_doubted = full.is_some_and(|full| learn.held_by_bad.contains(&full.hash));
+            if is_doubted && !(search.in_cloud)(&file.path) {
+                to_read.push((i, stamp));
+            } else {
+                hashing(&file.path);
+            }
         } else if (search.in_cloud)(&file.path) {
             file.contents = Contents::InCloud;
             hashing(&file.path);
@@ -382,10 +395,12 @@ fn learn_contents(
                     cache.put(&file.canonical, stamp, head);
                 }
                 cache.set_tail(&file.canonical, stamp, tail);
+                let is_as_it_was = matches!(file.contents,
+                    Contents::Known { head: was, tail: end, .. } if (was, end) == (head, tail));
                 Contents::Known {
                     head,
                     tail,
-                    full: None,
+                    full: file.contents.whole_file().filter(|_| is_as_it_was),
                 }
             }
             None => Contents::Unreadable,

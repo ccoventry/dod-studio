@@ -527,11 +527,22 @@ impl CompareJob<'_, '_> {
             ..of_copy
         };
         self.note_reading(demo)?;
-        let original = self
-            .read(demo, of_demo)
-            .map_err(|e| NotCompared::for_the_demo(gone_or(e, demo_root)))?;
+        let original = match self.known(demo) {
+            Some(known) => Ok(known),
+            None => self.read(demo, of_demo),
+        };
+        let original = original.map_err(|e| NotCompared::for_the_demo(gone_or(e, demo_root)))?;
         self.note_reading(copy)?;
-        let there = match self.read(copy, of_copy) {
+        // A demo that isn't what it was may have been replaced, and its copy with
+        // it, under the same size and date.
+        let is_doubted = self.is_known_bad(demo)
+            && !self.read_now.contains_key(copy)
+            && !(self.tools.in_cloud)(copy);
+        let there = match self.known(copy).filter(|_| !is_doubted) {
+            Some(known) => Ok(known),
+            None => self.read(copy, of_copy),
+        };
+        let there = match there {
             Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
                 // An earlier read of it is no proof any more.
                 let stamp = stamp_unopened(copy);
@@ -614,12 +625,9 @@ impl CompareJob<'_, '_> {
         }
     }
 
-    /// `path`'s contents, as they are [`Self::known`], else read now and
-    /// remembered. It is `part` of its demo's share of the bar.
+    /// `path`'s contents, read now and remembered. It is `part` of its demo's
+    /// share of the bar.
     fn read(&mut self, path: &Path, part: Part) -> Result<ReadWhole, ReadError> {
-        if let Some(known) = self.known(path) {
-            return Ok(known);
-        }
         let CompareTools {
             read: read_file,
             cache,

@@ -51,11 +51,17 @@ export const BACKUPS_STRINGS = {
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
     copyNothing: ({ sizeOnly, looks, wentBad }) => {
-      if (wentBad) return `Nothing else to copy. ${demos(wentBad)} went bad (see the list).`;
-      if (sizeOnly) return `Every demo that could be read has a match, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`;
-      return looks
-        ? `Every demo that could be read has a match, but ${counted(looks, 'only looks', 'only look')} backed up. Compare ${plural(looks, 'it', 'them')} in full to be sure.`
-        : 'Every demo that could be read has a backup.';
+      const bad = wentBad ? `${demos(wentBad)} went bad (see the list).` : '';
+      const every = `Every ${wentBad ? 'other ' : ''}demo that could be read has a match`;
+      const parts = [bad];
+      if (sizeOnly) {
+        parts.push(`${every}, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`);
+      } else if (looks) {
+        parts.push(`${every}, but ${counted(looks, 'only looks', 'only look')} backed up. Compare ${plural(looks, 'it', 'them')} in full to be sure.`);
+      } else {
+        parts.unshift(bad ? 'Nothing else to copy.' : 'Every demo that could be read has a backup.');
+      }
+      return parts.filter(Boolean).join(' ');
     },
     COMPARE_BUTTON: 'Compare in Full',
     compareButton: (n) => `Compare ${counted(n, 'Demo', 'Demos')} in Full`,

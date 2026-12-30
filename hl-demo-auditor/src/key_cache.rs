@@ -41,7 +41,8 @@ const VERSION: u32 = 1;
 pub struct KeyEntry {
     pub size: u64,
     pub modified_ns: u64,
-    /// [`crate::FileKey::header_hash`].
+    /// [`crate::FileKey::header_hash`]; 0 where nothing was read of it
+    /// ([`KeyCache::head`]).
     pub head: u64,
     /// [`crate::tail_hash`], once a group needed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,7 +127,8 @@ impl KeyEntry {
         Self {
             tail: None,
             full: None,
-            full_at: None,
+            // One with no name is told from what is found later by its time.
+            full_at: self.full_at.filter(|_| self.finding == 0),
             was: self.held_before(),
             is_good: false,
             finding: new_id(),
@@ -150,7 +152,9 @@ impl KeyEntry {
         }
         // A file that starts or ends as it didn't isn't what was read.
         let differs = self.tail.zip(old.tail).is_some_and(|(a, b)| a != b);
-        let has_other_ends = self.head != old.head || differs;
+        let own_head = self.known_head();
+        let heads = own_head.zip(old.known_head());
+        let has_other_ends = heads.is_some_and(|(a, b)| a != b) || differs;
         let copy_of = self.copy_of.take().or_else(|| old.copy_of.clone());
         let tail = self.tail.or(old.tail).filter(|_| !has_other_ends);
         if !self.has_finding() && has_other_ends {
@@ -172,6 +176,11 @@ impl KeyEntry {
             }
         }
         self.copy_of = copy_of;
+        self.head = self.known_head().or(own_head).unwrap_or(old.head);
+    }
+
+    fn known_head(&self) -> Option<u64> {
+        Some(self.head).filter(|&head| head != 0)
     }
 
     fn knew_of(&self, old: &Self) -> bool {
@@ -215,12 +224,10 @@ impl KeyEntry {
         self.finding = new_id();
         if self.full == old.full && self.went_bad == old.went_bad {
             self.is_good |= old.is_good;
+            self.was = self.was.or(old.was).filter(|_| !self.is_good);
             return;
         }
-        let was = match is_later {
-            true => self.held_before().or(old.held_before()),
-            false => old.held_before().or(self.held_before()),
-        };
+        let was = self.held_before().or(old.held_before());
         if !is_later {
             (self.tail, self.full, self.full_at) = (None, None, seconds_now());
             self.went_bad |= old.went_bad;
@@ -514,7 +521,7 @@ impl KeyCache {
     /// that can't be taken away then need not be taken in again. The file keeps
     /// the last [`TAKEN_IN_KEPT`].
     pub fn mark_taken_in(&mut self, id: u64) {
-        if !self.taken_in.contains(&id) {
+        if id != 0 && !self.taken_in.contains(&id) {
             self.taken_in.push(id);
         }
     }
@@ -618,6 +625,12 @@ impl KeyCache {
             .cloned()
     }
 
+    /// The hash of the start of `path`, if that was read and still holds for
+    /// `stamp`.
+    pub fn head(&self, path: &Path, stamp: Stamp) -> Option<u64> {
+        self.entry(path, stamp)?.known_head()
+    }
+
     /// [`Self::entry`] when it was surely remembered on the drive that is there
     /// now, where that can be told.
     pub fn sure_entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
@@ -675,17 +688,19 @@ impl KeyCache {
         self.set(text(path), entry);
     }
 
-    /// `path`'s tail hash, beside a key that still holds.
+    /// `path`'s tail hash, beside a key that still holds. Where it isn't what it
+    /// was, what was read of the rest is no proof any more.
     pub fn set_tail(&mut self, path: &Path, stamp: Stamp, tail: u64) {
-        if let Some(entry) = self.entry(path, stamp) {
-            self.set(
-                text(path),
-                KeyEntry {
-                    tail: Some(tail),
-                    ..entry
-                },
-            );
+        let Some(mut entry) = self.entry(path, stamp) else {
+            return;
+        };
+        let was = entry.tail.replace(tail);
+        if was.is_some_and(|was| was != tail) {
+            let old = entry.clone();
+            (entry.full, entry.is_good) = (None, false);
+            entry.replace_contents_of(&old);
         }
+        self.set(text(path), entry);
     }
 
     /// Everything a read of all of `path` found, stamped as it was read.

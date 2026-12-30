@@ -314,10 +314,12 @@ export function afterCopy(demos, report, now = Date.now()) {
 /// The status line of a finished copy job.
 export function copyResultLine(report, elapsed) {
   const made = report.copied.filter((c) => c.made).length;
-  if (report.stopped) return S.copyStopped(report.stopped, made);
-  if (report.cancelled) return S.copyCancelled(made);
+  const wentBad = (report.went_bad ?? []).length;
+  const bad = S.againBad({ wentBad, noBackup: 0 });
+  if (report.stopped) return [S.copyStopped(report.stopped, made), bad].filter(Boolean).join(' ');
+  if (report.cancelled) return [S.copyCancelled(made), bad].filter(Boolean).join(' ');
   return S.copied({
-    made, already: report.copied.length - made, wentBad: (report.went_bad ?? []).length, failed: report.failed.length, elapsed,
+    made, already: report.copied.length - made, wentBad, failed: report.failed.length, elapsed,
   });
 }
 

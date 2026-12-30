@@ -44,7 +44,9 @@ describe('a demo\'s state (#1331)', () => {
     expect(S.copyNothing({ sizeOnly: 1, looks: 2 })).toMatch(/1 is matched by size only/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 2 })).toMatch(/2 only look backed up\. Compare them in full/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 0 })).toBe('Every demo that could be read has a backup.');
-    expect(S.copyNothing({ sizeOnly: 0, looks: 2, wentBad: 1 })).toBe("Nothing else to copy. 1 demo went bad (see the list).");
+    expect(S.copyNothing({ sizeOnly: 0, looks: 0, wentBad: 1 })).toBe('Nothing else to copy. 1 demo went bad (see the list).');
+    expect(S.copyNothing({ sizeOnly: 2, looks: 0, wentBad: 1 })).toMatch(/^1 demo went bad \(see the list\)\. Every other demo that could be read has a match, but 2 are matched by size only.* Tick the box/);
+    expect(S.copyNothing({ sizeOnly: 0, looks: 2, wentBad: 1 })).toMatch(/^1 demo went bad .* Every other demo .*2 only look backed up/);
   });
 
   it('says which copies were compared whole', () => {
@@ -393,5 +395,10 @@ describe('after a copy', () => {
     expect(copyResultLine({ ...report, copied: [], cancelled: true }, '2.1 s')).toBe('Cancelled. Nothing was copied.');
     expect(copyResultLine({ ...report, stopped: "E:\\b can't be reached any more, so the job stopped." }, '2.1 s'))
       .toBe("E:\\b can't be reached any more, so the job stopped. 1 demo was copied before that.");
+    const bad = { ...report, went_bad: ['a'] };
+    expect(copyResultLine({ ...bad, cancelled: true }, '2.1 s'))
+      .toBe('Cancelled. The demo that was finished stays in the backup folder. 1 demo went bad, so keep any backup of it (see the list).');
+    expect(copyResultLine({ ...bad, stopped: 'It is gone.' }, '2.1 s'))
+      .toBe('It is gone. 1 demo was copied before that. 1 demo went bad, so keep any backup of it (see the list).');
   });
 });
