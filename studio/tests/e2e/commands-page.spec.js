@@ -115,9 +115,9 @@ test('the list is one Tab stop, and the arrow keys move in it', async ({ page })
   await page.keyboard.press('ArrowUp');
   await expect(row('Crosshair size')).toBeFocused();
   await page.keyboard.press('End');
-  await expect(row('Recording volume')).toBeFocused();
+  await expect(row('Capture volume')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(row('Recording volume')).toBeFocused();
+  await expect(row('Capture volume')).toBeFocused();
   await page.keyboard.press('Home');
   await expect(row("Match the player's own view")).toBeFocused();
   await row('Pixel-perfect crosshair').focus();

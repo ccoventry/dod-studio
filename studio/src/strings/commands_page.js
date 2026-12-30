@@ -126,13 +126,13 @@ const COMMANDS = {
   ds_hud_overview_layout: { title: 'Place the overview map', what: 'Moves and resizes the small map or the full one: how far from the left and the top, then how wide and how tall, in pixels.', lines: ['A bigger small map, on a 1440p screen', 'The full map over the whole screen, at 1440p', "Back to the game's own places, from the next map load"] },
   ds_hud_overview_players: { title: 'Players on the overview map', what: 'Which players the overview map shows.', values: ["The game's own", 'Everyone', 'The other team', 'The watched player', 'Nobody'] },
   ds_hud_overview_team_marker: { title: "The watched player's icon", what: "Which camera icon marks the player you're watching on the overview map.", values: ["The game's own", "Their team's", 'None'] },
-  ds_hud_overview_hide_speaker: { title: 'No speaker icons on the overview', what: 'Leaves the speaker icon off the players on the overview map.' },
+  ds_hud_overview_hide_speaker: { title: 'Hide speaker icons on the overview', what: 'Leaves the speaker icon off the players on the overview map.' },
   ds_hud_show_scope: { title: 'Show the sniper scope', what: "Shows the sniper scope while a demo plays. In a spectated view it's the watched player's rifle." },
 
   // View
   ds_view_follow_cl_bob: { title: 'Bob by your own cl_bob', what: 'The view and the gun bob by your own cl_bob settings, not the ones the demo was recorded with.' },
-  ds_view_hide_headshot_red_screen: { title: 'No red screen on head hits', what: 'The screen no longer flashes red when the player is hit in the head.' },
-  ds_view_hide_screen_shake: { title: 'No screen shake', what: 'The screen no longer shakes from grenades going off nearby.' },
+  ds_view_hide_headshot_red_screen: { title: 'Hide the red screen on head hits', what: 'The screen no longer flashes red when the player is hit in the head.' },
+  ds_view_hide_screen_shake: { title: 'Hide screen shake', what: 'The screen no longer shakes from grenades going off nearby.' },
   ds_view_show_own_blood: { title: 'Own blood', what: "Shows the player's own blood when they're hit, which the game skips this close to the camera.", values: ["The game's own", 'A little', 'Most', 'Nearly all', 'All'], note: 'All is blocky up close.' },
   ds_view_gun_fov: { title: 'Gun field of view', what: "Draws the gun at its own field of view while the world keeps the view's. Lower is bigger.", values: ["The view's own", '70', '80', '90', '100', '110'], note: "Any number from 10 to 170 works. Far from the view's own, the muzzle flash and shells sit off the gun." },
   ds_view_fix_dark_sprites: { title: 'Fix dark sprites', what: 'With gl_spriteblend 0, the crosshair and other sprites no longer draw dark and dotted.', note: 'Set it before the first demo.' },
@@ -186,8 +186,8 @@ const COMMANDS = {
     note: "0 keeps none. Loading a demo undoes a config's value, so use Initial Commands. With Flush Decals Between Clips on, Studio sends your config's value again, or 256. Lowering it doesn't clear what's on the walls already; ds_map_clear_decals does.",
   },
   mirv_movie_sound_volume: {
-    title: 'Recording volume', what: 'How loud the sound HLAE records with a clip is, from 0 to 1.',
-    values: ['Quieter', "HLAE's own", 'Full'], defaultText: "0.4, HLAE's own", note: "About 0.25 keeps gunfire from clipping. It doesn't change clips OBS records.",
+    title: 'Capture volume', what: 'How loud the sound HLAE captures with a clip is, from 0 to 1.',
+    values: ['Quieter', "HLAE's own", 'Full'], defaultText: "0.4, HLAE's own", note: "About 0.25 keeps gunfire from clipping. It doesn't change clips OBS captures.",
   },
 };
 
