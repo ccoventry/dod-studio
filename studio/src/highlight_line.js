@@ -255,10 +255,10 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
     return {
       node,
       refresh() {
-        const since = changedSinceCapture(streak);
+        const said = clipWord(streak, clipOf(part, streak));
+        const since = said?.status ? changedSinceCapture(streak) : null;
         say(changed, since?.label ?? '');
         changed.title = since?.title ?? '';
-        const said = clipWord(streak, clipOf(part, streak));
         say(word, said?.word ?? '');
         word.classList.toggle('highlights-has-take', !!said?.status);
         word.style.setProperty('--clip-status', said?.status ? statusColor(said.status) : '');
