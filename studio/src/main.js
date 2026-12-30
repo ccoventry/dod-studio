@@ -73,6 +73,7 @@ import { createQueueGroupBy, isGroupedByMatch } from './queue_group_by.js';
 import { createQueueSortBy } from './queue_sort_by.js';
 import { createProjectSession } from './project_session.js';
 import { createRecentProjects } from './recent_projects.js';
+import { startProjectMenus } from './project_menus.js';
 import { createProjectConvert } from './project_convert.js';
 import { createSettingsSync, applySettingsToForm } from './settings_sync.js';
 import { checkObsOrphanOnStartup, currentCaptureMode, applyCaptureModeUI, refreshHlaeFfmpegStatus, initConfigWiring } from './config_wiring.js';
@@ -197,6 +198,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // File → Open Recent (#935), saved in the settings file.
   const recentProjects = createRecentProjects({ openProject, persistAppSettings: () => persistAppSettings(), heldReason: batchGuard.heldReason });
+  startProjectMenus({ forget: recentProjects.forget, currentPath: projectSession.currentPath });
 
   // Initialize modular UI panes
   initThemedConfirm();
