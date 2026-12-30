@@ -103,9 +103,9 @@ body {
   }
 }
 
-/* With the word there, a long session name is cut short before a tab's name wraps
-   (its tooltip has it whole). */
-@media (min-width: 1051px) {
+/* With the word there, a long session line is cut short before a tab's name wraps
+   (its tooltip has the file's whole path). */
+@media (width > 1050px) {
   #top-navbar {
     gap: 6px;
   }
