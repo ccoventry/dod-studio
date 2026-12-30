@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+mod audio_track;
+
 /// How much of an AVI to read looking for its header. The `hdrl` list sits at
 /// the very front of the file, so this never has to grow — and it must not, as
 /// the videos themselves run to gigabytes.
@@ -257,11 +259,13 @@ const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
 /// Whether a video file carries an audio stream.
 ///
-/// Deliberately a byte scan rather than an FFprobe call. This runs inside the
+/// Deliberately a few reads rather than an FFprobe call. This runs inside the
 /// scanner, which walks every folder the user has pointed Render Studio at, and
 /// spawning a process per candidate take would make a library scan unusable.
 ///
-/// Signature per container:
+/// An MKV, MP4 or MOV is asked for its own track list
+/// ([`audio_track::lists_audio`]). An AVI, and any of those whose list can't be
+/// read (cut off, damaged), is searched at both ends for a mark instead:
 ///
 /// - **AVI** — a stream header (`strh`) whose `fccType` is `auds`.
 /// - **MP4/MOV** — a handler box (`hdlr`) declaring the `soun` handler type.
@@ -282,6 +286,12 @@ pub(super) fn video_has_audio(path: &Path) -> bool {
     let Ok(len) = file.metadata().map(|m| m.len()) else {
         return false;
     };
+    if let Some(listed) = audio_track::lists_audio(&mut file) {
+        return listed;
+    }
+    if file.rewind().is_err() {
+        return false;
+    }
 
     let mut windows: Vec<Vec<u8>> = Vec::new();
     let mut is_matroska = false;

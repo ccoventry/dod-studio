@@ -36,7 +36,9 @@
 #  2. Issue numbers found only as "(#NN)" in a commit subject, read when the
 #     PR has no native link. That is this repo's commit convention, but it
 #     marks partial work too ("chore(deps): ... (#234)" was only part of #234),
-#     so it is never enough to close on.
+#     so it is never enough to close on. Not read for a group of PRs merged
+#     together (`batch/*`, tools/agent-kit/merge_batch.py): its commits are
+#     its members', and this runs for each of those on its own.
 #
 # PR numbers and issues already closed are skipped. The standing lists (#1909
 # tests, #1936 owner questions, #2273 noticed in passing) are never closed or
@@ -75,6 +77,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           # "Bot" for Dependabot and the like: their bodies are not read for keywords.
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -eo pipefail
 
@@ -93,7 +96,7 @@ jobs:
           closing=$(printf '%s\n' $linked $from_body | sort -un)
 
           from_subjects=""
-          if [ -z "$linked" ]; then
+          if [ -z "$linked" ] && [ "${HEAD_REF#batch/}" = "$HEAD_REF" ]; then
             echo "No native Development links on #$PR_NUMBER — falling back to commit subjects (label only)."
             from_subjects=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json commits \
               -q '.commits[].messageHeadline' \
