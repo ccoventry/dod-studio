@@ -35,7 +35,7 @@ async function gotoHarness(page) {
 }
 
 const rowTexts = (page) => page.locator('#master-demo-table-body tr').evaluateAll(
-  (rows) => rows.map((r) => (r.classList.contains('queue-match-header') ? `# ${r.textContent}` : r.querySelector('td:nth-child(2)')?.textContent)),
+  (rows) => rows.map((r) => (r.classList.contains('queue-match-header') ? `# ${r.querySelector('.queue-heading-text').textContent}` : r.querySelector('td:nth-child(2)')?.textContent)),
 );
 
 test('the queue keeps its own order until a grouping is picked', async ({ page }) => {

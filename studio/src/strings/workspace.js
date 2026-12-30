@@ -1,6 +1,7 @@
 // strings/workspace.js: the app's text for the workspace: sessions, the demo queue, teams and the project file.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { withCommas } from '../number_text.js';
 import { counted, plural } from '../plural.js';
 import { mapNames } from '../several_maps.js';
 import { leftOutNote, restSetAside } from './set_aside.js';
@@ -97,6 +98,10 @@ export const WORKSPACE_STRINGS = {
     rowCheckLabel: (demoName) => `Select ${demoName}`,
     HEADING_CHECK_TITLE: 'Tick or untick every demo shown in this group',
     headingCheckLabel: (heading) => `Select every demo in ${heading}`,
+    // Its right-click menu and ⋯ (queue_heading_menu.js, #1111).
+    headingMenuButton: (heading) => `More for ${heading}`,
+    headingReview: (count) => plural(count, 'Review this demo', `Review these ${withCommas(count)} demos`),
+    headingRemove: (count) => plural(count, 'Remove this demo from Queue...', `Remove these ${withCommas(count)} demos from Queue...`),
     headingCheckLog: (heading, count, ticked) => `[queue] Group box: ${ticked ? 'ticked' : 'unticked'} ${counted(count, 'demo', 'demos')} under "${heading}"`,
     rangeCheckLog: (count, ticked) => `[queue] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${counted(count, 'demo', 'demos')} in a row`,
     TABLE_HEADER_DEMO_FILE: 'Demo File',
@@ -566,6 +571,11 @@ export const WORKSPACE_STRINGS = {
     allSelectedHiddenToast: (count) => `${plural(count, 'The selected demo is', `All ${count} selected demos are`)} hidden by the current search — nothing visible to remove.`,
     hiddenCheckedNote: (count) => ` (${count} other selected ${plural(count, 'demo', 'demos')} hidden by the search filter ${plural(count, 'was', 'were')} left untouched)`,
     removeSelectedConfirm: (count, hiddenNote) => `Remove ${count} selected ${plural(count, 'demo', 'demos')} from the queue?${hiddenNote}`,
+    // Remove these demos, of a group's heading (queue_heading_menu.js, #1111).
+    REMOVE_GROUP_TITLE: 'Remove This Group',
+    REMOVE_GROUP_ANYWAY: 'Remove Group Anyway',
+    removeGroupConfirm: (count, heading) => `Remove ${withCommas(count)} ${plural(count, 'demo', 'demos')} under "${heading}" from the queue? The files stay on disk.`,
+    removeGroupLog: (count, savedNote, heading, names) => `[queue] Heading menu: removed ${counted(count, 'demo', 'demos')} under "${heading}"${savedNote}. ${names}`,
     removedSelectedToast: (savedFirst, count, hiddenNote) => `${savedFirst ? 'Saved, then removed' : 'Removed'} ${counted(count, 'demo', 'demos')} from the queue.${hiddenNote}`,
     clearSelectedLog: (count, savedNote, hiddenNote, names) => `[queue] Clear Selected: removed ${counted(count, 'demo', 'demos')}${savedNote}.${hiddenNote} — ${names}`,
     removeAllConfirm: (count, note) => `Remove ${counted(count, 'demo', 'demos')} from the queue? ${plural(count, "It has no tracked work on it.", "None have tracked work on them.")}${note}`,

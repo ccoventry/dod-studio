@@ -77,6 +77,7 @@ import { createProjectConvert } from './project_convert.js';
 import { createSettingsSync, applySettingsToForm } from './settings_sync.js';
 import { checkObsOrphanOnStartup, currentCaptureMode, applyCaptureModeUI, refreshHlaeFfmpegStatus, initConfigWiring } from './config_wiring.js';
 import { createQueueActions } from './queue_actions.js';
+import { startQueueHeadingMenu } from './queue_heading_menu.js';
 import { initReviewMode } from './review_mode.js';
 import { startReviewFromGame } from './review_from_game.js';
 import { startDamagedDemoToasts } from './damaged_demo_toast.js';
@@ -438,6 +439,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, copies: coveredDemos, addDemos: (paths) => triggerAutoScan(paths, { leaveOutCopies: true, staysOpen: true }), clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
+  // And on its groups' headings: queue_heading_menu.js.
+  startQueueHeadingMenu(document.querySelector('#master-demo-table-body'), { startReview: reviewMode.startReview, inQueueOrder, batchGuard, removeUnderHeading: (...args) => removeUnderHeading(...args) });
   // The in-game Review tab's From the start / From here (#1142).
   startReviewFromGame({ getDemos: queue.getDemos, startReview: reviewMode.startReview, isScanning,
     scan: (paths) => triggerAutoScan(paths, { pickedFiles: true }) });
@@ -516,7 +519,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Clear Untracked / Selected / All and the tracked-work modal:
   // queue_actions.js.
-  const { requestTrackedDeleteConfirm } = createQueueActions({
+  const { requestTrackedDeleteConfirm, removeUnderHeading } = createQueueActions({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
     saveProjectSession: () => saveProjectSession(),

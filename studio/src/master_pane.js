@@ -23,7 +23,7 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
-import { arrangeQueueRows, demosInRowOrder } from './demo_groups_logic.js';
+import { arrangeQueueRows, demosInRowOrder, headingsOfDrawn } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
@@ -256,7 +256,7 @@ function queueRows(demos) {
   const rows = groups
     ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
     : sortedDemos.map((demo) => ({ demo }));
-  return arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  return headingsOfDrawn(arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded));
 }
 
 const pathsInRowOrder = (demos, options) => demosInRowOrder(queueRows(demos), options).map((d) => d.path);

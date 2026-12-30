@@ -104,6 +104,15 @@ describe('the Demos page\'s words, said from the catalog', () => {
     expect(barText(1204, { maps: 1204 })).toBe('1,204 demos need attention: 1,204 maps needed');
   });
 
+  it('ask about a group by its name, cut, and its count with commas', () => {
+    // While the look is on, when each stands in the catalog for the one it calls.
+    const back = sayInstead(INSTEAD);
+    expect(STRINGS.MAIN.removeGroupConfirm(1204, 'an old name / '.repeat(20))).toMatch(/^Remove 1,204 demos under "an old name .{60,80}…" from the /);
+    expect(STRINGS.MISSING_DEMOS.result({ name: 'a.dem', missing: 1 })).toBe('a.dem is still missing.');
+    back();
+    expect(STRINGS.WORKSPACE.headingRemove(1204)).toBe('Remove these 1,204 demos from Queue...');
+  });
+
   it('cut a player\'s many names in a heading, never its counts', () => {
     const heading = STRINGS.WORKSPACE.groupHeader('an old name / '.repeat(20), 3, 12);
     expect(heading.length).toBeLessThan(115);

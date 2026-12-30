@@ -23,9 +23,10 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
 }));
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
 // Kept from before the swap: asked for later, `MISSING_DEMOS.result` is the look's own
-// below, which would call itself. The bar's text is the same.
+// below, which would call itself. The bar's text and the group question are the same.
 const missingResult = MISSING_DEMOS.result;
 const attentionText = QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION.barText;
+const { removeGroupConfirm } = WORKSPACE_STRINGS.MAIN;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
   'result', 'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'othersSkipped', 'movedMessage', 'useLabel',
@@ -119,6 +120,7 @@ export const DEMOS_PAGE_STRINGS = {
           `${headingName(label)} · ${counted(demos, 'demo', 'demos')}, ${counted(highlights, 'highlight', 'highlights')}`,
       },
       MAIN: {
+        removeGroupConfirm: (count, heading) => removeGroupConfirm(count, headingName(heading)),
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
           'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',

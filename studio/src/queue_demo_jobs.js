@@ -4,7 +4,7 @@
 // queue would still scan what it wrote into the queue (queue_split.js,
 // queue_repair.js), bringing the removed demo's pieces or repaired copy back
 // with its work. So every remove (the row's garbage can, the Needs attention
-// window, Remove group, the Clear buttons) leaves such a demo in the queue
+// window, Remove group, a heading's Remove, the Clear buttons) leaves such a demo in the queue
 // and says why, and the copies of one recording (queue_covered_demos.js)
 // leave it too; it can go once its job ends.
 //

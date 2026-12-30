@@ -82,7 +82,7 @@ test('a group of a player with many names has a short heading that still counts'
   await bootList(page, { demos: longList() });
   await box(page, '#master-group-by-select').selectOption('player');
   const heading = page.locator('#master-demo-table .queue-match-header').first();
-  await expect(heading).toHaveText(/^an old name of theirs 1 \/ .*… · 24 demos, 120 highlights$/);
+  await expect(heading.locator('.queue-heading-text')).toHaveText(/^an old name of theirs 1 \/ .*… · 24 demos, 120 highlights$/);
   await expect(heading.locator('td')).toHaveAttribute('title', /^an old name of theirs 1 \/ .*theirs 24 .*\(STEAM_/);
   await expect(heading.getByRole('checkbox')).toHaveAccessibleName(/^Tick every demo in an old name/);
 });
@@ -275,7 +275,7 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
   await expect(card.getByRole('img', { name: 'Review: 1,204 not reviewed, 0 Keep, 0 Maybe, 0 Skip', exact: true })).toHaveText('1,204 / 0 / 0 / 0');
   await expect(pane(page).locator('.demos-tick-bar')).toHaveText('2 demos · 1,209 highlights– 1,206 / K 2 / M 0 / S 1');
   await box(page, '#master-group-by-select').selectOption('map');
-  await expect(page.locator('#master-demo-table .queue-match-header').last()).toHaveText('dod_donner · 1 demo, 1,204 highlights');
+  await expect(page.locator('#master-demo-table .queue-heading-text').last()).toHaveText('dod_donner · 1 demo, 1,204 highlights');
   // The capture bar's sizes too, and bare again with today's look.
   const sizes = async (required, free) => {
     await expect(page.locator('#footer-required-space')).toHaveText(required);
