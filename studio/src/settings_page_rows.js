@@ -98,7 +98,6 @@ const ADVANCED = [
   { id: 'seek', field: '#config-hook-runs-batch', nodes: [['#config-hook-runs-batch', GROUP]] },
   { id: 'scanWorkers', field: '#config-scan-workers', nodes: [['#config-scan-workers', INPUT_ROW]] },
   { id: 'tempDemos', field: '#config-auto-clear-temp-demos', nodes: [['#config-auto-clear-temp-demos', GROUP]] },
-  { id: 'testDemos', field: '#config-show-test-demos', nodes: [['#config-show-test-demos', GROUP]] },
   { id: 'patchedCopy', field: '#config-save-local-patched', nodes: [['#config-save-local-patched', GROUP]] },
   { id: 'hookDll', long: 'narrow', field: '#goldsrc-hooks-dll-choice', nodes: ['#goldsrc-hooks-dll-row', '#goldsrc-hooks-path-warning'], shownWith: ['#goldsrc-hooks-dll-row'] },
 ];
