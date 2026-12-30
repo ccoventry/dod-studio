@@ -26,6 +26,12 @@ const PAGE_COMMANDS: &[&str] = &[
     "delete_audit_files",
     "list_fixed_drives",
     "open_recycle_bin",
+    // Backups
+    "demo_backup_folders",
+    "scan_demo_backups",
+    "compare_demo_backups",
+    "copy_demo_backups",
+    "cancel_demo_backup",
     // Split Maps
     "find_multi_map_demos_cmd",
     "cancel_multi_map_scan",
@@ -91,6 +97,8 @@ mod tests {
     const DEMO_WRITERS: &[(&str, bool)] = &[
         // Deletes the ticked copies, to the Recycle Bin or for good.
         ("delete_audit_files", false),
+        // Copies demos to a backup folder.
+        ("copy_demo_backups", false),
         // Rename the player's demos.
         ("demo_rename_apply", false),
         ("demo_rename_undo", false),
@@ -131,6 +139,7 @@ mod tests {
 
     const AUDITOR_FILES: &[&str] = &[
         "audit_cmd",
+        "demo_backup_manager",
         "demo_split_manager",
         "demo_rename_manager",
         "demo_repair_manager",

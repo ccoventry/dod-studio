@@ -6,22 +6,35 @@ use std::sync::mpsc::Sender;
 pub mod archive;
 pub mod backup;
 mod duplicates;
+mod folder_backup;
+pub mod kept_copy;
 mod key_cache;
 mod keys;
 mod lanes;
 pub mod messages;
 pub mod repair;
+#[cfg(test)]
+mod test_support;
+mod volumes;
 mod walk;
 mod zips;
 /// The demo key's hash, defined once in `analysis` (#1107).
 pub use analysis::fnv1a::{Fnv1a, fnv1a_hash};
-pub use archive::{ZipDemoEntry, ZipRef};
+pub use archive::{ContentHasher, ZipDemoEntry, ZipRef};
 pub use backup::{ArchiveListing, ArchivedCopy, Backup, BackupIndex};
-pub use key_cache::{ArchiveEntry, KeyCache, KeyEntry};
-pub use keys::{ContentHashes, Stamp, content_hashes, get_file_key, stamp, tail_hash};
+pub use folder_backup::{
+    BackupSearch, Damaged, DemoStatus, DifferentFile, FolderBackups, FolderCopy, Likeness,
+    find_folder_backups,
+};
+pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry, new_id};
+pub use keys::{
+    ContentHashes, Stamp, canonical_unopened, content_hashes, get_file_key, stamp, stamp_unopened,
+    tail_hash,
+};
 pub use walk::{
-    SYSTEM_FOLDERS, collect_demos, comparable_path, is_windows_folder, is_windows_folder_in,
-    scan_dir, scan_roots, scan_roots_and_zips, shown_path, windows_folder,
+    SYSTEM_FOLDERS, Walked, collect_demos, comparable_path, is_windows_folder,
+    is_windows_folder_in, scan_dir, scan_roots, scan_roots_and_left_out, shown_path,
+    windows_folder,
 };
 
 use duplicates::find_duplicates_with;

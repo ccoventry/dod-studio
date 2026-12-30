@@ -435,6 +435,12 @@ pub struct AppSettings {
     /// game folder is suggested.
     #[serde(default)]
     pub local_copy_folder: String,
+    /// Demo Auditor > Backups' two lists (#1331, `studio/src/backup_pane.js`):
+    /// the folders whose demos to back up, and the folders the copies go to.
+    #[serde(default)]
+    pub backup_demo_folders: Vec<String>,
+    #[serde(default)]
+    pub backup_folders: Vec<String>,
     /// The update Rescan Recent Sessions' start-up offer last ran for
     /// (`studio/src/rescan_recent.js`'s `offerStamp`, #938): the app version
     /// plus the highlight detection version. Empty until it has run once.
@@ -746,6 +752,8 @@ impl Default for AppSettings {
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
             local_copy_folder: String::new(),
+            backup_demo_folders: Vec::new(),
+            backup_folders: Vec::new(),
             rescan_offered_for: String::new(),
             new_ui: false,
             kept: crate::settings_keep::KeptFields::default(),

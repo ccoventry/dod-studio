@@ -428,6 +428,7 @@ fn fresh_install_defaults_and_missing_fields_match() {
         assert_eq!(s.review_likely_weapon, "BAR");
         assert!(s.pick_folders.is_empty());
         assert_eq!(s.local_copy_folder, "");
+        assert!(s.backup_demo_folders.is_empty() && s.backup_folders.is_empty());
     }
 
     let saved: AppSettings = serde_json::from_str(

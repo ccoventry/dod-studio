@@ -15,6 +15,7 @@
 // (#237, D19). Issue #33.
 
 pub mod activity_log;
+pub mod audit_keys;
 pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
@@ -23,6 +24,7 @@ pub mod clip_summary;
 pub mod cloud;
 pub mod decal_atlas;
 pub mod decal_probe;
+pub mod demo_backup;
 pub mod demo_bar_res;
 pub mod demo_files;
 pub mod demo_groups;
@@ -71,6 +73,7 @@ pub mod take_tidy;
 pub mod take_verdict;
 pub mod tool_versions;
 pub mod trimmed_copies;
+pub mod two_files;
 pub mod viewdemo_clock;
 pub mod whole_files;
 pub mod windows_drive;

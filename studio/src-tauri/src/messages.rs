@@ -758,6 +758,32 @@ pub fn copy_is_the_kept_copy(copy: &Path) -> String {
     format!("Not deleted: {} is the copy being kept", shown(copy))
 }
 
+/// `why` is a `native::sys::two_files::Doubt` (#844).
+pub fn copy_may_be_the_kept_copy(copy: &Path, keep: &Path, why: impl Display) -> String {
+    format!(
+        "Not deleted: {} could not be told apart from the copy being kept, {}: {}",
+        shown(copy),
+        shown(keep),
+        why
+    )
+}
+
+pub fn kept_copy_goes_too(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: the copy {} was to be kept for, {}, is ticked to be deleted too",
+        shown(copy),
+        shown(keep)
+    )
+}
+
+pub fn changed_since_compared(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: {} or the copy being kept, {}, changed or went away after they were compared",
+        shown(copy),
+        shown(keep)
+    )
+}
+
 pub fn copy_compare_failed(copy: &Path, keep: &Path, err: impl Display) -> String {
     format!(
         "Not deleted: {} could not be compared with {}: {}",
@@ -944,6 +970,9 @@ pub fn could_not_list_to_copy(source: impl Display, err: impl Display) -> String
 pub const MOVIE_COPY_ALREADY_RUNNING: &str = "A movie copy is already running";
 
 pub const LOCAL_COPIES_ALREADY_RUNNING: &str = "Demos are already being copied to this PC";
+
+pub const DEMO_BACKUP_ALREADY_RUNNING: &str =
+    "The Backups tab is already comparing or copying demos";
 
 pub const OVERVIEW_IMAGE_NOT_RAW_BYTES: &str = "the high-quality image did not arrive as raw bytes";
 

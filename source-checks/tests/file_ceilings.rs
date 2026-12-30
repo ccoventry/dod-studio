@@ -113,7 +113,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // with the demos a scan read going into the memory of the demos Studio
     // opened (#1584), whose own code is known_demos_cmd.rs.
     ("studio/src-tauri/src/scan_manager.rs", 1240),
-    ("studio/src-tauri/src/audit_manager.rs", 760),
+    // Lowered from 850 to its size plus 3%: the delete is audit_delete.rs
+    // (#2522), and the log lines are messages/audit.rs' (#237).
+    ("studio/src-tauri/src/audit_manager.rs", 571),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
@@ -122,8 +124,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // to Setup's question and its flag (#2464), two more. Raised to 918 by the
     // look for a newer HLAE (#1492), one more.
     // Raised to 927 by #2128: the render colours setting, its fresh default and
-    // the one an existing install keeps.
-    ("studio/src-tauri/src/settings_manager.rs", 927),
+    // the one an existing install keeps. Raised to 934 by the Backups
+    // tab's two folder lists (#1331).
+    ("studio/src-tauri/src/settings_manager.rs", 934),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
@@ -141,6 +144,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // from 1073, its size (1084) plus 3%, with `Launch::Beside`, the copy
     // whose window says why it opened beside another.
     ("studio/src-tauri/src/open_files.rs", 1117),
+    // Added by #1331 at its size (1005) plus 3%: what is remembered of each file,
+    // with how two jobs' findings of one file come together, still one job. Its
+    // tests are in key_cache_tests.rs.
+    ("hl-demo-auditor/src/key_cache.rs", 1035),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -204,7 +211,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // to its size with two more catalogs in files of their own named here
     // (#1584), and one text each from #2387 (the rule for Captured) and #2474
     // (several maps). Raised from 2355 to 2400 by Combine Clips' line on a video
-    // that came out short.
+    // that came out short. #1331 and #2522: the `mod` lines of three areas' own
+    // files.
     ("native/src/messages.rs", 2400),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went

@@ -11,6 +11,8 @@ vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
+const backupPrompt = vi.hoisted(() => ({ confirmCloseDuringBackup: vi.fn(async () => true) }));
+vi.mock('./backup_close_prompt.js', () => backupPrompt);
 // Counts setClosing(true) calls the way toast.js does, so the still-open
 // timer's generation check runs as it would for real (#2012).
 const closingFlag = vi.hoisted(() => {
@@ -56,6 +58,15 @@ describe('close guard (#1747)', () => {
   it('stays open when the prompt is cancelled', async () => {
     destroy.mockClear();
     const app = guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).not.toHaveBeenCalled();
+    expect(app.persistAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('stays open when a running backup is to go on (#1331)', async () => {
+    destroy.mockClear();
+    const app = guard();
+    backupPrompt.confirmCloseDuringBackup.mockResolvedValueOnce(false);
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
     expect(app.persistAppSettings).not.toHaveBeenCalled();

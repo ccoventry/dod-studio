@@ -278,11 +278,11 @@ impl Pass<'_> {
                     hashing(self.progress, path);
                 }
                 Some(s) if !worth_keying(s.size) => hashing(self.progress, path),
-                Some(s) => match self.cache.entry(path, *s) {
-                    Some(entry) => {
+                Some(s) => match self.cache.head(path, *s) {
+                    Some(header_hash) => {
                         keys[i] = Some(FileKey {
                             size: s.size,
-                            header_hash: entry.head,
+                            header_hash,
                         });
                         hashing(self.progress, path);
                     }

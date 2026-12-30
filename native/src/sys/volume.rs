@@ -66,5 +66,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let here = serial_of(dir.path()).unwrap();
         assert_eq!(serial_of(&dir.join("sub")), Some(here));
+        // As the audit's key cache names its folders (#1331).
+        let real = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(serial_of(&real), Some(here));
     }
 }

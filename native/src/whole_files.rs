@@ -19,6 +19,7 @@ use hl_demo_auditor::{ContentHashes, KeyCache, Stamp, stamp};
 
 use crate::log_markdown;
 use crate::messages::whole_files as messages;
+use crate::shared::audit_keys;
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_presence::FilePresence;
 
@@ -192,16 +193,15 @@ impl<'a> WholeFiles<'a> {
     }
 
     fn cache(&mut self) -> &mut KeyCache {
-        self.cache.get_or_insert_with(|| KeyCache::load(&self.file))
+        self.cache
+            .get_or_insert_with(|| audit_keys::load(&self.file))
     }
 
-    /// Saves what was read, and logs and returns how much that was. A memory that can't
-    /// be saved costs the next comparison the same reads, no more.
+    /// Saves what was read, and logs and returns how much that was. Through
+    /// [`audit_keys`], as a save past it would drop what a job couldn't save.
     pub fn finish(mut self) -> Reads {
-        if let Some(cache) = &mut self.cache
-            && let Err(e) = cache.save(&self.file)
-        {
-            log_markdown(&messages::not_saved(self.file.display(), e));
+        if let Some(cache) = &mut self.cache {
+            audit_keys::save(cache, &self.file);
         }
         if self.reads.files > 0 {
             log_markdown(&messages::read_whole(&self.reads));

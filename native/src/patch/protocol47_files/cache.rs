@@ -18,7 +18,7 @@
 
 use analysis::Analysis;
 use analysis::cache::FileInfo;
-use hl_demo_auditor::{ContentHashes, KeyCache, stamp};
+use hl_demo_auditor::{ContentHashes, stamp};
 use std::path::{Path, PathBuf};
 
 use crate::patch::copy_cache::seed_entry;
@@ -88,7 +88,7 @@ pub fn remember_audit_keys(audit_keys: &Path, files: &[(PathBuf, ContentHashes)]
     if files.is_empty() {
         return;
     }
-    let mut cache = KeyCache::load(audit_keys);
+    let mut cache = crate::shared::audit_keys::load(audit_keys);
     for (path, hashes) in files {
         let Ok(canonical) = std::fs::canonicalize(path) else {
             continue;
@@ -97,10 +97,5 @@ pub fn remember_audit_keys(audit_keys: &Path, files: &[(PathBuf, ContentHashes)]
             cache.remember_contents(&canonical, stamp, *hashes);
         }
     }
-    if let Err(e) = cache.save(audit_keys) {
-        crate::log_markdown(&crate::messages::protocol47::audit_keys_not_saved(
-            audit_keys.display(),
-            e,
-        ));
-    }
+    crate::shared::audit_keys::save(&mut cache, audit_keys);
 }

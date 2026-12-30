@@ -47,6 +47,9 @@ pub mod problem_report;
 /// Caching many demos ahead of time (#569).
 pub mod demo_cache;
 
+/// Backing demos up to a folder, and which ones are (#1331).
+pub mod demo_backup;
+
 /// Which demos in a folder recorded more than one map (#624).
 pub mod demo_maps_scan;
 /// Splitting a demo that recorded more than one map (#624).

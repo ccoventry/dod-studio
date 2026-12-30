@@ -28,6 +28,7 @@ import { CAPTURE_STRINGS } from './strings/capture.js';
 import { RENDER_STRINGS } from './strings/render.js';
 import { REPAIR_STRINGS } from './strings/repair.js';
 import { AUDITOR_STRINGS } from './strings/auditor.js';
+import { BACKUPS_STRINGS } from './strings/backups.js';
 import { ANALYZER_STRINGS } from './strings/analyzer.js';
 import { BLENDER_STRINGS } from './strings/blender.js';
 import { HD_STRINGS } from './strings/hd.js';
@@ -71,6 +72,7 @@ export const STRINGS = {
   ...AFTER_DAMAGE_STRINGS,
   ...REPAIR_STRINGS,
   ...AUDITOR_STRINGS,
+  ...BACKUPS_STRINGS,
   ...ANALYZER_STRINGS,
   ...BLENDER_STRINGS,
   ...HD_STRINGS,

@@ -4807,6 +4807,88 @@ button.setup-skip:hover:not(:disabled) {
   word-break: break-all;
 }
 
+/* Demo Auditor › Backups (#1331), backup_pane.js. */
+.backup-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px 24px;
+  margin-bottom: 10px;
+}
+
+.folder-note {
+  font-size: 0.9em;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.folder-note-warn {
+  color: var(--warn-note);
+}
+
+.backup-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.backup-target[hidden] {
+  display: none;
+}
+
+.backup-table td {
+  vertical-align: top;
+}
+
+.backup-table th:nth-child(2) { width: 80px; }
+.backup-table th:nth-child(3) { width: 160px; }
+.backup-table th:nth-child(4) { width: 45%; }
+
+.backup-demo-name {
+  overflow-wrap: anywhere;
+}
+
+.backup-demo-folder, .backup-read-on {
+  font-size: 0.85em;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.backup-size {
+  white-space: nowrap;
+}
+
+.backup-state {
+  white-space: nowrap;
+}
+
+.backup-state-whole { color: var(--ok-update); }
+.backup-state-ends, .backup-state-size { color: var(--info); }
+.backup-state-missing, .backup-state-doubt { color: var(--warn-note); }
+.backup-state-unreadable { color: var(--danger-pale); }
+
+/* A copy's path, which opens its folder. */
+.backup-copy-link {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.backup-copy-link:hover {
+  text-decoration: underline;
+}
+
+.backup-failed {
+  color: var(--danger-pale);
+  overflow-wrap: anywhere;
+}
+
 /* Setup's Make a movie copy dialog (#939), movie_copy_ui.js. Over the Setup
    window, under a themed confirm. */
 #movie-copy-modal {

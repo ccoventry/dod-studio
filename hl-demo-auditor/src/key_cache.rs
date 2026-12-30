@@ -9,25 +9,40 @@
 //! archive's path, size and modified time, so an unchanged one is not
 //! opened again.
 //!
-//! Studio keeps it in `audit_keys.json` in the app data folder. It is only a
-//! cache: a file that is missing, unreadable or from another version starts
-//! it empty, and a failed save loses nothing but time.
+//! Studio keeps it in `audit_keys.json` in the app data folder. A file that is
+//! missing or from another version starts it empty, and that costs the next
+//! scan time. For a backup that is only in the cloud by now it is the only
+//! proof there is (#1331), so what is remembered of a whole file stays until
+//! that file is known to be gone, to have changed or to be unreadable, and a
+//! file of this cache that can't be read is never written over.
 
-use crate::{ContentHashes, Stamp, ZipDemoEntry};
+use crate::volumes::Volumes;
+use crate::{ContentHashes, Stamp, ZipDemoEntry, canonical_unopened, stamp_unopened};
 use lock_recover::lock_or_recover;
 use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Where a file that can't be made out is kept, beside the new one.
+const BROKEN_NAME: &str = "audit_keys.broken.json";
+
+/// How many of [`KeyCache::mark_taken_in`] a file keeps: what one names is there
+/// to be taken in again only for as long as it can't be taken away.
+const TAKEN_IN_KEPT: usize = 8;
 
 /// Bumped when [`KeyEntry`] changes meaning; an older file is dropped.
 const VERSION: u32 = 1;
 
 /// One demo as the audit last saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyEntry {
     pub size: u64,
     pub modified_ns: u64,
-    /// [`crate::FileKey::header_hash`].
+    /// [`crate::FileKey::header_hash`]; 0 where nothing was read of it
+    /// ([`KeyCache::head`]).
     pub head: u64,
     /// [`crate::tail_hash`], once a group needed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,11 +50,209 @@ pub struct KeyEntry {
     /// FNV-1a over the whole file, once something read all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<u64>,
+    /// When all of it was read, in seconds since 1970; without `full`, when
+    /// that was forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_at: Option<u64>,
+    /// The serial number of the drive it was on ([`KeyCache::by_drive`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u32>,
+    /// The path of the demo that Studio made this new file from, so it was
+    /// another file then ([`KeyCache::remember_copy_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<PathBuf>,
+    /// It was the same as its backup, or as the demo it is one of, when all of
+    /// both was last read: `full` is what a later read has to find.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_good: bool,
+    /// `full` from when it `is_good`, once this file holds something else under
+    /// the same size and time, as on a failing drive, or that was forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<u64>,
+    /// A read of all of it found something else than `was`, and nothing since
+    /// found it good again ([`KeyCache::found_good`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_bad: bool,
+    /// Names what was found of its contents last ([`new_id`]); 0 where nothing
+    /// was, or by a version that gave no names.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    finding: u64,
+    /// The last [`KNEW_KEPT`] findings that the job which made this entry knew
+    /// of, or [`KNEW_ALL`]: this one is newer. Not kept in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    knew: Vec<u64>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// [`KeyEntry::knew`] of a new file at a name whose old one is gone.
+const KNEW_ALL: u64 = u64::MAX;
+const KNEW_KEPT: usize = 8;
+
+/// A number that no other call answers, nor one of a Studio before this one.
+pub fn new_id() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| u64::try_from(now.as_nanos()).unwrap_or(0));
+    let last = LAST.fetch_max(now, Ordering::Relaxed);
+    if now > last {
+        return now;
+    }
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 impl KeyEntry {
+    /// The whole-file hash it had when it last was good.
+    pub fn held_before(&self) -> Option<u64> {
+        self.was.or(self.full.filter(|_| self.is_good))
+    }
+
+    /// Whether anything was found of its contents.
+    fn has_finding(&self) -> bool {
+        self.finding != 0 || self.full.is_some()
+    }
+
+    /// [`Self::knew`] of what is found of this file next.
+    fn known_by_next(&self) -> Vec<u64> {
+        let mut knew = self.knew.clone();
+        knew.push(self.finding);
+        knew.drain(..knew.len().saturating_sub(KNEW_KEPT));
+        knew
+    }
+
+    /// Without what a read of all of it found, but for what that was.
+    fn without_contents(&self) -> Self {
+        Self {
+            tail: None,
+            full: None,
+            // One with no name is told from what is found later by its time.
+            full_at: self.full_at.filter(|_| self.finding == 0),
+            was: self.held_before(),
+            is_good: false,
+            finding: new_id(),
+            knew: self.known_by_next(),
+            ..self.clone()
+        }
+    }
+
     fn holds_for(&self, stamp: Stamp) -> bool {
         stamp.modified_ns != 0 && self.size == stamp.size && self.modified_ns == stamp.modified_ns
+    }
+
+    /// Adds what `old` knows of the same unchanged file. What was found last of
+    /// its contents counts; where that can't be told, nothing is a proof.
+    fn learn_from(&mut self, old: &Self) {
+        let is_same_file = old.size == self.size
+            && old.modified_ns == self.modified_ns
+            && old.volume == self.volume;
+        if !is_same_file {
+            return;
+        }
+        // A file that starts or ends as it didn't isn't what was read.
+        let differs = self.tail.zip(old.tail).is_some_and(|(a, b)| a != b);
+        let own_head = self.known_head();
+        let heads = own_head.zip(old.known_head());
+        let has_other_ends = heads.is_some_and(|(a, b)| a != b) || differs;
+        let copy_of = self.copy_of.take().or_else(|| old.copy_of.clone());
+        let tail = self.tail.or(old.tail).filter(|_| !has_other_ends);
+        if !self.has_finding() && has_other_ends {
+            if old.has_finding() {
+                self.replace_contents_of(old);
+            }
+        } else if !self.has_finding() || self.is_older_finding(old) {
+            *self = Self {
+                tail: tail.or(old.tail),
+                ..old.clone()
+            };
+        } else {
+            if !self.knew_of(old) {
+                self.settle_with(old);
+            }
+            // The end goes with the contents, also when they were forgotten.
+            if self.full.is_some() {
+                self.tail = self.tail.or(tail);
+            }
+        }
+        self.copy_of = copy_of;
+        self.head = self.known_head().or(own_head).unwrap_or(old.head);
+    }
+
+    fn known_head(&self) -> Option<u64> {
+        Some(self.head).filter(|&head| head != 0)
+    }
+
+    fn knew_of(&self, old: &Self) -> bool {
+        let is_same = self.finding == old.finding;
+        let has = |id| self.knew.contains(&id);
+        old.finding != 0 && (is_same || has(old.finding) || has(KNEW_ALL))
+    }
+
+    /// Whether `old`, by a job that this one's didn't know of, was found later.
+    fn is_older_finding(&self, old: &Self) -> bool {
+        let times = self.found_at().zip(old.found_at());
+        !self.knew_of(old) && times.is_some_and(|(own, old)| own < old)
+    }
+
+    /// When its contents were read or forgotten. `None` for a time to come: the
+    /// clock was ahead, or is behind.
+    fn found_at(&self) -> Option<u64> {
+        let at = self.full_at.unwrap_or(0);
+        (Some(at) <= seconds_now()).then_some(at)
+    }
+
+    /// Its start or end isn't what it was when all of it was read, so its
+    /// contents aren't either.
+    fn replace_contents_of(&mut self, old: &Self) {
+        let was = old.held_before();
+        let is_news = was.is_some() || old.full.is_some();
+        *self = Self {
+            was,
+            went_bad: was.is_some(),
+            full_at: if is_news { seconds_now() } else { old.full_at },
+            finding: if is_news { new_id() } else { old.finding },
+            ..self.clone()
+        };
+    }
+
+    /// Takes the place of `old`, which another job found that this one's didn't
+    /// know of, and not later.
+    fn settle_with(&mut self, old: &Self) {
+        let times = self.found_at().zip(old.found_at());
+        let is_later = times.is_some_and(|(own, old)| own > old);
+        self.finding = new_id();
+        if self.full == old.full && self.went_bad == old.went_bad {
+            self.is_good |= old.is_good;
+            self.was = self.was.or(old.was).filter(|_| !self.is_good);
+            return;
+        }
+        let was = self.held_before().or(old.held_before());
+        if !is_later {
+            (self.tail, self.full, self.full_at) = (None, None, seconds_now());
+            self.went_bad |= old.went_bad;
+        } else if self.full.is_some() {
+            self.went_bad = was.is_some_and(|was| self.full != Some(was));
+        }
+        self.is_good = self.full.is_some() && self.full == was;
+        self.was = was.filter(|_| !self.is_good);
+    }
+}
+
+/// The time now, in seconds since 1970.
+fn seconds_now() -> Option<u64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    Some(now.as_secs())
+}
+
+/// The hashes of a file as `stamp` says that nothing was read of. A scan reads
+/// its start and end anew where it has no `tail`.
+fn nothing_of(stamp: Stamp) -> ContentHashes {
+    ContentHashes {
+        size: stamp.size,
+        head: 0,
+        tail: 0,
+        full: 0,
     }
 }
 
@@ -58,6 +271,23 @@ pub struct ArchiveEntry {
 impl ArchiveEntry {
     fn holds_for(&self, stamp: Stamp) -> bool {
         stamp.modified_ns != 0 && self.size == stamp.size && self.modified_ns == stamp.modified_ns
+    }
+
+    /// Adds what `old` read in full of the same unchanged zip and this one
+    /// didn't.
+    fn learn_from(&mut self, old: &Self) {
+        if old.size != self.size || old.modified_ns != self.modified_ns {
+            return;
+        }
+        for demo in &mut self.demos {
+            if demo.hashes.is_some() || demo.error.is_some() {
+                continue;
+            }
+            if let Some(was) = old.demos.iter().find(|d| d.name == demo.name) {
+                demo.hashes = was.hashes;
+                demo.error = was.error.clone();
+            }
+        }
     }
 }
 
@@ -79,6 +309,136 @@ struct CacheFile {
     /// [`ARCHIVE_NAMES`] when `archives` was written.
     #[serde(default)]
     archive_names: u32,
+    /// [`KeyCache::has_taken_in`].
+    #[serde(default)]
+    taken_in: Vec<u64>,
+}
+
+/// What a run did to an entry.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+enum Change {
+    Set(KeyEntry),
+    /// [`Self::Set`] once what was known before is no proof any more: nothing of
+    /// that is added.
+    Replaced(KeyEntry),
+    /// The file was deleted, or is no longer what was remembered of it.
+    Forgot,
+    /// The walk didn't find it. What another run learned of it since is newer
+    /// than this entry, and stays.
+    Pruned(KeyEntry),
+}
+
+impl Change {
+    /// Makes this [`Change::Set`] one that also replaces what a run before
+    /// `old`, a [`Change::Replaced`] or [`Change::Forgot`], had saved.
+    fn replace_what_was(&mut self, old: Self) {
+        let Self::Set(entry) = self else { return };
+        if let Self::Replaced(old) = old {
+            entry.learn_from(&old);
+        }
+        *self = Self::Replaced(entry.clone());
+    }
+}
+
+/// What a run changed and hasn't saved.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Changes {
+    entries: HashMap<String, Change>,
+    /// `None` for a zip that is gone.
+    archives: HashMap<String, Option<ArchiveEntry>>,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.archives.is_empty()
+    }
+
+    /// Writes the changes over `entries` and `archives`. A hash that is there
+    /// for the same unchanged file stays when the change doesn't have it.
+    fn put_in(
+        self,
+        entries: &mut HashMap<String, KeyEntry>,
+        archives: &mut HashMap<String, ArchiveEntry>,
+    ) {
+        for (key, change) in self.archives {
+            match change {
+                Some(mut entry) => {
+                    if let Some(old) = archives.get(&key) {
+                        entry.learn_from(old);
+                    }
+                    archives.insert(key, entry);
+                }
+                None => {
+                    archives.remove(&key);
+                }
+            }
+        }
+        for (key, change) in self.entries {
+            match change {
+                Change::Set(mut entry) => {
+                    if let Some(old) = entries.get(&key) {
+                        entry.learn_from(old);
+                    }
+                    entries.insert(key, entry);
+                }
+                Change::Replaced(mut entry) => {
+                    let later = entries.get(&key).filter(|old| !entry.knew_of(old));
+                    if let Some(old) = later.filter(|_| entry.has_finding()) {
+                        entry.learn_from(old);
+                    }
+                    entries.insert(key, entry);
+                }
+                Change::Pruned(entry) if entries.get(&key) != Some(&entry) => {}
+                Change::Pruned(_) | Change::Forgot => {
+                    entries.remove(&key);
+                }
+            }
+        }
+    }
+
+    /// The demos they are of.
+    pub fn paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.entries.keys().map(PathBuf::from)
+    }
+
+    /// Adds the changes that a run before this one couldn't save. Where both
+    /// have something of a file, this one's is the newer.
+    pub fn add_older(&mut self, older: Self) {
+        for (key, old) in older.entries {
+            match (self.entries.get_mut(&key), old) {
+                (None, old) => {
+                    self.entries.insert(key, old);
+                }
+                (Some(Change::Set(entry) | Change::Replaced(entry)), Change::Set(old)) => {
+                    entry.learn_from(&old)
+                }
+                (Some(Change::Replaced(entry)), Change::Replaced(old)) => entry.learn_from(&old),
+                (Some(new @ Change::Set(_)), old @ (Change::Replaced(_) | Change::Forgot)) => {
+                    new.replace_what_was(old);
+                }
+                // A walk that didn't find a file drops only what it knew of it.
+                (Some(Change::Pruned(entry)), Change::Set(old)) if *entry == old => {}
+                // The file on the disk still has what was forgotten.
+                (Some(new @ Change::Pruned(_)), Change::Forgot) => *new = Change::Forgot,
+                (Some(Change::Pruned(entry)), Change::Replaced(old)) if *entry == old => {
+                    self.entries.insert(key, Change::Forgot);
+                }
+                (Some(new @ Change::Pruned(_)), old @ (Change::Set(_) | Change::Replaced(_))) => {
+                    *new = old;
+                }
+                _ => {}
+            }
+        }
+        for (key, old) in older.archives {
+            match (self.archives.get_mut(&key), old) {
+                (None, old) => {
+                    self.archives.insert(key, old);
+                }
+                (Some(Some(entry)), Some(old)) => entry.learn_from(&old),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// The remembered entries, plus what this run changed: [`KeyCache::save`]
@@ -87,41 +447,98 @@ struct CacheFile {
 #[derive(Debug, Default)]
 pub struct KeyCache {
     entries: HashMap<String, KeyEntry>,
-    changes: HashMap<String, Option<KeyEntry>>,
     archives: HashMap<String, ArchiveEntry>,
-    archive_changes: HashMap<String, Option<ArchiveEntry>>,
+    changes: Changes,
     seen: HashSet<String>,
+    volumes: Volumes,
+    /// Where a file that couldn't be made out went, until a save has said so.
+    set_aside: Option<PathBuf>,
+    /// What the file has of [`Self::mark_taken_in`], and what the next save adds.
+    saved_taken_in: Vec<u64>,
+    taken_in: Vec<u64>,
 }
 
 /// One save at a time in this process; the file is replaced whole.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Whether nothing can be remembered of `path`: the system gives it no
+/// modified time, or its name is no text, and would be kept under the name
+/// another such file gets.
+fn is_unnameable(path: &Path, stamp: Stamp) -> bool {
+    stamp.modified_ns == 0 || path.to_str().is_none()
+}
+
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn read_file(file: &Path) -> CacheFile {
-    std::fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
-        .filter(|cache| cache.version == VERSION)
-        .map(|mut cache| {
-            if cache.archive_names != ARCHIVE_NAMES {
-                cache.archives.clear();
-            }
-            cache
-        })
-        .unwrap_or_default()
+/// What `file` holds. Empty when it isn't there or is another version's; an
+/// error of the kind `InvalidData` when it can't be made out.
+fn read_file(file: &Path) -> io::Result<CacheFile> {
+    let bytes = match std::fs::read(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(CacheFile::default()),
+        read => read?,
+    };
+    let mut cache: CacheFile = serde_json::from_slice(&bytes)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if cache.version != VERSION {
+        return Ok(CacheFile::default());
+    }
+    if cache.archive_names != ARCHIVE_NAMES {
+        cache.archives.clear();
+    }
+    Ok(cache)
+}
+
+/// [`read_file`] before `file` is written again, and whether it is one that
+/// can't be made out. One that can't be read just now is an error, since it may
+/// be fine a moment later.
+fn read_to_replace(file: &Path) -> io::Result<(CacheFile, bool)> {
+    match read_file(file) {
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok((CacheFile::default(), true)),
+        read => Ok((read?, false)),
+    }
 }
 
 impl KeyCache {
     /// The cache saved at `file`, or an empty one.
     pub fn load(file: &Path) -> Self {
-        let saved = read_file(file);
-        Self {
+        Self::read(file).unwrap_or_default()
+    }
+
+    /// [`Self::load`] with why a file that is there couldn't be used.
+    pub fn read(file: &Path) -> io::Result<Self> {
+        let saved = read_file(file)?;
+        Ok(Self {
             entries: saved.entries,
             archives: saved.archives,
+            saved_taken_in: saved.taken_in,
             ..Self::default()
+        })
+    }
+
+    /// Has the next save write that what `id` names is in the file: something
+    /// that can't be taken away then need not be taken in again. The file keeps
+    /// the last [`TAKEN_IN_KEPT`].
+    pub fn mark_taken_in(&mut self, id: u64) {
+        if id != 0 && !self.taken_in.contains(&id) {
+            self.taken_in.push(id);
+        }
+    }
+
+    /// Whether a [`Self::mark_taken_in`] of `id`, which is never 0, is in the
+    /// file it was read from.
+    pub fn has_taken_in(&self, id: u64) -> bool {
+        id != 0 && self.saved_taken_in.contains(&id)
+    }
+
+    /// Ties each demo to the drive it is on, by the serial number `serial_of`
+    /// gives for a folder: what is remembered of the stick that was at `E:`
+    /// says nothing of the one there now.
+    pub fn by_drive(self, serial_of: fn(&Path) -> Option<u32>) -> Self {
+        Self {
+            volumes: Volumes::asked_by(serial_of),
+            ..self
         }
     }
 
@@ -184,7 +601,7 @@ impl KeyCache {
     fn set_archive(&mut self, key: String, entry: ArchiveEntry) {
         if self.archives.get(&key) != Some(&entry) {
             self.archives.insert(key.clone(), entry.clone());
-            self.archive_changes.insert(key, Some(entry));
+            self.changes.archives.insert(key, Some(entry));
         }
     }
 
@@ -200,74 +617,239 @@ impl KeyCache {
             .collect()
     }
 
+    /// A file that held `hash`, of `size` bytes, when all of it was last read and
+    /// hasn't changed since: the first by path that `counts`.
+    pub fn file_holding(
+        &self,
+        hash: u64,
+        size: u64,
+        counts: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        let held = |e: &KeyEntry| e.size == size && e.full == Some(hash);
+        let files = self.entries.iter().filter(|(_, e)| held(e));
+        let mut files: Vec<&Path> = files.map(|(key, _)| Path::new(key)).collect();
+        files.sort();
+        let holds_now = |file: &Path| {
+            let entry = stamp_unopened(file).and_then(|stamp| self.sure_entry(file, stamp));
+            entry.is_some_and(|e| held(&e)) && counts(file)
+        };
+        files
+            .into_iter()
+            .find(|file| holds_now(file))
+            .map(Path::to_path_buf)
+    }
+
     /// What is remembered about `path`, if it still holds for `stamp`.
     pub fn entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
         self.entries
             .get(&text(path))
-            .filter(|e| e.holds_for(stamp))
-            .copied()
+            .filter(|e| e.holds_for(stamp) && self.volumes.may_be_on(path, e.volume))
+            .cloned()
     }
 
-    fn set(&mut self, key: String, entry: KeyEntry) {
-        if self.entries.get(&key) != Some(&entry) {
-            self.entries.insert(key.clone(), entry);
-            self.changes.insert(key, Some(entry));
+    /// The hash of the start of `path`, if that was read and still holds for
+    /// `stamp`.
+    pub fn head(&self, path: &Path, stamp: Stamp) -> Option<u64> {
+        self.entry(path, stamp)?.known_head()
+    }
+
+    /// [`Self::entry`] when it was surely remembered on the drive that is there
+    /// now, where that can be told.
+    pub fn sure_entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
+        self.entry(path, stamp)
+            .filter(|e| e.volume.is_some() || self.volumes.of(path).is_none())
+    }
+
+    fn set(&mut self, key: String, mut entry: KeyEntry) {
+        let known = self.entries.get(&key);
+        entry.knew = known.map(|known| known.knew.clone()).unwrap_or_default();
+        if known == Some(&entry) {
+            return;
         }
+        entry.knew = self.knew_before(&key);
+        self.entries.insert(key.clone(), entry.clone());
+        let change = match self.changes.entries.get(&key) {
+            Some(Change::Forgot | Change::Replaced(_)) => Change::Replaced(entry),
+            _ => Change::Set(entry),
+        };
+        self.changes.entries.insert(key, change);
+    }
+
+    /// [`KeyEntry::knew`] of what this job finds of the demo at `key` next.
+    fn knew_before(&self, key: &str) -> Vec<u64> {
+        if let Some(Change::Forgot) = self.changes.entries.get(key) {
+            return vec![KNEW_ALL];
+        }
+        let known = self.entries.get(key);
+        known.map(KeyEntry::known_by_next).unwrap_or_default()
     }
 
     /// A fresh key for `path`: what was remembered under an older stamp goes.
     pub fn put(&mut self, path: &Path, stamp: Stamp, head: u64) {
-        if stamp.modified_ns == 0 {
+        if is_unnameable(path, stamp) {
             return;
         }
-        self.set(
-            text(path),
-            KeyEntry {
-                size: stamp.size,
-                modified_ns: stamp.modified_ns,
-                head,
-                tail: None,
-                full: None,
-            },
-        );
+        let mut entry = KeyEntry {
+            size: stamp.size,
+            modified_ns: stamp.modified_ns,
+            head,
+            tail: None,
+            full: None,
+            full_at: None,
+            volume: self.volumes.of(path),
+            copy_of: None,
+            was: None,
+            went_bad: false,
+            is_good: false,
+            finding: 0,
+            knew: Vec::new(),
+        };
+        if let Some(old) = self.sure_entry(path, stamp) {
+            entry.learn_from(&old);
+        }
+        self.set(text(path), entry);
     }
 
-    /// `path`'s tail hash, beside a key that still holds.
+    /// `path`'s tail hash, beside a key that still holds. Where it isn't what it
+    /// was, what was read of the rest is no proof any more.
     pub fn set_tail(&mut self, path: &Path, stamp: Stamp, tail: u64) {
-        if let Some(entry) = self.entry(path, stamp) {
-            self.set(
-                text(path),
-                KeyEntry {
-                    tail: Some(tail),
-                    ..entry
-                },
-            );
+        let Some(mut entry) = self.entry(path, stamp) else {
+            return;
+        };
+        let was = entry.tail.replace(tail);
+        if was.is_some_and(|was| was != tail) {
+            let old = entry.clone();
+            (entry.full, entry.is_good) = (None, false);
+            entry.replace_contents_of(&old);
         }
+        self.set(text(path), entry);
     }
 
     /// Everything a read of all of `path` found, stamped as it was read.
-    /// `path` is its canonical form, as the key pass names files.
+    /// `path` is its canonical form, as the key pass names files. Where it isn't
+    /// what it was when it was good, the file went bad.
     pub fn remember_contents(&mut self, path: &Path, stamp: Stamp, hashes: ContentHashes) {
-        if stamp.modified_ns == 0 || stamp.size != hashes.size {
-            return;
+        let old = self.sure_entry(path, stamp);
+        // Read again, it is still the file Studio made.
+        let copy_of = old.as_ref().and_then(|e| e.copy_of.clone());
+        let held = old.as_ref().and_then(KeyEntry::held_before);
+        let is_good = held == Some(hashes.full);
+        let was = held.filter(|_| !is_good);
+        let went_bad = was.is_some();
+        let read = KeyEntry {
+            is_good,
+            was,
+            went_bad,
+            copy_of,
+            ..self.just_read(path, stamp, hashes)
+        };
+        self.keep_read(path, stamp, read);
+    }
+
+    /// [`Self::remember_contents`] of a file Studio just made at `path` as a
+    /// copy of `demo`: a new file, so it was not the one at `demo` then, also
+    /// where their drives can't tell. Drives that say it is that file by now
+    /// are right: either path can lead elsewhere since.
+    pub fn remember_copy_of(
+        &mut self,
+        path: &Path,
+        stamp: Stamp,
+        hashes: ContentHashes,
+        demo: &Path,
+    ) {
+        // A path that is no text can't be saved, and would fail the whole save.
+        let copy_of = demo.to_str().map(PathBuf::from);
+        let made = KeyEntry {
+            is_good: true,
+            copy_of,
+            ..self.just_read(path, stamp, hashes)
+        };
+        self.keep_read(path, stamp, made);
+    }
+
+    /// What is known of `path` where nothing was before this read.
+    fn just_read(&self, path: &Path, stamp: Stamp, hashes: ContentHashes) -> KeyEntry {
+        KeyEntry {
+            size: hashes.size,
+            modified_ns: stamp.modified_ns,
+            head: hashes.head,
+            tail: Some(hashes.tail),
+            full: Some(hashes.full),
+            full_at: seconds_now(),
+            volume: self.volumes.of(path),
+            copy_of: None,
+            was: None,
+            went_bad: false,
+            is_good: false,
+            finding: new_id(),
+            knew: Vec::new(),
         }
-        self.set(
-            text(path),
-            KeyEntry {
-                size: stamp.size,
-                modified_ns: stamp.modified_ns,
-                head: hashes.head,
-                tail: Some(hashes.tail),
-                full: Some(hashes.full),
-            },
-        );
+    }
+
+    fn keep_read(&mut self, path: &Path, stamp: Stamp, read: KeyEntry) {
+        if !is_unnameable(path, stamp) && stamp.size == read.size {
+            self.set(text(path), read);
+        }
+    }
+
+    /// The file at `path`, read whole, is the same as the one it is a copy of, or
+    /// that is a copy of it: what it was before is of no matter any more.
+    pub fn found_good(&mut self, path: &Path, stamp: Stamp) {
+        let Some(known) = self.sure_entry(path, stamp).filter(|e| e.full.is_some()) else {
+            return;
+        };
+        if !known.is_good {
+            let good = KeyEntry {
+                is_good: true,
+                was: None,
+                went_bad: false,
+                finding: new_id(),
+                ..known
+            };
+            self.set(text(path), good);
+        }
     }
 
     /// Drops `path`, e.g. once it has been deleted.
     pub fn forget(&mut self, path: &Path) {
         let key = text(path);
         self.entries.remove(&key);
-        self.changes.insert(key, None);
+        self.changes.entries.insert(key, Change::Forgot);
+    }
+
+    /// Drops what an earlier read of all of `path` found, also as proof of the
+    /// next save, and keeps what tells which file it is. Of one it knows nothing
+    /// of it keeps, with its `stamp`, that no earlier read is a proof.
+    pub fn forget_contents(&mut self, path: &Path, stamp: Option<Stamp>) {
+        let key = text(path);
+        let forgotten = match (self.entries.get(&key), stamp) {
+            (Some(entry), _) => entry.without_contents(),
+            (None, Some(stamp)) if !is_unnameable(path, stamp) => KeyEntry {
+                tail: None,
+                full: None,
+                ..self.just_read(path, stamp, nothing_of(stamp))
+            },
+            (None, _) => return self.forget(path),
+        };
+        let forgotten = KeyEntry {
+            full_at: seconds_now(),
+            knew: self.knew_before(&key),
+            ..forgotten
+        };
+        self.entries.insert(key.clone(), forgotten.clone());
+        let change = Change::Replaced(forgotten);
+        self.changes.entries.insert(key, change);
+    }
+
+    /// The changes that are [`Self::forget_contents`] of every demo it knows.
+    pub fn all_contents_forgotten(&self) -> Changes {
+        let entries = self.entries.iter();
+        Changes {
+            entries: entries
+                .map(|(key, entry)| (key.clone(), Change::Replaced(entry.without_contents())))
+                .collect(),
+            archives: HashMap::new(),
+        }
     }
 
     /// Notes that this run's walk found `path`.
@@ -275,337 +857,157 @@ impl KeyCache {
         self.seen.insert(text(path));
     }
 
-    /// Drops every entry under one of `roots` that this run's walk did not
-    /// find: it was deleted, moved or renamed. Call only after a walk that
-    /// finished. Zips are dropped only when the walk `listed_zips` (#929):
-    /// a scan without "Show demos backed up in archives" keeps what the last one with
-    /// it learned.
-    pub fn prune_unseen_under(&mut self, roots: &[PathBuf], listed_zips: bool) {
+    /// Drops the entries under `roots` that this run's walk did not find: they
+    /// were deleted, moved or renamed. Call only after a walk that finished.
+    /// Kept all the same are those under a folder the walk `left_out`, or under
+    /// a root where it found nothing at all (a cloud drive still starting), and
+    /// what a read of a whole file found: a drive that lists half its files must
+    /// not cost a backup its only proof, nor a damaged demo its mark. Zips are dropped only when the
+    /// walk `listed_zips` (#929): a scan without "Show demos backed up in
+    /// archives" keeps what the last one with it learned.
+    pub fn prune_unseen_under(
+        &mut self,
+        roots: &[PathBuf],
+        left_out: &[PathBuf],
+        listed_zips: bool,
+    ) {
+        let seen_in = |root: &PathBuf| self.seen.iter().any(|k| Path::new(k).starts_with(root));
         let roots: Vec<PathBuf> = roots
             .iter()
             .filter_map(|r| std::fs::canonicalize(r).ok())
+            .filter(seen_in)
             .collect();
+        let left_out: Vec<PathBuf> = left_out.iter().map(|f| canonical_unopened(f)).collect();
         let gone = |keys: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+            let is_in = |folders: &[PathBuf], key: &str| {
+                folders.iter().any(|f| Path::new(key).starts_with(f))
+            };
             keys.filter(|k| !self.seen.contains(*k))
-                .filter(|k| roots.iter().any(|r| Path::new(k).starts_with(r)))
+                .filter(|k| is_in(&roots, k) && !is_in(&left_out, k))
                 .cloned()
                 .collect()
         };
-        let gone_demos = gone(&mut self.entries.keys());
+        let mut only_ends = self
+            .entries
+            .iter()
+            .filter(|(_, e)| !e.has_finding() || e.volume.is_none())
+            .map(|(key, _)| key);
+        let gone_demos = gone(&mut only_ends);
         let gone_zips = if listed_zips {
             gone(&mut self.archives.keys())
         } else {
             Vec::new()
         };
         for key in gone_demos {
-            self.entries.remove(&key);
-            self.changes.insert(key, None);
+            if let Some(entry) = self.entries.remove(&key) {
+                let change = match self.changes.entries.get(&key) {
+                    Some(Change::Replaced(_)) => Change::Forgot,
+                    _ => Change::Pruned(entry),
+                };
+                self.changes.entries.insert(key, change);
+            }
         }
         for key in gone_zips {
             self.archives.remove(&key);
-            self.archive_changes.insert(key, None);
+            self.changes.archives.insert(key, None);
         }
     }
 
+    /// What a save that failed left, for the runs after this one.
+    pub fn unsaved(&self) -> Changes {
+        self.changes.clone()
+    }
+
+    /// Goes by `unsaved` too, which another run is to save.
+    pub fn go_by(&mut self, unsaved: &Changes) {
+        unsaved
+            .clone()
+            .put_in(&mut self.entries, &mut self.archives);
+    }
+
+    /// Takes in `newer`, by a run after this one, over this one's changes.
+    pub fn put_over(&mut self, mut newer: Changes) {
+        newer.add_older(std::mem::take(&mut self.changes));
+        self.go_by(&newer);
+        self.changes = newer;
+    }
+
+    /// Takes in what a run before this one couldn't save, to know it and to
+    /// save it.
+    pub fn take_in(&mut self, unsaved: Changes) {
+        self.changes.add_older(unsaved);
+        self.changes
+            .clone()
+            .put_in(&mut self.entries, &mut self.archives);
+    }
+
     pub fn has_changes(&self) -> bool {
-        !self.changes.is_empty() || !self.archive_changes.is_empty()
+        !self.changes.is_empty()
     }
 
     /// Writes this run's changes over `file` as it is now. A hash someone
     /// else saved for the same unchanged file is kept when this run did not
-    /// learn it.
-    pub fn save(&mut self, file: &Path) -> std::io::Result<()> {
+    /// learn it. After an error the changes are kept for another try. The first
+    /// save that works answers where a file that couldn't be made out went.
+    pub fn save(&mut self, file: &Path) -> io::Result<Option<PathBuf>> {
+        self.save_by(file, |from, to| std::fs::rename(from, to))
+    }
+
+    /// [`Self::save`], giving files their names with `rename`.
+    fn save_by(
+        &mut self,
+        file: &Path,
+        rename: impl Fn(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Option<PathBuf>> {
         if !self.has_changes() {
-            return Ok(());
+            return Ok(None);
         }
         let _one_at_a_time = lock_or_recover(&SAVE_LOCK);
-        let saved = read_file(file);
+        let (saved, is_broken) = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
-        for (key, change) in self.archive_changes.drain() {
-            match change {
-                Some(mut entry) => {
-                    if let Some(old) = archives.get(&key)
-                        && old.size == entry.size
-                        && old.modified_ns == entry.modified_ns
-                    {
-                        // What another run read in full and this one didn't.
-                        for demo in &mut entry.demos {
-                            if demo.hashes.is_some() || demo.error.is_some() {
-                                continue;
-                            }
-                            if let Some(was) = old.demos.iter().find(|d| d.name == demo.name) {
-                                demo.hashes = was.hashes;
-                                demo.error = was.error.clone();
-                            }
-                        }
-                    }
-                    archives.insert(key, entry);
-                }
-                None => {
-                    archives.remove(&key);
-                }
-            }
-        }
-        for (key, change) in self.changes.drain() {
-            match change {
-                Some(mut entry) => {
-                    if let Some(old) = entries.get(&key)
-                        && old.size == entry.size
-                        && old.modified_ns == entry.modified_ns
-                    {
-                        entry.tail = entry.tail.or(old.tail);
-                        entry.full = entry.full.or(old.full);
-                    }
-                    entries.insert(key, entry);
-                }
-                None => {
-                    entries.remove(&key);
-                }
-            }
-        }
+        self.changes.clone().put_in(&mut entries, &mut archives);
+        entries.values_mut().for_each(|entry| entry.knew.clear());
+        let mut taken_in = saved.taken_in;
+        taken_in.retain(|id| !self.taken_in.contains(id));
+        taken_in.extend(&self.taken_in);
+        taken_in.drain(..taken_in.len().saturating_sub(TAKEN_IN_KEPT));
         let json = serde_json::to_vec(&CacheFile {
             version: VERSION,
             entries,
             archives,
             archive_names: ARCHIVE_NAMES,
+            taken_in: taken_in.clone(),
         })
-        .map_err(std::io::Error::other)?;
+        .map_err(io::Error::other)?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = file.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, file)
+        let mut put_in_place = || {
+            // On the disk before it takes the old one's place: a PC that lost power
+            // in between would be left with a cut-off file.
+            let mut written = std::fs::File::create(&tmp)?;
+            written.write_all(&json)?;
+            written.sync_all()?;
+            drop(written);
+            if is_broken {
+                let aside = file.with_file_name(BROKEN_NAME);
+                rename(file, &aside)?;
+                self.set_aside = Some(aside);
+            }
+            rename(&tmp, file)
+        };
+        if let Err(e) = put_in_place() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        self.saved_taken_in = taken_in;
+        self.changes = Changes::default();
+        Ok(self.set_aside.take())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const STAMP: Stamp = Stamp {
-        size: 10,
-        modified_ns: 1_000,
-    };
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("auditor_cache_{name}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn an_entry_holds_only_for_the_same_size_and_modified_time() {
-        let mut cache = KeyCache::default();
-        let a = Path::new("a.dem");
-        cache.put(a, STAMP, 7);
-        assert_eq!(cache.entry(a, STAMP).map(|e| e.head), Some(7));
-        let resized = Stamp { size: 11, ..STAMP };
-        let touched = Stamp {
-            modified_ns: 2_000,
-            ..STAMP
-        };
-        assert_eq!(cache.entry(a, resized), None);
-        assert_eq!(cache.entry(a, touched), None);
-        assert_eq!(cache.entry(Path::new("b.dem"), STAMP), None);
-        // A file the system gives no modified time is never remembered.
-        cache.put(
-            Path::new("c.dem"),
-            Stamp {
-                size: 1,
-                modified_ns: 0,
-            },
-            1,
-        );
-        assert_eq!(
-            cache.entry(
-                Path::new("c.dem"),
-                Stamp {
-                    size: 1,
-                    modified_ns: 0
-                }
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn a_new_key_drops_the_old_stamps_hashes() {
-        let mut cache = KeyCache::default();
-        let a = Path::new("a.dem");
-        let hashes = ContentHashes {
-            size: 10,
-            head: 1,
-            tail: 2,
-            full: 3,
-        };
-        cache.remember_contents(a, STAMP, hashes);
-        assert_eq!(cache.entry(a, STAMP).and_then(|e| e.full), Some(3));
-        let touched = Stamp {
-            modified_ns: 2_000,
-            ..STAMP
-        };
-        cache.put(a, touched, 9);
-        let entry = cache.entry(a, touched).unwrap();
-        assert_eq!((entry.head, entry.tail, entry.full), (9, None, None));
-        // A tail for a stamp that no longer holds is not kept.
-        cache.set_tail(a, STAMP, 5);
-        assert_eq!(cache.entry(a, touched).unwrap().tail, None);
-        cache.set_tail(a, touched, 5);
-        assert_eq!(cache.entry(a, touched).unwrap().tail, Some(5));
-    }
-
-    #[test]
-    fn it_survives_a_save_and_load_and_a_bad_file_starts_empty() {
-        let dir = scratch("roundtrip");
-        let file = dir.join("audit_keys.json");
-        let mut cache = KeyCache::default();
-        cache.put(Path::new(r"C:\demos\a.dem"), STAMP, 7);
-        assert!(cache.has_changes());
-        cache.save(&file).unwrap();
-        assert!(!cache.has_changes());
-        let loaded = KeyCache::load(&file);
-        assert_eq!(
-            loaded
-                .entry(Path::new(r"C:\demos\a.dem"), STAMP)
-                .map(|e| e.head),
-            Some(7)
-        );
-        std::fs::write(&file, b"{not json").unwrap();
-        assert!(KeyCache::load(&file).entries.is_empty());
-        std::fs::write(&file, br#"{"version":999,"entries":{}}"#).unwrap();
-        assert!(KeyCache::load(&file).entries.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_save_keeps_what_another_run_saved_meanwhile() {
-        let dir = scratch("merge");
-        let file = dir.join("audit_keys.json");
-        let (a, b) = (Path::new("a.dem"), Path::new("b.dem"));
-        // A scan loads the cache, then a delete remembers a's full hash.
-        let mut scan = KeyCache::load(&file);
-        let mut delete = KeyCache::load(&file);
-        let hashes = ContentHashes {
-            size: 10,
-            head: 7,
-            tail: 2,
-            full: 3,
-        };
-        delete.remember_contents(a, STAMP, hashes);
-        delete.save(&file).unwrap();
-        // The scan saves its own key for a, without the full hash, and b.
-        scan.put(a, STAMP, 7);
-        scan.put(b, STAMP, 8);
-        scan.save(&file).unwrap();
-        let both = KeyCache::load(&file);
-        assert_eq!(both.entry(a, STAMP).and_then(|e| e.full), Some(3));
-        assert_eq!(both.entry(b, STAMP).map(|e| e.head), Some(8));
-        // A forgotten file goes from the file too.
-        let mut later = KeyCache::load(&file);
-        later.forget(b);
-        later.save(&file).unwrap();
-        assert_eq!(KeyCache::load(&file).entry(b, STAMP), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn zip_listing() -> Vec<ZipDemoEntry> {
-        vec![ZipDemoEntry {
-            name: "a.dem".into(),
-            size: 10,
-            crc32: 5,
-            no_crc: false,
-            hashes: None,
-            error: None,
-        }]
-    }
-
-    #[test]
-    fn a_zips_listing_and_hashes_hold_for_its_stamp_and_survive_a_save() {
-        let dir = scratch("zips");
-        let file = dir.join("audit_keys.json");
-        let zip = Path::new(r"C:\demos\pack.zip");
-        let hashes = ContentHashes {
-            size: 10,
-            head: 1,
-            tail: 0,
-            full: 3,
-        };
-        let mut cache = KeyCache::default();
-        cache.put_archive(zip, STAMP, Ok(zip_listing()));
-        cache.set_archive_hashes(zip, STAMP, "a.dem", Ok(hashes));
-        let touched = Stamp {
-            modified_ns: 2_000,
-            ..STAMP
-        };
-        assert!(cache.archive(zip, touched).is_none());
-        // A scan that loaded before this save lists the zip again without
-        // the hashes: the save keeps them.
-        let mut other = KeyCache::load(&file);
-        cache.save(&file).unwrap();
-        other.put_archive(zip, STAMP, Ok(zip_listing()));
-        other.save(&file).unwrap();
-        let loaded = KeyCache::load(&file);
-        let entry = loaded.archive(zip, STAMP).unwrap();
-        assert_eq!(entry.demos[0].hashes, Some(hashes));
-        // A zip that can't be read is remembered with why.
-        let mut bad = KeyCache::default();
-        bad.put_archive(zip, STAMP, Err("not a zip".into()));
-        assert_eq!(
-            bad.archive(zip, STAMP).unwrap().error.as_deref(),
-            Some("not a zip")
-        );
-        // An older file, without zips, still loads.
-        std::fs::write(&file, br#"{"version":1,"entries":{}}"#).unwrap();
-        assert!(KeyCache::load(&file).archives.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn zip_listings_saved_with_zip_4s_names_are_listed_again_but_demo_keys_stay() {
-        let dir = scratch("zip_names");
-        let file = dir.join("audit_keys.json");
-        let zip = Path::new(r"C:\demos\pack.zip");
-        let demo = Path::new(r"C:\demos\a.dem");
-        let mut cache = KeyCache::default();
-        cache.put(demo, STAMP, 7);
-        cache.put_archive(zip, STAMP, Ok(zip_listing()));
-        cache.save(&file).unwrap();
-        assert!(KeyCache::load(&file).archive(zip, STAMP).is_some());
-        // The same file as a zip 4 build wrote it: no `archive_names`.
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        json.as_object_mut().unwrap().remove("archive_names");
-        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
-        let loaded = KeyCache::load(&file);
-        assert!(loaded.archive(zip, STAMP).is_none());
-        assert_eq!(loaded.entry(demo, STAMP).map(|e| e.head), Some(7));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn entries_under_a_walked_root_that_the_walk_missed_are_dropped() {
-        let dir = std::fs::canonicalize(scratch("prune")).unwrap();
-        let (here, gone) = (dir.join("here.dem"), dir.join("gone.dem"));
-        let elsewhere = PathBuf::from(r"Z:\elsewhere\x.dem");
-        let mut cache = KeyCache::default();
-        for p in [&here, &gone, &elsewhere] {
-            cache.put(p, STAMP, 1);
-        }
-        let gone_zip = dir.join("gone.zip");
-        cache.put_archive(&gone_zip, STAMP, Ok(zip_listing()));
-        cache.mark_seen(&here);
-        // A walk that didn't list zips keeps them.
-        cache.prune_unseen_under(std::slice::from_ref(&dir), false);
-        assert!(cache.archive(&gone_zip, STAMP).is_some());
-        assert!(cache.entry(&gone, STAMP).is_none());
-        cache.prune_unseen_under(std::slice::from_ref(&dir), true);
-        assert!(cache.archive(&gone_zip, STAMP).is_none());
-        assert!(cache.entry(&here, STAMP).is_some());
-        assert!(cache.entry(&gone, STAMP).is_none());
-        assert!(cache.entry(&elsewhere, STAMP).is_some(), "not walked");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "key_cache_tests.rs"]
+mod tests;

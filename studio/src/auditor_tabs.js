@@ -1,12 +1,13 @@
 // auditor_tabs.js
 // The Demo Auditor's tabs (#624): one per tool. Split Maps and Rename Demos
-// work on the folder picked at the top of the page; Duplicates has its own
-// list of folders (#844), so the top row is hidden on that tab.
+// work on the folder picked at the top of the page; Duplicates (#844) and
+// Backups (#1331) have their own lists of folders, so the top row is hidden on
+// those tabs.
 
 import { showAuditorFooterFor } from './auditor_footer.js';
 
 /** Tabs that pick their folders themselves, without the Target Folder row. */
-const OWN_FOLDERS = new Set(['duplicates']);
+const OWN_FOLDERS = new Set(['duplicates', 'backups']);
 
 /** Wires the tab buttons to their panels. `onShow(tab)` runs when a tab is
  *  picked, so a tool can refresh what it shows. */

@@ -9,7 +9,7 @@ import { setAuditorFooter } from './auditor_footer.js';
 import {
   shownPath, auditProgressView, deleteProgressView, startsTicked, withoutDeleted,
   auditTotals, wastedSizeText, fileStatus, keepFile, keepPicksIn,
-  withAuditOrder, shownFiles, keptChanged, markNotCopies, isNotCopy,
+  withAuditOrder, shownFiles, keptChanged, markNotCopies, isNotCopy, markMayBeKept, mayBeKept,
   auditFoldersKey, canDelete, copiesToDelete, backupChip, backedUpWithout,
 } from './audit_duplicates.js';
 import { createClock, readLastRun, rememberLastRun, showBar } from './progress_view.js';
@@ -239,7 +239,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
         <td></td>
         <td><button class="group-toggle-btn" type="button">${STRINGS.AUDITOR.groupToggleLabel(isExpanded, group.files.length)}</button></td>
         <td>-</td>
-        <td class="text-muted">${STRINGS.AUDITOR.identicalHash(hashStr)}</td>
+        <td class="text-muted">${STRINGS.AUDITOR.sameKey(hashStr)}</td>
         <td></td>
       `;
       groupRow.querySelector('.group-toggle-btn').addEventListener('click', () => toggleGroup(groupIdx));
@@ -266,7 +266,11 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
 
       shownFiles(group).forEach(({ file, kept }) => {
         const fileIdx = kept ? 0 : 1;
-        const notCopy = !kept && isNotCopy(group, file.path);
+        // Why this copy isn't offered for deletion, if it isn't.
+        const S = STRINGS.AUDITOR;
+        let mark = null;
+        if (!kept && isNotCopy(group, file.path)) mark = { label: S.NOT_A_COPY_LABEL, title: S.NOT_A_COPY_TITLE };
+        else if (!kept && mayBeKept(group, file.path)) mark = { label: S.MAY_BE_KEPT_LABEL, title: S.MAY_BE_KEPT_TITLE };
         const tr = document.createElement('tr');
         tr.className = kept ? 'audit-file-row audit-kept' : 'audit-file-row';
         // The kept copy stands out where it is: rows don't move when
@@ -281,9 +285,9 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
         if (fileIdx === 0) {
           cb.disabled = true; // The kept copy is never deleted.
           cb.title = STRINGS.AUDITOR.ORIGINAL_FILE_TITLE;
-        } else if (notCopy) {
-          cb.disabled = true; // A different demo: nothing to delete.
-          cb.title = STRINGS.AUDITOR.NOT_A_COPY_TITLE;
+        } else if (mark) {
+          cb.disabled = true; // A different demo, or the kept one: nothing to delete.
+          cb.title = mark.title;
         } else {
           cb.checked = ticked.has(file.path);
           if (file.in_use) cb.title = STRINGS.AUDITOR.IN_USE_TITLE;
@@ -305,10 +309,10 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
         keepRadio.name = `audit-keep-${groupIdx}`;
         keepRadio.checked = fileIdx === 0;
         keepRadio.addEventListener('change', () => keepInstead(groupIdx, file.path));
-        const status = notCopy ? STRINGS.AUDITOR.NOT_A_COPY_LABEL : fileStatus(file, fileIdx);
+        const status = mark ? mark.label : fileStatus(file, fileIdx);
         keepLabel.append(keepRadio, document.createTextNode(` ${status.trim()}`));
-        if (notCopy) {
-          keepLabel.title = STRINGS.AUDITOR.NOT_A_COPY_TITLE;
+        if (mark) {
+          keepLabel.title = mark.title;
           keepLabel.style.color = 'var(--warn-note)';
         }
         tdStatus.appendChild(keepLabel);
@@ -318,7 +322,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
 
         const displayPath = shownPath(file.path);
         const tdPath = pathCell(file);
-        if (notCopy) {
+        if (mark) {
           tdPath.style.color = 'var(--warn-note)';
         } else if (fileIdx > 0) {
           tdPath.style.color = 'var(--danger-pale)';
@@ -520,6 +524,9 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
       const notCopies = failed.filter((f) => f.not_a_copy).map((f) => f.path);
       notCopies.forEach((p) => ticked.delete(p));
       currentAuditResults = markNotCopies(currentAuditResults, notCopies);
+      const perhapsKept = failed.filter((f) => f.may_be_kept).map((f) => f.path);
+      perhapsKept.forEach((p) => ticked.delete(p));
+      currentAuditResults = markMayBeKept(currentAuditResults, perhapsKept);
       setStatus(STRINGS.AUDITOR.deletedStatus(deleted.length, failed.length, permanent));
       if (selectAllCb) selectAllCb.checked = false;
     } catch (e) {

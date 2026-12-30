@@ -1,6 +1,6 @@
 use super::*;
 use crate::lanes::{Lane, drive_of, plan_lanes, seek_penalty};
-use crate::walk::{scan_roots_with, walk_roots};
+use crate::walk::{Want, scan_roots_with, walk_roots};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -243,6 +243,8 @@ impl SkipTree {
             "keep/.github",
             "keep/node_modules_old",
             "venv/Lib/site-packages/torch/__pycache__",
+            "nas/#recycle/demos",
+            "nas/@Recently-Snapshot",
         ] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -257,6 +259,9 @@ impl SkipTree {
             "venv/Lib/site-packages/p.dem",
             "venv/Lib/site-packages/torch/__pycache__/q.dem",
             "venv/v.dem",
+            // Deleted already: a NAS empties these by itself.
+            "nas/#recycle/demos/r.dem",
+            "nas/@Recently-Snapshot/s.dem",
         ] {
             fs::write(root.join(f), b"").unwrap();
         }
@@ -363,9 +368,9 @@ fn the_parallel_walk_finds_what_scan_dir_finds() {
         .try_iter()
         .filter(|m| matches!(m, AuditProgress::Scanning(_)))
         .count();
-    // Every folder but the skipped .git, NODE_MODULES and site-packages
+    // Every folder but the skipped .git, NODE_MODULES, site-packages and bin
     // trees (venv and venv/Lib are read), keep's three twice.
-    assert_eq!(folders, 14);
+    assert_eq!(folders, 15);
     // A cancel ends the walk at once.
     cancel.store(true, Ordering::Relaxed);
     assert!(scan_roots_with(&roots, &pool(4), None, &cancel, &None).is_empty());
@@ -455,6 +460,23 @@ fn group_names(audit: &Audit) -> Vec<Vec<String>> {
         .collect();
     groups.sort();
     groups
+}
+
+/// Another job couldn't read it whole, which says nothing of its start.
+#[test]
+fn a_demo_whose_contents_were_forgotten_is_still_a_duplicate() {
+    let d = Demos::new("forgotten");
+    let files = [
+        d.file("a.dem", b"twelve bytes"),
+        d.file("b.dem", b"twelve bytes"),
+    ];
+    let mut cache = KeyCache::default();
+    let forgotten = canonical_unopened(&files[0]);
+    cache.forget_contents(&forgotten, stamp_unopened(&files[0]));
+    assert_eq!(
+        group_names(&key_pass(&files, &mut cache)),
+        [["a.dem", "b.dem"]]
+    );
 }
 
 #[test]
@@ -1185,7 +1207,12 @@ fn the_walk_lists_zips_only_when_asked() {
     d.file("pack.tar", b"never");
     let cancel = AtomicBool::new(false);
     let roots = [d.0.clone()];
-    let (demos, mut zips) = walk_roots(&roots, &pool(2), None, true, &cancel, &None);
+    let want = Want {
+        zips: true,
+        ..Want::default()
+    };
+    let found = walk_roots(&roots, &pool(2), None, want, &cancel, &None);
+    let (demos, mut zips) = (found.demos, found.zips);
     zips.sort();
     let names: Vec<_> = zips.iter().map(|z| z.file_name().unwrap()).collect();
     let rar = cfg!(all(windows, feature = "rar"));

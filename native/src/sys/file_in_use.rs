@@ -45,6 +45,12 @@ pub fn retry_while_in_use<T>(remove: impl FnMut() -> std::io::Result<T>) -> std:
     retry_while(is_in_use, remove)
 }
 
+/// [`retry_while_in_use`] for a rename over a file that is there: Windows says
+/// "access is denied" when another program has that one open.
+pub fn retry_replace_in_use<T>(replace: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_while(is_replace_refused, replace)
+}
+
 /// Opens `path` the way deleting it would, and lets it go again: an error is
 /// why it can't be deleted now ([`is_in_use`] when another program holds it).
 /// A link is opened itself, never what it points to; a path already gone is
@@ -76,10 +82,11 @@ pub fn open_to_delete(path: &Path) -> std::io::Result<()> {
 /// [`ERROR_ACCESS_DENIED`], so that counts too here; a read-only `to` answers
 /// the same, so check for one first or it is waited on for nothing. Blocking.
 pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
-    retry_while(
-        |e| is_in_use(e) || (cfg!(windows) && e.raw_os_error() == Some(ERROR_ACCESS_DENIED)),
-        || std::fs::rename(from, to),
-    )
+    retry_while(is_replace_refused, || std::fs::rename(from, to))
+}
+
+fn is_replace_refused(e: &std::io::Error) -> bool {
+    is_in_use(e) || (cfg!(windows) && e.raw_os_error() == Some(ERROR_ACCESS_DENIED))
 }
 
 fn retry_while<T>(
@@ -138,6 +145,45 @@ mod tests {
         });
         assert!(result.is_err());
         assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_replace_that_is_denied_is_tried_again() {
+        let mut tries = 0;
+        let result: std::io::Result<()> = retry_replace_in_use(|| {
+            tries += 1;
+            Err(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED))
+        });
+        assert!(result.is_err());
+        assert_eq!(tries, if cfg!(windows) { IN_USE_TRIES } else { 1 });
+    }
+
+    /// What Windows itself answers, held as a reader that shares no delete does.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_reads_is_replaced_once_it_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = crate::test_support::Scratch::new("replace_in_use");
+        let (new, old) = (dir.join("new"), dir.join("old"));
+        std::fs::write(&new, b"new").unwrap();
+        std::fs::write(&old, b"old").unwrap();
+        let mut reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&old)
+            .ok();
+        let mut tries = 0;
+        let replaced = retry_replace_in_use(|| {
+            tries += 1;
+            if tries == 3 {
+                reader = None;
+            }
+            std::fs::rename(&new, &old)
+        });
+        assert!(replaced.is_ok(), "{replaced:?}");
+        assert_eq!(tries, 3);
+        assert_eq!(std::fs::read(&old).unwrap(), b"new");
     }
 
     #[test]
