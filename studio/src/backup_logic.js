@@ -210,7 +210,8 @@ const WENT_BAD = 'demo_went_bad';
 /// The demos after a compare job: a copy with every byte the same counts as
 /// whole and comes first, one that may be the demo is in doubt, and one that is
 /// no backup is taken off, with its reason. A demo that went bad says so
-/// (`went_bad`) until it has a copy that is the same.
+/// (`went_bad`) until it has a copy that is the same. A copy that `changed`
+/// only looks right to a demo that wasn't compared with it since.
 export function afterCompare(demos, report) {
   const failures = new Map();
   report.failed.forEach((f) => failures.set(f.path, [...(failures.get(f.path) ?? []), f.why]));
@@ -218,27 +219,32 @@ export function afterCompare(demos, report) {
   report.compared.forEach((c) => byDemo.set(c.demo, [...(byDemo.get(c.demo) ?? []), c]));
   const inCloud = new Set(report.in_cloud);
   const wentBad = new Set(report.went_bad);
-  return demos.map((demo) => {
+  const changed = new Set(report.changed ?? []);
+  const inDoubt = (copy) => copy.likeness === 'whole' && changed.has(copy.path);
+  const known = (copy) => (inDoubt(copy) ? { ...copy, likeness: 'ends', read_whole_at: null } : copy);
+  return demos.map((before) => {
+    const demo = { ...before, copies: before.copies.map(known) };
     const compared = byDemo.get(demo.path) ?? [];
     const has = (found) => compared.some((c) => c.found === found);
     const isRepaired = has('same') && !wentBad.has(demo.path);
     const went_bad = !isRepaired && (demo.went_bad || wentBad.has(demo.path));
     const failed = failures.has(demo.path) ? S.notCompared(failures.get(demo.path).join(' ')) : demo.failed;
-    if (!compared.length) return { ...demo, went_bad, failed };
+    if (!compared.length) return { ...demo, went_bad, failed, copies: sureFirst(demo.copies) };
     const found = new Map(compared.map((c) => [c.copy, c]));
     const copies = demo.copies.map((copy) => compareResult(copy, found.get(copy.path))).filter(Boolean);
     const isNew = (c) => c.found === 'same' && !demo.copies.some((copy) => copy.path === c.copy);
     copies.push(...compared.filter(isNew).map((c) => wholeCopy(c.copy, c.read_whole_at)));
-    copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const no_backup = [
       ...(demo.no_backup ?? []).filter((c) => !found.has(c.path) && (went_bad || !c.is_good)),
       ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found, is_good: c.found === WENT_BAD })),
     ];
     return {
-      ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies, no_backup,
+      ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies: sureFirst(copies), no_backup,
     };
   });
 }
+
+const sureFirst = (copies) => copies.toSorted((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
 
 /** A copy at `path` with every byte the same, all of it read at `read_whole_at`. */
 const wholeCopy = (path, read_whole_at) => ({ path, likeness: 'whole', read_whole_at, may_be_demo: false });

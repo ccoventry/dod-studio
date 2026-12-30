@@ -98,6 +98,9 @@ pub struct CompareReport {
     /// The demos that aren't what they were when they were last read, with no
     /// copy that is the same.
     pub went_bad: Vec<String>,
+    /// The copies that aren't what they were when they were last read, or can't
+    /// be read: another demo is no more backed up by one than before that read.
+    pub changed: Vec<String>,
     pub cancelled: bool,
     /// Why the job stopped before its last demo: no backup folder is there now.
     pub stopped: Option<String>,
@@ -257,7 +260,9 @@ pub(super) fn compare_demos_with(
         job.at.done_bytes = job.finished_bytes;
         (job.tools.progress)(&job.at);
         let compared = job.report.compared.len();
-        let troubles = |report: &CompareReport| report.went_bad.len() + report.failed.len();
+        let troubles = |report: &CompareReport| {
+            report.went_bad.len() + report.failed.len() + report.changed.len()
+        };
         let troubles_before = troubles(&job.report);
         match job.compare_one(demo, size) {
             Ok(()) => {}
@@ -387,6 +392,7 @@ impl CompareJob<'_, '_> {
         };
         let same = copies(Found::Same);
         let has_good_copy = !copies(Found::DemoWentBad).is_empty();
+        let unreadable = copies(Found::Unreadable);
         // One that is the same can have gone bad with it, or be made since.
         let are_all_read = ended.is_ok() && self.report.failed.len() == failed;
         let is_repaired = !same.is_empty() && are_all_read;
@@ -396,7 +402,27 @@ impl CompareJob<'_, '_> {
             same.iter().for_each(|copy| self.found_good(copy));
             self.found_good(path);
         }
+        for copy in &demo.copies {
+            let path = Path::new(copy);
+            if self.has_changed(path) || unreadable.iter().any(|u| u == path) {
+                self.note_changed(copy, compared);
+            }
+        }
         ended
+    }
+
+    /// What the demos before this one, whose results are the first `before`, were
+    /// told of `copy` was what it held at an earlier read.
+    fn note_changed(&mut self, copy: &str, before: usize) {
+        let report = &mut self.report;
+        if report.changed.iter().any(|changed| changed == copy) {
+            return;
+        }
+        report.changed.push(copy.to_owned());
+        let of_this_demo = report.compared.split_off(before);
+        let is_outdated = |c: &ComparedCopy| c.copy == copy && c.found == Found::Same;
+        report.compared.retain(|c| !is_outdated(c));
+        report.compared.extend(of_this_demo);
     }
 
     /// What `path` holds now is what a later read has to find.

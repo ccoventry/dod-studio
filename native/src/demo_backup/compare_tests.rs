@@ -1624,7 +1624,10 @@ fn a_demo_and_its_copy_replaced_one_after_the_other_are_a_backup() {
         assert_eq!(found(&read_again(&f, &pair)), [Found::DemoWentBad]);
         assert!(has_good_copy(&f.scan()));
         spoil(&copy, &new);
-        assert_eq!(f.scan().demos[0].copies[0].likeness, Likeness::Ends);
+        let checked = f.scan();
+        assert_eq!(checked.demos[0].copies[0].likeness, Likeness::Ends);
+        // With another byte in the middle only the compare can tell.
+        assert_eq!(has_good_copy(&checked), new == damaged());
         assert_eq!(found(&compare(&f, &pair)), [Found::Same]);
         let compared = f.scan();
         assert_eq!(verdict(&compared), (false, false, vec![]));
@@ -1683,4 +1686,59 @@ fn the_good_copy_of_two_bad_demos_is_read_once() {
     demos.iter().for_each(|demo| spoil(demo, &damaged()));
     demos.iter().for_each(|demo| read_elsewhere(&f, demo));
     assert_eq!(reads_of(&copy, &f, &pairs, false), 1);
+}
+
+/// `b` was backed up by what `copy` held, which only `a`'s compare reads anew.
+#[test]
+fn a_shared_copy_that_changed_is_named_and_saved_at_once() {
+    for (is_read_first, is_readable) in [(false, true), (true, true), (true, false)] {
+        let f = Folders::new("again_shared_changed");
+        let [a, b] = ["a", "b"].map(|n| f.write(&format!("demos/{n}.dem"), &long_demo(1)));
+        let last = f.write("demos/last.dem", &long_demo(3));
+        let copy = f.write("backup/a.dem", &long_demo(1));
+        let copy_of_last = f.write("backup/last.dem", &long_demo(3));
+        read_again(&f, &[&a, &b].map(|demo| with_copies(demo, &[&copy])));
+        spoil(&a, &damaged());
+        read_elsewhere(&f, &a);
+        spoil(&copy, &damaged());
+        let mut demos = vec![with_copies(&b, &[&copy]), with_copies(&a, &[&copy])];
+        if is_read_first {
+            demos.swap(0, 1);
+            demos.pop();
+        }
+        demos.push(with_copies(&last, &[&copy_of_last]));
+        let mut bad = bad_sector_in(&copy);
+        let mut likeness_by_then = None;
+        let read: &mut ReadFile<'_> = &mut |path, cancel, on_bytes| {
+            if path == last {
+                // As a Studio killed here leaves it.
+                let mut scan = f.scan().demos.into_iter();
+                let b = scan.find(|demo| demo.path == text(&b)).unwrap();
+                likeness_by_then = b.copies.first().map(|c| c.likeness);
+            }
+            match is_readable {
+                true => ReadWhole::from_drive(path, cancel, on_bytes),
+                false => bad(path, cancel, on_bytes),
+            }
+        };
+        let cancel = AtomicBool::new(false);
+        let job = (Answer::Apart, false);
+        let report = compare_job(
+            &f,
+            &demos,
+            job,
+            (&mut |_| false, read),
+            &cancel,
+            &mut |_| {},
+        );
+        assert_eq!(report.changed, [text(&copy)]);
+        assert!(report.compared.iter().all(|c| c.demo != text(&b)));
+        let of_a = if is_readable {
+            Found::Same
+        } else {
+            Found::Unreadable
+        };
+        assert_eq!(found(&report), [of_a, Found::Same]);
+        assert_ne!(likeness_by_then, Some(Likeness::Whole));
+    }
 }

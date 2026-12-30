@@ -364,6 +364,17 @@ describe('Read Backups Again', () => {
       .toBe('Compared in full in 1.0 s: 0 demos are backed up, 1 demo went bad, so keep any backup of it (see the list).');
   });
 
+  it('takes a copy that changed for no sure one of another demo', () => {
+    const sure = { path: 'G:\\b\\a.dem', likeness: 'whole', read_whole_at: 5 };
+    const other = { path: 'H:\\b\\a.dem', likeness: 'whole', read_whole_at: 6 };
+    const demos = [demo('a', [sure]), demo('b', [sure]), demo('c', [sure, other])];
+    const compared = [{ demo: 'a', copy: sure.path, found: 'same', read_whole_at: 9 }];
+    const report = { compared, failed: [], in_cloud: [], went_bad: [], changed: [sure.path] };
+    const [a, b, c] = afterCompare(demos, report);
+    expect([a, b, c].map(demoState)).toEqual(['whole', 'ends', 'whole']);
+    expect(c.copies.map((copy) => copy.path)).toEqual([other.path, sure.path]);
+  });
+
   it('names each file that was not read', () => {
     const [a] = afterCompare([demo('a', [early, late])], {
       compared: [], failed: [{ path: 'a', why: 'x is only in the cloud.' }, { path: 'a', why: 'y is in use.' }], in_cloud: [], cancelled: false, stopped: null,
