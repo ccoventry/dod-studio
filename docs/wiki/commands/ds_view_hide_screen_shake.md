@@ -1,4 +1,4 @@
-# No screen shake
+# Hide screen shake
 
 The screen no longer shakes from grenades going off nearby.
 

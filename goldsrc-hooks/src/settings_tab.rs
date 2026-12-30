@@ -254,9 +254,9 @@ pub const AREAS: &[Area] = &[
                 "POV demos: the red crosshair opens while the recorder runs.",
             ),
             check(
-                console_name!("hud_hide_voice_menus"),
-                "Hide the voice-command menus",
-                "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
+                console_name!("hud_hide_command_menus"),
+                "Hide the command and voice menus",
+                "hide the menus on X, C, V and B in POV demos.",
             ),
             check(
                 console_name!("hud_hide_mg_hint"),
@@ -312,7 +312,7 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("hud_overview_hide_speaker"),
-                "No speaker icons on the overview",
+                "Hide speaker icons on the overview",
                 "leave the speaker icon off the players on the overview map.",
             ),
         ],
@@ -334,13 +334,13 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("view_hide_headshot_red_screen"),
-                "No red screen on head hits",
-                "no red screen when the player is hit in the head.",
+                "Hide the red screen on head hits",
+                "hide the red screen when the player is hit in the head.",
             ),
             check(
                 console_name!("view_hide_screen_shake"),
-                "No screen shake",
-                "no screen shake from grenades going off nearby.",
+                "Hide screen shake",
+                "hide the screen shake from grenades going off nearby.",
             ),
             choice(
                 console_name!("view_show_own_blood"),

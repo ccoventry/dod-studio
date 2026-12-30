@@ -1,8 +1,8 @@
 /**
  * Every hook console name from before #555, with the name that replaced it
  * (the signed-off table on #555), then the `ds_` names renamed since
- * (`ds_hud_hide_hints`, #1819; `ds_view_use_cl_bob`, #1847). The new names put the area second
- * (`ds_hud_hide_scoreboard`), so they come from this table, not from a
+ * (`ds_hud_hide_hints`, #1819; `ds_view_use_cl_bob`, #1847; `ds_hud_hide_voice_menus`, #2511).
+ * The new names put the area second (`ds_hud_hide_scoreboard`), so they come from this table, not from a
  * prefix swap. A copy of `goldsrc-hooks/src/old_names.rs`, which the Rust
  * side shares; `console_renames.test.js` checks the two agree.
  */
@@ -40,7 +40,7 @@ export const OLD_NAMES = Object.freeze({
   dodstudio_hide_scoreboard: 'ds_hud_hide_scoreboard',
   dodstudio_hide_screen_shake: 'ds_view_hide_screen_shake',
   dodstudio_hide_spectator_bars: 'ds_spec_hide_bars',
-  dodstudio_hide_voice_menus: 'ds_hud_hide_voice_menus',
+  dodstudio_hide_voice_menus: 'ds_hud_hide_command_menus',
   dodstudio_hud_map_players: 'ds_hud_overview_players',
   dodstudio_hud_map_team_marker: 'ds_hud_overview_team_marker',
   dodstudio_mute_voice_commands: 'ds_sound_mute_voice_commands',
@@ -68,6 +68,7 @@ export const OLD_NAMES = Object.freeze({
   dodstudio_viewdemo_in_panel: 'ds_ui_viewdemo_in_panel',
   ds_hud_hide_hints: 'ds_hud_hide_mg_hint',
   ds_view_use_cl_bob: 'ds_view_follow_cl_bob',
+  ds_hud_hide_voice_menus: 'ds_hud_hide_command_menus',
 });
 
 /** The hook's console prefix before #555. */

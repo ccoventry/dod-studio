@@ -7,6 +7,7 @@
 use super::*;
 use crate::capture_engine::StopReason;
 use crate::capture_engine::processes::GameProcess;
+use crate::capture_engine::stall::FIRST_MARKER_DEADLINE;
 use crate::obs::log_tail::parse_marker;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -126,6 +127,7 @@ impl Rig {
                 batch_start: &self.start,
                 obs_mode,
                 hook_runs_batch: false,
+                clip_lengths: None,
                 reuse_game: None,
                 marker_rx: &self.marker_rx,
                 log_path: &self.log_path,
@@ -686,7 +688,7 @@ fn a_cancelled_batchs_echo_leaves_the_never_started_check_on() {
     assert!(still_waits(&watch), "another batch's echo was taken");
     assert_eq!(watch.clock, MarkerClock::default());
 
-    watch.hl_first_seen = Some(Instant::now() - FIRST_MARKER_DEADLINE - Duration::from_secs(1));
+    start_sent(&mut watch, FIRST_MARKER_DEADLINE + Duration::from_secs(1));
     assert!(watch.pass().is_break());
     let reason = watch.failure_reason.clone().unwrap_or_default();
     assert!(reason.starts_with("the demo never started"), "{reason}");
@@ -813,6 +815,288 @@ fn a_freeze_in_obs_mode_leaves_the_stall_clock_alone() {
         .unwrap();
     assert!(watch.pass().is_continue());
     assert_eq!(watch.clock, before);
+}
+
+/// What the hook says of a batch file it can't use: no demo is named, since
+/// it starts none.
+const REFUSAL: &str = "[dod-studio] BATCH_PROBLEM\tline 4: the time must be 0 or more";
+
+/// `watch` as a batch the hook runs in a game launched for it, its start
+/// sent `ago`.
+fn hook_batch_sent<'a>(
+    rig: &'a Rig,
+    procs: &FakeProcesses,
+    obs_mode: bool,
+    ago: Duration,
+) -> BatchWatch<'a> {
+    let mut watch = rig.watch(obs_mode, procs);
+    watch.io.hook_runs_batch = true;
+    watch.handoff = Some(GameHandoff::with_early(
+        vec!["ds_capture_batch away".into()],
+        vec!["ds_capture_batch start".into()],
+    ));
+    start_sent(&mut watch, ago);
+    watch
+}
+
+/// A batch the hook refuses ends on the pass that reads the refusal, in
+/// every mode, as a failure with the hook's words, and closes its game:
+/// nothing would ever follow, and the game would sit at its menu.
+#[test]
+fn a_batch_the_hook_refuses_ends_at_once_with_the_hooks_words() {
+    for obs_mode in [false, true] {
+        let rig = Rig::new("watch_pass_refused");
+        let procs = FakeProcesses::default();
+        procs.set(&[THEIRS, OURS]);
+        let mut watch = hook_batch_sent(&rig, &procs, obs_mode, Duration::from_secs(1));
+        assert!(watch.pass().is_continue());
+        rig.markers.send(piped(REFUSAL)).unwrap();
+        assert!(watch.pass().is_break(), "OBS mode {obs_mode}: goes on");
+        let reason = watch.failure_reason.clone().unwrap_or_default();
+        assert!(
+            reason.contains("line 4: the time must be 0 or more"),
+            "{reason}"
+        );
+        assert_eq!(procs.m().killed, [OURS.pid]);
+        assert!(!watch.game_closed);
+        // The failure says it; the page's list of skipped demos doesn't too.
+        assert!(rig.events.try_recv().is_err());
+    }
+}
+
+/// In a game that was already open, the refusal after the echo ends the
+/// batch and leaves that game open; one from before the echo is an earlier
+/// batch's and ends nothing.
+#[test]
+fn a_refusal_in_an_open_game_ends_only_its_own_batch() {
+    let rig = Rig::new("watch_pass_refused_open");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    watch.io.hook_runs_batch = true;
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    rig.markers.send(piped(REFUSAL)).unwrap();
+    rig.markers.send(piped(&own)).unwrap();
+    start_sent(&mut watch, Duration::ZERO);
+    assert!(watch.pass().is_continue(), "an earlier batch's refusal");
+    assert_eq!(watch.clock, MarkerClock::default());
+
+    rig.markers.send(piped(REFUSAL)).unwrap();
+    assert!(watch.pass().is_break());
+    let reason = watch.failure_reason.clone().unwrap_or_default();
+    assert!(reason.contains("line 4: the time must be 0"), "{reason}");
+    assert!(procs.m().killed.is_empty(), "the borrowed game was closed");
+}
+
+/// An open game that never echoes lets go of what it held as this batch's
+/// (#725): a refusal among it that was read before this batch's start went is
+/// still an earlier one's, and one read after it is this batch's.
+#[test]
+fn a_refusal_read_before_the_start_went_ends_nothing() {
+    let rig = Rig::new("watch_pass_refused_before_start");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    watch.io.hook_runs_batch = true;
+    rig.markers.send(piped(REFUSAL)).unwrap();
+    assert!(watch.pass().is_continue());
+    start_sent(&mut watch, Duration::ZERO);
+    rig.markers
+        .send(piped("[dod-studio] KILLFEED_LAYOUT\teven"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    first_lines_came(&mut watch, crate::game_handoff::ECHO_GRACE);
+    assert!(watch.pass().is_continue(), "an earlier batch's refusal");
+    assert_eq!(watch.clock, MarkerClock::default());
+
+    rig.markers.send(piped(REFUSAL)).unwrap();
+    assert!(watch.pass().is_break());
+}
+
+/// Once the batch's own markers came it runs, whatever file someone then
+/// asks the hook to start from the console: the hook refuses that one and
+/// goes on with the batch. A demo it skips ends nothing either.
+#[test]
+fn a_refusal_or_a_skipped_demo_while_the_batch_runs_ends_nothing() {
+    let rig = Rig::new("watch_pass_refused_running");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = hook_batch_sent(&rig, &procs, false, Duration::ZERO);
+    rig.markers
+        .send(piped(
+            "[dod-studio] BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing",
+        ))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(watch.clock.last_marker_at.is_some(), "the batch moves on");
+    rig.markers
+        .send(piped("[dod-studio] DEMO_START 2 2 1"))
+        .unwrap();
+    rig.markers.send(piped(REFUSAL)).unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.failure_reason, None);
+}
+
+/// A patched batch isn't the hook's to refuse: a refusal in its game is
+/// about something else, and leaves the check for a demo that never starts on.
+#[test]
+fn a_refusal_in_a_patched_batchs_game_ends_nothing() {
+    let rig = Rig::new("watch_pass_refused_patched");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = hook_batch_sent(&rig, &procs, false, Duration::ZERO);
+    watch.io.hook_runs_batch = false;
+    rig.markers.send(piped(REFUSAL)).unwrap();
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.clock, MarkerClock::default());
+}
+
+/// What the hook says of the demo's data, the kill feed's layout or a review
+/// that was open, before the batch's own first marker, is no sign that the
+/// batch moves: a demo that never starts still ends it (#1214).
+#[test]
+fn news_before_the_first_marker_leaves_the_never_started_check_on() {
+    for news in [
+        "[dod-studio] KILLFEED_LAYOUT\teven",
+        "[dod-studio] DEMO_DAMAGED\t\tmessage_too_big",
+        "[dod-studio] DEMO_ENTITY_LIMIT\t12.00\tentity_limit\tC:\\x y\\a.dem",
+        "[dod-studio] REVIEW_END\tstopped",
+        "[dod-studio] REVIEW\tC:/d/a.dem\t4\tyes\t1\t2",
+    ] {
+        let rig = Rig::new("watch_pass_news_first");
+        std::fs::write(&rig.log_path, b"the game's startup lines").unwrap();
+        let procs = FakeProcesses::default();
+        procs.set(&[THEIRS, OURS]);
+        let mut watch = rig.watch(false, &procs);
+        rig.markers.send(piped(news)).unwrap();
+        assert!(watch.pass().is_continue());
+        assert_eq!(watch.clock, MarkerClock::default(), "{news}");
+        watch.hl_first_seen = Some(Instant::now() - FIRST_MARKER_DEADLINE - Duration::from_secs(1));
+        assert!(watch.pass().is_break(), "{news}");
+        let reason = watch.failure_reason.clone().unwrap_or_default();
+        assert!(reason.starts_with("the demo never started"), "{reason}");
+    }
+}
+
+/// A review the batch's early lines stopped says so in the same game: read
+/// ahead of the hook's refusal, it doesn't pass for a batch that runs.
+#[test]
+fn a_reviews_last_word_does_not_hide_the_refusal_after_it() {
+    let rig = Rig::new("watch_pass_review_then_refused");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = hook_batch_sent(&rig, &procs, false, Duration::ZERO);
+    for line in [
+        "[dod-studio] REVIEW_END\tstopped",
+        "[dod-studio] REVIEW_REFUSED\tviewdemo",
+        REFUSAL,
+    ] {
+        rig.markers.send(piped(line)).unwrap();
+    }
+    assert!(watch.pass().is_break());
+}
+
+/// The time a game takes to come up is not the demo's: with no marker yet the
+/// count starts when the batch was sent to the game, so the hook's own three
+/// minutes for a load always run out first. Until it was sent there is
+/// nothing to count: the handoff has a limit of its own.
+#[test]
+fn a_slow_start_and_a_slow_load_are_not_a_demo_that_never_started() {
+    for (obs_mode, deadline) in [(false, 240), (true, 300)] {
+        let rig = Rig::new("watch_pass_slow_start");
+        std::fs::write(&rig.log_path, b"the game's startup lines").unwrap();
+        let procs = FakeProcesses::default();
+        procs.set(&[THEIRS, OURS]);
+        let mut watch = hook_batch_sent(&rig, &procs, obs_mode, Duration::from_secs(170));
+        watch.hl_first_seen = Some(Instant::now() - Duration::from_secs(deadline + 1));
+        rig.markers
+            .send(piped("[dod-studio] KILLFEED_LAYOUT\teven"))
+            .unwrap();
+        assert!(watch.pass().is_continue(), "OBS mode {obs_mode}: ended");
+
+        start_sent(&mut watch, Duration::from_secs(deadline + 1));
+        assert!(watch.pass().is_break(), "OBS mode {obs_mode}: goes on");
+        let reason = watch.failure_reason.clone().unwrap_or_default();
+        assert!(reason.starts_with("the demo never started"), "{reason}");
+    }
+
+    let rig = Rig::new("watch_pass_start_not_sent");
+    std::fs::write(&rig.log_path, b"the game's startup lines").unwrap();
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    watch.hl_first_seen = Some(Instant::now() - FIRST_MARKER_DEADLINE * 2);
+    assert!(watch.pass().is_continue(), "ended before the start went");
+}
+
+/// OBS mode, a clip planned to record for 7 minutes: the hook echoes nothing
+/// until its stop, so the stall check waits the clip out and then its usual
+/// 5 minutes. Once the clip has stopped, or for a clip of unknown length,
+/// the 5 minutes are all there is.
+#[test]
+fn a_long_obs_clip_is_not_called_a_stall_while_it_records() {
+    let rig = Rig::new("watch_pass_long_clip");
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let lengths = [
+        (900, Duration::from_secs(420)),
+        (90_000, Duration::from_secs(8)),
+    ]
+    .into();
+    let silent_for = |watch: &mut BatchWatch, secs: u64| {
+        watch.clock.last_marker_at = Some(Instant::now() - Duration::from_secs(secs));
+    };
+    let send = |line: &str| rig.markers.send(piped(line)).unwrap();
+    let mut watch = rig.watch(true, &procs);
+    watch.io.clip_lengths = Some(&lengths);
+    send("[dod-studio] START_RECORD - Tick 900");
+    assert!(watch.pass().is_continue());
+    for secs in [715, 301, 419] {
+        silent_for(&mut watch, secs);
+        assert!(watch.pass().is_continue(), "ended {secs} s into the clip");
+    }
+    // A Scheduled Command's echo inside the clip leaves the rest of it.
+    send("[dod-studio] CUSTOM_CMD1_BEFORE - Tick 950");
+    assert!(watch.pass().is_continue());
+    silent_for(&mut watch, 418);
+    assert!(watch.pass().is_continue());
+    // The clip's own silence doesn't widen the deadline after it.
+    send("[dod-studio] STOP_RECORD - Tick 43000");
+    assert!(watch.pass().is_continue());
+    assert!(watch.clock.longest_gap < Duration::from_secs(1));
+    silent_for(&mut watch, 301);
+    assert!(watch.pass().is_break(), "nothing records any more");
+
+    // Neither does a clip whose demo stopped: the hook skips the demo and
+    // sends no STOP_RECORD.
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(true, &procs);
+    watch.io.clip_lengths = Some(&lengths);
+    send("[dod-studio] START_RECORD - Tick 900");
+    send("[dod-studio] BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing");
+    assert!(watch.pass().is_continue());
+    silent_for(&mut watch, 301);
+    assert!(watch.pass().is_break(), "the skipped demo's clip is over");
+
+    for tick in [900, 90_000, 5] {
+        procs.set(&[THEIRS, OURS]);
+        let mut watch = rig.watch(true, &procs);
+        watch.io.clip_lengths = Some(&lengths);
+        send(&format!("[dod-studio] START_RECORD - Tick {tick}"));
+        assert!(watch.pass().is_continue());
+        silent_for(&mut watch, 721);
+        assert!(watch.pass().is_break(), "tick {tick}: a stall in the clip");
+        let reason = watch.failure_reason.clone().unwrap_or_default();
+        assert!(
+            reason.starts_with("the batch stopped progressing"),
+            "{reason}"
+        );
+    }
 }
 
 /// Cancel is checked on every pass, and ends only the batch's own game: the

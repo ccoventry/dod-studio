@@ -23,7 +23,7 @@ fn main() {
     let scan = cfg_scan::scan(&dir);
     println!(
         "{}",
-        messages::cfgs_folder_and_count(dir.display(), scan.files_read())
+        messages::cfgs_folder_and_count(dir.display(), scan.files_read)
     );
 
     let effective = scan.effective_settings();

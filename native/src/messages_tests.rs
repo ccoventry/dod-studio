@@ -195,7 +195,7 @@ fn obs_session_messages_match_their_original_inline_text() {
 #[test]
 fn obs_log_lines_match_their_original_inline_text() {
     assert_eq!(
-        obs_profile_switched("[DoD-Studio]"),
+        obs_setup::profile_switched("[DoD-Studio]"),
         "🎬 **OBS** — switched to profile `[DoD-Studio]` (restored afterwards)."
     );
     assert_eq!(
@@ -368,7 +368,11 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         demo_split::map_read_back_as_other_maps(2, "dod_anzio", 0),
-        "map 2 (dod_anzio) read back as 0 maps; nothing more was written"
+        "map 2 (dod_anzio) read back as 0 maps; it was not saved"
+    );
+    assert_eq!(
+        demo_split::still_written(&["a.dem".into(), "b.dem".into()]),
+        " (still written: a.dem, b.dem)"
     );
     assert_eq!(player_origins::parse_failed("x"), "parse: x");
     assert_eq!(

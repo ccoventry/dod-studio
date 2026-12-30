@@ -362,19 +362,19 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_crosshair_follow_dynamic: POV demos: the red crosshair opens while the recorder runs."
 	}
-	"cvar_ds_hud_hide_voice_menus"
+	"cvar_ds_hud_hide_command_menus"
 	{
 		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_hud_hide_voice_menus"
+		"fieldName"		"cvar_ds_hud_hide_command_menus"
 		"xpos"		"262"
 		"ypos"		"300"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Hide the voice-command menus"
+		"labelText"		"Hide the command and voice menus"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_hide_voice_menus: hide the numbered voice-command and hand-signal menus a POV demo's player opened."
+		"helptext"		"ds_hud_hide_command_menus: hide the menus on X, C, V and B in POV demos."
 	}
 	"cvar_ds_hud_hide_mg_hint"
 	{
@@ -552,7 +552,7 @@
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"No speaker icons on the overview"
+		"labelText"		"Hide speaker icons on the overview"
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_overview_hide_speaker: leave the speaker icon off the players on the overview map."
 	}
@@ -607,9 +607,9 @@
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"No red screen on head hits"
+		"labelText"		"Hide the red screen on head hits"
 		"textAlignment"		"west"
-		"helptext"		"ds_view_hide_headshot_red_screen: no red screen when the player is hit in the head."
+		"helptext"		"ds_view_hide_headshot_red_screen: hide the red screen when the player is hit in the head."
 	}
 	"cvar_ds_view_hide_screen_shake"
 	{
@@ -621,9 +621,9 @@
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"No screen shake"
+		"labelText"		"Hide screen shake"
 		"textAlignment"		"west"
-		"helptext"		"ds_view_hide_screen_shake: no screen shake from grenades going off nearby."
+		"helptext"		"ds_view_hide_screen_shake: hide the screen shake from grenades going off nearby."
 	}
 	"label_ds_view_show_own_blood"
 	{

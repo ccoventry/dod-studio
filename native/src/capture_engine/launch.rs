@@ -334,9 +334,8 @@ mod tests {
     fn batch(reuse_game: Option<u32>) -> RuntimeBatch {
         RuntimeBatch {
             file: PathBuf::from("D:/batch.txt"),
-            source_copies: Vec::new(),
-            other_drives_in_place: false,
             reuse_game,
+            ..RuntimeBatch::default()
         }
     }
 
