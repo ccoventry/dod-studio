@@ -315,6 +315,13 @@ pub fn demo_went_bad(copy: impl Display, read_at: Option<u64>, is_a_backup: bool
     )
 }
 
+/// Of the copy of a demo that went bad.
+pub fn copy_went_bad_too(copy: impl Display) -> String {
+    format!(
+        "{copy} is not what it was when Studio compared it before either: don't copy it over the demo."
+    )
+}
+
 /// The day of `at`, in seconds since 1970, on this PC's clock.
 fn day(at: u64) -> Option<String> {
     let at = chrono::DateTime::from_timestamp(i64::try_from(at).ok()?, 0)?;

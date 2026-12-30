@@ -98,8 +98,8 @@ export const BACKUPS_STRINGS = {
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
     WENT_BAD_TITLE: 'This demo is not what it was when Studio compared it before, so its old copies don\'t match it any more. The line beside it says what to do.',
-    // `on` is the day the copy was last read, or '' when that isn't known.
-    comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same. Check Backups sees when a file's size, date, start or end changed since, but not damage in its middle: Read Backups Again finds that.`,
+    // `on` is the day up to which that is known, or '' when that isn't known.
+    comparedWhole: (on) => `Every byte of the copy was the same${on ? ` as of ${on}` : ''}. Check Backups sees when a file's size, date, start or end changed since, but not damage in its middle: Read Backups Again finds that.`,
     // Under "Backed up": that is known of the day of the last full read, no later.
     asOf: (on) => `as of ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',

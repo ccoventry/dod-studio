@@ -1890,6 +1890,7 @@ fn a_hard_link_to_a_bad_demo_is_no_good_copy_of_it() {
     );
     let good_files = |scan: Scan| {
         let files = scan.demos.into_iter().flat_map(|demo| demo.no_backup);
+        let files = files.filter(|c| c.is_good);
         let files: Vec<_> = files.map(|c| (c.path, c.is_good, c.is_elsewhere)).collect();
         files
     };
@@ -1980,6 +1981,9 @@ fn a_good_copy_of_a_bad_demo_that_went_bad_too_is_no_longer_named() {
     worse[1024 * 1024 + 9] ^= 1;
     spoil(&copy, &worse);
     assert_eq!(good(compare_and_check(&f, pair(), true)), (true, false));
+    // And a check alone goes on saying so.
+    let too = messages::copy_went_bad_too(copy.display());
+    assert_eq!(told(&f.scan()), [too]);
 }
 
 /// The copy was made by hand long after the demo was last read, and compared

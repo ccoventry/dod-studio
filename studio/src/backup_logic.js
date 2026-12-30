@@ -269,12 +269,11 @@ export function afterCompareJob(demos, report) {
     const row = byPath.get(demo.path);
     if (!row) return demo;
     const has = (list, path) => list.some((c) => c.path === path);
-    // The check doesn't know why a file couldn't be read, or, of a demo that went
-    // bad, that a copy did too. One that an alike demo's turn did read counts.
+    // The check doesn't know why a file couldn't be read; one that an alike
+    // demo's turn did read counts.
     const only = {
       unreadable: (c) => !has(demo.copies.filter((copy) => copy.likeness === 'whole'), c.path),
       the_demo: () => true,
-      different: (c) => demo.went_bad && !has(demo.no_backup, c.path),
     };
     const told = (row.no_backup ?? []).filter((c) => only[c.found]?.(c));
     const isTold = (copy) => has(told, copy.path);

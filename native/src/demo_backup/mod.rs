@@ -163,6 +163,7 @@ impl NoBackup {
         let why = match file.damaged {
             Damaged::Demo => messages::demo_went_bad(path, file.read_at, !is_elsewhere),
             Damaged::File => messages::copy_went_bad(path),
+            Damaged::Both => messages::copy_went_bad_too(path),
             Damaged::Either => messages::differs_in_the_middle(path),
         };
         Self {

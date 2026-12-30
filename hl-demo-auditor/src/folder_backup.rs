@@ -80,6 +80,7 @@ pub struct DifferentFile {
 pub enum Damaged {
     Demo,
     File,
+    Both,
     /// They never were, as far as is known: either can be.
     Either,
 }
@@ -478,6 +479,8 @@ fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
     let starts_and_ends_alike = have_the_same_ends(&demo.contents, &file.contents);
     let damaged = if demo.went_bad && demo.was == Some(held) {
         Damaged::Demo
+    } else if demo.went_bad && file.went_bad && demo.was == file.was {
+        Damaged::Both
     } else if of_demo.is_none_or(|of_demo| of_demo == held) {
         return None;
     } else if file.was == of_demo {

@@ -50,10 +50,10 @@ describe('a demo\'s state (#1331)', () => {
   });
 
   it('says which copies were compared whole', () => {
-    expect(stateTitle(demo('a', [bySize, whole]))).toMatch(/^Compared in full: every byte of the copy was the same\. .* not damage in its middle/);
+    expect(stateTitle(demo('a', [bySize, whole]))).toMatch(/^Every byte of the copy was the same\. .* not damage in its middle/);
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
     const day = new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toContain(`Compared in full on ${day}: every`);
+    expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toContain(`Every byte of the copy was the same as of ${day}. `);
     expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
   });
@@ -198,7 +198,7 @@ describe('Compare in Full', () => {
     expect(all.copies.map((c) => copyNote(all, c))).toEqual(['', 'Not compared in full', 'Matched by size only', 'May be this demo itself']);
     expect(copyNote(demo('a', [ends]), ends)).toBe('');
     // The doubtful one's day is no word on the demo.
-    expect(stateTitle(demo('a', [{ ...itself, read_whole_at: 9 }, whole]))).toMatch(/^Compared in full: every byte/);
+    expect(stateTitle(demo('a', [{ ...itself, read_whole_at: 9 }, whole]))).toMatch(/^Every byte of the copy was the same\. /);
   });
 
   it('says what came of the job, however it ended', () => {
@@ -371,8 +371,8 @@ describe('Read Backups Again', () => {
     expect([demoState(read), whys(read)]).toEqual(['whole', []]);
     // Both went bad, each its own way; and backing it up would download it.
     const both = { compared: [{ demo: 'a', copy: ends.path, found: 'different', why: 'Keep both.' }], failed: [], in_cloud: ['a'], went_bad: ['a'] };
-    const [bad] = afterCompareJob([demo('a', [ends])], { ...both, checked: { demos: [demo('a', [ends], { went_bad: true, no_backup: [] })] } });
-    expect([whys(bad), bad.copies, bad.in_cloud]).toEqual([['Keep both.'], [], true]);
+    const [bad] = afterCompareJob([demo('a', [ends])], { ...both, checked: { demos: [demo('a', [ends], { went_bad: true, no_backup: [{ path: ends.path, why: 'So did this.' }] })] } });
+    expect([whys(bad), bad.copies, bad.in_cloud]).toEqual([['So did this.'], [ends], true]);
     expect(afterCompareJob(before, report)).toEqual(afterCompare(before, report));
   });
 
