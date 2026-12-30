@@ -728,6 +728,12 @@ test('each take has its own Render, which says what it does', async ({ page }) =
   await expect(press.nth(1)).toHaveText('Cancel render');
   await press.nth(1).click();
   await expect.poll(async () => (await calls(page, 'cancel_render_job')).length).toBe(1);
+  // Deleted while the clip is open, it has none any more. The focus stays with the take.
+  await page.evaluate(() => { window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: !/take000[17]$/.test(folder), renders: [] })); });
+  await sendJobs(page, []);
+  await expect(status).toHaveText('Take deleted');
+  await expect(press.nth(1)).toBeHidden();
+  await expect(takes.nth(1).locator('.clip-takes-made')).toBeFocused();
 });
 
 test('an open clip captures again from beside its takes, with the settings it says', async ({ page }) => {

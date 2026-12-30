@@ -111,8 +111,8 @@ function buildTags(streak) {
 }
 
 /** Every take and render the clip had (capture_history.js, clip_takes_table.js), drawn again
- *  when a render starts or ends, and when the take goes. `getKeys()` are its takes now; `onLostFocus()` runs when
- *  the button that had the focus is gone with its take. */
+ *  when a render starts or ends, and when the take goes. `getKeys()` are its takes now;
+ *  `onLostFocus()` runs when the button that had the focus is gone with its take. */
 function buildTakes({ demo, streak }, { history, table, listState, getTakeIndex, getKeys, captureItem, onLostFocus }) {
   const node = el('div', 'clip-takes');
   const again = buildCaptureAgain(captureItem);
