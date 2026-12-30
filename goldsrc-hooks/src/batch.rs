@@ -671,8 +671,8 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
-                let (why, stop) =
-                    timed_out(seen_loading, clock.is_some(), crate::fast_load::pace());
+                let read = crate::demo_seek::player_reads(clock.as_ref());
+                let (why, stop) = timed_out(seen_loading, read, crate::fast_load::pace());
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).
                 if stop {

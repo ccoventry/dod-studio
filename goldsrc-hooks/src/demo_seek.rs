@@ -909,6 +909,13 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// Whether the hook can read this game's demo player, with `clock` what
+/// [`clock`] just answered: before the session's first demo the player is
+/// there and has no clock yet.
+pub(crate) fn player_reads(clock: Option<&Clock>) -> bool {
+    clock.is_some() || player_object().is_some()
+}
+
 /// The demo player and its engine build, or why none is to be trusted.
 #[cfg(target_arch = "x86")]
 pub(crate) use player::find as player_and_build;
