@@ -63,6 +63,17 @@ class WatchTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
+    def test_a_first_look_without_an_answer_is_said_after_the_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "popups.log"
+            with mock.patch.object(pl, "Desktop"), mock.patch.object(pl, "os", SimpleNamespace(name="nt")), \
+                    mock.patch.object(pl, "running_console_programs", return_value=None), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                pl.Desktop.return_value.visible_windows.return_value = {}
+                self.assertEqual(pl.main(["0", str(log)]), 0)
+            lines = [line.split("  ", 1)[1] for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(lines[1:], [pl.NO_ANSWER, "end"])
+
     def test_what_starts_after_the_start_line_is_logged(self):
         """The first look at both is over before `start` is written."""
         with tempfile.TemporaryDirectory() as folder:
