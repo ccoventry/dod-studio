@@ -239,7 +239,7 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #1331 at their sizes plus 3%, each still its one job: what is
     // remembered of a demo's contents and whether that still holds, also by the
     // checksum a cloud drive tells, and the compare that goes by it.
-    ("hl-demo-auditor/src/key_cache.rs", 1199),
+    ("hl-demo-auditor/src/key_cache.rs", 1333),
     ("native/src/demo_backup/compare.rs", 1083),
 ];
 

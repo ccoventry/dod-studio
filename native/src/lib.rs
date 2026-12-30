@@ -6,6 +6,10 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
+use analysed_checksums::{AnalysedDemo, BeforeRead};
+
+/// The checksums of the demos it analyses, for comparing backups (#1331).
+mod analysed_checksums;
 mod cache_root;
 pub mod patch;
 
@@ -163,6 +167,11 @@ fn run_analyzer_decoding<F>(
 where
     F: FnMut(usize, usize),
 {
+    let bytes = read_demo(demo_path)?;
+    analyse(demo_path, &bytes, sounds, progress_cb)
+}
+
+fn read_demo(demo_path: &PathBuf) -> Result<Vec<u8>, String> {
     let mut file = fs::OpenOptions::new()
         .read(true)
         .open(demo_path)
@@ -172,8 +181,38 @@ where
 
     file.read_to_end(&mut bytes)
         .map_err(|e| messages::demo_files::analysis_could_not_read(demo_path.display(), e))?;
+    Ok(bytes)
+}
 
-    let analysis = Analysis::try_from_bytes_decoding(bytes.as_slice(), sounds, progress_cb)?;
+/// Runs `work` here with `extra` beside it on a thread of its own, so that
+/// `extra` costs no time where the PC has a processor core to spare. `None` for it
+/// when the system has no thread to give.
+fn beside<T, E: Send>(
+    work: impl FnOnce() -> T,
+    extra: impl FnOnce() -> Option<E> + Send,
+) -> (T, Option<E>) {
+    std::thread::scope(|scope| {
+        let extra = std::thread::Builder::new().spawn_scoped(scope, extra);
+        let done = work();
+        let extra = extra.ok().and_then(|extra| {
+            let found = extra.join();
+            found.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (done, extra)
+    })
+}
+
+/// The analysis of the demo at `demo_path`, whose `bytes` are all of it.
+fn analyse<F>(
+    demo_path: &std::path::Path,
+    bytes: &[u8],
+    sounds: analysis::Sounds,
+    progress_cb: F,
+) -> Result<(FileInfo, Analysis), String>
+where
+    F: FnMut(usize, usize),
+{
+    let analysis = Analysis::try_from_bytes_decoding(bytes, sounds, progress_cb)?;
     let file_info = FileInfo::of(demo_path)?;
 
     Ok((file_info, analysis))
@@ -216,6 +255,7 @@ where
     run_analyzer_cached_in(
         &analyzer_cache_root(),
         &patch::entity_counts::EntityCounts::studio(),
+        &analysed_checksums::keep,
         demo_path,
         sounds,
         progress_cb,
@@ -225,10 +265,12 @@ where
 /// [`run_analyzer_cached_decoding`] with its cache at `root`. A miss reads the
 /// whole demo, so its entity count is kept in `counts` too, and a review of
 /// the demo needn't read it again (#1962). A hit keeps none: an entry's stamp
-/// is too loose to vouch for one (`patch::entity_counts`).
+/// is too loose to vouch for one (`patch::entity_counts`). `keep_checksums` is
+/// given those of what a miss read.
 fn run_analyzer_cached_in<F>(
     root: &std::path::Path,
     counts: &patch::entity_counts::EntityCounts,
+    keep_checksums: &dyn Fn(AnalysedDemo),
     demo_path: &PathBuf,
     sounds: analysis::Sounds,
     progress_cb: F,
@@ -243,12 +285,22 @@ where
     {
         return Ok((file_info, analysis, true));
     }
-    let before_read = patch::entity_counts::FileId::of(demo_path);
+    let before_read = BeforeRead::of(demo_path);
     // Taken before the read, so a file finished meanwhile isn't cached with
     // the analysis of its first part (#1971).
     let read_stamp = analysis::cache::read_stamp(demo_path);
-    let (file_info, analysis) = run_analyzer_decoding(demo_path, sounds, progress_cb)?;
-    counts.keep_analysed(demo_path, before_read.as_ref(), &analysis.demo_info);
+    let bytes = read_demo(demo_path)?;
+    let checksums = || AnalysedDemo::of(demo_path, &before_read, &bytes);
+    let (analysed, checksums) = beside(
+        || analyse(demo_path, &bytes, sounds, progress_cb),
+        checksums,
+    );
+    let (file_info, analysis) = analysed?;
+    counts.keep_analysed(demo_path, before_read.id.as_ref(), &analysis.demo_info);
+    if let Some(demo) = checksums {
+        keep_checksums(demo);
+    }
+    drop(bytes);
     if let Some(before) = read_stamp {
         let read = analysis::cache::DemoRead {
             before,
@@ -928,6 +980,7 @@ mod analyzer_cache_tests {
         run_analyzer_cached_in(
             &dir.join("cache"),
             &counts,
+            &|_| (),
             demo,
             analysis::Sounds::Skip,
             |_, _| {
@@ -964,21 +1017,67 @@ mod analyzer_cache_tests {
         let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
         let ran = std::cell::Cell::new(false);
         let root = dir.join("cache");
-        let (_, half, from_cache) =
-            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| {
+        let (_, half, from_cache) = run_analyzer_cached_in(
+            &root,
+            &counts,
+            &|_| (),
+            &demo,
+            analysis::Sounds::Skip,
+            |_, _| {
                 if !ran.replace(true) {
                     finish();
                 }
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert!(!from_cache);
         assert!(half.demo_info.damage.is_some(), "the half was read");
         assert!(analysis::cache::load(&root, &demo).is_none());
-        let (_, read_again, from_cache) =
-            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
-                .unwrap();
+        let (_, read_again, from_cache) = run_analyzer_cached_in(
+            &root,
+            &counts,
+            &|_| (),
+            &demo,
+            analysis::Sounds::Skip,
+            |_, _| (),
+        )
+        .unwrap();
         assert!(!from_cache);
         assert!(read_again.demo_info.damage.is_none());
+    }
+
+    /// One after the other, the scan of a big demo folder took a fifth longer.
+    #[test]
+    fn what_runs_beside_the_analysis_does_not_wait_for_it() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let wait = std::time::Duration::from_secs(60);
+        let extra = || {
+            tell.send(()).unwrap();
+            Some(1)
+        };
+        let done = beside(move || told.recv_timeout(wait).is_ok(), extra);
+        assert_eq!(done, (true, Some(1)));
+        assert_eq!(beside(|| 2, || None::<u8>), (2, None));
+    }
+
+    /// #1331: a compare with the demo's backups needn't read it again.
+    #[test]
+    fn an_analysis_that_reads_the_demo_gives_its_checksums_and_a_cached_one_none() {
+        let dir = Scratch::new("analysis_gives_checksums");
+        let demo = dir.join("a.dem");
+        fs::write(&demo, test_support::ci_fixture()).unwrap();
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let kept = std::cell::RefCell::new(Vec::new());
+        let run = |root: &str| {
+            let keep = |demo| kept.borrow_mut().push(demo);
+            let skip = analysis::Sounds::Skip;
+            run_analyzer_cached_in(&dir.join(root), &counts, &keep, &demo, skip, |_, _| ()).unwrap()
+        };
+        run("cache");
+        run("cache");
+        assert_eq!(kept.borrow().len(), 1);
+        run("another cache");
+        assert_eq!(kept.borrow().len(), 2);
     }
 
     #[test]
@@ -1012,8 +1111,15 @@ mod analyzer_cache_tests {
         let root = dir.join("cache");
         let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
         let run = || {
-            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
-                .unwrap()
+            run_analyzer_cached_in(
+                &root,
+                &counts,
+                &|_| (),
+                &demo,
+                analysis::Sounds::Skip,
+                |_, _| (),
+            )
+            .unwrap()
         };
         let (file_info, mut stale, _) = run();
         assert!(stale.demo_info.damage.is_some());
@@ -1039,8 +1145,15 @@ mod analyzer_cache_tests {
         let root = dir.join("cache");
         let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
         let run = || {
-            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
-                .unwrap()
+            run_analyzer_cached_in(
+                &root,
+                &counts,
+                &|_| (),
+                &demo,
+                analysis::Sounds::Skip,
+                |_, _| (),
+            )
+            .unwrap()
         };
         let (file_info, first, _) = run();
         let read = analysis::cache::DemoRead::now(&demo, &file_info).unwrap();
@@ -1077,8 +1190,15 @@ mod analyzer_cache_tests {
         let root = dir.join("cache");
         let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
         let run = || {
-            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
-                .unwrap()
+            run_analyzer_cached_in(
+                &root,
+                &counts,
+                &|_| (),
+                &demo,
+                analysis::Sounds::Skip,
+                |_, _| (),
+            )
+            .unwrap()
         };
         let (_, first_part, _) = run();
         assert!(
@@ -1121,9 +1241,15 @@ mod analyzer_cache_tests {
         let idle = std::time::SystemTime::now() - STALE_CACHE_AGE - STALE_CACHE_AGE;
         filetime::set_file_mtime(&old, filetime::FileTime::from_system_time(idle)).unwrap();
         let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
-        let (_, _, from_cache) =
-            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
-                .unwrap();
+        let (_, _, from_cache) = run_analyzer_cached_in(
+            &root,
+            &counts,
+            &|_| (),
+            &demo,
+            analysis::Sounds::Skip,
+            |_, _| (),
+        )
+        .unwrap();
         assert!(from_cache);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while old.exists() && std::time::Instant::now() < deadline {

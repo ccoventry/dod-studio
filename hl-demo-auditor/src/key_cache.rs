@@ -16,6 +16,7 @@
 //! that file is known to be gone, to have changed or to be unreadable, and a
 //! file of this cache that can't be read is never written over.
 
+use crate::save_lock;
 use crate::volumes::Volumes;
 use crate::{ContentHashes, Md5, Stamp, ZipDemoEntry, canonical_unopened};
 use lock_recover::lock_or_recover;
@@ -85,6 +86,21 @@ pub struct KeyEntry {
     /// of, or [`KNEW_ALL`]: this one is newer. Not kept in the file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     knew: Vec<u64>,
+    /// What an analysis found that had all of the demo in memory anyway. Never of
+    /// other contents than `full`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysed: Option<Analysed>,
+}
+
+/// The whole-file hashes of a demo from the bytes it was analysed from. Kept
+/// apart from [`KeyEntry::full`], which proves a backup: Windows may have had
+/// those bytes in memory still, from writing the file, so they say what the demo
+/// holds, but not that a backup can be read from its drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Analysed {
+    /// As [`KeyEntry::full`].
+    pub full: u64,
+    pub md5: Md5,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -113,6 +129,32 @@ impl KeyEntry {
         self.was.or(self.full.filter(|_| self.is_good))
     }
 
+    /// The hash of all of a demo that backups are looked for. Never for the
+    /// backup itself ([`Analysed`]).
+    pub fn full_of_demo(&self) -> Option<u64> {
+        self.full.or(self.analysed.map(|a| a.full))
+    }
+
+    /// The MD5 of such a demo.
+    pub fn md5_of_demo(&self) -> Option<Md5> {
+        self.md5.or(self.analysed.map(|a| a.md5))
+    }
+
+    /// The MD5 of [`Self::held_before`], as far as is known.
+    pub fn md5_held_before(&self) -> Option<Md5> {
+        let held = self.held_before()?;
+        let is_of = |full: Option<u64>| full == Some(held);
+        let analysed = self.analysed.filter(|a| is_of(Some(a.full)));
+        self.md5
+            .filter(|_| is_of(self.full))
+            .or(analysed.map(|a| a.md5))
+    }
+
+    /// Whether an analysis is all that found something of its contents.
+    fn is_only_analysed(&self) -> bool {
+        self.analysed.is_some() && self.full.is_none() && !self.went_bad
+    }
+
     /// Whether anything was found of its contents.
     fn has_finding(&self) -> bool {
         self.finding != 0 || self.full.is_some()
@@ -132,6 +174,7 @@ impl KeyEntry {
             tail: None,
             full: None,
             md5: None,
+            analysed: None,
             // One with no name is told from what is found later by its time.
             full_at: self.full_at.filter(|_| self.finding == 0),
             was: self.held_before(),
@@ -161,18 +204,21 @@ impl KeyEntry {
         let heads = own_head.zip(old.known_head());
         let has_other_ends = heads.is_some_and(|(a, b)| a != b) || differs;
         let copy_of = self.copy_of.take().or_else(|| old.copy_of.clone());
+        let analysed = [self.analysed, old.analysed];
+        let is_good_by = |a: &Self, read: &Self| a.is_analysis_of(read) && a.was == read.full;
+        let is_good = is_good_by(self, old) || is_good_by(old, self);
         let tail = self.tail.or(old.tail).filter(|_| !has_other_ends);
         if !self.has_finding() && has_other_ends {
             if old.has_finding() {
                 self.replace_contents_of(old);
             }
-        } else if !self.has_finding() || self.is_older_finding(old) {
+        } else if !self.has_finding() || self.is_older_than(old) || self.is_analysis_of(old) {
             *self = Self {
                 tail: tail.or(old.tail),
                 ..old.clone()
             };
         } else {
-            if !self.knew_of(old) {
+            if !self.knew_of(old) && !old.is_analysis_of(self) {
                 self.settle_with(old);
             }
             // The end goes with the contents, also when they were forgotten.
@@ -181,8 +227,21 @@ impl KeyEntry {
                 self.md5 = self.md5.or(old.md5.filter(|_| old.full == self.full));
             }
         }
+        // Of a file that was read, what any analysis found of the same contents.
+        let is_of_full = |a: &Analysed| self.full == Some(a.full);
+        self.analysed = self
+            .analysed
+            .or(analysed.into_iter().flatten().find(is_of_full));
+        if is_good {
+            (self.is_good, self.was, self.went_bad) = (true, None, false);
+        }
         self.copy_of = copy_of;
         self.head = self.known_head().or(own_head).unwrap_or(old.head);
+    }
+
+    /// Whether all it says is what `other`, by a read, says too.
+    fn is_analysis_of(&self, other: &Self) -> bool {
+        self.is_only_analysed() && other.full.is_some() && self.full_of_demo() == other.full
     }
 
     fn known_head(&self) -> Option<u64> {
@@ -193,6 +252,13 @@ impl KeyEntry {
         let is_same = self.finding == old.finding;
         let has = |id| self.knew.contains(&id);
         old.finding != 0 && (is_same || has(old.finding) || has(KNEW_ALL))
+    }
+
+    /// Whether what `old` says replaces this. An analysis replaces no read that
+    /// says the same, nor one that found the file bad.
+    fn is_older_than(&self, old: &Self) -> bool {
+        let is_weaker = old.is_only_analysed() && (self.went_bad || old.is_analysis_of(self));
+        self.is_older_finding(old) && !is_weaker
     }
 
     /// Whether `old`, by a job that this one's didn't know of, was found later.
@@ -219,6 +285,7 @@ impl KeyEntry {
             full_at: if is_news { seconds_now() } else { old.full_at },
             finding: if is_news { new_id() } else { old.finding },
             md5: None,
+            analysed: None,
             ..self.clone()
         };
     }
@@ -227,9 +294,12 @@ impl KeyEntry {
     /// know of, and not later.
     fn settle_with(&mut self, old: &Self) {
         let times = self.found_at().zip(old.found_at());
-        let is_later = times.is_some_and(|(own, old)| own > old);
+        // Windows can have had the good contents in memory still.
+        let is_weaker = self.is_only_analysed() && old.went_bad;
+        let is_later = !is_weaker && times.is_some_and(|(own, old)| own > old);
         self.finding = new_id();
-        if self.full == old.full && self.went_bad == old.went_bad {
+        let holds = self.full_of_demo();
+        if self.full == old.full && holds == old.full_of_demo() && self.went_bad == old.went_bad {
             self.is_good |= old.is_good;
             self.was = self.was.or(old.was).filter(|_| !self.is_good);
             return;
@@ -237,10 +307,10 @@ impl KeyEntry {
         let was = self.held_before().or(old.held_before());
         if !is_later {
             (self.tail, self.full, self.full_at) = (None, None, seconds_now());
-            self.md5 = None;
+            (self.md5, self.analysed) = (None, None);
             self.went_bad |= old.went_bad;
-        } else if self.full.is_some() {
-            self.went_bad = was.is_some_and(|was| self.full != Some(was));
+        } else if holds.is_some() {
+            self.went_bad = was.is_some_and(|was| holds != Some(was));
         }
         self.is_good = self.full.is_some() && self.full == was;
         self.was = was.filter(|_| !self.is_good);
@@ -758,6 +828,7 @@ impl KeyCache {
             is_good: false,
             finding: 0,
             knew: Vec::new(),
+            analysed: None,
         };
         if let Some(old) = self.sure_entry(path, stamp) {
             entry.learn_from(&old);
@@ -853,8 +924,10 @@ impl KeyCache {
         // Read again with the same contents, it still has the same MD5.
         let is_same = |e: &&KeyEntry| e.full == Some(hashes.full);
         let md5 = old.as_ref().filter(is_same).and_then(|e| e.md5);
+        let analysed = old.as_ref().and_then(|e| e.analysed);
         let read = KeyEntry {
             md5,
+            analysed: analysed.filter(|a| a.full == hashes.full),
             is_good,
             was,
             went_bad,
@@ -885,6 +958,62 @@ impl KeyCache {
         self.keep_read(path, stamp, made);
     }
 
+    /// What an analysis of `path` found, stamped as before its read, when it was
+    /// on the drive `volume`. With another one there by now, or none that can be
+    /// told, what is remembered stays as it is. Where an earlier read of all of
+    /// the file found other contents, the file changed without its date, and what
+    /// that one proved is dropped. Whether it is remembered now.
+    pub fn remember_analysed(
+        &mut self,
+        path: &Path,
+        (stamp, volume): (Stamp, Option<u32>),
+        hashes: ContentHashes,
+        md5: Md5,
+    ) -> bool {
+        let is_of_known_drive = |e: &KeyEntry| e.volume.is_some();
+        if is_unnameable(path, stamp)
+            || stamp.size != hashes.size
+            || self.volumes.of(path) != volume
+            || (volume.is_none() && self.entries.get(&text(path)).is_some_and(is_of_known_drive))
+        {
+            return false;
+        }
+        let full = hashes.full;
+        let analysed = Some(Analysed { full, md5 });
+        let known = self.sure_entry(path, stamp);
+        let is_as_read = |e: &KeyEntry| {
+            let is_same = |known: Option<u64>, now: u64| known.is_none_or(|known| known == now);
+            e.full_of_demo() == Some(full)
+                && is_same(e.known_head(), hashes.head)
+                && is_same(e.tail, hashes.tail)
+        };
+        let held = known.as_ref().and_then(KeyEntry::held_before);
+        // Its good contents can be in Windows' memory still, from before a read
+        // of the drive found it bad: only another read says that it is repaired.
+        if held == Some(full) && known.as_ref().is_some_and(|e| e.went_bad) {
+            return false;
+        }
+        let copy_of = known.as_ref().and_then(|e| e.copy_of.clone());
+        let entry = match known.filter(is_as_read) {
+            Some(known) => KeyEntry {
+                head: hashes.head,
+                tail: Some(hashes.tail),
+                analysed,
+                ..known
+            },
+            None => KeyEntry {
+                full: None,
+                was: held,
+                went_bad: held.is_some_and(|held| held != full),
+                copy_of,
+                analysed,
+                ..self.just_read(path, stamp, hashes)
+            },
+        };
+        self.set(text(path), entry);
+        true
+    }
+
     /// What is known of `path` where nothing was before this read.
     fn just_read(&self, path: &Path, stamp: Stamp, hashes: ContentHashes) -> KeyEntry {
         KeyEntry {
@@ -902,6 +1031,7 @@ impl KeyCache {
             is_good: false,
             finding: new_id(),
             knew: Vec::new(),
+            analysed: None,
         }
     }
 
@@ -914,10 +1044,23 @@ impl KeyCache {
     /// The file at `path`, read whole, is the same as the one it is a copy of, or
     /// that is a copy of it: what it was before is of no matter any more.
     pub fn found_good(&mut self, path: &Path, stamp: Stamp) {
-        let Some(known) = self.sure_entry(path, stamp).filter(|e| e.full.is_some()) else {
+        let known = self.sure_entry(path, stamp);
+        let Some(known) = known.filter(|e| e.full_of_demo().is_some()) else {
             return;
         };
-        if !known.is_good {
+        if known.full.is_none() {
+            // By its analysis it is no proof, but what a read has to find.
+            let was = known.full_of_demo();
+            if known.was != was || known.went_bad {
+                let good = KeyEntry {
+                    was,
+                    went_bad: false,
+                    finding: new_id(),
+                    ..known
+                };
+                self.set(text(path), good);
+            }
+        } else if !known.is_good {
             let good = KeyEntry {
                 is_good: true,
                 was: None,
@@ -938,7 +1081,7 @@ impl KeyCache {
         };
         if known.full.is_some() && known.full == full {
             self.found_good(path, stamp);
-        } else if known.full.is_some() || known.was.is_some() {
+        } else if known.full_of_demo().is_some() || known.was.is_some() {
             self.forget_and_mark(path, stamp, |entry| {
                 (entry.was, entry.went_bad) = (None, false);
             });
@@ -1042,7 +1185,7 @@ impl KeyCache {
         let mut only_ends = self
             .entries
             .iter()
-            .filter(|(_, e)| !e.has_finding() || e.volume.is_none())
+            .filter(|(_, e)| !e.has_finding() || e.is_only_analysed() || e.volume.is_none())
             .map(|(key, _)| key);
         let gone_demos = gone(&mut only_ends);
         let gone_zips = if listed_zips {
@@ -1120,6 +1263,10 @@ impl KeyCache {
             return Ok(None);
         }
         let _one_at_a_time = lock_or_recover(&SAVE_LOCK);
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let _one_studio_at_a_time = save_lock::hold(file)?;
         let (saved, is_broken) = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
@@ -1140,9 +1287,6 @@ impl KeyCache {
             taken_in: taken_in.clone(),
         })
         .map_err(io::Error::other)?;
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let tmp = file.with_extension("json.tmp");
         // On the disk before it takes the old one's place: a PC that lost power
         // in between would be left with a cut-off file.

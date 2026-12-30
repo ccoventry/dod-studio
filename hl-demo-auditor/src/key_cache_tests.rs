@@ -1257,3 +1257,256 @@ fn an_md5_stays_with_the_contents_it_is_of() {
     cache.save(&file).unwrap();
     assert_eq!(of(&KeyCache::load(&file)), None);
 }
+
+/// Another Studio's save, which only the lock beside the file tells of.
+#[test]
+fn a_save_waits_for_another_studios() {
+    let dir = Scratch::new("key_cache_two_studios");
+    let file = dir.join("keys.json");
+    let (one, other) = (dir.join("a.dem"), dir.join("b.dem"));
+    let theirs = dir.join("theirs.json");
+    let mut cache = KeyCache::default();
+    cache.put(&other, STAMP, 2);
+    cache.save(&theirs).unwrap();
+    let held = crate::save_lock::hold(&file).unwrap();
+    std::thread::scope(|scope| {
+        let save = scope.spawn(|| {
+            let mut cache = KeyCache::load(&file);
+            cache.put(&one, STAMP, 1);
+            cache.save(&file).unwrap();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!file.exists() && !save.is_finished());
+        std::fs::copy(&theirs, &file).unwrap();
+        drop(held);
+    });
+    let after = KeyCache::load(&file);
+    assert!(after.entry(&one, STAMP).is_some() && after.entry(&other, STAMP).is_some());
+}
+
+#[test]
+fn an_analysis_says_what_a_demo_holds_and_proves_no_backup() {
+    let demo = Path::new("a.dem");
+    let (one, other): (Md5, Md5) = (
+        "a".repeat(32).parse().unwrap(),
+        "b".repeat(32).parse().unwrap(),
+    );
+    let damaged = ContentHashes { full: 8, ..WHOLE };
+    assert_ne!(WHOLE.full, damaged.full);
+    let known = |cache: &KeyCache| {
+        let entry = cache.entry(demo, STAMP).unwrap();
+        (entry.full, entry.full_of_demo(), entry.md5_of_demo())
+    };
+    let mut cache = KeyCache::default();
+    cache.remember_analysed(demo, (STAMP, None), WHOLE, one);
+    assert_eq!(known(&cache), (None, Some(WHOLE.full), Some(one)));
+    // Read from the drive too, it keeps both.
+    cache.remember_contents(demo, STAMP, WHOLE);
+    assert_eq!(
+        known(&cache),
+        (Some(WHOLE.full), Some(WHOLE.full), Some(one))
+    );
+    cache.remember_analysed(demo, (STAMP, None), WHOLE, one);
+    assert_eq!(known(&cache).0, Some(WHOLE.full));
+    // Other contents, though its size and date say nothing of it: what
+    // either read found of the old ones is gone.
+    cache.remember_analysed(demo, (STAMP, None), damaged, other);
+    assert_eq!(known(&cache), (None, Some(damaged.full), Some(other)));
+    cache.remember_contents(demo, STAMP, WHOLE);
+    assert_eq!(known(&cache), (Some(WHOLE.full), Some(WHOLE.full), None));
+    // A changed file, and one that isn't as long as what was read.
+    let touched = Stamp {
+        modified_ns: STAMP.modified_ns + 1,
+        ..STAMP
+    };
+    assert_eq!(cache.entry(demo, touched), None);
+    let longer = Stamp {
+        size: STAMP.size + 1,
+        ..STAMP
+    };
+    cache.remember_analysed(demo, (longer, None), WHOLE, one);
+    assert_eq!(cache.entry(demo, longer), None);
+}
+
+/// The drive can go, or another take its letter, before an analysis is saved.
+#[test]
+fn an_analysis_saved_without_its_drive_changes_nothing() {
+    let md5: Md5 = "a".repeat(32).parse().unwrap();
+    let demo = Path::new("/stick/a.dem");
+    let here = |serial_of| {
+        let mut cache = KeyCache::default().by_drive(|_| Some(1));
+        cache.remember_contents(demo, STAMP, WHOLE);
+        cache.by_drive(serial_of)
+    };
+    for (serial_of, read_on) in [
+        ((|_| None) as fn(&Path) -> Option<u32>, Some(1)),
+        (|_| None, None),
+        (|_| Some(2), Some(1)),
+        (|_| Some(1), None),
+    ] {
+        let mut cache = here(serial_of);
+        let before = cache.entries.clone();
+        cache.remember_analysed(demo, (STAMP, read_on), WHOLE, md5);
+        assert_eq!(cache.entries, before);
+    }
+    let mut cache = here(|_| Some(1));
+    cache.remember_analysed(demo, (STAMP, Some(1)), WHOLE, md5);
+    let entry = cache.sure_entry(demo, STAMP).unwrap();
+    assert_eq!(
+        (entry.full, entry.md5_of_demo()),
+        (Some(WHOLE.full), Some(md5))
+    );
+}
+
+#[test]
+fn an_analysis_of_other_contents_keeps_from_what_studio_made_the_file() {
+    let (copy, demo) = (Path::new("copy.dem"), Path::new("a.dem"));
+    let md5: Md5 = "a".repeat(32).parse().unwrap();
+    for other in [
+        ContentHashes {
+            head: 9,
+            full: 8,
+            ..WHOLE
+        },
+        ContentHashes {
+            tail: 9,
+            full: 8,
+            ..WHOLE
+        },
+    ] {
+        let mut cache = KeyCache::default();
+        cache.remember_copy_of(copy, STAMP, WHOLE, demo);
+        cache.remember_analysed(copy, (STAMP, None), other, md5);
+        let entry = cache.entry(copy, STAMP).unwrap();
+        assert_eq!((entry.head, entry.tail), (other.head, Some(other.tail)));
+        assert_eq!((entry.full, entry.copy_of.as_deref()), (None, Some(demo)));
+    }
+}
+
+#[test]
+fn a_demo_that_is_gone_is_forgotten_though_it_was_analysed() {
+    let dir = Scratch::new("prune_analysed");
+    let root = std::fs::canonicalize(&*dir).unwrap();
+    let (there, gone) = (root.join("a.dem"), root.join("gone.dem"));
+    let mut cache = KeyCache::default().by_drive(|_| Some(1));
+    for demo in [&there, &gone] {
+        let md5 = "a".repeat(32).parse().unwrap();
+        cache.remember_analysed(demo, (STAMP, Some(1)), WHOLE, md5);
+    }
+    cache.mark_seen(&there);
+    cache.prune_unseen_under(&[root], &[], false);
+    assert!(cache.entry(&there, STAMP).is_some());
+    assert_eq!(cache.entry(&gone, STAMP), None);
+}
+
+#[test]
+fn what_two_runs_learned_of_a_demo_is_saved_together_unless_they_disagree() {
+    let demo = Path::new("a.dem");
+    let md5: Md5 = "a".repeat(32).parse().unwrap();
+    let damaged = ContentHashes { full: 8, ..WHOLE };
+    for (analysed, first, expected) in [
+        (WHOLE, true, (Some(WHOLE.full), true)),
+        (WHOLE, false, (Some(WHOLE.full), true)),
+        // In the same second, nothing tells which of the two is the newer.
+        (damaged, true, (None, false)),
+        (damaged, false, (None, false)),
+    ] {
+        let dir = Scratch::new(&format!("two_runs_{}_{first}", analysed.full));
+        let file = dir.join("keys.json");
+        let (mut scan, mut backup) = (KeyCache::default(), KeyCache::default());
+        scan.remember_analysed(demo, (STAMP, None), analysed, md5);
+        backup.remember_contents(demo, STAMP, WHOLE);
+        let mut runs = [&mut scan, &mut backup];
+        if !first {
+            runs.reverse();
+        }
+        for run in runs {
+            run.save(&file).unwrap();
+        }
+        let entry = KeyCache::load(&file).entry(demo, STAMP).unwrap();
+        assert_eq!((entry.full, entry.analysed.is_some()), expected);
+    }
+}
+
+/// An analysis tells what a demo holds as well as a read does.
+#[test]
+fn an_analysis_tells_a_demo_that_went_bad_and_not_that_it_is_repaired() {
+    let demo = Path::new("a.dem");
+    let damaged = ContentHashes { full: 8, ..WHOLE };
+    let marks = |cache: &KeyCache| {
+        let entry = cache.entry(demo, STAMP).unwrap();
+        (entry.held_before(), entry.went_bad)
+    };
+    let mut cache = KeyCache::default();
+    cache.remember_contents(demo, STAMP, WHOLE);
+    cache.found_good(demo, STAMP);
+    cache.remember_analysed(demo, (STAMP, None), damaged, md5('b'));
+    assert_eq!(marks(&cache), (Some(WHOLE.full), true));
+    // Windows can have the good contents in memory still.
+    assert!(!cache.remember_analysed(demo, (STAMP, None), WHOLE, md5('a')));
+    assert_eq!(marks(&cache), (Some(WHOLE.full), true));
+
+    // Found good by an analysis alone, and then read, also by another job.
+    let dir = Scratch::new("analysed_good");
+    let file = dir.join("keys.json");
+    let mut cache = KeyCache::default();
+    cache.remember_analysed(demo, (STAMP, None), WHOLE, md5('a'));
+    assert_eq!(marks(&cache), (None, false));
+    cache.found_good(demo, STAMP);
+    let held = cache.entry(demo, STAMP).unwrap().md5_held_before();
+    assert_eq!(
+        (marks(&cache), held),
+        ((Some(WHOLE.full), false), Some(md5('a')))
+    );
+    let mut other = KeyCache::default();
+    other.remember_contents(demo, STAMP, WHOLE);
+    other.save(&file).unwrap();
+    cache.save(&file).unwrap();
+    let mut cache = KeyCache::load(&file);
+    let entry = cache.entry(demo, STAMP).unwrap();
+    assert_eq!((entry.full, entry.held_before()), (Some(3), Some(3)));
+    cache.remember_contents(demo, STAMP, damaged);
+    assert_eq!(marks(&cache), (Some(WHOLE.full), true));
+}
+
+/// Two jobs, the later one an analysis.
+#[test]
+fn a_later_analysis_takes_nothing_from_what_a_read_found() {
+    let demo = Path::new("a.dem");
+    let damaged = ContentHashes { full: 8, ..WHOLE };
+    let analysed = |is_good: bool| {
+        let mut cache = KeyCache::default();
+        cache.remember_analysed(demo, (STAMP, None), WHOLE, md5('a'));
+        if is_good {
+            cache.found_good(demo, STAMP);
+        }
+        cache.entry(demo, STAMP).unwrap()
+    };
+    let earlier = |read: ContentHashes| {
+        let mut cache = KeyCache::default();
+        cache.remember_contents(demo, STAMP, WHOLE);
+        cache.found_good(demo, STAMP);
+        cache.remember_contents(demo, STAMP, read);
+        let entry = cache.entry(demo, STAMP).unwrap();
+        KeyEntry {
+            full_at: entry.full_at.map(|at| at - 5),
+            ..entry
+        }
+    };
+    for is_good in [false, true] {
+        for is_read_newer in [false, true] {
+            let merge = |read: KeyEntry| {
+                let (mut new, old) = match is_read_newer {
+                    true => (read, analysed(is_good)),
+                    false => (analysed(is_good), read),
+                };
+                new.learn_from(&old);
+                (new.full, new.held_before(), new.went_bad)
+            };
+            let whole = Some(WHOLE.full);
+            assert_eq!(merge(earlier(WHOLE)), (whole, whole, false));
+            let (_, held, went_bad) = merge(earlier(damaged));
+            assert_eq!((held, went_bad), (whole, true), "{is_good} {is_read_newer}");
+        }
+    }
+}

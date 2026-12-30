@@ -15,6 +15,7 @@
 // (#237, D19). Issue #33.
 
 pub mod activity_log;
+pub mod analysed_checksums;
 pub mod audit_keys;
 pub mod batch_links;
 pub mod batch_problems;
