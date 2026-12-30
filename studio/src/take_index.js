@@ -13,7 +13,7 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordCapture, carryCaptures } from './take_record.js';
 import { carryRenders } from './take_renders.js';
 import { allHighlights, highlightsSetAside } from './set_aside.js';
-import { noteCapturedRange, rangeSentFor } from './captured_range.js';
+import { noteCapturedRange } from './captured_range.js';
 import { killsSentFor } from './batch_highlights.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 
@@ -159,7 +159,7 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
       Object.defineProperty(streak, 'mergedTakeKey', { value: block.take_key, enumerable: false, configurable: true });
       Object.defineProperty(streak, 'mergedCount', { value: sourceIndices.length, enumerable: false, configurable: true });
     }
-    if (noteCapturedRange(streak, rangeSentFor(streak, dispatch.killRanges?.[i]))) markCleared = true;
+    if (noteCapturedRange(streak, dispatch.killRanges?.[i])) markCleared = true;
     // Status only ever moves forward. Re-capturing something already
     // rendered must not knock it back down to Captured -- unless that
     // Rendered was set by hand: a verified capture beats an unverified

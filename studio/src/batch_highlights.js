@@ -10,8 +10,12 @@
 
 /** The highlights batches were sent with, and those that took their places. */
 const sent = new WeakSet();
-/** A replaced one -> `{ streak, demoPath }` of the highlight in its place. */
+/** A replaced one -> `{ streak, demoPath, shift, arrived }` of the highlight in its
+ *  place: how far its kills' numbers moved (null when not all of them went along),
+ *  and `arrivals`' note on it. */
 const inPlaceOf = new WeakMap();
+/** One that took a place -> `{ joined }`, whether it stands for two of the sent ones. */
+const arrivals = new WeakMap();
 /** One that took a place -> `{ start_index, end_index }`, the kills in it that
  *  the batch was sent for: a repair or a rescan can find more in that life. */
 const sentKills = new WeakMap();
@@ -23,6 +27,7 @@ export function noteSent(streaks) {
     // One that was replaced and brought back (an Undo) stands for itself again.
     inPlaceOf.delete(streak);
     sentKills.delete(streak);
+    arrivals.delete(streak);
   });
 }
 
@@ -37,17 +42,20 @@ function rangeOf({ start_index, end_index, kills = [] }) {
 /** Takes a match of the kill matcher (split_carry.js): `to`, of the demo
  *  `piece`, takes `from`'s place in the queue, and `from`'s Kill Range is
  *  `start_index` to `end_index` in it. */
-export function takesPlace({ from, to, piece, start_index, end_index }) {
+export function takesPlace({ from, to, piece, start_index, end_index, narrowed }) {
   if (from === to || !sent.has(from)) return;
   // Two in one: two that a repair joined into one life, or `to`, queued
   // already, was sent with a clip of its own. The kills of both are in it.
   const other = sentKills.get(to) ?? (sent.has(to) ? rangeOf(to) : undefined);
+  const arrived = arrivals.get(to) ?? { joined: false };
+  if (other) arrived.joined = true;
+  arrivals.set(to, arrived);
+  const shift = start_index - (from.start_index ?? 0);
   sent.add(to);
   inPlaceOf.delete(to); // Nothing stands for it, so no chain comes round to its start.
-  inPlaceOf.set(from, { streak: to, demoPath: piece.path });
+  inPlaceOf.set(from, { streak: to, demoPath: piece.path, shift: narrowed ? null : shift, arrived });
   // Replaced before: its range was every kill, the batch's may be fewer.
   const own = sentKills.get(from);
-  const shift = start_index - (from.start_index ?? 0);
   const kills = own ? { start_index: own.start_index + shift, end_index: own.end_index + shift } : { start_index, end_index };
   sentKills.set(to, other ? {
     start_index: Math.min(other.start_index, kills.start_index),
@@ -59,15 +67,29 @@ export function takesPlace({ from, to, piece, start_index, end_index }) {
  *  when it took the place of one it was sent with; else undefined. */
 export const killsSentFor = (streak) => sentKills.get(streak);
 
+/** `range`, `{ start, end }` in the kills of a replaced highlight, in those of the one in
+ *  its `place`; null when that one doesn't hold them all, or holds another clip's too. */
+function rangeAt(range, { streak, shift, arrived }) {
+  if (!range || shift === null || arrived.joined) return null;
+  const [start, end] = [range.start + shift, range.end + shift];
+  return start >= 0 && end < (streak.kills || []).length ? { start, end } : null;
+}
+
 /** Points `batch`'s `streaks` and `demoPaths` at the highlights that stand for
- *  them now, in the same order, as the batch's report names them by number. */
+ *  them now, in the same order, as the batch's report names them by number, and
+ *  puts its `killRanges` (capture_pane_logic.js) in those highlights' kills. */
 export function followSwaps(batch) {
   const now = batch.streaks.map((streak, i) => {
     let at = { streak, demoPath: batch.demoPaths?.[i] };
-    while (inPlaceOf.has(at.streak)) at = inPlaceOf.get(at.streak);
-    return at;
+    let range = batch.killRanges?.[i] ?? null;
+    while (inPlaceOf.has(at.streak)) {
+      at = inPlaceOf.get(at.streak);
+      range = rangeAt(range, at);
+    }
+    return { ...at, range: arrivals.get(at.streak)?.joined ? null : range };
   });
   batch.streaks = now.map((n) => n.streak);
   batch.demoPaths = now.map((n) => n.demoPath);
+  if (batch.killRanges) batch.killRanges = now.map((n) => n.range);
   return batch;
 }

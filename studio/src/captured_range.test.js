@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { carryCapturedRange, changedSinceCapture, killRangeOf } from './captured_range.js';
 import { applyCaughtUpBatch } from './batch_catch_up.js';
-import { takesPlace } from './batch_highlights.js';
 import { createDispatches } from './capture_pane_logic.js';
 import { moveWork } from './covered_demo_work.js';
 import { stateHtml } from './highlight_card.js';
 import { matchRescanHighlights, applyRescanWork } from './rescan_carry.js';
 import { applyMatchedWork } from './set_aside_work.js';
+import { matchSplitHighlights } from './split_carry.js';
 import { markBlockCaptured, setStatusByHand, streakUid } from './take_index.js';
 import { STRINGS } from './strings.js';
 
@@ -65,28 +65,6 @@ describe('a Kill Range changed since the capture', () => {
     expect(word(highlight({ status: 'Captured', end_index: 1 }))).toBe('');
     setStatusByHand(streak, 'Captured');
     expect(word(streak)).toBe('');
-  });
-
-  it('goes by the kills of the highlight that took its place while the batch ran', () => {
-    // A repair found a kill in front and put a new highlight in the queue (#1735).
-    const swapped = (original, { before, range }) => {
-      const dispatches = createDispatches();
-      dispatches.add({ sessionId: 's', streaks: [original], demoPaths: [PATH] });
-      dispatches.sent({ session_id: 's' });
-      Object.assign(original, before);
-      const repaired = highlight({ kills: [[50, 0.5, 'K98'], ...KILLS], ...range });
-      takesPlace({ from: original, to: repaired, piece: { path: PATH }, ...range });
-      markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0] }, dispatches.of('s'), {});
-      return repaired;
-    };
-    const sent = { start_index: 0, end_index: 1 };
-    const repaired = swapped(highlight(sent), { range: { start_index: 1, end_index: 2 } });
-    expect([repaired.status, repaired.capturedRange, word(repaired)]).toEqual(['Captured', { start: 1, end: 2 }, '']);
-    repaired.end_index = 4;
-    expect(changedSinceCapture(repaired).title).toContain('kills 2–3');
-    // Changed before the repair ended: which kills the take has isn't known.
-    const wider = swapped(highlight(sent), { before: { end_index: 2 }, range: { start_index: 1, end_index: 3 } });
-    expect([wider.status, wider.capturedRange, word(wider)]).toEqual(['Captured', undefined, '']);
   });
 
   it('names one kill as one', () => {
@@ -226,4 +204,78 @@ it('a Kill Range past the last kill, or none, is the kills there are', () => {
   expect(killRangeOf(highlight())).toEqual({ start: 0, end: 3 });
   expect(killRangeOf(highlight({ start_index: 9, end_index: 9 }))).toEqual({ start: 3, end: 3 });
   expect(killRangeOf({ kills: [] })).toBe(null);
+});
+
+// A split, a repair or a rescan can end while the batch captures (batch_highlights.js):
+// the clip is then marked on another highlight, whose kills can be numbered another way.
+describe('a clip whose highlight was replaced while its batch ran', () => {
+  const lives = (path, ...runs) => ({
+    path, map_name: 'dod_anzio', tickrate: 100, splitIndex: 0,
+    // Unevenly spaced, so a run of kills fits one place only.
+    streaks: runs.map(([first, last]) => highlight({ status: undefined, kills: Array.from({ length: last - first + 1 }, (_, i) => [(first + i) * 100, (first + i) ** 2, 'K98']) })),
+  });
+  const ofKills = (start, end) => ({ start_index: start, end_index: end });
+  const send = (demo, id = 's', dispatches = createDispatches()) => {
+    dispatches.add({ sessionId: id, streaks: [...demo.streaks], demoPaths: demo.streaks.map(() => demo.path) });
+    dispatches.sent({ session_id: id });
+    return dispatches;
+  };
+  const mark = (dispatches, id = 's', i = 0) => markBlockCaptured({ take_key: `${id}/b${i}`, source_streak_indices: [i] }, dispatches.of(id), {});
+  const repair = (demo, repaired) => { applyMatchedWork(demo, matchSplitHighlights(demo, [repaired])); return repaired; };
+  const rescan = (demo, again) => { applyRescanWork(demo, matchRescanHighlights(demo, again)); return again; };
+
+  it('goes by the same kills in the new one, whatever its range was at the swap', () => {
+    // Kills 1-2 sent; the range moved to 3-4 or widened; a kill found in front.
+    [ofKills(2, 3), ofKills(0, 3), {}].forEach((edit) => {
+      const demo = lives(PATH, [1, 5]);
+      Object.assign(demo.streaks[0], { selected: true }, ofKills(0, 1));
+      const dispatches = send(demo);
+      Object.assign(demo.streaks[0], edit);
+      const [now] = repair(demo, lives('C:/demos/a_repaired.dem', [0, 5])).streaks;
+      mark(dispatches);
+      expect([now.status, now.capturedRange]).toEqual(['Captured', { start: 1, end: 2 }]);
+      expect(word(now)).toBe('end_index' in edit ? 'changed since' : '');
+      Object.assign(now, ofKills(1, 2));
+      expect(word(now)).toBe('');
+    });
+  });
+
+  it('keeps the word a clip marked as it landed has, when its batch ends after the swap', () => {
+    const demo = lives(PATH, [1, 5]);
+    Object.assign(demo.streaks[0], { selected: true }, ofKills(0, 1));
+    const dispatches = send(demo);
+    mark(dispatches);
+    Object.assign(demo.streaks[0], ofKills(2, 3));
+    const [now] = repair(demo, lives('C:/demos/a_repaired.dem', [0, 5])).streaks;
+    mark(dispatches);
+    expect(changedSinceCapture(now).title).toContain('kills 2–3');
+  });
+
+  it('says nothing when a second swap cut the life in two', () => {
+    const demo = lives(PATH, [1, 5]);
+    demo.streaks[0].selected = true;
+    const dispatches = send(demo);
+    const repaired = repair(demo, lives('C:/demos/a_repaired.dem', [1, 5]));
+    const cut = rescan(repaired, lives(repaired.path, [1, 2], [3, 5]));
+    mark(dispatches);
+    expect(cut.streaks.map((s) => [s.capturedRange, word(s)])).toEqual([[undefined, ''], [undefined, '']]);
+  });
+
+  it('says nothing of two clips whose highlights became one', () => {
+    const demo = lives(PATH, [1, 2], [3, 5]);
+    const dispatches = send(demo);
+    const [one] = repair(demo, lives('C:/demos/a_repaired.dem', [1, 5])).streaks;
+    [0, 1].forEach((i) => mark(dispatches, 's', i));
+    expect([one.status, one.capturedRange, word(one)]).toEqual(['Captured', undefined, '']);
+  });
+
+  it('goes by its own batch when an earlier one is checked after the next was sent', () => {
+    const demo = lives(PATH, [1, 5]);
+    Object.assign(demo.streaks[0], { selected: true }, ofKills(0, 1));
+    const dispatches = send(demo);
+    const repaired = repair(demo, lives('C:/demos/a_repaired.dem', [0, 5]));
+    send(repaired, 'next', dispatches);
+    mark(dispatches);
+    expect([repaired.streaks[0].capturedRange, word(repaired.streaks[0])]).toEqual([{ start: 1, end: 2 }, '']);
+  });
 });
