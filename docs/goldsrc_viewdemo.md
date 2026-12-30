@@ -110,6 +110,17 @@ packets as a batch's second demo and 58,552 (680 s, up to the cut) as the
 first. `goldsrc-hooks/src/demo_directory_reset.rs` zeroes the count before the
 read on both builds, so the cut file loads as it does first in a session.
 
+On that path `Core.dll` counts two sections (PRE `+0x770a`, 25th Anniversary
+`+0x4ab9`: `mov dword ptr [esi], 2`), and each `NextSection` frame read adds
+one: below the count it reads straight on, at it the demo ends. Some demos have
+two `NextSection` frames in a row between the loading part and playback, where
+the whole demo's directory points past both. Cut off, such a demo ended there:
+the first 80% of `ktps8w8-dyelife_ih_saints_h1_p1` loaded 58 packets and none of
+its playback, with the hook and without it, while two demos with one such frame
+played up to their cut (PRE, 2026-12-29, #2273). How many demos have two hasn't
+been counted. `demo_directory_reset` makes that count 1,024, the most a
+directory may have, so a cut-off demo ends where its frames do.
+
 The patcher (`native/src/patch/engine.rs`) shifts each later entry's offset by
 the bytes injected before it, grows each entry's length by what it injected,
 and moves the header's directory offset by the total. A frame walk of nine
