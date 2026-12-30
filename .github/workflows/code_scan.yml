@@ -24,8 +24,6 @@ on:
   schedule:
     - cron: "43 13 * * 0" # Sundays, 13:43 UTC
   workflow_dispatch:
-  push: # TEMPORARY: one trial run, taken out in the next commit
-    branches: ["claude/security-policy-weekly-scan-g747tx"]
 
 permissions:
   contents: read
@@ -63,6 +61,7 @@ jobs:
           - language: python
             os: ubuntu-latest
     runs-on: ${{ matrix.os }}
+    # Rust took 26 min on its trial run (PR #2578), the other two about 1.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
