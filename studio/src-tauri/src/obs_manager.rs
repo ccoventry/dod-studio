@@ -18,9 +18,10 @@ use tauri::Manager;
 #[derive(Debug, Serialize)]
 pub struct ObsConnectionReport {
     pub connected: bool,
-    /// Populated when `connected` is false. Already phrased for the user —
-    /// `ObsError`'s `Display` distinguishes a wrong password from a version
-    /// problem, and the two want different actions.
+    /// Why there is nothing below: `connected` is false, or another use has
+    /// OBS. Already phrased for the user — `ObsError`'s `Display`
+    /// distinguishes a wrong password from a version problem, and the two
+    /// want different actions.
     pub error: Option<String>,
     pub obs_version: String,
     pub websocket_version: String,
@@ -57,24 +58,36 @@ impl ObsConnectionReport {
             warnings: Vec::new(),
         }
     }
+
+    /// [`Self::failed`] once OBS has answered, logged: one that another use
+    /// has is connected all the same.
+    fn refused(e: native::obs::ObsError) -> Self {
+        native::log_markdown(&native::messages::obs_setup::warning_line(&e.to_string()));
+        Self {
+            connected: matches!(e, native::obs::ObsError::InUse),
+            ..Self::failed(e)
+        }
+    }
 }
 
-/// Tests the OBS connection, provisions (and switches into) dod-studio' own
-/// profile and scene, and reports everything the settings panel shows.
+/// Tests the OBS connection and reports everything the settings panel shows.
 ///
-/// **Not read-only**, unlike its old contract — this is the "validated" hook
-/// point `obs::provision::ensure_dod_studio_setup` runs from (see that
-/// module's docs): creates/repairs the dod-studio profile, scene and sources
-/// if needed, and switches into them. Refuses first if OBS is already
-/// recording or streaming under whatever the user's own profile is, so this
-/// never mutates live state out from under something unrelated. Called on
-/// every proactive check (mode switch, startup, manual Test Connection
-/// click) as well as before a real batch — see main.js's
-/// `runObsConnectionTest`.
+/// **Not read-only with `set_up`** (Test Connection): it then creates or
+/// repairs the dod-studio profile, scene and sources, switches into them and
+/// puts OBS back (`obs::provision::try_setup`). Without it, only whether OBS
+/// can be reached and driven is asked: the check before a batch, which sets
+/// OBS up itself, so that OBS switches there and back once, not twice.
+/// Refuses first if OBS is already recording or streaming under whatever the
+/// user's own profile is, so this never mutates live state out from under
+/// something unrelated.
 ///
 /// `game_width`/`game_height`/`obs_capture_fps` are what the profile's video
 /// settings get set to.
 #[tauri::command]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is one the page sends by name"
+)]
 pub async fn obs_test_connection(
     host: String,
     port: u16,
@@ -83,6 +96,7 @@ pub async fn obs_test_connection(
     game_height: i32,
     obs_capture_fps: i32,
     obs_recording_quality: Option<String>,
+    set_up: bool,
 ) -> Result<ObsConnectionReport, String> {
     let quality = native::patch::ObsRecordingQuality::from_str_id(
         obs_recording_quality.as_deref().unwrap_or_default(),
@@ -118,28 +132,22 @@ pub async fn obs_test_connection(
         // Nothing cancels a connection check; it waits out a recording OBS
         // is still finishing like a batch's start does (#2027).
         let never = std::sync::atomic::AtomicBool::new(false);
-        match client.refuse_if_busy(&never) {
-            Ok(Some(waited)) if waited >= native::obs::client::SETTLE_WAIT_WORTH_LOGGING => {
-                native::log_markdown(&native::messages::obs_waited_before_batch(
-                    waited.as_millis(),
-                ));
-            }
-            Ok(_) => {}
-            Err(e) => return ObsConnectionReport::failed(e),
+        if let Err(e) = native::obs::provision::refuse_if_busy(&mut client, &url, &never) {
+            return ObsConnectionReport::refused(e);
         }
-        if let Err(e) = native::obs::provision::ensure_dod_studio_setup(
-            &mut client,
-            game_width,
-            game_height,
-            obs_capture_fps,
-            1,
-            quality,
-        ) {
-            return ObsConnectionReport::failed(e);
-        }
-        let preflight = match client.preflight(game_width, game_height) {
+        let checked = if set_up {
+            native::obs::provision::try_setup(
+                &mut client,
+                (&url, &password),
+                (game_width, game_height, obs_capture_fps),
+                quality,
+            )
+        } else {
+            client.preflight(game_width, game_height)
+        };
+        let preflight = match checked {
             Ok(p) => p,
-            Err(e) => return ObsConnectionReport::failed(e),
+            Err(e) => return ObsConnectionReport::refused(e),
         };
         ObsConnectionReport {
             connected: true,
@@ -177,8 +185,9 @@ pub struct ObsOrphanReport {
 
 /// Asks OBS whether it is still recording a dod-studio take from a previous run.
 ///
-/// Read-only, and quiet about failure on purpose: this runs at start-up, where
-/// "OBS is not running" is the normal answer and not something to report.
+/// Quiet about failure on purpose: this runs at start-up, where "OBS is not
+/// running" is the normal answer and not something to report. When OBS isn't
+/// recording, it also puts back what that previous run left changed in OBS.
 ///
 /// The case it exists for is the one no `Drop` can cover — a panic (release
 /// builds abort rather than unwind), a hard kill, a `tauri dev` restart, a

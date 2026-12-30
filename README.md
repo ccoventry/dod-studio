@@ -158,6 +158,11 @@ your demos, clips or settings files. It uses the internet for these things only:
   GitHub whether a new version is out. What's new reads the release notes there
   too. To stop both, untick **Automatically Check on Startup** under
   Help › Check for Updates.
+- **HLAE's newest version.** Once a day at most, it asks GitHub which HLAE is
+  the newest, so that Setup can tell you if yours is older. The request says
+  nothing about you, your PC or your HLAE, and DoD Studio never downloads or
+  updates HLAE itself. To stop it, untick **Look for a Newer HLAE** under
+  Help › Check for Updates.
 - **Downloads you ask for.** An update comes from GitHub, a missing map or its
   textures from KTP's map server, and the HD Textures tools from GitHub and
   Python's own sites.
@@ -185,15 +190,17 @@ its text and logs before that.
   started, with any chat and server addresses in it. It is ticked for you only
   when the problem was in the game or in a capture. Games started outside DoD
   Studio, such as from Steam, are left out.
-- **Taken out of the logs first:** your Windows user name, your PC name and
-  folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
-  and then, so look before you send.
+- **Taken out of the logs first:** your Windows user name, your PC name, email
+  addresses, sign-in tokens and folder paths (`D:\Videos\Match 1\a.mp4` becomes
+  `a.mp4`). It can miss one now and then, so look before you send.
 - **Passwords:** DoD Studio doesn't write your passwords to its logs. The game's
   console can show one, like after `rcon_password` or in chat, and it is hidden
   where DoD Studio recognizes it. One written another way can stay, so look
   before you send.
-- **Crash dumps:** a copy of the program's memory, so one can hold anything that
-  was in it. A dump is never ticked for you. Tick one only when asked.
+- **Crash dumps:** a copy of the program's memory. DoD Studio hides your Windows
+  user name, your PC name, email addresses, passwords and sign-in tokens where it
+  recognizes them, but a dump can hold anything that was in memory. A dump is
+  never ticked for you. Tick one only when asked.
 - **Where it goes:** through a small relay at Cloudflare to a private project at
   [Sentry](https://sentry.io), a service for collecting reports. Only the people
   who work on DoD Studio can read it there. Your internet address is not kept
@@ -226,8 +233,8 @@ filled in. It is posted only when you press Submit there.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
-- [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
-  list, and links back here.
+- [Wiki](https://github.com/ccoventry/dod-studio/wiki): a page for each
+  in-game command and setting, in sections, with a line to copy.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in
   each version.
 

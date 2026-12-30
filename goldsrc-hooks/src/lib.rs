@@ -83,6 +83,8 @@
 //!   another window has the foreground (capture without the screen).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
+//! - `other_desktop`: a game started on a Windows desktop of its own never
+//!   takes the pointer from the desktop in use; no setting.
 //! - `scoreboard`: the `ds_hud_hide_scoreboard` cvar -- stop a POV demo's
 //!   recorded TAB presses from putting the scoreboard over the shot, without
 //!   editing `ScoreBoard.res`. Full design write-up in
@@ -149,8 +151,9 @@
 //!   where the game would otherwise crash; `GOLDSRC_HOOKS_TEMPENT_FIX=0` turns
 //!   it off.
 //! - `hull_trace_guard`: stop the engine crashing when a player-movement trace
-//!   walks a previous map's collision data (issue #384). On by default for the
-//!   same reason; `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
+//!   walks a previous map's collision data (issue #384), and freezing when one
+//!   starts or ends nowhere (issue #2407). On by default for the same reason;
+//!   `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
 //! - `demo_damage`: when a demo stops because its file is damaged (or
 //!   `viewdemo` loads it only up to the damage), says so in the console, the
 //!   DoD Studio window and on screen, and tells Studio over the events pipe
@@ -267,6 +270,12 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `hud_sprite_guard`: skip a HUD sprite the game has already unloaded,
+//!   which crashes it when a demo loads while an objective icon shows (issue
+//!   #2480).
+//! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
+//!   the engine would come back in the same process without this DLL and HLAE,
+//!   or crash (issues #2353, #2354).
 //! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
 //!   crashes the game in `client.dll` (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
@@ -413,6 +422,7 @@ mod hltv_fov;
 mod hltv_messages;
 mod hltv_print_fix;
 mod hud_sprite_edges;
+mod hud_sprite_guard;
 mod hud_sprite_lod;
 mod hud_sprites;
 mod hudelement;
@@ -441,6 +451,7 @@ mod old_name_notice;
 mod old_names;
 mod old_protocol;
 mod opengl;
+mod other_desktop;
 mod overview_hd;
 mod overview_map;
 mod overview_marker;
@@ -470,6 +481,7 @@ mod pov_live_bob;
 mod pov_map_keys;
 mod pov_recorder_shots;
 mod remote;
+mod restart_guard;
 mod review;
 mod review_ask;
 mod review_form;
@@ -575,7 +587,8 @@ fn spec_match_pov_start() -> i32 {
 static TEXTURE_HIRES_ENABLED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32 {
-    // Before the game opens its window.
+    // Both before the game opens its window.
+    other_desktop::guard_pointer_if_other();
     hlae_window::start_behind_if_asked();
     // First, so the file is there before GameUI reads the main menu.
     if env_flag("GOLDSRC_HOOKS_GAME_MENU", true) {
@@ -601,6 +614,11 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // Only frees memory the game never uses again, so on unless asked not to.
     map_file_leak::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix rather than a capture setting, so on unless asked not to.
+    hud_sprite_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_HUD_SPRITE_GUARD", true),
         Ordering::Relaxed,
     );
     hull_trace_guard::ENABLED.store(
@@ -859,6 +877,18 @@ mod tests {
             "unset GOLDSRC_HOOKS_SPEC_MATCH_POV to run this test"
         );
         assert_eq!(spec_match_pov_start(), anim_fix::LEVEL_OFF);
+    }
+
+    /// Read from the source, as the test below does and for the same reason:
+    /// the game's desktop is looked up before the start-up watch, which hooks
+    /// the modules that take part.
+    #[test]
+    fn the_worker_thread_looks_up_the_desktop_first() {
+        let source = include_str!("lib.rs");
+        let worker = source.split("fn worker_thread(").nth(1).unwrap();
+        let desktop = worker.find("other_desktop::guard_pointer_if_other();");
+        let behind = worker.find("hlae_window::start_behind_if_asked();");
+        assert!(desktop.is_some() && desktop < behind);
     }
 
     /// `worker_thread` is not callable from a test, so its source is read:

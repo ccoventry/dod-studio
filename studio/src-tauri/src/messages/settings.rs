@@ -1,9 +1,47 @@
 // messages/settings.rs
-// Activity-log lines of settings that fall back or move a file
-// (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`) (#237).
+// Activity-log lines of settings that are saved, fall back or move a file
+// (`settings_cmd.rs`, `players_tab.rs`, `settings_manager.rs`,
+// `project_convert.rs`, `executable_paths_cmd.rs`, `lib.rs`) (#237).
 
 use std::fmt::Display;
 use std::path::Path;
+
+use native::shared::paths::{APPDATA_DIR_NAME, AppDataMigration, LEGACY_APPDATA_DIR_NAME};
+use native::utils::plural::counted;
+
+pub const SAVED: &str = "[settings] saved";
+
+/// What moving the app's data to its new folder did at this start (#257).
+pub fn appdata_moved(migration: &AppDataMigration) -> String {
+    format!(
+        "📁 **Settings** — moved {} from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
+        counted(migration.moved.len(), "item", "items"),
+        LEGACY_APPDATA_DIR_NAME,
+        APPDATA_DIR_NAME,
+        if migration.skipped.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; left {} already present at the destination",
+                migration.skipped.len()
+            )
+        },
+        if migration.failed.is_empty() {
+            String::new()
+        } else {
+            format!("; FAILED to move {:?}", migration.failed)
+        },
+    )
+}
+
+/// HLAE's `ini` now names Studio's `ffmpeg`.
+pub fn hlae_ffmpeg_linked(ini: &Path, ffmpeg: &Path) -> String {
+    format!(
+        "[hlae-ffmpeg] wrote {} pointing at {} — HLAE can now spawn FFmpeg for `mirv_movie_ffmpeg`.",
+        ini.display(),
+        ffmpeg.display()
+    )
+}
 
 /// Settings migration 3 changed a used table's POV fallback (#1322).
 pub const POV_OWN_SPRAY_RETIRED: &str =
@@ -122,6 +160,7 @@ mod tests {
 
     #[test]
     fn settings_lines_keep_their_wording() {
+        assert_eq!(SAVED, "[settings] saved");
         assert_eq!(
             players_table_not_written("x"),
             "⚠️ **Players** — x. The game keeps the table it last read."
@@ -133,6 +172,30 @@ mod tests {
         assert_eq!(
             project_switched("a", "b"),
             "📁 **Project** — switched a to b"
+        );
+        assert_eq!(
+            hlae_ffmpeg_linked(Path::new("ffmpeg.ini"), Path::new("ffmpeg.exe")),
+            "[hlae-ffmpeg] wrote ffmpeg.ini pointing at ffmpeg.exe — HLAE can now spawn FFmpeg for `mirv_movie_ffmpeg`."
+        );
+    }
+
+    #[test]
+    fn the_moved_data_folder_line_names_what_stayed_and_what_failed() {
+        let mut migration = AppDataMigration {
+            moved: vec!["settings.json".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            appdata_moved(&migration),
+            r"📁 **Settings** — moved 1 item from %APPDATA%\dod-tools to %APPDATA%\dod-studio (#257)"
+        );
+        migration.skipped.push("logs/a.md".to_string());
+        migration
+            .failed
+            .push(("b".to_string(), "in use".to_string()));
+        assert_eq!(
+            appdata_moved(&migration),
+            r#"📁 **Settings** — moved 1 item from %APPDATA%\dod-tools to %APPDATA%\dod-studio; left 1 already present at the destination; FAILED to move [("b", "in use")] (#257)"#
         );
     }
 }

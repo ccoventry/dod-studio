@@ -1,8 +1,8 @@
 // close_guard.js
 // What stands between the user and losing work when the window closes or the
 // page reloads: a running batch (#545), running renders (#1439) or a combine
-// (#1496), a protocol-47 convert (#1553), an unsaved project, and a settings
-// edit still in a focused field. Kept out of main.js,
+// (#1496), a protocol-47 convert (#1553), an unsaved project, review marks that
+// can't be saved (#2439), and a settings edit still in a focused field. Kept out of main.js,
 // which only wires (#683).
 
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -13,7 +13,7 @@ import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
-import { drainFrontendLog, logFrontendEvent } from './ipc_bridge.js';
+import { drainFrontendLog, logFrontendEvent, stopTakingOpenFiles, takeOpenFilesAgain } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
 // How long after a rejected destroy the window must still be there to count
@@ -25,7 +25,8 @@ const CLOSE_FAILED_TOAST_MS = 6000;
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, flushReviewLibrary() writes the review marks
- *   still queued (a rejection is logged and the close goes on),
+ *   still queued, asks when it can't, and resolves false when the user keeps
+ *   Studio open (a rejection is logged and the close goes on),
  *   persistAppSettings() saves the settings file and answers
  *   { failed, error } (settings_sync.js).
  */
@@ -74,11 +75,21 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     setClosing(true);
     const generation = closingGeneration();
     const quitEvenIfUnsaved = saveFailedOnLastClose;
+    // A file opened from Explorer from here on opens in a new window, not in
+    // this one while it saves and goes (#2080).
+    await stopTakingOpenFiles();
     // On its own: a flush that fails must not stop the settings save or the
     // close, or leave the closing flag on with Studio open, and the toast
     // below is about the settings, so it isn't the save's try either.
     try {
-      await flushReviewLibrary();
+      if ((await flushReviewLibrary()) === false) {
+        // The settings weren't tried this time, so the next close that can't
+        // save them says so again rather than quitting without them.
+        saveFailedOnLastClose = false;
+        setClosing(false);
+        takeOpenFilesAgain();
+        return;
+      }
     } catch (err) {
       logFrontendEvent(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
     }
@@ -96,10 +107,12 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
         // saveSettings' own toast was held back as Studio was closing, so
         // this one says why the save failed and that Studio stayed open.
         // Sticky, as the batch's stay-open toast is (#1835): it says what
-        // the next close does.
+        // the next close does. A second close's isn't shown again, so the
+        // first one's stays the one to take down.
         saveFailedOnLastClose = true;
         setClosing(false);
-        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? null;
+        takeOpenFilesAgain();
+        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? notSavedToast;
         return;
       }
       logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));
@@ -117,12 +130,13 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       // rejection keeps the flag and is logged as a close-time error.
       // Telling the two apart by outcome, not by the error's text: if this
       // page still runs after the grace period, the window stayed, so the
-      // flag clears and the failure shows (#2012). The timer leaves the flag
+      // flags clear and the failure shows (#2012). The timer leaves the flag
       // alone if another close, restart or install has set it since.
       clearTimeout(stillOpenTimer);
       stillOpenTimer = setTimeout(() => {
         if (closingGeneration() !== generation) return;
         setClosing(false);
+        takeOpenFilesAgain();
         showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', CLOSE_FAILED_TOAST_MS);
       }, STILL_OPEN_AFTER_DESTROY_MS);
       throw err;

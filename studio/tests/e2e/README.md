@@ -24,6 +24,13 @@ npm run test:e2e
 Playwright starts `npm run dev:e2e` (Vite on port 5183, using
 `vite.config.e2e.js`'s IPC aliasing) itself and tears it down after.
 
+CI deals the tests out one by one to five jobs (`.github/scripts/e2e_shard.py`, whose first lines hold the
+commands that rerun one job's share). So:
+- **Each test runs alone.** No `describe.serial`, `beforeAll` or `afterAll`: the tests of one file run in
+  different jobs (`src/e2e_tests_stand_alone.test.js` checks it).
+- **A title can't hold a `›`, or start or end with a space.** Playwright couldn't find that test by its title,
+  and CI fails with its name.
+
 ## Page errors fail the test
 
 Specs import `test`/`expect` from `./fixtures.js`, not `@playwright/test`. Its
@@ -50,6 +57,14 @@ now and then, and a page missing one module never starts. The shared fixture
 makes `page.goto` and `page.reload` load the page again when that happens, and
 says so in the log (`refused_loads.js`, #1801). A test that fails also logs which
 of its page's requests failed or got no answer.
+
+## A menu that closes on a scroll
+
+The app's ⋯ and right-click menus close when the page scrolls. Playwright's own
+`click()` scrolls once more when something covers the button, a message at the
+bottom of the window for example, and the page can hear of that scroll after the
+press. Open a menu in a list with `pressMenuButton` (`menu_press.js`), which
+leaves no scroll to come.
 
 ## What this covers
 

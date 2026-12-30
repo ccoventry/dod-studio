@@ -25,6 +25,11 @@ pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {
     avi_frame_count(path)
 }
 
+/// Whether an AVI's writer finished it: see `media_probe::avi_is_whole`.
+pub(crate) fn avi_is_whole(path: &Path) -> bool {
+    media_probe::avi_is_whole(path)
+}
+
 /// What a clip's frames are. Saved renders and settings spell it `"single"`
 /// and `"hud_only"`; a spelling this build does not know reads as `single`,
 /// as the text comparisons it replaces did. It is saved back as `"single"`,
@@ -109,13 +114,12 @@ pub struct ClipData {
     /// no loaded project knows, which keeps the `<demo>_<take>` name.
     #[serde(default)]
     pub clip_name: Option<String>,
-    /// Why the take is not the whole clip, from the OBS state beside it
-    /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
-    /// a recording Studio never saw stop, a state file that can't be read, or
-    /// a clip the batch's end cut (#2115).
+    /// Why the take is not the whole clip (`take_length::why_partial`): from
+    /// the OBS state beside it (#2110), a late start, a failed stop, a
+    /// recording Studio never saw stop, a state file that can't be read, or a
+    /// clip the batch's end cut (#2115); or a sound file never finished.
     /// The Render tab marks the row, and take cleanup never deletes the take
-    /// by itself. Read by the scan; `None` for a whole take and every other
-    /// mode's.
+    /// by itself. Read by the scan; `None` for a whole take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<crate::obs::take_state::PartialTake>,
     /// The take has no sound at all (#2300): HLAE wrote it with
@@ -149,9 +153,13 @@ pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
 /// cannot drift apart.
 pub const VIDEO_FILE: &str = "video.avi";
 
+/// The first frame of an HLAE frame sequence, which a stream folder is known
+/// by, and so the folder above it as a take.
+pub(crate) const FIRST_FRAME: &str = "00000.bmp";
+
 /// `.wav` files sitting directly in a take folder, sorted case-insensitively
 /// so take selection is deterministic.
-fn collect_wav_files(take_folder: &Path) -> Vec<String> {
+pub(super) fn collect_wav_files(take_folder: &Path) -> Vec<String> {
     let mut wav_files = Vec::new();
     if let Ok(read_dir) = std::fs::read_dir(take_folder) {
         for sub_entry in read_dir.flatten() {
@@ -172,6 +180,17 @@ fn collect_wav_files(take_folder: &Path) -> Vec<String> {
     wav_files
 }
 
+/// The wav a take is rendered with: `sound.wav` when the take has one, else
+/// the first of `wav_files` (`collect_wav_files`' order). Also what a
+/// render's default name is read by (`take_meta`), so the two can't drift.
+pub(super) fn chosen_wav(wav_files: &[String]) -> Option<String> {
+    if wav_files.iter().any(|f| f.to_lowercase() == "sound.wav") {
+        Some("sound.wav".to_string())
+    } else {
+        wav_files.first().cloned()
+    }
+}
+
 /// Immediate subdirectories of a take folder that hold one capture stream —
 /// either an HLAE frame sequence, identified by its `00000.bmp` first frame, or
 /// a single video written by `mirv_movie_ffmpeg`.
@@ -180,14 +199,14 @@ fn collect_wav_files(take_folder: &Path) -> Vec<String> {
 /// `all`, `hudcolor`, `hudalpha` and so on. Measured against a real capture —
 /// FFmpeg mode changes what is inside the stream folder and nothing else about
 /// the layout.
-fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
+pub(super) fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
     let mut image_folders = Vec::new();
     if let Ok(read_dir) = std::fs::read_dir(take_folder) {
         for sub_entry in read_dir.flatten() {
             if let Ok(file_type) = sub_entry.file_type() {
                 let path = sub_entry.path();
                 if file_type.is_dir()
-                    && (path.join("00000.bmp").exists() || stream_video_path(&path).is_some())
+                    && (path.join(FIRST_FRAME).exists() || stream_video_path(&path).is_some())
                 {
                     image_folders.push(path);
                 }
@@ -246,8 +265,8 @@ fn stream_dimensions(folder: &Path) -> (u32, u32) {
 }
 
 /// Frames in a stream folder, whichever shape it was captured in. The
-/// renderer counts a take with no sound's picture again with it when the
-/// render starts (#2300).
+/// renderer counts a take's picture again with it when the render starts
+/// ([`frames_now`]).
 pub(crate) fn stream_frame_count(folder: &Path) -> usize {
     if let Some(video) = stream_video_path(folder) {
         // Only AVI carries the count somewhere this cheap to reach. An
@@ -307,12 +326,18 @@ pub fn is_take_folder(folder: &Path) -> bool {
 }
 
 /// Frames the longest stream directly inside `folder` holds (one take
-/// folder, not a block folder with HLAE's `take*` inside): an AVI's from its
-/// header, a frame sequence's by its files. `None` when no stream there can
-/// be counted this cheaply (an OBS MP4/MKV, an AGR take, no stream at all),
-/// so an unknown length is never taken for a short one (#1105). An AVI whose
-/// header says 0 frames was never finalised and counts as 0.
+/// folder, not a block folder with HLAE's `take*` inside). `None` when no
+/// stream there can be counted ([`stream_frame_counts`]).
 pub fn take_frame_count(folder: &Path) -> Option<usize> {
+    stream_frame_counts(folder).into_iter().max()
+}
+
+/// Frames of each stream directly inside `folder` that can be counted
+/// cheaply: an AVI's from its header, a frame sequence's by its files. An OBS
+/// MP4/MKV can't, and is left out, so an unknown length is never taken for a
+/// short one (#1105). An AVI whose header says 0 frames was never finalised
+/// and counts as 0.
+pub(super) fn stream_frame_counts(folder: &Path) -> Vec<usize> {
     collect_image_folders(folder)
         .iter()
         .filter_map(|stream| match stream_video_path(stream) {
@@ -326,7 +351,7 @@ pub fn take_frame_count(folder: &Path) -> Option<usize> {
             Some(_) => None,
             None => Some(count_bmps(stream)),
         })
-        .max()
+        .collect()
 }
 
 /// The audio HLAE wrote beside the streams in one take folder (#1105): the
@@ -335,6 +360,16 @@ pub fn take_wav(folder: &Path) -> Option<PathBuf> {
     collect_wav_files(folder)
         .first()
         .map(|name| folder.join(name))
+}
+
+/// The frames the take of `clip` has now, for its render to count on: the
+/// larger of its row's count and what is on disk. A scan can stage a take the
+/// game is still writing, and nothing has to scan it again before it renders,
+/// so the row's count alone could cut the clip short. One folder listing, or
+/// an AVI's header.
+pub(crate) fn frames_now(clip: &ClipData) -> usize {
+    let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
+    clip.frame_count.max(stream_frame_count(&stream))
 }
 
 /// Whether nothing under `block_folder` is a picture: no video file in any
@@ -467,7 +502,7 @@ fn is_hlae_take_folder(folder: &Path) -> bool {
 /// MP4, MKV or MOV, but its Custom Output (FFmpeg) can write an AVI too, so
 /// [`sound_without_wav`] also asks what the take recorded.
 fn is_hlae_stream(stream: &Path) -> bool {
-    stream.join("00000.bmp").exists()
+    stream.join(FIRST_FRAME).exists()
         || stream_video_path(stream)
             .is_some_and(|v| v.extension().is_some_and(|e| e.eq_ignore_ascii_case("avi")))
 }
@@ -476,7 +511,7 @@ fn is_hlae_stream(stream: &Path) -> bool {
 /// the scan doesn't descend into it: listing its thousands of frames as
 /// candidate takes was two of the three times each one was read.
 fn is_bmp_stream_folder(entry: &walkdir::DirEntry) -> bool {
-    entry.file_type().is_dir() && entry.path().join("00000.bmp").exists()
+    entry.file_type().is_dir() && entry.path().join(FIRST_FRAME).exists()
 }
 
 pub fn scan_folder_background(
@@ -547,14 +582,10 @@ pub fn scan_folder_background(
             // Prioritize sound.wav if it exists. `None` means an OBS take —
             // its audio is already muxed into the video, so there is no wav
             // to pick among — or an HLAE take with no sound (#2300).
-            let sound_wav_exists = wav_files.iter().any(|f| f.to_lowercase() == "sound.wav");
-            let wav_to_use = if sound_wav_exists {
-                Some("sound.wav".to_string())
-            } else {
-                wav_files.first().cloned()
-            };
-            // An OBS take Studio saw start late or fail to stop (#2110).
-            let partial = crate::obs::take_state::partial_take(&take_folder);
+            let wav_to_use = chosen_wav(&wav_files);
+            // An OBS take Studio saw start late or fail to stop (#2110), or
+            // one whose sound was never finished.
+            let partial = crate::hlcr::take_length::why_partial(&take_folder);
 
             let take_name = take_folder
                 .file_name()
@@ -777,19 +808,24 @@ pub fn scan_folder_background(
     count
 }
 
+/// The number of a frame file FFmpeg reads as part of HLAE's sequence
+/// (`00012.bmp`); `None` for any other file, like a copy or a picture put
+/// beside them.
+pub(super) fn bmp_frame_number(path: &Path) -> Option<usize> {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"))
+        .then(|| path.file_stem()?.to_str()?.parse().ok())?
+}
+
 fn count_bmps(folder: &Path) -> usize {
     let mut count = 0;
     if let Ok(read_dir) = std::fs::read_dir(folder) {
         for entry in read_dir.flatten() {
             if let Ok(file_type) = entry.file_type()
                 && file_type.is_file()
+                && bmp_frame_number(&entry.path()).is_some()
             {
-                let path = entry.path();
-                if let Some(ext) = path.extension()
-                    && ext.to_string_lossy().to_lowercase() == "bmp"
-                {
-                    count += 1;
-                }
+                count += 1;
             }
         }
     }
@@ -797,7 +833,7 @@ fn count_bmps(folder: &Path) -> usize {
 }
 
 fn get_clip_date(img_folder_path: &Path) -> String {
-    let bmp_path = img_folder_path.join("00000.bmp");
+    let bmp_path = img_folder_path.join(FIRST_FRAME);
     if let Ok(metadata) =
         std::fs::metadata(&bmp_path).or_else(|_| std::fs::metadata(img_folder_path))
         && let Ok(created) = metadata.created().or_else(|_| metadata.modified())

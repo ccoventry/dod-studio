@@ -128,6 +128,7 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     };
     let (tx, rx) = mpsc::channel();
     let reservations = Arc::new(Mutex::new(HashMap::new()));

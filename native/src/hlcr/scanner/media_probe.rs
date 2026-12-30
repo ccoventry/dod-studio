@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+mod audio_track;
+
 /// How much of an AVI to read looking for its header. The `hdrl` list sits at
 /// the very front of the file, so this never has to grow — and it must not, as
 /// the videos themselves run to gigabytes.
@@ -89,6 +91,36 @@ pub(super) fn avi_frame_count(path: &Path) -> Option<usize> {
         total_frames
     };
     Some(frames as usize)
+}
+
+/// Whether an AVI's writer finished it: its `RIFF` chunks run to the end of
+/// the file. The size of the one being written is filled in only as it ends.
+/// The frame counts can't tell: FFmpeg fills them in at every 1 GiB, where it
+/// starts another `RIFF`, so a long take has them while it still records.
+/// `false` when the file can't be read. A few bytes per GiB are read.
+pub(super) fn avi_is_whole(path: &Path) -> bool {
+    riffs_run_to_the_end(path).unwrap_or(false)
+}
+
+fn riffs_run_to_the_end(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let mut at = 0u64;
+    while at < file_len {
+        let mut head = [0u8; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let size = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
+        let end = at + 8 + size;
+        if &head[..4] != b"RIFF" || end > file_len {
+            return Ok(false);
+        }
+        // Word-aligned, as in `avi_frame_count`.
+        at = end + (size & 1);
+    }
+    Ok(file_len > 0)
 }
 
 /// An AVI's frame resolution, read from the video stream's `strf`
@@ -206,7 +238,7 @@ pub(super) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
 pub(super) fn read_bmp_dimensions(folder: &Path) -> Option<(u32, u32)> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(folder.join("00000.bmp")).ok()?;
+    let mut file = std::fs::File::open(folder.join(super::FIRST_FRAME)).ok()?;
     let mut buf = [0u8; 54];
     file.read_exact(&mut buf).ok()?;
 
@@ -233,11 +265,13 @@ const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
 /// Whether a video file carries an audio stream.
 ///
-/// Deliberately a byte scan rather than an FFprobe call. This runs inside the
+/// Deliberately a few reads rather than an FFprobe call. This runs inside the
 /// scanner, which walks every folder the user has pointed Render Studio at, and
 /// spawning a process per candidate take would make a library scan unusable.
 ///
-/// Signature per container:
+/// An MKV, MP4 or MOV is asked for its own track list
+/// ([`audio_track::lists_audio`]). An AVI, and any of those whose list can't be
+/// read (cut off, damaged), is searched at both ends for a mark instead:
 ///
 /// - **AVI** — a stream header (`strh`) whose `fccType` is `auds`.
 /// - **MP4/MOV** — a handler box (`hdlr`) declaring the `soun` handler type.
@@ -258,6 +292,12 @@ pub(super) fn video_has_audio(path: &Path) -> bool {
     let Ok(len) = file.metadata().map(|m| m.len()) else {
         return false;
     };
+    if let Some(listed) = audio_track::lists_audio(&mut file) {
+        return listed;
+    }
+    if file.rewind().is_err() {
+        return false;
+    }
 
     let mut windows: Vec<Vec<u8>> = Vec::new();
     let mut is_matroska = false;
