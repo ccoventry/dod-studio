@@ -40,7 +40,7 @@ Everything here is on **Studio > Configuration**.
 
 - **Size and frame rate:** **Output Format** has the width, the height and the Capture FPS.
 - **How much shows before and after the kills:** **Timing**.
-- **Hide the scoreboard, voice menus and other extras:** pick the **Clean clips** profile on **Commands**.
+- **Hide the scoreboard, command and voice menus and other extras:** pick the **Clean clips** profile on **Commands**.
 - **What kind of video you get:** the codec on **Render Settings**. ProRes, the default, suits an editing program. H.264 makes smaller files that are easier to share.
 - **Sprays and crosshairs:** **Players** gives each player their own.
 
