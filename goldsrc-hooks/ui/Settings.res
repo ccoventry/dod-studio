@@ -180,11 +180,25 @@
 		"editable"		"0"
 		"helptext"		"ds_spec_show_player_info: what to show over each player's head in an HLTV demo."
 	}
+	"cvar_ds_spec_hide_info_behind_walls"
+	{
+		"ControlName"		"CheckButton"
+		"fieldName"		"cvar_ds_spec_hide_info_behind_walls"
+		"xpos"		"8"
+		"ypos"		"160"
+		"wide"		"246"
+		"tall"		"22"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"Only over players in sight"
+		"textAlignment"		"west"
+		"helptext"		"ds_spec_hide_info_behind_walls: no name or health over a player behind a wall, a door or a crate."
+	}
 	"label_ds_spec_xray_show"
 	{
 		"ControlName"		"Label"
 		"fieldName"		"label_ds_spec_xray_show"
-		"xpos"		"12"
+		"xpos"		"266"
 		"ypos"		"160"
 		"wide"		"100"
 		"tall"		"22"
@@ -198,7 +212,7 @@
 	{
 		"ControlName"		"ComboBox"
 		"fieldName"		"cvar_ds_spec_xray_show"
-		"xpos"		"112"
+		"xpos"		"366"
 		"ypos"		"161"
 		"wide"		"142"
 		"tall"		"20"

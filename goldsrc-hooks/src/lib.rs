@@ -109,7 +109,9 @@
 //!   `hudelement`'s vftable stub (#342).
 //! - `nameplates`: the `ds_spec_show_player_info` cvar -- a name, a
 //!   health bar or both over each player drawn, in demo playback, from `player_info`'s read of
-//!   `client.dll`'s `g_PlayerExtraInfo` (#1130).
+//!   `client.dll`'s `g_PlayerExtraInfo` (#1130). `ds_spec_hide_info_behind_walls`
+//!   keeps them to the players in sight, which `player_sight` works out with
+//!   `event_trace`, the engine's own line trace.
 //! - `weapon_list`: the `ds_hud_hide_weapon_list` cvar -- with it and the
 //!   stock `hud_fastswitch 1`, keep the weapon-selection list off screen
 //!   while a demo plays (#1032).
@@ -397,6 +399,7 @@ mod engine;
 mod engine_buttons;
 mod engine_center_print;
 mod env_models;
+mod event_trace;
 mod events;
 mod ex_interp;
 mod fast_load;
@@ -472,6 +475,7 @@ mod player_crosshair;
 mod player_info;
 mod player_names;
 mod player_overrides;
+mod player_sight;
 mod player_table;
 mod plugin_text;
 mod pmove_guard;

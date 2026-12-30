@@ -62,7 +62,8 @@ has it under Spectating):
 - Never in a live game, where it would be a wallhack: demo playback only.
 
 What isn't CS:GO's: no names through walls (`ds_spec_show_player_info` draws
-those in HLTV demos, through walls too), no dimming of quiet players, no white selection
+those in HLTV demos, through walls unless `ds_spec_hide_info_behind_walls` is
+on), no dimming of quiet players, no white selection
 highlight, nothing for dropped items.
 
 ### How it is drawn

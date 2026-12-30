@@ -13,25 +13,15 @@
 //!
 //! ## Where the view is
 //!
-//! `GetViewInfo` (the studio API's `r_origin` and `vpn`) is the view the last
-//! frame drew. In a POV demo that is the recorded view, which the engine
-//! copies over `V_CalcRefdef`'s, and in an HLTV demo the spectated one: what
-//! is on screen either way. Between frames, where console commands run, it
-//! still holds that frame's.
+//! [`event_trace::drawn_view`]: what is on screen, the recorded view in a POV
+//! demo and the spectated one in an HLTV demo. Between frames, where console
+//! commands run, it still holds the last frame's.
 //!
 //! ## The trace
 //!
-//! The client's event API, the way DoD's own `client.dll` does it at
-//! `+0x4e45c`..`+0x4e4a6` (the same file on both engine builds): a point-hull
-//! `EV_PlayerTrace` finds which physent the line hits, then
-//! `EV_TraceTexture(ent, ...)` names the texture of the surface there on
-//! that physent's model, asked over a few units around the hit ([`around`]
-//! says why not the whole line). Both are the engine's own functions, so
-//! there is no `hw.dll` offset to keep per build. The physents are the ones
-//! the engine set up for the frame, which demo playback does too: DoD's
-//! weather code makes the same two calls with no prediction set-up first, and
-//! probes on both builds hit the world in a POV demo and a brush entity (a
-//! box on lennon2) in an HLTV one.
+//! [`event_trace::line`] finds which physent the line from the eye hits, then
+//! [`event_trace::texture`] names the texture of the surface there, as DoD's
+//! own `client.dll` does.
 //!
 //! ## Which detail file
 //!
@@ -42,55 +32,19 @@
 //!
 //! The lines also go to the hook log, so a scripted test can read them back.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::CStr;
 use std::path::Path;
 
 use crate::commands::console_print;
 use crate::engine;
+use crate::event_trace::{self, Past};
 use crate::names::console_name;
 use crate::texture_hires::{self, WorldHd};
 
 pub const NAME: &str = console_name!("debug_texture");
 
-/// `event_api_s` slots, by byte offset, each pinned by DoD's `client.dll`
-/// (byte-identical on every install): `version` sits at 0, then one pointer
-/// per function in `event_api.h`'s order. `+0x4e472` pushes 2 and calls
-/// `+0x38`; `+0x4e48e` calls `+0x3c` with start, end, `PM_WORLD_ONLY`, -1
-/// and the trace; `+0x4e4a6` calls `+0x4c` with the trace's `ent` and the
-/// line, and compares the result with "sky". `+0x47cf` calls `+0x24` with a
-/// trace's `ent` and reads a physent back.
-const EV_GET_PHYSENT: usize = 0x24;
-const EV_SET_TRACE_HULL: usize = 0x38;
-const EV_PLAYER_TRACE: usize = 0x3c;
-const EV_TRACE_TEXTURE: usize = 0x4c;
-
-type GetPhysentFn = unsafe extern "C" fn(idx: i32) -> *const u8;
-type SetTraceHullFn = unsafe extern "C" fn(hull: i32);
-type PlayerTraceFn =
-    unsafe extern "C" fn(start: *mut f32, end: *mut f32, flags: i32, ignore: i32, tr: *mut u8);
-type TraceTextureFn =
-    unsafe extern "C" fn(ground: i32, start: *mut f32, end: *mut f32) -> *const c_char;
-
-/// The point hull, as the client numbers hulls for `EV_SetTraceHull`.
-const POINT_HULL: i32 = 2;
-/// `PM_STUDIO_IGNORE`: players and other studio models don't stop the line.
-const PM_STUDIO_IGNORE: i32 = 1;
 /// Far enough to cross any map (GoldSrc's world is +-4096 on each axis).
 const REACH: f32 = 16384.0;
-/// See [`around`]: less than the 16-unit grid that texture extents snap to.
-const AROUND: f32 = 4.0;
-
-/// `pmtrace_t`'s `fraction`, `endpos` and `ent` (`pm_defs.h`; `ent` at
-/// `+0x30` is what `client.dll` reads at `+0x4e491`). The struct is 68 bytes;
-/// the buffer is bigger, to spare a byte count that matters.
-const TR_FRACTION: usize = 0x10;
-const TR_ENDPOS: usize = 0x14;
-const TR_ENT: usize = 0x30;
-const TR_SIZE: usize = 128;
-/// `physent_t`'s `name[32]` (the model's name, `*12` for a brush entity) and
-/// `info` (its entity index).
-const PE_NAME_LEN: usize = 32;
-const PE_INFO: usize = 0x50;
 
 /// What the line from the eye hit.
 #[derive(Debug, Clone, PartialEq)]
@@ -229,133 +183,24 @@ fn shown_path(folder: &str, file: &str) -> String {
         .to_string()
 }
 
-/// The last drawn frame's eye and forward vector.
-fn view() -> Option<([f32; 3], [f32; 3])> {
-    let studio = engine::engine_studio()?;
-    let (mut origin, mut up, mut right, mut forward) = ([0f32; 3], [0f32; 3], [0f32; 3], [0f32; 3]);
-    // Safety: the engine fills four vec3s from its render globals.
-    unsafe {
-        (studio.get_view_info)(
-            origin.as_mut_ptr(),
-            up.as_mut_ptr(),
-            right.as_mut_ptr(),
-            forward.as_mut_ptr(),
-        )
-    };
-    let length = forward.iter().map(|c| c * c).sum::<f32>().sqrt();
-    (length > 0.5).then_some((origin, forward))
-}
-
-/// One `event_api_s` slot as a function, or `None` while it is null.
-///
-/// # Safety
-///
-/// `api` is the engine's live `event_api_s`, and `F` the slot's signature.
-unsafe fn slot<F: Copy>(api: *const u8, offset: usize) -> Option<F> {
-    let raw = unsafe { (api.add(offset) as *const *const c_void).read() };
-    // Safety: a non-null pointer in this slot is the function `F` describes.
-    (!raw.is_null()).then(|| unsafe { std::mem::transmute_copy::<*const c_void, F>(&raw) })
-}
-
-/// The short line through the hit point that `EV_TraceTexture` is given,
-/// [`AROUND`] units each side along the view.
-///
-/// `EV_TraceTexture` doesn't take the surface the line stops on: it walks the
-/// BSP and takes the first surface on a crossed node plane whose texture
-/// extents (a rectangle in texture space, rounded out to 16 units) hold the
-/// crossing. Given the whole line from the eye, a plane crossed in mid-air
-/// can win: on lennon2, aiming down at the yellow step's riser
-/// (`xconcrete_c54_y`) named the floor (`concretefloor03`) whose plane the
-/// line crossed first, though the trace stopped on the riser (PRE, seen in
-/// a probe). A line only a few units long crosses no other plane.
-fn around(point: [f32; 3], forward: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let mut near = point;
-    let mut far = point;
-    for i in 0..3 {
-        near[i] -= forward[i] * AROUND;
-        far[i] += forward[i] * AROUND;
-    }
-    (near, far)
-}
-
-fn read_f32(buf: &[u8], at: usize) -> f32 {
-    f32::from_le_bytes(buf[at..at + 4].try_into().unwrap_or_default())
-}
-
 /// The line from the eye along the view, and what it hits.
 fn trace() -> Option<Hit> {
-    let (eye, forward) = view()?;
-    let api = engine::engfuncs()?.p_event_api as *const u8;
-    if api.is_null() {
-        return None;
-    }
-    // Safety: the engine's live event API, slots pinned above.
-    let (set_hull, player_trace, trace_texture, get_physent) = unsafe {
-        (
-            slot::<SetTraceHullFn>(api, EV_SET_TRACE_HULL)?,
-            slot::<PlayerTraceFn>(api, EV_PLAYER_TRACE)?,
-            slot::<TraceTextureFn>(api, EV_TRACE_TEXTURE)?,
-            slot::<GetPhysentFn>(api, EV_GET_PHYSENT),
+    let (eye, forward) = event_trace::drawn_view()?;
+    let end = std::array::from_fn(|i| eye[i] + forward[i] * REACH);
+    let stop = event_trace::line(eye, end, Past::Models).ok()??;
+    let texture = event_trace::texture(stop, forward).map(|t| t.to_string_lossy().into_owned());
+    let entity = (stop.physent != 0).then(|| {
+        event_trace::physent(stop.physent).map_or_else(
+            || ("?".to_string(), -1),
+            |(name, index)| (String::from_utf8_lossy(name).into_owned(), index),
         )
-    };
-    let mut start = eye;
-    let mut end = [0f32; 3];
-    for i in 0..3 {
-        end[i] = eye[i] + forward[i] * REACH;
-    }
-    let mut tr = [0u8; TR_SIZE];
-    // Safety: the client's own call sequence (see the module doc); `tr` is
-    // bigger than a `pmtrace_t`.
-    unsafe {
-        set_hull(POINT_HULL);
-        player_trace(
-            start.as_mut_ptr(),
-            end.as_mut_ptr(),
-            PM_STUDIO_IGNORE,
-            -1,
-            tr.as_mut_ptr(),
-        );
-    }
-    let fraction = read_f32(&tr, TR_FRACTION);
-    if !(0.0..1.0).contains(&fraction) {
-        return None;
-    }
-    let point = [
-        read_f32(&tr, TR_ENDPOS),
-        read_f32(&tr, TR_ENDPOS + 4),
-        read_f32(&tr, TR_ENDPOS + 8),
-    ];
-    let ent = i32::from_le_bytes(tr[TR_ENT..TR_ENT + 4].try_into().unwrap_or_default());
-    let ent = ent.max(0);
-    let (mut near, mut far) = around(point, forward);
-    // Safety: the engine returns a texture_t name or null.
-    let texture = unsafe {
-        let raw = trace_texture(ent, near.as_mut_ptr(), far.as_mut_ptr());
-        (!raw.is_null()).then(|| CStr::from_ptr(raw).to_string_lossy().into_owned())
-    };
-    let entity =
-        (ent != 0).then(|| physent(get_physent, ent).unwrap_or_else(|| ("?".to_string(), -1)));
+    });
     Some(Hit {
         texture: texture.filter(|t| !t.is_empty()),
-        distance: fraction * REACH,
-        point,
+        distance: stop.fraction * REACH,
+        point: stop.point,
         entity,
     })
-}
-
-/// A physent's model name and entity index.
-fn physent(get_physent: Option<GetPhysentFn>, ent: i32) -> Option<(String, i32)> {
-    // Safety: the engine's physent array entry, or null.
-    unsafe {
-        let pe = get_physent?(ent);
-        if pe.is_null() {
-            return None;
-        }
-        let name = std::slice::from_raw_parts(pe, PE_NAME_LEN);
-        let end = name.iter().position(|&b| b == 0).unwrap_or(PE_NAME_LEN);
-        let info = (pe.add(PE_INFO) as *const i32).read_unaligned();
-        Some((String::from_utf8_lossy(&name[..end]).into_owned(), info))
-    }
 }
 
 fn map() -> Option<String> {
@@ -420,13 +265,6 @@ mod tests {
         assert_eq!(detail_line(LENNON2, "avainwall1"), None);
         // A name that only starts another line's first word is not it.
         assert_eq!(detail_line(LENNON2, "in"), None);
-    }
-
-    #[test]
-    fn the_texture_is_asked_for_a_few_units_either_side_of_the_hit() {
-        let (near, far) = around([10.0, -1424.0, -166.0], [0.0, -1.0, 0.0]);
-        assert_eq!(near, [10.0, -1420.0, -166.0]);
-        assert_eq!(far, [10.0, -1428.0, -166.0]);
     }
 
     #[test]

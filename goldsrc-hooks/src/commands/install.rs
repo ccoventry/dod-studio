@@ -305,6 +305,9 @@ pub fn install() {
     if let Some(info) = register(crate::nameplates::NAME, "0") {
         crate::nameplates::CVAR.set(info);
     }
+    if let Some(behind_walls) = register(crate::nameplates::BEHIND_WALLS_NAME, "0") {
+        crate::nameplates::BEHIND_WALLS.set(behind_walls);
+    }
     // Off by default: players shown through every wall change the whole picture
     // (#1297).
     if let Some(xray) = register(crate::spec_xray::NAME, "0") {

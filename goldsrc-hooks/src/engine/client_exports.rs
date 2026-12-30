@@ -241,7 +241,8 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 /// position is recorded, so the recorded view is the drawn one), adjust the
 /// viewmodel it just placed (`spectator_gun`) and keep its live bob for a POV
 /// demo (`pov_live_bob`). A POV demo's crosshair takes the main view's
-/// velocity (`pov_crosshair_gap`).
+/// velocity (`pov_crosshair_gap`), and the players' name plates hear that the
+/// main view comes next (`nameplates`).
 pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial) {
     let real = REAL_CALC_REFDEF.load(Ordering::Acquire);
     if real.is_null() {
@@ -275,6 +276,9 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     unsafe { crate::spectator_gun::after_calc_refdef(pparams) };
     crate::screen_effects::after_calc_refdef();
     crate::pov_live_bob::after_calc_refdef(pparams);
+    if main_view {
+        crate::nameplates::main_view_worked_out();
+    }
 }
 
 /// Draws the players x-ray held back from the solid entities (#1603), then
@@ -292,7 +296,8 @@ pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
 }
 
 /// Runs `client.dll`'s own `HUD_DrawTransparentTriangles` (where the sniper
-/// scope is drawn), after `demo_scope` has read the frame's render view, and
+/// scope is drawn), after `demo_scope` has read the frame's render view and
+/// the players' name plates have taken their places in it (#1130), and
 /// with its black fill around the scope (#799).
 pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     let real = REAL_DRAW_TRANSPARENT_TRIANGLES.load(Ordering::Acquire);
@@ -301,6 +306,8 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     }
     crate::demo_scope::before_transparent_triangles();
     crate::pov_live_bob::before_view_model();
+    // Safety: the engine's thread, while it renders a view.
+    unsafe { crate::nameplates::place() };
     let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, called on the engine's thread.
     crate::demo_scope::with_black_fill(|| unsafe { real() });

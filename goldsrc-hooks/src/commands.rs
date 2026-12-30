@@ -366,6 +366,7 @@ mod tests {
             crate::map_weather::NAME,
             crate::map_wind::NAME,
             crate::nameplates::NAME,
+            crate::nameplates::BEHIND_WALLS_NAME,
             crate::map_old_build::NAME,
             crate::lightmap_gamma::NAME,
             crate::lightmap_rebuild::NAME,

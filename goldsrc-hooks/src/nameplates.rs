@@ -1,6 +1,8 @@
 //! `ds_spec_show_player_info` (#1130): a name above each player the game draws
 //! this frame, a health bar, or both, while an HLTV demo plays. One setting, off by
-//! default: 1 the name alone, 2 the health bar alone, 3 both.
+//! default: 1 the name alone, 2 the health bar alone, 3 both. A second one,
+//! `ds_spec_hide_info_behind_walls`, off by default too, keeps them to the
+//! players the camera has a clear line to.
 //!
 //! ## What is drawn
 //!
@@ -25,9 +27,19 @@
 //!   who fills it: the entity state in every demo, the `HLTV` message too
 //!   in HLTV demos), as a bar from green to red; nothing outside 1..=100.
 //!
-//! Names show through walls: "drawn this frame" means in the recorder's
-//! potentially visible set, not in his line of sight. A trace per player
-//! would hide them; that is a look for the user to choose (#1130).
+//! Names show through walls: "drawn this frame" means in the camera's
+//! potentially visible set, not in its line of sight. With
+//! [`BEHIND_WALLS_NAME`] on, a player no line reaches gets no plate;
+//! `player_sight.rs` says what counts as in the way.
+//!
+//! ## When the places are worked out
+//!
+//! In the frame's main view ([`place`], just before its
+//! `HUD_DrawTransparentTriangles`), not when the HUD draws. By then the
+//! engine may have rendered a second view, the overview map's
+//! (`_cl_minimap`, #897), with another camera and another shape, and
+//! `WorldToScreen` and the drawn view's eye both answer for the last view
+//! rendered. The places stay until the next frame's main view replaces them.
 //!
 //! Only in HLTV demos: in a live game the plates would show enemies through
 //! walls, and in a POV demo they would read as a wallhack in a clip, where the
@@ -35,36 +47,51 @@
 //!
 //! ## Cost
 //!
-//! Off: one atomic load per entity in `HUD_AddEntity` and one cvar read in
-//! `HUD_Redraw`. On: per frame, one `WorldToScreen`, one text measure, one or
-//! two boxes and one string per player drawn, and no allocation. Everything
-//! runs on the engine's thread; the only shared state is atomics.
+//! Off: one atomic load per entity in `HUD_AddEntity` and per render view,
+//! and one cvar read in `HUD_Redraw`. On: per frame, one `WorldToScreen`, one
+//! text measure, one or two boxes and one string per player drawn, and no
+//! allocation. Kept to the players in sight, each player costs one to five
+//! lines, the first clear one ending it (one when the head shows, five behind
+//! a wall). A line is one trace; when something see-through comes first, one
+//! more and one per such thing, ten at most, so 50 a player at the very worst.
+//! Everything runs on the engine's thread; the only shared state is atomics.
 
 #![cfg_attr(
     not(target_arch = "x86"),
     allow(dead_code, reason = "the drawing is 32-bit only")
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use crate::names::console_name;
+use crate::player_sight::Body;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("spec_show_player_info");
 
 pub static CVAR: Cvar = Cvar::new();
 
+/// Keeps the plates to the players the camera has a clear line to.
+pub const BEHIND_WALLS_NAME: &str = console_name!("spec_hide_info_behind_walls");
+
+pub static BEHIND_WALLS: Cvar = Cvar::new();
+
 /// Whether the setting was on at the last `HUD_Redraw`, so `note_added`
 /// costs one load while it is off.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Bit `i - 1` set: player `i` was let through `HUD_AddEntity` since the
-/// last `HUD_Redraw`.
+/// last main view.
 static ADDED: AtomicU32 = AtomicU32::new(0);
+/// The frame's main view has been worked out and not drawn yet, so the next
+/// `HUD_DrawTransparentTriangles` is its own.
+static MAIN_VIEW_COMING: AtomicBool = AtomicBool::new(false);
+/// Bit `i - 1` set: player `i` has a plate this frame, at [`ANCHORS`]`[i - 1]`.
+static PLACED: AtomicU32 = AtomicU32::new(0);
+/// Where each placed player's plate goes, as [`plate_anchor`] answers it.
+static ANCHORS: [[AtomicI32; 2]; 32] = [const { [const { AtomicI32::new(0) }; 2] }; 32];
 
 /// Units above the top of a player's box the plate sits at.
 const ABOVE_HEAD: f32 = 12.0;
-/// A standing player's `maxs[2]`, for a state that doesn't carry one.
-const STANDING_TOP: f32 = 36.0;
 
 type Rgb = (i32, i32, i32);
 
@@ -137,13 +164,8 @@ fn plate_anchor(
 }
 
 /// The height the plate sits at over the player's origin.
-fn plate_height(maxs_z: f32) -> f32 {
-    let top = if maxs_z.is_finite() && maxs_z > 0.0 {
-        maxs_z
-    } else {
-        STANDING_TOP
-    };
-    top + ABOVE_HEAD
+fn plate_height(body: Body) -> f32 {
+    body.top + ABOVE_HEAD
 }
 
 /// The bar's fill, 0..=1, for a health value; `None` for anything outside
@@ -208,6 +230,38 @@ fn layout(anchor: (i32, i32), name: Option<(i32, i32)>, bar: Option<(i32, i32)>)
     }
 }
 
+/// Called right after the client worked out the frame's main view
+/// (`V_CalcRefdef` with `nextView` 0): what it draws next is that view.
+pub(crate) fn main_view_worked_out() {
+    if ENABLED.load(Ordering::Relaxed) {
+        MAIN_VIEW_COMING.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Works out where the plates go, once in the frame's main view. Called just
+/// before every view's `HUD_DrawTransparentTriangles`; HLAE renders the main
+/// view more than once while it records several streams, all from one
+/// `V_CalcRefdef`.
+///
+/// # Safety
+///
+/// On the engine's thread, while it renders a view.
+pub(crate) unsafe fn place() {
+    if !MAIN_VIEW_COMING.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let added = ADDED.swap(0, Ordering::Relaxed);
+    #[cfg(target_arch = "x86")]
+    // Safety: the caller's.
+    let placed = unsafe { live::place(added, BEHIND_WALLS.on()) };
+    #[cfg(not(target_arch = "x86"))]
+    let placed = {
+        let _ = added;
+        0
+    };
+    PLACED.store(placed, Ordering::Relaxed);
+}
+
 /// Draws the plates. Runs after `client.dll`'s own `HUD_Redraw`, every frame.
 ///
 /// # Safety
@@ -215,13 +269,20 @@ fn layout(anchor: (i32, i32), name: Option<(i32, i32)>, bar: Option<(i32, i32)>)
 /// On the engine's thread, inside `HUD_Redraw`.
 pub(crate) unsafe fn draw(intermission: i32) {
     let show = Show::from_value(CVAR.value().unwrap_or(0.0));
-    ENABLED.store(show.names || show.health, Ordering::Relaxed);
-    let added = ADDED.swap(0, Ordering::Relaxed);
-    let wanted = (show.names || show.health) && added != 0 && intermission == 0;
+    let on = show.names || show.health;
+    if !on && ENABLED.load(Ordering::Relaxed) {
+        // So turning it on again starts from that frame's own places.
+        ADDED.store(0, Ordering::Relaxed);
+        PLACED.store(0, Ordering::Relaxed);
+        MAIN_VIEW_COMING.store(false, Ordering::Relaxed);
+    }
+    ENABLED.store(on, Ordering::Relaxed);
+    let placed = PLACED.load(Ordering::Relaxed);
+    let wanted = on && placed != 0 && intermission == 0;
     #[cfg(target_arch = "x86")]
     if wanted {
         // Safety: the caller's.
-        unsafe { live::draw(added, show) };
+        unsafe { live::draw(placed, show) };
     }
     #[cfg(not(target_arch = "x86"))]
     let _ = wanted;
@@ -255,6 +316,7 @@ mod live {
     use super::*;
     use crate::engine::{self, ClEntityS, HudPlayerInfo, ScreenInfo};
     use crate::player_info;
+    use crate::player_sight;
 
     /// The name the scoreboard shows for `index`: a `ds_player_change_name`
     /// rename, else the engine's.
@@ -274,18 +336,8 @@ mod live {
         Some(crate::player_names::new_name_for(index, real.to_bytes()).unwrap_or(real))
     }
 
-    /// # Safety
-    ///
-    /// On the engine's thread, inside `HUD_Redraw`.
-    pub(super) unsafe fn draw(added: u32, show: Show) {
-        let (Some(e), Some(base)) = (engine::engfuncs(), engine::client_module_base()) else {
-            return;
-        };
-        if !engine::spectating_a_demo() || e.p_tri_api.is_null() {
-            return;
-        }
-        // Safety: the engine's TriAPI table, valid for the session.
-        let tri = unsafe { &*e.p_tri_api };
+    /// The screen the HUD draws on, or `None` before it has a size.
+    fn screen_info(e: &engine::ClEngineFuncsPartial) -> Option<ScreenInfo> {
         let mut screen = ScreenInfo {
             size: size_of::<ScreenInfo>() as i32,
             width: 0,
@@ -296,13 +348,38 @@ mod live {
         };
         // Safety: the engine's own call, into a struct whose size it checks.
         unsafe { (e.pfn_get_screen_info)(&mut screen) };
-        if screen.width <= 0 || screen.height <= 0 {
-            return;
+        (screen.width > 0 && screen.height > 0).then_some(screen)
+    }
+
+    /// Fills [`ANCHORS`] for the players among `added` who get a plate this
+    /// frame and returns their [`PLACED`] bits; with `in_sight_only`, only the
+    /// ones the camera has a clear line to.
+    ///
+    /// # Safety
+    ///
+    /// On the engine's thread, while it renders the frame's main view.
+    pub(super) unsafe fn place(added: u32, in_sight_only: bool) -> u32 {
+        let (Some(e), Some(base)) = (engine::engfuncs(), engine::client_module_base()) else {
+            return 0;
+        };
+        if added == 0 || !engine::spectating_a_demo() || e.p_tri_api.is_null() {
+            return 0;
         }
+        let Some(screen) = screen_info(e) else {
+            return 0;
+        };
+        // Safety: the engine's TriAPI table, valid for the session.
+        let tri = unsafe { &*e.p_tri_api };
+        let eye = in_sight_only
+            .then(crate::event_trace::drawn_view)
+            .flatten()
+            .map(|(eye, _)| eye);
         let own = crate::engine::local_player().map(|e| e.index);
 
+        let mut placed = 0;
         for index in 1..=32 {
-            if added & (1 << (index - 1)) == 0 || Some(index) == own {
+            let bit = 1 << (index - 1);
+            if added & bit == 0 || Some(index) == own {
                 continue;
             }
             let team = player_info::team(base, index).unwrap_or(0);
@@ -317,28 +394,66 @@ mod live {
                 continue;
             }
             // Safety: a non-null `cl_entity_t`, for this frame, on this thread.
-            let (origin, top) = unsafe { ((*entity).origin, (*entity).curstate.maxs.z) };
-            let world = [origin.x, origin.y, origin.z + plate_height(top)];
-            let mut ndc = [0f32; 3];
-            // Safety: three floats in, three out; 1 means behind the eye.
-            if unsafe { (tri.world_to_screen)(world.as_ptr(), ndc.as_mut_ptr()) } != 0 {
+            let (origin, bottom, top) = unsafe {
+                let state = &(*entity).curstate;
+                ((*entity).origin, state.mins.z, state.maxs.z)
+            };
+            let at = [origin.x, origin.y, origin.z];
+            let body = Body::new(at, bottom, top);
+            // Where the engine puts a point on the screen, behind the eye none.
+            let to_screen = |world: [f32; 3]| {
+                let mut ndc = [0f32; 3];
+                // Safety: three floats in, three out; 1 means behind the eye.
+                let behind =
+                    unsafe { (tri.world_to_screen)(world.as_ptr(), ndc.as_mut_ptr()) } != 0;
+                (!behind).then_some([ndc[0], ndc[1]])
+            };
+            let Some(plate) = to_screen([at[0], at[1], at[2] + plate_height(body)]) else {
+                continue;
+            };
+            let player_on_screen = || {
+                to_screen(at)
+                    .and_then(|ndc| to_pixels(ndc, screen.width, screen.height))
+                    .is_some()
+            };
+            let Some((x, y)) = plate_anchor(plate, player_on_screen, screen.width, screen.height)
+            else {
+                continue;
+            };
+            if eye.is_some_and(|eye| !player_sight::in_sight(eye, body)) {
                 continue;
             }
-            let player_on_screen = || {
-                let at = [origin.x, origin.y, origin.z];
-                let mut seen = [0f32; 3];
-                // Safety: as above.
-                let behind = unsafe { (tri.world_to_screen)(at.as_ptr(), seen.as_mut_ptr()) };
-                behind == 0 && to_pixels([seen[0], seen[1]], screen.width, screen.height).is_some()
-            };
-            let Some(anchor) = plate_anchor(
-                [ndc[0], ndc[1]],
-                player_on_screen,
-                screen.width,
-                screen.height,
-            ) else {
+            let [to_x, to_y] = &ANCHORS[index as usize - 1];
+            to_x.store(x, Ordering::Relaxed);
+            to_y.store(y, Ordering::Relaxed);
+            placed |= bit;
+        }
+        placed
+    }
+
+    /// # Safety
+    ///
+    /// On the engine's thread, inside `HUD_Redraw`.
+    pub(super) unsafe fn draw(placed: u32, show: Show) {
+        let (Some(e), Some(base)) = (engine::engfuncs(), engine::client_module_base()) else {
+            return;
+        };
+        // The places outlive the demo they were worked out in.
+        if !engine::spectating_a_demo() {
+            return;
+        }
+        let Some(screen) = screen_info(e) else {
+            return;
+        };
+        for (index, anchor) in (1..=32).zip(&ANCHORS) {
+            if placed & (1 << (index - 1)) == 0 {
                 continue;
-            };
+            }
+            let anchor = (
+                anchor[0].load(Ordering::Relaxed),
+                anchor[1].load(Ordering::Relaxed),
+            );
+            let team = player_info::team(base, index).unwrap_or(0);
             let name = if show.names {
                 shown_name(e, index)
             } else {
@@ -413,6 +528,25 @@ mod tests {
         assert_eq!(Show::from_value(f32::NAN), show(false, false));
     }
 
+    /// The overview map's view comes after the main one and has a camera of
+    /// its own, so the places are the main view's (#1130).
+    #[test]
+    fn the_places_are_worked_out_once_in_the_main_view() {
+        ENABLED.store(true, Ordering::Relaxed);
+        ADDED.store(1, Ordering::Relaxed);
+        // Safety: outside the game `place` only moves the flags.
+        unsafe { place() };
+        assert_eq!(ADDED.load(Ordering::Relaxed), 1, "no main view yet");
+        main_view_worked_out();
+        unsafe { place() };
+        assert_eq!(ADDED.load(Ordering::Relaxed), 0, "the main view took them");
+        ADDED.store(1, Ordering::Relaxed);
+        unsafe { place() };
+        assert_eq!(ADDED.load(Ordering::Relaxed), 1, "the map's view did not");
+        ADDED.store(0, Ordering::Relaxed);
+        ENABLED.store(false, Ordering::Relaxed);
+    }
+
     #[test]
     fn only_the_32_player_slots_have_a_bit() {
         assert_eq!(player_bit(0), None);
@@ -467,9 +601,10 @@ mod tests {
 
     #[test]
     fn the_plate_follows_the_box_top_and_falls_back_to_standing() {
-        assert_eq!(plate_height(18.0), 30.0);
-        assert_eq!(plate_height(0.0), 48.0);
-        assert_eq!(plate_height(f32::NAN), 48.0);
+        let height = |maxs_z: f32| plate_height(Body::new([0.0; 3], -maxs_z, maxs_z));
+        assert_eq!(height(18.0), 30.0);
+        assert_eq!(height(0.0), 48.0);
+        assert_eq!(height(f32::NAN), 48.0);
     }
 
     #[test]
