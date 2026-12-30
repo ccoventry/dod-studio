@@ -82,7 +82,7 @@ export const FIND_BY_PLAYER_STRINGS = {
     /** A row's tooltip on its other lengths, one `{ length, path }` a line. */
     otherLengthsTitle: (items) => `Same recording at other lengths:\n${items.map((o) => `${o.length}  ${o.path}`).join('\n')}`,
     /** The line under the table once a search ends. */
-    summaryLine: ({ matches, notInProject, found, copies, otherLengths = 0, sameMatches = 0, fromCache, readNow, startsRead = 0, startsUnread = 0, inCloud, unreadable, testDemos = 0, notFound = [], seconds, cancelled }) => {
+    summaryLine: ({ matches, notInProject, found, copies, otherLengths = 0, sameMatches = 0, fromCache, readNow, startsRead = 0, startsUnread = 0, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
       const parts = [
         `${cancelled ? 'Cancelled' : 'Done'} in ${seconds}: ${demos(matches)} found, ${notInProject} not in this project`,
         `${demos(found)} searched`,
@@ -95,7 +95,6 @@ export const FIND_BY_PLAYER_STRINGS = {
       if (startsUnread > 0) parts.push(`${startsUnread} start${startsUnread === 1 ? '' : 's'} could not be read, tried again next search`);
       if (inCloud > 0) parts.push(`${inCloud} demo file${inCloud === 1 ? '' : 's'} left in the cloud`);
       if (unreadable > 0) parts.push(`${unreadable} unreadable`);
-      if (testDemos > 0) parts.push(`${testDemos} test demo${testDemos === 1 ? '' : 's'} left out`);
       if (notFound.length > 0) parts.push(`not found or could not be opened, so not searched: ${notFound.join(', ')}`);
       return `${parts.join(' · ')}.`;
     },
