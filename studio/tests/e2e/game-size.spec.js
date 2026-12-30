@@ -11,7 +11,7 @@ const guard = (page, targetDrives = ['E:/caps']) => page.evaluate(
 async function boot(page, settings) {
   await page.addInitScript((s) => {
     window.__mockInvokeHandlers = {
-      get_settings: () => ({ capture_mode: 'frame_sequence', target_drives: ['E:/caps'], ...s }),
+      get_settings: () => ({ setup_dismissed: true, capture_mode: 'frame_sequence', target_drives: ['E:/caps'], ...s }),
       calculate_export_pool_space: () => 500e9,
       system_memory_bytes: () => 16 * 1024 ** 3,
       diagnose_capture_output_paths: ({ paths }) => paths.map((path) => ({ path, usable: path !== 'Q:/gone', status: path === 'Q:/gone' ? 'not_found' : 'ok' })),
