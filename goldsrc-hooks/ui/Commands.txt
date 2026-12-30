@@ -88,9 +88,9 @@ VIEW (POV demos: the recording player's own view)
   ds_view_follow_cl_bob 0/1
       POV demos: the view and gun bob by your cl_bob, cl_bobcycle and cl_bobup, as in live play (0: the bob the demo recorded, the recording player's own).
   ds_view_hide_headshot_red_screen 0/1
-      No red screen when the player is hit in the head.
+      Hide the red screen when the player is hit in the head.
   ds_view_hide_screen_shake 0/1
-      No screen shake from grenades going off nearby.
+      Hide the screen shake from grenades going off nearby.
   ds_view_show_own_blood 0-4
       Show the player's own blood when they're hit, which the game skips this close to the camera: 0 the game's own, 2 most of it, 4 all (blocky up close).
   ds_view_gun_fov 0-170

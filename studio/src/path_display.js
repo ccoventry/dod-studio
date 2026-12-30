@@ -56,6 +56,14 @@ export function shortFolder(folder, maxLength = 48) {
   return [drive, '…', ...tail].join(sep);
 }
 
+/** The file names of `paths` for one message: each with its folder as well
+ *  when two of them have the same name. */
+export function namesApart(paths) {
+  const names = paths.map(fileNameOf);
+  const alike = new Set(names.map((n) => n.toLowerCase())).size < names.length;
+  return alike ? names.map((name, i) => `${name} (${shortFolder(folderOf(paths[i]))})`) : names;
+}
+
 /** A Windows path as it compares: either slash, any case. */
 export function pathKey(path) {
   return String(path || '').replace(/\//g, '\\').toLowerCase();
