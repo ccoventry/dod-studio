@@ -35,12 +35,12 @@ for (const [look, newUi] of [["today's look", false], ['the new look', true]]) {
     await page.waitForTimeout(3200);
     await expect(message).toBeInViewport({ ratio: 1 });
     await expect(forgetButton(page)).toBeInViewport({ ratio: 1 });
-    // Start Capture Batch and what is said beside it can be used and read meanwhile, also
-    // once the bar grows: today's look's footer, the Clips page's strip in the new one.
+    // The bottom bar can be used and read meanwhile, also once it grows: Start Capture
+    // Batch in today's look, how a batch would run on the new one's Clips page.
     if (newUi) await page.locator('.shell-item[data-page="clips"]').click();
     const bar = page.locator('#pinned-action-bar');
     await expect(bar).toBeVisible();
-    const gap = async () => (await bar.boundingBox()).y - await message.evaluate((el) => el.getBoundingClientRect().bottom);
+    const gap = () => message.evaluate((el) => document.querySelector('#pinned-action-bar').getBoundingClientRect().top - el.getBoundingClientRect().bottom);
     expect(await gap()).toBeGreaterThanOrEqual(0);
     const tall = (await bar.boundingBox()).height;
     await bar.evaluate((el) => { el.style.minHeight = `${el.offsetHeight + 60}px`; });
