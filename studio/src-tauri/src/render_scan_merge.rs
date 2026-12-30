@@ -1230,6 +1230,9 @@ mod tests {
         let mut failed = row("7", two, "Error");
         failed.error_log = Some("boom".to_string());
         let other = row("6", "G:/x/b9/take0000", "Finished");
+        let three = "E:/caps/s/b2/take0000";
+        let mut done = row("8", three, "Finished");
+        done.output_path = "C:/clips/b2.mov".to_string();
 
         let mut hud_take = scanned("F:/caps/s/b0/take0000", 10);
         hud_take.clip = hud(hud_take.clip);
@@ -1237,11 +1240,12 @@ mod tests {
             scanned("F:/caps/s/b1/take0000", 30),
             hud_take,
             scanned("F:/caps/s/b0/take0000", 20),
+            scanned("F:/caps/s/b2/take0000", 40),
         ];
         let (rows, summary) = merge_missing(
-            vec![named, hud_row, other, failed],
+            vec![named, hud_row, other, failed, done],
             scan,
-            &away(&[one, two]),
+            &away(&[one, two, three]),
         );
         let got: Vec<(&str, &str, &str, usize)> = rows
             .iter()
@@ -1261,12 +1265,17 @@ mod tests {
                 ("5", "Queued", "F:/caps/s/b0/take0000", 10),
                 ("6", "Finished", "G:/x/b9/take0000", 300),
                 ("7", "Error", "F:/caps/s/b1/take0000", 30),
+                ("8", "Finished", "F:/caps/s/b2/take0000", 40),
             ]
         );
         assert!(rows.iter().all(|r| r.codec == RenderCodec::ProRes));
         assert_eq!(rows[0].clip.clip_name.as_deref(), Some("ace"));
         assert_eq!(rows[3].error_log.as_deref(), Some("boom"));
-        assert_eq!((summary.added, summary.moved, summary.refreshed), (0, 3, 3));
+        assert_eq!(
+            rows[4].output_path, "C:/clips/b2.mov",
+            "its video stays its own"
+        );
+        assert_eq!((summary.added, summary.moved, summary.refreshed), (0, 4, 4));
         assert_eq!((summary.kept, summary.out_of_reach), (1, 0));
         assert_eq!(summary.pending, 2, "a running batch can take both");
     }
