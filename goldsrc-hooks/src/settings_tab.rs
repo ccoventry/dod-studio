@@ -307,7 +307,7 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("hud_overview_hide_speaker"),
-                "No speaker icons on the overview",
+                "Hide speaker icons on the overview",
                 "leave the speaker icon off the players on the overview map.",
             ),
         ],
@@ -329,13 +329,13 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("view_hide_headshot_red_screen"),
-                "No red screen on head hits",
-                "no red screen when the player is hit in the head.",
+                "Hide the red screen on head hits",
+                "hide the red screen when the player is hit in the head.",
             ),
             check(
                 console_name!("view_hide_screen_shake"),
-                "No screen shake",
-                "no screen shake from grenades going off nearby.",
+                "Hide screen shake",
+                "hide the screen shake from grenades going off nearby.",
             ),
             choice(
                 console_name!("view_show_own_blood"),
