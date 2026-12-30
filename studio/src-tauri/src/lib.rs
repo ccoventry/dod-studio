@@ -68,6 +68,8 @@ mod panic_log;
 mod patched_route;
 mod pc_id;
 mod pick_paths;
+#[cfg(windows)]
+mod pipe_security;
 mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -160,12 +162,17 @@ pub fn run() {
     // starts: copies started together (one per file Explorer opens) then end
     // up in one window (#2051).
     let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
+    let opened_beside = open_files::OpenedBeside::default();
     #[cfg(windows)]
     let open_files_app = match open_files::own_pipe_name()
         .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
         Some(open_files::Launch::Forwarded) => return,
         Some(open_files::Launch::Serving(server) | open_files::Launch::Alone(server)) => {
+            Some(server.serve_into(pending_open_files.clone()))
+        }
+        Some(open_files::Launch::Beside(server)) => {
+            opened_beside.set();
             Some(server.serve_into(pending_open_files.clone()))
         }
         None => None,
@@ -226,6 +233,7 @@ pub fn run() {
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
         .manage(pending_open_files)
+        .manage(opened_beside)
         .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
@@ -530,6 +538,9 @@ pub fn run() {
             updater_manager::hook_dll_override_allowed,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
+            open_files::take_opened_beside,
+            open_files::stop_taking_open_files,
+            open_files::take_open_files_again,
             dem_open_with::dem_open_with_status,
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,

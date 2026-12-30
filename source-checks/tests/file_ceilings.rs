@@ -89,10 +89,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // stops short of its take, and a lowered limit on renders at once. Raised
     // to 2140: a scan leaves out the takes still being captured (native's
     // take_writing.rs decides), and a row takes the frame count its render
-    // makes as it starts. Raised to 2212 by #1085: each row's export folders,
-    // its project's own, as they are queued and as the batch moves them (the
-    // rules are in render_export_dirs.rs and project_folders.rs).
-    ("studio/src-tauri/src/render_manager.rs", 2212),
+    // makes as it starts. Raised to 2160 by #2365: each history entry says
+    // whether it can be the take's own render, and only such a one stages the
+    // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
+    // Raised to 2232 by #1085: each row's export folders, its project's own, as
+    // they are queued and as the batch moves them (the rules are in
+    // render_export_dirs.rs and project_folders.rs).
+    ("studio/src-tauri/src/render_manager.rs", 2232),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -134,6 +137,15 @@ const CEILINGS: &[(&str, usize)] = &[
     // 1262: it says when a clip has settled, before its render is queued, as a
     // scan leaves out the takes still being captured (takes_recording.rs).
     ("studio/src-tauri/src/capture_room_manager.rs", 1262),
+    // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
+    // handover, still its one job; the answer (closing, not responding, the
+    // flushed reply) took it over the prompt. Its descriptor is in
+    // pipe_security.rs and its tests in open_files_tests.rs. Set to its size
+    // (1042) plus 3% with the way back for a close that leaves Studio open
+    // (#2012), `take_open_files_again`, beside the flag it clears; raised
+    // from 1073, its size (1084) plus 3%, with `Launch::Beside`, the copy
+    // whose window says why it opened beside another.
+    ("studio/src-tauri/src/open_files.rs", 1117),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),

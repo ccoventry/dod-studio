@@ -265,6 +265,8 @@ mod tests {
                 output_size_bytes: Some(10),
                 stops_short: None,
                 error: None,
+                take: None,
+                take_recorded_unix_ms: None,
             }],
             ..SessionMeta::new(String::new(), 0)
         };

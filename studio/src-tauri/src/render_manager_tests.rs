@@ -55,6 +55,8 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         output_size_bytes: Some(7),
         stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     }
 }
 
@@ -93,6 +95,7 @@ fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> Hist
     HistoryEntry {
         attempt: attempt(stream, outcome, path),
         output_exists: exists,
+        may_be_its_render: true,
     }
 }
 
@@ -113,6 +116,24 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
         Some(("E:/out/hud.mov".to_string(), Some(7)))
     );
     assert_eq!(last_finished_output(&history, "other"), None);
+}
+
+/// #2365: a finished render that can't be of the take as it is now is another
+/// recording's at the same path, never this one's; an older one that can be
+/// still counts.
+#[test]
+fn a_render_of_another_take_at_the_same_path_does_not_count() {
+    let mut other = entry("all", RenderOutcome::Finished, "E:/out/other.mov", true);
+    other.may_be_its_render = false;
+    let own = entry("all", RenderOutcome::Finished, "E:/out/own.mov", true);
+    assert_eq!(
+        last_finished_output(std::slice::from_ref(&other), "all"),
+        None
+    );
+    assert_eq!(
+        last_finished_output(&[own, other], "all"),
+        Some(("E:/out/own.mov".to_string(), Some(7)))
+    );
 }
 
 /// A take whose finished render's video had 7 bytes (`attempt`), and that
@@ -1871,6 +1892,7 @@ fn new_take(folder: &str) -> ScannedTake {
         history: Vec::new(),
         finished_output: None,
         take_fps: None,
+        recorded_unix_ms: None,
     }
 }
 

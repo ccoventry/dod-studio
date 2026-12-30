@@ -56,6 +56,7 @@ fn row(path: &str, demo_type: DemoType) -> DemoMatch {
         path: path.into(),
         copies: Vec::new(),
         key: path.into(),
+        end: None,
         kind: if demo_type == DemoType::Hltv {
             MatchKind::InHltv
         } else {
@@ -83,7 +84,7 @@ fn grouped(demos: Vec<(&str, DemoType, Roster)>) -> Vec<(String, Option<usize>)>
         .into_iter()
         .map(|(p, _, r)| (p.to_string(), r))
         .collect();
-    group(rows, |key| rosters.get(key), &AtomicBool::new(false))
+    group(rows, |row| rosters.get(&row.key), &AtomicBool::new(false))
         .into_iter()
         .map(|r| (r.path, r.same_match))
         .collect()
@@ -1341,7 +1342,7 @@ fn twenty_thousand_rows_compare_a_few_pairs_each_not_every_pair() {
     let rosters: HashMap<&str, &Roster> = demos.iter().map(|(p, _, r)| (p.as_str(), r)).collect();
     let out = group(
         rows,
-        |key| rosters.get(key).copied(),
+        |row| rosters.get(row.key.as_str()).copied(),
         &AtomicBool::new(false),
     );
     assert_eq!(out.len(), 20_000);
