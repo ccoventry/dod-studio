@@ -81,9 +81,10 @@ pub async fn save_settings(
     // starts next (#1430). Handed over under the settings lock, so two saves
     // close together can't leave it the older list.
     let export_dirs = render.export_dirs();
-    // "Resumable renders" reaches a running batch's next renders the same way
-    // (#1451).
+    // "Resumable renders" (#1451) and "Colours" (#2128) reach a running
+    // batch's next renders the same way.
     let resumable = render.resumable();
+    let colours = render.colours();
     // The FFmpeg path reaches the batch's retries and next renders (#1658).
     let ffmpeg = render.ffmpeg();
     // So does "Max Concurrent Renders", which a running batch follows.
@@ -125,6 +126,9 @@ pub async fn save_settings(
             native::log_markdown(&messages::render::resumable_turned(
                 settings.render_resumable,
             ));
+        }
+        if let Some(now) = colours.saved(&settings.render_colours) {
+            native::log_markdown(&messages::render::colours_changed(now));
         }
         players_tab::mirror_table(&settings);
         *guard = settings;

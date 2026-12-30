@@ -13,6 +13,12 @@ pub(crate) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
     media_probe::avi_frame_rate(path)
 }
 
+/// The height an AVI's header gives, with its sign: see
+/// `media_probe::avi_stored_dimensions`.
+pub(crate) fn avi_stored_height(path: &Path) -> Option<i32> {
+    media_probe::avi_stored_dimensions(path).map(|(_, height)| height)
+}
+
 /// An AVI's frame count from its header: see `media_probe::avi_frame_count`.
 /// For checking a segmented render's joined clip (#1451).
 pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {

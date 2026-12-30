@@ -30,7 +30,7 @@ import { STRINGS } from './strings.js';
 import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
-import { requestFinishClips, finishSummary } from './finish_clips.js';
+import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
 import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile } from './command_profiles_ui.js';
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
@@ -1485,6 +1485,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // Split out of the click handler so the process-conflict modal can park it
   // and run it later unchanged.
   function startBatchWithPayload(activePayload, state) {
+    keepRenderSettings(activePayload.session_id);
     return startCaptureBatch(activePayload)
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The
