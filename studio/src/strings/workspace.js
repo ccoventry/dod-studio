@@ -468,8 +468,6 @@ export const WORKSPACE_STRINGS = {
     scanCancelledLine: (elapsed, added) => `Cancelled after ${elapsed}: ${added > 0 ? `${added} demo${added === 1 ? '' : 's'} added` : 'nothing added'}`,
     // Appended to the two lines above when the scan skipped demos (#23).
     skippedStatusSuffix: (n) => (n > 0 ? `, ${n} could not be read` : ''),
-    // The demos DoD Studio's own tests made, which a folder scan leaves out (#2135).
-    testDemosStatusSuffix: (n) => (n > 0 ? `, ${counted(n, 'test demo', 'test demos')} left out` : ''),
     // `skipped` is [{name, reason}]; names the first three, counts the rest.
     skippedDemosToast: (skipped) => {
       const shown = skipped.slice(0, 3).map((s) => `${s.name} (${s.reason})`).join('; ');
