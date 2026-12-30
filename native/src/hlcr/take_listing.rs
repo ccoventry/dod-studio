@@ -176,11 +176,15 @@ impl TakeListing {
 
     /// Whether the numbered take folder called `name` came after
     /// [`TakeListing::newest_take`], so holds nothing any more. `false` when
-    /// that is the block itself.
+    /// that is the block itself, and when either has more to its name than
+    /// HLAE's number: a copy (`take0000 - Copy`) says nothing of what came
+    /// first.
     pub fn is_gone_newer_take(&self, name: &str) -> bool {
+        let numbered = |name: &str| take_meta::is_take_number(&name.to_lowercase());
         let newest = self.newest_take();
         newest != self.block
-            && take_record::is_take_number_folder(name.as_ref())
+            && numbered(name)
+            && numbered(&name_of(newest))
             && take_order(name) > take_order(&name_of(newest))
     }
 

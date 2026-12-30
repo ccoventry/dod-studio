@@ -335,12 +335,21 @@ fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() 
         });
         take_meta::write(block.path(), &record).unwrap();
     };
-    record(Some("take0001"), RenderOutcome::Finished);
+    // As a render writes it down.
+    let newest = block.join("take0001");
+    write(&newest.join("all/video.avi"), &avi(FRAMES));
+    take_meta::write(block.path(), &SessionMeta::new("s", 60)).unwrap();
+    take_meta::record_render_start(&newest, &finished_render()).unwrap();
+    take_meta::record_render_end(&newest, &finished_render()).unwrap();
+    std::fs::remove_dir_all(&newest).unwrap();
     let gathered = gather_unprobed(&direct);
     assert_eq!(gathered.answer(), Answer::RenderedAndDeleted);
-    // The older take's own render, one that names none, and one that failed
-    // say nothing of a newer take.
+    // The older take's own render, one of a copy or of a take in a folder
+    // below, one that names none, and one that failed say nothing of a newer
+    // take.
     for (named, outcome) in [
+        (Some("take0000 - Copy"), RenderOutcome::Finished),
+        (Some("take0000/take0001"), RenderOutcome::Finished),
         (Some("take0000"), RenderOutcome::Finished),
         (None, RenderOutcome::Finished),
         (Some("take0001"), RenderOutcome::Failed),
@@ -350,7 +359,7 @@ fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() 
     }
     // The newer take is still there: it is the one judged.
     record(Some("take0001"), RenderOutcome::Finished);
-    write(&block.join("take0001/all/video.avi"), &avi(FRAMES));
+    write(&newest.join("all/video.avi"), &avi(FRAMES));
     let gathered = gather_unprobed(&direct);
     assert_eq!(movie(&gathered).video, Measure::Known(FRAMES.into()));
 }
