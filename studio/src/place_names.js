@@ -7,14 +7,17 @@
 
 import { STRINGS } from './strings.js';
 
-const { SECTIONS } = STRINGS.SETTINGS_PAGE;
+const { SECTIONS, ROWS } = STRINGS.SETTINGS_PAGE;
 const { CLIPS } = STRINGS.NEW_UI.PAGES;
 const { RENDER_LIST } = STRINGS.CLIPS_PAGE;
+/** Paths' row for the hook DLL, as the messages name it. */
+const HOOKS_DLL = 'GoldSrc Hooks DLL';
 
 /** Each tab as the messages name it, and the section (or page) its setting is in now.
- *  Two tabs' settings went to more than one section, so the message itself tells which. */
+ *  Three tabs' settings went to more than one section, so the message itself tells which. */
 const PLACES = {
-  Paths: () => SECTIONS.game.title,
+  // The hook DLL's row is in Advanced; the others that the messages name are in Game.
+  Paths: (text) => (text.includes(HOOKS_DLL) ? SECTIONS.advanced : SECTIONS.game).title,
   Destinations: () => SECTIONS.files.title,
   Pipeline: () => SECTIONS.advanced.title,
   Commands: () => SECTIONS.commands.title,
@@ -96,6 +99,7 @@ function inNewLook(text) {
     .replace(SETTING, (_, tab) => `Settings, ${PLACES[tab](text)} → `)
     .replace(/\bon the Configuration page\b|\bin Configuration\b/g, 'in Settings')
     .replace('(Configuration)', '(Settings)')
+    .replace(`> ${HOOKS_DLL}`, `> ${ROWS.hookDll.label}`)
     .replace("Output Format's own", `${SECTIONS.picture.title}'s own`)
     .replace(/\bin Render tab\b/g, `in ${CLIPS}`)
     // What is in it (its rows, Retry, Start Render Batch) is behind that page's own link.

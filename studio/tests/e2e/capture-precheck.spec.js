@@ -246,3 +246,21 @@ test('the space a batch needs counts the HUD streams once the config check finds
   expect(picture).toBeGreaterThan(0);
   expect(await needed(true)).toBe(3 * picture);
 });
+
+// #2409's review: without the hook DLL the batch is refused before the slow
+// steps (the demo check and its Google Drive copy, Repair first, a running
+// game's Force Relaunch), with the backend's own text on the line.
+test('a missing hook DLL stops it before any other check', async ({ page }) => {
+  const text = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:\\Studio\\goldsrc-hooks, and DoD Studio doesn't capture without it.";
+  await loadHarness(page);
+  await page.evaluate((refusal) => { window.__mockInvokeHandlers.capture_hook_dll_missing = () => refusal; }, text);
+  await page.click('#start-capture-btn');
+  await expect(page.locator('#batch-status')).toHaveText(text);
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  expect(await page.evaluate(() => window.__demosCalls)).toBe(0);
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).toContain('capture_hook_dll_missing');
+  for (const later of ['demos_without_directory', 'running_game_for_batch', 'validate_paths', 'start_capture_batch']) {
+    expect(calls).not.toContain(later);
+  }
+});

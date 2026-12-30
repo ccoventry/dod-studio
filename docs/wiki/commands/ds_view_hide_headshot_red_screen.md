@@ -1,4 +1,4 @@
-# No red screen on head hits
+# Hide the red screen on head hits
 
 The screen no longer flashes red when the player is hit in the head.
 
