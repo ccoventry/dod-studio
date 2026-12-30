@@ -273,6 +273,18 @@ fn an_mkv_with_an_audio_track_has_audio_whatever_its_extension() {
     }
 }
 
+/// One whose track list can be read goes by it, whatever its picture holds.
+#[test]
+fn a_silent_mkv_with_the_audio_mark_in_its_picture_has_no_audio() {
+    let mut mkv = vec![0x1A, 0x45, 0xDF, 0xA3, 0x80]; // an empty EBML header
+    mkv.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x92]); // Segment, 18 bytes
+    mkv.extend_from_slice(&[0x16, 0x54, 0xAE, 0x6B, 0x85]); // Tracks, 5 bytes
+    mkv.extend_from_slice(&[0xAE, 0x83, 0x83, 0x81, 0x01]); // a video TrackEntry
+    mkv.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0x83]); // Cluster, 3 bytes
+    mkv.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mkv_mark", "mkv", &mkv));
+}
+
 #[test]
 fn an_mkv_with_only_a_video_track_has_no_audio() {
     assert!(!reads_as_having_audio(
