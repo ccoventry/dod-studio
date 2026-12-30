@@ -1770,3 +1770,26 @@ fn copies_found_changed_cost_only_the_demos_before_them_their_results() {
         [false, false, true]
     );
 }
+
+#[test]
+fn a_copy_that_went_after_it_was_the_same_is_no_sure_one_of_an_earlier_demo() {
+    let f = Folders::new("again_changed_then_gone");
+    let demos = ["a", "b", "c"].map(|n| f.write(&format!("demos/{n}.dem"), &long_demo(1)));
+    let copy = f.write("backup/x.dem", &long_demo(1));
+    let all = demos.each_ref().map(|demo| with_copies(demo, &[&copy]));
+    read_again(&f, &all);
+    demos
+        .iter()
+        .chain([&copy])
+        .for_each(|file| spoil(file, &damaged()));
+    let mut remove_before_the_last = |at: &CompareProgress| {
+        if at.demo == 3 {
+            // Each step of the last demo comes by here.
+            let _ = fs::remove_file(&copy);
+        }
+    };
+    let read = &mut ReadWhole::from_drive;
+    let report = read_again_by(&f, &all, read, &mut remove_before_the_last);
+    assert_eq!(found(&report), [Found::Unreadable]);
+    assert_eq!(report.changed, [text(&copy)]);
+}

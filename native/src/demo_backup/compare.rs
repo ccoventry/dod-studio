@@ -409,10 +409,13 @@ impl CompareJob<'_, '_> {
         }
         for copy in &demo.copies {
             let path = Path::new(copy);
-            let is_changed = self.has_changed(path) || unreadable.iter().any(|u| u == path);
-            if is_changed && !self.report.changed.contains(copy) {
-                self.report.changed.push(copy.clone());
+            let is_unreadable = unreadable.iter().any(|u| u == path);
+            let is_known = self.report.changed.contains(copy);
+            if is_unreadable || (self.has_changed(path) && !is_known) {
                 self.outdated_before.insert(copy.clone(), compared);
+                if !is_known {
+                    self.report.changed.push(copy.clone());
+                }
             }
         }
         ended
