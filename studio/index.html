@@ -861,6 +861,15 @@
                   <label for="render-custom-codec-input" data-str="RENDER.CUSTOM_CODEC_LABEL">Custom FFmpeg args:</label>
                   <input type="text" id="render-custom-codec-input" data-str-placeholder="RENDER.CUSTOM_CODEC_PLACEHOLDER" placeholder="-c:v mpeg4 -q:v 3" style="width: 260px;" />
                 </div>
+                <!-- #2128: render_colours_setting.js. -->
+                <div class="control-group">
+                  <label for="render-colours-select" data-str="RENDER.COLOURS_LABEL">Colours:</label>
+                  <select id="render-colours-select">
+                    <option value="bt709" data-str="RENDER.COLOURS_BT709">BT.709 (correct)</option>
+                    <option value="untagged" data-str="RENDER.COLOURS_OLD">As in older versions</option>
+                  </select>
+                  <p class="setting-hint" data-str="RENDER.COLOURS_HINT">BT.709 shows the game's own colours in VEGAS. The older versions' colours show reds and greens a little off there, but match clips you already have. A change counts from the next render, so render a project's earlier clips again if they should match new ones. Uncompressed RGB and Custom don't use this.</p>
+                </div>
                 <div class="control-group">
                   <label for="render-fps-input" data-str="RENDER.SOURCE_FPS_LABEL" data-str-title="RENDER.SOURCE_FPS_TITLE">Source FPS:</label>
                   <input type="number" id="render-fps-input" value="300" min="1" max="1000" style="width: 70px;" data-str-title="RENDER.SOURCE_FPS_TITLE" />

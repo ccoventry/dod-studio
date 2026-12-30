@@ -640,6 +640,35 @@ fn only_a_fresh_install_starts_with_finish_clips_on() {
     assert!(saved(r#", "finish_clips_after_batch": true"#));
 }
 
+/// A fresh install renders BT.709 (#2128). An install that already exists
+/// keeps the old output until its user switches: a file from before the
+/// setting, one whose value can't be read, and one that can't be read at all.
+#[test]
+fn only_a_fresh_install_starts_on_bt709_render_colours() {
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert_eq!(fresh.render_colours, "bt709");
+    let json = serde_json::to_string(&fresh).unwrap();
+    let restored = crate::settings_keep::read(&json).expect("a fresh install's file");
+    assert_eq!(restored.render_colours, "bt709");
+
+    let saved = |extra: &str| -> String {
+        let mut file = crate::settings_keep::read(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+                "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0{extra}}}"#
+        ))
+        .expect("a settings file");
+        let _ = file.migrate();
+        file.render_colours
+    };
+    assert_eq!(saved(""), "untagged");
+    assert_eq!(saved(r#", "render_colours": 7"#), "untagged");
+    assert_eq!(saved(r#", "render_colours": null"#), "untagged");
+    assert_eq!(saved(r#", "render_colours": "bt709""#), "bt709");
+    let unreadable = crate::settings_load::fresh_after_unreadable();
+    assert_eq!(unreadable.render_colours, "untagged");
+}
+
 /// #1820 changes fresh installs only: a file saved with the old first-run
 /// lines and the flush on keeps them, and a file from before the flush
 /// setting existed keeps the flush on it captured with.

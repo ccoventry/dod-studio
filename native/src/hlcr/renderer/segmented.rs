@@ -306,7 +306,7 @@ fn key_for(job: &RenderJob, plan: &SegmentPlan, encode: &Encode) -> SegmentKey {
     segment_key(
         &job.clip,
         &KeySettings {
-            picture_filter: job.picture_filter,
+            picture_filter: job.picture_filter.as_deref(),
             encode,
             plan,
             ffmpeg_path: &job.config.ffmpeg_path,
