@@ -9,19 +9,20 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::*;
-use crate::hlcr::config::{RenderCodec, RenderConfig};
+use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
 use crate::hlcr::renderer::recount::with_frames_now;
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::segment_runners::Runners;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
+use crate::hlcr::renderer::{bottom_up_rows, colour_matrix};
 use crate::hlcr::scanner::{ClipData, ClipType};
-use crate::test_support::Scratch;
+use crate::test_support::{FFMPEG_TEST_LIMIT, Scratch, ends_in_time, output_in_time, run_in_time};
 
 const FRAMES: usize = 70;
 const FPS: u32 = 3;
 
-fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
+pub(super) fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
     ClipData {
         clip_name: Some(if hud { "long hud" } else { "long take" }.to_string()),
         take_folder: take_folder.to_string_lossy().into_owned(),
@@ -44,7 +45,7 @@ fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
     }
 }
 
-fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> RenderConfig {
+pub(super) fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> RenderConfig {
     RenderConfig {
         ffmpeg_path: ffmpeg.to_string(),
         source_folder: String::new(),
@@ -52,28 +53,40 @@ fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> Render
         fps: FPS,
         target_codec: codec,
         custom_codec_args: String::new(),
+        colours: RenderColours::Bt709,
         max_concurrent_renders: 1,
         clip_tag: Some("v1/s/take0000/1/all".to_string()),
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     }
 }
 
 fn job_for(clip: ClipData, config: RenderConfig) -> RenderJob {
     let (tx, _rx) = mpsc::channel();
-    RenderJob::new(
+    let mut job = RenderJob::new(
         "9".to_string(),
         clip,
         config,
         tx,
         Arc::new(AtomicBool::new(false)),
-    )
+    );
+    // As `run_render_job` sets it: part of the segment key.
+    job.picture_filter = picture_filter(job.is_hud, &job.config).map(str::to_string);
+    job
+}
+
+/// The one step a render's picture goes through with `config`: its colours, or
+/// for raw RGB, which has none, its rows turned over.
+fn picture_filter(is_hud: bool, config: &RenderConfig) -> Option<&'static str> {
+    colour_matrix::filter_for(is_hud, config)
+        .or_else(|| bottom_up_rows::filter_for(is_hud, config.target_codec))
 }
 
 /// A take folder whose wav is long enough for its frames, with no frames:
 /// enough for the plan and the segment key.
-fn bare_take(root: &Path) -> PathBuf {
+pub(super) fn bare_take(root: &Path) -> PathBuf {
     let take = root.join("demo").join("take0000");
     std::fs::create_dir_all(take.join("all")).unwrap();
     write_wav_header(&take.join("sound.wav"), 30.0);
@@ -663,17 +676,11 @@ fn real_ffmpeg() -> String {
 }
 
 fn ffmpeg_ok(ffmpeg: &str, cwd: &Path, args: &[String]) {
-    let out = std::process::Command::new(ffmpeg)
-        .current_dir(cwd)
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.current_dir(cwd)
         .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .args(args);
+    run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -732,12 +739,11 @@ fn stops_short(updates: &[RenderUpdate]) -> Option<(usize, usize)> {
 
 /// Each video frame's hash, in order.
 fn frame_hashes(ffmpeg: &str, file: &Path) -> Vec<String> {
-    let out = std::process::Command::new(ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(file)
-        .args(["-map", "0:v", "-f", "framemd5", "-"])
-        .output()
-        .unwrap();
+        .args(["-map", "0:v", "-f", "framemd5", "-"]);
+    let out = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|l| !l.starts_with('#'))
@@ -747,22 +753,22 @@ fn frame_hashes(ffmpeg: &str, file: &Path) -> Vec<String> {
 
 /// The sound as raw 16-bit samples.
 fn sound_bytes(ffmpeg: &str, file: &Path) -> Vec<u8> {
-    let out = std::process::Command::new(ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(file)
-        .args(["-map", "0:a", "-f", "s16le", "-"])
-        .output()
-        .unwrap();
-    out.stdout
+        .args(["-map", "0:a", "-f", "s16le", "-"]);
+    output_in_time(&mut cmd, FFMPEG_TEST_LIMIT).stdout
 }
 
-/// The same take rendered in one piece, as before segments.
+/// The same take rendered in one piece, as before segments, in the config's
+/// colours.
 fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
-    let encode = encode_settings(clip.clip_type == ClipType::HudOnly, config).unwrap();
+    let is_hud = clip.clip_type == ClipType::HudOnly;
+    let encode = encode_settings(is_hud, config).unwrap();
     let mut args = FfmpegArgs {
         clip,
         fps: config.fps,
-        picture_filter: None,
+        picture_filter: picture_filter(is_hud, config),
         encode: &encode,
         threads: 2,
         out_file: out,
@@ -774,17 +780,17 @@ fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
     ffmpeg_ok(ffmpeg, Path::new(&clip.take_folder), &args);
 }
 
-async fn render(clip: ClipData, config: RenderConfig) -> Vec<RenderUpdate> {
+pub(super) async fn render(clip: ClipData, config: RenderConfig) -> Vec<RenderUpdate> {
     let (tx, rx) = mpsc::channel();
-    run_render_job(
+    let job = run_render_job(
         "9".to_string(),
         clip,
         config,
         tx,
         Arc::new(AtomicBool::new(false)),
         Arc::new(Mutex::new(HashMap::new())),
-    )
-    .await;
+    );
+    ends_in_time(job).await;
     rx.try_iter().collect()
 }
 
@@ -1503,7 +1509,7 @@ async fn cancel_stops_every_segment_running() {
             }
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        job.await.unwrap();
+        ends_in_time(job).await.unwrap();
         let updates: Vec<RenderUpdate> = rx.try_iter().collect();
         let finished: Vec<&RenderUpdate> = updates
             .iter()

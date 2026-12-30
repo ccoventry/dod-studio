@@ -9,13 +9,19 @@ use super::scanner::{ClipData, ClipType};
 use super::take_meta::StopsShort;
 use lock_recover::lock_or_recover;
 
+mod bottom_up_rows;
 mod chroma_siting;
 mod clip_frames;
+// Also a combine's, for clips of both colours (#2128).
+pub(crate) mod colour_matrix;
 mod ffmpeg_args;
 mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod picture_filter;
+#[cfg(test)]
+mod real_render_tests;
 mod recount;
 mod segment_board;
 mod segment_plan;
@@ -437,7 +443,7 @@ pub async fn run_render_job(
             job.take_folder.display(),
         ));
     }
-    job.picture_filter = match chroma_siting::filter_for(&job).await {
+    job.picture_filter = match picture_filter::for_job(&job).await {
         Ok(filter) => filter,
         Err(chroma_siting::GivenUp) => {
             if !is_exiting() {
@@ -497,7 +503,7 @@ pub async fn run_render_job(
     let args = ffmpeg_args::FfmpegArgs {
         clip: &job.clip,
         fps: fps_used,
-        picture_filter: job.picture_filter,
+        picture_filter: job.picture_filter.as_deref(),
         encode: &encode,
         threads,
         out_file: &output.partial,
@@ -642,9 +648,9 @@ struct RenderJob {
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
-    /// The main picture's filter, asked for once the job starts
-    /// (`chroma_siting::filter_for`).
-    picture_filter: Option<&'static str>,
+    /// The picture's filter, put together once the job starts
+    /// (`picture_filter::for_job`).
+    picture_filter: Option<String>,
 }
 
 impl RenderJob {

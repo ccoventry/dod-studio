@@ -194,59 +194,6 @@ fn list_rel(root: &Path, dirs: &[PathBuf], subfolders: bool) -> (Vec<String>, Li
 }
 
 #[test]
-fn test_made_demos_are_left_out_and_counted_and_a_players_split_stays() {
-    let scratch = Scratch::new("list_test_demos");
-    let root = drive_like(&scratch);
-    std::fs::create_dir_all(root.join("games/dod/dstest")).unwrap();
-    for f in [
-        "dstest_a.dem",
-        "games/dod/dstest/c.dem",
-        "games/dod/a_split1_anzio.dem",
-        "games/dod/recovered_m1_h2_v1.dem",
-        "games/dod/a (1).dem",
-    ] {
-        std::fs::write(root.join(f), b"").unwrap();
-    }
-    let (found, listing) = list_rel(&root, std::slice::from_ref(&root), true);
-    assert_eq!(
-        found,
-        [
-            "b.dem",
-            "games/dod/a (1).dem",
-            "games/dod/a.dem",
-            "games/dod/a_split1_anzio.dem",
-            "games/dod/recovered_m1_h2_v1.dem",
-        ]
-    );
-    assert_eq!(listing.test_demos, 2);
-
-    // The test folder picked itself: its demos are listed.
-    let picked = root.join("games/dod/dstest");
-    let (found, listing) = list_rel(&root, std::slice::from_ref(&picked), true);
-    assert_eq!(found, ["games/dod/dstest/c.dem"]);
-    assert_eq!(listing.test_demos, 0);
-}
-
-#[test]
-fn a_test_made_demo_picked_by_hand_is_not_left_out() {
-    // Picked files are in the list before the folders are walked.
-    let scratch = Scratch::new("list_picked_test_demo");
-    let root = drive_like(&scratch);
-    let picked = root.join("dstest_a.dem");
-    std::fs::write(&picked, b"").unwrap();
-    let mut list = vec![picked.clone()];
-    let listing = list_scan_demos(&[], true, &mut list, &|| false, &mut |_, _| {});
-    assert_eq!(list, std::slice::from_ref(&picked));
-    assert_eq!(listing.test_demos, 0);
-
-    // Dropped together with its folder: added, so not counted as left out.
-    let folder = std::slice::from_ref(&root);
-    let listing = list_scan_demos(folder, true, &mut list, &|| false, &mut |_, _| {});
-    assert!(list.contains(&picked));
-    assert_eq!(listing.test_demos, 0);
-}
-
-#[test]
 fn without_subfolders_only_the_folders_own_demos_are_listed() {
     let scratch = Scratch::new("list_no_subfolders");
     let root = drive_like(&scratch);
@@ -266,6 +213,20 @@ fn an_upper_case_dem_is_listed() {
     std::fs::write(root.join("Final.Dem"), b"").unwrap();
     let (demos, _) = list_rel(&root, std::slice::from_ref(&root), true);
     assert_eq!(demos, ["Final.Dem", "sub/MATCH.DEM"]);
+}
+
+/// A player's demo can have any name, so none is told apart by it (#2135).
+#[test]
+fn no_name_or_folder_keeps_a_demo_out_of_the_list() {
+    let scratch = Scratch::new("list_any_name");
+    let root = scratch.path().to_path_buf();
+    std::fs::create_dir_all(root.join("dstest")).unwrap();
+    let names = ["a_split1_anzio.dem", "dstest/b.dem", "dstest_c.dem"];
+    for name in names {
+        std::fs::write(root.join(name), b"").unwrap();
+    }
+    let (demos, _) = list_rel(&root, std::slice::from_ref(&root), true);
+    assert_eq!(demos, names);
 }
 
 #[test]

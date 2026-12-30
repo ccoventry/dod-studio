@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use super::{bottom_up_rows, colour_matrix};
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
 use crate::hlcr::take_frames::sequence_pattern;
@@ -19,14 +20,17 @@ use crate::hlcr::take_frames::sequence_pattern;
 /// `shortest=1`, because the merge otherwise holds the last frame of whichever
 /// input ends first: a HUD that stands still in a video of full length, which
 /// no frame count shows (`stops_short`).
-macro_rules! hud_alpha_merge {
-    () => {
-        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1"
-    };
+const HUD_ALPHA_MERGE: &str =
+    "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1";
+
+/// The HUD pass's merge followed by the picture's `filter`, if it has one:
+/// the graph a label or more filters go straight after.
+pub(super) fn hud_graph(filter: Option<&str>) -> String {
+    match filter {
+        Some(filter) => format!("{HUD_ALPHA_MERGE},{filter}"),
+        None => HUD_ALPHA_MERGE.to_string(),
+    }
 }
-pub(super) const HUD_ALPHA_MERGE: &str = hud_alpha_merge!();
-/// [`HUD_ALPHA_MERGE`] with its output labelled `[hud]` for `-map`.
-const HUD_ALPHA_MERGE_TO_HUD: &str = concat!(hud_alpha_merge!(), "[hud]");
 
 /// The picture encoder's arguments and the container they go in.
 ///
@@ -123,6 +127,7 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
             }
             RenderCodec::UncompressedRgb => {
                 codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "bgr24"]);
+                codec_args.extend_from_slice(&bottom_up_rows::STORED);
                 ".avi"
             }
             // No allow-list, no parsing beyond the whitespace split --
@@ -277,7 +282,10 @@ fn sound_input(clip: &ClipData, fps: u32) -> Option<Vec<String>> {
 /// The sound `expect`s hold because `check_inputs` refuses a HUD take
 /// without a wav unless it has no sound at all, and the scanner admits a
 /// BMP take only on the same terms (`take_shape_is_renderable`).
-pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
+///
+/// `picture_filter` goes into the HUD pair's graph, the only filter FFmpeg
+/// takes there; any other take gets it as a `-vf` ([`FfmpegArgs::to_args`]).
+pub(super) fn input_args(clip: &ClipData, fps: u32, picture_filter: Option<&str>) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
@@ -288,6 +296,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         .as_ref()
         .map(|args| args.iter().map(String::as_str).collect());
     let fps = &fps.to_string();
+    let hud_graph = format!("{}[hud]", hud_graph(picture_filter));
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -304,7 +313,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
             push(&sound);
             push(&[
                 "-filter_complex",
-                HUD_ALPHA_MERGE_TO_HUD,
+                &hud_graph,
                 "-map",
                 "[hud]",
                 "-map",
@@ -353,7 +362,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         push(&sound);
         push(&[
             "-filter_complex",
-            HUD_ALPHA_MERGE_TO_HUD,
+            &hud_graph,
             "-map",
             "[hud]",
             "-map",
@@ -390,9 +399,7 @@ pub(super) struct FfmpegArgs<'a> {
     pub(super) clip: &'a ClipData,
     /// The rate the BMP frames are read at (`take_meta::render_fps`).
     pub(super) fps: u32,
-    /// A filter for the main picture, before its encoder
-    /// (`chroma_siting::filter_for`). Never one for the HUD pass, whose
-    /// merge is a `-filter_complex`.
+    /// The picture's filter, before its encoder (`picture_filter::for_job`).
     pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
@@ -403,8 +410,9 @@ pub(super) struct FfmpegArgs<'a> {
 impl FfmpegArgs<'_> {
     pub(super) fn to_args(&self) -> Vec<String> {
         let mut args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
-        args.extend(input_args(self.clip, self.fps));
-        if let Some(filter) = self.picture_filter {
+        args.extend(input_args(self.clip, self.fps, self.picture_filter));
+        let is_hud = self.clip.clip_type == ClipType::HudOnly;
+        if let Some(filter) = self.picture_filter.filter(|_| !is_hud) {
             args.extend(["-vf", filter].map(str::to_string));
         }
         args.extend(self.encode.video_args.iter().map(|s| s.to_string()));
@@ -439,6 +447,8 @@ pub(super) struct FileTags<'a> {
     pub(super) clip: Option<&'a str>,
     /// Where the kills are in the video (`kill_times`), when the take says.
     pub(super) kills: Option<&'a str>,
+    /// The mark of BT.709 colours, for an AVI (`colour_matrix::avi_mark`).
+    pub(super) colours: Option<&'a str>,
 }
 
 impl<'a> FileTags<'a> {
@@ -446,6 +456,7 @@ impl<'a> FileTags<'a> {
         Self {
             clip: job.config.clip_tag.as_deref(),
             kills: job.kill_times.as_deref().ok(),
+            colours: colour_matrix::avi_mark(&job.clip, &job.config),
         }
     }
 }
@@ -454,13 +465,15 @@ impl<'a> FileTags<'a> {
 /// MOV and MP4 keep a custom key only with `use_metadata_tags` (without it
 /// FFmpeg drops the key); MKV keeps any key as it is. AVI keeps no custom key
 /// at all, so an AVI render is found by its stream tag or fingerprint
-/// instead, and its kill times are in `kill_list`. `-movflags` is left off
+/// instead, and its kill times are in `kill_list`; it does keep a comment,
+/// which says what only its colours need said (#2128). `-movflags` is left off
 /// every other container so a Custom render's own `-movflags` stays the only
 /// one.
 pub(super) fn tag_args(tags: FileTags, file_ext: &str) -> Vec<String> {
     let mut args: Vec<String> = [
         (crate::hlcr::clip_id::METADATA_KEY, tags.clip),
         (crate::hlcr::kill_times::METADATA_KEY, tags.kills),
+        ("comment", tags.colours.filter(|_| file_ext == ".avi")),
     ]
     .iter()
     .filter_map(|(key, value)| Some(format!("{key}={}", (*value)?)))

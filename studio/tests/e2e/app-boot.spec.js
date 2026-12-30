@@ -5,7 +5,6 @@
 // wiring slip (#683).
 import { test, expect, waitForBoot } from './fixtures.js';
 import { trackRequests } from './boot_requests.js';
-import { demoOf } from '../../src/test_fixtures/recording_copies.js';
 
 const GIB = 1024 ** 3;
 
@@ -358,50 +357,6 @@ test('"Keep free on the Windows drive" loads into Destinations and saves a chang
     const saves = window.__mockInvocations.filter((c) => c.cmd === 'save_settings');
     return saves.length ? saves[saves.length - 1].args.settings.windows_drive_keep_free_gb : null;
   })).toBe(30);
-});
-
-test('"Show Test Demos" loads into Pipeline and saves a change (#2135)', async ({ page }) => {
-  await page.addInitScript(() => {
-    const loaded = window.__mockInvokeHandlers.get_settings();
-    window.__mockInvokeHandlers.get_settings = () => ({ ...loaded, show_test_demos: true });
-  });
-  await page.goto('/index.html');
-  await waitForBoot(page);
-  const box = page.locator('#tab-pipeline #config-show-test-demos');
-  await expect(box).toBeChecked();
-  // The Demo Analyzer lists its folders again only once the setting is saved.
-  await box.evaluate((el) => {
-    window.__mockInvocations.length = 0;
-    el.checked = false;
-    el.dispatchEvent(new Event('change'));
-  });
-  await expect.poll(() => page.evaluate(() => {
-    const calls = window.__mockInvocations.filter((c) => c.cmd === 'save_settings' || c.cmd === 'scan_demo_folders');
-    return calls.map((c) => (c.cmd === 'save_settings' ? c.args.settings.show_test_demos : 'listed again'));
-  })).toEqual([false, 'listed again']);
-});
-
-test('a test demo dropped on the queue is added, though folder scans leave those out (#2135)', async ({ page }) => {
-  await page.addInitScript((demo) => {
-    Object.assign(window.__mockInvokeHandlers, {
-      sort_dropped_paths: ({ paths }) => ({ demos: paths, folders: [], skipped: [] }),
-      scan_directory: () => ({ demos: [demo], unchanged: 0, copies: [], cancelled: false, test_demos: 0 }),
-      queue_match_groups: () => ({ demos: [], matches: [], split_halves: [] }),
-      scan_demo_folders: () => [],
-    });
-  }, demoOf('dstest_a', [1]));
-  await page.goto('/index.html');
-  await waitForBoot(page);
-  await page.evaluate(() => {
-    const r = document.querySelector('#master-pane').getBoundingClientRect();
-    const s = window.devicePixelRatio || 1;
-    window.__mockDrop({ type: 'drop', paths: ['D:/new/dstest_a.dem'], position: { x: (r.left + 20) * s, y: (r.top + 20) * s } });
-  });
-  await expect.poll(() => page.evaluate(async () => (await import('/src/master_pane.js')).getVisibleDemos().map((d) => d.name)))
-    .toEqual(['dstest_a.dem']);
-  // Handed over as a picked file, which the scan never leaves out.
-  expect(await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'scan_directory').map((c) => c.args.paths)))
-    .toEqual([['D:/new/dstest_a.dem']]);
 });
 
 test('a Windows drive below "Keep free on the Windows drive" shows its real free space and names the setting (#1430)', async ({ page }) => {

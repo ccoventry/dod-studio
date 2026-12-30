@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fileNameOf, folderOf, shortFolder, samePath, driveLabel } from './path_display.js';
+import { fileNameOf, folderOf, shortFolder, samePath, driveLabel, namesApart } from './path_display.js';
 
 const post = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life - POST-Anniversary for Movies\\dod\\test stuff\\subfolder';
 
@@ -45,5 +45,12 @@ describe('samePath', () => {
   it('is false when either side is missing', () => {
     expect(samePath(null, 'C:\\a.dem')).toBe(false);
     expect(samePath('C:\\a.dem', '')).toBe(false);
+  });
+});
+
+describe('namesApart', () => {
+  it('gives file names, and every folder as well when two are the same in any case', () => {
+    expect(namesApart(['C:\\demos\\a.dem', 'D:\\usb\\b.dem'])).toEqual(['a.dem', 'b.dem']);
+    expect(namesApart(['C:\\demos\\a.dem', 'D:\\usb\\A.dem'])).toEqual(['a.dem (C:\\demos)', 'A.dem (D:\\usb)']);
   });
 });

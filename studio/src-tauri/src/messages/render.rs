@@ -4,6 +4,8 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
+use native::hlcr::config::RenderColours;
+use native::messages::render::colours_name;
 use native::utils::plural::{counted, plural};
 use std::fmt::{Debug, Display};
 
@@ -302,6 +304,14 @@ pub fn resumable_turned(on: bool) -> String {
     format!(
         "[settings] Resumable renders turned {}",
         if on { "on" } else { "off" }
+    )
+}
+
+/// Configuration › Render's "Colours" was changed (#2128).
+pub fn colours_changed(now: RenderColours) -> String {
+    format!(
+        "[settings] Render colours now {}, from the next render on",
+        colours_name(now)
     )
 }
 

@@ -79,7 +79,7 @@ test('a name with nowhere to wrap, a long player name and no map stay whole on a
 test('a card keeps its row\'s warnings and buttons, and opens its demo', async ({ page }) => {
   await bootList(page);
   await expect(card(page, NAMES.MISSING).getByRole('button', { name: 'Locate…' })).toBeVisible();
-  await expect(card(page, NAMES.TWO_MAPS).locator('.multimap-split-btn')).toBeVisible();
+  await expect(card(page, NAMES.TWO_MAPS).locator('.multimap-split-btn:not(.multimap-add-pieces-btn)')).toBeVisible();
   await expect(card(page, NAMES.TWO_MAPS).locator('.damaged-repair-btn').first()).toBeVisible();
   await card(page, NAMES.LONG).locator('.demo-card-file').click();
   await expect(card(page, NAMES.LONG)).toHaveClass(/table-row-selected/);

@@ -1855,7 +1855,7 @@ def build(out_dir, only=None, review=None, force=False, log=print):
         key = f"{C.file_stem_name(sheet)}_0_{C.fnv1a32(idx, pal):08x}"
         tga = os.path.join(out_dir, key + ".tga")
         if not os.path.exists(tga):
-            log(f"{key}.tga not built (run sprites_hd.py first): {len(icons)} icon(s) skipped")
+            log(f"{key}.tga not built (run sprites_hd.py first): {C.counted(len(icons), 'icon', 'icons')} skipped")
             step += len(icons)
             print(f"@@progress {step} of {total} kill-feed icons", flush=True)
             continue
@@ -1907,7 +1907,7 @@ def build(out_dir, only=None, review=None, force=False, log=print):
             C.save_output(to_image(sheet4), tga)
             update_record(record_path, style, key, {"version": VERSION, "sha": file_sha(tga), "icons": painted})
             done_icons += len(painted)
-            log(f"{key}.tga: {len(painted)} icon(s) painted ({'from ' + os.path.basename(src) if what == 'bak' else 'upscale kept as .bak'})")
+            log(f"{key}.tga: {C.counted(len(painted), 'icon', 'icons')} painted ({'from ' + os.path.basename(src) if what == 'bak' else 'upscale kept as .bak'})")
     if review:
         with open(os.path.join(review, "icons.json"), "w", encoding="utf-8") as fh_:
             json.dump([{"icon": n, "sheet": s, **i} for n, s, i in report], fh_, indent=1)
@@ -2183,6 +2183,7 @@ def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, replace=False
     look, so a second freeze of something else is refused with nothing
     written, and a repeat of the same freeze changes nothing. Returns how many
     frames were copied (0 for a repeat)."""
+    import hdcommon as C
     if from_shared:
         if not re.fullmatch(r"[a-z0-9_-]{1,32}", style) or style == "overrides":
             raise ValueError(f"{style!r} is not an HD style")
@@ -2199,7 +2200,7 @@ def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, replace=False
     missing = [n for n in frames if not os.path.exists(os.path.join(src_dir, n))]
     if missing:
         raise ValueError(f"{style}'s frames are not {src}.spr's: {os.path.join(src_dir, missing[0])} is missing "
-                         f"({len(missing)} of {len(frames)} frame(s)); nothing written")
+                         f"({len(missing)} of {C.counted(len(frames), 'frame', 'frames')}); nothing written")
     existing = os.path.exists(os.path.join(sprite_dir, dst + ".spr")) or bool(own_frames(dst_dir, dst))
     if existing:
         wanted = [(pair[0], os.path.join(sprite_dir, dst + ".spr")), (pair[1], os.path.join(sprite_dir, dst + ".txt"))]
@@ -2229,7 +2230,7 @@ def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, replace=False
         if old not in copied:  # an older frozen atlas's: its key matches nothing now
             os.remove(os.path.join(dst_dir, old))
     what = f"the shared atlas with {style}'s frames" if from_shared else f"{style}'s kill-feed atlas"
-    log(f"{dst}: {what} frozen ({len(copied)} frame(s)); it draws for every HD style until "
+    log(f"{dst}: {what} frozen ({C.counted(len(copied), 'frame', 'frames')}); it draws for every HD style until "
         f"{dst}.spr and .txt in {sprite_dir} and its frames in {dst_dir} are deleted")
     return len(copied)
 
@@ -2358,7 +2359,7 @@ def build_even(out_dir, sprite_dir=None, sheets_dir=None, force=False, log=print
     update_record(record_path, style, ATLAS_NAME, {"version": [VERSION, EVEN_VERSION], "sprite": sprite,
                                                    "spr_sha": file_sha(spr_path), "frames": tgas,
                                                    "icons": sorted(rects)})
-    log(f"{sprite}: {len(rects)} icon(s) in {count} frame(s); {', '.join(tgas)} in {out_dir}; "
+    log(f"{sprite}: {C.counted(len(rects), 'icon', 'icons')} in {C.counted(count, 'frame', 'frames')}; {', '.join(tgas)} in {out_dir}; "
         f"{sprite}.spr and .txt in {sprite_dir}")
     return len(rects)
 
@@ -2508,6 +2509,7 @@ def zoom_sheet(groups, path, title="", scale=3, factor=2):
 
 
 def main():
+    import hdcommon as C
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out_dir")
     ap.add_argument("--only", default="")
@@ -2534,11 +2536,11 @@ def main():
         return
     if args.even:
         n = build_even(args.out_dir, sprite_dir=args.sprite_dir, sheets_dir=args.sheets, force=args.force)
-        print(f"{n} kill-feed icon(s) in the even layout's atlas")
+        print(f"{C.counted(n, 'kill-feed icon', 'kill-feed icons')} in the even layout's atlas")
         return
     only = {n.strip() for n in args.only.split(",") if n.strip()} or None
     n = build(args.out_dir, only=only, review=args.review, force=args.force)
-    print(f"painted {n} kill-feed icon(s) into {args.out_dir}")
+    print(f"painted {C.counted(n, 'kill-feed icon', 'kill-feed icons')} into {args.out_dir}")
 
 
 if __name__ == "__main__":
