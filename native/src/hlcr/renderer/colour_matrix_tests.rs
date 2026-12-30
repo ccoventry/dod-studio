@@ -7,7 +7,9 @@ use std::path::Path;
 use super::*;
 use crate::hlcr::combine::{self, ClipColours};
 use crate::hlcr::renderer::real_render_tests::{ONE_PIECE, SEGMENTED, SIZE, TestTake, ffmpeg};
-use crate::test_support::{Scratch, ffmpeg_has_encoder, required_test_ffmpeg};
+use crate::test_support::{
+    FFMPEG_TEST_LIMIT, Scratch, ffmpeg_has_encoder, output_in_time, required_test_ffmpeg,
+};
 
 const YUV_CODECS: [RenderCodec; 10] = [
     RenderCodec::NvencH264,
@@ -128,11 +130,9 @@ fn stored_yuv(exe: &Path, video: &Path) -> [u8; 3] {
 
 /// FFmpeg's own line about `video`'s picture, which names its tags.
 fn picture_line(exe: &Path, video: &Path) -> String {
-    let out = std::process::Command::new(exe)
-        .args(["-hide_banner", "-i"])
-        .arg(video)
-        .output()
-        .expect("FFmpeg starts");
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-hide_banner", "-i"]).arg(video);
+    let out = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
     let report = String::from_utf8_lossy(&out.stderr);
     let line = report.lines().find(|line| line.contains("Video:"));
     line.unwrap_or_else(|| panic!("no picture in {report}"))
