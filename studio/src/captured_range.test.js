@@ -261,6 +261,23 @@ describe('a clip whose highlight was replaced while its batch ran', () => {
     expect(cut.streaks.map((s) => [s.capturedRange, word(s)])).toEqual([[undefined, ''], [undefined, '']]);
   });
 
+  it('keeps a range inside its highlight when two swaps cut the lives differently', () => {
+    const demo = lives(PATH, [2, 4], [5, 6], [7, 8]);
+    demo.streaks[2].selected = true;
+    const dispatches = createDispatches();
+    dispatches.add({ sessionId: 's', streaks: demo.streaks.slice(0, 2), demoPaths: [PATH, PATH] });
+    dispatches.sent({ session_id: 's' });
+    const once = rescan(demo, lives(PATH, [2, 4], [5, 8], [9, 9]));
+    const twice = rescan(once, lives(PATH, [2, 6], [7, 8]));
+    [0, 1].forEach((i) => mark(dispatches, 's', i));
+    twice.streaks.forEach((s) => {
+      const { start, end } = killRangeOf(s);
+      expect([s.start_index ?? 0, s.end_index ?? s.kills.length - 1]).toEqual([start, end]);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeLessThan(s.kills.length);
+    });
+  });
+
   it('says nothing of two clips whose highlights became one', () => {
     const demo = lives(PATH, [1, 2], [3, 5]);
     const dispatches = send(demo);

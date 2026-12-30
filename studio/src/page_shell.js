@@ -10,7 +10,8 @@
 import { STRINGS } from './strings.js';
 import { borrow, el, find, icon } from './shell_nodes.js';
 import { follow } from './follow.js';
-import { PAGE_PICKED, setPageCovered } from './nav.js';
+import { PAGE_PICKED, isPageOff, setPageCovered } from './nav.js';
+import { drawPageOff, nameOfTab } from './page_off.js';
 import { createScrollPlaces } from './scroll_places.js';
 import { sidebarItem } from './sidebar_item.js';
 import { startSidebarWidth } from './sidebar_width.js';
@@ -104,6 +105,8 @@ export function createPageShell({ getProject }) {
     const addPage = (page, parent) => {
       const line = sidebarItem({ label: page.label, iconPath: page.icon, onPick: () => (page.own ? openOwn(page.id) : openPage(page, lastSettingsTab)) });
       line.dataset.page = page.id;
+      // Pressing it presses today's tab, which opens nothing.
+      if (page.off) drawPageOff(line, STRINGS.NAV.pageOffReason(page.label), 'shell-item-count');
       if (page.count) {
         const count = el('span', 'shell-item-count');
         line.append(count);
@@ -213,7 +216,7 @@ export function createPageShell({ getProject }) {
 
     const drawCard = addProjectCard(sidebar);
     addFoot(foot);
-    const tabs = [...document.querySelectorAll(BARS.nav.button)].map((b) => ({ nav: b.dataset.nav, label: b.textContent.trim() }));
+    const tabs = [...document.querySelectorAll(BARS.nav.button)].map((b) => ({ nav: b.dataset.nav, label: nameOfTab(b), off: isPageOff(b) }));
     const pages = shellPages(tabs);
     const lines = addPages(pages, nav, foot);
     undo.push(startSidebarWidth(foot));

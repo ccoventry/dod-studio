@@ -56,7 +56,10 @@ export function takesPlace({ from, to, piece, start_index, end_index, narrowed }
   inPlaceOf.set(from, { streak: to, demoPath: piece.path, shift: narrowed ? null : shift, arrived });
   // Replaced before: its range was every kill, the batch's may be fewer.
   const own = sentKills.get(from);
-  const kills = own ? { start_index: own.start_index + shift, end_index: own.end_index + shift } : { start_index, end_index };
+  // `to` can hold fewer of them than the match says, when both swaps cut the life.
+  const last = (to.kills || []).length - 1;
+  const moved = own && { start_index: Math.max(own.start_index + shift, 0), end_index: Math.min(own.end_index + shift, last) };
+  const kills = moved && moved.start_index <= moved.end_index ? moved : { start_index, end_index };
   sentKills.set(to, other ? {
     start_index: Math.min(other.start_index, kills.start_index),
     end_index: Math.max(other.end_index, kills.end_index),

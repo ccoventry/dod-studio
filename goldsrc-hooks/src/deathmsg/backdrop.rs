@@ -43,8 +43,8 @@ pub(super) const MAX_OUTLINE: i32 = 4;
 /// The boxes' padding when none is typed, and the most a box takes.
 pub(super) const DEFAULT_PADDING: i32 = 4;
 pub(super) const MAX_PADDING: i32 = 64;
-/// The gap left between the boxes of two lines, which `Draw` steps by
-/// exactly the line's height.
+/// The gap left between the boxes of two lines whose icon is as tall as the
+/// name or taller; `Draw` steps by the icon, so shorter ones overlap.
 const LINE_GAP: i32 = 2;
 
 use super::colour::{self, Rgb};
@@ -131,7 +131,8 @@ pub(super) fn team_shade(name: Rgb, allies: Option<Rgb>, axis: Option<Rgb>) -> R
 }
 
 /// A line's box: `left..right` padded, the line's own height less a small
-/// gap at the bottom, so two lines' translucent boxes never overlap.
+/// gap at the bottom, so two lines' translucent boxes only overlap where the
+/// name is taller than the icon `Draw` steps by.
 pub(super) fn line_box(left: i32, right: i32, y: i32, height: i32, padding: i32) -> [i32; 4] {
     [
         left - padding,
