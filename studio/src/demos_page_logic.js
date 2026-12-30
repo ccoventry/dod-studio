@@ -1,9 +1,10 @@
 // demos_page_logic.js
-// What the new look's Demos list says about its demos, with no DOM (demo_card.js,
-// demos_tick_bar.js and demos_page.js draw it).
+// What the new look's Demos list says about its demos, with no DOM (demo_card.js
+// and demos_tick_bar.js draw it).
 
 import { countsTitle } from './queue_counts.js';
 import { withCommas } from './number_text.js';
+import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
@@ -22,17 +23,32 @@ export function recorderText(demo, recorder) {
   return demo.is_pov === false ? S.HLTV_DEMO : STRINGS.WORKSPACE.GROUP_NO_RECORDER;
 }
 
-/** The tick bar's words for the `ticked` and `shown` paths of `total` demos. */
+/** How many of `total` demos are ticked, and how many of those aren't `shown`, by path. */
 export function tickText({ ticked, shown, total }) {
-  if (!ticked.length) return S.TICK_HINT;
   const visible = new Set(shown);
   return S.ticked(ticked.length, total, ticked.filter((path) => !visible.has(path)).length);
 }
 
-/** The line under the list for the shown demos' `totals`, of `total` queued. */
-export function footText({ totals, total }) {
-  return {
-    text: S.totals(S.shownDemos(totals.demos, total), totals.highlights, totals.selected),
-    title: S.totalsTitle(countsTitle(totals.status, withCommas), countsTitle(totals.review, withCommas), totals.selected),
-  };
+/** The shown demos' `totals`, of `total` queued, in words. */
+export const totalsText = ({ totals, total }) => `${S.shownDemos(totals.demos, total)} · ${S.highlights(totals.highlights)}`;
+
+/** What a card's number of highlights says when it is pointed at: which statuses they
+ *  have, how many are ticked for capture, and why Clear keeps the demo. */
+export function workTitle({ totals, reasons }) {
+  const some = totals.status.filter((part) => part.count > 0);
+  return [
+    some.length && S.statusTitle(countsTitle(some, withCommas)),
+    totals.selected && S.ticksForCapture(totals.selected),
+    reasons.length && S.workTitle(reasons),
+  ].filter(Boolean).join('\n');
+}
+
+/** What a card says of the better copy there is of its demo, `found` being betterOf's
+ *  answer (copy_switch.js): `{ text, title }`. */
+export function betterCopyText({ outside, better }) {
+  const B = STRINGS.BETTER_COPY;
+  const scanned = !outside || !!better.scan;
+  const onThisPc = scanned ? B.CARD_OUTSIDE : B.CARD_UNSCANNED;
+  const where = better.driveGone ? B.CARD_DRIVE_GONE : onThisPc;
+  return { text: outside ? where : B.CARD, title: B.cardTitle(fileNameOf(better.path), scanned) };
 }

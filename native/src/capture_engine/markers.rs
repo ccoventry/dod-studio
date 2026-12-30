@@ -22,6 +22,40 @@ pub(crate) fn is_game_freeze(label: &str) -> bool {
     game_freeze::parse(label).is_some()
 }
 
+/// Why the hook refused to start a batch, if `label` says so.
+pub(super) fn batch_refusal(label: &str) -> Option<String> {
+    batch_problem::refusal(label)
+}
+
+/// Whether `label` says that the hook's batch skipped a demo and goes on.
+pub(super) fn is_skipped_demo(label: &str) -> bool {
+    batch_problem::is_skipped_demo(label)
+}
+
+/// The hook's news about a demo's data (`goldsrc-hooks`' `demo_damage.rs`) and
+/// how the kill feed draws (`deathmsg/layout_report.rs`).
+const SIDE_NEWS: [&str; 3] = ["DEMO_DAMAGED", "DEMO_ENTITY_LIMIT", "KILLFEED_LAYOUT"];
+
+/// Whether `label` is the hook's news about the game, a demo, the kill feed
+/// or a review (`REVIEW` and its `REVIEW_` kin, `crate::review_queue`): it
+/// comes whether or not the batch moves, so it is never a sign of the batch's
+/// progress.
+pub(super) fn is_side_news(label: &str) -> bool {
+    let head = label.split('\t').next().unwrap_or_default().trim();
+    is_game_freeze(label)
+        || SIDE_NEWS.contains(&head)
+        || head == "REVIEW"
+        || head.starts_with("REVIEW_")
+}
+
+/// The demo `label` says the hook's batch skipped (#2025): its number,
+/// 1-based, and how many the batch has.
+pub(crate) fn skipped_demo(label: &str) -> Option<(u32, u32)> {
+    let problem = batch_problem::parse(label)?;
+    let (demo, of, _) = batch_problem::skipped(&problem.line)?;
+    Some((demo, of))
+}
+
 /// The listener's event for one console marker, if it has one: progress,
 /// clip recordings, holds, the kill feed's layout. The hook's per-clip
 /// summary (#1221) goes to the activity log here, since every marker the
