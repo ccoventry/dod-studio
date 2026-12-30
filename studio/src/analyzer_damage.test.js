@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { STRINGS } from './strings.js';
-import { alreadySplitNote, damageNotice, sizeText } from './analyzer_damage.js';
+import { alreadySplitNote, damageNotice, renderDamageBanner, sizeText } from './analyzer_damage.js';
 
 describe('damageNotice', () => {
   it('says where a damaged demo stopped being read, and why', () => {
@@ -44,6 +44,29 @@ describe('damageNotice', () => {
     expect(damageNotice({ demo_info: { damage: null } })).toBeNull();
     expect(damageNotice({ demo_info: {} })).toBeNull();
     expect(damageNotice(null)).toBeNull();
+  });
+});
+
+describe('renderDamageBanner while the queue repairs the same demo (#1735)', () => {
+  const report = { file_path: 'C:/demos/bad.dem', demo_info: { damage: { read_up_to_secs: 10, bytes_unread: 5, reason: 'x' } }, state: { signon_maps: ['dod_anzio'] } };
+  const banner = () => ({ dataset: {}, innerHTML: '', hidden: true, querySelector: () => null, querySelectorAll: () => [] });
+
+  it('says so with no button, also once a check asked for the notice drawn before it answers', async () => {
+    let answer;
+    const asked = new Promise((resolve) => { answer = resolve; });
+    const repairable = { last: () => null, lastMaps: () => null, checkMaps: () => asked };
+    const status = { last: () => null, check: vi.fn() };
+    const el = banner();
+    renderDamageBanner(el, report, vi.fn(), vi.fn(), { repairable, status });
+    expect(el.innerHTML).toContain(STRINGS.REPAIR.ANALYZER_BUTTON);
+    renderDamageBanner(el, report, vi.fn(), vi.fn(), { repairable, status, queueBusy: true });
+    expect(el.innerHTML).not.toContain('<button');
+    expect(el.innerHTML).toContain(STRINGS.REPAIR.ANALYZER_QUEUE_BUSY);
+    answer(['dod_anzio', 'dod_flash']);
+    await asked;
+    await Promise.resolve();
+    expect(el.innerHTML).not.toContain('<button');
+    expect(status.check).not.toHaveBeenCalled();
   });
 });
 

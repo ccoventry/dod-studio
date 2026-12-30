@@ -212,13 +212,11 @@ fn modified_unix_secs(path: &Path) -> Option<u64> {
 /// the original an in-place convert kept beside its converted demo
 /// (`protocol47_files::kept`, #1553): it is that recording again, and its
 /// `_p47` name is what ties it to the converted one, so it is renamed with
-/// that one instead. Never a test-made demo (`test_demos`): a new name would
-/// lose the prefix that tells it from a player's.
+/// that one instead.
 pub fn demos_in(folder: &Path) -> Vec<PathBuf> {
-    let mut demos = crate::sys::folder_walk::Walker::new()
+    let demos = crate::sys::folder_walk::Walker::new()
         .skip_system_folders()
         .demos(folder);
-    crate::test_demos::leave_out(folder, &mut demos);
     crate::patch::protocol47_files::kept::without_kept_originals(demos).0
 }
 

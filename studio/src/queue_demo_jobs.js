@@ -9,8 +9,9 @@
 // leave it too; it can go once its job ends.
 //
 // The jobs register here where they run (splitQueuedDemo, repairQueuedDemo,
-// repairAndSplitQueuedDemo), not at their buttons, so a repair started from
-// the game's damaged-demo notice counts too.
+// repairAndSplitQueuedDemo, and Add its maps / Add its repair, #1735:
+// addSplitPieces as a split, addQueuedRepair as a repair), not at their
+// buttons, so a repair started from the game's damaged-demo notice counts too.
 
 import { showToast } from './toast.js';
 import { fileNameOf, pathKey } from './path_display.js';
@@ -37,6 +38,18 @@ let runs = [];
  *  another session (#2262). */
 let rescans = 0;
 
+/** Who hears of every change to `running` (watchDemoJobs). */
+const watchers = new Set();
+const tellWatchers = () => watchers.forEach((heard) => heard());
+
+/** Calls `heard()` each time a Split or Repair of a queued demo begins, ends
+ *  or follows its demo to another file, for a page outside the queue that
+ *  offers the same work (the Demo Analyzer). Returns the function that stops it. */
+export function watchDemoJobs(heard) {
+  watchers.add(heard);
+  return () => { watchers.delete(heard); };
+}
+
 /**
  * Notes that a `kind` job runs for the demo at `path`. Returns the function
  * that notes its end; call it once, in a `finally`.
@@ -44,7 +57,11 @@ let rescans = 0;
 export function beginDemoJob(path, kind) {
   const job = { key: pathKey(path), path, kind };
   running.push(job);
-  return () => { running = running.filter((j) => j !== job); };
+  tellWatchers();
+  return () => {
+    running = running.filter((j) => j !== job);
+    tellWatchers();
+  };
 }
 
 /**
@@ -95,6 +112,7 @@ export function renameDemoJobs(from, to) {
     j.key = now;
     j.path = to;
   });
+  tellWatchers();
 }
 
 /** The kinds of the jobs running for `demo`. */
@@ -111,6 +129,12 @@ export function demoJobOf(demo) {
 /** Whether a `kind` job runs for `demo`, whichever began first. */
 export function isDemoJobRunning(demo, kind) {
   return jobKinds(demo).includes(kind);
+}
+
+/** Whether a job that repairs `demo` runs: a Repair, Add its repair (#1735) or
+ *  a Repair & Split, through the scan of what it saved. */
+export function isRepairJobRunning(demo) {
+  return isDemoJobRunning(demo, DEMO_JOB.REPAIR) || isDemoJobRunning(demo, DEMO_JOB.REPAIR_SPLIT);
 }
 
 /** The toast refusing to remove `busy` (each with a job running). */
