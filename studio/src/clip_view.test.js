@@ -77,6 +77,13 @@ describe("a clip's row", () => {
     expect(view({}, [], { take: false }).day).toBe(null);
   });
 
+  it('says how many takes it has once there is more than one, but not while a batch has it', () => {
+    expect(view().takes).toBe('');
+    const twice = { keys: ['s/take0015', 's/take0014'] };
+    expect(view({}, [], twice).takes).toBe('2 takes');
+    expect(view({}, [], { ...twice, spot: { kind: SPOT.NOW } }).takes).toBe('');
+  });
+
   it('says what its render is doing', () => {
     expect(view().line).toBe(null);
     expect(view({}, [{ status: 'Rendering', progress: 45 }]).line).toEqual({ text: 'Rendering, 45%', live: true });

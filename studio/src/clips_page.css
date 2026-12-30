@@ -949,6 +949,15 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--clip-status);
 }
 
+/* Beside the status of a clip with more than one take. */
+.clip-take-count {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 /* Where it is in the running batch: a dot only for the clip at work and what the status
    colours have a word for. */
 .clip-place-now { --clip-status: var(--status-captured); }
@@ -1099,20 +1108,153 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clip-takes > .capture-history-list {
-  margin-top: 5px;
+  margin: 0;
   padding: 0;
   background: none;
+  font-size: 13px;
+}
+
+.clip-takes-heading {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.clip-takes-count {
+  font-size: 12px;
+  color: var(--text);
+}
+
+/* clip_takes_table.js. A width per column, so the names line up from clip to clip. */
+.clip-takes-table {
+  width: 100%;
+  table-layout: fixed;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  border-spacing: 0;
+  background: var(--bg-input);
+  user-select: text;
+}
+
+.clip-takes-table :is(th, td) {
+  padding: 8px 6px;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.clip-takes-table :is(th, td):first-child { padding-left: 14px; }
+.clip-takes-table :is(th, td):last-child { padding-right: 14px; }
+
+.clip-takes-table thead > tr > * {
+  padding-block: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.clip-takes-table thead th:nth-child(2) { width: 130px; }
+.clip-takes-table thead th:nth-child(3) { width: 160px; }
+.clip-takes-table thead th:nth-child(4) { width: 130px; }
+.clip-takes-table thead td { width: 136px; }
+
+.clip-takes-take > .clip-takes-row:first-child > * {
+  border-top: 1px solid var(--line);
+}
+
+.clip-takes-row > td {
+  color: var(--text-secondary);
+}
+
+.clip-takes-row > .clip-takes-name {
+  color: var(--text-strong);
+}
+
+.clip-takes-row:first-child > .clip-takes-name {
+  font-weight: 600;
+}
+
+/* A take's videos stand in from it. */
+.clip-takes-table .clip-takes-video > :is(th, td) {
+  padding-block: 2px 8px;
+}
+
+.clip-takes-table .clip-takes-video > .clip-takes-name {
+  position: relative;
+  padding-left: 54px;
+}
+
+.clip-takes-video > .clip-takes-name {
+  color: var(--text);
+}
+
+.clip-takes-name > .shell-icon {
+  position: absolute;
+  left: 30px;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.clip-takes-note {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.clip-takes-row > .clip-problem {
+  color: var(--danger-light);
+}
+
+/* Gone from the disk: by colour, not see-through, so its words stay readable. */
+.clip-takes-table .clip-takes-gone :is(th, td, span, button) {
+  color: var(--text-faint);
+}
+
+.clip-takes-table .clip-takes-open {
+  text-align: right;
+}
+
+.clip-takes-open > .clips-control {
+  height: 28px;
+  padding: 0 10px;
   font-size: 12px;
 }
 
-.clip-takes button {
+/* Words until the take is pointed at or the keyboard is on them. */
+.clip-takes-made {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--text-strong);
-  font-weight: 600;
-  text-decoration: underline;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline dotted transparent;
   text-underline-offset: 3px;
+}
+
+.clip-takes-made:hover:not(:disabled) {
+  background: none;
+}
+
+.clip-takes-row:hover .clip-takes-made,
+.clip-takes-made:is(:focus-visible, [aria-expanded="true"]) {
+  text-decoration-color: currentColor;
+}
+
+.clip-takes-table .clip-takes-settings > td {
+  padding: 0 14px 10px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+
+/* The button keeps its words on one line, and the name the most room. */
+@container clips (max-width: 900px) {
+  .clip-takes-table thead th:nth-child(2) { width: 96px; }
+  .clip-takes-table thead th:nth-child(3) { width: 104px; }
+  .clip-takes-table thead th:nth-child(4) { width: 92px; }
 }
 
 @container clips (max-width: 900px) {

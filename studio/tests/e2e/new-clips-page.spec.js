@@ -2,7 +2,7 @@
 // for each, the one main button, and today's render list behind it. The real app shell,
 // with a project open.
 import { test, expect } from './fixtures.js';
-import { bootClips, job, makeDemos, makeProject, sendJobs, openMenu } from './new-clips-page-data.js';
+import { bootClips, job, makeDemos, makeOlderTakes, makeProject, sendJobs, openMenu } from './new-clips-page-data.js';
 
 const rows = (page) => page.locator('.clip-item');
 const row = (page, name) => rows(page).filter({ hasText: name });
@@ -369,7 +369,7 @@ test('with Separate HUD a clip turns Rendered with its picture\'s video, not the
     render: { started_unix_ms: started, stream: of, codec: 'prores_422', fps: 120, output_path: `E:/clips/${type}.mov`, outcome: 'finished' },
   }), [Date.UTC(2026, 11, 21) + n, stream, clip_type]);
   await clip.locator('.clip-open').click();
-  const videos = page.locator('.clip-details .capture-history-line').getByRole('button', { name: 'Show in folder' });
+  const videos = page.locator('.clip-takes-table').getByRole('button', { name: 'Show in folder' });
   await finished(1, 'hud:hudcolor', 'hud_only');
   await expect(videos).toHaveCount(1);
   await expect(clip.locator('.clip-status-word')).toHaveText('Captured');
@@ -603,7 +603,7 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   const clip = inTheWindow(page);
   await clip.locator('.clip-open').click();
   const details = page.locator('.clip-details');
-  await expect(details.locator('.capture-history-line')).toHaveCount(1);
+  await expect(details.locator('.clip-takes-take')).toHaveCount(1);
   await details.locator('.streak-clip-name-input').fill('anzio_window');
   await details.locator('.streak-clip-name-input').press('Enter');
   const named = row(page, 'anzio_window');
@@ -675,10 +675,52 @@ test('typing a note keeps the caret, and the row says it once it is closed', asy
   await expect(note).toBeFocused();
 });
 
+test('an open clip lists its takes and their videos in columns, the ones that are gone too', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootClips(page, {
+    project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001', 'E:/clips/anzio_5k_lost.mov'],
+  });
+  const clip = inTheWindow(page);
+  // The deleted one counts, as the open clip lists it.
+  await expect(clip.locator('.clip-status-word')).toHaveText('Captured 3 takes');
+  await expect(row(page, 'avalanche_opening_6k').locator('.clip-take-count')).toHaveCount(0);
+  await clip.locator('.clip-open').click();
+  const table = page.getByRole('table', { name: 'Takes and renders' });
+  await expect(page.locator('.clip-takes-count')).toHaveText('3 takes, 2 videos');
+  const takes = table.locator('.clip-takes-take');
+  await expect(takes.locator('.clip-takes-row:first-child > .clip-takes-name')).toHaveText(['take0003', 'take0007', 'take0001']);
+  await expect(takes.locator('.clip-takes-row:first-child > td:nth-child(4)')).toHaveText(['Not rendered', 'Rendered', 'Take deleted']);
+  const videos = takes.nth(1).locator('.clip-takes-video');
+  await expect(videos.locator('.clip-takes-name')).toHaveText(['anzio_5k_v2.mov', 'anzio_5k_lost.mov']);
+  await expect(videos.nth(0)).toContainText('ProRes 422, 120 fps');
+  await expect(videos.nth(0)).toContainText('1.42 GB');
+  await expect(videos.nth(1)).toContainText('Moved or deleted');
+  // A way to what is there, and none to what isn't.
+  await expect(table.getByRole('button', { name: 'Show in folder' })).toHaveCount(1);
+  await expect(table.getByRole('button', { name: 'Open Folder' })).toHaveCount(2);
+  // Everything fits, buttons and all.
+  expect(await table.evaluate((node) => [node, ...node.querySelectorAll('th, td, button')].filter((one) => one.scrollWidth > one.clientWidth + 1).length)).toBe(0);
+});
+
+test('what a take was captured with shows on its row, and under it with a press or a key', async ({ page }) => {
+  await bootClips(page);
+  await inTheWindow(page).locator('.clip-open').click();
+  const take = page.locator('.clip-takes-take');
+  await expect(take.locator('.clip-takes-row').first()).toHaveAttribute('title', /^Captured with: settings not saved/);
+  const made = take.getByRole('button', { name: 'OBS, 120 fps' });
+  const settings = take.locator('.clip-takes-settings');
+  await expect(settings).toBeHidden();
+  await made.click();
+  await expect(settings).toContainText('Captured with: settings not saved');
+  await expect(made).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Enter');
+  await expect(settings).toBeHidden();
+});
+
 test('a finished render shows in the open clip\'s history, and leaves the focus on the clip', async ({ page }) => {
   await bootClips(page);
   await row(page, 'avalanche_opening_6k').locator('.clip-open').click();
-  const videos = page.locator('.clip-details .capture-history-line').getByRole('button', { name: 'Show in folder' });
+  const videos = page.locator('.clip-takes-table').getByRole('button', { name: 'Show in folder' });
   await expect(videos).toHaveCount(1);
   await videos.focus();
   await page.evaluate(() => window.__mockEmit('render_take_finished', {

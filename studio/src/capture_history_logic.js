@@ -41,8 +41,11 @@ export function folderList(captures) {
   return captures.map((c) => c.record.take_folder || '');
 }
 
+/** What the capture settings call the mode `id`. */
+export const modeLabel = (id) => MODE_LABELS()[id] || id;
+
 function settingsText(record) {
-  const mode = record.capture_mode ? (MODE_LABELS()[record.capture_mode] || record.capture_mode) : '';
+  const mode = record.capture_mode ? modeLabel(record.capture_mode) : '';
   const fps = record.capture_fps > 0 ? `${record.capture_fps} fps` : '';
   return [mode, fps].filter(Boolean).join(' · ') || STRINGS.CAPTURE_HISTORY.NO_SETTINGS;
 }
@@ -142,15 +145,18 @@ function placeOf(attempt, located) {
 
 /** The take's renders, newest first: the attempt's line, the video's path
  *  when it finished and the file is there (or was found again under another
- *  folder), and `missing` when it was moved or deleted and not found. */
+ *  folder), and `missing` when it was moved or deleted and not found. `attempt`
+ *  (its video where it is now) and `sizeText` are the line's parts. */
 function rendersOf(entries, located, formatSize) {
   return [...entries].reverse().map((attempt) => {
     if (attempt.outcome !== 'finished') {
-      return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false };
+      return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false, attempt, sizeText: '' };
     }
     const place = placeOf(attempt, located);
     const shown = { ...attempt, output_path: place.path || attempt.output_path, output_exists: !place.missing };
-    return { text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing };
+    return {
+      text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing, attempt: shown, sizeText: formatSize(shown.output_size_bytes),
+    };
   });
 }
 
@@ -164,6 +170,7 @@ export function describeCapture(capture, uid, state, { labelOfUid, formatSize, l
   const { takeKey, uids, record } = capture;
   return {
     takeKey,
+    record,
     when: record.captured_at ? formatWhen(record.captured_at) : STRINGS.CAPTURE_HISTORY.NO_DATE,
     settings: settingsText(record),
     capturedWith: capturedWithText(record),

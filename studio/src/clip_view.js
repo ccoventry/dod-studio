@@ -14,6 +14,7 @@ import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
 import { partialTakeMark } from './partial_take.js';
 import { stopsShortMark } from './stops_short.js';
+import { dayText } from './time_format.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -40,13 +41,6 @@ function stateLine(state) {
   if (state?.kind === 'rendering') return { text: S.rendering(state.percent), live: true };
   if (state?.kind === 'queued') return { text: S.WAITING };
   return state?.kind === 'failed' ? { text: S.RENDER_FAILED, problem: true } : null;
-}
-
-/** The day of `at` as a row says it: `Dec 20`, and the year when it isn't this one's. */
-function dayText(at, now) {
-  const day = new Date(at);
-  const year = day.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' };
-  return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...year });
 }
 
 /** When its newest take was captured, `{ text, title }` with the time and the take's name
@@ -122,6 +116,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     weapons: killsLine(streak),
     status,
     place,
+    // As many as the open clip lists, the deleted ones too.
+    takes: !place && keys.length > 1 ? STRINGS.CLIP_TAKES.takes(keys.length) : '',
     byHand: !place && streak.statusByHand === true,
     line: place ? place.line ?? null : stateLine(state),
     day: place ? null : captureDay(keys, takeIndex),

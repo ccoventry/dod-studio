@@ -48,3 +48,16 @@ export function durationText(seconds) {
 export function durationTextMs(ms) {
   return durationText((Number(ms) || 0) / 1000);
 }
+
+/** The day of `at` in a word: `Dec 20`, and the year when it isn't `now`'s. */
+export function dayText(at, now) {
+  const day = new Date(at);
+  const year = day.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' };
+  return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...year });
+}
+
+/** {@link dayText} with the time: `Dec 20, 18:05`. */
+export function dayTimeText(at, now) {
+  const day = new Date(at);
+  return `${dayText(at, now)}, ${pad2(day.getHours())}:${pad2(day.getMinutes())}`;
+}

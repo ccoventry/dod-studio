@@ -150,7 +150,6 @@ export const CLIPS_PAGE_STRINGS = {
     // Under an open clip
     REVIEW: 'Review',
     STATUS: 'Status',
-    TAKES: 'Takes and renders',
     TAKE_PICTURE_TITLE: 'Nine frames across the take',
 
     // Under the list

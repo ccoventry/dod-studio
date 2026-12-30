@@ -108,14 +108,14 @@ function buildTags(streak) {
   return { node, refresh: whenChanged(() => highlightTagsHtml(streak), (html) => { node.innerHTML = html; }) };
 }
 
-/** Every take and render the clip had (capture_history.js). `getKeys()` are its takes now;
+/** Every take and render the clip had (capture_history.js, clip_takes_table.js). `getKeys()` are its takes now;
  *  `onLostFocus()` runs when they are drawn again with the focus on one of their buttons,
  *  which can't be told apart from the new ones. */
 function buildTakes({ demo, streak }, { history, getTakeIndex, getKeys, onLostFocus }) {
   const node = el('div', 'clip-takes');
   const refresh = whenChanged(() => JSON.stringify(getKeys().map((key) => [key, rendersOf(getTakeIndex(), key).length])), () => {
     if (node.contains(document.activeElement)) onLostFocus();
-    node.replaceChildren(el('span', 'highlights-label', S.TAKES));
+    node.replaceChildren();
     history.show(node, demo, streak);
     node.hidden = !getKeys().length;
   });

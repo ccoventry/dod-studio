@@ -11,6 +11,7 @@
 import { borrow, button, el, find } from './shell_nodes.js';
 import { createCaptureHistory } from './capture_history.js';
 import { createClipDetails } from './clip_details.js';
+import { createTakesTable } from './clip_takes_table.js';
 import { createClipMenu } from './clip_menu.js';
 import { refreshClipNamePreview } from './clip_name_ui.js';
 import { createClipsBatch } from './clips_batch.js';
@@ -130,7 +131,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
-    videoLabel: STRINGS.CLIPS_PAGE.SHOW_VIDEO,
+    drawLines: createTakesTable({ reveal: revealInExplorer }),
   });
   const hint = createOpenHint('clip', 'clips-open-hint', S.OPEN_HINT);
   // What hide() undoes, last first; null while hidden.

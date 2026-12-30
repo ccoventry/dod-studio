@@ -43,6 +43,7 @@ function statusCell(view) {
     mark.title = STRINGS.HIGHLIGHTS.STATUS_BY_HAND_TITLE;
     word.append(' ', mark);
   }
+  if (view.takes) word.append(' ', el('span', 'clip-take-count', view.takes));
   cell.append(word);
   if (view.line) {
     const line = el('span', view.line.problem ? 'clip-second clip-line clip-problem' : 'clip-second clip-line', view.line.text);
