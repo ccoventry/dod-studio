@@ -19,6 +19,8 @@ const arrivals = new WeakMap();
 /** One that took a place -> `{ start_index, end_index }`, the kills in it that
  *  the batch was sent for: a repair or a rescan can find more in that life. */
 const sentKills = new WeakMap();
+/** One that took a place -> `{ start_index, end_index }`, the last match's range in it. */
+const matched = new WeakMap();
 
 /** `streaks`, in the queue now, go to a batch. */
 export function noteSent(streaks) {
@@ -56,10 +58,8 @@ export function takesPlace({ from, to, piece, start_index, end_index, narrowed }
   inPlaceOf.set(from, { streak: to, demoPath: piece.path, shift: narrowed ? null : shift, arrived });
   // Replaced before: its range was every kill, the batch's may be fewer.
   const own = sentKills.get(from);
-  // `to` can hold fewer of them than the match says, when both swaps cut the life.
-  const last = (to.kills || []).length - 1;
-  const moved = own && { start_index: Math.max(own.start_index + shift, 0), end_index: Math.min(own.end_index + shift, last) };
-  const kills = moved && moved.start_index <= moved.end_index ? moved : { start_index, end_index };
+  const kills = own ? { start_index: own.start_index + shift, end_index: own.end_index + shift } : { start_index, end_index };
+  matched.set(to, { start_index, end_index });
   sentKills.set(to, other ? {
     start_index: Math.min(other.start_index, kills.start_index),
     end_index: Math.max(other.end_index, kills.end_index),
@@ -68,7 +68,15 @@ export function takesPlace({ from, to, piece, start_index, end_index, narrowed }
 
 /** The kills of `streak` a batch was sent for, `{ start_index, end_index }`,
  *  when it took the place of one it was sent with; else undefined. */
-export const killsSentFor = (streak) => sentKills.get(streak);
+export function killsSentFor(streak) {
+  const kills = sentKills.get(streak);
+  if (!kills) return undefined;
+  // It can hold fewer of them, or none, when two swaps cut the life differently.
+  // Bounded here and not at each swap: the next one can bring them back.
+  const start_index = Math.max(kills.start_index, 0);
+  const end_index = Math.min(kills.end_index, (streak.kills || []).length - 1);
+  return start_index <= end_index ? { start_index, end_index } : matched.get(streak);
+}
 
 /** `range`, `{ start, end }` in the kills of a replaced highlight, in those of the one in
  *  its `place`; null when that one doesn't hold them all, or holds another clip's too. */

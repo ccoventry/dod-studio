@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { killsSentFor } from './batch_highlights.js';
 import { carryCapturedRange, changedSinceCapture, killRangeOf } from './captured_range.js';
 import { applyCaughtUpBatch } from './batch_catch_up.js';
 import { createDispatches } from './capture_pane_logic.js';
@@ -276,6 +277,19 @@ describe('a clip whose highlight was replaced while its batch ran', () => {
       expect(start).toBeGreaterThanOrEqual(0);
       expect(end).toBeLessThan(s.kills.length);
     });
+  });
+
+  it('gives a life cut by one swap and whole after the next all its kills', () => {
+    const demo = lives(PATH, [1, 5]);
+    const dispatches = createDispatches();
+    dispatches.add({ sessionId: 's', streaks: [...demo.streaks], demoPaths: [PATH] });
+    dispatches.sent({ session_id: 's' });
+    const cut = rescan(rescan(demo, lives(PATH, [1, 5])), lives(PATH, [1, 3], [4, 5]));
+    // Cut, the range the batch was sent for stays within the kills that are left.
+    expect(killsSentFor(cut.streaks[0])).toEqual({ start_index: 0, end_index: 2 });
+    const whole = rescan(cut, lives(PATH, [1, 5]));
+    mark(dispatches, 's', 0);
+    expect(killRangeOf(whole.streaks[0])).toEqual({ start: 0, end: 4 });
   });
 
   it('says nothing of two clips whose highlights became one', () => {
