@@ -89,8 +89,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // stops short of its take, and a lowered limit on renders at once. Raised
     // to 2140: a scan leaves out the takes still being captured (native's
     // take_writing.rs decides), and a row takes the frame count its render
-    // makes as it starts.
-    ("studio/src-tauri/src/render_manager.rs", 2140),
+    // makes as it starts. Raised to 2160 by #2365: each history entry says
+    // whether it can be the take's own render, and only such a one stages the
+    // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
+    ("studio/src-tauri/src/render_manager.rs", 2160),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
