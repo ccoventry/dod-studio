@@ -319,6 +319,42 @@ fn a_take_with_its_sound_export_off_is_captured_with_the_note() {
     assert_eq!(notes(gathered.answer()), vec![Note::NoSound]);
 }
 
+/// The older take stays when only the newest was rendered and deleted: it is
+/// not the take the batch heard of.
+#[test]
+fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() {
+    let block = Scratch::new("evidence_newest_rendered");
+    write(&block.join("take0000/sound.wav"), &whole_wav());
+    let direct = take(block.path(), CaptureMode::DirectToVideo);
+    let record = |take: Option<&str>, outcome| {
+        let mut record = SessionMeta::new("s", 60);
+        record.renders.push(RenderAttempt {
+            take: take.map(str::to_string),
+            outcome,
+            ..finished_render()
+        });
+        take_meta::write(block.path(), &record).unwrap();
+    };
+    record(Some("take0001"), RenderOutcome::Finished);
+    let gathered = gather_unprobed(&direct);
+    assert_eq!(gathered.answer(), Answer::RenderedAndDeleted);
+    // The older take's own render, one that names none, and one that failed
+    // say nothing of a newer take.
+    for (named, outcome) in [
+        (Some("take0000"), RenderOutcome::Finished),
+        (None, RenderOutcome::Finished),
+        (Some("take0001"), RenderOutcome::Failed),
+    ] {
+        record(named, outcome);
+        assert_eq!(refusal(gather_unprobed(&direct).answer()), Refusal::NoVideo);
+    }
+    // The newer take is still there: it is the one judged.
+    record(Some("take0001"), RenderOutcome::Finished);
+    write(&block.join("take0001/all/video.avi"), &avi(FRAMES));
+    let gathered = gather_unprobed(&direct);
+    assert_eq!(movie(&gathered).video, Measure::Known(FRAMES.into()));
+}
+
 #[test]
 fn the_newest_take_folder_is_the_take_whatever_it_holds() {
     let block = Scratch::new("evidence_newest");

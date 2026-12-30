@@ -5,8 +5,9 @@
 //! batch heard ([`Heard`]) into the rule's [`TakeEvidence`];
 //! [`Gathered::answer`] is the rule's word on it. It only reads: it never
 //! writes, moves or deletes anything, and it waits for nothing, so the caller
-//! calls it once the take's files are closed (an AVI reads as 0 frames until
-//! HLAE's FFmpeg closes it).
+//! calls it once the take's files are closed: until HLAE's FFmpeg closes an
+//! AVI, it reads as 0 frames, or past 1 GiB as fewer than it holds
+//! (`scanner::avi_is_whole` tells).
 //!
 //! **What can't be read is never guessed.** A drive that isn't there, a folder
 //! or a file that can't be opened, an OBS state file that doesn't parse, files
@@ -20,7 +21,8 @@
 //!
 //! **A take Render While Capturing rendered and deleted** (#861) leaves only
 //! its render history. It has nothing left to read, and the verdict it had
-//! when it was rendered stands: [`Gathered::RenderedAndDeleted`].
+//! when it was rendered stands: [`Gathered::RenderedAndDeleted`]. So does that
+//! of a newest take rendered and deleted beside an older one that stayed.
 //!
 //! Where the files are, by mode, under the block folder:
 //! - **Frame sequence, direct-to-video:** `take0000/<stream>/` with frames or
@@ -257,7 +259,12 @@ fn gather_from(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gat
     let mut unread = Vec::new();
     let folder_was_read = matches!(folder, BlockFolder::Empty | BlockFolder::HoldsFiles(_));
     let mut found = match folder {
-        BlockFolder::HoldsFiles(listing) => Found::Files(listing),
+        BlockFolder::HoldsFiles(listing) => {
+            if newest_was_rendered_from(take.block_folder, &listing) {
+                return Gathered::RenderedAndDeleted;
+            }
+            Found::Files(listing)
+        }
         BlockFolder::Empty => match rendered_from_here(take.block_folder) {
             Ok(true) => return Gathered::RenderedAndDeleted,
             Ok(false) => Found::Nothing,
@@ -332,13 +339,36 @@ struct TakeRecordUnread;
 /// Whether the take that is gone from `block` was rendered first (#861): its
 /// record, in the folder or kept in app data (#1527), lists a finished render.
 fn rendered_from_here(block: &Path) -> Result<bool, TakeRecordUnread> {
+    Ok(read_record(block)?.is_some_and(|record| was_rendered(&record)))
+}
+
+/// Whether HLAE numbered a take after the newest one `listing` still holds,
+/// and that one was rendered first: an older take beside it (a render of its
+/// own that failed, a stub with only sound) stays, and is not the take the
+/// batch heard of. A record that can't be read says nothing here, and the
+/// files that are there are read.
+fn newest_was_rendered_from(block: &Path, listing: &TakeListing) -> bool {
+    let record = read_record(block).ok().flatten();
+    record.is_some_and(|record| {
+        record.renders.iter().any(|render| {
+            render.outcome == RenderOutcome::Finished
+                && render
+                    .take
+                    .as_deref()
+                    .is_some_and(|take| listing.is_gone_newer_take(take))
+        })
+    })
+}
+
+/// The block's take record, in the folder or kept in app data.
+fn read_record(block: &Path) -> Result<Option<SessionMeta>, TakeRecordUnread> {
     match take_meta::with_file_lock(|| take_meta::read_exact(&[block])) {
-        Ok(Some(record)) => Ok(was_rendered(&record)),
+        Ok(Some(record)) => Ok(Some(record)),
         Ok(None) => match take_record::read_checked(block) {
-            Ok(Some(record)) => Ok(was_rendered(&record)),
+            Ok(Some(record)) => Ok(Some(record)),
             // `read_exact` passes over a cut-off partial with no file beside it.
             Ok(None) if block.join(take_meta::TAKE_FILE_PARTIAL).exists() => Err(TakeRecordUnread),
-            Ok(None) => Ok(false),
+            Ok(None) => Ok(None),
             Err(_) => Err(TakeRecordUnread),
         },
         Err(_) => Err(TakeRecordUnread),

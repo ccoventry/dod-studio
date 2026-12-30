@@ -170,9 +170,18 @@ impl TakeListing {
     pub fn newest_take(&self) -> &Path {
         self.folders_in(&self.block)
             .filter(|folder| is_numbered_take(folder) && self.files_under(folder).next().is_some())
-            // `take10000` comes after `take9999`.
-            .max_by_key(|folder| (name_of(folder).len(), name_of(folder).to_lowercase()))
+            .max_by_key(|folder| take_order(&name_of(folder)))
             .unwrap_or(&self.block)
+    }
+
+    /// Whether the numbered take folder called `name` came after
+    /// [`TakeListing::newest_take`], so holds nothing any more. `false` when
+    /// that is the block itself.
+    pub fn is_gone_newer_take(&self, name: &str) -> bool {
+        let newest = self.newest_take();
+        newest != self.block
+            && take_record::is_take_number_folder(name.as_ref())
+            && take_order(name) > take_order(&name_of(newest))
     }
 
     /// The stream folders of the take in `take`, by name. A link in place of a
@@ -202,8 +211,10 @@ impl TakeListing {
         }
         let is_first = |file: &&Path| name_of(file).eq_ignore_ascii_case(FIRST_FRAME);
         if files.iter().any(is_first) {
-            let frames = files.iter().filter(|file| is_numbered_bmp(file)).count();
-            StreamHolds::Frames(frames as u64)
+            let numbers = files
+                .iter()
+                .filter_map(|file| scanner::bmp_frame_number(file));
+            StreamHolds::Frames(numbers.count() as u64)
         } else if has_a_streams_name(stream) || files.iter().any(|file| is_frame_file(file)) {
             StreamHolds::NoVideo
         } else {
@@ -292,6 +303,12 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
+/// Sorts numbered take folders as HLAE made them: `take10000` comes after
+/// `take9999`.
+fn take_order(name: &str) -> (usize, String) {
+    (name.len(), name.to_lowercase())
+}
+
 fn is_numbered_take(folder: &Path) -> bool {
     folder
         .file_name()
@@ -301,16 +318,6 @@ fn is_numbered_take(folder: &Path) -> bool {
 pub(super) fn has_extension(path: &Path, extension: &str) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
-}
-
-/// A frame FFmpeg reads as part of HLAE's sequence (`00012.bmp`), and not a
-/// copy or a picture put beside them.
-fn is_numbered_bmp(file: &Path) -> bool {
-    has_extension(file, "bmp")
-        && file
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| stem.parse::<u64>().is_ok())
 }
 
 #[cfg(test)]
