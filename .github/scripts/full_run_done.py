@@ -35,6 +35,8 @@ def newest(check_runs):
         if (run.get("app") or {}).get("slug") != ACTIONS:
             continue
         name = run["name"]
+        if "${{" in name:  # a matrix job cancelled before it split into its parts, which no later run replaces
+            continue
         if name not in found or rank(run) > rank(found[name]):
             found[name] = run
     return found
