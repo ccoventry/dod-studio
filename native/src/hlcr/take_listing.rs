@@ -166,11 +166,15 @@ impl TakeListing {
     }
 
     /// HLAE's newest numbered `take*` folder that holds any file, or the block
-    /// itself when none does.
+    /// itself when none does. A folder with more to its name than the number
+    /// (`take0000 - Copy`) is the take only when no other is.
     pub fn newest_take(&self) -> &Path {
         self.folders_in(&self.block)
             .filter(|folder| is_numbered_take(folder) && self.files_under(folder).next().is_some())
-            .max_by_key(|folder| take_order(&name_of(folder)))
+            .max_by_key(|folder| {
+                let name = name_of(folder);
+                (is_hlaes_number(&name), take_order(&name))
+            })
             .unwrap_or(&self.block)
     }
 
@@ -180,11 +184,10 @@ impl TakeListing {
     /// HLAE's number: a copy (`take0000 - Copy`) says nothing of what came
     /// first.
     pub fn is_gone_newer_take(&self, name: &str) -> bool {
-        let numbered = |name: &str| take_meta::is_take_number(&name.to_lowercase());
         let newest = self.newest_take();
         newest != self.block
-            && numbered(name)
-            && numbered(&name_of(newest))
+            && is_hlaes_number(name)
+            && is_hlaes_number(&name_of(newest))
             && take_order(name) > take_order(&name_of(newest))
     }
 
@@ -305,6 +308,11 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+/// Whether a folder's name is `take` and digits, and nothing more.
+fn is_hlaes_number(name: &str) -> bool {
+    take_meta::is_take_number(&name.to_lowercase())
 }
 
 /// Sorts numbered take folders as HLAE made them: `take10000` comes after

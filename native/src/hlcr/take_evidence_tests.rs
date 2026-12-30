@@ -357,8 +357,15 @@ fn a_newest_take_rendered_and_deleted_beside_an_older_one_is_not_judged_by_it() 
         record(named, outcome);
         assert_eq!(refusal(gather_unprobed(&direct).answer()), Refusal::NoVideo);
     }
-    // The newer take is still there: it is the one judged.
+    // A copy of the older take is not the newest.
     record(Some("take0001"), RenderOutcome::Finished);
+    write(&block.join("take0000 - Copy/sound.wav"), &whole_wav());
+    let gathered = gather_unprobed(&direct);
+    assert_eq!(gathered.answer(), Answer::RenderedAndDeleted);
+    // Only the copy is left: nothing says which came first.
+    std::fs::remove_dir_all(block.join("take0000")).unwrap();
+    assert_eq!(refusal(gather_unprobed(&direct).answer()), Refusal::NoVideo);
+    // The newer take is still there: it is the one judged.
     write(&newest.join("all/video.avi"), &avi(FRAMES));
     let gathered = gather_unprobed(&direct);
     assert_eq!(movie(&gathered).video, Measure::Known(FRAMES.into()));
