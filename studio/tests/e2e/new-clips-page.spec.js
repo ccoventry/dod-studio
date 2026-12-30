@@ -373,6 +373,7 @@ test('with Separate HUD a clip turns Rendered with its picture\'s video, not the
   await finished(1, 'hud:hudcolor', 'hud_only');
   await expect(videos).toHaveCount(1);
   await expect(clip.locator('.clip-status-word')).toHaveText('Captured');
+  await expect(page.locator('.clip-takes-row:first-child')).toContainText('Not rendered');
   await expect(clip.locator('.clip-action')).toHaveText('Render');
   await finished(0, 'all', 'single');
   await expect(clip.locator('.clip-status-word')).toHaveText('Rendered');
@@ -717,7 +718,7 @@ test('what a take was captured with shows on its row, and under it with a press 
   await expect(settings).toBeHidden();
 });
 
-test('a finished render shows in the open clip\'s history, and leaves the focus on the clip', async ({ page }) => {
+test('a finished render shows in the open clip\'s takes, and leaves the focus on its button', async ({ page }) => {
   await bootClips(page);
   await row(page, 'avalanche_opening_6k').locator('.clip-open').click();
   const videos = page.locator('.clip-takes-table').getByRole('button', { name: 'Show in folder' });
@@ -728,7 +729,8 @@ test('a finished render shows in the open clip\'s history, and leaves the focus 
     render: { started_unix_ms: Date.UTC(2026, 11, 21), stream: 'all', codec: 'prores_422', fps: 120, output_path: 'E:/clips/opening_again.mov', outcome: 'finished' },
   }));
   await expect(videos).toHaveCount(2);
-  await expect(arrow(row(page, 'avalanche_opening_6k'))).toBeFocused();
+  // The new one is over it.
+  await expect(videos.nth(1)).toBeFocused();
 });
 
 test('the caret stays when the clip moves in the list', async ({ page }) => {

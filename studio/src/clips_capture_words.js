@@ -8,8 +8,8 @@ import { STRINGS } from './strings.js';
 const S = STRINGS.CLIPS_PAGE;
 const C = STRINGS.CAPTURE_SUMMARY;
 
-/** `ProRes 422 (2/3 the size of HQ)` without what the brackets add. */
-const codecName = (label) => label.replace(/\s*\(.*\)$/, '');
+/** A setting's label without what its brackets add: `ProRes 422 (2/3 the size of HQ)`. */
+export const withoutBrackets = (label) => label.replace(/\s*\(.*\)$/, '');
 
 function sizeWords(setup) {
   if (setup.mode === 'agr') return S.capturesAgr(setup.agrFps);
@@ -18,7 +18,7 @@ function sizeWords(setup) {
 
 function finishWords({ mode, finish }) {
   if (mode === 'agr' || !finish?.enabled || finish.needs || !finish.codecLabel) return '';
-  return finish.codecLabel === C.FINISH_KEEP ? S.KEPT_AS_CAPTURED : S.finishedAs(codecName(finish.codecLabel));
+  return finish.codecLabel === C.FINISH_KEEP ? S.KEPT_AS_CAPTURED : S.finishedAs(withoutBrackets(finish.codecLabel));
 }
 
 /** Named only when there are some: most batches run none. */

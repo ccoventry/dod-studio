@@ -8,7 +8,7 @@ const shoot = async (page, name) => {
   lines.forEach((part, i) => console.log(`SHOT ${name} ${i} ${lines.length} ${part}`));
 };
 
-for (const [width, height] of [[1440, 900], [800, 600]]) {
+for (const [width, height] of [[1440, 900], [1200, 800], [800, 600]]) {
   test(`pictures: a clip with three takes, ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await bootClips(page, {

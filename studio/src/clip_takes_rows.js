@@ -3,16 +3,15 @@
 // from capture_history_logic.js's lines, with no DOM (clip_takes_table.js draws them).
 
 import { modeLabel } from './capture_history_logic.js';
+import { withoutBrackets } from './clips_capture_words.js';
 import { fileNameOf } from './path_display.js';
 import { outcomeText } from './render_history.js';
+import { isHudRender } from './take_renders.js';
 import { dayTimeText } from './time_format.js';
 import { STRINGS } from './strings.js';
 
 const T = STRINGS.CLIP_TAKES;
 const H = STRINGS.CAPTURE_HISTORY;
-
-/** `OBS (real time)` without what the brackets add. */
-const plain = (label) => label.replace(/\s*\(.*\)$/, '');
 
 const isVideo = (render) => render.attempt.outcome === 'finished';
 
@@ -25,13 +24,13 @@ export function takesCount(lines) {
 }
 
 /** What the take's Status says, `{ status, statusTitle }`: where its folder stands, else
- *  whether it was rendered. */
+ *  whether it was rendered: the HUD's own video is not the clip's. */
 function takeStatus(line) {
   if (line.status === 'gone') return { status: T.TAKE_GONE, statusTitle: H.TAKE_GONE_TITLE };
   if (line.status === 'unknown') return { status: T.FOLDER_NOT_SAVED, statusTitle: H.TAKE_FOLDER_UNKNOWN_TITLE };
   if (line.status === 'checking') return { status: T.CHECKING };
   if (line.status === 'unchecked') return { status: T.NOT_CHECKED, statusTitle: H.CHECK_FAILED };
-  return { status: line.renders.some(isVideo) ? T.RENDERED : T.NOT_RENDERED };
+  return { status: line.renders.some((render) => isVideo(render) && !isHudRender(render.attempt)) ? T.RENDERED : T.NOT_RENDERED };
 }
 
 /** The row of one take; `folder` is null when there is none to open. */
@@ -41,7 +40,7 @@ export function takeRow(line, now) {
     name: line.takeName,
     notes: line.shared.length ? [{ text: H.sharedWith(line.shared), title: H.SHARED_TITLE }] : [],
     date: at ? dayTimeText(at, now) : T.NOT_SAVED,
-    madeWith: madeWith(mode && plain(modeLabel(mode)), fps) || T.NOT_SAVED,
+    madeWith: madeWith(mode && withoutBrackets(modeLabel(mode)), fps) || T.NOT_SAVED,
     settings: `${line.capturedWith.text}\n${line.capturedWith.title}`,
     ...takeStatus(line),
     gone: line.status === 'gone',
@@ -54,8 +53,9 @@ function renderedWith({ codec, fps }, codecName) {
   return codec === 'source_copy' ? T.KEPT : madeWith(codecName(codec), fps);
 }
 
-/** The row of one render; `video` is null when there is none to show. */
-export function renderRow(render, { codecName, now }) {
+/** The row of one render; `video` is null when there is none to show. `running`: it is
+ *  the one its take is rendering now, which the history can't tell from one cut off. */
+export function renderRow(render, { codecName, now, running = false }) {
   const { attempt, missing, sizeText } = render;
   const finished = isVideo(render);
   const notes = [
@@ -69,7 +69,7 @@ export function renderRow(render, { codecName, now }) {
     notes,
     date: dayTimeText(attempt.started_unix_ms, now),
     madeWith: renderedWith(attempt, codecName),
-    status: finished ? (missing ? T.VIDEO_GONE : sizeText) : outcomeText(attempt),
+    status: finished ? (missing ? T.VIDEO_GONE : sizeText) : outcomeText(attempt, running ? attempt.started_unix_ms : null),
     problem: attempt.outcome === 'failed',
     gone: missing,
     video: render.videoPath,

@@ -814,7 +814,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 .clip-row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 2.6fr) minmax(0, 1.5fr) minmax(0, 1fr) 84px 156px 28px;
+  grid-template-columns: 20px minmax(0, 2.6fr) minmax(0, 1.5fr) minmax(136px, 1fr) 84px 156px 28px;
   align-items: center;
   gap: 4px 14px;
   min-height: 58px;

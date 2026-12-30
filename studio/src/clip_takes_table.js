@@ -7,6 +7,7 @@
 
 import { button, el, icon } from './shell_nodes.js';
 import { renderRow, takeRow, takesCount } from './clip_takes_rows.js';
+import { withoutBrackets } from './clips_capture_words.js';
 import { STRINGS } from './strings.js';
 
 const T = STRINGS.CLIP_TAKES;
@@ -14,10 +15,13 @@ const H = STRINGS.CAPTURE_HISTORY;
 const COLUMNS = [T.NAME, T.DATE, T.MADE_WITH, T.STATUS];
 const VIDEO_ICON = 'M4 5h16v14H4zM8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4';
 
+/** A button's key: its take's, then what it opens. */
+const settingsKey = (takeKey) => `${takeKey}|settings`;
+
 /** What the Codec picker calls `codec`, without what its brackets add. */
 function codecName(codec) {
   const option = [...document.querySelector('#render-codec-select').options].find(({ value }) => value === codec);
-  return (option?.textContent ?? codec).replace(/\s*\(.*\)$/, '').trim();
+  return option ? withoutBrackets(option.textContent.trim()) : codec;
 }
 
 /** A file or folder name with a place to wrap after each `_` and before its ending. */
@@ -47,27 +51,35 @@ function openCell({ path, label, title }, key, reveal) {
   return cell;
 }
 
-/** Runs `draw`, and gives the focus back to the button of the same row. */
-function keepFocus(node, draw) {
-  const key = node.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+/** Runs `draw`, which makes `node`'s table anew, and gives the focus back to the same
+ *  button, or to its take's Made with when that one is gone. Whether the focus is where it
+ *  was: a take that is gone too has none to give it to. */
+export function keepFocus(node, draw) {
+  const had = node.contains(document.activeElement);
+  const key = had && document.activeElement.dataset.key;
   draw();
-  if (key) [...node.querySelectorAll('[data-key]')].find((one) => one.dataset.key === key)?.focus({ preventScroll: true });
+  if (!key) return !had;
+  const at = (wanted) => [...node.querySelectorAll('[data-key]')].find((one) => one.dataset.key === wanted);
+  const now = at(key) ?? at(settingsKey(key.split('|')[0]));
+  now?.focus({ preventScroll: true });
+  return !!now;
 }
 
 /**
- * @param {{ reveal: (path: string) => void }} app
+ * @param {object} app  reveal(path) shows a folder or a video in Explorer, and
+ *   isRendering(takeKey) whether a take is rendering now.
  * @returns {(list: HTMLElement, lines: object[]) => void}  draws capture_history_logic.js's
  *   describeCapture() lines into `list`.
  */
-export function createTakesTable({ reveal }) {
-  // The takes whose settings are shown under them, kept when the disk's answer draws the
-  // table again.
+export function createTakesTable({ reveal, isRendering }) {
+  // The takes whose settings are shown under them, for as long as the page is there: the
+  // disk's answer, and a clip opened again, draw the table anew.
   const settingsOpen = new Set();
 
   /** The take's Made with, which shows its settings in the row under it. */
   function settingsButton(row, line, under) {
     const made = button('clip-takes-made', row.madeWith, { title: row.settings });
-    made.dataset.key = `${line.takeKey}|settings`;
+    made.dataset.key = settingsKey(line.takeKey);
     const sync = () => {
       const open = settingsOpen.has(line.takeKey);
       under.hidden = !open;
@@ -102,12 +114,12 @@ export function createTakesTable({ reveal }) {
       nameCell(row), el('td', '', row.date), made, status,
       openCell({ path: row.folder, label: H.OPEN_FOLDER, title: H.OPEN_FOLDER_TITLE }, `${line.takeKey}|folder`, reveal),
     );
-    body.append(take, under, ...line.renders.map((render) => videoRow(render, line)));
+    body.append(take, under, ...line.renders.map((render, i) => videoRow(render, line, i === 0 && isRendering(line.takeKey))));
     return body;
   }
 
-  function videoRow(render, line) {
-    const row = renderRow(render, { codecName, now: new Date() });
+  function videoRow(render, line, running) {
+    const row = renderRow(render, { codecName, now: new Date(), running });
     const video = el('tr', 'clip-takes-row clip-takes-video');
     video.classList.toggle('clip-takes-gone', row.gone);
     video.append(

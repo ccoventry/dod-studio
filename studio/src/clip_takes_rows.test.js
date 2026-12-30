@@ -26,7 +26,8 @@ describe('a take', () => {
       name: 'take0003', date: 'Dec 18, 18:00', madeWith: 'OBS, 120 fps', status: 'Rendered', gone: false, folder: 'D:/caps/s1/take0003', notes: [],
     });
     expect(takeRow(lineOf(TAKE, { exists: true, renders: [] }), NOW).status).toBe('Not rendered');
-    // Only a finished render makes it one.
+    // Only a finished render of the picture makes it one.
+    expect(takeRow(lineOf(TAKE, { exists: true, renders: [video({ stream: 'hud:hudcolor' })] }), NOW).status).toBe('Not rendered');
     expect(takeRow(lineOf(TAKE, { exists: true, renders: [video({ outcome: 'failed' })] }), NOW).status).toBe('Not rendered');
   });
 
@@ -62,6 +63,11 @@ describe('a render', () => {
     const line = lineOf(TAKE, { exists: true, renders: [video({ outcome: 'started', output_path: '' }), video({ started_unix_ms: at(12, 21, 9, 0), outcome: 'failed', error: 'boom', output_path: '' })] });
     expect(rowOf(line, 0)).toMatchObject({ name: 'No video', status: 'Failed', problem: true, notes: [{ text: 'boom' }], video: null });
     expect(rowOf(line, 1)).toMatchObject({ name: 'No video', status: 'Interrupted', problem: false, notes: [] });
+  });
+
+  it('that is running is not one that was cut off', () => {
+    const [render] = lineOf(TAKE, { exists: true, renders: [video({ outcome: 'started', output_path: '' })] }).renders;
+    expect(renderRow(render, { codecName, now: NOW, running: true })).toMatchObject({ name: 'No video', status: 'Rendering…' });
   });
 
   it('that keeps the capture, has arguments of its own or stops short says that', () => {
