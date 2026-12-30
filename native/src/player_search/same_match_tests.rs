@@ -1,5 +1,4 @@
 use super::super::matching::MatchKind;
-use super::super::recording::ServerStart;
 use super::super::roster::RosterPlayer;
 use super::*;
 
@@ -57,6 +56,7 @@ fn row(path: &str, demo_type: DemoType) -> DemoMatch {
         path: path.into(),
         copies: Vec::new(),
         key: path.into(),
+        end: None,
         kind: if demo_type == DemoType::Hltv {
             MatchKind::InHltv
         } else {
@@ -84,7 +84,7 @@ fn grouped(demos: Vec<(&str, DemoType, Roster)>) -> Vec<(String, Option<usize>)>
         .into_iter()
         .map(|(p, _, r)| (p.to_string(), r))
         .collect();
-    group(rows, |key| rosters.get(key), &AtomicBool::new(false))
+    group(rows, |row| rosters.get(&row.key), &AtomicBool::new(false))
         .into_iter()
         .map(|r| (r.path, r.same_match))
         .collect()
@@ -1342,7 +1342,7 @@ fn twenty_thousand_rows_compare_a_few_pairs_each_not_every_pair() {
     let rosters: HashMap<&str, &Roster> = demos.iter().map(|(p, _, r)| (p.as_str(), r)).collect();
     let out = group(
         rows,
-        |key| rosters.get(key).copied(),
+        |row| rosters.get(row.key.as_str()).copied(),
         &AtomicBool::new(false),
     );
     assert_eq!(out.len(), 20_000);
@@ -1446,4 +1446,55 @@ fn a_knot_of_many_loads_is_paired_greedily_in_time_order() {
         labels,
         (1..=6).flat_map(|n| [Some(n), Some(n)]).collect::<Vec<_>>()
     );
+}
+
+fn began(server: &ServerStart, loads: usize) -> Recorded<'_> {
+    Recorded::of_start(ARMORY, server, loads).unwrap()
+}
+
+#[test]
+fn a_start_alone_is_told_by_user_ids_beside_a_roster_or_another_start() {
+    let players = twelve("dicE ", "gsk ");
+    let h1 = with_user_ids(roster(ARMORY, Some(("KTP - Chicago 1", 5)), &players), 2);
+    let start = h1.server.clone().unwrap();
+    let whole = Recorded::of_roster(&h1).unwrap();
+    assert!(began(&start, 1).same_time(&whole));
+    assert!(whole.same_time(&began(&start, 1)));
+
+    // Most reconnected since: only names could tell, and a start has none.
+    let later = with_user_ids(h1.clone(), 40);
+    assert!(!began(later.server.as_ref().unwrap(), 1).same_time(&whole));
+    // Too few with a SteamID64.
+    let lone = ServerStart {
+        user_ids: start.user_ids.into_iter().take(1).collect(),
+        ..start
+    };
+    assert!(Recorded::of_start(ARMORY, &lone, 1).is_none());
+}
+
+#[test]
+fn a_demo_goes_on_through_as_many_loads_as_it_has_maps() {
+    let players = twelve("dicE ", "gsk ");
+    let at = |spawn| {
+        with_user_ids(
+            roster(ARMORY, Some(("KTP - Chicago 1", spawn)), &players),
+            2,
+        )
+    };
+    let (first, second, third) = (at(5), at(6), at(7));
+    let of = |r: &Roster, loads| {
+        began(r.server.as_ref().unwrap(), loads)
+            .same_time(&began(third.server.as_ref().unwrap(), 1))
+    };
+    assert!(!of(&first, 2));
+    assert!(of(&first, 3));
+    assert!(!of(&second, 1));
+    assert!(of(&second, 2));
+    // The later one's loads say nothing of the earlier.
+    let (one, two) = (
+        first.server.as_ref().unwrap(),
+        second.server.as_ref().unwrap(),
+    );
+    assert!(!began(one, 1).same_time(&began(two, 9)));
+    assert!(began(one, 1).begins_before(&began(two, 1)));
 }

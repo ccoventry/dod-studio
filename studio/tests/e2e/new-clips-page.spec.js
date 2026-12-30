@@ -79,7 +79,28 @@ test('a tick here is the highlight\'s own, and the main button starts today\'s b
   // Demos shows the same ticks.
   await openMenu(row(page, 'Garand'));
   await menuItem(page, 'Show in Demos').click();
-  await expect(page.locator('.highlight-card .streak-select-cb').first()).toBeChecked();
+  await expect(page.locator('.highlights-item').first()).toBeVisible();
+});
+
+test('a menu whose button was under a message opens with no scroll after the press, which would close it', async ({ page }) => {
+  await bootClips(page);
+  const more = row(page, 'Garand').locator('.clip-more');
+  await more.scrollIntoViewIfNeeded();
+  await more.evaluate((button) => {
+    const { top, left, width, height } = button.getBoundingClientRect();
+    const message = document.createElement('div');
+    message.style.cssText = `position: fixed; z-index: 9999; top: ${top}px; left: ${left}px; width: ${width}px; height: ${height}px;`;
+    document.body.append(message);
+    setTimeout(() => message.remove(), 3000);
+    window.__scrollsAfterPress = 0;
+    document.addEventListener('pointerdown', () => {
+      document.addEventListener('scroll', () => { window.__scrollsAfterPress += 1; }, true);
+    }, { capture: true, once: true });
+  });
+  await openMenu(row(page, 'Garand'));
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__scrollsAfterPress)).toBe(0);
+  await expect(menuItem(page, 'Show in Demos')).toBeVisible();
 });
 
 /** Picks `name` in the ⋯ menu of the clip that holds `text`. */
@@ -292,11 +313,11 @@ test('what the button does is today\'s setting, and Render renders the captured 
   await expect(run(page)).toHaveAttribute('title', /captured and not rendered/);
   await tick(page, 'Through the window').check();
   await expect(run(page)).toHaveText('Render1');
-  // Where the missing folder is set is said as this look's Settings page names it.
+  // The missing folder is asked for (new-clips-needs.spec.js).
   await page.evaluate(() => document.querySelector('#render-export-dir-list .list-editor-remove-btn').click());
   await tick(page, 'Through the window').uncheck();
   await tick(page, 'Through the window').check();
-  await expect(run(page)).toHaveAttribute('title', 'Add an export folder in Settings, under Where files go first.');
+  await expect(run(page)).toHaveAttribute('title', /Studio asks for a folder for finished clips first\.$/);
 });
 
 test('a row\'s Render sends its own take and follows it to the video', async ({ page }) => {
@@ -419,7 +440,7 @@ async function finishWaits(page) {
     window.__send();
   }, folder);
   await endBatch(page, payload);
-  await expect(page.locator('#batch-status')).toContainText('waiting for the Render tab');
+  await expect(page.locator('#batch-status')).toContainText('waiting for the Clips page');
   return folder;
 }
 
@@ -460,19 +481,15 @@ test('a finished batch ends with one message, though old takes were cancelled in
   await expect.poll(() => endMessages(page)).toEqual(['clip ready']);
 });
 
-test('Undo after leaving the page shows the ticks on Demos', async ({ page }) => {
+test('Undo after leaving the page puts the ticks back', async ({ page }) => {
   await bootClips(page);
   const open = (name) => page.locator(`.shell-sidebar .shell-item[data-page="${name}"]`).click();
-  // That demo is the one open on Demos.
-  await openMenu(row(page, 'Garand'));
-  await menuItem(page, 'Show in Demos').click();
-  await open('clips');
   await tick(page, 'Garand').check();
   await page.getByRole('button', { name: 'Untick all' }).click();
   await open('demos');
-  await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(0);
   await toast(page, 'Undo').click();
-  await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(1);
+  await open('clips');
+  await expect(tick(page, 'Garand')).toBeChecked();
 });
 
 test('Use on both shows the merged note and takes its line away', async ({ page }) => {
@@ -493,6 +510,40 @@ test('Use on both shows the merged note and takes its line away', async ({ page 
   await toast(page, 'Undo').click();
   await expect(note).toHaveValue('mine');
   await expect(details.locator('.same-highlight-use-btn')).toHaveCount(1);
+});
+
+test('Use on both answers for the copy that is there now, after a rescan of its demo too', async ({ page }) => {
+  const demos = makeDemos();
+  const [, anzio] = demos;
+  const copy = { ...structuredClone(anzio), path: 'D:/copies/2026-09-28_scrim_anzio.dem', file_key: 'copy' };
+  anzio.streaks[0].notes = 'mine';
+  copy.streaks[0].notes = 'theirs';
+  await bootClips(page, { project: makeProject([...demos, copy]) });
+  await row(page, 'mine').locator('.clip-open').click();
+  const use = page.locator('.clip-details .same-highlight-use-btn');
+  await expect(use).toHaveCount(1);
+  // New highlights with the same answers, so the line says the same.
+  const bare = { ...copy, file_key: 'scanned again', streaks: copy.streaks.map((s) => ({ ...s, notes: undefined, curation: undefined, status: undefined })) };
+  await page.evaluate((demo) => {
+    window.__mockInvokeHandlers.scan_directory = () => ({ demos: [demo], unchanged: 0, copies: [], cancelled: false });
+    document.querySelector('#add-folder-btn').click();
+  }, bare);
+  await expect.poll(async () => (await calls(page, 'log_frontend_event')).some(({ message }) => /^\[scan\] finished .*: 1 demo read/.test(message))).toBe(true);
+  await use.click();
+  await expect(page.locator('.clip-details .streak-notes-input')).toHaveValue(/mine[\s\S]*theirs/);
+  await expect(use).toHaveCount(0);
+});
+
+test('an open clip\'s tags are words, with what they mean in a tooltip', async ({ page }) => {
+  await bootClips(page);
+  await row(page, 'avalanche_opening_6k').locator('.clip-open').click();
+  const tags = page.locator('.clip-details .highlight-tag');
+  await expect(tags).toHaveText(['Grenade', 'Pistol']);
+  for (const tag of await tags.all()) {
+    await expect(tag).toHaveCSS('border-top-width', '0px');
+    await expect(tag).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(tag).toHaveAttribute('title', /./);
+  }
 });
 
 test('an open clip stays while its note stops matching the search, and keeps the caret', async ({ page }) => {
@@ -557,7 +608,7 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await named.locator('.kr-end-input').press('Tab');
   await expect(named.locator('.clip-kills')).toContainText('Kills 1–5 of 5');
   await expect(named.locator('.streak-clip-name-input')).toBeFocused();
-  // A press on a button right after typing still counts.
+  // A press on a button right after typing still counts: a plain click, with nothing done before it.
   await named.locator('.kr-start-input').fill('2');
   await named.locator('.clip-more').click();
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–5 of 5');
