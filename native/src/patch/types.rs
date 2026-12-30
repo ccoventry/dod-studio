@@ -729,18 +729,19 @@ impl PatcherConfig {
     /// configured override (Studio -> Configuration -> Paths), then the
     /// bundled default beside this app's own install, then (for anyone who
     /// manually dropped it beside hlae.exe before that setting existed) that
-    /// legacy spot.
+    /// legacy spot. A folder is none, so an override that names one falls
+    /// back to the bundled default.
     pub fn goldsrc_hooks_dll(&self) -> Option<std::path::PathBuf> {
         let hlae_dir = std::path::Path::new(&self.hlae_path).parent();
         self.goldsrc_hooks_dll_path
             .as_ref()
             .map(std::path::PathBuf::from)
-            .filter(|p| p.exists())
-            .or_else(|| default_goldsrc_hooks_dll_path().filter(|p| p.exists()))
+            .filter(|p| p.is_file())
+            .or_else(|| default_goldsrc_hooks_dll_path().filter(|p| p.is_file()))
             .or_else(|| {
                 hlae_dir
                     .map(|parent| parent.join("dodstudio_goldsrc_hooks.dll"))
-                    .filter(|p| p.exists())
+                    .filter(|p| p.is_file())
             })
     }
 
