@@ -92,7 +92,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // makes as it starts. Raised to 2160 by #2365: each history entry says
     // whether it can be the take's own render, and only such a one stages the
     // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
-    ("studio/src-tauri/src/render_manager.rs", 2160),
+    // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
+    // beside "Resumable renders" (its value is kept in render_live_colours.rs).
+    ("studio/src-tauri/src/render_manager.rs", 2170),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -103,27 +105,26 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
-    // test-made demos out and its count goes to the page and the log (which
-    // demos those are is `hl_demo_auditor::test_demos`'). Raised to 1239 by
-    // #2299: what a scan adds to a highlight for its tags is a function of its
-    // own (`with_facts`), which the look after a damage also calls. +18: the
-    // demos that only look like copies go to the page (#1584), and the step
-    // names a demo that is read whole; telling them is scan_copies.rs's and
-    // native's whole_files.rs's. Raised to its size with
-    // the demos a scan read going into the memory of the demos Studio opened
-    // (#1584), whose own code is known_demos_cmd.rs.
-    ("studio/src-tauri/src/scan_manager.rs", 1267),
+    // (`ScanOptions`). Raised by #2299: what a scan adds to a highlight for its
+    // tags is a function of its own (`with_facts`), which the look after a
+    // damage also calls. +18: the demos that only look like copies go to the
+    // page (#1584), and the step names a demo that is read whole; telling them
+    // is scan_copies.rs's and native's whole_files.rs's. Raised to its size
+    // with the demos a scan read going into the memory of the demos Studio
+    // opened (#1584), whose own code is known_demos_cmd.rs.
+    ("studio/src-tauri/src/scan_manager.rs", 1240),
     ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
-    // to Setup's question and its flag (#2464), two more. Raised to 930 by Show
-    // Test Demos (#2135), one more and its hand-over to the folder scans, and to
-    // 937 by the look for a newer HLAE (#1492), one more.
-    ("studio/src-tauri/src/settings_manager.rs", 937),
+    // to Setup's question and its flag (#2464), two more. Raised to 918 by the
+    // look for a newer HLAE (#1492), one more.
+    // Raised to 927 by #2128: the render colours setting, its fresh default and
+    // the one an existing install keeps. Raised to 929 by #1132: the highlight
+    // tags unticked in Settings, one more field of that struct.
+    ("studio/src-tauri/src/settings_manager.rs", 929),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
@@ -151,8 +152,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg/font.rs", 1970),
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
-    // 32-bit draw to review_keys_draw.rs.
-    ("goldsrc-hooks/src/review_keys.rs", 928),
+    // 32-bit draw to review_keys_draw.rs, and to 902 by the keys' places on the
+    // player's own keyboard (#1799), which are review_key_places.rs's.
+    ("goldsrc-hooks/src/review_keys.rs", 902),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
@@ -225,7 +227,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // ledger's own key.
     // And again: a job counts its take's frames once more as it starts
     // (renderer/recount.rs) and says so.
-    ("native/src/hlcr/renderer.rs", 1246),
+    // And by #2128 and #2068: the modules of the picture's filter (what each
+    // does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
+    ("native/src/hlcr/renderer.rs", 1249),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

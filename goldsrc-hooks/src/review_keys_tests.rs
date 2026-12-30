@@ -511,8 +511,6 @@ fn up_and_down_change_the_speed_while_live_and_in_the_lockout() {
         decide(true, KEY_DOWN_ARROW, KeyMode::Locked, 0),
         (true, None, bit << 1)
     );
-    assert_eq!(virtual_key(KEY_UP_ARROW), Some(0x26));
-    assert_eq!(virtual_key(KEY_DOWN_ARROW), Some(0x28));
 }
 
 #[test]
@@ -531,8 +529,6 @@ fn page_down_and_up_move_by_demo_while_live() {
         decide(true, KEY_PAGE_DOWN, KeyMode::Off, 0),
         (false, None, 0)
     );
-    assert_eq!(virtual_key(KEY_PAGE_UP), Some(0x21));
-    assert_eq!(virtual_key(KEY_PAGE_DOWN), Some(0x22));
 }
 
 #[test]
@@ -547,17 +543,6 @@ fn the_demo_keys_are_greyed_in_a_review_of_one_demo() {
     panel.several_demos = true;
     assert!(panel.key_live(Action::NextDemo));
     assert!(panel.key_live(Action::PreviousDemo));
-}
-
-#[test]
-fn the_key_line_lists_the_demo_keys() {
-    assert!(
-        LAST_LINE
-            .iter()
-            .any(|(key, word, action)| *key == "PgUp/PgDn"
-                && *word == "demo"
-                && *action == Some(Action::NextDemo))
-    );
 }
 
 #[test]
@@ -659,25 +644,6 @@ fn a_release_in_time_clears_its_bit_as_usual() {
 }
 
 #[test]
-fn a_key_with_no_virtual_key_counts_as_down() {
-    assert!(key_is_down(27));
-}
-
-#[test]
-fn every_key_has_a_virtual_key() {
-    for k in all_keys() {
-        let vk = virtual_key(k.code).unwrap_or_else(|| panic!("{}", k.label));
-        // Windows names a letter by its upper-case ASCII code.
-        if k.label.len() == 1 {
-            assert_eq!(vk, k.label.as_bytes()[0] as i32);
-        }
-    }
-    assert_eq!(virtual_key(b' ' as i32), Some(0x20));
-    assert_eq!(virtual_key(27), None);
-    assert_eq!(virtual_key(-1), None);
-}
-
-#[test]
 fn a_release_alone_is_never_taken() {
     // Pressed before the review took the keys, released after.
     assert_eq!(decide(false, Y, KeyMode::Live, 0), (false, None, 0));
@@ -766,4 +732,38 @@ fn the_keys_follow_the_review_tabs_buttons() {
         res.matches("\"Button\"").count(),
         KEYS_LIST.len() + crate::review_ask::START_BUTTONS.len()
     );
+}
+
+/// A press or release as the engine hands it over, by the key's place.
+fn engine_key(down: bool, place: u8) -> (bool, Option<Action>) {
+    let taken = key_event(i32::from(down), i32::from(place));
+    (taken, take_pending())
+}
+
+#[test]
+fn the_engines_key_events_go_by_the_players_keyboard() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _german = places::tests::german_in_use();
+    // The key that says Y sits where an English keyboard has Z.
+    assert_eq!(engine_key(true, b'z'), (true, Some(Action::Yes)));
+    assert_eq!(engine_key(true, b'z'), (true, None));
+    assert_eq!(engine_key(false, b'z'), (true, None));
+    // The key that says Z is the game's.
+    assert_eq!(engine_key(true, b'y'), (false, None));
+    assert_eq!(engine_key(true, b'x'), (true, Some(Action::Xray)));
+}
+
+#[test]
+fn a_new_layout_is_taken_in_at_the_next_key_but_not_while_one_is_held() {
+    let _one = fresh_statics(KeyMode::Live);
+    let _english = places::tests::english_in_use();
+    assert_eq!(engine_key(true, b'y'), (true, Some(Action::Yes)));
+    // Switched mid-press: the repeat and the release are still that press's.
+    places::tests::switch_layout();
+    assert_eq!(engine_key(true, b'y'), (true, None));
+    assert!(!places::tests::layout_taken_in());
+    assert_eq!(engine_key(false, b'y'), (true, None));
+    // The next key, any key, sees the new one.
+    engine_key(true, b'q');
+    assert!(places::tests::layout_taken_in());
 }

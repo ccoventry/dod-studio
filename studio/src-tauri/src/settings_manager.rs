@@ -1,5 +1,6 @@
 use crate::capture_manager::CustomCommandPayload;
 use crate::settings_migrations::MIGRATIONS;
+use native::hlcr::config::RenderColours;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -241,6 +242,12 @@ pub struct AppSettings {
     /// settings file from before it, as `resumable_renders_setting.js`.
     #[serde(default = "default_true")]
     pub render_resumable: bool,
+    /// Configuration > Render's "Colours" (#2128), a `RenderColours` id, read
+    /// as each render starts. A fresh install starts on BT.709. A settings
+    /// file from before it keeps the old output, so a project in progress
+    /// stays matched until the user switches.
+    #[serde(default = "colours_before_the_choice")]
+    pub render_colours: String,
     /// Named render setups (#108), applied from Configuration > Render
     /// Output. Each carries a codec, its custom args, source FPS and
     /// concurrency; the frontend owns the shape (`render_presets.js`).
@@ -380,10 +387,6 @@ pub struct AppSettings {
     /// reads its subfolders' demos. On by default, today's behaviour.
     #[serde(default = "default_scan_include_subfolders")]
     pub scan_include_subfolders: bool,
-    /// "Show Test Demos" (#2135): folder scans also list the demos DoD
-    /// Studio's own tests made ([`apply_show_test_demos`]).
-    #[serde(default)]
-    pub show_test_demos: bool,
     /// The highlight tags unticked in Settings, by id (#1132,
     /// `studio/src/highlight_tag_picker.js`): the cards leave them out. The ones
     /// that are off, so a tag added later starts on.
@@ -600,6 +603,9 @@ fn default_scan_include_subfolders() -> bool {
 pub(crate) fn default_keep_game_behind() -> bool {
     true
 }
+pub(crate) fn colours_before_the_choice() -> String {
+    RenderColours::Untagged.to_str_id().to_string()
+}
 /// An OBS take already is a finished file with its audio in it, so the
 /// default finish is a plain copy (`RenderCodec::SourceCopy`).
 fn default_finish_codec_obs() -> String {
@@ -696,6 +702,8 @@ impl Default for AppSettings {
             render_fps: default_render_fps(),
             render_max_concurrent: default_render_max_concurrent(),
             render_resumable: true,
+            // On a fresh install only: see the field.
+            render_colours: RenderColours::Bt709.to_str_id().to_string(),
             render_presets: Vec::new(),
             scan_workers: default_scan_workers(),
             render_export_dirs: Vec::new(),
@@ -730,7 +738,6 @@ impl Default for AppSettings {
             setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
-            show_test_demos: false,
             hidden_highlight_tags: Vec::new(),
             players: native::player_overrides::PlayerTable::default(),
             hidden_installs: Vec::new(),
@@ -851,7 +858,6 @@ impl SettingsManager {
         let settings = AppSettings::load_or_default();
         apply_game_folder(&settings);
         apply_windows_drive_keep_free(&settings);
-        apply_show_test_demos(&settings);
         // At start too, so the hook's copy follows a settings.json edited or
         // restored while Studio was closed.
         crate::players_tab::mirror_table(&settings);
@@ -884,19 +890,6 @@ pub fn apply_windows_drive_keep_free(settings: &AppSettings) {
     if native::sys::windows_drive::keep_free_bytes() != before {
         native::log_markdown(&crate::messages::settings::windows_drive_keep_free(
             native::sys::windows_drive::keep_free_bytes(),
-        ));
-    }
-}
-
-/// Hands "Show Test Demos" to the folder scans (#2135), on load and on every
-/// save. Logged only when it changes.
-pub fn apply_show_test_demos(settings: &AppSettings) {
-    use hl_demo_auditor::test_demos;
-    let before = test_demos::shown();
-    test_demos::set_shown(settings.show_test_demos);
-    if settings.show_test_demos != before {
-        native::log_markdown(native::messages::test_demos::shown_turned(
-            settings.show_test_demos,
         ));
     }
 }

@@ -89,7 +89,8 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
     Object.assign(window.__mockInvokeHandlers, {
       'plugin:dialog|open': () => 'D:/projects/WSOD.dodstudio',
       load_project_session: () => json,
-      files_exist: ({ paths }) => paths.map(() => true),
+      // All but a repair: none was saved next to the damaged demo, which would offer Add its repair too.
+      files_exist: ({ paths }) => paths.map((path) => !/_repaired(-\d+)?\.dem$/.test(path)),
       other_demo_copies: ({ demos: asked }) => asked.map(({ path }) => (other && path !== other.path
         ? [{ path: other.path, size: 200_000_000, lengthSecs: other.playback_frames / other.tickrate, maps: other.signon_maps, scan: null, driveGone: away }] : [])),
       match_demos_of: ({ path }) => (hltv && path !== hltv.path ? [{ path: hltv.path, files: [hltv.path] }] : []),

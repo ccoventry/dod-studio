@@ -83,7 +83,7 @@ Examples:
         --step "cmd ds_hud_deathmsg players" --step "wait 1" ^
         --step "expect STEAM_0:" --step "shot kill-feed"
 
-    # A first-demo crash: start the demo at launch, as a batch does (#546),
+    # A first-demo crash: start the demo at launch, as a batch without the hook DLL once did (#546),
     # with a hook DLL built elsewhere.
     python goldsrc-hooks/tools/game_probe.py --install pre --at-launch ^
         --demo ktps8w1-stealth_soul_lenn_h1 --dll <path to dodstudio_goldsrc_hooks.dll> ^
@@ -94,7 +94,7 @@ Examples:
 A demo started from the menu goes through the remote pipe, since the engine
 cuts its launch command line at every '-'; `--at-launch` plays a copy named
 dstest_probe.dem instead, deleted afterwards. The prefix is every test-made
-demo's (docs/pr_rules.md), so Studio's scans leave out one a crash left behind.
+demo's (docs/pr_rules.md), so one a crash left behind is plain to see.
 
 `--quiet` turns the game's own volume and its menu music off over the pipe, before the demo starts,
 and ends the run when the game doesn't confirm it: for a game the user must not hear, such as one
@@ -935,8 +935,9 @@ def run(args):
         if not source.is_file():
             raise Refused(f"demo not found: {source}")
         probe_copy = install / args.game / "dstest_probe.dem"
-        import shutil
-        shutil.copyfile(source, probe_copy)
+        # The copy is deleted after the run, so it can't be the demo asked for.
+        if probe_copy.exists() and probe_copy.samefile(source):
+            raise Refused(f"{source.name} is the name --at-launch gives its own copy; rename that demo first")
         game_cmd += f" +{args.play} dstest_probe"
     config = install / args.game / "config.cfg"
     config_before = None
@@ -948,11 +949,20 @@ def run(args):
     check_account()
     # SteamAppId (in `env`) and HLAE's own folder as the working directory, as
     # Studio does: without them the game fails Steam's authentication at start-up.
-    launcher = subprocess.Popen([
-        str(hlae), "-customLoader", "-noGui", "-autoStart",
-        "-hookDllPath", str(afx), "-hookDllPath", str(dll),
-        "-programPath", str(hl), "-cmdLine", game_cmd,
-    ], cwd=str(hlae.parent), env=env)
+    try:
+        # Made only now, so a run refused above leaves no copy in the game's folder.
+        if probe_copy:
+            import shutil
+            shutil.copyfile(source, probe_copy)
+        launcher = subprocess.Popen([
+            str(hlae), "-customLoader", "-noGui", "-autoStart",
+            "-hookDllPath", str(afx), "-hookDllPath", str(dll),
+            "-programPath", str(hl), "-cmdLine", game_cmd,
+        ], cwd=str(hlae.parent), env=env)
+    except BaseException:  # Ctrl+C while it copies too
+        if probe_copy:
+            probe_copy.unlink(missing_ok=True)
+        raise
     report = {
         "started": stamp, "install": args.install, "demo": args.demo, "dll": str(dll),
         "account": args.account_label, "steps": [], "shots": [],
@@ -1220,7 +1230,7 @@ def main():
     p.add_argument("--demo", help="demo name as the game takes it (relative to dod/, no .dem)")
     p.add_argument("--play", choices=["playdemo", "viewdemo"], default="playdemo")
     p.add_argument("--at-launch", action="store_true",
-                   help="start the demo from the launch command line (as a batch does), not from the menu")
+                   help="start the demo from the launch command line (as a batch without the hook DLL once did), not from the menu")
     p.add_argument("--step", action="append", default=[])
     p.add_argument("--dll", help="hook DLL (default: Studio's setting, then the repo's release build)")
     p.add_argument("--hlae", help="HLAE.exe (default: Studio's setting)")

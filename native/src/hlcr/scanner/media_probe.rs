@@ -126,9 +126,15 @@ fn riffs_run_to_the_end(path: &Path) -> std::io::Result<bool> {
 /// An AVI's frame resolution, read from the video stream's `strf`
 /// (`BITMAPINFOHEADER`) chunk — a separate chunk walk from `avi_frame_count`
 /// rather than folding into it, so that function's existing return shape and
-/// tests stay untouched. `biHeight` is signed and negative for a top-down
-/// bitmap, hence the `.abs()`.
+/// tests stay untouched.
 pub(super) fn avi_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let (width, height) = avi_stored_dimensions(path)?;
+    Some((width, height.unsigned_abs()))
+}
+
+/// An AVI's width and height as its header gives them: the height is positive
+/// for a picture stored bottom row first, and negative for top row first.
+pub(super) fn avi_stored_dimensions(path: &Path) -> Option<(u32, i32)> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path).ok()?;
@@ -169,7 +175,7 @@ pub(super) fn avi_dimensions(path: &Path) -> Option<(u32, u32)> {
             }
             b"strf" if awaiting_video_strf => {
                 let width = u32_at(&buf, body + 4)?;
-                let height = i32_at(&buf, body + 8)?.unsigned_abs();
+                let height = i32_at(&buf, body + 8)?;
                 return Some((width, height));
             }
             _ => {}

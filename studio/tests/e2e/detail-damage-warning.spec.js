@@ -357,6 +357,30 @@ test("the pane's own Repair & Split ends with the line saying it is split", asyn
   await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
 });
 
+test("Add its repair in the warning puts the saved repair in the demo's place (#1735)", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { createQueueRepair } = await import('/src/queue_repair.js');
+    const { broken } = window.__demos;
+    const repaired = { ...broken, name: 'broken_repaired.dem', path: 'C:/demos/broken_repaired.dem', damage: null };
+    window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map((path) => path === repaired.path);
+    window.__queue = [broken];
+    const { rowHandlers } = createQueueRepair({
+      getDemos: () => window.__queue,
+      removeDemo: (gone) => { window.__queue = window.__queue.filter((d) => d !== gone); },
+      scan: async (paths, opts) => {
+        window.__queue.push(repaired);
+        opts.onAdded(paths);
+        return { ok: true, cancelled: false, added: paths };
+      },
+      getTakeIndex: () => ({}), refreshQueue: () => {}, renderQueue: () => {},
+    });
+    window.__handlers.addRepair = rowHandlers.addRepair;
+  });
+  await show(page, 'broken');
+  await warning(page).getByRole('button', { name: 'Add its repair' }).click();
+  await expect.poll(() => page.evaluate(() => window.__queue.map((d) => d.name))).toEqual(['broken_repaired.dem']);
+});
+
 test('until the repair check answers, the line says nothing of what Repair can do (#1974)', async ({ page }) => {
   await page.evaluate(() => {
     window.__answerCheck = null;

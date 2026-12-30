@@ -82,10 +82,12 @@
         </div>
         <div class="nav-tabs">
           <button class="nav-tab-btn active" data-nav="workspace" data-str="NAV.STUDIO_TAB">Studio</button>
-          <button class="nav-tab-btn" data-nav="demo-auditor" data-str="NAV.DEMO_AUDITOR_TAB">Demo Auditor</button>
+          <!-- Opens only in a build that has it: auditor_page.js. -->
+          <button class="nav-tab-btn" data-nav="demo-auditor" aria-disabled="true" data-str="NAV.DEMO_AUDITOR_TAB">Demo Auditor</button>
           <button class="nav-tab-btn" data-nav="demo-analyzer" data-str="NAV.DEMO_ANALYZER_TAB">Demo Analyzer</button>
           <button class="nav-tab-btn" data-nav="hd-textures" data-str="NAV.HD_TEXTURES_TAB">HD Textures</button>
           <button class="nav-tab-btn" data-nav="overviews" data-str="NAV.OVERVIEWS_TAB">Overviews</button>
+          <button class="nav-tab-btn" data-nav="commands" data-str="NAV.COMMANDS_TAB">Commands</button>
           <button class="nav-tab-btn" data-nav="blender" data-str="NAV.BLENDER_TAB">Blender</button>
         </div>
         <div class="nav-actions">
@@ -716,11 +718,6 @@
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
                 </div>
-                <!-- #2135: test_demos_setting.js. -->
-                <div class="control-group">
-                  <input type="checkbox" id="config-show-test-demos" />
-                  <label for="config-show-test-demos" data-str="CAPTURE_CONFIG.SHOW_TEST_DEMOS_LABEL" data-str-title="CAPTURE_CONFIG.SHOW_TEST_DEMOS_TITLE">Show Test Demos</label>
-                </div>
               </div>
               <div class="input-row">
                 <label for="config-scan-workers" data-str="CAPTURE_CONFIG.SCAN_WORKERS_LABEL" data-str-title="CAPTURE_CONFIG.SCAN_WORKERS_TITLE">Demo Scan Workers:</label>
@@ -847,8 +844,8 @@
             <div id="tab-render-output" class="config-tab-content" style="display: none;">
               <div class="inline-controls">
                 <div class="control-group">
-                  <label for="render-codec-select" data-str="RENDER.CODEC_LABEL">Codec:</label>
-                  <select id="render-codec-select">
+                  <label for="render-codec-select" data-str="RENDER.CODEC_LABEL" data-str-title="RENDER.CODEC_TITLE">Codec:</label>
+                  <select id="render-codec-select" data-str-title="RENDER.CODEC_TITLE">
                     <option value="prores_422" data-str="RENDER.CODEC_PRORES_422">ProRes 422 (2/3 the size of HQ)</option>
                     <option value="prores" data-str="RENDER.CODEC_PRORES">ProRes 422 HQ</option>
                     <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (about 2/5 the size of HQ)</option>
@@ -868,6 +865,15 @@
                 <div class="control-group" id="render-custom-codec-group" style="display: none;">
                   <label for="render-custom-codec-input" data-str="RENDER.CUSTOM_CODEC_LABEL">Custom FFmpeg args:</label>
                   <input type="text" id="render-custom-codec-input" data-str-placeholder="RENDER.CUSTOM_CODEC_PLACEHOLDER" placeholder="-c:v mpeg4 -q:v 3" style="width: 260px;" />
+                </div>
+                <!-- #2128: render_colours_setting.js. -->
+                <div class="control-group">
+                  <label for="render-colours-select" data-str="RENDER.COLOURS_LABEL">Colours:</label>
+                  <select id="render-colours-select">
+                    <option value="bt709" data-str="RENDER.COLOURS_BT709">BT.709 (correct)</option>
+                    <option value="untagged" data-str="RENDER.COLOURS_OLD">As in older versions</option>
+                  </select>
+                  <p class="setting-hint" data-str="RENDER.COLOURS_HINT">BT.709 shows the game's own colours in VEGAS. The older versions' colours show reds and greens a little off there, but match clips you already have. A change counts from the next render, so render a project's earlier clips again if they should match new ones. Uncompressed RGB and Custom don't use this.</p>
                 </div>
                 <div class="control-group">
                   <label for="render-fps-input" data-str="RENDER.SOURCE_FPS_LABEL" data-str-title="RENDER.SOURCE_FPS_TITLE">Source FPS:</label>
@@ -1991,6 +1997,21 @@
                 <div id="ov-save-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- The Commands page (#1325): what each command that changes a clip
+             does, with a line to copy. commands_page.js draws it. -->
+        <section id="pane-commands" class="content-pane" style="display: none;">
+          <div class="cp-layout">
+            <div class="egui-panel cp-side">
+              <div class="panel-header">
+                <h3 data-str="COMMANDS_PAGE.LIST_TITLE">Commands</h3>
+              </div>
+              <input id="commands-search" type="search" data-str-placeholder="COMMANDS_PAGE.SEARCH_PLACEHOLDER" placeholder="Search" data-str-aria-label="COMMANDS_PAGE.SEARCH_LABEL" aria-label="Search commands">
+              <div id="commands-list" class="cp-list"></div>
+            </div>
+            <div id="commands-page" class="egui-panel cp-page"></div>
           </div>
         </section>
 

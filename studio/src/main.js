@@ -1,7 +1,7 @@
 import { configurePickPath } from './pick_path.js';
 import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_bridge.js';
 import { createQueueSplit } from './queue_split.js';
-import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
+import { renderMasterList, initMasterPane, setRepairDemoHandlers, setAddPiecesHandler, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
 import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
@@ -19,19 +19,15 @@ import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
 import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
-import { initAuditorPane } from './auditor_pane.js';
-import { initAuditorTabs } from './auditor_tabs.js';
-import { initSplitPane } from './split_pane.js';
-import { createRepairPane } from './repair_pane.js';
-import { createP47ConvertPane } from './p47_convert_pane.js';
+import { startAuditorPage } from './auditor_page.js';
 import { createQueueRepair } from './queue_repair.js';
 import { initCombineClips } from './combine_clips.js';
-import { initDemoRenamePane } from './demo_rename_ui.js';
 import { initThemedConfirm } from './themed_confirm.js';
 import { startOpenFromExplorer } from './open_from_explorer.js';
 import { initHdPane } from './hd_pane.js';
 import { initBlenderPane } from './blender_pane.js';
 import { initOverviewsPane } from './overviews_pane.js';
+import { startCommandsPage } from './commands_page.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
@@ -205,18 +201,11 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Initialize modular UI panes
   initThemedConfirm();
-  initAuditorPane({ getDemos: queue.getDemos, onSettingsChange: () => persistAppSettings() });
-  initAuditorTabs();
-  initSplitPane();
-  createRepairPane(); // Damaged Demos (#15)
-  createP47ConvertPane(); // its old protocol-47 demos (#1553)
-  initDemoRenamePane({
-    projectTeams: () => projectTeams,
-    onChange: () => persistAppSettings(),
-  });
+  startAuditorPage({ getDemos: queue.getDemos, getProjectTeams: () => projectTeams, persist: () => persistAppSettings() }); // where this build has it
   initHdPane();
   initBlenderPane();
   initOverviewsPane();
+  startCommandsPage(); // what each ds_ command does (#1325)
   initTeamsPane({
     getDemos: queue.getDemos,
     getProjectTeams: () => projectTeams,
@@ -323,28 +312,26 @@ window.addEventListener("DOMContentLoaded", async () => {
     isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpMarking() || reviewMode.isReviewOf(path) });
 
   // Demos that recorded more than one map (#217): queue_split.js.
-  const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
+  const { splitQueuedDemo, addSplitPieces, captureDemosReady } = createQueueSplit({
     getDemos: queue.getDemos,
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    scan: (paths, opts) => triggerAutoScan(paths, opts),
+    scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     pickedDemosPresent, replaceInGroup: demoGroups.replacePart,
   });
+  setAddPiecesHandler(addSplitPieces); // Add its maps beside a row's "Already split" (#1735)
 
   // Demos damaged partway (#15): queue_repair.js; the row's buttons run it.
-  const { repairQueuedDemo, repairAndSplitQueuedDemo } = createQueueRepair({
+  const { repairQueuedDemo, rowHandlers: repairHandlers } = createQueueRepair({
     getDemos: queue.getDemos,
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    scan: (paths, opts) => triggerAutoScan(paths, opts),
+    scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
+    addPieces: addSplitPieces, // Add its maps on a damaged row whose repair's maps are split (#1735)
   });
-  const repairHandlers = {
-    repair: (demo, update) => repairQueuedDemo(demo, { update }),
-    repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
-  };
   setRepairDemoHandlers(repairHandlers);
   setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected(), tries: startAfterDamage({ getRepair: () => repairHandlers.repair, getGamePath: readHlPath, isBusy: () => batchGuard.isHeld() || isScanning() }) })); // Highlight Details' warning (#1668) and the highlights after the damage (#2299)
 
@@ -385,8 +372,8 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Add Demo Files / Add Folder, Cancel Scan and the scan itself:
   // queue_scan.js. Declared before anything can start a scan; the earlier
-  // callers above reach triggerAutoScan through closures.
-  const { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
+  // callers above reach triggerAutoScan and scanFor through closures.
+  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
     getSelectedDemoIdx: queue.getSelectedIdx,
