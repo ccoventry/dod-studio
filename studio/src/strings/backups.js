@@ -168,6 +168,7 @@ export const BACKUPS_STRINGS = {
     againStopped: (why) => `${why} What was read by then counts.`,
     // Follow any of the lines above.
     fromMemory: (n) => `${counted(n, 'file was', 'files were')} read from Windows' memory: the drive takes no other read.`,
+    NOT_CHECKED_AGAIN: 'The list was not checked again after that: press Check Backups to bring every row up to date.',
     COMPARE_NOT_SAVED: "Studio couldn't save what it found. Check the backups again before you close it.",
 
     // The status line after a copy.

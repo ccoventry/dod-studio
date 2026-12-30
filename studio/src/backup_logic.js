@@ -308,6 +308,8 @@ function compareResult(copy, result) {
 export function compareResultLine(report, elapsed, again = false) {
   const lines = again ? againEnd(report, elapsed) : [compareEnd(report, elapsed)];
   if (report.not_saved) lines.push(S.COMPARE_NOT_SAVED);
+  // Null, not missing: the check that ends a job didn't get to its end.
+  else if (report.checked === null && !report.cancelled && !report.stopped) lines.push(S.NOT_CHECKED_AGAIN);
   return lines.join(' ');
 }
 
@@ -351,16 +353,17 @@ const copyState = (copy) => (copy.may_be_demo ? 'doubt' : { size_only: 'size' }[
 
 /// The demos after a copy job, ended at `now` (ms): each copied one has its
 /// copy, each failed one says why, and one that the job found to be another than
-/// it was says so: that is what its copy is of. The job read each copied demo,
-/// so one that it doesn't name is repaired, whatever its row said.
+/// it was says so: that is what its copy is of. One that went bad before does
+/// until a job found it repaired.
 export function afterCopy(demos, report, now = Date.now()) {
   const copies = new Map(report.copied.map((c) => [c.from, c.to]));
   const failures = new Map(report.failed.map((f) => [f.path, f.why]));
   const wentBad = new Set(report.went_bad);
+  const repaired = new Set(report.repaired ?? []);
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      const went_bad = wentBad.has(demo.path);
+      const went_bad = wentBad.has(demo.path) || (demo.went_bad && !repaired.has(demo.path));
       const no_backup = (demo.no_backup ?? []).filter((c) => went_bad || !c.is_good);
       return { ...demo, in_cloud: false, went_bad, no_backup, failed: '', copies: [wholeCopy(to, Math.floor(now / 1000)), ...demo.copies] };
     }

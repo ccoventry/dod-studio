@@ -22,6 +22,7 @@ use hl_demo_auditor::{
 };
 use serde::Serialize;
 
+use super::compare::is_known_good;
 use super::layout::{Layout, Root, outermost_listed};
 use super::own_folder::{Drives, OwnFolders, Pair};
 use super::whole_read::{
@@ -81,6 +82,9 @@ pub struct CopyReport {
     /// The copied demos that aren't what they were at an earlier read, so the
     /// copy is of a damaged or changed one.
     pub went_bad: Vec<String>,
+    /// The copied demos that went bad before this job, and hold what they did
+    /// before that again.
+    pub repaired: Vec<String>,
     pub cancelled: bool,
     /// Why the job stopped before its last demo: the backup folder is gone.
     pub stopped: Option<String>,
@@ -338,9 +342,13 @@ impl CopyJob<'_, '_> {
             self.at.demo = i + 1;
             self.at.file = file_name_of(Path::new(demo));
             self.at.done_bytes = self.finished_bytes;
+            let was_bad = self.went_bad(Path::new(demo));
             match self.copy_one(Path::new(demo)) {
                 Ok(copy) => {
                     report.copied.push(copy);
+                    if was_bad && is_known_good(Path::new(demo), self.tools.cache) {
+                        report.repaired.push(demo.clone());
+                    }
                     if self.went_bad(Path::new(demo)) {
                         report.went_bad.push(demo.clone());
                     }

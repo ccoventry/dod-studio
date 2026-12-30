@@ -446,7 +446,7 @@ impl CompareJob<'_, '_> {
             same.iter().for_each(|copy| self.found_good(copy));
             self.found_good(path);
         }
-        if was_bad && !self.is_known_bad(path) {
+        if was_bad && is_known_good(path, self.tools.cache) {
             self.report.repaired.push(demo.demo.clone());
         }
         for copy in &demo.copies {
@@ -808,6 +808,12 @@ impl CompareJob<'_, '_> {
         self.read_now.insert(path.to_path_buf(), now);
         Ok(read)
     }
+}
+
+/// Whether all of the file at `path` was read, and it isn't known to be bad: not
+/// so of one that nothing can be told of, as on a drive that is gone.
+pub(super) fn is_known_good(path: &Path, cache: &KeyCache) -> bool {
+    entry_of(path, cache).is_some_and(|entry| entry.full.is_some() && !entry.went_bad)
 }
 
 /// What is remembered of the file at `path`, if it is as it was then.

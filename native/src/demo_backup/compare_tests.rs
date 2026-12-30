@@ -2078,3 +2078,51 @@ fn a_repaired_demo_is_not_said_to_be_bad_once_it_is_copied() {
         (false, 1, Likeness::Whole)
     );
 }
+
+#[test]
+fn a_bad_demo_that_is_gone_or_copied_as_it_is_counts_as_no_repair() {
+    let (f, demo, copy) = backed_up_demo("again_no_repair");
+    let pair = [with_copies(&demo, &[&copy])];
+    spoil(&demo, &damaged());
+    read_again(&f, &pair);
+    fs::remove_file(&copy).unwrap();
+    let report = f.copy(&[&demo]);
+    assert_eq!(
+        (report.went_bad, report.repaired),
+        (vec![text(&demo)], vec![])
+    );
+
+    let cancel = AtomicBool::new(false);
+    f.write("backup/a.dem", &long_demo(1));
+    let gone = demo.clone();
+    let mut gone_mid_read = move |path: &Path, _: &AtomicBool, _: &mut dyn FnMut(u64)| {
+        let _ = fs::remove_file(&gone);
+        Err(ReadError::Changed(path.to_path_buf()))
+    };
+    let tools: (&mut dyn FnMut(&Path) -> bool, &mut ReadFile<'_>) =
+        (&mut |_| false, &mut gone_mid_read);
+    let report = compare_job(
+        &f,
+        &pair,
+        (Answer::Apart, false),
+        tools,
+        &cancel,
+        &mut |_| {},
+    );
+    assert_eq!((report.failed.len(), report.repaired), (1, vec![]));
+}
+
+/// Never compared after the repair: Back Up reads the demo too.
+#[test]
+fn a_repair_that_back_up_finds_is_told() {
+    let (f, demo, copy) = backed_up_demo("again_repaired_copied");
+    spoil(&demo, &damaged());
+    read_again(&f, &[with_copies(&demo, &[&copy])]);
+    fs::remove_file(&copy).unwrap();
+    spoil(&demo, &long_demo(1));
+    let report = f.copy(&[&demo]);
+    assert_eq!(
+        (report.went_bad, report.repaired),
+        (vec![], vec![text(&demo)])
+    );
+}

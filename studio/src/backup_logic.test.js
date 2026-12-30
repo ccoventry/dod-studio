@@ -325,9 +325,16 @@ describe('Read Backups Again', () => {
     const worse = { demo: 'a', copy: ends.path, found: 'different', why: 'The copy was damaged.' };
     const [read] = afterCompare([bad], { compared: [worse], failed: [], in_cloud: [], went_bad: [], repaired: ['a'] });
     expect([read.went_bad, whys(read), demosToCopy([read])]).toEqual([false, ['The copy was damaged.'], [read]]);
-    // Also where its row still says so: the copy job knows better.
-    const [copied] = afterCopy([{ ...bad, copies: [] }], { copied: [{ from: 'a', to: 'E:\\b\\a (2).dem' }], failed: [], went_bad: [] });
-    expect([demoState(copied), wentBadNote(copied), whys(copied)]).toEqual(['whole', '', []]);
+    const copied = (repaired) => afterCopy([{ ...bad, copies: [] }], { copied: [{ from: 'a', to: 'E:\\b\\a (2).dem' }], failed: [], went_bad: [], repaired })[0];
+    expect([demoState(copied(['a'])), wentBadNote(copied(['a'])), whys(copied(['a']))]).toEqual(['whole', '', []]);
+    // Not one that the job couldn't tell of.
+    expect([demoState(copied([])), whys(copied([]))]).toEqual(['missing', ['Copy it over the demo.']]);
+  });
+
+  it('says when the check that ends a job did not get to its end', () => {
+    const report = { compared: [], failed: [], in_cloud: [], went_bad: [] };
+    const says = (more) => compareResultLine({ ...report, ...more }, '1 s').includes(STRINGS.BACKUPS.NOT_CHECKED_AGAIN);
+    expect([says({ checked: null }), says({ checked: { demos: [] } }), says({ checked: null, cancelled: true }), says({ checked: null, not_saved: true })]).toEqual([true, false, false, false]);
   });
 
   it('counts the demos that went bad in the status line and the footer', () => {
