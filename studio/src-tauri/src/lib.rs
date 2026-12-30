@@ -3,6 +3,7 @@ mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
+mod auditor_build;
 mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
@@ -39,6 +40,8 @@ mod drop_paths;
 mod executable_paths_cmd;
 mod export_space_cmd;
 mod file_replace;
+#[cfg(windows)]
+mod form_history;
 mod game_folder;
 mod game_process_manager;
 mod hand_over;
@@ -80,6 +83,7 @@ mod protocol47_convert_manager;
 mod protocol48_demos;
 mod render_custom_args_log;
 mod render_export_dirs;
+mod render_live_colours;
 mod render_live_ffmpeg;
 mod render_live_resumable;
 mod render_log_stats;
@@ -196,6 +200,7 @@ pub fn run() {
             .saved(&loaded.render_export_dirs);
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
+        render_manager.colours().saved(&loaded.render_colours);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
         render_manager
             .renders_at_once()
@@ -274,6 +279,9 @@ pub fn run() {
             // The folders earlier in-app updates unpacked into the temp
             // folder, which the updater keeps for its installer (#1595).
             update_leftovers::clean_at_start(app.package_info().name.clone());
+            // What older versions' window saved of typed text (#2459).
+            #[cfg(windows)]
+            form_history::clear_at_start(app.handle());
             // A protocol-47 convert or Undo an earlier run left half done
             // (#1553).
             protocol47_convert_manager::put_right_at_start(app.handle());
@@ -295,7 +303,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(auditor_build::without_auditor(tauri::generate_handler![
             demo_cache_cmd::cache_demos,
             drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
@@ -534,6 +542,7 @@ pub fn run() {
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            auditor_build::demo_auditor_allowed,
             capture_guards::capture_hook_dll_missing,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
@@ -544,7 +553,7 @@ pub fn run() {
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,
             project_convert::convert_project_file,
-        ])
+        ]))
         .build(tauri::generate_context!());
     // A release build has no console, so a panic here would leave no trace:
     // the activity log is the one place a user can see why Studio closed.

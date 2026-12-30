@@ -5,7 +5,7 @@
 // fixtures.js fails it on any refusal the browser logs.
 import { test, expect, waitForBoot } from './fixtures.js';
 
-const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'];
+const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'commands', 'blender'];
 
 test('the built shell boots and opens every main tab with nothing refused', async ({ page }) => {
   await page.addInitScript(() => {

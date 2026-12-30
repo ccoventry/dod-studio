@@ -5,6 +5,7 @@
 // whatever is saved. Off by default.
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { hasDemoAuditor } from './auditor_in_build.js';
 import { createClipsPage } from './clips_page.js';
 import { countPageClips } from './clips_page_logic.js';
 import { createDemosPage } from './demos_page.js';
@@ -70,6 +71,7 @@ export function startNewUi(app) {
 
 async function start({ session, getDemos, getTakeIndex, reviewMode, copies, addDemos, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
+  await hasDemoAuditor(); // auditor_page.js has opened its tab or greyed it by now, for the sidebar to read
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
