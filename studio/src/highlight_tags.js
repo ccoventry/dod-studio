@@ -8,14 +8,17 @@
 // measured that hiding by tag loses clips worth keeping.
 //
 // To add a tag: a rule in `highlightTags`, its label and tooltip in
-// STRINGS.HIGHLIGHT_TAGS. A tag that can be wrong stays out until its
-// detection is reliable (docs/highlight_finding.md, #621), or says that it is a
-// work in progress, as the flick does.
+// STRINGS.HIGHLIGHT_TAGS, and its box in Settings: its id in HIGHLIGHT_TAG_IDS
+// (highlight_tag_picker.js) with words in STRINGS.HIGHLIGHT_TAGS.PICKER. A tag
+// that can be wrong stays out until its detection is reliable
+// (docs/highlight_finding.md, #621), or says that it is a work in progress, as
+// the flick does.
 
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { flagTagCounts } from './flag_tags.js';
 import { headshotCounts } from './headshots.js';
+import { isTagShown } from './highlight_tag_picker.js';
 import { isSniperRifle, weaponKind } from './weapon_kinds.js';
 
 /** Kills this close, each after the one before, are one fast run. */
@@ -186,11 +189,15 @@ export function highlightTags(streak) {
   return tags.filter((tag) => tag.count > 0);
 }
 
-/** The card's tag row as HTML, or '' when the highlight has no tags. */
+/** The card's tag row as HTML, or '' when the highlight has no tags. A tag that is off in
+ *  Settings is there but hidden, and so is a row of only those (highlight_tag_picker.js). */
 export function highlightTagsHtml(streak) {
-  const chips = highlightTags(streak).map(({ id, label, title, count, flag }) => {
+  const tags = highlightTags(streak);
+  if (tags.length === 0) return '';
+  const chips = tags.map(({ id, label, title, count, flag }) => {
     const text = count > 1 ? STRINGS.HIGHLIGHT_TAGS.counted(label, count) : label;
-    return `<li class="highlight-tag${flag ? ' highlight-tag-flag' : ''}" data-tag="${escapeHtml(id)}" title="${escapeHtml(title)}">${escapeHtml(text)}</li>`;
+    return `<li class="highlight-tag${flag ? ' highlight-tag-flag' : ''}" data-tag="${escapeHtml(id)}" title="${escapeHtml(title)}"${isTagShown(id) ? '' : ' hidden'}>${escapeHtml(text)}</li>`;
   }).join('');
-  return chips ? `<ul class="highlight-tags" aria-label="${STRINGS.HIGHLIGHT_TAGS.LIST_LABEL}">${chips}</ul>` : '';
+  const isEmpty = !tags.some(({ id }) => isTagShown(id));
+  return `<ul class="highlight-tags" aria-label="${STRINGS.HIGHLIGHT_TAGS.LIST_LABEL}"${isEmpty ? ' hidden' : ''}>${chips}</ul>`;
 }

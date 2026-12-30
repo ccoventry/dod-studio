@@ -192,6 +192,32 @@ before, which can move a kill or two at the cutoffs. A few of the 2,306 are in n
   tagged when the turn is measured to the round that killed, 36 to the first round of the burst and 17 both
   ways: which of the two is a flick isn't settled. Of 141 pistol kills 3 pass.
 
+## Flag tags (#1132)
+
+`analysis/src/flag_moments.rs` tags two big moments. A kill made while capping, or on someone
+capping, is not one: those tags were taken out again. Measured with
+`analysis/examples/flag_moment_probe.rs` over 575 demos on 27 maps (441 POV, 134 HLTV; several are
+copies or other players' demos of one match, so the counts are of demos, not of matches).
+
+- **Cap out.** In all 1,040 rounds the survey saw a team win, that team's own capture came at most
+  0.56 s before, so that capture is the cap out. (The survey missed a win that was the last thing in
+  its demo, since fixed in `round.rs`.) "Holds every flag" would not do: 16 captures in the middle of
+  a demo left one team with every flag and no win. The cappers of the last flag made 87 kills a second
+  (over all demos) in the 15 s before it and 28 in the 15 s before that, which is where the 15 s comes
+  from. Within 1,000 units of the flag everyone else's nearly double too, from 38 a second to 67;
+  further off they rise by only about a fifth, so those don't count. That tags 230 kills of the POV
+  demos' recorders, in 155 of their 802 cap outs, and leaves out 125 made further off.
+- **Saved the last flag.** Most flags are taken with a touch, so the demo shows no attempt to stop: a
+  timed capture of the last flag was broken by a kill in one match out of all 575 demos. So the tag
+  goes by place, on a map with three flags or more: the enemy lacks one flag, the victim falls within
+  500 units (about two seconds' run) of it, and the enemy doesn't take it in the next 20 s. A demo that
+  stops within those 20 s keeps the tag. That tags 76 kills of recorders in 59 demos; 14 more were that
+  near, but the flag fell anyway.
+- **What it misses.** A flag's place is where its cappers stood, since `InitObj`'s own is not a world
+  position. For 190 of the 1,429 flags that were some demo's last one the demo never shows anyone
+  taking it (nobody did, or out of the recorder's sight), so there is no place. The demo can't say
+  whether the victim was going for the flag either, which is why the tag is marked (WIP).
+
 ## Alternatives checked
 
 | Alternative | Decision | Why |

@@ -113,6 +113,11 @@ html.new-ui [data-left-off] {
   gap: 8px;
 }
 
+/* A long name wraps in itself, never under its switch. */
+.page-row-control .highlight-tag-boxes > .control-group {
+  flex-wrap: nowrap;
+}
+
 .page-row-control :is(label, .setting-label) {
   min-width: 0;
   font-size: 13px;

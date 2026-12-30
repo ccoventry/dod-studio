@@ -359,6 +359,22 @@ test('"Keep free on the Windows drive" loads into Destinations and saves a chang
   })).toBe(30);
 });
 
+test('the highlight tags have a box each, which loads and saves (#1132)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    window.__mockInvokeHandlers.get_settings = () => ({ ...loaded, hidden_highlight_tags: ['pistol', 'from_a_newer_build'] });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('[data-tab="tab-pipeline"]').click());
+  const box = (name) => page.locator('#tab-pipeline #config-highlight-tags').getByLabel(name, { exact: true });
+  await expect(box('Pistol')).not.toBeChecked();
+  await expect(box('Wallshot')).toBeChecked();
+  await box('Wallshot').evaluate((el) => { el.click(); });
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'save_settings').at(-1)?.args.settings.hidden_highlight_tags))
+    .toEqual(['pistol', 'from_a_newer_build', 'wallshot']);
+});
+
 test('a Windows drive below "Keep free on the Windows drive" shows its real free space and names the setting (#1430)', async ({ page }) => {
   await page.addInitScript((gib) => {
     const loaded = window.__mockInvokeHandlers.get_settings();

@@ -1,14 +1,15 @@
 // flag_tags.js
-// What was going on at the flags at a highlight's kills (#1132). The scan
+// The big moments at the flags among a highlight's kills (#1132). The scan
 // keeps a list of tags per kill in `streak.flag_tags` (beside `kills`), from
-// the killer's side: 'while_capping' (the killer stood in a flag's capture
-// area, capping it), 'flag_defence' (the victim did) and 'cleared_flag'
-// (the kill stopped a timed capture). Only what the demo shows: capping is
-// known for a POV demo's recording player alone (analysis/src/capture_area.rs),
-// so most kills carry none. highlight_tags.js draws them on the card.
+// the killer's side: 'cap_out' (it led into the killer's team taking the last
+// flag it needed), 'saved_last_flag' (it kept the enemy from the one flag the
+// enemy still needed) and 'cleared_flag' (it stopped a timed capture). The
+// rules are in analysis/src/flag_moments.rs. A tag this list doesn't have,
+// from a scan by another version, is left out. highlight_tags.js draws them
+// on the card.
 
 /** The order the tags show in. */
-const FLAG_TAGS = ['while_capping', 'flag_defence', 'cleared_flag'];
+const FLAG_TAGS = ['cap_out', 'saved_last_flag', 'cleared_flag'];
 
 /** How many of the Kill Range's kills carry each tag, as `[tag, count]` in
  *  `FLAG_TAGS` order, only tags with a count. Empty when the highlight

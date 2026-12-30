@@ -122,8 +122,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // to Setup's question and its flag (#2464), two more. Raised to 918 by the
     // look for a newer HLAE (#1492), one more.
     // Raised to 927 by #2128: the render colours setting, its fresh default and
-    // the one an existing install keeps.
-    ("studio/src-tauri/src/settings_manager.rs", 927),
+    // the one an existing install keeps. Raised to 929 by #1132: the highlight
+    // tags unticked in Settings, one more field of that struct.
+    ("studio/src-tauri/src/settings_manager.rs", 929),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still

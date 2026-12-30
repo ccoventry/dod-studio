@@ -188,6 +188,19 @@ pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
+impl AnalyzerState {
+    /// Where the player in client slot `slot` stands in the latest snapshot,
+    /// or `None` when it does not have them.
+    pub(crate) fn player_origin(&self, slot: u8) -> Option<[f32; 3]> {
+        let pose = if Some(slot) == self.pov_player_index {
+            self.positions.recorder.current()
+        } else {
+            self.positions.players.get(u16::from(slot) + 1)
+        };
+        pose.and_then(PlayerPose::known_origin)
+    }
+}
+
 pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     match event {
         AnalyzerEvent::Frame(frame) => {
@@ -269,16 +282,7 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             let by_other = death.killer_client_index != 0
                 && death.killer_client_index != death.victim_client_index;
             // DeathMsg indices are entity indices: the client slot plus one.
-            let recorder = state.pov_player_index.map(|slot| u16::from(slot) + 1);
-            let origin = |client_index: u8| {
-                let index = u16::from(client_index);
-                let pose = if Some(index) == recorder {
-                    state.positions.recorder.current()
-                } else {
-                    state.positions.players.get(index)
-                };
-                pose.and_then(PlayerPose::known_origin)
-            };
+            let origin = |client_index: u8| state.player_origin(client_index.checked_sub(1)?);
             let victim_origin = origin(death.victim_client_index);
             let killer_origin = by_other
                 .then(|| origin(death.killer_client_index))

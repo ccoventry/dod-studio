@@ -702,7 +702,7 @@ fn capture_areas() {
         let of_recorder = kill.victim.as_ref() == Some(recorder);
         assert_eq!(tags.killer_capping != Capping::Unknown, by_recorder);
         assert_eq!(tags.victim_capping != Capping::Unknown, of_recorder);
-        assert!(!tags.cleared_flag);
+        assert!(!tags.cleared_flag && !tags.saved_last_flag);
         capping.0 += usize::from(tags.killer_capping == Capping::Yes);
         capping.1 += usize::from(tags.victim_capping == Capping::Yes);
     }
@@ -717,6 +717,38 @@ fn capture_areas() {
     assert_eq!(visits.len(), 8);
     assert!(visits.iter().all(|(area, left)| *area <= 1 && *left));
     assert_eq!(state.capture_areas.attackers.len(), 21);
+}
+
+#[test]
+fn the_capture_that_won_the_round_was_a_cap_out() {
+    // #1132: the Axis took the last flag 0.2 s before their win, with no
+    // kill in the 15 s before it.
+    let state = &analysis().state;
+    let cap_outs: Vec<_> = crate::flag_moments::cap_outs(state)
+        .iter()
+        .map(|c| {
+            (
+                c.flag_name.as_str(),
+                c.team.clone(),
+                c.time.viewdemo_offset.as_secs(),
+            )
+        })
+        .collect();
+    assert_eq!(cap_outs, [("POINT_ANZIO_STREET", Team::Axis, 598)]);
+    assert!(state.kill_positions.iter().all(|k| !k.capture_area.cap_out));
+    // Where the flags' cappers stood, and the kill when one side lacked one flag.
+    let stood = state
+        .objectives
+        .captures
+        .iter()
+        .filter(|c| c.origin.is_some())
+        .count();
+    let lacked: Vec<_> = state
+        .kill_positions
+        .iter()
+        .filter_map(|k| Some((k.time.viewdemo_offset.as_secs(), k.capture_area.last_flag?)))
+        .collect();
+    assert_eq!((stood, lacked), (7, vec![(440, 1)]));
 }
 
 #[test]

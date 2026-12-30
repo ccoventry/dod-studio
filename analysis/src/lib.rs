@@ -21,6 +21,7 @@ mod clock_offset;
 mod demo_info;
 pub mod entity_replay;
 mod finalization;
+mod flag_moments;
 /// The 64-bit FNV-1a every crate hashes demo keys and file names with.
 pub mod fnv1a;
 mod half_parts;
@@ -71,6 +72,7 @@ use crate::{
     chat::use_chat_updates,
     clan_match::{ClanMatchDetection, use_clan_match_detection_updates},
     finalization::use_general_finalization,
+    flag_moments::use_flag_moment_updates,
     headshot::use_headshot_updates,
     kill::{
         use_kill_streak_updates, use_teamkill_and_suicide_updates, use_weapon_breakdown_updates,
@@ -362,6 +364,8 @@ fn run_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     // After positions (it tags the kill they pushed) and objectives (it
     // reads the finished cap breaks).
     use_capture_area_updates(state, event);
+    // After those three and the rounds: it reads all of them at the end.
+    use_flag_moment_updates(state, event);
     use_chat_updates(state, event);
     use_clan_match_detection_updates(Duration::from_secs(30), state, event);
     use_pov_stats_updates(state, event);

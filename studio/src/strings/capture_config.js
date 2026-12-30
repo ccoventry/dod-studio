@@ -329,6 +329,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
+    // The boxes for the highlight tags (highlight_tag_picker.js); each one's words are in HIGHLIGHT_TAGS.PICKER.
+    HIGHLIGHT_TAGS_LABEL: 'Tags on Highlights:',
+    HIGHLIGHT_TAGS_TITLE: 'The tags along the bottom of a highlight. Untick one to leave it off the cards. No highlight is ever hidden by it.',
+    HIGHLIGHT_TAGS_GROUP: 'Tags on highlights',
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
     DEM_OPEN_WITH_TITLE: "Adds DoD Studio to the Open With menu when you right-click a demo in Explorer. Whatever opens a demo when you double-click it stays as it is. Untick to take DoD Studio back out.",

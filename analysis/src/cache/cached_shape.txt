@@ -1,6 +1,6 @@
 # The analyzer cache's field paths at this SCHEMA_VERSION: see
 # analysis/src/cache/shape_tests.rs before changing this file.
-schema_version 26
+schema_version 27
 entry .analysis.demo_info.damage.byte_offset
 entry .analysis.demo_info.damage.bytes_unread
 entry .analysis.demo_info.damage.frame_index
@@ -69,8 +69,11 @@ entry .analysis.state.first_time_left
 entry .analysis.state.frame_index
 entry .analysis.state.hltv_name
 entry .analysis.state.initial_map_name
+entry .analysis.state.kill_positions[].capture_area.cap_out
 entry .analysis.state.kill_positions[].capture_area.cleared_flag
 entry .analysis.state.kill_positions[].capture_area.killer_capping
+entry .analysis.state.kill_positions[].capture_area.last_flag
+entry .analysis.state.kill_positions[].capture_area.saved_last_flag
 entry .analysis.state.kill_positions[].capture_area.victim_capping
 entry .analysis.state.kill_positions[].distance
 entry .analysis.state.kill_positions[].headshot
@@ -122,6 +125,8 @@ entry .analysis.state.objectives.captures[].capper
 entry .analysis.state.objectives.captures[].co_cappers
 entry .analysis.state.objectives.captures[].co_cappers[]
 entry .analysis.state.objectives.captures[].flag_name
+entry .analysis.state.objectives.captures[].origin
+entry .analysis.state.objectives.captures[].origin[]
 entry .analysis.state.objectives.captures[].owners_before[][]
 entry .analysis.state.objectives.captures[].previous_owner
 entry .analysis.state.objectives.captures[].team

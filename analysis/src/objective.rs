@@ -31,7 +31,8 @@
 //! order (in practice: `ObjScore`s, then `SetObj`, then `CapMsg`).
 
 use crate::{
-    AnalyzerEvent, AnalyzerState, player::PlayerGlobalId, position::KillPosition, time::GameTime,
+    AnalyzerEvent, AnalyzerState, Connection, player::PlayerGlobalId, position::KillPosition,
+    time::GameTime,
 };
 use dod::{RoundState, Team, UserMessage};
 use std::collections::HashMap;
@@ -131,6 +132,12 @@ pub struct FlagCapture {
     /// compute any "break" definition, such as a capture made while the
     /// capturing team was down to its last flag.
     pub owners_before: Vec<(u8, Team)>,
+
+    /// Where the named capper stood, in world units: as near to the flag as
+    /// the demo says. `None` when the snapshot did not have them (a POV demo
+    /// has the recorder and teammates always, enemies only in view).
+    #[serde(default)]
+    pub origin: Option<[f32; 3]>,
 }
 
 impl FlagCapture {
@@ -448,7 +455,7 @@ impl Objectives {
 }
 
 /// Allies and British are the same side: the wire reports British as Allies.
-fn same_side(left: &Team, right: &Team) -> bool {
+pub(crate) fn same_side(left: &Team, right: &Team) -> bool {
     let norm = |team: &Team| match team {
         Team::British => Team::Allies,
         other => other.clone(),
@@ -456,7 +463,7 @@ fn same_side(left: &Team, right: &Team) -> bool {
     norm(left) == norm(right)
 }
 
-fn is_playing(team: &Team) -> bool {
+pub(crate) fn is_playing(team: &Team) -> bool {
     matches!(team, Team::Allies | Team::British | Team::Axis)
 }
 
@@ -667,6 +674,12 @@ fn resolve_pending(state: &mut AnalyzerState) {
             co_cappers,
             previous_owner,
             owners_before: owners_before.clone(),
+            origin: capper
+                .as_ref()
+                .and_then(|id| match state.find_player_by_id(id)?.connection {
+                    Connection::Connected { client_id } => state.player_origin(client_id),
+                    Connection::Disconnected => None,
+                }),
         };
         let credited: Vec<PlayerGlobalId> = capture.cappers().cloned().collect();
         for id in &credited {

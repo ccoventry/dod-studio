@@ -10,6 +10,7 @@ import { fieldsHtml, reviewSelectHtml, stateHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
 import { afterMove } from './press_wait.js';
 import { clipStatus } from './clips_page_logic.js';
+import { highlightTagSettings } from './highlight_tag_picker.js';
 import { highlightTagsHtml } from './highlight_tags.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
 import { redrawSameRow, rememberSameNote, wireUseOnBoth } from './same_highlight_rows.js';
@@ -26,7 +27,7 @@ const everyPlayer = () => true;
  *  shows it already, and a redraw would take the caret. */
 const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
   streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, keys,
-  keys.map((key) => rendersOf(takeIndex, key).length),
+  keys.map((key) => rendersOf(takeIndex, key).length), highlightTagSettings(),
 ]);
 
 /** The caret's place in a text box, or null: a number box or a button has none to read. */

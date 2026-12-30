@@ -56,6 +56,7 @@ const APP = [
   { id: 'updateChecks', nodes: ['#update-modal .notification-settings-grid'] },
   { id: 'log', nodes: ['#view-logs-btn'] },
   { id: 'clearLogs', field: '#config-auto-clear-logs', nodes: [['#config-auto-clear-logs', GROUP]] },
+  { id: 'highlightTags', nodes: ['#config-highlight-tags'], keepLabels: true, leaveOff: ['.highlight-tag-boxes-row > span'] },
   { id: 'setupUse', field: '#config-setup-use', nodes: ['#setup-use-row'] },
   { id: 'newLook', field: '#config-new-ui', nodes: ['#new-ui-row'] },
 ];

@@ -335,8 +335,8 @@ pub struct SerializedStreak {
     /// before it existed: `scanIsCurrent` rescans it.
     #[serde(default)]
     pub headshots: Vec<::analysis::Headshot>,
-    /// What was going on at the flags at each kill (#1132): `while_capping`,
-    /// `flag_defence`, `cleared_flag`. Empty on a demo scanned before it
+    /// What was going on at the flags at each kill (#1132): `cap_out`,
+    /// `saved_last_flag`, `cleared_flag`. Empty on a demo scanned before it
     /// existed: `scanIsCurrent` rescans it.
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,

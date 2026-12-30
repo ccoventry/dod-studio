@@ -228,9 +228,9 @@ describe('fast kills', () => {
 describe('the other tags', () => {
   it('name grenades, melee weapons, pistols, headshots and the flags, in one order', () => {
     const s = streak([[10, 'Knife'], [20, 'Luger'], [30, 'Stick'], [40, 'K98']], {
-      headshots: ['no', 'yes', 'no', 'yes'], flag_tags: [['cleared_flag'], [], ['while_capping'], ['cleared_flag']],
+      headshots: ['no', 'yes', 'no', 'yes'], flag_tags: [['cleared_flag'], [], ['cap_out'], ['cleared_flag']],
     });
-    expect(tagTexts(s)).toEqual(['2 HS', 'Grenade', 'Melee', 'Pistol', 'Capping', 'Cleared the flag ×2']);
+    expect(tagTexts(s)).toEqual(['2 HS', 'Grenade', 'Melee', 'Pistol', 'Cap out', 'Cleared the flag ×2']);
   });
 
   it('say nothing of a headshot the demo can\'t tell, but the tooltip does when there is a tag', () => {
@@ -271,11 +271,11 @@ describe('a highlight with nothing to tag', () => {
 
 describe('highlightTagsHtml', () => {
   it('draws each tag with its reason as the tooltip, the flag ones marked', () => {
-    const html = highlightTagsHtml(streak([[60, 'K98'], [60, 'K98']], { flag_tags: [['while_capping'], []] }));
+    const html = highlightTagsHtml(streak([[60, 'K98'], [60, 'K98']], { flag_tags: [['cap_out'], []] }));
     const chips = [...html.matchAll(/<li class="([^"]*)" data-tag="([a-z_]+)" title="([^"]+)">([^<]*)<\/li>/g)].map((m) => m.slice(1));
     expect(chips.map(([cls, id, , text]) => [cls, id, text])).toEqual([
       ['highlight-tag', 'multi_kill', 'Double kill'],
-      ['highlight-tag highlight-tag-flag', 'while_capping', 'Capping'],
+      ['highlight-tag highlight-tag-flag', 'cap_out', 'Cap out'],
     ]);
     expect(chips[0][2]).toMatch(/^One bullet \(or one rocket\) killed two players/);
   });

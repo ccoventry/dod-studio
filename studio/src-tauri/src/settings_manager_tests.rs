@@ -66,6 +66,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert!(!settings.pinned_folders_reviewed);
     // Settings saved before #531 keep walking into subfolders.
     assert!(settings.scan_include_subfolders);
+    // Settings saved before the tag picker (#1132) show every tag.
+    assert!(settings.hidden_highlight_tags.is_empty());
 }
 
 #[test]

@@ -23,7 +23,7 @@ test('every highlight is a card in the demo\'s order, tagged or not', async ({ p
 test('the tags say what each clip holds, with the reason on hover', async ({ page }) => {
   await expect(tags(page, 1)).toHaveText(['Double kill', 'Wallshot', 'Noscope', 'Flick (WIP)', '2 HS']);
   await expect(tags(page, 2)).toHaveText(['Luger snipe', 'Fast 4K', '1 HS', 'Pistol']);
-  await expect(tags(page, 3)).toHaveText(['Double kill', 'Grenade double', '3 HS', 'Grenade ×2', 'Melee', 'Pistol', 'Capping', 'Cleared the flag ×2']);
+  await expect(tags(page, 3)).toHaveText(['Double kill', 'Grenade double', '3 HS', 'Grenade ×2', 'Melee', 'Pistol', 'Cap out', 'Cleared the flag ×2']);
   await expect(tags(page, 5)).toHaveText(['Corner shot', 'Pistol']);
   await expect(tags(page, 1).nth(1)).toHaveAttribute('title', /^The bullet went through a wall/);
   await expect(tags(page, 1).nth(3)).toHaveAttribute('title', /^Work in progress/);
@@ -31,15 +31,36 @@ test('the tags say what each clip holds, with the reason on hover', async ({ pag
   await expect(tags(page, 2).nth(1)).toHaveAttribute('title', /each at most 1\.5 s after the one before/);
 });
 
+test('a tag that is off in Settings leaves the cards at once, and no card goes with it (#1132)', async ({ page }) => {
+  const choose = (off) => page.evaluate(async (ids) => {
+    (await import('/src/highlight_tag_picker.js')).applyHighlightTagSettings({ hidden_highlight_tags: ids });
+  }, off);
+  const visible = (i) => tags(page, i).filter({ visible: true });
+  await choose(['pistol', 'corner_shot', 'headshots']);
+  await expect(visible(1)).toHaveText(['Double kill', 'Wallshot', 'Noscope', 'Flick (WIP)']);
+  await expect(visible(2)).toHaveText(['Luger snipe', 'Fast 4K']);
+  // Both of its tags are off: no line and no gap where they were.
+  await expect(cards(page).nth(5).locator('.highlight-tags')).toBeHidden();
+  await expect(cards(page)).toHaveCount(6);
+  // A card whose tags are drawn again keeps to it.
+  const card = cards(page).nth(3);
+  await card.locator('.kr-start-input').fill('5');
+  await card.locator('.kr-start-input').press('Tab');
+  await expect(card.locator('.streak-kills')).toHaveText('3K');
+  await expect(card.locator('.highlight-tag[data-tag="pistol"]')).toBeHidden();
+  await choose([]);
+  await expect(visible(5)).toHaveText(['Corner shot', 'Pistol']);
+});
+
 test('narrowing the Kill Range updates the tags, the badge and the weapons, and Reset puts them back', async ({ page }) => {
   const card = cards(page).nth(3);
   await card.locator('.kr-start-input').fill('4');
   await card.locator('.kr-start-input').press('Tab');
   await expect(card.locator('.streak-kills')).toHaveText('4K');
-  await expect(tags(page, 3)).toHaveText(['Double kill', '2 HS', 'Melee', 'Pistol', 'Capping']);
+  await expect(tags(page, 3)).toHaveText(['Double kill', '2 HS', 'Melee', 'Pistol', 'Cap out']);
   await card.locator('.kr-end-input').fill('5');
   await card.locator('.kr-end-input').press('Tab');
-  await expect(tags(page, 3)).toHaveText(['1 HS', 'Melee', 'Pistol', 'Capping']);
+  await expect(tags(page, 3)).toHaveText(['1 HS', 'Melee', 'Pistol', 'Cap out']);
   await expect(card.locator('.highlight-weapons')).toHaveText('Spade, (+0:03) Luger');
   await card.locator('.kr-reset-btn').click();
   await expect(card.locator('.streak-kills')).toHaveText('7K');

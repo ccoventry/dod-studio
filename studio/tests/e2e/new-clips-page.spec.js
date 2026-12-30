@@ -546,6 +546,21 @@ test('an open clip\'s tags are words, with what they mean in a tooltip', async (
   }
 });
 
+test('a clip opened again shows only the tags that are on (#1132)', async ({ page }) => {
+  await bootClips(page);
+  const open = row(page, 'avalanche_opening_6k').locator('.clip-open');
+  const shown = page.locator('.clip-details .highlight-tag').filter({ visible: true });
+  await open.click();
+  await expect(shown).toHaveText(['Grenade', 'Pistol']);
+  await open.click();
+  await expect(page.locator('.clip-details')).toHaveCount(0);
+  await page.evaluate(async () => {
+    (await import('/src/highlight_tag_picker.js')).applyHighlightTagSettings({ hidden_highlight_tags: ['pistol'] });
+  });
+  await open.click();
+  await expect(shown).toHaveText(['Grenade']);
+});
+
 test('an open clip stays while its note stops matching the search, and keeps the caret', async ({ page }) => {
   await bootClips(page);
   await page.locator('.clips-search').fill('window');
