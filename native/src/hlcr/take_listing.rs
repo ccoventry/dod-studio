@@ -178,6 +178,19 @@ impl TakeListing {
             .unwrap_or(&self.block)
     }
 
+    /// Whether a render saved under `render_take` (`RenderAttempt::take`) is
+    /// of [`TakeListing::newest_take`]. One saved under none is when the
+    /// folder has no other take it could be of.
+    pub fn is_newest_take(&self, render_take: Option<&str>) -> bool {
+        let newest = self.newest_take();
+        match render_take {
+            Some(name) => newest != self.block && name_of(newest).eq_ignore_ascii_case(name),
+            None => !self
+                .folders_in(&self.block)
+                .any(|folder| folder != newest && is_numbered_take(folder)),
+        }
+    }
+
     /// Whether the numbered take folder called `name` came after
     /// [`TakeListing::newest_take`], so holds nothing any more. `false` when
     /// that is the block itself, and when either has more to its name than

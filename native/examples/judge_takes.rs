@@ -132,7 +132,7 @@ fn answer_words(answer: &Answer) -> (usize, String) {
 /// What the files hold, with the video's length beside the plan's.
 fn evidence_words(gathered: &Gathered, mode: CaptureMode) -> String {
     let Gathered::Take(take) = gathered else {
-        return "nothing left to read".to_string();
+        return "no picture left to read".to_string();
     };
     let evidence = &take.evidence;
     let video_secs = match evidence.files {

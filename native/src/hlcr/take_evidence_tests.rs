@@ -319,6 +319,56 @@ fn a_take_with_its_sound_export_off_is_captured_with_the_note() {
     assert_eq!(notes(gathered.answer()), vec![Note::NoSound]);
 }
 
+fn unix_ms_now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap().as_millis() as u64
+}
+
+/// The video or frames were rendered and removed, and the sound and the empty
+/// stream folder stayed: FFmpeg did start.
+#[test]
+fn a_take_with_only_its_sound_left_after_its_render_was_rendered() {
+    for mode in [CaptureMode::DirectToVideo, CaptureMode::FrameSequence] {
+        let block = Scratch::new("evidence_sound_left");
+        write_video_take(block.path());
+        let direct = take(block.path(), mode);
+        let after = |render: RenderAttempt| {
+            let mut record = SessionMeta::new("s", 60);
+            record.renders.push(render);
+            take_meta::write(block.path(), &record).unwrap();
+            gather_unprobed(&direct).answer()
+        };
+        let render = |take: Option<&str>, started_unix_ms| RenderAttempt {
+            take: take.map(str::to_string),
+            started_unix_ms,
+            ..finished_render()
+        };
+        let now = unix_ms_now();
+        // While the video is there, it is judged.
+        assert_eq!(notes(after(render(None, now))), vec![]);
+        std::fs::remove_file(block.join("take0000/all/video.avi")).unwrap();
+        // An older build named no take.
+        for named in [None, Some("take0000")] {
+            assert_eq!(after(render(named, now)), Answer::RenderedAndDeleted);
+        }
+        let failed = RenderAttempt {
+            outcome: RenderOutcome::Failed,
+            ..render(None, now)
+        };
+        // One that failed, one of another recording that was here before, and
+        // one of another take.
+        for other in [failed, render(None, 1), render(Some("take0000_old"), now)] {
+            assert_eq!(refusal(after(other)), Refusal::NoVideo);
+        }
+        // Another take is there, so a render that names none may be its own.
+        write(&block.join("take0001/sound.wav"), &whole_wav());
+        assert_eq!(refusal(after(render(None, now))), Refusal::NoVideo);
+        write(&block.join(take_meta::TAKE_FILE), b"{\"format\":2,");
+        let untold = Answer::CantTell(vec![Unread::TakeRecord]);
+        assert_eq!(gather_unprobed(&direct).answer(), untold);
+    }
+}
+
 /// The older take stays when only the newest was rendered and deleted: it is
 /// not the take the batch heard of.
 #[test]

@@ -22,7 +22,8 @@
 //! **A take Render While Capturing rendered and deleted** (#861) leaves only
 //! its render history. It has nothing left to read, and the verdict it had
 //! when it was rendered stands: [`Gathered::RenderedAndDeleted`]. So does that
-//! of a newest take rendered and deleted beside an older one that stayed.
+//! of a newest take rendered and deleted beside an older one that stayed, and
+//! of a take whose video was rendered and removed while its sound stayed.
 //!
 //! Where the files are, by mode, under the block folder:
 //! - **Frame sequence, direct-to-video:** `take0000/<stream>/` with frames or
@@ -44,9 +45,10 @@ use super::scanner;
 use super::take_frames;
 use super::take_length;
 use super::take_listing::{BlockFolder, Disk, StreamHolds, TakeListing, has_extension, look_at};
-use super::take_meta::{self, RenderOutcome, SessionMeta};
+use super::take_meta::{self, RenderAttempt, RenderOutcome, SessionMeta};
 use super::take_plan::{self, TakePlan};
 use super::take_record;
+use super::take_recorded;
 use super::take_settings::CaptureSettings;
 use super::take_verdict::{
     self, AgrFile, AgrFiles, CutShortBy, Measure, MovieFiles, ObsFiles, ObsStart, Reach, Sound,
@@ -148,7 +150,8 @@ pub enum Unread {
     /// The folder holds files, but no take Studio knows the shape of.
     UnknownFiles,
     /// `dodstudio_take.json`, or the partial a crash left of it, is there and
-    /// can't be read, and nothing else is: the take may have been rendered and deleted, or never recorded.
+    /// can't be read, and no picture is: the take may have been rendered and
+    /// deleted, or never recorded.
     TakeRecord,
     /// `dodstudio_obs_take.json` is there and can't be read, so whether OBS
     /// started late or was stopped isn't known.
@@ -260,8 +263,10 @@ fn gather_from(take: &TakeToRead, folder: BlockFolder, probe: ProbeVideo) -> Gat
     let folder_was_read = matches!(folder, BlockFolder::Empty | BlockFolder::HoldsFiles(_));
     let mut found = match folder {
         BlockFolder::HoldsFiles(listing) => {
-            if newest_was_rendered_from(take.block_folder, &listing) {
-                return Gathered::RenderedAndDeleted;
+            match newest_was_rendered_from(take.block_folder, &listing) {
+                Ok(true) => return Gathered::RenderedAndDeleted,
+                Ok(false) => {}
+                Err(TakeRecordUnread) => unread.push(Unread::TakeRecord),
             }
             Found::Files(listing)
         }
@@ -342,22 +347,33 @@ fn rendered_from_here(block: &Path) -> Result<bool, TakeRecordUnread> {
     Ok(read_record(block)?.is_some_and(|record| was_rendered(&record)))
 }
 
-/// Whether HLAE numbered a take after the newest one `listing` still holds,
-/// and that one was rendered first: an older take beside it (a render of its
+/// Whether the picture of the newest take in `block` was rendered and is gone,
+/// with files still in the folder. Either HLAE numbered that take after the
+/// newest one `listing` still holds: an older take beside it (a render of its
 /// own that failed, a stub with only sound) stays, and is not the take the
-/// batch heard of. A record that can't be read says nothing here, and the
-/// files that are there are read.
-fn newest_was_rendered_from(block: &Path, listing: &TakeListing) -> bool {
-    let record = read_record(block).ok().flatten();
-    record.is_some_and(|record| {
-        record.renders.iter().any(|render| {
-            render.outcome == RenderOutcome::Finished
-                && render
-                    .take
-                    .as_deref()
-                    .is_some_and(|take| listing.is_gone_newer_take(take))
-        })
-    })
+/// batch heard of. Or it is the newest there, with only its sound left. A
+/// record that can't be read matters for that one alone; a take with a picture
+/// is read from its files.
+fn newest_was_rendered_from(block: &Path, listing: &TakeListing) -> Result<bool, TakeRecordUnread> {
+    let newest = listing.newest_take();
+    let only_sound = listing.holds_only_sound(newest);
+    let record = match read_record(block) {
+        Err(unread) if only_sound => return Err(unread),
+        record => record.ok().flatten(),
+    };
+    let sound_written = only_sound.then(|| take_recorded::recorded_unix_ms(newest));
+    let was_of_what_is_gone = |render: &RenderAttempt| {
+        let take = render.take.as_deref();
+        take.is_some_and(|take| listing.is_gone_newer_take(take))
+            || sound_written.is_some_and(|written| {
+                listing.is_newest_take(take)
+                    && take_recorded::may_have_rendered_what_is_gone(render, written)
+            })
+    };
+    Ok(record.is_some_and(|record| {
+        let mut finished = record.renders.iter().filter(|render| is_finished(render));
+        finished.any(was_of_what_is_gone)
+    }))
 }
 
 /// The block's take record, in the folder or kept in app data.
@@ -376,10 +392,11 @@ fn read_record(block: &Path) -> Result<Option<SessionMeta>, TakeRecordUnread> {
 }
 
 fn was_rendered(record: &SessionMeta) -> bool {
-    record
-        .renders
-        .iter()
-        .any(|render| render.outcome == RenderOutcome::Finished)
+    record.renders.iter().any(is_finished)
+}
+
+fn is_finished(render: &RenderAttempt) -> bool {
+    render.outcome == RenderOutcome::Finished
 }
 
 fn read_movie(take: &TakeToRead, found: &Found, unread: &mut Vec<Unread>) -> MovieFiles {
@@ -416,7 +433,14 @@ fn read_streams(listing: &TakeListing, folder: &Path, unread: &mut Vec<Unread>) 
         |holds: &StreamHolds| matches!(holds, StreamHolds::Video(_) | StreamHolds::Frames(_));
     if !streams.iter().any(|stream| is_video(&stream.holds)) {
         if listing.holds_only_sound(folder) {
-            return Measure::Missing;
+            // A record that can't be read may say that the video was rendered
+            // and is gone since.
+            let untold = unread.contains(&Unread::TakeRecord);
+            return if untold {
+                Measure::Unread
+            } else {
+                Measure::Missing
+            };
         }
         unread.push(Unread::UnknownFiles);
         return Measure::Unread;
