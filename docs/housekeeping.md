@@ -19,7 +19,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 `python -I tools/agent-kit/pr_board.py` lists open PRs oldest first, with CI, behind/conflict, draft, stacked base, test DLL and "waits on the owner" lines. `python -I tools/agent-kit/pr_files.py --stale-drafts` covers old drafts.
 
-- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (docs/pr_rules.md). For a `Filed #2273` row, the PR's lines are on the list. Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
+- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (docs/pr_rules.md). For a `Filed #2273` row, the PR's lines are on the list. Propose a merge order, previewed with `python -I tools/agent-kit/merge_batch.py --dry-run N M` (groups of five; one PR: `merge_train.py --dry-run N`).
 - **Behind:** leave it. `merge_train.py` updates each PR as it merges, and updating them all at once only wastes CI (each merge puts the rest behind again).
 - **Conflicting:** list the conflicting files and propose who resolves it.
 - **Red CI:** name the failing check and its cause, and propose a fix.
@@ -67,7 +67,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
   - review stills of finished work: ask the owner before deleting them, and say when a doc still cites them (`git grep review-images docs`);
   - a comment, doc or note that cites a file under `local\` other than a review still (CLAUDE.md: move what it relies on into `docs/`).
 - **Unattended pass files:** zip `local\unattended\results-*`, `BRIEF-*` copies and one-off scripts older than two weeks into one `archive-<from>-to-<to>.zip` there, check the zip's file count against the originals, then delete them. Keep `BRIEF.md`, `game_lock.py`, its queue, and any file a note still points at (update the note when the file moves into a zip).
-- **Leftover agent state:** the merge train's queue (`python -I tools/agent-kit/merge_train.py status`), a game lock left held (`tools/agent-kit/game_lock.py`), the agent-kit cache folder, and `git stash list`.
+- **Leftover agent state:** the merge train's queue (`python -I tools/agent-kit/merge_train.py status`), a group merge that stopped (an open PR from a `batch/*` branch, the worktree `wt-merge-batch` beside the main checkout, or a `wt-merge-batch-old-*` a clean-up could not delete), a game lock left held (`tools/agent-kit/game_lock.py`), the agent-kit cache folder, and `git stash list`.
 - **Free space:** report free GB on the build drive and the size of each `target` folder. A full drive fails tests that check for room before they run.
 
 ## 5. Docs
@@ -141,7 +141,7 @@ Report only. Upgrades are their own PRs.
   - No run since the last 1st of the month, a failed run, a config error, or a Dependabot PR nobody has looked at is a finding.
 - **Outdated:** `npm outdated` in `studio/`, and `cargo outdated` if it is installed. List crates and packages far behind their latest release, with what upgrading would take.
 - **Unused dependencies** (#2174): `cargo machete` in the repo root lists each crate's dependencies that none of its source files names. It reads the source text without building anything, so it covers the Windows-only crates from any machine, but it reads only each crate's `[dependencies]` table: a crate's `[target.*.dependencies]`, `[dev-dependencies]` and `[build-dependencies]` are never listed, used or not. Check those by hand: for each name there, search the crate's `src/`, `tests/`, `examples/`, `benches/` and `build.rs` for it with dashes written as underscores; one with no hit goes in the report like one machete lists. Install it with the Rust CI pins (`rustup run 1.98.1 cargo install cargo-machete --locked`), since 0.10 doesn't build on older releases. It exits 1 whenever it lists something: that is its report, not a failure; 2 is an error, and the step didn't run. Leave out `--with-metadata`, which can rewrite `Cargo.lock`. Every crate it lists gets a proposed outcome in the report: a removal PR, or kept with the reason. It can't tell a dependency kept only to switch on another crate's feature: `flate2` in `native` and `hl-demo-auditor` is there for `zip`'s DEFLATE backend, as their `Cargo.toml` comments say. Nothing is removed in the pass itself.
-- **Third-party tools** users install themselves (FFmpeg, HLAE, OBS, Blender): any feature known to depend on one version's behaviour, and whether the activity log records the version (#1492).
+- **Third-party tools** users install themselves (FFmpeg, HLAE, OBS, Blender): any feature known to depend on one version's behaviour, and whether the activity log records the version (#1492). Raise `TESTED_VERSION` in `native/src/hlae_release.rs` once a batch with a newer HLAE has captured and rendered well: the Setup page tells users that number.
 - **Release drift:** what is on `dev` but not on `main`, merged PRs missing a `Release note:` line, and whether `main` has been merged back into `dev` (`git log origin/dev..origin/main` lists nothing; docs/versioning_and_releases.md). The light pass checks this last one too.
 
 ## 10. Published pages

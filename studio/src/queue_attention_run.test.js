@@ -48,6 +48,7 @@ function el(tag) {
     addEventListener(type, fn) { e.listeners[type] = fn; },
     setAttribute() {},
     focus() {},
+    querySelector: () => null,
     createTHead() {
       const head = el('thead');
       e.children.push(head);

@@ -21,6 +21,8 @@ export const HIGHLIGHT_TAGS_STRINGS = {
     CORNER_SHOT_TITLE: 'The bullet went through the edge of a wall, a door frame or a window sill before it killed. Told the same way as a wallshot, so the game needs the demo\'s map when it is scanned.',
     NOSCOPE: 'Noscope',
     NOSCOPE_TITLE: 'A kill with a sniper rifle without looking through its scope. The demo only says this for the player who recorded it.',
+    FLICK: 'Flick (WIP)',
+    FLICK_TITLE: 'Work in progress: this tag can still be wrong or missing. A kill with a rifle or a sniper rifle right after the mouse moved to the target really fast, in one motion. The demo only says this for the player who recorded it.',
     // The short names players use.
     snipe: (weapon) => `${weapon === 'STG44' ? 'STG' : weapon} snipe`,
     snipeTitle: (weapon, seconds, metres) => `One bullet from the ${weapon} made this kill from ${metres} m or more: the gun fired nothing else for ${seconds} s before and after. The demo only says this for the player who recorded it.`,

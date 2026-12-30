@@ -26,7 +26,8 @@ pub(crate) mod http_server;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lock_recover::lock_or_recover;
 
@@ -169,6 +170,87 @@ pub(crate) fn ci_fixture() -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// `ci_fixture.dem` with its directory count zeroed and every frame whole
+/// (#2148).
+pub(crate) fn ci_fixture_with_an_empty_directory() -> Vec<u8> {
+    let mut bytes = ci_fixture();
+    let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
+    bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
+    bytes
+}
+
+/// A split's error for the demo in `bytes`: where it breaks, and to repair it.
+pub(crate) fn asks_for_repair(bytes: &[u8]) -> String {
+    let hole = analysis::repair::find_first_hole(bytes).expect("a break to repair");
+    crate::messages::repair::split_needs_repair(&analysis::integrity::clock(hole.after_secs))
+}
+
+/// The CI fixture recorded as a demo of two maps: its whole playback, then
+/// its signon again, as a level change re-sends it, and the first `second`
+/// seconds of its playback as the next map, on the clock after the first's.
+/// With `closing_at_zero` the playback entry closes on a frame stamped 0 s,
+/// as a repair of a cut-off demo wrote it before #2368; otherwise on the
+/// last frame's clock, as the game closes one.
+pub(crate) fn two_map_demo(second: f32, closing_at_zero: bool) -> Vec<u8> {
+    use crate::demo_split::next_section;
+    use dem::types::{Frame, FrameData};
+    let bytes = ci_fixture();
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    let is_body =
+        |f: &Frame| !matches!(f.frame_data, FrameData::NextSection | FrameData::DemoStart);
+    let signon: Vec<Frame> = demo.directory.entries[0]
+        .frames
+        .iter()
+        .filter(|f| is_body(f))
+        .cloned()
+        .collect();
+    let playback = &demo.directory.entries[1].frames;
+    let mut frames: Vec<Frame> = playback
+        .iter()
+        .filter(|f| !matches!(f.frame_data, FrameData::NextSection))
+        .cloned()
+        .collect();
+    let body: Vec<Frame> = playback.iter().filter(|f| is_body(f)).cloned().collect();
+    let (t0, n0) = (body[0].time, body[0].frame);
+    let (t_end, n_end) = frames.last().map(|f| (f.time, f.frame)).unwrap();
+    frames.extend(signon.into_iter().map(|mut f| {
+        f.time = t_end;
+        f.frame = n_end;
+        f
+    }));
+    frames.extend(
+        body.into_iter()
+            .filter(|f| f.time - t0 <= second)
+            .map(|mut f| {
+                f.time = t_end + (f.time - t0);
+                f.frame = n_end + (f.frame - n0);
+                f
+            }),
+    );
+    let (t_last, n_last) = frames.last().map(|f| (f.time, f.frame)).unwrap();
+    frames.push(if closing_at_zero {
+        next_section(0.0, 0)
+    } else {
+        next_section(t_last, n_last)
+    });
+    let e = &mut demo.directory.entries[1];
+    e.frame_count = frames.len() as i32;
+    e.track_time = t_last;
+    e.frames = frames;
+    demo.write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .unwrap()
+}
+
+/// `bytes` as `two.dem` in a scratch folder of its own, for a split to
+/// write next to: (the folder, the demo).
+pub(crate) fn demo_in_own_folder(name: &str, bytes: &[u8]) -> (Scratch, std::path::PathBuf) {
+    let dir = Scratch::new(name);
+    let demo = dir.path().join("two.dem");
+    std::fs::write(&demo, bytes).unwrap();
+    (dir, demo)
+}
+
 /// `ci_fixture.dem` with a second `entity_state_t` description in its last
 /// network frame, carrying `weapon_data_t`'s fields: a demo whose table for one
 /// struct changes mid-file. It parses, but every entity delta re-encoded with
@@ -277,6 +359,106 @@ fn missing_test_ffmpeg_message() -> String {
     format!("no FFmpeg: set {TEST_FFMPEG_VAR} to ffmpeg.exe's path, or put ffmpeg on PATH")
 }
 
+/// The longest one FFmpeg step of a test may take: each takes seconds. FFmpeg
+/// 8.1 has hung in some of them on CI, and past this the test says which
+/// instead of holding the runner for its 30 minutes.
+pub(crate) const FFMPEG_TEST_LIMIT: Duration = Duration::from_secs(120);
+
+/// Runs `cmd` with nothing on its stdin and expects it to succeed. One that is
+/// still going after `limit` is ended and named, so a hung FFmpeg fails its
+/// test instead of holding the whole run.
+pub(crate) fn run_in_time(cmd: &mut std::process::Command, limit: Duration) {
+    let out = output_in_time(cmd, limit);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}: {cmd:?}: {said}", out.status);
+}
+
+/// [`run_in_time`] for a test that wants what `cmd` printed, or takes any
+/// exit. The panic that names a hung one has its last line and its time.
+pub(crate) fn output_in_time(
+    cmd: &mut std::process::Command,
+    limit: Duration,
+) -> std::process::Output {
+    use std::process::Stdio;
+    let started = std::time::Instant::now();
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{cmd:?} didn't start: {e}"));
+    let stdout = read_aside(child.stdout.take().expect("stdout is piped"));
+    let stderr = read_aside(child.stderr.take().expect("stderr is piped"));
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child's state can be read") {
+            break status;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            let last_line = |(said, _): &Aside| {
+                let said = lock_or_recover(said);
+                let text = String::from_utf8_lossy(&said).trim_end().to_string();
+                text.lines().last().unwrap_or("nothing").to_string()
+            };
+            panic!(
+                "still running after {:.1} s (the limit is {limit:?}): {cmd:?}, last printed {} and as errors {}",
+                started.elapsed().as_secs_f64(),
+                last_line(&stdout),
+                last_line(&stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    };
+    let all = |(said, reader): Aside| {
+        reader.join().expect("the pipe's reader doesn't panic");
+        std::mem::take(&mut *lock_or_recover(&said))
+    };
+    std::process::Output {
+        status,
+        stdout: all(stdout),
+        stderr: all(stderr),
+    }
+}
+
+/// What a pipe has given so far, and the thread that reads it to its end.
+type Aside = (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>);
+
+fn read_aside(mut pipe: impl std::io::Read + Send + 'static) -> Aside {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&said);
+    let reader = std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = pipe.read(&mut chunk) {
+            if n == 0 {
+                return;
+            }
+            lock_or_recover(&into).extend_from_slice(&chunk[..n]);
+        }
+    });
+    (said, reader)
+}
+
+/// Awaits `work`, Studio's own FFmpeg runs, for [`FFMPEG_TEST_LIMIT`] at most.
+/// The panic past it names the FFmpegs still going (a render, which segment,
+/// the join) with their last report and how long each has run.
+pub(crate) async fn ends_in_time<T>(work: impl Future<Output = T>) -> T {
+    ends_within(FFMPEG_TEST_LIMIT, work).await
+}
+
+/// [`ends_in_time`] with its limit.
+pub(crate) async fn ends_within<T>(limit: Duration, work: impl Future<Output = T>) -> T {
+    // Pinned here, not given away: the runs are on the list until it drops.
+    let mut work = std::pin::pin!(work);
+    match tokio::time::timeout(limit, work.as_mut()).await {
+        Ok(done) => done,
+        Err(_) => panic!(
+            "not over after {limit:?}; still going: {}",
+            crate::hlcr::ffmpeg_stall::for_tests::still_going()
+        ),
+    }
+}
+
 /// Whether `ffmpeg -encoders` lists `name`, for a test whose encoder only
 /// some builds have (libx264 and libx264rgb).
 pub(crate) fn ffmpeg_has_encoder(ffmpeg: &Path, name: &str) -> bool {
@@ -327,6 +509,35 @@ fn choose_test_ffmpeg(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A child that never ends fails its test by name, with what it said last,
+    /// and is ended: its pipes close, which its reader threads wait for.
+    #[test]
+    fn a_child_that_hangs_is_ended_and_named() {
+        let mut cmd = if cfg!(windows) {
+            let mut cmd = std::process::Command::new("ping");
+            cmd.args(["-n", "60", "127.0.0.1"]);
+            cmd
+        } else {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", "echo $$; exec sleep 60"]);
+            cmd
+        };
+        let limit = Duration::from_secs(2);
+        let started = std::time::Instant::now();
+        let run = std::panic::AssertUnwindSafe(|| run_in_time(&mut cmd, limit));
+        let panic = std::panic::catch_unwind(run).unwrap_err();
+        let said = panic.downcast_ref::<String>().unwrap();
+        assert!(said.contains("still running after 2."), "{said}");
+        assert!(said.contains(if cfg!(windows) { "ping" } else { "sleep 60" }));
+        assert!(started.elapsed() < Duration::from_secs(50));
+        #[cfg(target_os = "linux")]
+        {
+            let pid = said.split("last printed ").nth(1).unwrap();
+            let pid = pid.split(' ').next().unwrap();
+            assert!(!Path::new("/proc").join(pid).exists(), "{pid} still runs");
+        }
+    }
 
     /// The builder tests' game folders hold route junctions to capture
     /// folders (#1595): removing a scratch folder must drop the link, never

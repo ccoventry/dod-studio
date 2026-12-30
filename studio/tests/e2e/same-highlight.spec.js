@@ -200,6 +200,27 @@ test.describe('Same highlight in a Split Maps piece', () => {
   });
 });
 
+test('two left-out copies marked differently: the kept card says so, and an Unmarked review asks about it (#1590)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    // A second copy of the original, with Skip where that one has Keep.
+    const [original] = window.__demos;
+    window.__demos.push({ ...original, path: 'D:\\stick\\3v3-copy.dem', name: '3v3-copy.dem', streaks: original.streaks.map((s) => ({ ...s, curation: undefined, notes: undefined })) });
+    window.__demos[3].streaks[1].curation = 'Skip';
+    window.__show(1);
+  });
+  const flag = page.locator('#detail-streaks-list .highlight-card').nth(1).locator('.same-highlight-conflict');
+  await expect(flag).toHaveText('⚠ Answered differently on two other copies');
+  await expect(flag).toHaveAttribute('title', /Keep in 3v3-round2-tensions-allies\.dem .*Skip in 3v3-copy\.dem/);
+  await expect(page.locator('#detail-streaks-list .same-highlight-use-btn')).toHaveCount(0);
+  await page.evaluate(() => { window.__checked = window.__demos.map((d) => d.path); });
+  await page.locator('#review-covers-select').selectOption('unmarked');
+  expect((await review(page)).filter((h) => h.startsWith(`${PIECE}:`))).toHaveLength(3);
+  // Marking it there leaves only the copy that says otherwise to settle.
+  await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Keep'; window.__demos[1].streaks[1].notes = 'three K98'; window.__show(1); });
+  await expect(flag).toHaveText(/Marked Skip in the other copy 3v3-copy/);
+});
+
 test.describe('Same highlight: a typed note (#1590)', () => {
   const list = (page) => page.locator('#detail-streaks-list');
   const flag = (page) => list(page).locator('.same-highlight-conflict');

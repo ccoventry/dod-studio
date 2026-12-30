@@ -6,8 +6,8 @@
 //! dropping each frame as soon as it is read: the memory it needs is about
 //! 1 MB of the file and the result, not the file or the whole parsed demo.
 //! The result is 111-192 KB for an HLTV demo (35 measured; 155 KB for a
-//! 33-minute half) and 2.6-4.0 MB for a POV demo, nearly all of it the
-//! recorder's frames (38 measured; capped at 48 MB by
+//! 33-minute half) and about 4-6 MB for a POV demo, nearly all of it the
+//! recorder's frames (38 measured; capped at 38 MB by
 //! `crate::stair_smoothing`).
 //!
 //! Times are `svc_time`, the server clock every network frame opens with,
@@ -470,6 +470,7 @@ fn recorded_view(view: &dem::types::RefParams) -> Sample {
     Sample {
         time: view.time,
         body,
+        eye: [0, 1, 2].map(|i| axis(&view.view_origin, i)),
         eye_below: axis(&view.view_origin, 2)
             - body[2]
             - axis(&view.view_height, 2)
