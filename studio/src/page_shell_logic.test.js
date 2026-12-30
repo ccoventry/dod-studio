@@ -26,6 +26,13 @@ describe('shellPages', () => {
     expect(ids(shellPages(TABS).groups[1])).not.toContain('commands');
   });
 
+  it('lists a page whose tab is switched off, as off, and leaves the others on', () => {
+    const tabs = TABS.map((tab) => ({ ...tab, off: tab.nav === 'demo-auditor' }));
+    const off = shellPages([...tabs, { nav: 'commands', label: 'Commands', off: true }]).groups.flatMap((g) => g.pages).filter((p) => p.off);
+    expect(off.map((p) => p.id)).toEqual(['auditor', 'commands']);
+    expect(shellPages(TABS).groups.flatMap((g) => g.pages).filter((p) => p.off)).toEqual([]);
+  });
+
   it('lists only pages that open', () => {
     const { groups, foot } = shellPages(TABS);
     expect([...groups.flatMap((g) => g.pages), ...foot].filter((p) => !p.opens && !p.own)).toEqual([]);

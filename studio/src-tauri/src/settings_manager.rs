@@ -1,5 +1,6 @@
 use crate::capture_manager::CustomCommandPayload;
 use crate::settings_migrations::MIGRATIONS;
+use native::hlcr::config::RenderColours;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -235,6 +236,12 @@ pub struct AppSettings {
     /// settings file from before it, as `resumable_renders_setting.js`.
     #[serde(default = "default_true")]
     pub render_resumable: bool,
+    /// Configuration > Render's "Colours" (#2128), a `RenderColours` id, read
+    /// as each render starts. A fresh install starts on BT.709. A settings
+    /// file from before it keeps the old output, so a project in progress
+    /// stays matched until the user switches.
+    #[serde(default = "colours_before_the_choice")]
+    pub render_colours: String,
     /// Named render setups (#108), applied from Configuration > Render
     /// Output. Each carries a codec, its custom args, source FPS and
     /// concurrency; the frontend owns the shape (`render_presets.js`).
@@ -582,6 +589,9 @@ fn default_scan_include_subfolders() -> bool {
 pub(crate) fn default_keep_game_behind() -> bool {
     true
 }
+pub(crate) fn colours_before_the_choice() -> String {
+    RenderColours::Untagged.to_str_id().to_string()
+}
 /// An OBS take already is a finished file with its audio in it, so the
 /// default finish is a plain copy (`RenderCodec::SourceCopy`).
 fn default_finish_codec_obs() -> String {
@@ -676,6 +686,8 @@ impl Default for AppSettings {
             render_fps: default_render_fps(),
             render_max_concurrent: default_render_max_concurrent(),
             render_resumable: true,
+            // On a fresh install only: see the field.
+            render_colours: RenderColours::Bt709.to_str_id().to_string(),
             render_presets: Vec::new(),
             scan_workers: default_scan_workers(),
             render_export_dirs: Vec::new(),

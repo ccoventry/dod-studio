@@ -44,8 +44,8 @@ pub fn cannot_seek(config: &PatcherConfig) -> Option<CannotSeek> {
 }
 
 /// Whether batches with `config`'s game play patched copies, for the checks
-/// made with no batch. With no hook DLL there is no batch to patch (#2409),
-/// and with it back one seeks.
+/// made with no batch. With no hook DLL there is no batch to patch (#2409); a
+/// `DemoPlayer.dll` it doesn't know shows once the DLL is back.
 pub fn patches_batches(config: &PatcherConfig) -> bool {
     patches(cannot_seek(config))
 }

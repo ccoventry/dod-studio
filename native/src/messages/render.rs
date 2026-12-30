@@ -5,6 +5,7 @@
 
 use std::fmt::{Debug, Display};
 
+use crate::hlcr::config::RenderColours;
 use crate::hlcr::kill_times::NoKillTimes;
 use crate::hlcr::take_meta::StopsShort;
 use crate::utils::plural::{counted, plural};
@@ -117,6 +118,20 @@ pub fn rendering_with_silent_track(job_id: impl Display, take_folder: impl Displ
     format!(
         "[render] job {job_id} — the take at {take_folder} has no sound (the game's sound export was off), so the clip gets a silent sound track"
     )
+}
+
+/// The colours the job's video is written in, as Configuration > Render's
+/// "Colours" had them when it started (#2128).
+pub fn render_colours(job_id: impl Display, colours: RenderColours) -> String {
+    format!("[render] job {job_id}: colours {}", colours_name(colours))
+}
+
+/// A "Colours" choice (#2128) as the activity log names it.
+pub fn colours_name(colours: RenderColours) -> &'static str {
+    match colours {
+        RenderColours::Bt709 => "BT.709",
+        RenderColours::Untagged => "as in older versions (BT.601, no tags)",
+    }
 }
 
 /// FFmpeg couldn't be asked whether it can take the chroma location tag off

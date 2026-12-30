@@ -327,6 +327,49 @@ fn the_old_bob_name_moves_to_follow_cl_bob_on_load() {
     assert!(!settings.migrate_console_names());
 }
 
+/// `ds_hud_hide_voice_menus` (shipped in 0.2.0 and 0.2.1) moves to
+/// `ds_hud_hide_command_menus` in every list at load, and so does the
+/// pre-#555 name. Clean clips applied before the rename still matches.
+#[test]
+fn the_old_voice_menus_name_moves_to_command_menus_on_load() {
+    let clean_clips = crate::builtin_profiles::builtin_command_profiles()
+        .into_iter()
+        .find(|p| p.name == crate::builtin_profiles::CLEAN_CLIPS_PROFILE)
+        .expect("Clean clips")
+        .init_commands;
+    let applied_before: Vec<String> = clean_clips
+        .iter()
+        .map(|l| l.replace("ds_hud_hide_command_menus", "ds_hud_hide_voice_menus"))
+        .collect();
+    assert_ne!(applied_before, clean_clips);
+    let mut settings = AppSettings {
+        init_commands: applied_before,
+        custom_commands: vec![CustomCommandPayload {
+            command: "DS_Hud_Hide_Voice_Menus 0".to_string(),
+            relation: "After".to_string(),
+            offset_seconds: 0.5,
+        }],
+        command_profiles: vec![CommandProfile {
+            name: "Mine".to_string(),
+            init_commands: vec!["dodstudio_hide_voice_menus 1".to_string()],
+            custom_commands: Vec::new(),
+        }],
+        ..AppSettings::default()
+    };
+
+    assert!(settings.migrate_and_log(|_| {}));
+    assert_eq!(settings.init_commands, clean_clips);
+    assert_eq!(
+        settings.custom_commands[0].command,
+        "ds_hud_hide_command_menus 0"
+    );
+    assert_eq!(
+        settings.command_profiles[0].init_commands,
+        ["ds_hud_hide_command_menus 1"]
+    );
+    assert!(!settings.migrate_console_names());
+}
+
 #[test]
 fn test_default_settings_serialize_and_deserialize_roundtrip() {
     let original = AppSettings::default();
@@ -588,6 +631,35 @@ fn only_a_fresh_install_starts_with_finish_clips_on() {
     ));
     assert!(!saved(r#", "finish_clips_after_batch": null"#));
     assert!(saved(r#", "finish_clips_after_batch": true"#));
+}
+
+/// A fresh install renders BT.709 (#2128). An install that already exists
+/// keeps the old output until its user switches: a file from before the
+/// setting, one whose value can't be read, and one that can't be read at all.
+#[test]
+fn only_a_fresh_install_starts_on_bt709_render_colours() {
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert_eq!(fresh.render_colours, "bt709");
+    let json = serde_json::to_string(&fresh).unwrap();
+    let restored = crate::settings_keep::read(&json).expect("a fresh install's file");
+    assert_eq!(restored.render_colours, "bt709");
+
+    let saved = |extra: &str| -> String {
+        let mut file = crate::settings_keep::read(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+                "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0{extra}}}"#
+        ))
+        .expect("a settings file");
+        let _ = file.migrate();
+        file.render_colours
+    };
+    assert_eq!(saved(""), "untagged");
+    assert_eq!(saved(r#", "render_colours": 7"#), "untagged");
+    assert_eq!(saved(r#", "render_colours": null"#), "untagged");
+    assert_eq!(saved(r#", "render_colours": "bt709""#), "bt709");
+    let unreadable = crate::settings_load::fresh_after_unreadable();
+    assert_eq!(unreadable.render_colours, "untagged");
 }
 
 /// #1820 changes fresh installs only: a file saved with the old first-run

@@ -23,6 +23,7 @@ import { getTakeCleanupSetting, setTakeCleanupSetting } from './take_cleanup.js'
 import { getRenderWhileCapturing, setRenderWhileCapturing } from './render_while_capturing.js';
 import { readWindowsDriveKeepFree, applyWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { readResumableRenders, applyResumableRenders } from './resumable_renders_setting.js';
+import { readRenderColours, applyRenderColours } from './render_colours_setting.js';
 import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
@@ -241,6 +242,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       // "Keep free on the Windows drive" (#1430).
       windows_drive_keep_free_gb: readWindowsDriveKeepFree(),
       render_resumable: readResumableRenders(),
+      render_colours: readRenderColours(),
       new_ui: readNewUi(),
       ...rescanOfferSettings(),
     };
@@ -469,6 +471,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
+  applyRenderColours(settings.render_colours);
   applyNewUi(settings.new_ui);
   applySetupUseSettings(settings);
 }

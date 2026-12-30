@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ hookDllOverrideAllowed: vi.fn(), logFrontendEvent: vi.fn() }));
+vi.mock('./auditor_in_build.js', () => ({ hasDemoAuditor: vi.fn(async () => true) }));
 vi.mock('./page_shell.js', () => ({ createPageShell: vi.fn() }));
 vi.mock('./demos_page.js', () => ({ createDemosPage: vi.fn() }));
 vi.mock('./clips_page.js', () => ({ createClipsPage: vi.fn() }));
