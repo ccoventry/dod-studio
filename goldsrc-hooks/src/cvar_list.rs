@@ -684,6 +684,94 @@ mod tests {
         }
     }
 
+    /// Clients come and go while another process tries all along to make
+    /// the pipe's name (#2265): the name is never free for it, and every
+    /// client still gets its answer. The squatter ends at least one try in
+    /// each client's turn, between one client leaving and the next opening
+    /// the pipe, around the time the server frees its instance; it tries all
+    /// along, so it also tries while the instance is free if scheduling lets
+    /// it. In a process of its own, where the real name and the waiting
+    /// request are its alone. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_name_stays_held_between_clients() {
+        crate::own_process::in_own_process(
+            "cvar_list::tests::the_name_stays_held_between_clients",
+            clients_come_and_go_while_a_squatter_tries,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn clients_come_and_go_while_a_squatter_tries() {
+        use std::io::BufRead;
+        use std::time::Instant;
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        const CLIENTS: usize = 200;
+        const WAIT: Duration = Duration::from_secs(5);
+        let (answers, receiver) = channel();
+        std::thread::spawn(move || server::serve(receiver));
+        let name = cvars_pipe_name(std::process::id());
+        // One client: opens the pipe, answers its request as the engine's
+        // thread does, and reads the whole answer.
+        let ask = |client: usize| -> Vec<String> {
+            let started = Instant::now();
+            let pipe = loop {
+                match std::fs::OpenOptions::new().read(true).open(&name) {
+                    Ok(pipe) => break pipe,
+                    Err(_) if started.elapsed() < WAIT => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(e) => panic!("could not open {name} within {WAIT:?}: {e}"),
+                }
+            };
+            let id = loop {
+                if let Some(id) = take_request(&WANTED, || true) {
+                    break id;
+                }
+                assert!(
+                    started.elapsed() < WAIT,
+                    "client {client}: no request came from the pipe's thread"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            answers
+                .send((id, vec![format!("client\t0\t{client}")]))
+                .unwrap();
+            std::io::BufReader::new(pipe)
+                .lines()
+                .take(3)
+                .map_while(Result::ok)
+                .collect()
+        };
+        let answer = |client: usize| {
+            [
+                HELLO.to_string(),
+                format!("client\t0\t{client}"),
+                "end 1".to_string(),
+            ]
+        };
+        assert_eq!(ask(0), answer(0));
+        let squatter = crate::pipe_squatter::Spinner::start(&name, PIPE_ACCESS_OUTBOUND);
+        for client in 1..=CLIENTS {
+            assert_eq!(
+                ask(client),
+                answer(client),
+                "client {client}; the squatter made the name: {}",
+                squatter.got_in()
+            );
+            squatter.wait_for_a_try();
+        }
+        match squatter.stop() {
+            // A guard on the counter: a squatter that stops trying fails in
+            // `wait_for_a_try` above, so this holds whenever it is reached.
+            Ok(tries) => assert!(
+                tries > CLIENTS as u64,
+                "only {tries} tries for {CLIENTS} turns: the waits above should have stopped this"
+            ),
+            Err(tries) => panic!("the squatter made the name between clients ({tries} tries)"),
+        }
+    }
+
     /// A client that comes over the network is refused. This PC is one to
     /// itself when the pipe is named by its address, where Windows' file
     /// sharing runs; the control says whether it does. CI must run it: a

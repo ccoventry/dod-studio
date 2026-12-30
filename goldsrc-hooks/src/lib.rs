@@ -399,6 +399,8 @@ mod engine_center_print;
 mod env_models;
 mod events;
 mod ex_interp;
+#[cfg(test)]
+mod fake_console;
 mod fast_load;
 mod filtered_commands;
 mod fire_sounds;

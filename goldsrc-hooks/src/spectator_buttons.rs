@@ -54,6 +54,9 @@ static ADDRESS: AtomicUsize = AtomicUsize::new(0);
 static SCANNED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// Whether a failure to apply has been reported, so it is said once.
 static COMPLAINED: AtomicBool = AtomicBool::new(false);
+/// Whether the console has been told that a review can't hold the buttons. Its
+/// own flag: a failure to put them back after a review is only logged.
+static TOLD: AtomicBool = AtomicBool::new(false);
 
 /// `HandleButtonsDown`'s address; `spectator_input_gate` checks its own
 /// patterns against it.
@@ -105,12 +108,21 @@ pub fn poll() {
         return;
     }
     match set_ignored(wanted) {
-        Ok(false) => COMPLAINED.store(false, Ordering::Relaxed),
-        Ok(true) => {
+        Ok(written) => {
             COMPLAINED.store(false, Ordering::Relaxed);
-            unsafe { crate::debug::report(&format!("spectator_buttons: {}", describe(wanted))) };
+            TOLD.store(false, Ordering::Relaxed);
+            if written {
+                unsafe {
+                    crate::debug::report(&format!("spectator_buttons: {}", describe(wanted)))
+                };
+            }
         }
         Err(why) => {
+            if wanted && !TOLD.swap(true, Ordering::Relaxed) {
+                crate::commands::console_notice(&format!(
+                    "Review: a click or a jump can still move the spectator camera -- {why}\n"
+                ));
+            }
             if !COMPLAINED.swap(true, Ordering::Relaxed) {
                 unsafe {
                     crate::debug::report(&format!("spectator_buttons: not applied -- {why}"))
@@ -139,6 +151,27 @@ mod tests {
         // `ret imm16` popping the one 4-byte argument of a thiscall.
         assert_eq!(IGNORED[0], 0xc2);
         assert_eq!(u16::from_le_bytes([IGNORED[1], IGNORED[2]]), 4);
+    }
+
+    /// With no `client.dll` the buttons can't be found, and a review says so
+    /// once, even after a failure that was only logged.
+    #[test]
+    fn buttons_a_review_can_not_ignore_are_said_in_the_console() {
+        crate::own_process::in_own_process(
+            "spectator_buttons::tests::buttons_a_review_can_not_ignore_are_said_in_the_console",
+            || {
+                // As a failure to put the buttons back leaves it.
+                COMPLAINED.store(true, Ordering::Relaxed);
+                crate::spectator_follow::hold_for_review(true);
+                let printed = crate::fake_console::printed_by(poll);
+                assert!(printed.starts_with("[DoD Studio] Review: "), "{printed}");
+                assert!(
+                    printed.ends_with(" -- client.dll is not loaded yet\n"),
+                    "{printed}"
+                );
+                assert_eq!(crate::fake_console::printed_by(poll), "");
+            },
+        );
     }
 
     /// A restore writes back exactly what the scan proved was there.

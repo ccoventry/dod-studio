@@ -224,14 +224,12 @@ pub(crate) fn send(demo: PathBuf, start: Start) -> Result<(), String> {
     set_status(Status::Asking("Asking DoD Studio...".to_string()));
     let line = request_line(&demo, start);
     let starts_then = STARTS.load(Ordering::Relaxed);
-    let spawned = std::thread::Builder::new()
-        .name("review-ask".into())
-        .spawn(move || {
-            let end = ask(&line);
-            log(&format!("{end:?}"));
-            set_end(end, starts_then);
-            IN_FLIGHT.store(false, Ordering::Release);
-        });
+    let spawned = crate::threads::spawn("review-ask", move || {
+        let end = ask(&line);
+        log(&format!("{end:?}"));
+        set_end(end, starts_then);
+        IN_FLIGHT.store(false, Ordering::Release);
+    });
     if let Err(e) = spawned {
         IN_FLIGHT.store(false, Ordering::Release);
         set_status(Status::Idle);

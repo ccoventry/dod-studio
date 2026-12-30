@@ -40,8 +40,6 @@ pub const LEAD_IN_SECS: f32 = 5.0;
 pub struct Streak {
     pub player: String,
     pub kills: usize,
-    /// The weapons used, each once, in the order first used.
-    pub weapons: String,
     /// The first kill's time on the `viewdemo` bar, in seconds.
     pub first_kill: f32,
     /// The last kill's, the same way.
@@ -62,13 +60,6 @@ impl Streak {
         if kills.len() < MIN_KILLS {
             return None;
         }
-        let mut weapons: Vec<&str> = Vec::new();
-        for (_, weapon) in kills {
-            let weapon = analysis::weapon_label(weapon);
-            if !weapons.contains(&weapon) {
-                weapons.push(weapon);
-            }
-        }
         let mut in_order: Vec<&(f32, String)> = kills.iter().collect();
         in_order.sort_by(|a, b| a.0.total_cmp(&b.0));
         let details = in_order
@@ -87,7 +78,6 @@ impl Streak {
         Some(Self {
             player: player.to_string(),
             kills: kills.len(),
-            weapons: weapons.join(", "),
             first_kill: in_order[0].0,
             last_kill: in_order[in_order.len() - 1].0,
             details,
@@ -246,31 +236,29 @@ pub fn request(path: &Path) {
         status: Status::Loading,
     });
     let path = path.to_path_buf();
-    let spawned = std::thread::Builder::new()
-        .name("dodstudio-streaks".into())
-        .spawn(move || {
-            lower_priority();
-            let started = std::time::Instant::now();
-            let status = match find(&path, generation) {
-                Ok((found, how)) => {
-                    log(&format!(
-                        "{} streaks in {} ({how}, {:.1} s)",
-                        found.streaks.len(),
-                        path.display(),
-                        started.elapsed().as_secs_f32()
-                    ));
-                    Status::Ready(found)
-                }
-                Err(why) => {
-                    log(&format!("{}: {why}", path.display()));
-                    Status::Failed(why)
-                }
-            };
-            let mut job = lock_or_recover(&JOB);
-            if let Some(job) = job.as_mut().filter(|j| j.generation == generation) {
-                job.status = status;
+    let spawned = crate::threads::spawn("dodstudio-streaks", move || {
+        lower_priority();
+        let started = std::time::Instant::now();
+        let status = match find(&path, generation) {
+            Ok((found, how)) => {
+                log(&format!(
+                    "{} streaks in {} ({how}, {:.1} s)",
+                    found.streaks.len(),
+                    path.display(),
+                    started.elapsed().as_secs_f32()
+                ));
+                Status::Ready(found)
             }
-        });
+            Err(why) => {
+                log(&format!("{}: {why}", path.display()));
+                Status::Failed(why)
+            }
+        };
+        let mut job = lock_or_recover(&JOB);
+        if let Some(job) = job.as_mut().filter(|j| j.generation == generation) {
+            job.status = status;
+        }
+    });
     if let Err(why) = spawned
         && let Some(job) = job.as_mut()
     {
@@ -702,7 +690,7 @@ mod tests {
         for streak in &found.streaks {
             assert_eq!(Some(&streak.player), found.recorder.as_ref());
             assert!(streak.player_number.is_some());
-            assert!(!streak.weapons.is_empty());
+            assert!(!streak.details.is_empty());
         }
         assert!(
             found
@@ -713,14 +701,13 @@ mod tests {
     }
 
     #[test]
-    fn a_streak_lists_each_weapon_once_and_starts_at_its_first_kill() {
+    fn a_streak_lists_its_kills_by_time_and_starts_at_the_first() {
         let streak = Streak::new(
             "milo",
             &kills(&[(75.0, "K98"), (71.5, "Grenade"), (80.0, "K98")]),
         )
         .unwrap();
         assert_eq!(streak.kills, 3);
-        assert_eq!(streak.weapons, "K98, Grenade");
         assert_eq!(streak.details, "Grenade, (+0:04) K98, (+0:05) K98");
         assert_eq!(streak.duration_text(), "0:09");
         assert_eq!(streak.first_kill, 71.5);
@@ -790,13 +777,6 @@ mod tests {
             skipped,
             ["a kill timed before the one before it counts as no gap"]
         );
-    }
-
-    #[test]
-    fn the_weapons_list_names_a_kill_with_no_weapon_unknown() {
-        // The weapons column names a kill with no weapon the same way.
-        let streak = Streak::new("milo", &kills(&[(1.0, ""), (2.0, "K98"), (3.0, " ")])).unwrap();
-        assert_eq!(streak.weapons, "Unknown, K98");
     }
 
     #[test]

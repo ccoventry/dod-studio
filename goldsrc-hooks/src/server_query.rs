@@ -181,6 +181,9 @@ pub fn query(address: &str, timeout: Duration) -> Result<ServerInfo, QueryError>
             Some(Reply::Challenge(challenge)) => {
                 let mut again = QUERY.to_vec();
                 again.extend_from_slice(&challenge);
+                // A send that fails needs no word of its own: no details
+                // come back, and the deadline ends it as `NoAnswer`, which
+                // refuses the server.
                 let _ = socket.send_to(&again, target);
             }
             None => unreadable = true,

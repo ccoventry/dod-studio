@@ -130,6 +130,8 @@ static LAST_ANGLES: AtomicUsize = AtomicUsize::new(0);
 static SCANNED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// Whether a failed scan has been reported, so it is said once.
 static COMPLAINED: AtomicBool = AtomicBool::new(false);
+/// Whether that failure still has to be said in the console, by [`poll`].
+static NOTICE_DUE: AtomicBool = AtomicBool::new(false);
 
 /// The spectated player's in-eye view angles on his last living frame, roll
 /// 0, as f32 bits. The death cam turns from here toward the killer.
@@ -284,6 +286,28 @@ fn leave() {
     DEAD_TARGET.store(0, Ordering::Relaxed);
 }
 
+/// Logs once that the death cam can't be applied, and leaves the console's
+/// word to [`poll`].
+fn not_applied(why: &str) {
+    if !COMPLAINED.swap(true, Ordering::Relaxed) {
+        NOTICE_DUE.store(true, Ordering::Relaxed);
+        unsafe { crate::debug::report(&format!("spectator_deathcam: not applied -- {why}")) };
+    }
+}
+
+/// Says in the console that the death cam is not applied, once
+/// [`after_calc_refdef`] found it can't be. Called every frame from
+/// `commands::poll`: that function runs in the middle of drawing a frame,
+/// which is no place to print from. One atomic swap otherwise.
+pub fn poll() {
+    if !NOTICE_DUE.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    if let Err(why) = resolve() {
+        crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
+    }
+}
+
 /// Runs after `client.dll`'s own `V_CalcRefdef`, with the same `pparams`,
 /// before the frame's position is recorded.
 ///
@@ -327,14 +351,7 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial) {
 
     let game = match resolve() {
         Ok(game) => game,
-        Err(why) => {
-            if !COMPLAINED.swap(true, Ordering::Relaxed) {
-                unsafe {
-                    crate::debug::report(&format!("spectator_deathcam: not applied -- {why}"))
-                };
-            }
-            return;
-        }
+        Err(why) => return not_applied(&why),
     };
     COMPLAINED.store(false, Ordering::Relaxed);
 
@@ -471,6 +488,25 @@ mod tests {
         // The two later offsets lie past the pattern, so the runtime checks
         // their opcodes (and `verify_deathcam_offsets.py` the binary).
         assert!(LAST_ANGLES_PUSH_AT > tokens.len());
+    }
+
+    /// With no `client.dll` the death cam can't be found, and `poll` says so
+    /// once, however many frames find it so.
+    #[test]
+    fn a_death_cam_that_is_not_found_is_said_in_the_console() {
+        crate::own_process::in_own_process(
+            "spectator_deathcam::tests::a_death_cam_that_is_not_found_is_said_in_the_console",
+            || {
+                assert_eq!(crate::fake_console::printed_by(poll), "");
+                not_applied("client.dll is not loaded yet");
+                assert_eq!(
+                    crate::fake_console::printed_by(poll),
+                    format!("[DoD Studio] {NAME} not applied -- client.dll is not loaded yet\n")
+                );
+                not_applied("client.dll is not loaded yet");
+                assert_eq!(crate::fake_console::printed_by(poll), "");
+            },
+        );
     }
 
     #[test]

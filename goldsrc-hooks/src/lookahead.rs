@@ -362,21 +362,19 @@ fn new_ticket() -> u64 {
 /// `ticket`, and publishes what it finds unless another demo or another play
 /// was asked for meanwhile. False when the thread could not be started.
 fn start_read(name: String, ticket: u64) -> bool {
-    let spawned = std::thread::Builder::new()
-        .name("ds_lookahead".into())
-        .spawn(move || {
-            lower_priority();
-            // Off the engine thread: each miss is a file-system lookup.
-            let outcome = match crate::demo_locate::locate(&name) {
-                Ok(path) => {
-                    report(&format!("reading {}", path.display()));
-                    set_status(ticket, format!("reading {}", path.display()));
-                    read_demo(&path, ticket)
-                }
-                Err(tried) => Outcome::Failed(format!("can't find {name}: {}", tried_list(&tried))),
-            };
-            ended(ticket, name, outcome);
-        });
+    let spawned = crate::threads::spawn("ds_lookahead", move || {
+        lower_priority();
+        // Off the engine thread: each miss is a file-system lookup.
+        let outcome = match crate::demo_locate::locate(&name) {
+            Ok(path) => {
+                report(&format!("reading {}", path.display()));
+                set_status(ticket, format!("reading {}", path.display()));
+                read_demo(&path, ticket)
+            }
+            Err(tried) => Outcome::Failed(format!("can't find {name}: {}", tried_list(&tried))),
+        };
+        ended(ticket, name, outcome);
+    });
     if let Err(e) = &spawned {
         // Not in the status: the engine thread leaves that lock alone.
         report(&format!("couldn't start the reading thread: {e}"));

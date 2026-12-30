@@ -119,16 +119,14 @@ pub(crate) fn take_over_viewdemo(name: &str) -> bool {
         "{} is protocol 47: asking Studio for a copy",
         demo.display()
     ));
-    let spawned = std::thread::Builder::new()
-        .name("old-protocol-convert".into())
-        .spawn(move || {
-            let answer = ask_studio(&demo);
-            log(&format!(
-                "Studio's answer for {}: {answer:?}",
-                demo.display()
-            ));
-            store(Pending { generation, answer });
-        });
+    let spawned = crate::threads::spawn("old-protocol-convert", move || {
+        let answer = ask_studio(&demo);
+        log(&format!(
+            "Studio's answer for {}: {answer:?}",
+            demo.display()
+        ));
+        store(Pending { generation, answer });
+    });
     if let Err(e) = spawned {
         store(Pending {
             generation,
@@ -204,13 +202,11 @@ fn connect_waiting() -> std::io::Result<std::fs::File> {
 /// cancelled, so that thread ends too.
 fn read_line_within(reader: impl Read + Send + 'static, wait: Duration) -> Result<String, String> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("old-protocol-answer".into())
-        .spawn(move || {
-            let mut line = String::new();
-            let read = BufReader::new(reader).read_line(&mut line).map(|_| line);
-            let _ = tx.send(read);
-        });
+    let spawned = crate::threads::spawn("old-protocol-answer", move || {
+        let mut line = String::new();
+        let read = BufReader::new(reader).read_line(&mut line).map(|_| line);
+        let _ = tx.send(read);
+    });
     let reading = spawned.map_err(|e| format!("no thread to read its answer on ({e})"))?;
     match rx.recv_timeout(wait) {
         Ok(Ok(line)) => Ok(line),
