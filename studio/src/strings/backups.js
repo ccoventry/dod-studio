@@ -187,6 +187,7 @@ export const BACKUPS_STRINGS = {
     confirmCloud: (n, size) => `${demos(n)} (${size}) ${plural(n, 'is', 'are')} only in the cloud, so backing ${plural(n, 'it', 'them')} up downloads ${plural(n, 'it', 'them')} first.`,
     confirmNotLookedIn: (folders) => `The check didn't look in ${folders.join(', ')}, which ${plural(folders.length, 'wasn\'t', 'weren\'t')} connected, so demos that are only backed up there get another copy.`,
     confirmWentBad: (n) => `${demos(n)} went bad: ${plural(n, 'it isn\'t what it was', 'they aren\'t what they were')} when Studio compared ${plural(n, 'it', 'them')} before, and no good copy is in the backup folders. If there is one on a drive that isn't connected, connect that and check again first.`,
+    confirmGoodElsewhere: (n) => `The list names a good copy outside them for ${counted(n, 'demo', 'demos')}: copy it over the demo first, if you haven't yet.`,
     CONFIRM_QUESTION: 'Back up anyway?',
 
     footer: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable, wentBad }) => [

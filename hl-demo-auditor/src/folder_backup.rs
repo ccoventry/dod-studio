@@ -229,6 +229,9 @@ pub fn find_folder_backups(
                 .filter_map(|file| different(demo, file))
                 .collect();
             let is_good_copy = |file: &DifferentFile| file.damaged == Damaged::Demo;
+            // A hard link is as bad, whatever an earlier read by its name found.
+            let is_same_file = search.is_same_file;
+            different.retain(|file| !is_good_copy(file) || !is_same_file(&file.path, &demo.path));
             // What its backups don't hold any more an alike demo may.
             let holds_it = |file: &&&Side| file.contents.whole_file().map(|f| f.hash) == demo.was;
             let is_as_it_was = same_size

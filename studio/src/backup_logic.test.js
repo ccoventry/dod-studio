@@ -302,6 +302,7 @@ describe('Read Backups Again', () => {
     const outside = { path: 'x', why: 'Keep that copy.', is_good: true, is_elsewhere: true };
     const bad = demo('b', [], { went_bad: true, no_backup: [outside] });
     expect(demosToCopy([bad])).toEqual([bad]);
+    expect(copyQuestion([bad], [])).toContain("check again first. The list names a good copy outside them for 1 demo: copy it over the demo first, if you haven't yet. Back up anyway?");
     const report = { compared: [{ demo: 'b', copy: 'x', found: 'demo_went_bad', why: '' }], failed: [], in_cloud: [], went_bad: ['b'] };
     expect(demosToCopy(afterCompare([demo('b')], report))).toHaveLength(1);
     expect(demosToCopy(afterCompare([demo('b', [{ path: 'x', likeness: 'ends' }])], report))).toEqual([]);

@@ -1890,3 +1890,17 @@ fn a_hard_link_to_a_bad_demo_is_no_good_copy_of_it() {
     fs::remove_file(&kept).unwrap();
     assert_eq!(good_files(f.scan()), []);
 }
+
+#[test]
+fn a_hard_link_in_a_backup_folder_is_no_good_copy_either() {
+    let (f, demo, copy) = backed_up_demo("again_hard_link_backup");
+    fs::remove_file(&copy).unwrap();
+    fs::hard_link(&demo, &copy).unwrap();
+    read_elsewhere(&f, &copy);
+    spoil(&demo, &damaged());
+    read_elsewhere(&f, &demo);
+    assert!(f.scan().demos[0].went_bad && !has_good_copy(&f.scan()));
+    let kept = f.write("kept.dem", &long_demo(1));
+    read_elsewhere(&f, &kept);
+    assert_eq!(f.scan().demos[0].no_backup[0].path, text(&kept));
+}

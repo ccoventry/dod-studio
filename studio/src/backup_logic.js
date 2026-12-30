@@ -174,6 +174,8 @@ export function copyQuestion(toCopy, notLookedIn) {
   if (inCloud.length) reasons.push(S.confirmCloud(inCloud.length, gbOrMbText(bytesOf(inCloud))));
   const wentBad = toCopy.filter((d) => d.went_bad).length;
   if (wentBad) reasons.push(S.confirmWentBad(wentBad));
+  const goodElsewhere = toCopy.filter((d) => d.went_bad && hasGoodCopy(d)).length;
+  if (goodElsewhere) reasons.push(S.confirmGoodElsewhere(goodElsewhere));
   if (notLookedIn.length) reasons.push(S.confirmNotLookedIn(notLookedIn));
   return reasons.length ? [...reasons, S.CONFIRM_QUESTION].join(' ') : '';
 }
