@@ -594,7 +594,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
         // The list must not take the keyboard: an open menu takes keys as
         // its own type-ahead (the next letter jumps to a row), so typing
         // would stop going into the box. It still takes clicks. The same as
-        // the Console tab's completion list.
+        // the console's completion list.
         let keyboard: PanelSetBoolFn = slot(vgui.panel, IPANEL_SET_KEYBOARD_INPUT_ENABLED);
         keyboard(vgui.panel, vpanel_of(menu), 0);
         let on_command: OnCommandFn = slot(combo, FRAME_SLOT_ON_COMMAND);

@@ -46,6 +46,7 @@ import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { startFreezeWarning } from './freeze_warning.js';
 import { startSkippedDemosLine } from './skipped_demos_line.js';
+import { startGameProblemsLine } from './game_problems_line.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { isTestBatch } from './obs_test_flag.js';
 import { isTryBusy } from './watch_in_game_logic.js';
@@ -841,6 +842,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startFreezeWarning({ el: document.querySelector('#game-freeze-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startSkippedDemosLine({ el: document.querySelector('#skipped-demos-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
+  startGameProblemsLine({ el: document.querySelector('#game-problems-warning'), listen });
   initCaptureSummary(currentCaptureSetup);
   currentOnSettingsChange = onSettingsChange || null;
   currentOnStatusChange = onStatusChange || null;

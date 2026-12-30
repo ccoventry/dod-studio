@@ -300,7 +300,7 @@ pub fn poll() {
         Err(_) if engine::client_module_base().is_none() => {}
         Err(why) => {
             GAVE_UP.store(true, Ordering::Relaxed);
-            crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
+            crate::notice::warn(&format!("{NAME} not applied -- {why}"));
             unsafe { crate::debug::report(&format!("map_weather: {why}")) };
         }
     }

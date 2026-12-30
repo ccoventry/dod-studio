@@ -150,7 +150,7 @@ pub fn poll() {
         let why = "No connect command in the engine's command list -- \
                    joining a server is NOT blocked, so don't";
         unsafe { crate::debug::report(&format!("connect_guard: {why}")) };
-        crate::commands::console_notice(&format!("{why}\n"));
+        crate::notice::warn(why);
     }
 }
 
@@ -451,7 +451,7 @@ fn refuse(command: Command, argument: Option<&str>, why: &str) {
         Some(argument) => format!("{} {argument}", command.name()),
         None => command.name().to_string(),
     };
-    crate::commands::console_notice(&refusal_message(&line, why));
+    crate::notice::warn(&refusal_message(&line, why));
     unsafe { crate::debug::report(&format!("connect_guard: refused `{line}`: {why}")) };
 }
 

@@ -148,7 +148,7 @@ unsafe extern "C" fn wrapped_playdemo() {
     if let Some(name) = remember("playdemo") {
         crate::map_cfgs::before_demo(&name);
     }
-    unsafe { call_real(&REAL_PLAYDEMO) };
+    crate::hlae_recording::across_demo_command(|| unsafe { call_real(&REAL_PLAYDEMO) });
     if named {
         crate::demo_seek::demo_started(crate::demo_seek::DemoCommand::Playdemo);
         crate::forcehltv_now::other_demo_command();
@@ -159,7 +159,7 @@ unsafe extern "C" fn wrapped_viewdemo() {
     // A bare viewdemo brings a closed VCR bar back without restarting the
     // demo (or prints its usage with none loaded). With
     // ds_ui_viewdemo_in_panel it does that, so the bar can lend its slider
-    // again, and then opens the DoD Studio window on Playback.
+    // again, and then opens the DoD Studio window.
     if crate::cmd_list::args().is_empty() && crate::studio_panel::viewdemo_in_panel() {
         unsafe { call_real(&REAL_VIEWDEMO) };
         crate::studio_panel::bare_viewdemo();
@@ -185,8 +185,9 @@ unsafe extern "C" fn wrapped_viewdemo() {
     let name = remember("viewdemo");
     if let Some(name) = &name {
         crate::map_cfgs::before_demo(name);
+        crate::clip_log::viewdemo_ran();
     }
-    unsafe { call_real(&REAL_VIEWDEMO) };
+    crate::hlae_recording::across_demo_command(|| unsafe { call_real(&REAL_VIEWDEMO) });
     // The loader stops at a damaged frame without saying so to the engine:
     // watch the load (#1373).
     if let Some(name) = &name {
@@ -213,7 +214,7 @@ unsafe extern "C" fn wrapped_timedemo() {
         LAST.with(|last| *last.borrow_mut() = Last::Forgotten);
         crate::forcehltv_now::other_demo_command();
     }
-    unsafe { call_real(&REAL_TIMEDEMO) };
+    crate::hlae_recording::across_demo_command(|| unsafe { call_real(&REAL_TIMEDEMO) });
 }
 
 /// Notes the name the command was given and returns it. A bare `playdemo`

@@ -82,6 +82,22 @@ pub struct ScreenInfo {
 
 const _: () = assert!(size_of::<ScreenInfo>() == 0x214);
 
+/// The screen's width and height in pixels, or `None` before it has any. On
+/// the engine's thread.
+pub fn screen_size(e: &ClEngineFuncsPartial) -> Option<(i32, i32)> {
+    let mut screen = ScreenInfo {
+        size: size_of::<ScreenInfo>() as i32,
+        width: 0,
+        height: 0,
+        flags: 0,
+        char_height: 0,
+        char_widths: [0; 256],
+    };
+    // Safety: the engine's own call, into a struct whose size it checks.
+    unsafe { (e.pfn_get_screen_info)(&mut screen) };
+    (screen.width > 0 && screen.height > 0).then_some((screen.width, screen.height))
+}
+
 /// `gEngfuncs.pfnGetScreenInfo` (slot 12): fills `info`, whose `size` the
 /// caller sets first.
 pub type GetScreenInfoFn = unsafe extern "C" fn(info: *mut ScreenInfo) -> i32;

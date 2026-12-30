@@ -69,23 +69,23 @@ pub(super) unsafe fn update(vgui: &Vgui, frame_vp: Vpanel) {
         let text = load_strip_text(demo, highlights, crate::demo_damage::tell::strip_line());
         let page = PAGE_OBJECTS
             .iter()
-            .map(|p| vpanel_of(p.load(Ordering::Acquire) as *mut c_void))
+            .enumerate()
+            .filter(|&(index, _)| is_tab(index))
+            .map(|(_, p)| vpanel_of(p.load(Ordering::Acquire) as *mut c_void))
             .find(|&vp| vp != 0 && vgui.visible(vp));
         let Some(strip) = find(vgui, frame_vp, page) else {
             // A layout edited before the strip existed: no room to make.
             INSET.store(0, Ordering::Release);
             return;
         };
-        INSET.store(
-            if text.is_some() { LOAD_STRIP_TALL } else { 0 },
-            Ordering::Release,
-        );
+        let tall = tab_layout::enlarged(LOAD_STRIP_TALL);
+        INSET.store(if text.is_some() { tall } else { 0 }, Ordering::Release);
         if let Some(page) = page {
             if vgui.parent_of(strip) != page {
                 vgui.set_parent(strip, page);
             }
             let (_, _, wide, _) = vgui.rect(page);
-            vgui.place(strip, load_strip_bounds(wide));
+            vgui.place(strip, load_strip_bounds(wide, tall));
         }
         if vgui.visible(strip) != text.is_some() {
             vgui.set_visible(strip, text.is_some());

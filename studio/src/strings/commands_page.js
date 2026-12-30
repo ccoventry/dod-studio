@@ -169,7 +169,7 @@ const COMMANDS = {
   ds_sound_headshot_pov_louder: { title: 'Louder headshots: POV player only', what: 'With Louder headshots on, only the headshots the POV player makes play louder.', note: POV_PLAYER },
 
   // HD textures
-  ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't, unless you changed it in the game's Settings tab", note: "Walls, detail and sky change from the next map, so in Initial Commands it misses a batch's first demo. Models and sprites already loaded change after a restart." },
+  ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't", note: "Walls, detail and sky change from the next map, so in Initial Commands it misses a batch's first demo. Models and sprites already loaded change after a restart." },
   ds_hd_style: { title: 'HD style', what: 'Which HD style to use, by name. The HD Textures page lists the ones you have.', lines: ['The default style'], note: 'Changes at the same times as HD textures.' },
 
   // The game and HLAE

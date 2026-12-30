@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::game_config::saved_in_game::{self, SavedInGameRow};
 use crate::patch::{CommandRelation, CustomCommand};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,7 +24,7 @@ pub struct CfgWarningRow {
 #[serde(rename_all = "camelCase")]
 pub struct ValueSourceRow {
     pub value: String,
-    /// `config` | `exec` | `studioSettings` | `initial` | `app` | `before` | `after`
+    /// `config` | `exec` | `initial` | `app` | `before` | `after`
     pub kind: String,
     pub file: Option<String>,
     pub line: Option<usize>,
@@ -54,7 +55,6 @@ impl From<&crate::game_config::cfg_scan::StatedValue> for ValueSourceRow {
                 Some(*line),
                 None,
             ),
-            ValueSource::StudioSettings { line } => ("studioSettings", None, Some(*line), None),
             ValueSource::Initial => ("initial", None, None, None),
             ValueSource::App => ("app", None, None, None),
             ValueSource::ScheduledBefore { offset_seconds } => {
@@ -298,6 +298,11 @@ pub struct CfgReport {
     /// so anything Initial or Scheduled Commands set ends up saved in it.
     /// Advisory: the app never changes the file or its attributes.
     pub config_cfg_writable: bool,
+    /// What the in-game window's Settings tab saved before it stopped saving
+    /// (#1825) and clips now come out without: a value no command of a batch
+    /// sets anyway, and that isn't what the configs or the default give.
+    /// Advisory.
+    pub saved_in_game: Vec<SavedInGameRow>,
 }
 
 /// Whether `<game_dir>/config.cfg` exists and is not read-only. The engine's
@@ -401,6 +406,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         fatal_cvars: fatal_rows(&scan),
         renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
+        saved_in_game: saved_in_game::not_in_use(hl_exe(&request.game_path), &dir, &values.stated),
     }
 }
 
@@ -767,7 +773,6 @@ pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForVie
     let applied = applied(&input);
     let pool = stated_values(
         &scan,
-        &crate::game_config::values_view::studio_settings(&dir),
         &applied.applied_init,
         applied.user_count,
         &applied.scheduled,
@@ -804,6 +809,8 @@ struct ValueRules {
     missing_exec: Vec<String>,
     /// Renamed names in the files Initial Commands exec.
     exec_renamed: Vec<crate::game_config::cfg_scan::RenamedConsoleName>,
+    /// Every value stated for each cvar before a clip (`cfg_scan::stated_values`).
+    stated: Vec<(String, Vec<crate::game_config::cfg_scan::StatedValue>)>,
 }
 
 /// The two value rules (#216) over the configs, Initial Commands and
@@ -830,6 +837,13 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
         &scheduled,
         &execs,
     );
+    let stated = crate::game_config::cfg_scan::stated_values(
+        input.scan,
+        &applied_init,
+        user_count,
+        &scheduled,
+        &execs,
+    );
     ValueRules {
         conflicts: values
             .conflicts
@@ -843,6 +857,7 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
             .collect(),
         missing_exec,
         exec_renamed: execs.into_iter().flat_map(|e| e.renamed).collect(),
+        stated,
     }
 }
 

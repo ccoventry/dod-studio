@@ -73,6 +73,34 @@ pub(crate) fn demo_time(clock: Option<crate::demo_seek::Clock>) -> Option<f64> {
     clock.filter(|c| c.active).map(|c| c.now)
 }
 
+/// Whether a patched demo chain's batch (Seek Between Clips off) runs, which
+/// `batch.rs` knows nothing of: from the first marker it echoes to its
+/// `BATCH_COMPLETE`, a Cancel, or a `viewdemo`, which no patched chain runs
+/// (it plays through `playdemo`).
+static PATCHED_BATCH: AtomicBool = AtomicBool::new(false);
+
+/// Whether a patched demo chain's batch runs.
+pub(crate) fn patched_batch_running() -> bool {
+    PATCHED_BATCH.load(Ordering::Relaxed)
+}
+
+/// A named `viewdemo` ran: whatever patched batch was going, it is over.
+pub(crate) fn viewdemo_ran() {
+    PATCHED_BATCH.store(false, Ordering::Relaxed);
+}
+
+/// Whether a patched batch runs after the marker `label`: `None` when the
+/// marker says nothing of it. OBS starts at `AUDIO_SYNC`, before the clip's
+/// `START_RECORD`, and either one means a batch even if its `DEMO_START` was
+/// missed.
+fn patched_batch_after(label: &str, hook_batch: bool) -> Option<bool> {
+    match label.split_whitespace().next()? {
+        "DEMO_START" | "AUDIO_SYNC" | "START_RECORD" => Some(!hook_batch),
+        "BATCH_COMPLETE" => Some(false),
+        _ => None,
+    }
+}
+
 /// Counts the frame while a clip records. Runs once per frame from
 /// `commands::poll`.
 pub fn poll() {
@@ -87,6 +115,9 @@ pub(crate) fn on_marker(line: &str) {
         return;
     };
     let label = label.trim();
+    if let Some(runs) = patched_batch_after(label, crate::batch::running()) {
+        PATCHED_BATCH.store(runs, Ordering::Relaxed);
+    }
     let now = demo_time(crate::demo_seek::clock());
     let mut state = lock_or_recover(&STATE);
     let frames = FRAMES.load(Ordering::Relaxed);
@@ -105,6 +136,7 @@ pub(crate) fn on_marker(line: &str) {
 /// recording is reported now, without its stop, rather than at the next
 /// batch's first `DEMO_START` with every frame drawn in between.
 pub fn batch_stopped() {
+    PATCHED_BATCH.store(false, Ordering::Relaxed);
     let mut state = lock_or_recover(&STATE);
     let done = state.stopped(FRAMES.load(Ordering::Relaxed));
     RECORDING.store(false, Ordering::Relaxed);
@@ -415,6 +447,26 @@ mod tests {
             "CLIP_SUMMARY\tclip=1\tdemo=1/1\tdemo_clip=1/1\tframes=730\t\
              markers=START_RECORD,STOP_RECORD"
         );
+    }
+
+    /// Only the markers tell of a patched chain's batch, and OBS records from
+    /// before a clip's `START_RECORD`.
+    #[test]
+    fn a_patched_batch_lasts_from_its_first_marker_to_its_last() {
+        for marker in [
+            "DEMO_START 1 2 1",
+            "AUDIO_SYNC - Tick 8",
+            "START_RECORD - Tick 9",
+        ] {
+            assert_eq!(patched_batch_after(marker, false), Some(true), "{marker}");
+            // The hook's own batch, and Watch in Game's, which echoes no
+            // BATCH_COMPLETE: `batch::running` says when those end.
+            assert_eq!(patched_batch_after(marker, true), Some(false), "{marker}");
+        }
+        for between in ["STOP_RECORD - Tick 90", "BREADCRUMB - Tick 5000", ""] {
+            assert_eq!(patched_batch_after(between, false), None, "{between}");
+        }
+        assert_eq!(patched_batch_after("BATCH_COMPLETE", false), Some(false));
     }
 
     /// The label never names a tick, nor starts with a marker Studio acts on.

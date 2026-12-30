@@ -21,7 +21,7 @@ import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_BATCH;
 
-const LINES = ['#batch-status', '#obs-drop-rate', '#killfeed-layout-warning', '#game-freeze-warning', '#skipped-demos-warning'];
+const LINES = ['#batch-status', '#obs-drop-rate', '#killfeed-layout-warning', '#game-freeze-warning', '#skipped-demos-warning', '#game-problems-warning'];
 
 /** Sets a node's text and hides it while there is none. */
 function say(node, text) {

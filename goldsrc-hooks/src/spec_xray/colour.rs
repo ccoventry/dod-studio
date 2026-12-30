@@ -105,9 +105,9 @@ pub(crate) fn read(cvar: &Cvar, cache: &Cached, name: &str, default: &str) -> [u
     let rgb = match parse_rgb(&text) {
         Ok(rgb) => rgb,
         Err(why) => {
-            crate::commands::console_print(&format!(
-                "{name} \"{text}\": {why}; using the default \"{default}\".\n"
-            ));
+            let line = format!("{name} \"{text}\": {why}; using the default \"{default}\".");
+            crate::commands::console_print(&format!("{line}\n"));
+            crate::notice::tell(&line);
             default_rgb(default)
         }
     };

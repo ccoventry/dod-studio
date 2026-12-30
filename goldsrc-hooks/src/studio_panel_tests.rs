@@ -173,6 +173,8 @@ fn the_command_takes_1_0_or_reset() {
     assert_eq!(request(Some("highlights")), Ok(Request::Tab(STREAKS_PAGE)));
     assert_eq!(request(Some("demos")), Ok(Request::Tab(DEMOS_PAGE)));
     assert!(request(Some("2")).is_err());
+    // The tab removed by #899.
+    assert!(request(Some("studio")).is_err());
 }
 
 #[test]
@@ -189,23 +191,13 @@ fn button_commands_are_sorted_into_what_they_do() {
     assert_eq!(action("Demo_Forward"), Action::DemoForward);
     assert_eq!(action("demo_up"), Action::DemoUp);
     assert_eq!(action("reset_settings"), Action::ResetSettings);
+    assert_eq!(action("copy_settings"), Action::CopySettings);
+    assert_eq!(action("copy_saved_settings"), Action::CopySavedSettings);
     assert_eq!(action("settings_up"), Action::ScrollSettings(-1));
     assert_eq!(action("settings_down"), Action::ScrollSettings(1));
 }
 
-#[test]
-fn the_settings_tab_scrolls_between_its_top_and_its_last_row() {
-    // 22-pixel lines, a 244-pixel view of 800 pixels of rows.
-    assert_eq!(settings_scroll(0, 3, 0, 22, 244, 800), 66);
-    assert_eq!(settings_scroll(0, -3, 0, 22, 244, 800), 0);
-    assert_eq!(settings_scroll(0, 0, 1, 22, 244, 800), 222);
-    assert_eq!(settings_scroll(500, 0, 1, 22, 244, 800), 556);
-    assert_eq!(settings_scroll(556, 3, 0, 22, 244, 800), 556);
-    // A window tall enough for every row doesn't scroll.
-    assert_eq!(settings_scroll(100, 3, 1, 22, 900, 800), 0);
-}
-
-/// Every Playback tab button that moves the demo is refused during a
+/// Every playback strip button that moves the demo is refused during a
 /// review (#826); the decals and "use this tab" buttons are not.
 #[test]
 fn a_review_refuses_the_playback_buttons_that_move_the_demo() {
@@ -255,21 +247,10 @@ fn the_loading_strip_keeps_a_damaged_demos_line() {
 
 #[test]
 fn the_loading_strip_sits_above_the_controls_it_pushes_down() {
-    let (x, y, w, h) = load_strip_bounds(540);
+    let (x, y, w, h) = load_strip_bounds(540, LOAD_STRIP_TALL);
     assert_eq!((x, w), (8, 524));
     assert!(y >= 0 && y + h <= LOAD_STRIP_TALL);
-    assert!(load_strip_bounds(4).2 >= 1);
-}
-
-#[test]
-fn the_tab_strip_fills_the_client_area_inside_a_margin() {
-    assert_eq!(
-        sheet_bounds((2, 28, 516, 210)),
-        (6, 32, 508, 202 - HELP_TALL)
-    );
-    // Never inverted, however small the window gets.
-    let tiny = sheet_bounds((0, 0, 3, 3));
-    assert!(tiny.2 >= 1 && tiny.3 >= 1);
+    assert!(load_strip_bounds(4, LOAD_STRIP_TALL).2 >= 1);
 }
 
 #[test]
@@ -281,7 +262,7 @@ fn every_default_layout_is_built_in_and_names_its_own_file() {
         assert_eq!(path, format!("{RES_DIR}/{}", page.res.1));
         assert!(page.res.2.starts_with(&format!("\"{path}\"")), "{path}");
     }
-    // The Playback tab carries every VCR button.
+    // The playback strip carries every VCR button.
     for command in [
         "start", "slower", "stepb", "pause", "play", "stepf", "faster", "end", "stop",
     ] {
@@ -289,17 +270,117 @@ fn every_default_layout_is_built_in_and_names_its_own_file() {
             PAGES[0]
                 .res
                 .2
-                .contains(&format!("\"Command\"\t\t\"{command}\"")),
+                .contains(&format!("\"Command\"\t\t\"vcr {command}\"")),
             "{command}"
         );
     }
+}
+
+/// The bar acts on a press of a button it lent and our strip hears it too: the
+/// strip's own buttons say `vcr`, so the copy is told apart (#899).
+#[test]
+fn a_lent_vcr_button_and_ours_ask_for_the_same_thing_in_two_ways() {
+    let lent: Vec<_> = LOANS.iter().filter(|l| is_vcr_button(l)).collect();
+    assert_eq!(lent.len(), 9);
+    for loan in lent {
+        assert!(
+            loan.control.eq_ignore_ascii_case(loan.slot),
+            "{}",
+            loan.slot
+        );
+        let command = loan.slot.strip_suffix("Button").unwrap();
+        assert!(is_lent_command(command), "{command}");
+        assert!(!is_lent_command(&format!("vcr {command}")), "{command}");
+        assert_eq!(action(&format!("vcr {command}")), action(command));
+        assert!(matches!(action(command), Action::Vcr(_)), "{command}");
+    }
+    // Before the bar lends any, there is no copy to hear.
+    assert!(!is_copy("play", false, Pressed::Unknown));
+    // The bar runs whatever its own button says; ours in an old layout say
+    // the bar's words, and the player's own buttons anything.
+    for command in ["play", "engine ds_demo_seek_by 5"] {
+        assert!(is_copy(command, true, Pressed::Bars), "{command}");
+        assert!(!is_copy(command, true, Pressed::Ours), "{command}");
+    }
+    assert!(is_copy("play", true, Pressed::Unknown));
+    for ours in ["vcr play", "engine ds_demo_seek_by 5", "goto"] {
+        assert!(!is_copy(ours, true, Pressed::Unknown), "{ours}");
+    }
+    assert!(!is_copy("vcr play", true, Pressed::Bars));
+    // Load and Events stay ours, and nothing but the bar's words is `vcr`'s.
+    assert!(!is_lent_command("load") && !is_lent_command("events"));
+    assert_eq!(action("vcr events"), Action::Vcr("events"));
+    assert_eq!(action("vcr quit"), Action::Own);
+}
+
+#[test]
+fn playback_and_the_console_are_in_view_on_every_tab() {
+    let tabs: Vec<_> = (0..PAGES.len())
+        .filter(|&i| is_tab(i))
+        .map(|i| PAGES[i].title.to_str().unwrap())
+        .collect();
+    assert_eq!(
+        tabs,
+        [
+            "Demos",
+            "Highlights",
+            "Settings",
+            "Commands",
+            "Review",
+            "Problems"
+        ]
+    );
+    for part in [CONSOLE_GRIP, HELP_LINE, LOAD_STRIP] {
+        assert!(WINDOW_RES.2.contains(&format!("\"{part}\"")), "{part}");
+    }
+    assert!(
+        PAGES[PLAYBACK_PAGE]
+            .res
+            .2
+            .contains(&format!("\"{}\"", demo_name::DEMO_NAME))
+    );
+}
+
+/// The strip neither wraps nor squeezes its tabs. The layouts are 536 wide.
+#[test]
+fn six_tabs_fit_the_window_with_a_count_on_the_last() {
+    assert_eq!(problems_title(0), "Problems");
+    assert_eq!(problems_title(3), "Problems (3)");
+    let tabs = (0..PAGES.len()).filter(|&i| is_tab(i));
+    let wide: i32 = tabs
+        .map(|i| match i {
+            PROBLEMS_PAGE => tab_wide(&problems_title(crate::notice::PROBLEMS_KEPT), (1, 1)),
+            i => tab_wide(PAGES[i].title.to_str().unwrap(), (1, 1)),
+        })
+        .sum();
+    assert!(wide <= 536, "{wide}");
+    assert_eq!(tab_wide("Problems (3)", (2, 1)), 188, "as the text grows");
+    assert_eq!(
+        PAGES.len() - 1,
+        PROBLEMS_PAGE,
+        "last, so no tab moves for it"
+    );
+}
+
+#[test]
+fn the_problems_tab_has_its_list_and_clear() {
+    let res = PAGES[PROBLEMS_PAGE].res.2;
+    assert!(res.contains("\"RichText\"") && res.contains("\"ProblemList\""));
+    assert!(res.contains("\"Command\"\t\t\"clear_problems\""));
+    assert_eq!(action("clear_problems"), Action::ClearProblems);
 }
 
 #[test]
 fn the_window_is_never_narrower_than_its_tabs() {
     // Tabs ending at 200 inside a sheet, in a frame 8 px wider than its
     // client area: the tabs, both margins, the border and a little slack.
-    assert_eq!(minimum_size(200, 528, 520), (200 + 8 + 8 + 8, MIN_TALL));
+    let (frame, client) = ((528, 430), (520, 400));
+    assert_eq!(
+        minimum_size(700, frame, client, 560, 440),
+        (700 + 8 + 8 + 8, 440 + 30)
+    );
+    // Nor than its layouts, which are drawn wider than few or short tabs.
+    assert_eq!(minimum_size(460, frame, client, 560, 440), (560, 440 + 30));
 }
 
 #[test]
@@ -314,6 +395,8 @@ fn every_loan_has_its_slot_on_its_tab() {
     assert_eq!(PAGES[CONSOLE_PAGE].name, c"Console");
     assert_eq!(PAGES[SETTINGS_PAGE].name, c"Settings");
     assert_eq!(PAGES[COMMANDS_PAGE].name, c"Commands");
+    assert_eq!(PAGES[REVIEW_PAGE].name, c"Review");
+    assert_eq!(PAGES[PROBLEMS_PAGE].name, c"Problems");
 }
 
 #[test]

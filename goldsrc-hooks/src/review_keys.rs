@@ -813,6 +813,22 @@ pub(crate) fn xray_word(on: bool) -> String {
     format!("{} {}", XRAY_KEY.word, if on { "on" } else { "off" })
 }
 
+/// The keys' colour on the box, DoD's HUD amber.
+pub(crate) const AMBER: (f32, f32, f32) = (1.0, 0.75, 0.25);
+/// Around the box's text.
+const BOX_PADDING: i32 = 8;
+
+/// The top edge of the box on a screen `height` tall. A fifth of the way
+/// down the left: clear of the HLTV bars at the top, the chat at the bottom
+/// left and the kill feed at the top right.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the drawing is 32-bit only")
+)]
+pub(crate) fn box_top(height: i32) -> i32 {
+    height / 5 - BOX_PADDING
+}
+
 /// Draws the box. Runs after `client.dll`'s own `HUD_Redraw`, every frame.
 ///
 /// # Safety

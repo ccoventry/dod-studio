@@ -416,10 +416,7 @@ unsafe extern "thiscall" fn on_command(this: *mut c_void, raw: *const c_char) {
     if text(raw).eq_ignore_ascii_case("load") {
         // A double-click seeks even with Go greyed out (#826).
         if crate::review_lock::locked() {
-            crate::commands::console_print(&format!(
-                "{NAME}: {}\n",
-                crate::review_lock::LOCKED_NOTE
-            ));
+            crate::notice::press_failed(NAME, crate::review_lock::LOCKED_NOTE);
             return;
         }
         // Nothing picked: Enter anywhere on the tab lands here too (the
@@ -429,7 +426,7 @@ unsafe extern "thiscall" fn on_command(this: *mut c_void, raw: *const c_char) {
             let target = unsafe { selected_value(this, TARGET_KEY) };
             let line = go_line(&secs, target.as_deref());
             if !CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l)) {
-                crate::commands::console_print(&format!("{NAME}: could not run the seek\n"));
+                crate::notice::press_failed(NAME, "could not run the seek");
             }
         }
         return;

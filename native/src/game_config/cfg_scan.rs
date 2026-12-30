@@ -167,10 +167,6 @@ pub enum ValueSource {
     /// A line in a file an Initial Command `exec`s (Seek Between Clips only:
     /// the demo filter drops the `exec` in a patched batch).
     Exec { file: PathBuf, line: usize },
-    /// A line of the in-game DoD Studio window's saved settings
-    /// (`dodstudio_ui/settings.cfg`), which the hook applies after the
-    /// configs, at the first frame (#478's values view only).
-    StudioSettings { line: usize },
     /// A Scheduled Command, `offset_seconds` before each highlight.
     ScheduledBefore { offset_seconds: f32 },
     /// A Scheduled Command, `offset_seconds` after each highlight.
@@ -189,13 +185,9 @@ impl ValueSource {
     }
 
     /// Run by every game as it starts, so an open game has certainly run it:
-    /// a config line, or one of the in-game window's saved settings. Every
-    /// other source is a capture batch's.
+    /// a config line. Every other source is a capture batch's.
     pub fn runs_at_start(&self) -> bool {
-        matches!(
-            self,
-            ValueSource::Config { .. } | ValueSource::StudioSettings { .. }
-        )
+        self.is_config()
     }
 
     pub fn is_scheduled(&self) -> bool {
@@ -314,7 +306,7 @@ pub fn value_warnings_with_execs(
     scheduled: &[ScheduledCommand],
     execs: &[InitialExec],
 ) -> ValueWarnings {
-    let pool = stated_values(scan, &[], init_commands, user_count, scheduled, execs);
+    let pool = stated_values(scan, init_commands, user_count, scheduled, execs);
     let mut out = ValueWarnings::default();
     for (cvar, values) in &pool {
         #[expect(
@@ -384,14 +376,11 @@ pub fn value_warnings_with_execs(
 /// the executed configs' lines, then Initial Commands (the user's first
 /// `user_count`, then the pipeline's own), with the settings of each file an
 /// Initial `exec` reaches (`execs`) where it stands, then the Scheduled
-/// `Before` commands in `scheduled`. `studio_settings` (`name, value, line`
-/// of the in-game window's saved settings) go between the configs and
-/// Initial Commands, where the hook applies them. Cvars in first-seen order
+/// `Before` commands in `scheduled`. Cvars in first-seen order
 /// and spelling; a renamed `ds_` name pools under the name it sets. What both
 /// value rules (#216) and the setting values view (#478) read.
 pub fn stated_values(
     scan: &CfgScan,
-    studio_settings: &[(String, String, usize)],
     init_commands: &[String],
     user_count: usize,
     scheduled: &[ScheduledCommand],
@@ -416,13 +405,6 @@ pub fn stated_values(
                 file: setting.file.clone(),
                 line: setting.line,
             },
-        );
-    }
-    for (cvar, value, line) in studio_settings {
-        add(
-            cvar,
-            value.clone(),
-            ValueSource::StudioSettings { line: *line },
         );
     }
     for (index, command) in init_commands.iter().enumerate() {

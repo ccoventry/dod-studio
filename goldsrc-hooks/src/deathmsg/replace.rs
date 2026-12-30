@@ -492,8 +492,20 @@ static RULES: Mutex<Vec<Rule>> = Mutex::new(Vec::new());
 static LIVE: AtomicPtr<Vec<Rule>> = AtomicPtr::new(std::ptr::null_mut());
 
 /// One bit per rule (the first 64) that has already said a player it names
-/// isn't in the demo, so each says it once. Cleared by every change.
+/// isn't in the demo, so each says it once a demo. Cleared by every change.
 static UNRESOLVED_SAID: AtomicU64 = AtomicU64::new(0);
+/// The play [`UNRESOLVED_SAID`] is about.
+static UNRESOLVED_PLAY: AtomicU64 = AtomicU64::new(0);
+
+/// Whether rule `n` has yet to say that its player isn't in the demo of the
+/// play numbered `play`; `said` has a bit for each that has, in `of`'s play.
+fn first_in_play(said: &AtomicU64, of: &AtomicU64, n: usize, play: u64) -> bool {
+    if of.swap(play, Ordering::Relaxed) != play {
+        said.store(0, Ordering::Relaxed);
+    }
+    let bit = 1u64 << n.min(63);
+    said.fetch_or(bit, Ordering::Relaxed) & bit == 0
+}
 
 fn publish(rules: &[Rule]) {
     let fresh = if rules.is_empty() {
@@ -595,11 +607,14 @@ pub(super) fn apply(rules: &[Rule], bytes: [u8; 3]) -> Outcome {
             WEAPON_SPRITES.get(out[2] as usize).unwrap_or(&"?"),
         ),
         Outcome::Unresolved(n, who) => {
-            let bit = 1u64 << n.min(63);
-            if UNRESOLVED_SAID.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
-                crate::commands::console_notice(&format!(
-                    "{who} isn't in this demo, so the kill feed shows {k} -> {v} as recorded ({COMMAND} replace rule {})\n",
-                    n + 1
+            if first_in_play(&UNRESOLVED_SAID, &UNRESOLVED_PLAY, n, super::this_play()) {
+                let demo = crate::demo_reload::current_demo();
+                crate::notice::warn(crate::notice::Said::of_demo(
+                    demo.as_deref(),
+                    &format!(
+                        "{who} isn't in this demo, so the kill feed shows {k} -> {v} as recorded ({COMMAND} replace rule {})",
+                        n + 1
+                    ),
                 ));
             }
             format!(

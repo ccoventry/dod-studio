@@ -17,7 +17,7 @@ ds_hud_crosshair_scale 2
 - **In the console:** type the line. A name alone shows its value now.
 - **In Studio:** add the line to Initial Commands, and every capture batch runs it.
 - **In a config of yours:** a line in `autoexec.cfg` runs when the game starts.
-- **In the game:** the DoD Studio window's Settings tab has most of them. A click there is saved for next time, and wins over `autoexec.cfg`.
+- **In the game:** the DoD Studio window's Settings tab has most of them. A click there lasts until the game closes. **Copy as commands** copies your changes, for `autoexec.cfg` or Initial Commands.
 
 Settings you type aren't saved: the game forgets them when it closes. The rest are commands that do something once, like `ds_map_clear_decals`.
 

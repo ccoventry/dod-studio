@@ -723,6 +723,73 @@ fn a_freeze_before_the_first_marker_leaves_the_never_started_check_on() {
     assert!(reason.starts_with("the demo never started"), "{reason}");
 }
 
+/// A problem the hook met (#1602) is as little a marker of the batch's as a
+/// freeze: one said before the first leaves the check on for a demo that
+/// never starts, and one said later leaves OBS mode's stall clock alone.
+#[test]
+fn a_game_problem_is_no_marker_of_the_batchs() {
+    let problem = || echoed("[dod-studio] GAME_PROBLEM\tSpray a.png not used");
+    let rig = Rig::new("watch_pass_problem_first");
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(true, &procs);
+    rig.markers.send(problem()).unwrap();
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.clock, MarkerClock::default());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::GameProblem(_))
+    ));
+
+    rig.markers
+        .send(echoed("[dod-studio] DEMO_START 1 1 1"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    let before = watch.clock;
+    assert!(before.last_marker_at.is_some());
+    std::thread::sleep(Duration::from_millis(5));
+    rig.markers.send(problem()).unwrap();
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.clock, before);
+}
+
+/// A problem said while an open game runs this batch's early lines, or in the
+/// half minute before, is this batch's to tell of, before the echo and
+/// behind lines a stop drops (#1602).
+#[test]
+fn a_game_problem_before_the_open_games_echo_reaches_the_listener() {
+    let problem = "[dod-studio] GAME_PROBLEM\tSpray a.png not used";
+    let rig = Rig::new("watch_pass_problem_before_echo");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    rig.markers.send(piped(problem)).unwrap();
+    rig.markers.send(piped(&own)).unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::GameProblem(_))
+    ));
+    assert!(rig.events.try_recv().is_err());
+
+    let mut stopped = waiting_on_echo(&rig, &procs);
+    start_sent(&mut stopped, Duration::ZERO);
+    for line in ["[dod-studio] DEMO_START 1 1 3", problem] {
+        rig.markers.send(piped(line)).unwrap();
+    }
+    super::super::send_this_batchs_late_markers(&rig.tx, &mut stopped, &rig.marker_rx);
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::GameProblem(_))
+    ));
+    assert!(rig.events.try_recv().is_err(), "DEMO_START was dropped");
+}
+
 /// In OBS mode a freeze and its end (#2388) leave the stall clock as it
 /// was: the 5-minute deadline counts from the batch's last real marker, and
 /// the gap to a freeze line doesn't widen it.

@@ -13,7 +13,7 @@ ds_demo_show_load_progress 0
 
 ## Good to know
 
-- The DoD Studio window's Playback tab shows this too, so it's for when `ds_ui_viewdemo_in_panel` is `0`.
+- The DoD Studio window shows this too, so it's for when `ds_ui_viewdemo_in_panel` is `0`.
 - Shows only when DoD Studio started the game.
 
 ## Related

@@ -82,12 +82,13 @@ pub fn poll() {
     install();
     if LOOKS_LEFT.load(Ordering::Relaxed) != 0 && LOOKS_LEFT.fetch_sub(1, Ordering::Relaxed) == 1 {
         unsafe { crate::debug::report(&format!("restart_guard: {NOT_GUARDED} (#2354)")) };
-        crate::commands::console_notice(&format!("{NOT_GUARDED}\n"));
+        crate::notice::warn(NOT_GUARDED);
     }
 }
 
 /// `_restart` runs this instead of the engine's handler.
 unsafe extern "C" fn refused() {
+    // The console alone: it comes up below.
     crate::commands::console_notice(&format!("{NOTE}\n"));
     unsafe { crate::debug::report("restart_guard: refused _restart (#2354)") };
     crate::studio_panel::show_console();

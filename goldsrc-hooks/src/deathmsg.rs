@@ -66,7 +66,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU8;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::console_tokens::rejoin_colons;
 use crate::detour;
@@ -241,9 +241,15 @@ static BLOCK: Mutex<BlockList> = Mutex::new(BlockList {
     allow_list: false,
 });
 
-/// Whether `self` has already said it matches nobody in this HLTV demo. Reset
-/// by every `block`, so each new list says it once.
-static SELF_IN_HLTV_REPORTED: AtomicBool = AtomicBool::new(false);
+/// The play ([`this_play`]) in which `self` last said it matches nobody in an
+/// HLTV demo, so each demo says it once. 0, which is no play, after every
+/// `block`, so each new list says it again.
+static SELF_IN_HLTV_REPORTED: AtomicU64 = AtomicU64::new(0);
+
+/// The number of the demo play going on, from 1.
+fn this_play() -> u64 {
+    crate::demo_locate::plays() + 1
+}
 
 #[derive(Clone, Default)]
 struct BlockList {
@@ -400,12 +406,13 @@ impl BlockList {
         let hltv = is_hltv();
         if hltv
             && self.players.contains(&Player::OwnPov)
-            && !SELF_IN_HLTV_REPORTED.swap(true, Ordering::Relaxed)
+            && SELF_IN_HLTV_REPORTED.swap(this_play(), Ordering::Relaxed) != this_play()
         {
             let note = format!(
                 "{COMMAND}'s `self` matches nobody here -- an HLTV demo has no recording player"
             );
-            crate::commands::console_notice(&format!("{note}\n"));
+            let demo = crate::demo_reload::current_demo();
+            crate::notice::warn(crate::notice::Said::of_demo(demo.as_deref(), &note));
             unsafe { crate::debug::report(&note) };
         }
         self.blocks(&resolve(killer, hltv), &resolve(victim, hltv))
@@ -1472,7 +1479,7 @@ fn dispatch(argv: &[String]) -> String {
                 list.players = players;
                 list.allow_list = allow_list;
             }
-            SELF_IN_HLTV_REPORTED.store(false, Ordering::Relaxed);
+            SELF_IN_HLTV_REPORTED.store(0, Ordering::Relaxed);
             HOOK_WANTED.store(true, Ordering::Relaxed);
             install_hook();
             status()

@@ -112,10 +112,12 @@ pub(super) unsafe fn update(vgui: &Vgui) {
             match open(vgui) {
                 Ok(note) => trace(&note),
                 Err(why) => {
-                    crate::commands::console_print(&format!(
-                        "{}: the kill range and note form: {why}\n",
+                    let line = format!(
+                        "{}: the kill range and note form: {why}",
                         crate::review::NAME
-                    ));
+                    );
+                    crate::commands::console_print(&format!("{line}\n"));
+                    crate::notice::note(&line);
                     trace(&format!("not opened: {why}"));
                 }
             }
@@ -164,8 +166,8 @@ unsafe fn reason_to_close(vgui: &Vgui, vp: Vpanel) -> Option<&'static str> {
             return Some("the review moved to another highlight");
         }
         if crate::review_form::demo_load_ended(demo_playing()) {
-            crate::commands::console_notice(
-                "Closed the kill range and note form without saving: a demo load ended its highlight's clip\n",
+            crate::notice::warn(
+                "Closed the kill range and note form without saving: a demo load ended its highlight's clip",
             );
             return Some("a demo load ended its highlight's clip");
         }
@@ -212,7 +214,7 @@ unsafe fn form(vgui: &Vgui) -> Option<(*mut c_void, Vpanel)> {
 
 /// The top of the panel chain GameUI hangs from (`StaticPanel`), which stays
 /// shown with the menu closed.
-unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
+pub(super) unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
     unsafe {
         let mut panel = vpanel_of(base_panel(vgui)?);
         for _ in 0..32 {
@@ -286,14 +288,11 @@ fn laid_out_controls() -> impl Iterator<Item = &'static str> {
 }
 
 /// Grows the new form and its controls with the font on a GameUI that
-/// scales its font with the screen (`review_form::layout_scale`): the layout
+/// scales its font with the screen (`text_scale::layout_scale`): the layout
 /// file's sizes are the pre-Anniversary font's.
 unsafe fn scale_layout(vgui: &Vgui, vp: Vpanel) {
     unsafe {
-        let Ok((_, build)) = gameui() else { return };
-        let Ok(root) = root(vgui) else { return };
-        let (_, _, _, screen_tall) = vgui.rect(root);
-        let scale = crate::review_form::layout_scale(screen_tall, build.font_scales_with_screen);
+        let scale = text_scale::text_scale(vgui);
         if scale == (1, 1) {
             return;
         }

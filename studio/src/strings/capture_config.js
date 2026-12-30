@@ -561,8 +561,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     sourceConfig: (file, line) => `${file}, line ${line}`,
     sourceExec: (file, line) => `${file}, line ${line}, run by Initial Commands`,
     SOURCE_INITIAL: 'Initial Commands',
-    // The in-game DoD Studio window's saved settings (dodstudio_ui/settings.cfg, #478).
-    sourceStudioSettings: (line) => `DoD Studio's in-game settings, line ${line}`,
     sourceApp: (setting) => `DoD Studio, from ${setting}`,
     sourceBefore: (secs) => `Scheduled, ${secs} s before`,
     sourceAfter: (secs) => `Scheduled, ${secs} s after`,
@@ -657,6 +655,13 @@ export const CAPTURE_CONFIG_STRINGS = {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;
     },
+    // #1825: the in-game window's Settings tab saved these until it became
+    // try-only. "Copy old settings" is the tab's own button
+    // (goldsrc-hooks/ui/Settings.res).
+    SAVED_IN_GAME_TITLE: "Settings you saved in the game's Settings tab are no longer used:",
+    SAVED_IN_GAME_ADVICE:
+      "That tab only tries settings now, so your configs and the commands here decide how a clip looks. To keep one, add it to Initial Commands, to autoexec.cfg or to a config of your own that one of your configs runs (not config.cfg: the game rewrites it as it closes). If config.cfg or a config it runs, such as movie.cfg, sets it too, change it there: they run after autoexec.cfg. The tab's Copy old settings button copies them as commands, and then this list goes away. DoD Studio doesn't delete them.",
+    savedInGameRow: (cvar, value) => `${cvar} ${value}`,
     // #679: the engine's filter for commands a demo carries.
     FILTERED_TITLE: 'The game drops these commands without running them:',
     FILTERED_ADVICE:
@@ -703,6 +708,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),
     LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not recorded yet have no takes. The activity log has the hook's own words.",
     MORE: 'More demos were skipped: each is listed under the status line on the Capture page.',
+  },
+  // ── game_problems_line.js: problems the hook met in the game (#1602) ───
+  GAME_PROBLEMS: {
+    line: (text) => `In the game: ${text}`,
+    more: (count) => `And ${count} more, in the activity log.`,
+    LINE_TITLE: 'The hook DLL said so while the batch ran. It keeps these off the game\'s screen during a batch, so none is in a clip.',
   },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
   CRASH_MAPS: {

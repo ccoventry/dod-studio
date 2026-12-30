@@ -86,6 +86,7 @@ ds_ui_remember_layout	=1
 ds_ui_resizable_windows	=1
 ds_ui_review_info	=1
 ds_ui_review_keys	=1
+ds_ui_show_problems	=0
 ds_ui_viewdemo_in_panel	=1
 ds_view_fix_dark_sprites	=1
 ds_view_follow_cl_bob	=0

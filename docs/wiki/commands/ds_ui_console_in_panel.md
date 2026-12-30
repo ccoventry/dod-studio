@@ -1,6 +1,6 @@
 # The console key opens the DoD Studio window
 
-The console key opens the DoD Studio window on its Console tab.
+The console key opens the DoD Studio window, which has the console along the bottom.
 
 Turn it off:
 

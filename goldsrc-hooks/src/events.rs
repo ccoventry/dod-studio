@@ -22,6 +22,8 @@
 //! the queue to it one line at a time. Lines queued before Studio connects
 //! are kept and sent on connect, and a line that fails to write is sent again
 //! after the next connect, so a slow or reconnecting Studio misses nothing.
+//! The exception is a problem (`GAME_PROBLEM`, #1602): it is dropped when its
+//! reader goes, since the next reader's batch has nothing to do with it.
 //! While nothing is being written the thread checks every half second whether
 //! the reader has gone, and lets it go, so the next reader (the next batch's,
 //! in a game left open, #725) connects at once.
@@ -213,6 +215,12 @@ pub fn studio_connected() -> bool {
     server::CONNECTED.load(Ordering::Relaxed)
 }
 
+/// Whether the hook sees the pipeline's markers: `echo` is wrapped. It isn't
+/// with `GOLDSRC_HOOKS_EVENTS=0`, or when the engine's list has no `echo`.
+pub(crate) fn markers_seen() -> bool {
+    WRAPPED.load(Ordering::Relaxed)
+}
+
 /// Whether markers go to Studio over the events pipe at all (`echo` is
 /// wrapped and the pipe is served), so [`studio_connected`] means something.
 /// When it isn't, Studio reads `qconsole.log` and nothing here can tell
@@ -243,10 +251,10 @@ mod server {
     /// Whether a reader is connected right now.
     pub static CONNECTED: AtomicBool = AtomicBool::new(false);
 
-    #[cfg(all(test, target_arch = "x86"))]
-    pub(super) use imp::make_pipe;
     #[cfg(target_arch = "x86")]
     pub(super) use imp::serve;
+    #[cfg(all(test, target_arch = "x86"))]
+    pub(super) use imp::{keep_markers, make_pipe};
 
     #[cfg(target_arch = "x86")]
     mod imp {
@@ -309,6 +317,19 @@ mod server {
             })
         }
 
+        /// Once a reader has gone: `queued`, sent as if to it, joins what
+        /// waits in `retry` for the next, all but the problems, which that
+        /// one's batch has nothing to do with (#1602). How many were dropped.
+        pub fn keep_markers(
+            retry: &mut VecDeque<String>,
+            queued: impl Iterator<Item = String>,
+        ) -> usize {
+            retry.extend(queued);
+            let all = retry.len();
+            retry.retain(|line| !crate::notice::is_problem_line(line));
+            all - retry.len()
+        }
+
         /// One reader at a time: accept, write the backlog and then every
         /// new line until a write fails or the reader is seen gone, repeat,
         /// on one pipe instance that stays for the game's life. Closing it
@@ -362,6 +383,8 @@ mod server {
                         }
                     }
                     CONNECTED.store(false, Ordering::Relaxed);
+                    let dropped = keep_markers(&mut retry, receiver.try_iter());
+                    PENDING.fetch_sub(dropped, Ordering::AcqRel);
                     unsafe { crate::debug::report("events: Studio disconnected") };
                 }
                 // Safety: our own handle; frees the instance for the next
@@ -462,12 +485,34 @@ mod tests {
             "[dod-studio] DEMO_START 1 1 1"
         );
         drop(lines);
+        // Sent before the hook knows the reader has gone, and not kept for
+        // the next one (#1602).
+        send("[dod-studio] GAME_PROBLEM\tSpray a.png not used");
         let started = Instant::now();
-        while studio_connected() {
-            assert!(started.elapsed() < Duration::from_secs(2), "never let go");
+        while studio_connected() || PENDING.load(Ordering::Acquire) != 0 {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "never let go, or something left over"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(PENDING.load(Ordering::Acquire), 0, "nothing left over");
+    }
+
+    /// Markers wait for the next reader in order; a problem doesn't.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_problem_is_not_kept_for_the_next_reader() {
+        let line = |text: &str| wire_line(text).unwrap();
+        let mut retry = std::collections::VecDeque::from([
+            line("GAME_PROBLEM\ta"),
+            line("STOP_RECORD - Tick 9"),
+        ]);
+        let queued = [line("GAME_PROBLEM\tb"), line("BATCH_COMPLETE")];
+        assert_eq!(server::keep_markers(&mut retry, queued.into_iter()), 2);
+        assert_eq!(
+            retry,
+            [line("STOP_RECORD - Tick 9"), line("BATCH_COMPLETE")]
+        );
     }
 
     /// A name something else made first is not shared (#2265). The

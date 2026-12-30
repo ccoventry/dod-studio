@@ -484,6 +484,11 @@ pub fn poll() {
     crate::events::poll();
     // Only until +map is wrapped (#1441).
     crate::pov_map_keys::poll();
+    // Wraps HLAE's recording commands, and sees a demo close on one (#897).
+    crate::hlae_recording::poll();
+    // After it: how long ago something was last captured (#1602).
+    crate::capturing::poll();
+    crate::notice::poll();
     crate::batch_end::poll();
     texture_hires::poll_hd();
     texture_hires::poll_map();

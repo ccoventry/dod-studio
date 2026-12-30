@@ -153,7 +153,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs, and to 902 by the keys' places on the
     // player's own keyboard (#1799), which are review_key_places.rs's.
-    ("goldsrc-hooks/src/review_keys.rs", 902),
+    // Raised from 902 to 914 by #1602: the box's top edge and colour, which
+    // the problem notices keep clear of and share (12 lines).
+    ("goldsrc-hooks/src/review_keys.rs", 914),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
@@ -166,7 +168,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1114 to 1137 by #1765: a phase between a demo's load and
     // its schedule, for its recorded frames; the wait itself is in
     // batch/recorded_frames.rs.
-    ("goldsrc-hooks/src/batch.rs", 1137),
+    // Raised from 1137 to 1152 by #1602: `problem` beside `notice`, for what
+    // a batch lost, listed on the Problems tab with its demo (15 lines).
+    ("goldsrc-hooks/src/batch.rs", 1152),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),

@@ -444,20 +444,18 @@ pub(super) fn viewdemo_row_line(row: &str) -> Result<String, String> {
         return Err("the row has no demo name".to_string());
     }
     if name.contains('"') || name.chars().any(char::is_control) {
-        return Err(format!(
-            "{} has a quote or a line break in its name, which viewdemo can't take",
-            name.escape_debug()
-        ));
+        return Err("its name has a quote or a line break, which viewdemo can't take".to_string());
     }
     if !name.is_ascii() {
-        return Err(format!(
-            "{name} has a character viewdemo can't open (letters, digits and punctuation without accents only)"
-        ));
+        return Err(
+            "its path has a character viewdemo can't open (letters, digits and punctuation without accents only)"
+                .to_string(),
+        );
     }
     let max = crate::review_load::MAX_DEMO_ARG;
     if name.len() > max {
         return Err(format!(
-            "{name} has too long a path for viewdemo ({} characters, {max} at most)",
+            "its path is too long for viewdemo ({} characters, {max} at most)",
             name.len()
         ));
     }

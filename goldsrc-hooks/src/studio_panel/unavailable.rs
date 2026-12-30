@@ -5,7 +5,7 @@
 //! console up and `viewdemo` the stock VCR bar. The reason is said once, in
 //! the console and the hook log, not at every key press (#1567). The console
 //! is hidden only once the window is known to open, and shown again if the
-//! Console tab still fails, so the key never leaves a player without one.
+//! window still fails, so the key never leaves a player without one.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 static TIMES: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
-    /// The last reason the Console tab failed after the console was hidden,
+    /// The last reason the window failed to open after the console was hidden,
     /// as logged: a failure that repeats at every press is said once.
     static LAST_BACK: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -63,6 +63,7 @@ pub(super) fn note(way: &str, why: &str, reply: bool) -> Said {
     if let Said::First(line) = &said {
         if !reply {
             crate::commands::console_notice(&first_line(line, false));
+            crate::notice::tell(line);
         }
         // Safety: the hook log's own writer, from the engine's thread.
         unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
@@ -73,7 +74,7 @@ pub(super) fn note(way: &str, why: &str, reply: bool) -> Said {
 /// What the console key did with the game's console window.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ConsoleKey {
-    /// Hidden, and the Console tab opened in its place.
+    /// Hidden, and our window opened in its place.
     Tab(String),
     /// Never hidden: the window can't open on this install.
     KeptStock(String),
@@ -81,11 +82,11 @@ pub(super) enum ConsoleKey {
     StockBack(String),
 }
 
-/// The console key's swap of the game's console window for the Console tab.
+/// The console key's swap of the game's console window for ours.
 /// `lasting` is why the window can't open this session, if it can't;
 /// `set_stock_visible` shows or hides the console window and `open_tab`
-/// opens the Console tab. The stock console is hidden only to be replaced,
-/// and comes back when the tab doesn't open: the key never leaves the player
+/// opens our window. The stock console is hidden only to be replaced,
+/// and comes back when the window doesn't open: the key never leaves the player
 /// without a console.
 pub(super) fn console_key(
     lasting: Option<String>,
@@ -115,14 +116,14 @@ fn new_reason(last: &mut Option<String>, why: &str) -> bool {
     true
 }
 
-/// What [`note_back`] says when the Console tab failed for `why`.
+/// What [`note_back`] says when the window failed to open for `why`.
 fn back_line(why: &str) -> String {
     format!(
-        "The console key could not open the Console tab, so the game's own console stays up -- {why}"
+        "The console key could not open the DoD Studio window, so the game's own console stays up -- {why}"
     )
 }
 
-/// Prints and logs why the Console tab failed after the console was hidden
+/// Prints and logs why the window failed to open after the console was hidden
 /// ([`ConsoleKey::StockBack`]), unless it is the reason said last time.
 pub(super) fn note_back(why: &str) {
     let fresh = LAST_BACK.with(|last| {
@@ -133,7 +134,7 @@ pub(super) fn note_back(why: &str) {
         return;
     }
     let line = back_line(why);
-    crate::commands::console_notice(&format!("{line}\n"));
+    crate::notice::warn(&line);
     // Safety: the hook log's own writer, from the engine's thread.
     unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
 }
@@ -211,7 +212,7 @@ mod tests {
     fn the_console_key_lines_open_with_a_capital() {
         let back = back_line("no menu");
         assert!(
-            back.starts_with("The console key could not open the Console tab"),
+            back.starts_with("The console key could not open the DoD Studio window"),
             "{back}"
         );
     }

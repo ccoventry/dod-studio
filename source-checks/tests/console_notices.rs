@@ -3,11 +3,12 @@
 //! owner's rule, `goldsrc-hooks/README.md`, "Console lines"). The tag is added
 //! in one place, `commands::console_notice`, so it can't be forgotten in a
 //! line, only in a call: in the files below every console line is a notice,
-//! so their shipped code may print only through `console_notice`. Files that
-//! print both notices and replies (`batch.rs`, `review.rs`, a setting's
-//! "not applied" next to its usage) keep a named helper for each and are left
-//! to review: telling which a line is needs a reader. Every print goes
-//! through `commands.rs` either way, which alone calls the engine's
+//! so their shipped code may print only through `console_notice`, or
+//! `notice::warn`, which calls it and lists the line on the Problems tab too
+//! (#1602). Files that print both notices and replies (`batch.rs`, `review.rs`,
+//! a setting's "not applied" next to its usage) keep a named helper for each
+//! and are left to review: telling which a line is needs a reader. Every print
+//! goes through `commands.rs` either way, which alone calls the engine's
 //! `pfn_console_print`. Reads the sources as text, without comments and
 //! strings, so it runs in the fast `Source checks` CI job.
 
@@ -40,7 +41,8 @@ const NOTICE_ONLY: &[&str] = &[
 const OWNER: &str = "goldsrc-hooks/src/commands.rs";
 
 const RAW: &str = "console_print(";
-const NOTICE: &str = "console_notice(";
+/// The two ways to print a notice.
+const NOTICES: [&str; 2] = ["console_notice(", "notice::warn("];
 const ENGINE_PRINT: &str = "pfn_console_print";
 
 /// What `rel`'s shipped code does that it may not: an untagged print in a
@@ -74,7 +76,8 @@ fn own_notices_go_through_console_notice() {
         .collect();
     assert!(
         offenders.is_empty(),
-        "print a notice with crate::commands::console_notice, which tags it [DoD Studio], in: {}\n\
+        "print a notice with crate::commands::console_notice, which tags it [DoD Studio], \
+         or a problem with crate::notice::warn, in: {}\n\
          (a reply to a command the player typed goes through console_print; a file with \
          both comes off NOTICE_ONLY)",
         offenders.join("; ")
@@ -90,10 +93,15 @@ fn the_listed_files_still_print_notices() {
     for rel in NOTICE_ONLY {
         let code = non_test_code(rel, &read(&root.join(rel)));
         assert!(
-            code.contains(NOTICE),
-            "{rel} no longer calls {NOTICE}: take it off NOTICE_ONLY"
+            NOTICES.iter().any(|notice| code.contains(notice)),
+            "{rel} no longer calls any of {NOTICES:?}: take it off NOTICE_ONLY"
         );
     }
+    let warn = "goldsrc-hooks/src/notice.rs";
+    assert!(
+        non_test_code(warn, &read(&root.join(warn))).contains("commands::console_notice("),
+        "{warn}'s warn no longer prints through console_notice"
+    );
     let owner = non_test_code(OWNER, &read(&root.join(OWNER)));
     for name in ["fn console_print(", "fn console_notice(", ENGINE_PRINT] {
         assert!(

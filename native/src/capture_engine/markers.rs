@@ -5,6 +5,7 @@
 mod batch_problem;
 mod clip_summary;
 mod game_freeze;
+mod game_problem;
 mod killfeed_layout;
 
 pub use batch_problem::BatchProblem;
@@ -16,10 +17,10 @@ use crate::log_markdown;
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool, mpsc::Sender};
 
-/// Whether `label` is the hook's word that the game froze or came back
-/// (#2388): news about the game, never a sign of the batch's progress.
-pub(crate) fn is_game_freeze(label: &str) -> bool {
-    game_freeze::parse(label).is_some()
+/// Whether `label` is news about the game, never a sign of the batch's
+/// progress: a freeze or its end (#2388), or a problem the hook met (#1602).
+pub(crate) fn is_game_news(label: &str) -> bool {
+    game_freeze::parse(label).is_some() || game_problem::parse(label).is_some()
 }
 
 /// Why the hook refused to start a batch, if `label` says so.
@@ -42,7 +43,7 @@ const SIDE_NEWS: [&str; 3] = ["DEMO_DAMAGED", "DEMO_ENTITY_LIMIT", "KILLFEED_LAY
 /// progress.
 pub(super) fn is_side_news(label: &str) -> bool {
     let head = label.split('\t').next().unwrap_or_default().trim();
-    is_game_freeze(label)
+    is_game_news(label)
         || SIDE_NEWS.contains(&head)
         || head == "REVIEW"
         || head.starts_with("REVIEW_")
@@ -91,6 +92,14 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
     {
         log_markdown(&freeze.log_line());
         return Some(EngineEvent::GameFreeze(freeze));
+    }
+    // A problem the hook keeps off the game's screen while it is captured
+    // (#1602).
+    if marker.kind == MarkerKind::Other
+        && let Some(text) = game_problem::parse(&marker.label)
+    {
+        log_markdown(&crate::messages::game_problem::hook_said(text));
+        return Some(EngineEvent::GameProblem(text.to_string()));
     }
     if marker.kind == MarkerKind::Other
         && batch_problem::unknown_batch_label(&marker.label, &KNOWN_BATCH_LABELS)
@@ -354,6 +363,18 @@ mod tests {
             !activity_log().contains("does not read: `BATCH_WAITING_FOR_RECORDING`"),
             "the go-ahead wait is a known line"
         );
+    }
+
+    /// #1602: a problem the hook met reaches the listener and the activity
+    /// log in the hook's words.
+    #[test]
+    fn a_problem_in_the_game_reaches_the_listener_and_the_activity_log() {
+        let text = format!("Spray a b.png not used -- {}", probe());
+        assert!(matches!(
+            event(&format!("[dod-studio] GAME_PROBLEM\t{text}")),
+            Some(EngineEvent::GameProblem(ref got)) if *got == text
+        ));
+        assert!(activity_log().contains(&text));
     }
 
     /// #2388: the hook's word that the game froze, and that it came back,

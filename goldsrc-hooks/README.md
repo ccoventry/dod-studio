@@ -282,13 +282,15 @@ is the complete list):
   `Frame::SetSizeable`/`IsSizeable` are per-build addresses. See
   `src/window_layout.rs`.
 - **DoD Studio window** (`ds_ui_panel`): our own window in the game, a
-  GameUI `Frame` with a `PropertySheet` of tabs, like the Options window; its
-  Playback buttons drive the demo player like the VCR bar's, and the tab
-  borrows the bar's own time slider and label. By default
-  (`ds_ui_viewdemo_in_panel 1`), `viewdemo` opens it on Playback and parks
-  the bar off screen. A Console tab holds the real console's history and
-  input line, and the console key opens it (`ds_ui_console_in_panel 1`,
-  also on by default; `0` brings back the stock console). On a GameUI.dll
+  GameUI `Frame` with a `PropertySheet` of tabs, like the Options window.
+  Over the tabs, always in view, are the playback controls: the VCR bar's own
+  buttons, time slider and time label, borrowed, under the playing demo's
+  name. By default (`ds_ui_viewdemo_in_panel 1`), `viewdemo` opens the window
+  and parks the bar off screen. Under the tabs, also always in view, is the
+  console: the real one's history and input line, and a grip to give it more
+  or less of the window. The console key opens the window
+  (`ds_ui_console_in_panel 1`, also on by default; `0` brings back the stock
+  console). On a GameUI.dll
   build the window wasn't checked against it can't open, so the console key
   and `viewdemo` leave the stock console and VCR bar in use and say why once
   a session, with the DLL's timestamp and size
@@ -320,7 +322,9 @@ is the complete list):
   The DLL wraps the engine's `echo` command through its command list
   (`src/cmd_list.rs`, no per-build address). Markers queued before Studio
   connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
-  Studio then reads the log as before. See `src/events.rs` and
+  Studio then reads the log as before; the problem notices
+  (`ds_ui_show_problems`) then stay off the screen too, since a batch could go
+  unseen. See `src/events.rs` and
   `native/src/obs/pipe_tail.rs`.
 - **Setting values to Studio** (on with the command pipe): a third pipe,
   `\\.\pipe\dodstudio-hl-<pid>-cvars`, answers each connection with every
@@ -425,12 +429,27 @@ setting's new value, a button or key in the DoD Studio window) carries no
 tag, since whoever typed it knows who answers. A refusal by the review lock
 is the review's notice, whatever command it refuses (a stock one or a `ds_`
 one such as `ds_demo_seek_to`), so it is tagged: the review speaks there,
-not the command. Notices go through
-`commands::console_notice`, which adds the tag once, and replies through
-`commands::console_print`; `source-checks/tests/console_notices.rs` fails CI
-on a raw print in a file whose every line is a notice. The batch markers
-Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not
+not the command.
+
+Notices go through `commands::console_notice`, which adds the tag once, and
+replies through `commands::console_print`. A notice of a problem (something
+refused, a setting or feature that can't work, a file or demo that can't be
+used) goes through `notice::warn`, which prints it the same way, lists it on the
+DoD Studio window's Problems tab (#1602), shows it on the screen with
+`ds_ui_show_problems 1`, and tells Studio. One about a demo is given to it as
+`notice::Said::of_demo`, which puts the demo's name in front. News that needs
+nothing done stays in the console. `source-checks/tests/console_notices.rs`
+fails CI on a raw print in a file whose every line is a notice. The batch
+markers Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not
 notices and keep their own lower-case tag.
+
+A notice may not end up in a clip: whatever puts one on the screen
+(`notice.rs`, and the centre prints of `demo_damage/tell.rs`) asks
+`capturing::clear` first, and a new one does too. That is false during a
+capture batch and Watch in Game, while HLAE records or `host_framerate` is
+set, for a moment after each, and always while a capture could go unseen.
+What the player turns on to see while they play, such as the review's box and
+its keys, doesn't ask, so a recording made by hand during a review has it.
 
 ## Engine builds
 
@@ -690,13 +709,14 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 
 Each changes the picture, but fixes a fault nobody would choose rather than a
 look, so its cvar is `1` by default (docs/hook_setting_rules.md, "Stock look by default"). A
-saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
+`0` in a config still turns it off: in `autoexec.cfg` for a demo named on the
+launch line, whose map loads before `config.cfg` runs.
 
 | Module | cvar | What `1` does | Session off switch |
 | --- | --- | --- | --- |
 | `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo has the lighting every later demo has (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
 | `src/spectator_stuck_pitch.rs` | `ds_spec_fix_stuck_pitch` | An HLTV demo's first-person view no longer stays level after a POV demo that ended with its recorder dead (#1958). No code patch; `tools/verify_stuck_pitch_offsets.py`. | none |
-| `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so it is read at start-up from `settings.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
+| `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so a `0` belongs in `autoexec.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
 | `src/strafe_twitch.rs` | `ds_player_fix_model_flicker` | An HLTV demo's strafing players' models no longer flicker round for a frame (#927). | none |
 | `src/spectator_chase_pvs.rs` | `ds_spec_fix_chase_culling` | An HLTV demo's chase cameras draw the players and models the engine culled from the map's origin (#918). | `GOLDSRC_HOOKS_CHASE_PVS=0` |
 | `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |

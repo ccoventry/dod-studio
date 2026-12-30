@@ -10,8 +10,8 @@ use crate::setting::Setting;
 /// How many frames after `viewdemo` to wait for the VCR bar to appear.
 const VIEWDEMO_WAIT_FRAMES: u32 = 600;
 
-/// `ds_ui_viewdemo_in_panel 1`: `viewdemo` opens our window on the
-/// Playback tab and parks the VCR bar off screen. Not `ds_ui_panel_...`:
+/// `ds_ui_viewdemo_in_panel 1`: `viewdemo` opens our window, whose playback
+/// controls stand in for the VCR bar, and parks the bar off screen. Not `ds_ui_panel_...`:
 /// no name may be the start of another (the console's autocomplete).
 pub const VIEWDEMO_NAME: &str = console_name!("ui_viewdemo_in_panel");
 /// The cvar, or its default (on) when it could not be registered.
@@ -21,7 +21,7 @@ pub(super) static VIEWDEMO_PENDING: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
 /// `ds_ui_console_in_panel 1`: the console key (`toggleconsole`) opens our
-/// window on its Console tab instead of the console window.
+/// window, with its console, instead of the console window.
 pub const CONSOLE_NAME: &str = console_name!("ui_console_in_panel");
 /// The cvar, or its default (on) when it could not be registered.
 pub static CONSOLE_IN_PANEL: Setting = Setting::new(CONSOLE_NAME, true);
@@ -77,22 +77,26 @@ pub fn engine_toggleconsole() -> Option<usize> {
 }
 
 /// The console key. With `ds_ui_console_in_panel 1` it goes back to the
-/// game when the Console tab is showing, leaving our window open for the next
-/// ESC; otherwise it runs the engine's own `toggleconsole` (which also brings
-/// up the menu when in game) and [`poll`] then swaps the console window for
-/// our Console tab.
+/// game when our window is on screen, leaving it open for the next ESC, or to
+/// the input line at the main menu, where there is no game to go back to;
+/// otherwise it runs the engine's own `toggleconsole` (which also brings up
+/// the menu when in game) and [`poll`] then swaps the console window for ours.
 unsafe extern "C" fn wrapped_toggleconsole() {
     if console_in_panel() {
         #[cfg(target_arch = "x86")]
-        if hook::back_to_game_if_on_console() {
+        match hook::console_key() {
             // The game closes its console window its own way, which also
             // closes the menu. That also keeps ESC on the main menu from
             // bringing the stock console back.
-            unsafe {
-                crate::debug::report("studio_panel: the console key went back to the game");
-                crate::cmd_list::call_real(&REAL_TOGGLECONSOLE);
+            hook::KeyDone::BackToGame => {
+                unsafe {
+                    crate::debug::report("studio_panel: the console key went back to the game");
+                    crate::cmd_list::call_real(&REAL_TOGGLECONSOLE);
+                }
+                return;
             }
-            return;
+            hook::KeyDone::ToInputLine => return,
+            hook::KeyDone::Nothing => {}
         }
         CONSOLE_PENDING.store(VIEWDEMO_WAIT_FRAMES, Ordering::Release);
     }
@@ -100,7 +104,7 @@ unsafe extern "C" fn wrapped_toggleconsole() {
 }
 
 /// Brings the console up, so a player who isn't looking at it sees a notice
-/// just printed there: our Console tab, or the game's own console where that
+/// just printed there: our window's, or the game's own console where that
 /// is the one in use. While the menu is closed nothing shows until the next
 /// ESC, so nothing covers a game that plays or records.
 pub(crate) fn show_console() {
@@ -134,7 +138,7 @@ pub(super) enum StockConsole {
     NoMenu,
 }
 
-/// Shows the Console tab when it is the console in use (`in_panel`) and the
+/// Shows our window's console when it is the one in use (`in_panel`) and the
 /// window can open. Otherwise the game's own console, if `toggle_stock`, which
 /// says whether it ran, would open it: it closes an open one, and with the
 /// menu closed it brings that up over the game. Returns what it did, for the
@@ -154,7 +158,7 @@ fn bring_up_console(
         (false, _) => format!("{CONSOLE_NAME} is 0"),
         (true, Some(why)) => why,
         (true, None) => match open_tab() {
-            Ok(state) => return format!("on the Console tab ({state})"),
+            Ok(state) => return format!("in the DoD Studio window ({state})"),
             Err(why) => why,
         },
     };
@@ -174,8 +178,8 @@ pub(crate) fn viewdemo_in_panel() -> bool {
 
 /// Called by `demo_reload`'s `viewdemo` wrapper for a bare `viewdemo`, which
 /// on its own only prints its usage. With `ds_ui_viewdemo_in_panel 1` it
-/// opens our window on the Playback tab instead, as `viewdemo` opens the VCR
-/// bar, and returns whether it did.
+/// opens our window instead, as `viewdemo` opens the VCR bar, and returns
+/// whether it did.
 pub fn bare_viewdemo() -> bool {
     if !viewdemo_in_panel() {
         return false;
@@ -187,11 +191,14 @@ pub fn bare_viewdemo() -> bool {
             unavailable::note("viewdemo kept the game's own VCR bar", &why, false);
             return true;
         }
-        let line = match hook::open_on(PLAYBACK_PAGE, false) {
-            Ok(state) => format!("viewdemo opened the window -- {state}"),
-            Err(why) => format!("viewdemo could not open the window -- {why}"),
-        };
-        crate::commands::console_notice(&format!("{line}\n"));
+        match hook::open_on(PLAYBACK_PAGE, false) {
+            Ok(state) => {
+                crate::commands::console_notice(&format!("viewdemo opened the window -- {state}\n"))
+            }
+            Err(why) => {
+                crate::notice::warn(&format!("viewdemo could not open the window -- {why}"))
+            }
+        }
         true
     }
     #[cfg(not(target_arch = "x86"))]

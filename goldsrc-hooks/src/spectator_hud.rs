@@ -90,8 +90,9 @@ fn game_scaled(units: f32, height: i32) -> i32 {
     (height as f32 * (1.0 / 480.0) * units + 0.5) as i32
 }
 
-/// VGUI2's proportional scaling, which truncates.
-fn bar_height(height: i32) -> i32 {
+/// The top bar's height on a screen `height` tall: VGUI2's proportional
+/// scaling, which truncates.
+pub(crate) fn bar_height(height: i32) -> i32 {
     (BAR_UNITS * height as f32 / 480.0) as i32
 }
 

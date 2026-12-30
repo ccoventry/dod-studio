@@ -29,6 +29,8 @@ GameUI builds its own Load Demo window (`CDemoPlayerFileDialog`):
      `text_entry_vftable`, and its `GetStartDrawIndex` (slot 190) divides the
      box's height by `GetFontTall` (`SURFACE_GET_FONT_TALL`, from
      `deathmsg/font.rs`) of the font at `text_entry_font`, plus one.
+  28. The Problems tab's name (#1602): `PageTab@vgui2`, a tab's button, has
+     `Label`'s own `SetText` in slot `LABEL_SLOT_SET_TEXT`.
 
 Usage:
     python goldsrc-hooks/tools/verify_studio_panel.py [game-folder ...] [--build-7561 <folder>]
@@ -497,7 +499,7 @@ def verify(game, src):
           f"ProgressBar slot {set_progress} (SetProgress(float)) takes a float: {body[:3]}")
     check(ui.img.find(b"ProgressBar\0") > 0, "a .res can name the ProgressBar control")
 
-    # 16: the Playback tab's time box.
+    # 16: the playback strip's time box.
     text_vt = ui.vftable("TextEntry@vgui2")
     get_text = vwl.rust_usize(src, "TEXT_ENTRY_SLOT_GET_TEXT")
     got = ui.last_ret(ui.u32(text_vt + 4 * get_text) - ui.base)
@@ -525,6 +527,11 @@ def verify(game, src):
     set_text = vwl.rust_usize(src, "LABEL_SLOT_SET_TEXT")
     got = ui.last_ret(ui.u32(label_vt + 4 * set_text) - ui.base)
     check(got == "ret 4", f"Label's slot {set_text} (SetText(const char *)) returns with {got!r}")
+
+    # 28: the Problems tab's button is renamed through it (#1602).
+    tab_vt = ui.vftable("PageTab@vgui2")
+    check(tab_vt and ui.u32(tab_vt + 4 * set_text) == ui.u32(label_vt + 4 * set_text),
+          f"PageTab, a tab's button, inherits Label's slot {set_text} (SetText)")
 
     # #781: the Player list's hovered row is read through Label::GetText(char
     # *, int), which hands on to its TextImage; the char version converts the
@@ -600,10 +607,6 @@ def verify(game, src):
     # 13: the two IPanel slots only this window uses (the rest are #410's).
     vg = vwl.Image(build_7561.dll(game, "vgui2.dll"))
     wrapper = vg.vftable("VPanelWrapper")
-    get_active = vwl.rust_usize(src, "SHEET_SLOT_GET_ACTIVE_PAGE")
-    body = ui.body(ui.u32(sheet_vt + 4 * get_active) - ui.base, 0x10)
-    check(len(body) == 2 and body[0].startswith("mov eax, dword ptr [ecx +") and body[1] == "ret",
-          f"PropertySheet's slot {get_active} (GetActivePage) just returns a field: {body}")
     key = vwl.rust_usize(src, "PANEL_SLOT_ON_KEY_CODE_PRESSED")
     got = ui.last_ret(ui.u32(page_vt + 4 * key) - ui.base)
     check(got == "ret 4", f"PropertyPage's slot {key} (OnKeyCodePressed) returns with {got!r}")

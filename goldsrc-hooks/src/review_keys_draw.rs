@@ -15,7 +15,7 @@ use crate::review_key_places as places;
 const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
 const GREY: (f32, f32, f32) = (0.75, 0.75, 0.75);
 /// The keys, in DoD's HUD amber.
-const KEY: (f32, f32, f32) = (1.0, 0.75, 0.25);
+const KEY: (f32, f32, f32) = super::AMBER;
 /// A key that does nothing now, and its word (B Back on the first
 /// highlight): greyed rather than hidden, so the keys keep their places.
 const DIM: (f32, f32, f32) = (0.4, 0.4, 0.4);
@@ -37,7 +37,7 @@ const NO: (f32, f32, f32) = (1.0, 0.15, 0.15);
 const NEXT_MARK: &str = "> ";
 const NO_MARK: &str = "   ";
 #[cfg(target_arch = "x86")]
-const PADDING: i32 = 8;
+const PADDING: i32 = super::BOX_PADDING;
 #[cfg(target_arch = "x86")]
 const GAP: i32 = 4;
 /// Between two keys on a key line.
@@ -265,23 +265,14 @@ pub(super) unsafe fn panel(panel: &Panel) {
     let Some(e) = crate::engine::engfuncs() else {
         return;
     };
-    let mut info = crate::engine::ScreenInfo {
-        size: size_of::<crate::engine::ScreenInfo>() as i32,
-        width: 0,
-        height: 0,
-        flags: 0,
-        char_height: 0,
-        char_widths: [0; 256],
+    let Some((screen_width, screen_height)) = crate::engine::screen_size(e) else {
+        return;
     };
     // Safety: the engine's own calls, on its thread, in a HUD draw.
     unsafe {
-        (e.pfn_get_screen_info)(&mut info);
-        if info.width <= 0 || info.height <= 0 {
-            return;
-        }
-        let x = info.width / 40;
+        let x = screen_width / 40;
         // The box keeps the same margin on the right as on the left.
-        let max = info.width - 2 * (x + PADDING);
+        let max = screen_width - 2 * (x + PADDING);
         let lines = fit_keys(lines(panel, places::label), max, |text| {
             let (mut w, mut h) = (0, 0);
             (e.pfn_draw_console_string_len)(text.as_ptr(), &mut w, &mut h);
@@ -308,10 +299,7 @@ pub(super) unsafe fn panel(panel: &Panel) {
         }
         let width = sizes.iter().map(|s| s.0).max().unwrap_or(0);
         let height: i32 = sizes.iter().map(|s| s.1).sum::<i32>() + GAP * (sizes.len() as i32 - 1);
-        // Left, a fifth of the way down: clear of the HLTV bars at the
-        // top, the chat at the bottom left and the kill feed at the
-        // top right.
-        let y = info.height / 5;
+        let y = super::box_top(screen_height) + PADDING;
         crate::deathmsg::fill_box(
             [
                 x - PADDING,

@@ -308,6 +308,9 @@ fn status_text() -> String {
     if let Some(hd) = crate::overview_hd::status_line() {
         lines.push(hd);
     }
+    if let Some(problems) = crate::notice::status_line() {
+        lines.push(problems);
+    }
     if let Some(icons) = crate::overview_players::status_line() {
         lines.push(icons);
     }

@@ -16,7 +16,8 @@
 //! A row is bound by its control's name, `cvar_<name>` (`studio_panel`'s
 //! `sync_settings`): a check box for an on/off setting, a dropdown for one
 //! with a few values ([`Kind::Choice`]) or the HD styles built on disk
-//! ([`Kind::Styles`]).
+//! ([`Kind::Styles`]). A change is only tried: it lasts for the session, and
+//! the player copies what is worth keeping into a config (#1825).
 
 #![cfg_attr(
     not(target_arch = "x86"),
@@ -215,7 +216,11 @@ pub const AREAS: &[Area] = &[
         title: "HUD",
         pair: false,
         rows: &[
-            check("hud_draw", "Draw the HUD", "the game's HUD."),
+            check(
+                "hud_draw",
+                "Draw the HUD",
+                "the game's HUD. The game keeps this one itself, in config.cfg, when it closes.",
+            ),
             check(
                 console_name!("hud_hide_scoreboard"),
                 "Hide the scoreboard",
@@ -516,12 +521,12 @@ pub const AREAS: &[Area] = &[
             check(
                 console_name!("ui_viewdemo_in_panel"),
                 "viewdemo opens this window",
-                "viewdemo opens this window on Playback instead of the VCR bar.",
+                "viewdemo opens this window instead of the VCR bar.",
             ),
             check(
                 console_name!("ui_console_in_panel"),
                 "The console key opens this window",
-                "the console key opens this window on the Console tab.",
+                "the console key opens this window, with its console.",
             ),
             check(
                 console_name!("ui_resizable_windows"),
@@ -562,6 +567,11 @@ pub const AREAS: &[Area] = &[
                 console_name!("ui_review_info"),
                 "Review shows which highlight",
                 "Review highlights: a box says which highlight is playing, whose and how many kills.",
+            ),
+            check(
+                console_name!("ui_show_problems"),
+                "Show problems on the game screen too",
+                "what the Problems tab lists. Keep it off to record with OBS or NVIDIA.",
             ),
         ],
     },
@@ -611,7 +621,7 @@ pub fn row(cvar: &str) -> Option<&'static Row> {
 
 /// Whether two cvar values are the same: as numbers when both are, else as
 /// text, case ignored (`8` and `8.000000` are one value).
-fn same_value(a: &str, b: &str) -> bool {
+pub(crate) fn same_value(a: &str, b: &str) -> bool {
     match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a.trim().eq_ignore_ascii_case(b.trim()),
@@ -690,11 +700,48 @@ pub fn style_choices(found: &[String], current: &str, default: &str) -> Vec<Stri
     styles
 }
 
+/// The note at the top of the tab, until a button there has something to say
+/// (`studio_panel::tried_settings`).
+pub const NOTE: &str = "Only for trying out: nothing is saved. Copy what you like.";
+/// How many characters the note's line has room for: 366 px at the 5.8 px a
+/// character the pre-Anniversary font averages (#1740).
+#[cfg(test)]
+pub const NOTE_FITS: usize = 63;
+
+/// The controls at the top of the tab and their commands (#1825): the note
+/// with its Copy button, and the line about the settings an earlier version
+/// saved with its own, which shows only while there are some.
+pub const NOTE_LABEL: &str = "Note";
+pub const COPY_COMMAND: &str = "copy_settings";
+pub const SAVED_NOTE: &str = "SavedNote";
+pub const COPY_SAVED_BUTTON: &str = "CopySavedSettingsButton";
+pub const COPY_SAVED_COMMAND: &str = "copy_saved_settings";
+
 /// The scroll buttons' names and commands.
 pub const SCROLL_UP: &str = "SettingsUp";
 pub const SCROLL_DOWN: &str = "SettingsDown";
 pub const SCROLL_UP_COMMAND: &str = "settings_up";
 pub const SCROLL_DOWN_COMMAND: &str = "settings_down";
+
+/// How far down the Settings tab is scrolled after `lines` (the wheel) and
+/// `pages` (its buttons): a page is the view less one line, so a line stays
+/// in sight across it, and the scroll stays between the top and where the
+/// last row is just in view.
+pub fn settings_scroll(
+    scroll: i32,
+    lines: i32,
+    pages: i32,
+    line: i32,
+    view: i32,
+    content: i32,
+) -> i32 {
+    let page = (view - line).max(line);
+    let most = (content - view).max(0);
+    scroll
+        .saturating_add(lines.saturating_mul(line))
+        .saturating_add(pages.saturating_mul(page))
+        .clamp(0, most)
+}
 
 /// The layout `ui/Settings.res` holds, which only the tests write: the
 /// DLL loads the file (built in, or the copy in `dodstudio_ui`).

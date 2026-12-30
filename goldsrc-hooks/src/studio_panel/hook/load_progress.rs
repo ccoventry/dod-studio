@@ -1,5 +1,7 @@
-//! The Playback tab's loading progress (#465): while `viewdemo` is still
-//! reading the demo, a label and a progress bar say how far it has got.
+//! The playback strip's loading progress (#465): while `viewdemo` is still
+//! reading the demo, a label and a progress bar say how far it has got. Only
+//! a `Playback.res` edited before #899 has those two; the tabs' own strip
+//! (`load_strip`) goes by [`demo_percent`] in every window.
 //!
 //! The demo player reads the whole file into its world before it is done
 //! ("Demo file completely loaded."), and plays and seeks only as far as it
@@ -40,13 +42,11 @@ pub(super) unsafe fn update(vgui: &Vgui) {
             return;
         }
         if shown.is_some() && percent.is_none() {
-            crate::debug::report("studio_panel: Playback tab: the demo is loaded");
+            crate::debug::report("studio_panel: playback: the demo is loaded");
         } else if let Some(p) = percent
             && shown.is_none_or(|was| p / 10 != was / 10)
         {
-            crate::debug::report(&format!(
-                "studio_panel: Playback tab: loading the demo, {p}%"
-            ));
+            crate::debug::report(&format!("studio_panel: playback: loading the demo, {p}%"));
         }
         *shown = percent;
         for name in [LABEL, BAR] {
@@ -125,7 +125,7 @@ fn loaded_span_of(path: PathBuf) -> Option<f32> {
         // directory's estimate stands for it.
         unsafe {
             crate::debug::report(&format!(
-                "studio_panel: Playback tab: the loaded-span thread did not start ({e}); showing the estimate"
+                "studio_panel: playback: the loaded-span thread did not start ({e}); showing the estimate"
             ))
         };
     }

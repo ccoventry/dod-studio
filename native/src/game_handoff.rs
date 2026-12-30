@@ -174,17 +174,19 @@ impl Sorting {
     /// was read, if the start had gone by then: the first such line starts
     /// the source's grace. True when it is the echo that opens this source.
     ///
-    /// A freeze line (`freeze`) is no line of the command order, so it is
-    /// never left out or the start of the grace. It goes on at once when the
-    /// source has held no line since the start went; behind such a line it
-    /// waits in its place, so a give-up later lets it go after it, and the
-    /// echo lets it go ahead of itself while it drops the rest. Lines held
-    /// from before the start are no clip lines of this batch's, so it need
-    /// not wait behind them, and they start no grace that would let it go.
+    /// A news line (`news`: the game froze or came back, or the hook met a
+    /// problem, [`crate::capture_engine::is_game_news`]) is no line of the
+    /// command order, so it is never left out or the start of the grace. It
+    /// goes on at once when the source has held no line since the start went;
+    /// behind such a line it waits in its place, so a give-up later lets it
+    /// go after it, and the echo lets it go ahead of itself while it drops
+    /// the rest. Lines held from before the start are no clip lines of this
+    /// batch's, so it need not wait behind them, and they start no grace that
+    /// would let it go.
     fn read(
         &mut self,
         marker: Marker,
-        freeze: bool,
+        news: bool,
         own_echo: bool,
         after_start: Option<Instant>,
         sorted: &mut Sorted,
@@ -194,11 +196,11 @@ impl Sorting {
                 sorted.markers.push(marker);
                 false
             }
-            Self::Holding { since: None, .. } if freeze => {
+            Self::Holding { since: None, .. } if news => {
                 sorted.markers.push(marker);
                 false
             }
-            Self::Holding { held, .. } if freeze => {
+            Self::Holding { held, .. } if news => {
                 held.push(marker);
                 false
             }
@@ -221,7 +223,7 @@ impl Sorting {
         matches!(self, Self::Holding { since: Some(at), .. } if at.elapsed() >= ECHO_GRACE)
     }
 
-    /// How many lines it holds, not counting freeze lines, which are never
+    /// How many lines it holds, not counting news lines, which are never
     /// dropped.
     fn held_count(&self) -> usize {
         match self {
@@ -231,28 +233,28 @@ impl Sorting {
     }
 
     /// Opens a source still holding, dropping what it held, which came before
-    /// the echo, and counting it in `left_out`. The freeze lines among it go
+    /// the echo, and counting it in `left_out`. The news lines among it go
     /// on, in order.
     fn drop_held(&mut self, sorted: &mut Sorted) {
         if let Self::Holding { held, .. } = std::mem::replace(self, Self::Open) {
             sorted.left_out += count_of_the_order(&held);
             sorted.markers.extend(
                 held.into_iter()
-                    .filter(|m| crate::capture_engine::is_game_freeze(&m.label)),
+                    .filter(|m| crate::capture_engine::is_game_news(&m.label)),
             );
         }
     }
 
-    /// Takes the freeze lines it holds, in order, and leaves the rest held.
-    fn take_freezes(&mut self) -> Vec<Marker> {
+    /// Takes the news lines it holds, in order, and leaves the rest held.
+    fn take_news(&mut self) -> Vec<Marker> {
         let Self::Holding { held, .. } = self else {
             return Vec::new();
         };
-        let (freezes, rest) = std::mem::take(held)
+        let (news, rest) = std::mem::take(held)
             .into_iter()
-            .partition(|m| crate::capture_engine::is_game_freeze(&m.label));
+            .partition(|m| crate::capture_engine::is_game_news(&m.label));
         *held = rest;
-        freezes
+        news
     }
 
     /// Opens a source still holding, its held lines going on as this batch's.
@@ -264,11 +266,11 @@ impl Sorting {
     }
 }
 
-/// How many of `held` are lines of the command order: all but the freeze
+/// How many of `held` are lines of the command order: all but the news
 /// lines, which a source holds only to keep their place.
 fn count_of_the_order(held: &[Marker]) -> usize {
     held.iter()
-        .filter(|m| !crate::capture_engine::is_game_freeze(&m.label))
+        .filter(|m| !crate::capture_engine::is_game_news(&m.label))
         .count()
 }
 
@@ -412,21 +414,23 @@ impl GameHandoff {
     /// log holds then is what the pipe skipped as already delivered
     /// ([`crate::obs::MarkerGate`]), so it must not stay held.
     ///
-    /// The hook's word that the game froze or came back (#2388,
-    /// [`crate::capture_engine::is_game_freeze`]) is no line of the command
-    /// order: its watchdog thread sends it, to the live reader only, whenever
-    /// the game stops or starts drawing. So it is never counted as left out,
-    /// dropped or the start of a source's grace (a `GAME_FROZEN` while the
-    /// game is frozen past the start would otherwise let the earlier batch's
-    /// summary back in). It goes on in the place it arrived among the lines
-    /// that go on, where Last Batch's freeze mark (#2406) reads which clip it
-    /// fell in: at once when its source has held nothing since the start
-    /// went; behind a line held since then it waits in its place, so a
-    /// give-up lets it go after it, and the echo lets it go ahead of itself
-    /// while it drops the rest. That line started the source's grace, so the
-    /// warning waits for the grace at most, and only while it runs. Lines
-    /// held from before the start hold it back not at all: the game says
-    /// nothing of this batch's clips before the start reaches it.
+    /// The hook's word that the game froze or came back (#2388), or that it
+    /// met a problem (#1602, [`crate::capture_engine::is_game_news`]), is no
+    /// line of the command order: a freeze comes from its watchdog thread
+    /// whenever the game stops or starts drawing, to the live reader only, and
+    /// a problem whenever it is met, to the live reader or one that comes
+    /// within 30 s. So it is never counted as left out, dropped or the start
+    /// of a source's grace (a `GAME_FROZEN` while the game is frozen past the
+    /// start would otherwise let the earlier batch's summary back in). It goes
+    /// on in the place it arrived among the lines that go on, where Last
+    /// Batch's freeze mark (#2406) reads which clip it fell in: at once when
+    /// its source has held nothing since the start went; behind a line held
+    /// since then it waits in its place, so a give-up lets it go after it, and
+    /// the echo lets it go ahead of itself while it drops the rest. That line
+    /// started the source's grace, so the warning waits for the grace at most,
+    /// and only while it runs. Lines held from before the start hold it back
+    /// not at all: the game says nothing of this batch's clips before the
+    /// start reaches it.
     pub fn sort(&mut self, read: impl IntoIterator<Item = Marker>) -> Sorted {
         let mut sorted = Sorted::default();
         let after_start = self.sent.map(|_| Instant::now());
@@ -458,11 +462,11 @@ impl GameHandoff {
             }
         }
         for marker in read {
-            let freeze = crate::capture_engine::is_game_freeze(&marker.label);
+            let news = crate::capture_engine::is_game_news(&marker.label);
             let own_echo = echoed_token(&marker.label) == Some(token.as_str());
             if !marker.via_pipe {
-                log.read(marker, freeze, own_echo, after_start, &mut sorted);
-            } else if pipe.read(marker, freeze, own_echo, after_start, &mut sorted) {
+                log.read(marker, news, own_echo, after_start, &mut sorted);
+            } else if pipe.read(marker, news, own_echo, after_start, &mut sorted) {
                 log.drop_held(&mut sorted);
             }
         }
@@ -471,9 +475,9 @@ impl GameHandoff {
 
     /// How many lines the sources still hold, which a stop drops: the batch
     /// is over, and inside the grace it recorded no clip whose end could be
-    /// in them. A freeze line held behind them is not counted: it is no line
+    /// in them. A news line held behind them is not counted: it is no line
     /// of an earlier batch's, and the stop sends it on
-    /// ([`Self::take_held_freezes`]).
+    /// ([`Self::take_held_news`]).
     pub fn still_held(&self) -> usize {
         match &self.ready {
             Ready::Echo { log, pipe, .. } => log.held_count() + pipe.held_count(),
@@ -481,16 +485,16 @@ impl GameHandoff {
         }
     }
 
-    /// The freeze lines the sources still hold, each source's in order, the
+    /// The news lines the sources still hold, each source's in order, the
     /// log's first, for a stop to send on: the game's word on this batch, not
     /// an earlier batch's lines, so the stop doesn't drop them with what is
     /// held ahead of them. What [`Self::still_held`] counts stays held.
-    pub fn take_held_freezes(&mut self) -> Vec<Marker> {
+    pub fn take_held_news(&mut self) -> Vec<Marker> {
         match &mut self.ready {
             Ready::Echo { log, pipe, .. } => {
-                let mut freezes = log.take_freezes();
-                freezes.extend(pipe.take_freezes());
-                freezes
+                let mut news = log.take_news();
+                news.extend(pipe.take_news());
+                news
             }
             Ready::Settle => Vec::new(),
         }
@@ -1083,13 +1087,13 @@ mod tests {
         assert!(sorted.markers.is_empty());
         let sorted = handoff.sort([marker(FROZEN, true)]);
         assert!(sorted.markers.is_empty(), "behind a held line it waits");
-        let freezes = handoff.take_held_freezes();
+        let freezes = handoff.take_held_news();
         let freezes: Vec<&str> = freezes.iter().map(|m| m.label.as_str()).collect();
         assert_eq!(freezes, [FROZEN]);
         assert_eq!(handoff.still_held(), 1, "DEMO_START is still held");
-        assert!(handoff.take_held_freezes().is_empty(), "taken once");
+        assert!(handoff.take_held_news().is_empty(), "taken once");
         let mut launched = GameHandoff::with_early(Vec::new(), Vec::new());
-        assert!(launched.take_held_freezes().is_empty());
+        assert!(launched.take_held_news().is_empty());
     }
 
     /// A launched game holds nothing of an earlier batch.

@@ -88,7 +88,7 @@ fn a_review_or_a_batch_keeps_its_demo() {
         },
     ] {
         assert!(
-            matches!(decide(&seen), Decision::Say(ref s) if s.contains("next viewdemo")),
+            matches!(decide(&seen), Decision::Problem(ref s) if s.contains("next viewdemo")),
             "{seen:?}"
         );
     }
@@ -100,6 +100,7 @@ fn an_hltv_demo_loaded_with_0_is_hltv_already() {
         spectate_only: true,
         ..pov_typed_1()
     };
+    // Nothing is wrong, so it stays off the screen (#1602).
     assert!(matches!(decide(&seen), Decision::Say(ref s) if s.contains("HLTV demo")));
 }
 

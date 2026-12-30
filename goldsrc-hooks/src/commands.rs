@@ -376,6 +376,7 @@ mod tests {
             crate::pov_map_keys::NAME,
             crate::sprite_blend::NAME,
             crate::weapon_list::NAME,
+            crate::notice::SETTING.name,
         ];
         let mut all: Vec<String> = Vec::new();
         for entry in std::fs::read_dir("src")

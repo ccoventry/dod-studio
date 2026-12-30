@@ -81,6 +81,13 @@
 //!   while a demo plays, in-eye with the watched player's rifle (#307).
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
+//! - `hlae_recording`: whether HLAE is recording a movie, from its own start
+//!   and stop commands, for `capturing`.
+//! - `capturing`: whether anything is being captured, by a batch, by hand or
+//!   at a set `host_framerate`, for whatever would draw over the game.
+//! - `notice`: what the DoD Studio window's Problems tab lists, and
+//!   `ds_ui_show_problems`, which shows it on the screen too, never while
+//!   something is captured (#1602).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
 //! - `other_desktop`: a game started on a Windows desktop of its own never
@@ -352,10 +359,12 @@ mod batch;
 mod batch_end;
 mod behind_imports;
 mod build_id;
+mod capturing;
 mod center_text;
 mod chat_position;
 mod clan_text;
 mod clip_log;
+mod clipboard;
 mod cmd_list;
 mod command_mask;
 mod commands;
@@ -417,6 +426,7 @@ mod hang;
 mod headshot_sound;
 mod hide_asset;
 mod hint_panel;
+mod hlae_recording;
 mod hlae_window;
 mod hltv_fov;
 mod hltv_messages;
@@ -446,6 +456,7 @@ mod missing_shots;
 mod msglog;
 mod nameplates;
 mod names;
+mod notice;
 mod objicons;
 mod old_name_notice;
 mod old_names;
@@ -501,6 +512,7 @@ mod scoreboard;
 mod screen_effects;
 mod server_query;
 mod setting;
+mod setting_commands;
 mod settings_tab;
 mod spec_mode_guard;
 mod spec_xray;

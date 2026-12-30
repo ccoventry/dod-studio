@@ -167,6 +167,7 @@ fn load(path: &str) {
         Ok(entries) => entries,
         Err(why) => {
             say(&why);
+            crate::notice::tell(&format!("{NAME}: {why}"));
             return;
         }
     };

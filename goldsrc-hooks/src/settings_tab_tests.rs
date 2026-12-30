@@ -1,4 +1,4 @@
-use super::layout::settings_res;
+use super::layout::{COPY_HELP, COPY_SAVED_HELP, NOTE_HELP, RESET_HELP, SAVED_HELP, settings_res};
 use super::*;
 
 const SETTINGS_RES: &str = include_str!("../ui/Settings.res");
@@ -22,6 +22,51 @@ fn the_pixel_perfect_help_fits_the_help_line() {
         line.chars().count()
     );
     assert!(row.help.contains("gl_spriteblend does nothing"), "{line}");
+}
+
+/// The same 92 characters hold for what the help line says over the controls
+/// that aren't settings.
+#[test]
+fn the_other_controls_help_fits_the_help_line() {
+    for help in [
+        NOTE_HELP,
+        COPY_HELP,
+        SAVED_HELP,
+        COPY_SAVED_HELP,
+        RESET_HELP,
+    ] {
+        assert!(
+            help.chars().count() <= 92,
+            "{} characters: {help}",
+            help.chars().count()
+        );
+    }
+}
+
+/// The same for the Problems tab and its setting (#1602).
+#[test]
+fn the_problems_help_fits_the_help_line() {
+    let setting = row(console_name!("ui_show_problems")).unwrap();
+    let mut lines = vec![format!("{}: {}", setting.cvar, setting.help)];
+    lines.extend(
+        include_str!("../ui/Problems.res")
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("\"helptext\""))
+            .map(|l| l.trim().trim_matches('"').to_string()),
+    );
+    assert_eq!(lines.len(), 4);
+    for line in lines {
+        assert!(line.chars().count() <= 92, "{line}");
+    }
+}
+
+/// The game writes `hud_draw` to `config.cfg` itself, so the note's "nothing
+/// is saved" needs the exception where the player meets it.
+#[test]
+fn the_hud_box_says_that_the_game_keeps_it() {
+    let row = row("hud_draw").unwrap();
+    assert!(row.help.contains("config.cfg"), "{}", row.help);
+    assert!(row.cvar.len() + 2 + row.help.chars().count() <= 92);
 }
 
 /// `ui/Settings.res` is [`settings_res`]'s output. Run with
@@ -144,11 +189,8 @@ fn the_opt_in_fixes_register_at_0() {
     }
 }
 
-/// #2042's fault fixes register at their saved value, whose default is
-/// `1`, so a fresh install has them on and a saved `0` is in force from
-/// the first frame (#2043 review: registered at a plain `1`, a saved `0`
-/// reached them only through the command buffer, after the first frame
-/// had read them and written the relight's calls into `hw.dll`).
+/// #2042's fault fixes register at `1`, so a fresh install has them on; a `0`
+/// in a config turns one off.
 #[test]
 fn the_fault_fixes_register_at_1() {
     let source: String = include_str!("commands/install.rs")
@@ -156,15 +198,9 @@ fn the_fault_fixes_register_at_1() {
         .filter(|c| !c.is_whitespace())
         .collect();
     for (name, spelled, _) in FAULT_FIXES {
-        let found = registration(&source, spelled, "1");
         assert!(
-            found.is_some(),
+            registration(&source, spelled, "1").is_some(),
             "install.rs does not register {name} at 1: a fault fix is on by default (#2042)"
-        );
-        assert_ne!(
-            found,
-            Some(format!("register({spelled},\"1\")")),
-            "install.rs registers {name} at a plain 1: register it at its saved value (studio_panel::start_value) so a saved 0 holds from the first frame"
         );
         assert!(
             !OPT_IN_FIXES.iter().any(|(n, _, _)| *n == name),
@@ -175,8 +211,8 @@ fn the_fault_fixes_register_at_1() {
 
 /// The dark first demo is a fault, not a look: the fix builds the first
 /// map's lightmaps from the gamma the player's own config sets, as every
-/// later map is built, so it is on without a saved value (#1933). It
-/// stays a setting, and a saved `0` still turns it off.
+/// later map is built, so it is on without being set (#1933). It stays a
+/// setting, and a `0` still turns it off.
 #[test]
 fn the_dark_first_demo_fix_is_on_by_default() {
     assert!(
@@ -184,11 +220,6 @@ fn the_dark_first_demo_fix_is_on_by_default() {
             .iter()
             .any(|(n, _, _)| *n == crate::lightmap_gamma::NAME)
     );
-    let start = crate::studio_panel::READ_AT_START
-        .iter()
-        .find(|(n, _)| *n == crate::lightmap_gamma::NAME)
-        .map(|(_, d)| *d);
-    assert_eq!(start, Some("1"));
     assert!(crate::lightmap_gamma::SETTING.on());
     let source: String = include_str!("commands/install.rs")
         .chars()
@@ -196,11 +227,10 @@ fn the_dark_first_demo_fix_is_on_by_default() {
         .collect();
     assert!(
         source.contains(
-            "letlightmap_gamma=crate::studio_panel::start_value(crate::lightmap_gamma::NAME);\
-             ifletSome(cvar)=register(crate::lightmap_gamma::NAME,&lightmap_gamma){\
+            "ifletSome(cvar)=register(crate::lightmap_gamma::NAME,\"1\"){\
              crate::lightmap_gamma::SETTING.set_cvar(cvar);"
         ),
-        "install.rs registers the dark-first-demo fix at its saved value and hands the cvar to its setting"
+        "install.rs registers the dark-first-demo fix at 1 and hands the cvar to its setting"
     );
 }
 
@@ -227,28 +257,11 @@ fn the_stuck_pitch_fix_is_on_by_default() {
     );
 }
 
-/// How install.rs registers a fix at `value`, whitespace removed: at
-/// `"<value>"`, or at its saved value (`studio_panel::start_value`) when
-/// the default `READ_AT_START` gives it is `value`. `None` when neither.
+/// How install.rs registers a fix at `value`, whitespace removed, or `None`
+/// when it doesn't.
 fn registration(source: &str, spelled: &str, value: &str) -> Option<String> {
-    let plain = format!("register({spelled},\"{value}\")");
-    if source.contains(&plain) {
-        return Some(plain);
-    }
-    let start = format!("=crate::studio_panel::start_value({spelled});");
-    let at = source.find(&start)?;
-    let var = source[..at].rsplit("let").next()?;
-    let saved = format!("register({spelled},&{var})");
-    let name = OPT_IN_FIXES
-        .iter()
-        .chain(&FAULT_FIXES)
-        .find(|(_, s, _)| *s == spelled)
-        .map(|(n, _, _)| *n)?;
-    let default = crate::studio_panel::READ_AT_START
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, d)| *d)?;
-    (default == value && source.contains(&saved)).then_some(saved)
+    let call = format!("register({spelled},\"{value}\")");
+    source.contains(&call).then_some(call)
 }
 
 /// A cvar registered but never handed to its setting leaves the setting
@@ -450,4 +463,16 @@ fn the_layout_fits_two_columns_and_the_scroll_buttons() {
         .unwrap();
     // The tab is 542 wide in the default window.
     assert!(widest <= 534, "{widest}");
+}
+
+#[test]
+fn the_settings_tab_scrolls_between_its_top_and_its_last_row() {
+    // 22-pixel lines, a 244-pixel view of 800 pixels of rows.
+    assert_eq!(settings_scroll(0, 3, 0, 22, 244, 800), 66);
+    assert_eq!(settings_scroll(0, -3, 0, 22, 244, 800), 0);
+    assert_eq!(settings_scroll(0, 0, 1, 22, 244, 800), 222);
+    assert_eq!(settings_scroll(500, 0, 1, 22, 244, 800), 556);
+    assert_eq!(settings_scroll(556, 3, 0, 22, 244, 800), 556);
+    // A window tall enough for every row doesn't scroll.
+    assert_eq!(settings_scroll(100, 3, 1, 22, 900, 800), 0);
 }

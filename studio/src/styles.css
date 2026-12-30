@@ -1462,8 +1462,10 @@ button.danger-btn {
   display: none;
 }
 
-/* Demos the game's batch skipped, and why (#2025), one line each. */
-#skipped-demos-warning {
+/* Demos the game's batch skipped, and why (#2025), and problems the hook met
+   in the game (#1602), one line each. */
+#skipped-demos-warning,
+#game-problems-warning {
   margin: 0;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -1472,7 +1474,8 @@ button.danger-btn {
   font-weight: 600;
 }
 
-#skipped-demos-warning[hidden] {
+#skipped-demos-warning[hidden],
+#game-problems-warning[hidden] {
   display: none;
 }
 

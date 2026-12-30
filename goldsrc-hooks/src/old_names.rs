@@ -5,11 +5,12 @@
 //! (`ds_hud_hide_scoreboard`), so a new name is not the old one with the
 //! prefix swapped: it comes from this table.
 //!
-//! DoD Studio's own files move to the new names: the in-game window's saved
-//! settings and layouts (`names::current_name`), and Studio's settings, with
-//! a warning for the game's own configs (`native::game_config::console_prefix`,
-//! which includes this file). `studio/src/console_renames.js` is the copy
-//! Studio's frontend uses; a test there checks it against this one.
+//! DoD Studio's own files read as the new names: the in-game window's layouts
+//! and the settings its Settings tab once saved (`names::current_name`). So do
+//! Studio's settings, which move to them, with a warning for the game's own
+//! configs (`native::game_config::console_prefix`, which includes this file).
+//! `studio/src/console_renames.js` is the copy Studio's frontend uses; a test
+//! there checks it against this one.
 //!
 //! In the game, the `dodstudio_` names do nothing. The `ds_` rows are
 //! deprecated names that still work (`old_name_notice.rs`, #1877): each is a

@@ -10,10 +10,13 @@
 //!   its own. That pipe is served while Studio runs, whatever it is doing; the
 //!   events pipe has a reader only during a batch or a review.
 //! - **On screen**: the engine's own centre print (`pfnCenterPrint`), unless
-//!   a capture batch runs or `host_framerate` is set (HLAE sets it every
-//!   frame while it records; a fast-forward sets it too).
+//!   something is being captured ([`crate::capturing`]). The Problems tab
+//!   has the notice either way, and with `ds_ui_show_problems 1` it shows
+//!   once the capture is over (`notice.rs`, #1602). A capture that begins
+//!   while the print may be up takes it down ([`take_down`]).
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The window's line, the demo it is about (as played), and the line.
 static STRIP: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -57,35 +60,54 @@ pub fn strip_line() -> Option<String> {
         .map(|(_, line)| line.clone())
 }
 
-/// Whether something is being captured: a capture batch runs, or
-/// `host_framerate` is set. Also asked by `old_protocol` (#1549).
-pub(crate) fn capturing() -> bool {
-    if crate::batch::running() {
-        return true;
+/// Shows the on-screen message, unless something is being captured. Says
+/// in the hook log what it did, and returns whether it is on screen.
+pub(super) fn on_screen(at_text: &str) -> bool {
+    match center_print(&CENTRE_DAMAGED.replace("{at}", at_text)) {
+        Ok(build) => {
+            log(&format!("on screen ({build} centre print)"));
+            true
+        }
+        Err(why) => {
+            log(&format!("no centre print: {why}"));
+            false
+        }
     }
-    crate::engine::engfuncs().is_some_and(|engfuncs| {
-        // Safety: the engine's accessor, on its thread.
-        let rate = unsafe { (engfuncs.pfn_get_cvar_float)(c"host_framerate".as_ptr()) };
-        rate != 0.0
-    })
 }
 
-/// Shows the on-screen message, unless something is being captured. Says
-/// in the hook log what it did.
-pub(super) fn on_screen(at_text: &str) {
-    if capturing() {
-        log("not on screen: a capture runs");
-        return;
+/// Whether a centre print of ours went up since the last [`take_down`]. No
+/// time limit: the engine counts `scr_centertime` down by the frames that
+/// draw the print, which a load or a menu holds. Only the engine's thread
+/// uses it.
+static PRINTED: AtomicBool = AtomicBool::new(false);
+
+/// Ends a centre print of ours that may still be up, as a capture begins:
+/// the engine would go on drawing it into the clip's first frames (#1602).
+/// Called by `capturing::poll` for any kind, and before HLAE's own start
+/// command, whose first frame may come before the next poll. On the engine's
+/// thread.
+pub(crate) fn take_down() {
+    if PRINTED.swap(false, Ordering::Relaxed) {
+        // An empty print takes the last one's place. A failure leaves none
+        // to end: the same check let that one up.
+        let _ = engine_center_print("");
     }
-    match center_print(&CENTRE_DAMAGED.replace("{at}", at_text)) {
-        Ok(build) => log(&format!("on screen ({build} centre print)")),
-        Err(why) => log(&format!("not on screen: {why}")),
+}
+
+/// `text` in the middle of the screen, unless something is being captured:
+/// the engine's name, or why not. Also used by `old_protocol` (#1549).
+pub(crate) fn center_print(text: &str) -> Result<&'static str, String> {
+    if !crate::capturing::clear() {
+        return Err("something is being captured, or was a moment ago".to_string());
     }
+    let build = engine_center_print(text)?;
+    PRINTED.store(true, Ordering::Relaxed);
+    Ok(build)
 }
 
 /// `text` through the engine's `pfnCenterPrint`, when the slot points at
-/// the wrapper a known build has. Also used by `old_protocol` (#1549).
-pub(crate) fn center_print(text: &str) -> Result<&'static str, String> {
+/// the wrapper a known build has.
+fn engine_center_print(text: &str) -> Result<&'static str, String> {
     let engfuncs = crate::engine::engfuncs().ok_or("no engine function table yet")?;
     let base = crate::engine::engine_module_base().ok_or("hw.dll is not loaded")?;
     let at = (engfuncs.pfn_center_print as usize).wrapping_sub(base);
@@ -161,6 +183,24 @@ mod tests {
             studio_line(None, "bad_frame", r"C:\x.dem"),
             "damaged - bad_frame C:\\x.dem\n"
         );
+    }
+
+    /// Without the check a print would go into a clip, and without the
+    /// take-down one that is up would stay for its first frames (#1602).
+    #[test]
+    fn a_centre_print_is_kept_out_of_captures() {
+        let own = include_str!("tell.rs").split("mod tests").next().unwrap();
+        let (_, print) = own.split_once("fn center_print(text: &str)").unwrap();
+        let checked = print.find("if !crate::capturing::clear() {").unwrap();
+        assert!(checked < print.find("engine_center_print(text)?").unwrap());
+        let calls = own.matches("engine_center_print(").count();
+        assert_eq!(calls, 3, "the print, the empty one and the function itself");
+        let hlae = include_str!("../hlae_recording.rs");
+        let (_, wrapped) = hlae.split_once("fn wrapped<const I: usize>()").unwrap();
+        let down = wrapped
+            .find("crate::demo_damage::tell::take_down();")
+            .unwrap();
+        assert!(down < wrapped.find("call_real(").unwrap());
     }
 
     #[test]

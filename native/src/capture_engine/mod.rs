@@ -26,8 +26,9 @@ mod watch;
 mod workspace;
 
 pub use game::batch_game_pid;
-/// For the open game's sort, which lets the freeze lines through (#2404).
-pub(crate) use markers::is_game_freeze;
+/// For the open game's sort, which lets freezes (#2404) and problems
+/// (#1602) through.
+pub(crate) use markers::is_game_news;
 /// For OBS mode's take folders, which move past a skipped demo's.
 pub(crate) use markers::skipped_demo;
 pub use markers::{BatchProblem, ClipSummary, GameFreeze};
@@ -120,6 +121,8 @@ pub enum EngineEvent {
     /// default), or frames come back after such a freeze (#2388). A warning
     /// only: the batch goes on waiting.
     GameFreeze(GameFreeze),
+    /// A problem the hook met in the batch's game, in its words (#1602).
+    GameProblem(String),
 }
 
 /// The hook batch command that asks for `hold` (true) or `go` (false), #861.
@@ -519,9 +522,9 @@ fn stop_markers(
 /// still holds inside its grace is not sent, only counted in the activity
 /// log: the batch is over, and that soon after the first line the source
 /// brought once the start went it recorded no clip whose end could be in
-/// it. The freeze lines held among it are the game's word on this batch,
+/// it. The news lines held among it are the game's word on this batch,
 /// no earlier batch's lines, so they go on last
-/// ([`crate::game_handoff::GameHandoff::take_held_freezes`]). Gives back
+/// ([`crate::game_handoff::GameHandoff::take_held_news`]). Gives back
 /// the OBS session.
 fn send_this_batchs_late_markers(
     tx: &Sender<EngineEvent>,
@@ -530,7 +533,7 @@ fn send_this_batchs_late_markers(
 ) -> Option<crate::obs::ObsSession> {
     let late = markers::late_markers(marker_rx, markers::LATE_MARKERS);
     let mut late = watch.leave_out_earlier(late);
-    late.extend(watch.take_held_freezes());
+    late.extend(watch.take_held_news());
     watch.log_held_lines_dropped();
     let mut session = watch.obs_session.take();
     send_late_markers(tx, session.as_mut(), &late);

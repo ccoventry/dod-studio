@@ -103,20 +103,17 @@ pub(super) unsafe extern "thiscall" fn demo_list_on_command(this: *mut c_void, r
             Some(row)
                 if !row.trim_end_matches('"').ends_with('/') && crate::review_lock::locked() =>
             {
-                crate::commands::console_print(&format!(
-                    "{NAME}: {}\n",
-                    crate::review_lock::LOCKED_NOTE
-                ));
+                crate::notice::press_failed(NAME, crate::review_lock::LOCKED_NOTE);
                 return;
             }
             Some(row) if !row.trim_end_matches('"').ends_with('/') => {
                 let line = match crate::studio_panel::demos_tab::viewdemo_row_line(&row) {
                     Ok(line) => line,
                     Err(why) => {
-                        crate::commands::console_print(&format!("{NAME}: {why}\n"));
+                        crate::notice::press_failed_on(NAME, row.trim_matches('"'), &why);
                         unsafe {
                             crate::debug::report(&format!(
-                                "studio_panel: Demos tab did not load a row: {why}"
+                                "studio_panel: Demos tab did not load {row}: {why}"
                             ))
                         };
                         return;

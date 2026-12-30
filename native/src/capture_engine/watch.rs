@@ -444,12 +444,13 @@ impl<'a> BatchWatch<'a> {
                 continue;
             }
             // The hook's word that the game froze or came back (#2388), that
-            // a demo is damaged, how the kill feed draws or that a review
-            // ended is not the batch's progress: counted by the clock, one
-            // before the first marker would turn off the check for a demo
-            // that never starts (#1214), and in OBS mode it would start the
-            // stall deadline again. Only its warning goes on; the OBS session
-            // and the end checks have nothing to do with it.
+            // it met a problem (#1602), that a demo is damaged, how the kill
+            // feed draws or that a review ended is not the batch's progress:
+            // counted by the clock, one before the first marker would turn off
+            // the check for a demo that never starts (#1214), and in OBS mode
+            // it would start the stall deadline again. Only its warning goes
+            // on; the OBS session and the end checks have nothing to do with
+            // it.
             if is_side_news(&marker.label) {
                 if let Some(event) = marker_event(&marker) {
                     let _ = self.io.tx.send(event);
@@ -522,13 +523,13 @@ impl<'a> BatchWatch<'a> {
         sorted.markers
     }
 
-    /// The freeze lines an open game's sources still hold behind lines with
-    /// no echo yet, for the stop to send on
-    /// ([`GameHandoff::take_held_freezes`]).
-    pub(super) fn take_held_freezes(&mut self) -> Vec<crate::obs::Marker> {
+    /// The news lines (a freeze, a problem) an open game's sources still hold
+    /// behind lines with no echo yet, for the stop to send on
+    /// ([`GameHandoff::take_held_news`]).
+    pub(super) fn take_held_news(&mut self) -> Vec<crate::obs::Marker> {
         self.handoff
             .as_mut()
-            .map(GameHandoff::take_held_freezes)
+            .map(GameHandoff::take_held_news)
             .unwrap_or_default()
     }
 
