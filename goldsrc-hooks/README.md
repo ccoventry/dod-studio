@@ -154,6 +154,10 @@ is the complete list):
   moved too far from there for a step back (a seek: #1827). A bug in how
   the game draws, not a difference in what HLTV records, so it is not part of
   `spec_match_pov`. See `src/strafe_twitch.rs`.
+- **Overview map in POV demos** (`ds_hud_overview_in_pov 1`): the minimap and the
+  full map draw in POV playback, where `hw.dll` cancels the map's render view.
+  Follows `_cl_minimap`. One store swapped per engine build; see
+  `src/overview_in_pov.rs` (#897). Left out while HLAE records.
 - **Overview map icons** (`ds_hud_overview_players 0-4`): which players the
   overview map shows -- the game's own (the watched player's team), everyone,
   the other team, only the player being watched, or nobody. A detour on the
@@ -682,7 +686,7 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 | Module | cvar | What `1` does | Session off switch |
 | --- | --- | --- | --- |
 | `src/spectator_hud.rs` | `ds_spec_hud_below_bar` | While spectating, the objectives, their timer, the kill feed and the minimap sit below the spectator bar instead of under it. | none |
-| `src/pov_map_keys.rs` | `ds_hud_ignore_pov_map_keys` | `+map` and `+mapzoom` do nothing while a POV demo plays (#1441): the recorder's presses would cycle the viewer's `_cl_minimap`, and the map never draws in POV playback (#897), so all that shows is the full map's side effects, no crosshair and no flag row, for the rest of the session. Wrapped through the command list, no code patch. | `GOLDSRC_HOOKS_POV_MAP_KEYS=0` |
+| `src/pov_map_keys.rs` | `ds_hud_ignore_pov_map_keys` | `+map` and `+mapzoom` do nothing while a POV demo plays (#1441): the recorder's presses would cycle the viewer's `_cl_minimap`, and the map doesn't draw in stock POV playback (#897), so all that shows is the full map's side effects, no crosshair and no flag row, for the rest of the session. Wrapped through the command list, no code patch. | `GOLDSRC_HOOKS_POV_MAP_KEYS=0` |
 | `src/weapon_list.rs` | `ds_hud_hide_weapon_list` | With `hud_fastswitch 1`, no weapon list while a demo plays (#1032). | none |
 
 ### Fault fixes, on by default (#1933, #1958, #2042)

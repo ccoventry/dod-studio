@@ -236,6 +236,10 @@ pub fn install() {
     if let Some(deathcam) = register(crate::spectator_deathcam::NAME, "0") {
         crate::spectator_deathcam::CVAR.set(deathcam);
     }
+    // Off by default: stock playback shows no map in a POV demo (#897).
+    if let Some(in_pov) = register(crate::overview_in_pov::NAME, "0") {
+        crate::overview_in_pov::SETTING.set_cvar(in_pov);
+    }
     if let Some(icons) = register(crate::overview_players::NAME, "0") {
         crate::overview_players::CVAR.set(icons);
     }

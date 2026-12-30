@@ -36,7 +36,7 @@ HUD
   ds_hud_hide_crosshair 0/1
       Hide the crosshair and keep it hidden.
   ds_hud_ignore_pov_map_keys 0/1
-      POV demos: ignore the recorder's +map and +mapzoom presses. The map never draws in POV playback, but the presses leave _cl_minimap on, which hides the crosshair and the flag row, in later demos too.
+      POV demos: ignore the recorder's +map and +mapzoom presses. The map draws in POV demos only with ds_hud_overview_in_pov 1, but the presses leave _cl_minimap on, which hides the crosshair and the flag row, in later demos too.
   ds_hud_hide_weapon_list 0/1
       With hud_fastswitch 1, keep the weapon list off screen while a demo plays, where the recorder's grenade presses can still bring it up. With hud_fastswitch 0 it shows as the player saw it.
   ds_hud_crosshair_scale <n>
@@ -75,6 +75,8 @@ HUD
       Move the objective icons and the objective timer, or draw them bigger: scale <1..8>, and count_scale <1..8> for the player count under a flag. The bare command shows the options.
   ds_hud_overview_layout
       Move or resize the overview map.
+  ds_hud_overview_in_pov 0/1
+      Show the overview map in POV demos too, alive and dead: _cl_minimap 2 the minimap, 1 the full map, 0 none. Shows on screen and in OBS mode, and is left out while HLAE records.
   ds_hud_overview_players 0-4
       Which players the overview map shows: 0 the game's own, 1 everyone, 2 the other team, 3 the watched player, 4 nobody.
   ds_hud_overview_team_marker 0-2

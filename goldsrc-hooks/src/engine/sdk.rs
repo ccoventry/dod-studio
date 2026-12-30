@@ -484,9 +484,9 @@ impl ClEntityS {
 }
 
 /// Partial mirror of `ref_params_s` (`common/ref_params.h`) up through the
-/// fields used here: the view's vectors, the frame's time, `simorg` and
-/// `nextView`. Its layout is the same as a demo frame's `refparams` block,
-/// which `dem-patch` reads.
+/// fields used here: the view's vectors, the frame's time, the states
+/// `V_CalcRefdef` branches on, `simorg` and `nextView`. Its layout is the same
+/// as a demo frame's `refparams` block, which `dem-patch` reads.
 #[repr(C)]
 pub struct RefParamsPartial {
     pub vieworg: [f32; 3],
@@ -496,9 +496,10 @@ pub struct RefParamsPartial {
     pub up: [f32; 3],
     pub frametime: f32,
     pub time: f32,
-    intermission: i32,
-    paused: i32,
-    spectator: i32,
+    /// `V_CalcRefdef` picks its branch from these three (`overview_in_pov`).
+    pub intermission: i32,
+    pub paused: i32,
+    pub spectator: i32,
     onground: i32,
     waterlevel: i32,
     /// The client's simulated velocity; in a POV demo, the recorder's
@@ -534,6 +535,7 @@ pub struct RefParamsPartial {
 const _: () = {
     // Offsets from `ref_params.h` on a 32-bit build.
     assert!(std::mem::offset_of!(RefParamsPartial, time) == 64);
+    assert!(std::mem::offset_of!(RefParamsPartial, intermission) == 68);
     assert!(std::mem::offset_of!(RefParamsPartial, simorg) == 100);
     assert!(std::mem::offset_of!(RefParamsPartial, viewentity) == 176);
     assert!(std::mem::offset_of!(RefParamsPartial, next_view) == 224);

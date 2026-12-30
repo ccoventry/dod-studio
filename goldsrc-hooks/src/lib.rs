@@ -75,12 +75,16 @@
 //! - `overview_marker`: `ds_hud_overview_team_marker`, which marks the
 //!   player being watched in HLTV with his team's camera icon (#304), or
 //!   leaves the camera icon off the map (`2`, #677).
+//! - `overview_in_pov`: `ds_hud_overview_in_pov`, which lets the overview map
+//!   draw in POV demos (#897).
 //! - `overview_speaker`: `ds_hud_overview_hide_speaker`, which leaves the
 //!   speaker icon off the players' overview map icons (#677).
 //! - `demo_scope`: `ds_hud_show_scope`, which draws the sniper scope
 //!   while a demo plays, in-eye with the watched player's rifle (#307).
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
+//! - `hlae_recording`: whether HLAE is recording a movie, from its own start
+//!   and stop commands, for `overview_in_pov`.
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
 //! - `other_desktop`: a game started on a Windows desktop of its own never
@@ -417,6 +421,7 @@ mod hang;
 mod headshot_sound;
 mod hide_asset;
 mod hint_panel;
+mod hlae_recording;
 mod hlae_window;
 mod hltv_fov;
 mod hltv_messages;
@@ -453,6 +458,7 @@ mod old_protocol;
 mod opengl;
 mod other_desktop;
 mod overview_hd;
+mod overview_in_pov;
 mod overview_map;
 mod overview_marker;
 mod overview_players;

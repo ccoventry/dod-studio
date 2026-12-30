@@ -108,10 +108,11 @@ both binaries, 2026-09-16.
 `+map` cycles `_cl_minimap` (0 → 1 full map → 2 minimap with `cl_dmsmallmap 1`
 → 0) and is the only thing in client.dll that writes it. A POV demo records the
 recorder's presses and playback runs them, so the viewer's cvar ends wherever
-they leave it, for every later demo of the session. The map never draws in POV
-playback (#897), but at 1 the crosshair is hidden and the flag row moves onto
-the undrawn map; at 2 the kill feed moves down. A stepped seek across presses
-runs some of them and drops others, so where it ends is unpredictable. With
+they leave it, for every later demo of the session. The map draws in POV
+playback only with `ds_hud_overview_in_pov 1` (#897), but at 1 the crosshair is
+hidden and the flag row moves onto the undrawn map; at 2 the kill feed moves
+down. A stepped seek across presses runs some of them and drops others, so
+where it ends is unpredictable. With
 `ds_hud_ignore_pov_map_keys 1` (off by default, #1822) the hook drops
 `+map`/`+mapzoom` while a POV demo plays (`pov_map_keys.rs`). Surveyed:
 10 of 379 POV demos (8 of 43 recorders) carry presses.

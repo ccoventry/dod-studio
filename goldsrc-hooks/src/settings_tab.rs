@@ -293,6 +293,11 @@ pub const AREAS: &[Area] = &[
                 "Show the sniper scope",
                 "show the sniper scope while a demo plays.",
             ),
+            check(
+                console_name!("hud_overview_in_pov"),
+                "Overview map in POV demos",
+                "the minimap and the full map show in POV demos too; not in HLAE clips.",
+            ),
             choice(
                 console_name!("hud_overview_players"),
                 "Overview shows",

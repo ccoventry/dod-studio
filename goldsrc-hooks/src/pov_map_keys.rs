@@ -12,8 +12,9 @@
 //! `_cl_minimap` ends wherever the recorder's presses leave it, and stays
 //! there for every later demo of the session: it is an ordinary cvar.
 //!
-//! In POV playback the map itself never draws (the engine cancels its second
-//! render view, #897), so nothing shows the change except its side effects.
+//! In stock POV playback the map itself never draws (the engine cancels its
+//! second render view, #897; `ds_hud_overview_in_pov 1` lets it through), so
+//! nothing shows the change except its side effects.
 //! At 1, the full map: `ShouldDrawCrossHair` returns false, and
 //! `CObjectiveIcons::Draw` puts each flag at its spot on the (undrawn) map, so
 //! the flag row is gone but for one icon in the corner. At 2 the kill feed
@@ -31,7 +32,9 @@
 //!
 //! `+map` and `+mapzoom` are wrapped through the engine's command list
 //! ([`crate::cmd_list`]); while a POV demo plays the wrapper drops them,
-//! whoever pressed them, since the map they would open can't draw there.
+//! whoever pressed them: a press the demo replays and one of the viewer's own
+//! run the same command. With `ds_hud_overview_in_pov 1` too, typing
+//! `_cl_minimap` still picks the map.
 //! `-map` and `-mapzoom` only let go of a button and pass as before. Live
 //! play and HLTV demos, where the map draws, are unchanged. A `_cl_minimap`
 //! the viewer set themselves stays as they set it.
@@ -46,7 +49,11 @@
 //! play) comes back with config.cfg, and with `+map` dropped nothing in a POV
 //! demo can cycle it back. The game's files are the user's, so the hook never
 //! writes it: when a POV demo starts with `_cl_minimap` not 0, it says so in
-//! the hook log and the console, naming `_cl_minimap 0` as the way out.
+//! the hook log and the console, naming `_cl_minimap 0` as the way out. With
+//! `ds_hud_overview_in_pov 1` the map is there to see, so it says nothing,
+//! unless this engine has no place for that setting. A clip HLAE records has
+//! no map even then, only what the map hides, so the first map held back from
+//! a recording gets a line in the hook log, once a demo.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -79,6 +86,8 @@ const LOGGED_DROPS: u32 = 5;
 
 /// Whether a POV demo was playing on the last poll, to see one start.
 static WAS_POV: AtomicBool = AtomicBool::new(false);
+/// Whether this demo's recording got its line ([`recording_note`]).
+static NOTED_RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Runs every frame on the engine's thread: warns when a POV demo starts
 /// with the map left on, and wraps the commands once they exist.
@@ -92,35 +101,95 @@ fn warn_on_pov_start() {
     if WAS_POV.swap(pov, Ordering::Relaxed) || !pov {
         return;
     }
-    let Some(engfuncs) = crate::engine::engfuncs() else {
-        return;
-    };
-    let value = unsafe { (engfuncs.pfn_get_cvar_float)(c"_cl_minimap".as_ptr()) };
-    if let Some(line) = stuck_map_warning(value, SETTING.on()) {
+    NOTED_RECORDING.store(false, Ordering::Relaxed);
+    let map = PovMap::now();
+    if let Some(line) = minimap().and_then(|v| stuck_map_warning(v, SETTING.on(), map)) {
         unsafe { crate::debug::report(&format!("pov_map_keys: {line}")) };
         crate::commands::console_notice(&format!("{line}\n"));
     }
 }
 
-/// The warning for a POV demo starting with `_cl_minimap` at `value`, or
-/// None when the map is off. `ignoring` is [`SETTING`]: while it is off the
-/// warning also names it, since the recorder's presses can set the map again.
-fn stuck_map_warning(value: f32, ignoring: bool) -> Option<String> {
-    if value == 0.0 {
-        return None;
+/// The viewer's `_cl_minimap`.
+fn minimap() -> Option<f32> {
+    let engfuncs = crate::engine::engfuncs()?;
+    Some(unsafe { (engfuncs.pfn_get_cvar_float)(c"_cl_minimap".as_ptr()) })
+}
+
+/// Called by `overview_in_pov` on every frame it holds a map back from HLAE's
+/// recording: a frame that is really recorded, not only a start command.
+/// Every batch, OBS mode's too, ends with a start and a stop that record
+/// nothing (`sys_capture_done_path`).
+pub fn map_held_back_from_recording() {
+    if NOTED_RECORDING.swap(true, Ordering::Relaxed) {
+        return;
     }
-    let which = if value == 1.0 {
+    if let Some(value) = minimap() {
+        let line = recording_note(value);
+        unsafe { crate::debug::report(&format!("pov_map_keys: {line}")) };
+    }
+}
+
+/// What becomes of a POV demo's overview map (`overview_in_pov`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PovMap {
+    /// It draws, but for clips HLAE records.
+    Shows,
+    /// The game cancels it: the setting is off.
+    Off,
+    /// The setting is on and has no place in this engine.
+    Unsupported,
+}
+
+impl PovMap {
+    fn now() -> Self {
+        if crate::overview_in_pov::shows() {
+            Self::Shows
+        } else if crate::overview_in_pov::SETTING.on() {
+            Self::Unsupported
+        } else {
+            Self::Off
+        }
+    }
+}
+
+/// What `_cl_minimap` at `value`, not 0, does to the rest of the HUD.
+fn side_effect(value: f32) -> &'static str {
+    if value == 1.0 {
         "the full map: no crosshair and no flag row"
     } else {
         "the minimap: the kill feed sits lower"
-    };
+    }
+}
+
+/// The hook log's line for a map held back from a POV demo's recording.
+fn recording_note(value: f32) -> String {
+    format!(
+        "HLAE records with _cl_minimap {value} ({}), and its clips have no overview map in a POV demo (#897)",
+        side_effect(value)
+    )
+}
+
+/// The warning for a POV demo starting with `_cl_minimap` at `value`, or
+/// None when the map is off or draws. `ignoring` is [`SETTING`]: while it is
+/// off the warning also names it, since the recorder's presses can set the
+/// map again.
+fn stuck_map_warning(value: f32, ignoring: bool, map: PovMap) -> Option<String> {
+    if value == 0.0 || map == PovMap::Shows {
+        return None;
+    }
+    let which = side_effect(value);
     let keep = if ignoring {
         String::new()
     } else {
         format!(", and {NAME} 1 to stop the recorder's +map presses changing it")
     };
+    let show = if map == PovMap::Unsupported {
+        String::new()
+    } else {
+        format!(", or {} 1 to show the map", crate::overview_in_pov::NAME)
+    };
     Some(format!(
-        "_cl_minimap is {value} ({which}), and the map never draws in a POV demo. Type _cl_minimap 0 to put the HUD back{keep} (#1441)"
+        "_cl_minimap is {value} ({which}), and the map doesn't draw in a POV demo. Type _cl_minimap 0 to put the HUD back{keep}{show} (#1441)"
     ))
 }
 
@@ -189,7 +258,7 @@ fn press(real: &AtomicUsize, name: &str) {
     if n <= LOGGED_DROPS {
         unsafe {
             crate::debug::report(&format!(
-                "pov_map_keys: dropped {name} during POV playback ({n} so far{}); the map can't draw there and it would hide the crosshair and flags",
+                "pov_map_keys: dropped {name} during POV playback ({n} so far{}); {NAME} is 1",
                 if n == LOGGED_DROPS {
                     ", no more logged"
                 } else {
@@ -232,18 +301,41 @@ mod tests {
 
     #[test]
     fn no_warning_while_the_map_is_off() {
-        assert_eq!(stuck_map_warning(0.0, false), None);
-        assert_eq!(stuck_map_warning(0.0, true), None);
+        assert_eq!(stuck_map_warning(0.0, false, PovMap::Off), None);
+        assert_eq!(stuck_map_warning(0.0, true, PovMap::Off), None);
     }
 
     #[test]
     fn a_map_left_on_is_named_with_the_way_out() {
-        let full = stuck_map_warning(1.0, true).unwrap();
+        let full = stuck_map_warning(1.0, true, PovMap::Off).unwrap();
         assert!(full.contains("full map") && full.contains("_cl_minimap 0"));
         assert!(!full.contains(NAME));
-        let mini = stuck_map_warning(2.0, true).unwrap();
+        let mini = stuck_map_warning(2.0, true, PovMap::Off).unwrap();
         assert!(mini.contains("minimap") && mini.contains("_cl_minimap 0"));
+        assert!(mini.contains("ds_hud_overview_in_pov 1 to show the map"));
         // With the setting off, the presses can set it again: name the switch.
-        assert!(stuck_map_warning(1.0, false).unwrap().contains(NAME));
+        let off = stuck_map_warning(1.0, false, PovMap::Off).unwrap();
+        assert!(off.contains(NAME));
+    }
+
+    #[test]
+    fn no_notice_while_the_map_shows() {
+        assert_eq!(stuck_map_warning(1.0, false, PovMap::Shows), None);
+        assert_eq!(stuck_map_warning(2.0, true, PovMap::Shows), None);
+    }
+
+    /// With the setting on and no place for it in this engine, the HUD is as
+    /// broken as with it off, and the setting is no way out (#897).
+    #[test]
+    fn the_notice_stays_when_the_map_cannot_show() {
+        let line = stuck_map_warning(1.0, true, PovMap::Unsupported).unwrap();
+        assert!(line.contains("full map") && line.contains("_cl_minimap 0"));
+        assert!(!line.contains(crate::overview_in_pov::NAME));
+    }
+
+    #[test]
+    fn the_recordings_line_names_what_the_clips_lack() {
+        let line = recording_note(1.0);
+        assert!(line.contains("no crosshair") && line.contains("no overview map"));
     }
 }

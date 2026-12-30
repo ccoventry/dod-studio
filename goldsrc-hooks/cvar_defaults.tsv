@@ -40,6 +40,7 @@ ds_hud_hide_weapon_list	=0
 ds_hud_hints_follow_ah	=0
 ds_hud_ignore_pov_map_keys	=0
 ds_hud_overview_hide_speaker	=0
+ds_hud_overview_in_pov	=0
 ds_hud_overview_players	=0
 ds_hud_overview_team_marker	=0
 ds_hud_show_scope	=0

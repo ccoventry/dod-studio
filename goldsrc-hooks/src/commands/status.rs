@@ -311,6 +311,9 @@ fn status_text() -> String {
     if let Some(icons) = crate::overview_players::status_line() {
         lines.push(icons);
     }
+    if let Some(in_pov) = crate::overview_in_pov::status_line() {
+        lines.push(in_pov);
+    }
     if let Some(marker) = crate::overview_marker::status_line() {
         lines.push(marker);
     }

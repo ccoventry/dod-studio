@@ -484,6 +484,8 @@ pub fn poll() {
     crate::events::poll();
     // Only until +map is wrapped (#1441).
     crate::pov_map_keys::poll();
+    // Wraps HLAE's recording commands, and sees a demo close on one (#897).
+    crate::hlae_recording::poll();
     crate::batch_end::poll();
     texture_hires::poll_hd();
     texture_hires::poll_map();
@@ -512,6 +514,7 @@ pub fn poll() {
     // doesn't keep the spectator buttons dead (#1296).
     crate::spectator_input_gate::poll();
     crate::overview_players::poll();
+    crate::overview_in_pov::poll();
     crate::overview_marker::poll();
     crate::overview_speaker::poll();
     // Lifts the scope's demo gate and keeps the in-eye rifle current (#307).

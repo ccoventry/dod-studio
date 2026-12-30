@@ -28,6 +28,13 @@ pub const NAME: &str = console_name!("debug_position");
 static VIEW: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 static HAVE_VIEW: AtomicBool = AtomicBool::new(false);
 
+/// Whether the view being worked out and rendered now is the main one, not
+/// the overview map's inset.
+static RENDERING_MAIN: AtomicBool = AtomicBool::new(false);
+/// The eye and forward vector the main view was last drawn with, as f32
+/// bits; a zero forward until one was.
+static DRAWN: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+
 /// Half the standing hull's height: the origin's height above the feet.
 const STANDING_HALF: f32 = 36.0;
 /// The same for the crouch hull, which prone uses too.
@@ -35,8 +42,14 @@ const CROUCHED_HALF: f32 = 18.0;
 /// `usehull` for the crouch hull.
 const HULL_CROUCHED: i32 = 1;
 
-/// Called after `V_CalcRefdef`, with the view it just set.
-pub fn record(params: &RefParamsPartial) {
+/// Called after `V_CalcRefdef`, with the view it just set and whether it is
+/// the frame's main one. The overview map's view, the second one, has the
+/// map's camera, not the player's.
+pub fn record(params: &RefParamsPartial, main_view: bool) {
+    RENDERING_MAIN.store(main_view, Ordering::Relaxed);
+    if !main_view {
+        return;
+    }
     let values = [
         params.vieworg[0],
         params.vieworg[1],
@@ -49,6 +62,43 @@ pub fn record(params: &RefParamsPartial) {
         slot.store(value.to_bits(), Ordering::Relaxed);
     }
     HAVE_VIEW.store(true, Ordering::Relaxed);
+}
+
+/// Keeps the eye and forward vector (`GetViewInfo`, the studio API's
+/// `r_origin` and `vpn`) the main view is being drawn with. Called from
+/// `engine::client_exports::tramp_draw_transparent_triangles`, in each view's
+/// own rendering; after the frame they are the last view's, the overview
+/// map's while one shows.
+pub fn note_drawn_view() {
+    if !RENDERING_MAIN.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(studio) = engine::engine_studio() else {
+        return;
+    };
+    let (mut origin, mut up, mut right, mut forward) = ([0f32; 3], [0f32; 3], [0f32; 3], [0f32; 3]);
+    // Safety: the engine fills four vec3s from its render globals.
+    unsafe {
+        (studio.get_view_info)(
+            origin.as_mut_ptr(),
+            up.as_mut_ptr(),
+            right.as_mut_ptr(),
+            forward.as_mut_ptr(),
+        )
+    };
+    for (slot, value) in DRAWN.iter().zip(origin.into_iter().chain(forward)) {
+        slot.store(value.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The eye and forward vector the main view was last drawn with: the
+/// recorded view in a POV demo, which the engine copies over `V_CalcRefdef`'s,
+/// and the spectated one in an HLTV demo.
+pub fn drawn_view() -> Option<([f32; 3], [f32; 3])> {
+    let v: [f32; 6] = std::array::from_fn(|i| f32::from_bits(DRAWN[i].load(Ordering::Relaxed)));
+    let forward = [v[3], v[4], v[5]];
+    let length = forward.iter().map(|c| c * c).sum::<f32>().sqrt();
+    (length > 0.5).then_some(([v[0], v[1], v[2]], forward))
 }
 
 fn view() -> Option<([f32; 3], [f32; 3])> {
@@ -148,6 +198,19 @@ mod tests {
     fn the_feet_are_below_the_hull_middle() {
         assert_eq!(feet(100.0, 0), (64.0, "standing"));
         assert_eq!(feet(100.0, 1), (82.0, "crouched or prone"));
+    }
+
+    /// The overview map's camera is worked out second (#897).
+    #[test]
+    fn only_the_main_view_is_recorded_as_the_eye() {
+        // Safety: numbers and raw pointers, for which all zeroes is a value.
+        let mut params: RefParamsPartial = unsafe { std::mem::zeroed() };
+        params.vieworg = [1.0, 2.0, 3.0];
+        record(&params, true);
+        params.vieworg = [0.0, 0.0, 4000.0];
+        record(&params, false);
+        assert_eq!(view().map(|(eye, _)| eye), Some([1.0, 2.0, 3.0]));
+        assert!(!RENDERING_MAIN.load(Ordering::Relaxed), "nor what is drawn");
     }
 
     #[test]

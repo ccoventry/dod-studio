@@ -241,7 +241,9 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 /// position is recorded, so the recorded view is the drawn one), adjust the
 /// viewmodel it just placed (`spectator_gun`) and keep its live bob for a POV
 /// demo (`pov_live_bob`). A POV demo's crosshair takes the main view's
-/// velocity (`pov_crosshair_gap`).
+/// velocity (`pov_crosshair_gap`), and its overview map the view the client
+/// asked for, worked out in the state the main view had (`overview_in_pov`,
+/// before and after).
 pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial) {
     let real = REAL_CALC_REFDEF.load(Ordering::Acquire);
     if real.is_null() {
@@ -260,6 +262,8 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     // `V_CalcRefdef`; the pitch is put back right after, before the body
     // it was lent from is drawn.
     unsafe { crate::spectator_eye::before_calc_refdef(pparams) };
+    // Safety: the engine's ref_params_s for this view, or null.
+    unsafe { crate::overview_in_pov::before_calc_refdef(pparams, main_view) };
     unsafe { real(pparams) };
     crate::spectator_eye::after_calc_refdef();
     if main_view {
@@ -270,11 +274,13 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     unsafe { crate::spectator_deathcam::after_calc_refdef(pparams) };
     if !pparams.is_null() {
         // Safety: the engine's ref_params_s for this view, valid for the call.
-        crate::position::record(unsafe { &*pparams });
+        crate::position::record(unsafe { &*pparams }, main_view);
     }
     unsafe { crate::spectator_gun::after_calc_refdef(pparams) };
     crate::screen_effects::after_calc_refdef();
     crate::pov_live_bob::after_calc_refdef(pparams);
+    // Safety: the engine's ref_params_s for this view, or null.
+    unsafe { crate::overview_in_pov::after_calc_refdef(pparams, main_view) };
 }
 
 /// Draws the players x-ray held back from the solid entities (#1603), then
@@ -292,8 +298,8 @@ pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
 }
 
 /// Runs `client.dll`'s own `HUD_DrawTransparentTriangles` (where the sniper
-/// scope is drawn), after `demo_scope` has read the frame's render view, and
-/// with its black fill around the scope (#799).
+/// scope is drawn), after `demo_scope` and `position` have read the view being
+/// rendered, and with its black fill around the scope (#799).
 pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     let real = REAL_DRAW_TRANSPARENT_TRIANGLES.load(Ordering::Acquire);
     if real.is_null() {
@@ -301,6 +307,7 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     }
     crate::demo_scope::before_transparent_triangles();
     crate::pov_live_bob::before_view_model();
+    crate::position::note_drawn_view();
     let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, called on the engine's thread.
     crate::demo_scope::with_black_fill(|| unsafe { real() });
@@ -724,5 +731,34 @@ mod tests {
             .and_then(|rest| rest.split("\n    }").next())
             .expect("a main-view block before the client's own code");
         assert!(main_view.contains("crate::spectator_stuck_pitch::before_calc_refdef();"));
+    }
+
+    /// Before the client's own code the frame's map view isn't asked for yet;
+    /// with no call, `ds_hud_overview_in_pov 1` does nothing (#897).
+    #[test]
+    fn the_overview_hook_runs_after_the_clients_view_code() {
+        let source = include_str!("client_exports.rs");
+        let body = source
+            .split("fn tramp_calc_refdef(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) unsafe extern").next())
+            .expect("tramp_calc_refdef's body");
+        let (before, after) = body
+            .split_once("unsafe { real(pparams) };")
+            .expect("it runs the client's own code");
+        assert!(before.contains("crate::overview_in_pov::before_calc_refdef(pparams, main_view)"));
+        assert!(after.contains("crate::overview_in_pov::after_calc_refdef(pparams, main_view)"));
+    }
+
+    /// Without it `ds_debug_texture` has no view to ask from (#897).
+    #[test]
+    fn the_drawn_view_is_noted_before_the_clients_triangles() {
+        let source = include_str!("client_exports.rs");
+        let (before, _) = source
+            .split("fn tramp_draw_transparent_triangles(")
+            .nth(1)
+            .and_then(|body| body.split_once("unsafe { real() }"))
+            .expect("tramp_draw_transparent_triangles runs the client's own code");
+        assert!(before.contains("crate::position::note_drawn_view();"));
     }
 }

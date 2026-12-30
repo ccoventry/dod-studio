@@ -38,6 +38,7 @@ const NEW_SINCE_555: &[&str] = &[
     "hud_hide_weapon_list",
     "hud_ignore_pov_map_keys",
     "hud_overview_hide_speaker",
+    "hud_overview_in_pov",
     "map_apply_lighting",
     "map_fix_dark_first_load",
     "map_fix_forcehltv_models",
