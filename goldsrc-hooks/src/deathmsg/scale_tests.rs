@@ -4,7 +4,8 @@ fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| w.to_string()).collect()
 }
 
-/// `d_skull` and `d_garand` from DoD's hud.txt (640 set).
+/// Two sample rects, one square-ish and one long. Bigger than the game's own
+/// icons (docs/goldsrc_death_notices.md section 7); only the maths matters here.
 const SKULL: WRect = WRect {
     left: 328,
     right: 328 + 74,
