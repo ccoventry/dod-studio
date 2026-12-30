@@ -29,7 +29,7 @@ DoD Studio turns Day of Defeat 1.3 demos into highlight clips.
 3. The app launches `hl.exe` through HLAE and hands DoD Studio's hook DLL a schedule: the game plays the original demos, seeks between highlights and records each one (**Seek Between Clips**, on by default). With it off, the app **patches** copies of the demos with timed console commands instead and the game fast-forwards between highlights. This is **HLAE Game Capture**; OBS can record instead.
 4. **Render Studio** finds the recorded takes and transcodes them with FFmpeg.
 
-Around that pipeline sit a demo analyzer (scoreboards, streaks, chat, rounds, flags, a kill map), a demo auditor (duplicates, renames, multi-map splits; not in released builds yet, section 2.5), an HD texture builder, an overview maker, a Blender page, and a companion DLL that fixes and hides things inside the game and adds DoD Studio's own window there.
+Around that pipeline sit a demo analyzer (scoreboards, streaks, chat, rounds, flags, a kill map), a demo auditor (duplicates, renames, multi-map splits; switched off in released builds for now, section 2.5), an HD texture builder, an overview maker, a Blender page, and a companion DLL that fixes and hides things inside the game and adds DoD Studio's own window there.
 
 Two game builds are supported: the **pre-Anniversary** engine ("PRE", as in a pre-Anniversary for Movies install) and the **25th Anniversary** engine. Every hook works on both, except the first-load lighting fix, which only PRE needs, and world shaders, which only the Anniversary engine has (section 10). Never use the stock Steam install for any of this; see `docs/vac_safety.md`.
 
@@ -37,7 +37,7 @@ Two game builds are supported: the **pre-Anniversary** engine ("PRE", as in a pr
 
 ## 2. The desktop app, page by page
 
-The app is Tauri v2 with a plain-JS frontend in `studio/`. Top-level tabs, in order: **Studio**, **Demo Auditor** (greyed out in released builds, section 2.5), **Demo Analyzer**, **HD Textures**, **Overviews**, **Blender**. The Studio tab has three sub-tabs: **Highlights**, **Render**, **Configuration** (#117).
+The app is Tauri v2 with a plain-JS frontend in `studio/`. Top-level tabs, in order: **Studio**, **Demo Auditor** (greyed out in released builds for now, section 2.5), **Demo Analyzer**, **HD Textures**, **Overviews**, **Blender**. The Studio tab has three sub-tabs: **Highlights**, **Render**, **Configuration** (#117).
 
 Every visible label comes from `studio/src/strings.js`, which overwrites the fallback text in `index.html` at startup.
 
@@ -151,7 +151,7 @@ On a fresh install that page starts with a question, what do you want DoD Studio
 
 ### 2.5 Demo Auditor
 
-**Not in released builds yet.** Its tools delete, rename and convert the player's own demos, so stable and experimental builds have it switched off while it is being tested; only a build made on this PC has it (`is_local_build`, as for the GoldSrc Hooks DLL row). There the tab stays in the top bar, and in the new look's sidebar, grey, with the word "disabled" where there is room, and "Temporarily disabled while it's being tested" on hover, on keyboard focus and to a screen reader. Nothing opens the page or starts its tools (`auditor_page.js`), the backend refuses every command only the page calls (`auditor_build.rs`), and its saved settings are kept. **Repair** and **Split** in the Master Demo Queue and the Demo Analyzer are in every build. So is putting right, at start-up, a protocol-47 convert an earlier version left half done.
+**Switched off in released builds for now.** Its tools delete, rename and convert the player's own demos, so stable and experimental builds after 0.2.1 have it switched off while it is being tested; only a build made on this PC has it (`is_local_build`, as for the GoldSrc Hooks DLL row). There the tab stays in the top bar, and in the new look's sidebar, grey, with the word "disabled" where there is room, and "Temporarily disabled while it's being tested" on hover, on keyboard focus and to a screen reader. Nothing opens the page or starts its tools (`auditor_page.js`), the backend refuses every command only the page calls (`auditor_build.rs`), and its saved settings are kept. So are the logs behind Undo Last Rename and a protocol-47 convert's Undo, which come back with the page; until then a converted demo's original is beside it as `<name>_p47.dem`. **Repair** and **Split** in the Master Demo Queue and the Demo Analyzer are in every build. So is putting right, at start-up, a protocol-47 convert an earlier version left half done; with the page switched off, only the activity log says so.
 
 One folder picker, then a tab per tool. Every tab leaves out the demos DoD Studio's own tests made (#2135, see Directory Scan above); Duplicates says how many, the activity log does for the others:
 

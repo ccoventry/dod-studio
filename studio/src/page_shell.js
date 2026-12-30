@@ -11,7 +11,7 @@ import { STRINGS } from './strings.js';
 import { borrow, el, find, icon } from './shell_nodes.js';
 import { follow } from './follow.js';
 import { PAGE_PICKED, isPageOff, setPageCovered } from './nav.js';
-import { drawPageOff } from './page_off.js';
+import { drawPageOff, nameOfTab } from './page_off.js';
 import { createScrollPlaces } from './scroll_places.js';
 import { MENU_OPEN_EVENT, PAGE_MENU } from './app_menu.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
@@ -226,7 +226,7 @@ export function createPageShell({ getProject }) {
 
     const drawCard = addProjectCard(sidebar);
     addFoot(foot);
-    const tabs = [...document.querySelectorAll(BARS.nav.button)].map((b) => ({ nav: b.dataset.nav, label: b.textContent.trim(), off: isPageOff(b) }));
+    const tabs = [...document.querySelectorAll(BARS.nav.button)].map((b) => ({ nav: b.dataset.nav, label: nameOfTab(b), off: isPageOff(b) }));
     const pages = shellPages(tabs);
     const lines = addPages(pages, nav, foot);
     sidebar.append(nav, foot);

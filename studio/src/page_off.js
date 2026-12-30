@@ -21,3 +21,9 @@ export function drawPageOff(button, reason, wordClass = 'page-off-word') {
   button.append(' ', word);
   addTooltip(button, reason);
 }
+
+/** A top tab's name, without the word `drawPageOff` added after it. */
+export function nameOfTab(button) {
+  const word = button.querySelector('.page-off-word')?.textContent ?? '';
+  return button.textContent.slice(0, button.textContent.length - word.length).trim();
+}

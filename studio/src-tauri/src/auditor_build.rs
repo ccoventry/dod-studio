@@ -10,6 +10,8 @@
 //! start-up (`protocol47_convert_manager::put_right_at_start`), or the demo
 //! would stay without its name.
 
+use std::sync::OnceLock;
+
 use tauri::Runtime;
 use tauri::ipc::Invoke;
 
@@ -50,14 +52,16 @@ const PAGE_COMMANDS: &[&str] = &[
 ];
 
 /// Whether this build has the Demo Auditor: one made on this PC
-/// ([`crate::updater_manager::is_local_build`]).
+/// ([`crate::updater_manager::is_local_build`]). That reads the disk, so the
+/// answer is kept: the page and each command go by the same one.
 #[tauri::command(async)]
 pub fn demo_auditor_allowed() -> bool {
-    crate::updater_manager::is_local_build()
+    static ALLOWED: OnceLock<bool> = OnceLock::new();
+    *ALLOWED.get_or_init(crate::updater_manager::is_local_build)
 }
 
 /// Whether `command` is refused in a build that has the Auditor or not. The
-/// build is asked about only for the page's own commands: it reads the disk.
+/// build is asked about only for the page's own commands.
 fn is_refused(command: &str, has_auditor: impl FnOnce() -> bool) -> bool {
     PAGE_COMMANDS.contains(&command) && !has_auditor()
 }

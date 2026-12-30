@@ -103,6 +103,22 @@ body {
   }
 }
 
+/* With the word there, a long session name is cut short before a tab's name wraps
+   (its tooltip has it whole). */
+@media (min-width: 1051px) {
+  #top-navbar {
+    gap: 6px;
+  }
+
+  .nav-tab-btn {
+    white-space: nowrap;
+  }
+
+  .nav-actions {
+    min-width: 0;
+  }
+}
+
 .nav-actions {
   display: flex;
   align-items: center;

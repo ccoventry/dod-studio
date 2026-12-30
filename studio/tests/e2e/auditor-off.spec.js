@@ -2,10 +2,15 @@
 // and its line in the new look, stay in the window grey with the reason, nothing
 // opens the page or starts its tools, and its saved settings are kept. The other
 // specs run as a build made on this PC, where the page opens.
+import { readFileSync } from 'node:fs';
 import { test, expect, waitForBoot } from './fixtures.js';
 
 const REASON = "emporarily disabled while it's being tested";
 const SAVED = { audit_look_in_zips: true, demo_rename_pov_template: '{map}_{player}', demo_rename_lowercase: true };
+
+// The commands an installed build refuses, which only the page's tools call.
+const PAGE_COMMANDS = [...readFileSync(new URL('../../src-tauri/src/auditor_build.rs', import.meta.url), 'utf8')
+  .match(/PAGE_COMMANDS: &\[&str\] = &\[([\s\S]*?)\];/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
 
 async function boot(page, { newUi = false } = {}) {
   await page.addInitScript(([on, saved]) => {
@@ -64,7 +69,8 @@ test('none of its tools starts, and its settings are saved as they were', async 
   await boot(page);
   const asked = await page.evaluate(() => window.__mockInvocations.map((call) => call.cmd));
   expect(asked).toContain('demo_auditor_allowed');
-  expect(asked.filter((cmd) => /audit_|_audit|fixed_drives|protocol47|demo_rename|damaged|multi_map/.test(cmd))).toEqual([]);
+  expect(PAGE_COMMANDS).toContain('delete_audit_files');
+  expect(asked.filter((cmd) => PAGE_COMMANDS.includes(cmd))).toEqual([]);
   // Any other setting's change writes the whole file.
   await page.locator('[data-capture-subtab="configuration"]').click();
   const before = await page.evaluate(() => window.__saves.length);
@@ -74,21 +80,37 @@ test('none of its tools starts, and its settings are saved as they were', async 
 });
 
 // The smallest window Studio allows, one just wide enough for the word, and the size
-// it opens at.
-for (const width of [800, 1060, 1200]) {
-  test(`the top bar holds the tab at ${width} px wide`, async ({ page }) => {
+// it opens at. The word shows only where no name in the bar has to wrap for it, with
+// the longest session line and the update button there too.
+for (const [width, full] of [[800, false], [1060, false], [1060, true], [1200, true]]) {
+  test(`the top bar holds the tab at ${width} px wide${full ? ' beside a long session line and the update button' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await boot(page);
+    if (full) {
+      await page.evaluate(() => {
+        const chip = document.querySelector('#update-chip');
+        chip.hidden = false;
+        chip.textContent = 'Restart after the batch';
+        const line = document.querySelector('#session-file-indicator');
+        line.classList.add('newer-project');
+        line.textContent = 'a_season_of_highlights_2026.json* • Made with a newer DoD Studio';
+      });
+    }
+    const wide = width > 1050;
+    await expect(tab(page).locator('.page-off-word')).toBeVisible({ visible: wide });
     const bar = await page.locator('#top-navbar').evaluate((el) => {
       const boxes = [...el.children].map((child) => child.getBoundingClientRect());
-      const tabs = [...el.querySelectorAll('.nav-tab-btn')].map((b) => b.getBoundingClientRect());
+      // The tabs stretch to the tallest, so any one says whether a name wrapped.
+      const tabEl = el.querySelector('.nav-tab-btn');
+      const style = getComputedStyle(tabEl);
+      const text = tabEl.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
       return {
         overflow: el.scrollWidth - el.clientWidth,
         overlaps: boxes.slice(1).filter((box, i) => box.left < boxes[i].right - 1).length,
-        rows: new Set(tabs.map((box) => Math.round(box.height))).size,
+        wraps: text >= 2 * parseFloat(style.fontSize),
       };
     });
-    expect(bar).toEqual({ overflow: 0, overlaps: 0, rows: 1 });
+    expect(bar).toMatchObject({ overflow: 0, overlaps: 0, ...(wide && { wraps: false }) });
   });
 }
 
