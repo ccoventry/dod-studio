@@ -105,7 +105,7 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
   // Which one its Render takes, once that isn't plain.
-  const renderTitle = take && keys.length > 1 ? S.rendersNewest(take.key.split('/').pop()) : '';
+  const renderTitle = take && keys.length > 1 ? S.rendersTake(take.key.split('/').pop(), take.key === keys[0]) : '';
   const place = placeInBatch(spot, status);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';

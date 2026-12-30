@@ -93,7 +93,8 @@ const linesDrawer = (reveal) => (list, lines) =>
  */
 export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal, drawLines = linesDrawer(reveal) }) {
   // Highlights whose list is open, kept across the pane's re-renders, and the
-  // last answers from the disk so a re-render shows them while it asks again.
+  // last answers from the disk (a take's by its key) so a re-render shows them while
+  // it asks again.
   const open = new Set();
   const lastStates = new Map();
   const lastLocated = new Map();
@@ -124,11 +125,11 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
   }
 
   async function fill(list, uid, captures) {
-    draw(list, uid, captures, lastStates.get(uid), lastLocated.get(uid));
+    draw(list, uid, captures, captures.map(({ takeKey }) => lastStates.get(takeKey)), lastLocated.get(uid));
     const answer = await fetchStates(folderList(captures));
     // null = the check failed; each line says so rather than staying "checking".
     const states = answer ? answer.map((state, i) => (captures[i].record.take_folder ? state : undefined)) : captures.map(() => null);
-    lastStates.set(uid, states);
+    captures.forEach(({ takeKey }, i) => lastStates.set(takeKey, states[i]));
     const located = await locate(captures, states);
     lastLocated.set(uid, located);
     // Out of the page too: an open clip that was closed meanwhile is shown again as it is.

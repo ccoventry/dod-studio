@@ -34,6 +34,7 @@ import { createOpenHint } from './open_hint.js';
 import { watchRenderStarts } from './render_queue.js';
 import { isSkipped } from './take_index.js';
 import { captureOf } from './take_record.js';
+import { TRY_BUSY_EVENT } from './watch_in_game_logic.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -132,6 +133,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
   // A take has two at once with Separate HUD.
   const runningOf = (key) => renderJobs().filter((job) => job.take_key === key && job.current_attempt != null).map((job) => job.current_attempt);
+  // A take that is deleted takes its rows along.
+  const listState = (key) => [source.byTake().get(key)?.length ?? 0, runningOf(key)];
   const takesTable = createTakesTable({ reveal: revealInExplorer, runningOf, workOf: source.workOf, onAction: takeAction });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
@@ -343,7 +346,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
     const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
     const rows = createClipsTable(table.list, {
-      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, takesTable, runningOf, thumbOf: source.thumbOf, showInDemos,
+      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, takesTable, listState, thumbOf: source.thumbOf, showInDemos,
         captureItem: (clip) => menu.captureItem(clip, source.viewOf(clip)), onEdit: changed }),
       onOpen: hint.opened,
       same: sameHighlights,
@@ -390,9 +393,12 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     undo.push(watchRenderStarts(renders));
     // Its clock redraws it every second, and the time left in the strip with it.
     follow('#batch-status', { childList: true }, { work: stripSoon, undo });
-    // An open clip's Capture again is off while these are, and says the settings.
+    // These change as a batch is checked, runs and ends, which an open clip's Capture again
+    // follows; the strip has its settings.
     ['#start-capture-btn', '#cancel-batch-btn'].forEach((id) => follow(id, { attributeFilter: ['disabled'] }, { work: drawSoon, undo }));
     follow('#capture-summary-strip', { childList: true }, { work: drawSoon, undo });
+    document.addEventListener(TRY_BUSY_EVENT, drawSoon);
+    undo.push(() => document.removeEventListener(TRY_BUSY_EVENT, drawSoon));
     const look = () => turn(root.dataset.page === PAGE);
     follow(':root', { attributeFilter: ['data-page'] }, { work: look, undo });
     // The arrow keys open the next demo from anywhere on the Studio tab (master_pane.js);

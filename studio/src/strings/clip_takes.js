@@ -25,7 +25,7 @@ export const CLIP_TAKES_STRINGS = {
     FOLDER_NOT_SAVED: 'Folder not saved',
     CHECKING: 'Checking…',
     NOT_CHECKED: 'Not checked',
-    RENDER_AGAIN_TITLE: 'Makes a new video. The old one stays.',
+    RENDER_AGAIN_TITLE: 'Makes a new video beside any old one.',
     // A render that failed or was cut off has no file to name.
     NO_VIDEO: 'No video',
     VIDEO_GONE: 'Moved or deleted',

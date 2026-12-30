@@ -59,7 +59,7 @@ export function keepFocus(node, draw) {
   const key = had && document.activeElement.dataset.key;
   draw();
   if (!key) return !had;
-  const at = (wanted) => [...node.querySelectorAll('[data-key]')].find((one) => one.dataset.key === wanted);
+  const at = (wanted) => [...node.querySelectorAll('[data-key]')].find((one) => one.dataset.key === wanted && !one.hidden);
   const now = at(key) ?? at(settingsKey(key.split('|')[0]));
   now?.focus({ preventScroll: true });
   return !!now;
@@ -107,7 +107,9 @@ export function createTakesTable({ reveal, runningOf, workOf, onAction }) {
       const now = takeWork(line, workOf(line.takeKey));
       action = now.action;
       if (status.textContent !== now.status) status.textContent = now.status;
-      status.title = now.statusTitle ?? '';
+      // An empty one would hide the row's.
+      if (now.statusTitle) status.title = now.statusTitle;
+      else status.removeAttribute('title');
       status.classList.toggle('clip-problem', now.problem);
       press.hidden = !action;
       if (!action) return;

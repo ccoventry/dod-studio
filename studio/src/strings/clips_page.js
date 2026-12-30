@@ -119,8 +119,8 @@ export const CLIPS_PAGE_STRINGS = {
     RENDER_FAILED: 'Render failed',
     RENDER: 'Render',
     RENDER_AGAIN: 'Render again',
-    // On a clip with more than one take.
-    rendersNewest: (take) => `Renders the newest take, ${take}. Open the clip to render another.`,
+    // On a clip with more than one take: the newest, unless its folder wasn't kept.
+    rendersTake: (take, newest) => `Renders ${newest ? 'the newest take, ' : ''}${take}. Open the clip to render another.`,
     CANCEL_RENDER: 'Cancel render',
     CAPTURE_ONE: 'Capture',
     CAPTURE_AGAIN: 'Capture again',
@@ -194,9 +194,9 @@ export const CLIPS_PAGE_STRINGS = {
 
     // render_takes.js
     renderStartToast: (n) => `Looking for ${counted(n, 'take', 'takes')} to render…`,
-    // The render list has takes of other clips waiting, which Start would render too.
+    // The render list has other takes waiting, of this clip too, which Start would render too.
     OTHERS_WAITING_TITLE: 'Other takes are waiting',
-    othersWaiting: (n) => `The render list has ${counted(n, 'take', 'takes')} of other clips waiting to render. Render ${plural(n, 'it', 'them')} too?`,
+    othersWaiting: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting to render. Render ${plural(n, 'it', 'them')} too?`,
     othersWaitingFooter: (n) => `If not, ${plural(n, 'it stays', 'they stay')} in the render list as cancelled, and can be rendered later. No take is deleted.`,
     renderOnly: (n) => `Only the ${plural(n, 'one', String(n))} I picked`,
     renderAll: (n) => `Render all ${n}`,

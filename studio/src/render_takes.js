@@ -4,8 +4,8 @@
 // own folders. A take whose row ended (finished, failed or cancelled), or waits since an
 // earlier scan, is queued afresh: with the codec and FPS that apply now, and its clip's
 // name, which a scan made while it was still being captured doesn't know. A row set
-// to Skip in the list stays on Skip. Start renders every row that waits (#70), so takes
-// of other clips that wait in the list are asked about first.
+// to Skip in the list stays on Skip. Start renders every row that waits (#70), so other
+// takes that wait in the list are asked about first.
 
 import {
   cancelRenderJobs, getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, resetRenderJobs, setRenderJobCodec, startQueuedRender,
@@ -71,7 +71,7 @@ export function createTakeRenders({
   }
 
   /**
-   * The question about takes of other clips that wait with nothing running, since Start
+   * The question about other takes that wait with nothing running, since Start
    * renders them too. `settle()` asks until none waits that wasn't asked about, and gives
    * the list as it is then, or null once the render is called off. `answered(jobs, was)`:
    * the others' rows when that `was` the answer. Neither touches what a batch that runs has in hand.

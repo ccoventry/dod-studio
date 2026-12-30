@@ -61,7 +61,7 @@ describe("a clip's row", () => {
   it('offers what comes next', () => {
     expect(view({ status: 'Pending' }, [], { take: false }).action).toBe(null);
     expect(view().action).toEqual({ id: CLIP_ACTION.RENDER, label: S.RENDER, title: '' });
-    expect(view({}, [], { keys: ['s/take0015', 's/take0014'] }).action.title).toBe(S.rendersNewest('take0015'));
+    expect(view({}, [], { keys: ['s/take0015', 's/take0014'] }).action.title).toBe(S.rendersTake('take0015', true));
     expect(view({}, [{ status: 'Queued' }]).action.id).toBe(CLIP_ACTION.CANCEL);
     expect(view({}, [{ status: 'Error' }]).action).toEqual({ id: CLIP_ACTION.RENDER, label: S.RENDER_AGAIN, title: '' });
     expect(view({ status: 'Rendered' }, [{ status: 'Finished', output_path: 'E:/a.mov' }]).action.id).toBe(CLIP_ACTION.VIDEO);

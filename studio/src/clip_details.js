@@ -111,13 +111,13 @@ function buildTags(streak) {
 }
 
 /** Every take and render the clip had (capture_history.js, clip_takes_table.js), drawn again
- *  when a render starts or ends. `getKeys()` are its takes now; `onLostFocus()` runs when
+ *  when a render starts or ends, and when the take goes. `getKeys()` are its takes now; `onLostFocus()` runs when
  *  the button that had the focus is gone with its take. */
-function buildTakes({ demo, streak }, { history, table, runningOf, getTakeIndex, getKeys, captureItem, onLostFocus }) {
+function buildTakes({ demo, streak }, { history, table, listState, getTakeIndex, getKeys, captureItem, onLostFocus }) {
   const node = el('div', 'clip-takes');
   const again = buildCaptureAgain(captureItem);
   node.append(again.node);
-  const redraw = whenChanged(() => JSON.stringify(getKeys().map((key) => [key, rendersOf(getTakeIndex(), key).length, runningOf(key)])), () => {
+  const redraw = whenChanged(() => JSON.stringify(getKeys().map((key) => [key, rendersOf(getTakeIndex(), key).length, listState(key)])), () => {
     const kept = keepFocus(node, () => {
       again.node.nextSibling?.remove();
       history.show(node, demo, streak);
@@ -152,8 +152,8 @@ function buildDemoLine({ demo }, showInDemos) {
 
 /**
  * @param {object} app  same (queue_same_highlights.js), getTakeIndex(), getProjectTeams(), history
- *   (capture_history.js), takesTable (clip_takes_table.js) that draws it, runningOf(takeKey)
- *   the renders of a take that run now, by when they started, thumbOf(clip) the render list's
+ *   (capture_history.js), takesTable (clip_takes_table.js) that draws it, listState(takeKey)
+ *   what the render list has of a take that its table shows, thumbOf(clip) the render list's
  *   picture of its take or null, captureItem(clip) the menu's Capture for it, showInDemos(clip),
  *   and onEdit(clip) for each change made here.
  * @returns {{ of: Function, focusNote: Function, settleFocus: Function }}  of(clip) is the
@@ -161,7 +161,7 @@ function buildDemoLine({ demo }, showInDemos) {
  *   focusNote() goes to its note. settleFocus(arrow), once they are in the page, gives the
  *   focus to the clip's own button when what had it is gone.
  */
-export function createClipDetails({ same, getTakeIndex, getProjectTeams, history, takesTable, runningOf, thumbOf, captureItem, showInDemos, onEdit }) {
+export function createClipDetails({ same, getTakeIndex, getProjectTeams, history, takesTable, listState, thumbOf, captureItem, showInDemos, onEdit }) {
   let shown = { streak: null, node: null, note: null, refresh: () => {} };
   let lostFocus = false;
 
@@ -191,7 +191,7 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     const status = buildStatus(streak, edited);
     const tags = buildTags(streak);
     const sameLine = buildSameLine({ demo, streak, same, onChanged: edited, focusAfter: () => note.box });
-    const takes = buildTakes(clip, { history, table: takesTable, runningOf, getTakeIndex, getKeys: () => clip.keys, captureItem: () => captureItem(clip), onLostFocus: () => { lostFocus = true; } });
+    const takes = buildTakes(clip, { history, table: takesTable, listState, getTakeIndex, getKeys: () => clip.keys, captureItem: () => captureItem(clip), onLostFocus: () => { lostFocus = true; } });
     const demoLine = buildDemoLine(clip, () => showInDemos(clip));
 
     const fields = el('div', 'highlights-fields');

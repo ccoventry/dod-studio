@@ -408,7 +408,7 @@ test('after a scan, takes of other clips start only when asked for', async ({ pa
   await choice.click();
   await run(page).click();
   const question = page.locator('#themed-confirm-modal');
-  await expect(question).toContainText('The render list has 1 take of other clips waiting to render.');
+  await expect(question).toContainText('The render list has 1 other take waiting to render.');
   expect(await calls(page, 'start_queued_render')).toEqual([]);
   await question.getByRole('button', { name: 'Only the one I picked' }).click();
   await expect.poll(() => calls(page, 'cancel_render_jobs')).toEqual([{ jobIds: ['2'] }]);
@@ -714,7 +714,7 @@ test('each take has its own Render, which says what it does', async ({ page }) =
   const press = takes.locator('.clip-takes-row:first-child .clips-control');
   await expect(press.nth(0)).toHaveText('Render');
   await expect(press.nth(1)).toHaveText('Render again');
-  await expect(press.nth(1)).toHaveAttribute('title', 'Makes a new video. The old one stays.');
+  await expect(press.nth(1)).toHaveAttribute('title', 'Makes a new video beside any old one.');
   await expect(press.nth(2)).toBeHidden();
   await press.nth(1).click();
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).map((c) => c.payload.render_directories)).toEqual([['H:/captures/session_0/take0007']]);
