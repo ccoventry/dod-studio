@@ -167,8 +167,9 @@ impl AfterClip {
     }
 
     /// The game holds between two clips. The hook repeats this while it
-    /// holds. `settling` says whether a recorded take is still being handed
-    /// to its render, which the batch's end would call off.
+    /// holds. `settling` says whether Render While Capturing still sees a
+    /// recorded take change: its video may not be closed yet, and the batch's
+    /// end closes the game.
     pub(crate) fn held(&mut self, settling: impl Fn() -> bool + Send + 'static) {
         if self.ending.is_some() || !self.stop_cause.after_clip_due() {
             return;
@@ -258,8 +259,8 @@ mod tests {
         assert_eq!(cause.get(), Some(StopReason::AfterClip));
     }
 
-    /// Render While Capturing has yet to hand the take to its render, which
-    /// the end would call off; and the hook repeats that it holds.
+    /// The take is still being written, so the game isn't closed yet; and the
+    /// hook repeats that it holds.
     #[test]
     fn a_take_that_settles_is_waited_for() {
         let (mut after, _, cancel) = asked();

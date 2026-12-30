@@ -38,14 +38,17 @@ struct KeptRecord {
 /// The block folder a take folder belongs to: HLAE's nested `take0000`'s
 /// parent, or the folder itself. The same rule as `paths::take_key`.
 pub fn block_folder_of(take_folder: &Path) -> Option<&Path> {
-    let is_take_number_folder = take_folder
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("take"));
-    if is_take_number_folder {
+    if take_folder.file_name().is_some_and(is_take_number_folder) {
         take_folder.parent()
     } else {
         Some(take_folder)
     }
+}
+
+/// Whether a folder's name is one HLAE gives a take (`take0000`, ...): one
+/// starting `take`, in any case.
+pub fn is_take_number_folder(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().to_lowercase().starts_with("take")
 }
 
 /// The record kept for the take at `take_folder`, when its block folder no
@@ -425,26 +428,26 @@ mod tests {
             outcome: RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
+            take: None,
+            take_recorded_unix_ms: None,
         };
         keep(
             &block,
             &SessionMeta {
-                renders: vec![attempt],
+                renders: vec![attempt.clone()],
                 ..meta()
             },
         )
         .unwrap();
-        super::super::take_meta::record_render_end(
-            &take,
-            5,
-            "all",
-            RenderOutcome::Finished,
-            "D:/out.mp4",
-            Some(9),
-            None,
-        )
-        .unwrap();
+        let ended = RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: "D:/out.mp4".to_string(),
+            output_size_bytes: Some(9),
+            ..attempt
+        };
+        super::super::take_meta::record_render_end(&take, &ended).unwrap();
         let history = super::super::take_meta::read_history(&take);
         assert_eq!(history[0].outcome, RenderOutcome::Finished);
         assert!(!block.exists(), "no folder made for it");

@@ -60,6 +60,7 @@ fn rebuild(bob_scale: f32, stair: f32) -> Rebuild {
         amplitude: 16.0,
         bob_scale,
         stair,
+        eye: Eye::Own,
     }
 }
 
@@ -101,7 +102,8 @@ fn frame(view: &View, same_demo: bool, shaking: bool) -> StairFrame<'_> {
     StairFrame {
         view,
         frames: None,
-        spectating: false,
+        player: Player::Viewdemo,
+        eye: Eye::Own,
         same_demo,
         shaking,
     }
@@ -115,6 +117,7 @@ fn recorded_step() -> RecordedFrames {
         frames.push(&Sample {
             time,
             body: [0.0, 0.0, z],
+            eye: [0.0, 0.0, z + 22.0 + NUDGE],
             eye_below: 0.0,
             onground: true,
             own_eye: true,
@@ -126,10 +129,10 @@ fn recorded_step() -> RecordedFrames {
 }
 
 /// A state 10 under a body at 0, last worked out at 4.99.
-const LOW: Stair = Stair {
+const LOW: Carried = Carried::new(Stair {
     oldz: -10.0,
     time: 4.99,
-};
+});
 
 #[test]
 fn the_recorded_frames_are_asked_with_the_recorded_time_and_body() {
@@ -172,18 +175,19 @@ fn a_dead_or_spectated_view_leaves_the_state_alone() {
     let mut dead = view([0.0, 0.0, 22.0], [0.0, 0.0, 30.0], 0.0);
     dead.health = 0;
     let (state, stair) = stair_at(LOW, frame(&dead, true, true));
-    assert_eq!(state, LOW);
+    assert_eq!(state.stair, LOW.stair);
     assert_eq!(stair, Some((0.0, StairSource::Rendered)));
-    // A teammate's eye: nothing drawn either.
+    // A camera on no one's eye: nothing drawn either.
     let watched = view([0.0, 0.0, 52.0 + NUDGE], [0.0, 0.0, 30.0], 0.0);
     let spectated = StairFrame {
-        spectating: true,
+        eye: Eye::Camera,
         ..frame(&watched, true, true)
     };
-    assert_eq!(stair_at(LOW, spectated), (LOW, None));
+    let (state, stair) = stair_at(LOW, spectated);
+    assert_eq!((state.stair, stair), (LOW.stair, None));
     // The recorder's own living eye on the same frame does step it.
     let (state, _) = stair_at(LOW, frame(&watched, true, true));
-    assert_ne!(state, LOW);
+    assert_ne!(state.stair, LOW.stair);
 }
 
 #[test]
@@ -192,10 +196,10 @@ fn outside_a_shake_or_after_a_seek_the_state_is_read_off_the_view() {
     let eye = view([0.0, 0.0, 30.0 + 22.0 - 6.0 + NUDGE], [0.0, 0.0, 30.0], 0.0);
     let (state, stair) = stair_at(LOW, frame(&eye, true, false));
     assert_eq!(stair, None, "nothing to take out");
-    assert!((state.oldz - 24.0).abs() < 1e-4, "{state:?}");
+    assert!((state.stair.oldz - 24.0).abs() < 1e-4, "{state:?}");
     // A seek inside a shake: read again, nothing carried from before.
     let (state, stair) = stair_at(LOW, frame(&eye, false, true));
-    assert!((state.oldz - 24.0).abs() < 1e-4, "{state:?}");
+    assert!((state.stair.oldz - 24.0).abs() < 1e-4, "{state:?}");
     assert_eq!(stair, Some((0.0, StairSource::Rendered)));
 }
 
@@ -214,7 +218,13 @@ fn in_water_the_live_height_stays() {
 
 #[test]
 fn the_recorded_frames_win_over_the_rendered_ones() {
-    assert_eq!(pick_stair(Some(-9.0), -2.0), (-9.0, StairSource::Recorded));
+    let found = |by_eye| Found {
+        stair: -9.0,
+        by_eye,
+    };
+    let picked = |by_eye| pick_stair(Some(found(by_eye)), -2.0);
+    assert_eq!(picked(true), (-9.0, StairSource::Recorded));
+    assert_eq!(picked(false), (-9.0, StairSource::Body));
     assert_eq!(pick_stair(None, -2.0), (-2.0, StairSource::Rendered));
 }
 
@@ -402,4 +412,100 @@ fn roll_wraps() {
     assert!((wrap(350.0) + 10.0).abs() < 1e-4);
     assert!((wrap(-190.0) - 170.0).abs() < 1e-4);
     assert!((wrap(3.0) - 3.0).abs() < 1e-6);
+}
+
+#[test]
+fn the_log_says_what_became_of_a_shake_message() {
+    let open = [10.0, 11.0, 16.0];
+    let opened = window_notes(Some(1), ([0.0; 3], open), (9.99, 10.0));
+    assert_eq!(
+        opened,
+        ["shake window 10.000 to 11.000 at 10.000, the message waited 1 views"]
+    );
+    let late = window_notes(Some(PENDING_RUNS + 1), ([0.0; 3], [0.0; 3]), (9.99, 10.0));
+    assert_eq!(
+        late,
+        ["shake message dropped at 10.000: it waited 17 views"]
+    );
+    // A clock that jumps shuts an open window; a shut one says nothing.
+    let shut = window_notes(None, (open, [0.0; 3]), (10.4, 12.0));
+    assert_eq!(
+        shut,
+        ["shake window shut: the clock went from 10.400 to 12.000"]
+    );
+    assert!(window_notes(None, ([0.0; 3], [0.0; 3]), (10.4, 12.0)).is_empty());
+    assert!(window_notes(None, (open, open), (10.4, 10.41)).is_empty());
+}
+
+#[test]
+fn only_first_person_and_the_own_view_are_an_eye() {
+    assert_eq!(Eye::of(None), Eye::Own);
+    assert_eq!(Eye::of(Some(0)), Eye::Own);
+    assert_eq!(Eye::of(Some(4)), Eye::Watched);
+    for mode in [1, 2, 3, 5] {
+        assert_eq!(Eye::of(Some(mode)), Eye::Camera, "{mode}");
+    }
+}
+
+#[test]
+fn a_shake_felt_on_a_watched_teammate_is_taken_out() {
+    // solifotw-bud 12:14.66: 100 health, the eye 6 across and 5 up off the
+    // watched body, which stands level.
+    let recorded = view(
+        [6.0 + NUDGE, 2.0 + NUDGE, 4.0 + 22.0 + 5.0 + NUDGE],
+        [0.0, 0.0, 4.0],
+        3.0,
+    );
+    let watched = Rebuild {
+        eye: Eye::Watched,
+        ..rebuild(1.0, 0.0)
+    };
+    let live = view([NUDGE, NUDGE, 22.0 + NUDGE], [0.0; 3], 0.0);
+    // A live view that is no eye (behind the player) gives no bob to take
+    // across, and the eye is rebuilt on the watched body all the same.
+    let behind = view([-60.0, 0.0, 60.0], [0.0; 3], 0.0);
+    for live in [live, behind] {
+        let (vieworg, _, roll) = correction(&live, &recorded, watched).unwrap();
+        for (got, want) in vieworg.iter().zip([NUDGE, NUDGE, 26.0 + NUDGE]) {
+            assert!((got - want).abs() < 1e-4, "{vieworg:?}");
+        }
+        assert_eq!(roll, 0.0);
+    }
+    // The recorder's own view does need a live eye, and a camera on no one's
+    // eye is never touched.
+    assert!(correction(&behind, &recorded, rebuild(1.0, 0.0)).is_none());
+    let camera = Rebuild {
+        eye: Eye::Camera,
+        ..watched
+    };
+    assert!(correction(&live, &recorded, camera).is_none());
+}
+
+#[test]
+fn a_watched_teammates_stairs_are_smoothed() {
+    let frames = recorded_step();
+    let mut on_step = view([0.0, 0.0, 16.0 + 22.0 + NUDGE], [0.0, 0.0, 16.0], 0.0);
+    on_step.time = 5.01;
+    let (_, stair) = stair_at(
+        LOW,
+        StairFrame {
+            frames: Some(&frames),
+            eye: Eye::Watched,
+            ..frame(&on_step, true, true)
+        },
+    );
+    let (stair, source) = stair.unwrap();
+    assert_eq!(source, StairSource::Recorded);
+    assert!((stair - (-16.0 + 0.01 * 150.0)).abs() < 1e-3, "{stair}");
+}
+
+#[test]
+fn a_live_view_off_the_body_teaches_no_bob() {
+    let sums = [2.0, 4.0];
+    let recorded = view([1.0 + NUDGE, NUDGE, 22.0 + NUDGE], [0.0; 3], 0.0);
+    // Behind the watched player and 5 to the side, which alone could be a bob.
+    let behind = view([5.0, -60.0, 60.0], [0.0; 3], 0.0);
+    assert_eq!(learn(sums, &behind, &recorded), sums);
+    let on_it = view([5.0, 0.0, 22.0], [0.0; 3], 0.0);
+    assert_ne!(learn(sums, &on_it, &recorded), sums);
 }

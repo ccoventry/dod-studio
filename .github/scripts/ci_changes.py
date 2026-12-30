@@ -14,13 +14,21 @@ Everything runs when:
   lock, npm manifests and lock, toolchain, `.cargo/`), CI itself (`.github/`)
   and the shared test demos.
 
+A draft into dev waits with the Windows jobs (HELD_ON_DRAFT): its pushes run
+only the quick Linux ones, and the full tests run when the pull request is
+marked ready for review. `rust_waits` and `frontend_waits` say which of them a
+draft still owes; ci.yml's two aggregators then report under another name, so
+the required check of that name stays missing and the PR can't merge. A PR
+marked ready on a commit that had its full tests already (full_run_done.py)
+skips them, and owes nothing.
+
 Usage (CI):
 
     git diff --name-only --no-renames HEAD^1 HEAD > changed.txt
     python3 .github/scripts/ci_changes.py --event pull_request --base dev \
-        --files changed.txt >> "$GITHUB_OUTPUT"
+        --draft true --files changed.txt >> "$GITHUB_OUTPUT"
 
-Prints `name=true|false` lines, one per output in OUTPUTS.
+Prints `name=true|false` lines, one per output in OUTPUTS and WAITS.
 """
 import argparse
 import fnmatch
@@ -99,6 +107,15 @@ HD_TOOLS = ["goldsrc-hooks/tools/hd/", "native/src/hd/python.rs"]
 # What its other crates do can't change an FFmpeg command line.
 FFMPEG = ["native/"]
 
+# The areas whose jobs run on Windows, up to 11 of the 20 jobs GitHub runs at
+# once for this repo. On 2026-12-26 to 12-29 drafts used 80% of all test time,
+# mostly on pushes that another push followed.
+HELD_ON_DRAFT = ["rust", "hooks", "frontend", "ffmpeg"]
+
+# Which aggregator a draft still owes. Hooks and FFmpeg need no line: whatever
+# changes them changes Rust too (test_ci_changes.py holds that).
+WAITS = {"rust_waits": "rust", "frontend_waits": "frontend"}
+
 OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools", "ffmpeg"]
 
 
@@ -118,8 +135,19 @@ def any_match(paths, patterns, exclude=()):
     )
 
 
-def decide(event, base, paths):
-    """{output name: bool} for these changed paths."""
+def decide(event, base, paths, draft=False, tested=False):
+    """{output name: bool} for these changed paths: OUTPUTS and WAITS.
+    `tested`: this very commit passed its full tests in an earlier run."""
+    areas = changed_areas(event, base, paths)
+    into_dev = event == "pull_request" and base == "dev"
+    waits = {name: into_dev and draft and areas[area] for name, area in WAITS.items()}
+    if into_dev and (draft or tested):
+        areas.update({area: False for area in HELD_ON_DRAFT}, everything=False)
+    return {**areas, **waits}
+
+
+def changed_areas(event, base, paths):
+    """{area: bool} for these changed paths, whatever state the PR is in."""
     paths = [p.strip().replace("\\", "/") for p in paths if p.strip()]
     everything = event != "pull_request" or base != "dev" or not paths or any_match(paths, ALWAYS_ALL)
     if everything:
@@ -139,16 +167,22 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--event", required=True, help="github.event_name")
     ap.add_argument("--base", default="", help="the pull request's base branch")
+    ap.add_argument("--draft", default="", help='"true" for a draft pull request (github.event.pull_request.draft)')
+    ap.add_argument("--tested", default="", help='"true" when this commit had its full tests (full_run_done.py)')
     ap.add_argument("--files", required=True, help="file with one changed path per line")
     args = ap.parse_args(argv)
     with open(args.files, encoding="utf-8") as f:
         paths = f.readlines()
-    result = decide(args.event, args.base, paths)
-    for name in OUTPUTS:
+    result = decide(args.event, args.base, paths, args.draft == "true", args.tested == "true")
+    for name in [*OUTPUTS, *WAITS]:
         print(f"{name}={'true' if result[name] else 'false'}")
     # "none" so a docs-only PR's line doesn't end in nothing (#2175).
     areas = ", ".join(n for n in OUTPUTS if result[n]) or "none"
     print(f"{len([p for p in paths if p.strip()])} changed files: {areas}", file=sys.stderr)
+    if any(result[name] for name in WAITS):
+        print("a draft: the Windows tests wait until it is marked ready for review", file=sys.stderr)
+    if args.tested == "true":
+        print("this commit had its full tests already: the Windows jobs are skipped", file=sys.stderr)
     return 0
 
 

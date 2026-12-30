@@ -154,9 +154,9 @@ pub fn is_salvaged(block_folder: &Path) -> bool {
     read(block_folder).is_some_and(|s| s.salvaged)
 }
 
-/// Why an OBS take is not the whole clip, for the Render tab's list and take
+/// Why a take is not the whole clip, for the Render tab's list and take
 /// cleanup (#2110), which find the take by its folder rather than through the
-/// batch that recorded it.
+/// batch that recorded it. All but the last two are an OBS take's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum PartialTake {
@@ -173,6 +173,14 @@ pub enum PartialTake {
     /// The state file is there but can't be read or parsed, so whether the
     /// take is whole can't be told: it is kept as partial.
     Unreadable,
+    /// An HLAE take whose sound file was never finished
+    /// (`hlcr::take_length::is_unfinished_take`): the game or HLAE ended
+    /// mid-clip.
+    SoundUnfinished,
+    /// A reason a newer build saved: the recovery file holds these
+    /// (`ClipData::partial`), and one it can't read would refuse it whole.
+    #[serde(other)]
+    Other,
 }
 
 impl ObsTakeState {
@@ -588,6 +596,21 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PartialTake::Unreadable).unwrap(),
             serde_json::json!({ "why": "unreadable" })
+        );
+    }
+
+    /// A reason this build doesn't know, saved in the recovery file by a newer
+    /// one, is still a partial take and never makes the file unreadable.
+    #[test]
+    fn a_reason_from_a_newer_build_reads_as_partial() {
+        for saved in [r#"{"why":"new_reason"}"#, r#"{"why":"new_reason","ms":5}"#] {
+            let read: PartialTake = serde_json::from_str(saved).unwrap();
+            assert_eq!(read, PartialTake::Other);
+        }
+        let again = serde_json::to_string(&PartialTake::Other).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PartialTake>(&again).unwrap(),
+            PartialTake::Other
         );
     }
 }

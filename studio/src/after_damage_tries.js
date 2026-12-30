@@ -45,6 +45,8 @@ export function createAfterDamageTries({ look, stop, isBusy = () => false, first
   const entryOf = (demo) => (demo?.damage ? entries.get(demo.damage) : null);
   const tell = (entry) => listeners.forEach((listener) => listener(entry.demo));
   const isWanted = (entry) => entry.offer === 'offered' && !entry.tried && !isMultiMapDemo(entry.demo);
+  /** What there is to say of a demo (`of`). */
+  const said = (entry) => (isWanted(entry) || entry.offer === 'running' ? entry.answer : null);
   const entriesShown = () => shown.map(entryOf).filter(Boolean);
   /** The tries on show that wait or run. */
   const unsettled = () => entriesShown().filter((entry) => isWanted(entry) && (!entry.answer || entry.tryId !== null));
@@ -106,13 +108,15 @@ export function createAfterDamageTries({ look, stop, isBusy = () => false, first
     hear(demo, offer, tried) {
       const entry = entryOf(demo) ?? { offer: null, tryId: null, triedPath: null, answer: null };
       const had = entry.offer;
+      const saidBefore = said(entry);
       // Each redraw of the list asks again; the last answer stands meanwhile.
       if (offer === 'checking' && had) return;
       Object.assign(entry, { demo, offer, tried });
       entries.set(demo.damage, entry);
       if (!isWanted(entry)) stopTry(entry);
       start(entry);
-      if (had !== offer) tell(entry);
+      // A repair run elsewhere ends with the offer as it was, and takes the answer away.
+      if (had !== offer || saidBefore !== said(entry)) tell(entry);
       watch();
     },
     /** The demos on show now: a try of any other is stopped. One whose file couldn't be
@@ -130,7 +134,7 @@ export function createAfterDamageTries({ look, stop, isBusy = () => false, first
      *  nothing to say: not tried, or Repair isn't what brings them back any more. */
     of(demo) {
       const entry = entryOf(demo);
-      return entry && (isWanted(entry) || entry.offer === 'running') ? entry.answer : null;
+      return entry ? said(entry) : null;
     },
     /** Whether a repair of `demo` runs. */
     isRepairing: (demo) => entryOf(demo)?.offer === 'running',

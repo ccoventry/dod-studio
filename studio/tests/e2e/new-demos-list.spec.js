@@ -250,8 +250,13 @@ test('Review says how many highlights it plays, as its toast then does', async (
   await same('3 highlights');
   await covers.selectOption('maybe');
   await expect(review(page)).toHaveText('Review 0 highlights in the game');
+  // Grey, and a press still says why.
+  await expect(review(page)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await review(page).click();
   await expect(toast).not.toContainText('Reviewing');
+  await covers.selectOption('keep');
+  await page.mouse.move(0, 0);
+  await expect(review(page)).toHaveCSS('background-color', 'rgb(46, 125, 91)');
 });
 
 test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the list', async ({ page }) => {

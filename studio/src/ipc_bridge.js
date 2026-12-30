@@ -74,6 +74,36 @@ export async function takeOpenFiles() {
     });
 }
 
+/** Whether this window opened beside another Studio window that did not take
+ *  its files (#2080, opened_beside.js); true at most once. */
+export async function takeOpenedBeside() {
+  return invoke("take_opened_beside")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_opened_beside):", err);
+      return false;
+    });
+}
+
+/** Tells the backend Studio is closing, so a file opened from Explorer from
+ *  now on opens in a new window rather than in this one, which is about to
+ *  go (#2080). Best-effort: a failure only leaves that short gap, so it is
+ *  logged to the console and the close goes on. */
+export async function stopTakingOpenFiles() {
+  return invoke("stop_taking_open_files")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_taking_open_files):", err);
+    });
+}
+
+/** Undoes stopTakingOpenFiles() when a close leaves Studio open after all, so
+ *  files opened from Explorer open in this window again (#2080, #2012). */
+export async function takeOpenFilesAgain() {
+  return invoke("take_open_files_again")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_open_files_again):", err);
+    });
+}
+
 /** The `.dodstudio` name a just-loaded `.json` project could switch to
  *  (#528, project_convert.js), or null when there's nothing to offer or the
  *  check failed. */
@@ -162,6 +192,28 @@ export async function scanDirectory(scanId, scanPaths, known = [], workers = und
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');
       throw err;
+    });
+}
+
+/** For each of `demos` (outside_copies.js's), in order, the other files of its recording
+ *  that Studio knows of (#1584); null when that couldn't be asked. No toast: only a hint
+ *  goes missing. */
+export async function otherDemoCopies(demos, opened) {
+  return invoke("other_demo_copies", { demos, opened })
+    .catch((err) => {
+      console.error("IPC Execution Error (other_demo_copies):", err);
+      return null;
+    });
+}
+
+/** The demos of the match of the demo at `path` that Studio knows of (#1584): its HLTV
+ *  demos, or for an HLTV demo the POV ones; `loads`: the map loads it goes through. Each `{ path, files }`, `files` all of that
+ *  recording and `path` null for one not to be offered; null when that couldn't be asked. No toast: only a hint goes missing. */
+export async function matchDemosOf(path, isHltv, loads) {
+  return invoke("match_demos_of", { path, isHltv, loads })
+    .catch((err) => {
+      console.error("IPC Execution Error (match_demos_of):", err);
+      return null;
     });
 }
 
@@ -966,7 +1018,7 @@ export async function launchObs() {
 
 /** Configuration's Test OBS Connection (#147): connects with `settings`
  *  (`{ host, port, password, gameWidth, gameHeight, obsCaptureFps,
- *  obsRecordingQuality }`) and resolves the report. Rejects with the
+ *  obsRecordingQuality, setUp }`) and resolves the report. Rejects with the
  *  backend's reason, which the panel shows. */
 export async function obsTestConnection(settings) {
   return invoke("obs_test_connection", settings)
