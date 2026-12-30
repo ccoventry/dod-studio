@@ -34,6 +34,26 @@ describe('pointAtQueue', () => {
     expect(dispatch.demoPaths).toEqual(['a_map1.dem']);
   });
 
+  // A demo taken out and added again mid-batch, its highlight's take marked: `[start_index, end_index]` then.
+  const markedAfterAdding = (sent, again) => {
+    const kills = (n) => Array.from({ length: n }, (_, i) => [i === n - 1 ? 99 : 5 + i, 1, 'K98']);
+    const [was, now] = [sent, again].map(({ count, ...range }) => ({ ...highlight(5), kills: kills(count), ...range }));
+    const { dispatch } = sentFrom({ path: 'a.dem', streaks: [was] });
+    pointAtQueue(dispatch, [{ path: 'a.dem', streaks: [now] }]);
+    markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0] }, dispatch);
+    expect(now.status).toBe('Captured');
+    return [now.start_index ?? 0, now.end_index ?? now.kills.length - 1];
+  };
+
+  it('takes the Kill Range it was sent with to one added again', () => {
+    expect(markedAfterAdding({ count: 3, start_index: 1, end_index: 1 }, { count: 3 })).toEqual([1, 1]);
+    expect(markedAfterAdding({ count: 3 }, { count: 3, start_index: 1, end_index: 2 })).toEqual([1, 2]);
+  });
+
+  it('keeps every kill of one added again whose scan has more of them', () => {
+    expect(markedAfterAdding({ count: 3 }, { count: 4 })).toEqual([0, 3]);
+  });
+
   it('finds one a rescan set aside with its demo', () => {
     const demo = { path: 'a.dem', streaks: [highlight(5)] };
     const { dispatch } = sentFrom(demo);

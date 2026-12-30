@@ -15,8 +15,8 @@ const DISPATCHES_KEPT = 20;
  * highlights: its indexes mean other highlights in another batch's.
  *
  * A list holds the highlights themselves. A Split, a Repair or a rescan gives a demo new
- * ones, also while a batch captures the old: where the work of one goes on to another
- * (set_aside_work.js), `follow` has the lists go on with it.
+ * ones, also while a batch captures the old: `of` reads the list through those swaps
+ * (batch_highlights.js).
  */
 export function createDispatches() {
   let sent = [];
@@ -53,8 +53,11 @@ export function pointAtQueue(dispatch, demos) {
   }));
   dispatch.streaks.forEach((from, i) => {
     const to = pathOf.has(from) ? null : byUid.get(streakUid(dispatch.demoPaths[i], from));
-    // The same kills by the same numbers, so its Kill Range is the same there.
-    if (to) takesPlace({ from, to, piece: { path: pathOf.get(to) }, ...rangeOf(from) });
+    if (!to) return;
+    // An id is the first and last kill, so a newer scan can have more in between
+    // (rescan_carry.js's findIn): a Kill Range then says nothing of the same kills.
+    const same = (to.kills || []).length === (from.kills || []).length;
+    takesPlace({ from, to, piece: { path: pathOf.get(to) }, ...rangeOf(same ? from : to) });
   });
   followSwaps(dispatch);
   dispatch.demoPaths = dispatch.demoPaths.map((path, i) => pathOf.get(dispatch.streaks[i]) ?? path);
