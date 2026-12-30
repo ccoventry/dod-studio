@@ -14,12 +14,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release_notes import (  # noqa: E402
+    MAX_BODY_CHARS,
     PullRequest,
     apply_supersedes,
     classify,
     extract_release_note,
     extract_superseded,
     find_pr_numbers,
+    fit,
     group_notes,
     is_ancestor,
     parse_previous_experimental,
@@ -433,6 +435,51 @@ class SinceExperimental(unittest.TestCase):
         self.assertIn("- Final (#8)", head)
         self.assertNotIn("Middle", text)
         self.assertNotIn("Old name", text)
+
+
+class Fit(unittest.TestCase):
+    """A body GitHub would refuse is caught before the build, not at the publish."""
+
+    def body(self, prs, since=None):
+        return fit(lambda with_titles: render(prs, "o/r", "v0.2.0", "abc", header="Built.", since=since, with_titles=with_titles))
+
+    def test_notes_that_fit_keep_the_list_of_pull_requests(self):
+        prs = [PullRequest(2, "Old thing", "Release note: New: Old feature")]
+        self.assertEqual(self.body(prs), (render(prs, "o/r", "v0.2.0", "abc", header="Built."), True))
+
+    def test_notes_that_are_too_long_leave_only_the_titles_out(self):
+        prs = [PullRequest(n, "t" * 200, "Release note: Fixed: " + "n" * 100) for n in range(1000, 1500)]
+        for since in (None, ("0.2.1-15", prs[:50])):
+            with self.subTest(since=bool(since)):
+                self.assertGreater(len(render(prs, "o/r", "v0.2.0", "abc", header="Built.", since=since)), MAX_BODY_CHARS)
+                text, has_titles = self.body(prs, since)
+                self.assertFalse(has_titles)
+                self.assertLessEqual(len(text), MAX_BODY_CHARS)
+                self.assertNotIn("ttt", text)
+                self.assertNotIn("pull requests", text)
+                for pr in prs:
+                    self.assertIn(f"(#{pr.number})", text)
+                self.assertEqual(text.count("<details>"), 1 if since else 0)
+                self.assertEqual(text.count("</details>"), 1 if since else 0)
+                self.assertTrue(text.rstrip().endswith("compare/v0.2.0...abc"))
+
+    def test_notes_too_long_without_the_titles_fail_with_their_length(self):
+        prs = [PullRequest(n, "t", "Release note: Fixed: " + "n" * 300) for n in range(1000, 1500)]
+        with self.assertRaisesRegex(SystemExit, "shorten the longest notes"):
+            self.body(prs)
+
+    def test_the_limit_leaves_room_under_githubs(self):
+        self.assertLess(MAX_BODY_CHARS, 125_000)
+
+    def test_each_release_collects_its_notes_before_it_builds_or_deletes(self):
+        workflows = Path(__file__).resolve().parents[1] / "workflows"
+        for name in ("release_stable.yml", "release_experimental.yml"):
+            text = (workflows / name).read_text(encoding="utf-8")
+            notes_at = text.index("- name: Collect release notes")
+            with self.subTest(workflow=name):
+                self.assertLess(notes_at, text.index("- name: Build goldsrc-hooks"))
+                if "gh release delete" in text:
+                    self.assertLess(notes_at, text.index("gh release delete"))
 
 
 if __name__ == "__main__":
