@@ -349,7 +349,7 @@ export const REPAIR_STRINGS = {
     gameDamaged: (name, clock) => (clock
       ? `${name} is damaged at ${clock}: the game stops playing it there.`
       : `${name} is damaged: the game stops playing it partway.`),
-    gameDamagedDuringBatch: (name, clock) => `${name} is damaged${clock ? ` at ${clock}` : ''}: the game stops playing it there. Repair it once the capture batch has ended (its row's Repair in the Master Demo Queue, or Damaged Demos).`,
+    gameDamagedDuringBatch: (name, clock) => `${name} is damaged${clock ? ` at ${clock}` : ''}: the game stops playing it there. Repair it once the capture batch has ended (its row's Repair in the Master Demo Queue).`,
     GAME_DAMAGED_ACTION: 'Repair',
     gameDamagedWorkingCopyLog: (name) => `[repair] no toast for ${name}: it is one of DoD Studio's own working copies`,
     gameDamagedLog: (path, clock, reason) => `[repair] the game says ${path} is damaged${clock ? ` at ${clock}` : ''} (${reason})`,

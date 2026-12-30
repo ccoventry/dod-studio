@@ -185,6 +185,18 @@ html.new-ui #pinned-action-bar {
   font-weight: 600;
 }
 
+/* A page switched off in this version (page_off.js). */
+.shell-item.page-off,
+.shell-item.page-off:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.shell-item.page-off > .shell-item-count {
+  color: inherit;
+}
+
 .shell-icon {
   flex: none;
   width: 18px;

@@ -81,6 +81,28 @@ body {
   border-color: var(--accent-line);
 }
 
+/* A page switched off in this version (page_off.js). */
+.nav-tab-btn.page-off,
+.nav-tab-btn.page-off:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: var(--border-soft);
+  cursor: default;
+}
+
+.page-off-word {
+  margin-left: 2px;
+  font-size: 10px;
+  font-style: italic;
+}
+
+/* No room beside the other tabs: the grey and the tooltip still say it. */
+@media (max-width: 1050px) {
+  .page-off-word {
+    display: none;
+  }
+}
+
 .nav-actions {
   display: flex;
   align-items: center;

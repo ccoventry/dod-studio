@@ -31,6 +31,7 @@ pub mod after_damage;
 pub mod analyzer;
 pub mod audit;
 pub mod audit_delete;
+pub mod auditor_build;
 pub mod batch;
 pub mod blender;
 pub mod capture;

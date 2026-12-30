@@ -19,14 +19,9 @@ import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
 import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
-import { initAuditorPane } from './auditor_pane.js';
-import { initAuditorTabs } from './auditor_tabs.js';
-import { initSplitPane } from './split_pane.js';
-import { createRepairPane } from './repair_pane.js';
-import { createP47ConvertPane } from './p47_convert_pane.js';
+import { startAuditorPage } from './auditor_page.js';
 import { createQueueRepair } from './queue_repair.js';
 import { initCombineClips } from './combine_clips.js';
-import { initDemoRenamePane } from './demo_rename_ui.js';
 import { initThemedConfirm } from './themed_confirm.js';
 import { startOpenFromExplorer } from './open_from_explorer.js';
 import { initHdPane } from './hd_pane.js';
@@ -204,15 +199,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Initialize modular UI panes
   initThemedConfirm();
-  initAuditorPane({ getDemos: queue.getDemos, onSettingsChange: () => persistAppSettings() });
-  initAuditorTabs();
-  initSplitPane();
-  createRepairPane(); // Damaged Demos (#15)
-  createP47ConvertPane(); // its old protocol-47 demos (#1553)
-  initDemoRenamePane({
-    projectTeams: () => projectTeams,
-    onChange: () => persistAppSettings(),
-  });
+  startAuditorPage({ getDemos: queue.getDemos, getProjectTeams: () => projectTeams, persist: () => persistAppSettings() }); // where this build has it
   initHdPane();
   initBlenderPane();
   initOverviewsPane();

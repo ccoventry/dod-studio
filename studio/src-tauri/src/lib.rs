@@ -3,6 +3,7 @@ mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
+mod auditor_build;
 mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
@@ -295,7 +296,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(auditor_build::without_auditor(tauri::generate_handler![
             demo_cache_cmd::cache_demos,
             drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
@@ -532,6 +533,7 @@ pub fn run() {
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            auditor_build::demo_auditor_allowed,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
             open_files::take_opened_beside,
@@ -541,7 +543,7 @@ pub fn run() {
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,
             project_convert::convert_project_file,
-        ])
+        ]))
         .build(tauri::generate_context!());
     // A release build has no console, so a panic here would leave no trace:
     // the activity log is the one place a user can see why Studio closed.
