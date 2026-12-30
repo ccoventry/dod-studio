@@ -89,8 +89,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // stops short of its take, and a lowered limit on renders at once. Raised
     // to 2140: a scan leaves out the takes still being captured (native's
     // take_writing.rs decides), and a row takes the frame count its render
-    // makes as it starts.
-    ("studio/src-tauri/src/render_manager.rs", 2140),
+    // makes as it starts. Raised to 2160 by #2365: each history entry says
+    // whether it can be the take's own render, and only such a one stages the
+    // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
+    // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
+    // beside "Resumable renders" (its value is kept in render_live_colours.rs).
+    ("studio/src-tauri/src/render_manager.rs", 2170),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -101,30 +105,28 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
-    // test-made demos out and its count goes to the page and the log (which
-    // demos those are is `hl_demo_auditor::test_demos`'). Raised to 1239 by
-    // #2299: what a scan adds to a highlight for its tags is a function of its
-    // own (`with_facts`), which the look after a damage also calls. +18: the
-    // demos that only look like copies go to the page (#1584), and the step
-    // names a demo that is read whole; telling them is scan_copies.rs's and
-    // native's whole_files.rs's. Raised to its size with
-    // the demos a scan read going into the memory of the demos Studio opened
-    // (#1584), whose own code is known_demos_cmd.rs.
-    ("studio/src-tauri/src/scan_manager.rs", 1267),
+    // (`ScanOptions`). Raised by #2299: what a scan adds to a highlight for its
+    // tags is a function of its own (`with_facts`), which the look after a
+    // damage also calls. +18: the demos that only look like copies go to the
+    // page (#1584), and the step names a demo that is read whole; telling them
+    // is scan_copies.rs's and native's whole_files.rs's. Raised to its size
+    // with the demos a scan read going into the memory of the demos Studio
+    // opened (#1584), whose own code is known_demos_cmd.rs.
+    ("studio/src-tauri/src/scan_manager.rs", 1240),
     // Lowered from 850 to its size plus 3%: the delete is audit_delete.rs
     // (#2522), and the log lines are messages/audit.rs' (#237).
-    ("studio/src-tauri/src/audit_manager.rs", 585),
+    ("studio/src-tauri/src/audit_manager.rs", 571),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
-    // to Setup's question and its flag (#2464), two more. Raised to 930 by Show
-    // Test Demos (#2135), one more and its hand-over to the folder scans, and to
-    // 941 by the look for a newer HLAE (#1492), one more, and the Backups tab's
-    // two folder lists (#1331).
-    ("studio/src-tauri/src/settings_manager.rs", 941),
+    // to Setup's question and its flag (#2464), two more. Raised to 918 by the
+    // look for a newer HLAE (#1492), one more.
+    // Raised to 927 by #2128: the render colours setting, its fresh default and
+    // the one an existing install keeps. Raised to 934 by the Backups
+    // tab's two folder lists (#1331).
+    ("studio/src-tauri/src/settings_manager.rs", 934),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
@@ -142,6 +144,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // from 1073, its size (1084) plus 3%, with `Launch::Beside`, the copy
     // whose window says why it opened beside another.
     ("studio/src-tauri/src/open_files.rs", 1117),
+    // Added by #1331 at its size (1005) plus 3%: what is remembered of each file,
+    // with how two jobs' findings of one file come together, still one job. Its
+    // tests are in key_cache_tests.rs.
+    ("hl-demo-auditor/src/key_cache.rs", 1035),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -152,8 +158,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg/font.rs", 1970),
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
-    // 32-bit draw to review_keys_draw.rs.
-    ("goldsrc-hooks/src/review_keys.rs", 928),
+    // 32-bit draw to review_keys_draw.rs, and to 902 by the keys' places on the
+    // player's own keyboard (#1799), which are review_key_places.rs's.
+    ("goldsrc-hooks/src/review_keys.rs", 902),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
@@ -227,7 +234,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // ledger's own key.
     // And again: a job counts its take's frames once more as it starts
     // (renderer/recount.rs) and says so.
-    ("native/src/hlcr/renderer.rs", 1246),
+    // And by #2128 and #2068: the modules of the picture's filter (what each
+    // does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
+    ("native/src/hlcr/renderer.rs", 1249),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

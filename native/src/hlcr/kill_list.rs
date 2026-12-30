@@ -219,6 +219,8 @@ mod tests {
             output_size_bytes: None,
             stops_short: None,
             error: None,
+            take: None,
+            take_recorded_unix_ms: None,
         }
     }
 

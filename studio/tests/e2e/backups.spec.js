@@ -47,7 +47,7 @@ async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states
 
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
 const finish = (page, name, answer) => page.evaluate(([n, a]) => window[`__finish${n}`](a), [name, answer]);
-const found = (demos, more = {}) => ({ demos, missing_folders: [], missing_backups: [], left_out: [], unread_backups: [], same_drive: [], test_demos: 0, cancelled: false, ...more });
+const found = (demos, more = {}) => ({ demos, missing_folders: [], missing_backups: [], left_out: [], unread_backups: [], same_drive: [], cancelled: false, ...more });
 const status = (page) => page.locator('#backup-status');
 const rows = (page) => page.locator('#backup-body tr');
 
@@ -236,11 +236,11 @@ test('folders the check left out are named', async ({ page }) => {
 
 test('what the check could not look at stays named after a backup', async ({ page }) => {
   await openTab(page);
-  await check(page, found(FOUND, { left_out: [`${DEMOS}\\shut`], unread_backups: [`${USB}\\bad.dem`], same_drive: [USB], test_demos: 2 }));
+  await check(page, found(FOUND, { left_out: [`${DEMOS}\\shut`], unread_backups: [`${USB}\\bad.dem`], same_drive: [USB] }));
   const warnings = `Not looked in (links, or folders Studio can't open): ${DEMOS}\\shut. Couldn't be read, so not counted as backups: ${USB}\\bad.dem.`;
   const sameDrive = `${USB} is on the same drive as the demos, so a drive that fails takes both.`;
   await expect(status(page)).toContainText(`${warnings} ${sameDrive}`);
-  await expect(status(page)).toContainText('1 size match. 2 test demos left out. 160.0 MB to copy');
+  await expect(status(page)).toContainText('1 size match. 160.0 MB to copy');
   await page.click('#backup-copy-btn');
   await finish(page, 'Copy', { copied: [{ from: FOUND[1].path, to: `${USB}\\Demos\\flash.dem`, made: true }], failed: [], cancelled: false, stopped: null });
   await expect(status(page)).toContainText('1 demo copied and checked');

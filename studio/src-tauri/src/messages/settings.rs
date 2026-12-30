@@ -68,7 +68,7 @@ pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>
             .to_string(),
     };
     format!(
-        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings, but leaves finishing clips off; {keep}.",
+        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings, but leaves finishing clips off and render colours as in older versions; {keep}.",
         path.display()
     )
 }

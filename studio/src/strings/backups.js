@@ -136,7 +136,6 @@ export const BACKUPS_STRINGS = {
       if (unreadable) parts.push(`${unreadable} couldn't be read`);
       return `${demos(total)}: ${parts.join(', ')}.`;
     },
-    testDemos: (n) => `${counted(n, 'test demo', 'test demos')} left out.`,
     toCopy: (size, free) => (free ? `${size} to copy, ${free} free.` : `${size} to copy.`),
     noRoomForAll: (size, free, kept) => `${size} to copy, and only ${free} free: Studio copies what fits and leaves ${kept} free.`,
     notConnected: (folders) => `Not connected, so not checked: ${folders.join(', ')}.`,

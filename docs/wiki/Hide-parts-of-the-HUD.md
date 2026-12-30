@@ -2,7 +2,7 @@ The game has settings of its own for much of the HUD, and DoD Studio adds one on
 
 ## With the game's own settings
 
-- **Everything:** `hud_draw 0`. The scoreboard, the spectator bars, the overview map, the hint box and the menus still show.
+- **Everything:** `hud_draw 0`. The scoreboard, the spectator bars, the overview map, the hint box and the command menu still show.
 - **Chat:** `hud_saytext_internal 0`
 - **Kill feed:** `hud_deathnotice_time 0`. Lines already up stay until their time runs out.
 - **Objective icons:** `cl_hud_objectives 0`
@@ -19,7 +19,7 @@ The game saves the `cl_hud_` settings and `hud_deathnotice_time` when it closes,
 - **Scoreboard:** [`ds_hud_hide_scoreboard 1`](ds_hud_hide_scoreboard)
 - **Teammate's name and health:** [`ds_hud_hide_teammate_info 1`](ds_hud_hide_teammate_info)
 - **Weapon list:** [`ds_hud_hide_weapon_list 1`](ds_hud_hide_weapon_list)
-- **Voice-command menus:** [`ds_hud_hide_voice_menus 1`](ds_hud_hide_voice_menus)
+- **Command and voice menus:** [`ds_hud_hide_command_menus 1`](ds_hud_hide_command_menus)
 - **MG reload prompt:** [`ds_hud_hide_mg_hint 1`](ds_hud_hide_mg_hint)
 - **Hint box, top left:** [`ds_hud_hints_follow_ah 1`](ds_hud_hints_follow_ah), then `_ah 0`
 - **One icon or sprite:** [`ds_map_hide_asset add icon_bandage`](ds_map_hide_asset)

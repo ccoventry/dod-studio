@@ -350,7 +350,6 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     const gone = goneSince(scan, folderStates());
     return [
       S.checked(backupTotals(demos)),
-      scan.test_demos ? S.testDemos(scan.test_demos) : '',
       roomLine(toCopy(), target()),
       notCheckedLine(scan),
       gone.length ? S.goneSince(gone) : '',

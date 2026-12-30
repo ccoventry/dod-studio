@@ -71,6 +71,7 @@ pub mod one_folder;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;
+pub mod process_activity;
 pub mod recycle_bin;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;

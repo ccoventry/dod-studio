@@ -16,7 +16,6 @@
 //! the three: they are the wire and settings names zip support shipped with.
 
 use crate::messages;
-use hl_demo_auditor::test_demos::TestDemoFilter;
 use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, Walked, ZipRef, find_duplicates_in,
     scan_roots_and_left_out,
@@ -182,8 +181,6 @@ pub struct AuditOutcome {
     /// Demos inside archives, counted apart so the done line doesn't add
     /// them to the loose ones.
     pub archive_demos: usize,
-    /// Test-made demos left out (#2135).
-    pub test_demos: usize,
     /// Cancelled before the key pass ended: `groups` is empty, since a
     /// partial pass would list originals whose copies it never reached.
     pub cancelled: bool,
@@ -412,21 +409,11 @@ pub async fn run_demo_audit_impl(
         let walked: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
         let walk_started = Instant::now();
         let Walked {
-            demos: mut files,
-            mut zips,
+            demos: files,
+            zips,
             left_out,
         } = scan_roots_and_left_out(&walked, look_in_zips, &cancel_token, &Some(tx.clone()));
         let walk_secs = walk_started.elapsed().as_secs_f64();
-        // Archives too, uncounted: a test's is no backup of a player's demo.
-        let test_filter = TestDemoFilter::saved(&walked);
-        test_filter.take_out(&mut zips);
-        let test_demos = test_filter.take_out(&mut files);
-        if test_demos > 0 {
-            native::log_markdown(&native::messages::test_demos::left_out(
-                test_demos,
-                "the audit",
-            ));
-        }
         let loose_demos = files.len();
         let key_started = Instant::now();
         let cache_file = key_cache_file();
@@ -513,7 +500,6 @@ pub async fn run_demo_audit_impl(
             backed_up,
             demos: last.done.saturating_sub(archive_demos),
             archive_demos,
-            test_demos,
             cancelled,
         })
     }))

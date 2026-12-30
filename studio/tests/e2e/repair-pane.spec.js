@@ -73,6 +73,19 @@ test('a row\'s Repair shows its step as it goes, then what was lost and where it
   await expect(page.locator('#footer-audit-summary')).toHaveText('Damaged demos: 2 | Repaired: 1');
 });
 
+test('a demo the queue repairs meanwhile is not repaired a second time, and its row says why (#1735)', async ({ page }) => {
+  await find(page);
+  await page.evaluate(async (path) => {
+    const { DEMO_JOB, beginDemoJob } = await import('/src/queue_demo_jobs.js');
+    window.__endQueueJob = beginDemoJob(path, DEMO_JOB.REPAIR);
+  }, ONE);
+  const row = page.locator('#repair-body tr').nth(0);
+  await row.locator('.repair-row-btn').click();
+  await expect(row.locator('.repair-result')).toHaveText('Not started: the demo queue is repairing or splitting this demo now. Try again once that ends.');
+  expect(await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'repair_demo_cmd').length)).toBe(0);
+  await page.evaluate(() => window.__endQueueJob());
+});
+
 test("the maps chip's tooltip names each map, and one map recorded twice once", async ({ page }) => {
   await page.evaluate((found) => {
     const maps = [['dod_anzio', 'dod_anzio'], ['dod_anzio', 'dod_flash']];

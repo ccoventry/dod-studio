@@ -23,7 +23,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-use hl_demo_auditor::test_demos::TestDemoFilter;
 use hl_demo_auditor::{
     AuditProgress, BackupSearch, Damaged, DemoStatus, DifferentFile, Likeness, find_folder_backups,
     scan_roots_and_left_out,
@@ -206,8 +205,6 @@ pub struct Scan {
     /// The backup folders on a drive that has demos in the listed folders: it
     /// takes both along when it fails.
     pub same_drive: Vec<String>,
-    /// How many demos of DoD Studio's own tests were left out (#2135).
-    pub test_demos: usize,
     /// Cancelled: `demos` is empty, since half an answer would call demos not
     /// backed up whose copies it never reached.
     pub cancelled: bool,
@@ -282,7 +279,6 @@ fn scan_with(
     audit_keys::save(&mut cache, cache_file);
 
     let mut scan = Scan {
-        test_demos: listed.test_demos,
         missing_folders: missing(&request.folders),
         missing_backups: missing(&request.backups),
         ..Scan::default()
@@ -466,8 +462,6 @@ struct Listed {
     copies: Vec<PathBuf>,
     /// [`Scan::left_out`].
     left_out: Vec<PathBuf>,
-    /// [`Scan::test_demos`].
-    test_demos: usize,
 }
 
 fn list_files(
@@ -493,19 +487,7 @@ fn list_files(
     let mut found = walk(roots);
     let in_backup = |path: &Path| of_backups.iter().any(|backup| path.starts_with(backup));
     found.demos.retain(|demo| !in_backup(demo));
-    let picked: Vec<&Path> = roots.iter().map(|r| r.given.as_path()).collect();
-    let test_filter = TestDemoFilter::saved(&picked);
-    let test_demos = test_filter.take_out(&mut found.demos);
-    if test_demos > 0 {
-        let line = crate::messages::test_demos::left_out(test_demos, "the backup check");
-        log_markdown(&line);
-    }
     let mut copies = walk(backups);
-    // Uncounted: a test removes its demos, so one is no backup of a player's.
-    if !test_filter.lists_test_demos() {
-        let picked: Vec<&Path> = backups.iter().map(|b| b.given.as_path()).collect();
-        TestDemoFilter::saved(&picked).take_out(&mut copies.demos);
-    }
     // A link to a folder that is listed itself was looked in there. One in a
     // backup folder that leads to the demos stays named: no backup is there.
     let is_listed = |folder: &Path, listed: &[&[Root]]| {
@@ -528,7 +510,6 @@ fn list_files(
         demos: found.demos,
         copies: copies.demos,
         left_out,
-        test_demos,
     }
 }
 

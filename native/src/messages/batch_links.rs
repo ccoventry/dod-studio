@@ -69,6 +69,24 @@ pub fn session_folder_not_made(path: impl Display, e: impl Display) -> String {
     format!("Could not make the capture folder {path} that this batch's takes go into: {e}")
 }
 
+/// A batch was refused while it was planned, so the empty session folders it
+/// had made went again: `gone` of them, and `left` that couldn't be removed.
+pub fn refused_session_folders(gone: usize, left: usize) -> String {
+    let folders = |count: usize| match count {
+        1 => "1 empty session folder".to_owned(),
+        _ => format!("{count} empty session folders"),
+    };
+    let mut line = format!(
+        "[capture] The batch was refused, so {} it had made {} removed again",
+        folders(gone),
+        if gone == 1 { "was" } else { "were" },
+    );
+    if left > 0 {
+        line.push_str(&format!("; {} could not be removed", folders(left)));
+    }
+    line
+}
+
 /// One of a batch's folder links beside the game could not be read or
 /// unlinked.
 pub fn cleanup_link_failed(path: impl Display, e: impl Display) -> String {

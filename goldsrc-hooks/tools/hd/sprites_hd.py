@@ -153,7 +153,8 @@ def main():
             key = f"{base}_{n}_{C.fnv1a32(idx, spr.palette):08x}"
             if not C.built(os.path.join(out_dir, key + ".tga"), C.pot(w * 4), C.pot(h * 4)):
                 jobs.setdefault(key, (spr.tex_format, w, h, idx, spr.palette))
-    print(f"{crosshairs} crosshair sheet(s) left stock; {len(jobs)} sprite frames to build")
+    print(f"{C.counted(crosshairs, 'crosshair sheet', 'crosshair sheets')} left stock; "
+          f"{C.counted(len(jobs), 'sprite frame', 'sprite frames')} to build")
 
     masks = {}
 
@@ -196,7 +197,7 @@ def main():
         C.save_output(img, os.path.join(out_dir, key + ".tga"))
 
     done = S.upscale_batches(work, style, jobs, prepare, finish)
-    print(f"wrote {done} sprite frame replacement(s) to {out_dir}")
+    print(f"wrote {C.counted(done, 'sprite frame replacement', 'sprite frame replacements')} to {out_dir}")
     if with_icons and not sources:
         killfeed_icons(out_dir)
 
@@ -212,13 +213,13 @@ def killfeed_icons(out_dir):
     try:
         import killfeed_icons as K
         n = K.build(out_dir)
-        print(f"painted {n} kill-feed icon(s) from the weapon models", flush=True)
+        print(f"painted {C.counted(n, 'kill-feed icon', 'kill-feed icons')} from the weapon models", flush=True)
     except Exception as e:  # noqa: BLE001 -- the upscaled sheets are already written
         print(f"kill-feed icons skipped, the upscaled ones stay: {type(e).__name__}: {e}", flush=True)
         return
     try:
         n = K.build_even(out_dir)
-        print(f"{n} kill-feed icon(s) in the even layout's atlas", flush=True)
+        print(f"{C.counted(n, 'kill-feed icon', 'kill-feed icons')} in the even layout's atlas", flush=True)
     except Exception as e:  # noqa: BLE001 -- the sheets are written; layout even then keeps the game's layout
         print(f"the even layout's atlas skipped: {type(e).__name__}: {e}", flush=True)
 

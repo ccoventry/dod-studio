@@ -1189,23 +1189,6 @@ fn a_folder_inside_the_demos_is_named_as_such() {
     );
 }
 
-/// `docs/pr_rules.md`: a test's copy of a player's demo goes when it is done.
-#[test]
-fn a_test_demo_is_no_backup_of_a_players() {
-    let f = Folders::new("test_backup");
-    f.write("demos/a.dem", b"HLDEMO one");
-    f.write("backup/dod/dstest/dstest_a.dem", b"HLDEMO one");
-    let scan = f.scan();
-    assert_eq!((&scan.demos[0].copies[..], scan.test_demos), (&[][..], 0));
-    // Of demos in a picked test folder it is one.
-    f.write("dstest/a.dem", b"HLDEMO one");
-    let scan = f.scan_of(&["dstest"], &["backup"]).unwrap();
-    assert_eq!(scan.demos[0].copies.len(), 1);
-    // As in a picked test folder of backups.
-    let scan = f.scan_of(&["demos"], &["backup/dod/dstest"]).unwrap();
-    assert_eq!(scan.demos[0].copies.len(), 1);
-}
-
 #[test]
 fn a_demo_changed_while_its_copy_is_compared_is_not_remembered() {
     let f = Folders::new("changed_compared");
@@ -1231,18 +1214,6 @@ fn a_demo_changed_while_its_copy_is_compared_is_not_remembered() {
     let report = f.copy_with(&request, None, &AtomicBool::new(false), &mut progress);
     assert_eq!(report.copied, []);
     assert!(report.failed[0].why.contains("changed while"), "{report:?}");
-}
-
-#[test]
-fn demos_of_studios_own_tests_are_counted_not_listed() {
-    let f = Folders::new("test_demos");
-    f.write("demos/a.dem", b"HLDEMO one");
-    f.write("demos/dstest_split.dem", b"HLDEMO two");
-    f.write("demos/dstest/b.dem", b"HLDEMO three");
-    let scan = f.scan();
-    let listed: Vec<_> = scan.demos.iter().map(|d| f.below(&d.path)).collect();
-    assert_eq!(listed, ["demos/a.dem"]);
-    assert_eq!(scan.test_demos, 2);
 }
 
 /// A copy of which it isn't sure saves no download.

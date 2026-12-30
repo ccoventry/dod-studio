@@ -372,7 +372,8 @@ is the complete list):
   demo file, its kill range (with the scan's in grey beside it when it was
   changed) and how long it lasts, and its whole note, labels and values in
   two colours (#660, #1399, #1437, #1601, `src/review_keys.rs`,
-  `src/review_keys_draw.rs`, `src/review_header.rs`; where the review is,
+  `src/review_keys_draw.rs`, `src/review_header.rs`; which key says each
+  letter on the player's keyboard, in `src/review_key_places.rs`, #1799; where the review is,
   demo and highlight and overall, in `src/review_progress.rs`, #1583); Up and
   Down step the speed through 0.25x to 4x while it plays
   (`src/review_speed.rs`), and PgDn and PgUp jump to the next or previous
@@ -592,9 +593,9 @@ may use -- named in a local file outside the repo,
 before launch; no file, no test -- no `hl.exe` is
 already running, and the install is one of the two movie installs. See the
 script's docstring for the steps and flags; `--check` runs only the refusal
-checks. `--at-launch` starts the demo from the launch command line, as a
-capture batch without the hook DLL starts its primer, which matters for
-first-demo bugs (#546). Each `grab` closes the console window first
+checks. `--at-launch` starts the demo from the launch command line
+(`+playdemo`) instead of over the pipe once the game is up, as a demo named
+at launch loads, which matters for first-demo bugs (#546). Each `grab` closes the console window first
 (`hideconsole`) so a stray key can't cover the screenshot; `grab <name> keep`
 or `--keep-console` grabs it as it is (#894).
 

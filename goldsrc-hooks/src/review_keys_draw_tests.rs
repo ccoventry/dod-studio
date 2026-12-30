@@ -10,6 +10,10 @@ const WIDE: i32 = 2000;
 /// 640x480's room, about: too narrow for either key line on one row.
 const NARROW: i32 = 400;
 
+fn english(key: &Key) -> String {
+    key.label.to_string()
+}
+
 fn panel() -> Panel {
     Panel {
         status: "Loading the demo...".to_string(),
@@ -27,7 +31,7 @@ fn text(line: &BoxLine) -> String {
 
 /// The key rows' text: every line after the status line.
 fn key_rows(max: i32) -> Vec<String> {
-    fit_keys(lines(&panel()), max, measure)
+    fit_keys(lines(&panel(), english), max, measure)
         .iter()
         .skip(1)
         .map(text)
@@ -70,6 +74,30 @@ fn breaking_the_key_lines_keeps_every_key_with_its_word() {
 
 #[test]
 fn a_line_without_keys_is_left_as_it_is() {
-    let fitted = fit_keys(lines(&panel()), NARROW, measure);
+    let fitted = fit_keys(lines(&panel(), english), NARROW, measure);
     assert_eq!(text(&fitted[0]), "Loading the demo...");
+}
+
+#[test]
+fn the_key_line_lists_the_demo_keys() {
+    assert!(LAST_LINE.iter().any(|k| k.label(english) == "PgUp/PgDn"
+        && k.word == "demo"
+        && k.action == Some(Action::NextDemo)));
+}
+
+#[test]
+fn the_box_shows_what_the_keys_say_on_the_players_keyboard() {
+    let russian = |key: &Key| match key.label {
+        "Y" => "Н".to_string(),
+        "X" => "Ч".to_string(),
+        "Up" => "W".to_string(),
+        _ => english(key),
+    };
+    let rows: Vec<String> = fit_keys(lines(&panel(), russian), WIDE, measure)
+        .iter()
+        .skip(1)
+        .map(text)
+        .collect();
+    assert!(rows[0].starts_with("Н Yes    M Maybe"), "{rows:?}");
+    assert!(rows[1].contains("Ч X-ray off    W/Down speed"), "{rows:?}");
 }
