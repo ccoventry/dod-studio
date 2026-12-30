@@ -56,17 +56,20 @@ export function wentBadNote(demo) {
 /** Whether a file was found that holds what a demo did before that went bad. */
 const hasGoodCopy = (demo) => (demo.no_backup ?? []).some((c) => c.is_good);
 
+/** Whether one is in the backup folders. */
+const hasGoodBackup = (demo) => (demo.no_backup ?? []).some((c) => c.is_good && !c.is_elsewhere);
+
 /// A demo's state by its copies alone: one that went bad can be repaired by now.
 const stateOfCopies = (demo) => demoState({ ...demo, went_bad: false });
 
 /// The demos Back Up copies, in the order they were found: the ones with no
 /// backup or none for sure, and with `sizeToo` those with only a size match. Not
-/// one that went bad and has a good copy, or one to compare it with: beside its
+/// one that went bad and has a good copy there, or one to compare it with: beside its
 /// own damaged copy it would look backed up. With none, that is all there is of
 /// it, and copyQuestion asks.
 export function demosToCopy(demos, sizeToo = false) {
   const states = ['missing', 'doubt', ...(sizeToo ? ['size'] : [])];
-  return demos.filter((d) => states.includes(stateOfCopies(d)) && !(d.went_bad && hasGoodCopy(d)));
+  return demos.filter((d) => states.includes(stateOfCopies(d)) && !(d.went_bad && hasGoodBackup(d)));
 }
 
 /// The demos Compare in Full compares, each with the copies it tries: the ones
@@ -201,6 +204,9 @@ export function compareProgressView(p, again = false) {
   return { pct, text: line(p.demo, p.demos, gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)) };
 }
 
+/** Whether a file at `path` is none of the `demo`'s copies the check found. */
+const isElsewhere = (demo, path) => ![...demo.copies, ...(demo.no_backup ?? []).filter((c) => !c.is_elsewhere)].some((c) => c.path === path);
+
 /** What was `found` of a copy that is no backup of its demo. */
 const NO_BACKUP = ['different', 'unreadable', 'the_demo', 'demo_went_bad'];
 
@@ -223,7 +229,7 @@ export function afterCompare(demos, report) {
   const inDoubt = (copy) => copy.likeness === 'whole' && changed.has(copy.path);
   const known = (copy) => (inDoubt(copy) ? { ...copy, likeness: 'ends', read_whole_at: null } : copy);
   return demos.map((before) => {
-    const isNoLonger = (c) => c.is_good && changed.has(c.path);
+    const isNoLonger = (c) => c.is_good && (changed.has(c.path) || wentBad.has(c.path));
     const demo = {
       ...before,
       copies: before.copies.map(known),
@@ -241,7 +247,7 @@ export function afterCompare(demos, report) {
     copies.push(...compared.filter(isNew).map((c) => wholeCopy(c.copy, c.read_whole_at)));
     const no_backup = [
       ...demo.no_backup.filter((c) => !found.has(c.path) && (went_bad || !c.is_good)),
-      ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found, is_good: c.found === WENT_BAD })),
+      ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found, is_good: c.found === WENT_BAD, is_elsewhere: isElsewhere(before, c.copy) })),
     ];
     return {
       ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies: sureFirst(copies), no_backup,

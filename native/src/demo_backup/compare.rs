@@ -443,9 +443,16 @@ impl CompareJob<'_, '_> {
         let (Some(hash), Some(stamp)) = (self.before(path), stamp_unopened(path)) else {
             return;
         };
-        let name = canonical_unopened(path);
-        let good = self.tools.cache.file_holding(hash, stamp.size, &name);
-        let Some(good) = good.filter(|good| !is_same_file(path, good)) else {
+        // Not the demo or a file this job found changed, by another path.
+        let is_other = |file: &Path| {
+            let mut read = self.read_now.iter();
+            !read.any(|(path, read)| {
+                let has_changed = read.held_before == Some(hash) && read.whole.hashes.full != hash;
+                has_changed && is_same_file(path, file)
+            })
+        };
+        let good = self.tools.cache.file_holding(hash, stamp.size, is_other);
+        let Some(good) = good else {
             return;
         };
         let is_it = |copy: &&String| canonical_unopened(Path::new(copy)) == good;

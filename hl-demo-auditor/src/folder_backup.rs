@@ -147,6 +147,8 @@ impl Side {
 pub struct BackupSearch<'a> {
     /// Whether reading a file would download it; such a file is not opened.
     pub in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// Whether two paths lead to one file.
+    pub is_same_file: fn(&Path, &Path) -> bool,
     /// Every file's contents as an earlier read left them, added to.
     pub cache: &'a mut KeyCache,
     pub cancel: &'a AtomicBool,
@@ -234,7 +236,7 @@ pub fn find_folder_backups(
                 .filter(holds_it)
                 .any(|file| is_whole(&file.path));
             if demo.went_bad && !is_as_it_was && !different.iter().any(is_good_copy) {
-                different.extend(good_file_elsewhere(demo, search.cache));
+                different.extend(good_file_elsewhere(demo, search));
             }
             let has_good_copy = different.iter().any(is_good_copy);
             let is_repaired = copies.iter().any(|c| c.likeness == Likeness::Whole);
@@ -483,8 +485,11 @@ fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
 }
 
 /// A file anywhere that holds what `demo`, which went bad, did.
-fn good_file_elsewhere(demo: &Side, cache: &KeyCache) -> Option<DifferentFile> {
-    let file = cache.file_holding(demo.was?, demo.size()?, &demo.canonical)?;
+fn good_file_elsewhere(demo: &Side, search: &BackupSearch<'_>) -> Option<DifferentFile> {
+    let is_other = |file: &Path| file != demo.canonical && !(search.is_same_file)(file, &demo.path);
+    let file = search
+        .cache
+        .file_holding(demo.was?, demo.size()?, is_other)?;
     Some(DifferentFile {
         path: PathBuf::from(crate::shown_path(&file)),
         damaged: Damaged::Demo,

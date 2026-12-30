@@ -1861,3 +1861,32 @@ fn a_backup_folder_that_was_swapped_is_read_before_it_is_called_different() {
     assert_eq!(found(&report), [Found::Same]);
     assert_eq!(verdict(&f.scan()), (false, false, vec![]));
 }
+
+/// The link is remembered as it was, since only the demo's own name was read.
+#[test]
+fn a_hard_link_to_a_bad_demo_is_no_good_copy_of_it() {
+    let (f, demo, copy) = backed_up_demo("again_hard_link");
+    let link = f.path("a-first.dem");
+    fs::hard_link(&demo, &link).unwrap();
+    let kept = f.write("kept.dem", &long_demo(1));
+    read_elsewhere(&f, &link);
+    read_elsewhere(&f, &kept);
+    spoil(&demo, &damaged());
+    read_elsewhere(&f, &demo);
+    spoil(&copy, &damaged());
+    let pair = [with_copies(&demo, &[&copy])];
+    let report = compare(&f, &pair);
+    let named = report.compared.last().unwrap();
+    assert_eq!(
+        (&*named.copy, named.found),
+        (&*text(&kept), Found::DemoWentBad)
+    );
+    let good_files = |scan: Scan| {
+        let files = scan.demos.into_iter().flat_map(|demo| demo.no_backup);
+        let files: Vec<_> = files.map(|c| (c.path, c.is_good, c.is_elsewhere)).collect();
+        files
+    };
+    assert_eq!(good_files(f.scan()), [(text(&kept), true, true)]);
+    fs::remove_file(&kept).unwrap();
+    assert_eq!(good_files(f.scan()), []);
+}

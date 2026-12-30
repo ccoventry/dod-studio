@@ -34,6 +34,7 @@ fn find(
         demos,
         backups,
         &mut BackupSearch {
+            is_same_file: |a, b| a == b,
             in_cloud: &mut |path| cloud.iter().any(|c| c == path),
             cache,
             cancel: &AtomicBool::new(false),
@@ -204,6 +205,7 @@ fn a_cancel_gives_no_answer() {
         &demo,
         &demo,
         &mut BackupSearch {
+            is_same_file: |a, b| a == b,
             in_cloud: &mut |_| false,
             cache: &mut KeyCache::default(),
             cancel: &AtomicBool::new(true),

@@ -366,14 +366,15 @@ pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
         (None, true) => "comparing in full cancelled".to_string(),
         (None, false) => "compared in full".to_string(),
     };
-    let (same, different) = (
+    let (same, different, good) = (
         count(Found::Same),
-        count(Found::Different) + count(Found::DemoWentBad),
+        count(Found::Different),
+        count(Found::DemoWentBad),
     );
     lines.push(format!(
-        "[demo backup] {ended} after {}: {same} the same, {different} different, {} unreadable or in doubt, {} not compared",
+        "[demo backup] {ended} after {}: {same} the same, {different} different, {good} good where the demo went bad, {} unreadable or in doubt, {} not compared",
         duration_text(secs),
-        others.len() - different,
+        others.len() - different - good,
         counted(report.failed.len(), "file", "files")
     ));
     lines
@@ -517,6 +518,7 @@ mod tests {
                 compared("E:/1.dem", Found::Different),
                 compared("E:/2.dem", Found::Unreadable),
                 compared("E:/3.dem", Found::Same),
+                compared("E:/4.dem", Found::DemoWentBad),
             ],
             failed: vec![FailedDemo {
                 path: "D:/b.dem".into(),
@@ -531,10 +533,11 @@ mod tests {
             [
                 "[demo backup] no sure backup: of D:/a.dem: E:/1.dem is bad",
                 "[demo backup] no sure backup: of D:/a.dem: E:/2.dem is bad",
+                "[demo backup] no sure backup: of D:/a.dem: E:/4.dem is bad",
                 "[demo backup] damaged, or changed with its old date: D:/c.dem",
                 "[demo backup] not compared: why",
                 "[demo backup] 1 file could only be compared with what Windows holds in memory: the drive takes no other read",
-                "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 unreadable or in doubt, 1 file not compared",
+                "[demo backup] compared in full after 2.1 s: 1 the same, 1 different, 1 good where the demo went bad, 1 unreadable or in doubt, 1 file not compared",
             ]
         );
         report.cancelled = true;

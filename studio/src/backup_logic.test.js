@@ -286,7 +286,7 @@ describe('Read Backups Again', () => {
     expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep any backup of it (see the list).');
     const [unread] = afterCompare([demo('a', [early])], { ...report, compared: [{ demo: 'a', copy: early.path, found: 'unreadable', why: 'x' }] });
     expect([demoState(unread), demosToCopy([unread]).length]).toEqual(['missing', 1]);
-    expect(copyQuestion([unread], [])).toContain('no good copy was found');
+    expect(copyQuestion([unread], [])).toContain('no good copy is in the backup folders');
   });
 
   it('goes on saying so after the next check, and compares it once it may be repaired', () => {
@@ -298,11 +298,20 @@ describe('Read Backups Again', () => {
     expect([demoState(repaired), wentBadNote(repaired)]).toEqual(['whole', '']);
   });
 
+  it('copies a demo that went bad also when its good copy is in no backup folder', () => {
+    const outside = { path: 'x', why: 'Keep that copy.', is_good: true, is_elsewhere: true };
+    const bad = demo('b', [], { went_bad: true, no_backup: [outside] });
+    expect(demosToCopy([bad])).toEqual([bad]);
+    const report = { compared: [{ demo: 'b', copy: 'x', found: 'demo_went_bad', why: '' }], failed: [], in_cloud: [], went_bad: ['b'] };
+    expect(demosToCopy(afterCompare([demo('b')], report))).toHaveLength(1);
+    expect(demosToCopy(afterCompare([demo('b', [{ path: 'x', likeness: 'ends' }])], report))).toEqual([]);
+  });
+
   it('copies a demo that went bad only when no good copy was found, and asks first', () => {
     const left = demo('a', [], { went_bad: true });
     const known = demo('b', [], { went_bad: true, no_backup: [{ path: 'x', why: 'Keep that copy.', is_good: true }] });
     expect(demosToCopy([left, known, demo('c')]).map((d) => d.path)).toEqual(['a', 'c']);
-    expect(copyQuestion([left, demo('c')], [])).toMatch(/^1 demo went bad: it isn't what it was .* no good copy was found\. .* Back up anyway\?$/);
+    expect(copyQuestion([left, demo('c')], [])).toMatch(/^1 demo went bad: it isn't what it was .* no good copy is in the backup folders\. .* Back up anyway\?$/);
     expect(copyQuestion([demo('c')], [])).toBe('');
     // Its copy is of the damaged file: it stays said until the two were compared.
     const [copied] = afterCopy([left], { copied: [{ from: 'a', to: 'E:\\b\\a.dem' }], failed: [] });
@@ -376,6 +385,9 @@ describe('Read Backups Again', () => {
     const good = { path: sure.path, why: 'Keep it.', is_good: true };
     const [bad] = afterCompare([demo('d', [], { went_bad: true, no_backup: [good, { ...good, path: 'H' }] })], report);
     expect(bad.no_backup.map((file) => file.path)).toEqual(['H']);
+    // Nor is a demo that the same job found bad.
+    const [alike] = afterCompare([demo('d', [], { went_bad: true, no_backup: [{ ...good, path: 'e' }] })], { ...report, went_bad: ['e'] });
+    expect(alike.no_backup).toEqual([]);
   });
 
   it('names each file that was not read', () => {

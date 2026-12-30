@@ -617,16 +617,21 @@ impl KeyCache {
             .collect()
     }
 
-    /// Another file than `demo` that held `hash`, of `size` bytes, when all of it
-    /// was last read and hasn't changed since: the first by path.
-    pub fn file_holding(&self, hash: u64, size: u64, demo: &Path) -> Option<PathBuf> {
+    /// A file that held `hash`, of `size` bytes, when all of it was last read and
+    /// hasn't changed since: the first by path that `counts`.
+    pub fn file_holding(
+        &self,
+        hash: u64,
+        size: u64,
+        counts: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
         let held = |e: &KeyEntry| e.size == size && e.full == Some(hash);
         let files = self.entries.iter().filter(|(_, e)| held(e));
         let mut files: Vec<&Path> = files.map(|(key, _)| Path::new(key)).collect();
         files.sort();
         let holds_now = |file: &Path| {
             let entry = stamp_unopened(file).and_then(|stamp| self.sure_entry(file, stamp));
-            file != demo && entry.is_some_and(|e| held(&e))
+            entry.is_some_and(|e| held(&e)) && counts(file)
         };
         files
             .into_iter()
@@ -979,13 +984,13 @@ impl KeyCache {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = file.with_extension("json.tmp");
-        // On the disk before it takes the old one's place: a PC that lost power
-        // in between would be left with a cut-off file.
-        let mut written = std::fs::File::create(&tmp)?;
-        written.write_all(&json)?;
-        written.sync_all()?;
-        drop(written);
         let mut put_in_place = || {
+            // On the disk before it takes the old one's place: a PC that lost power
+            // in between would be left with a cut-off file.
+            let mut written = std::fs::File::create(&tmp)?;
+            written.write_all(&json)?;
+            written.sync_all()?;
+            drop(written);
             if is_broken {
                 let aside = file.with_file_name(BROKEN_NAME);
                 rename(file, &aside)?;

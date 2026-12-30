@@ -330,7 +330,7 @@ test('a demo that went bad is named after a new check, and backed up only when a
   await expect(page.locator('#backup-compare-btn')).toHaveText('Compare 1 Demo in Full');
   await expect(page.locator('#backup-copy-btn')).toHaveText('Back Up 1 Demo');
   await page.click('#backup-copy-btn');
-  await expect(page.locator('#themed-confirm-message')).toContainText('no good copy was found');
+  await expect(page.locator('#themed-confirm-message')).toContainText('no good copy is in the backup folders');
 });
 
 test('a place that was not compared in full says so beside one that was', async ({ page }) => {

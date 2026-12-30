@@ -151,6 +151,8 @@ pub struct NoBackup {
     pub why: String,
     /// It holds what the demo did before that went bad.
     pub is_good: bool,
+    /// It isn't in a backup folder that is there.
+    pub is_elsewhere: bool,
 }
 
 impl From<DifferentFile> for NoBackup {
@@ -165,6 +167,7 @@ impl From<DifferentFile> for NoBackup {
             path: text(&file.path),
             why,
             is_good: file.damaged == Damaged::Demo,
+            is_elsewhere: false,
         }
     }
 }
@@ -262,6 +265,7 @@ fn scan_with(
     let listed = list_files(&roots, &backups, cancel, progress);
     let mut cache = audit_keys::load(cache_file);
     let mut search = BackupSearch {
+        is_same_file,
         in_cloud: &mut *tools.in_cloud,
         cache: &mut cache,
         cancel,
@@ -382,8 +386,10 @@ fn judge_copies(
             no_backup: demo
                 .different
                 .into_iter()
-                .filter(|file| !(links_possible && is_same_file(&file.path, &demo.path)))
-                .map(NoBackup::from)
+                .map(|file| NoBackup {
+                    is_elsewhere: root_of(&file.path, backups).is_none(),
+                    ..NoBackup::from(file)
+                })
                 .collect(),
             went_bad: demo.went_bad,
             in_cloud: false,

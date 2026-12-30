@@ -173,11 +173,15 @@ impl Unsaved {
             std::fs::create_dir_all(folder)?;
         }
         let new = beside.with_extension("json.tmp");
-        let mut written = std::fs::File::create(&new)?;
-        written.write_all(&serde_json::to_vec(self)?)?;
-        written.sync_all()?;
-        drop(written);
-        rename_over(&new, &beside).inspect_err(|_| {
+        let json = serde_json::to_vec(self)?;
+        let put_in_place = || {
+            let mut written = std::fs::File::create(&new)?;
+            written.write_all(&json)?;
+            written.sync_all()?;
+            drop(written);
+            rename_over(&new, &beside)
+        };
+        put_in_place().inspect_err(|_| {
             let _ = std::fs::remove_file(&new);
         })
     }
