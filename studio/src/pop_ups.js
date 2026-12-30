@@ -1,8 +1,9 @@
 // pop_ups.js
 // The words of today's windows that read badly in the new look: an alarm where a
 // question will do, or a picture letter in every line. Their look is pop_ups.css's
-// alone. The page's texts carry their key in `data-str` (apply_strings.js), so a word
-// is swapped by key while the look is on, and today's is written back on hide.
+// alone. The page's texts carry their key in `data-str`, and the names a screen reader
+// says in `data-str-aria-label` (apply_strings.js), so a word is swapped by key while the
+// look is on, and today's is written back on hide.
 
 import { STRINGS } from './strings.js';
 
@@ -20,7 +21,16 @@ function write(parts, catalog) {
   }
 }
 
+/** The same for the names a screen reader says, which must hold the words on screen. */
+function writeNames(parts, catalog) {
+  for (const part of parts) {
+    const key = part.dataset.strAriaLabel;
+    if (wordsFor(key, STRINGS.POP_UPS) !== undefined) part.setAttribute('aria-label', wordsFor(key, catalog));
+  }
+}
+
 const partsOf = (selector) => document.querySelectorAll(`${selector} [data-str]`);
+const namedPartsOf = (selector) => document.querySelectorAll(`${selector} [data-str-aria-label]`);
 
 /** @returns {{ show: () => void, hide: () => void }} */
 export function createPopUps() {
@@ -29,6 +39,7 @@ export function createPopUps() {
   function show() {
     if (observer) return;
     write(partsOf('.modal'), STRINGS.POP_UPS);
+    writeNames(namedPartsOf('.modal'), STRINGS.POP_UPS);
     // The window about an open game is worded for a preview or for a batch as it
     // opens, key and text both (detail_pane.js).
     observer = new MutationObserver((changes) => write(changes.map((change) => change.target), STRINGS.POP_UPS));
@@ -40,6 +51,7 @@ export function createPopUps() {
     observer.disconnect();
     observer = null;
     write(partsOf('.modal'), STRINGS);
+    writeNames(namedPartsOf('.modal'), STRINGS);
   }
 
   return { show, hide };

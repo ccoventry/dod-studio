@@ -1295,7 +1295,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // for it to come up before giving up.
         if (document.querySelector('#config-capture-mode')?.value === 'obs') {
           precheck.step('obs');
-          await runObsConnectionTest();
+          await runObsConnectionTest({ setUp: false });
           if (!isObsConnected() && !(await launchObsAndRetry())) {
             stopWith(STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
             return false;

@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { restSetAside } from './set_aside.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
@@ -120,8 +121,29 @@ export const REPAIR_STRINGS = {
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
-    progressWriting: (map, part, parts, pct) => `Writing ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
-    progressChecking: (map, part, parts, pct) => `Checking ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
+    progressWriting: (map, pct) => `Writing ${map}… ${pct}%`,
+    progressChecking: (map, pct) => `Checking ${map}… ${pct}%`,
+    // Several maps are written and checked side by side (#876).
+    progressMaps: (done, parts, pct) => `Writing and checking ${parts} maps: ${done} done… ${pct}%`,
+    // split_job_rows.js: each map's row while it's split (#876).
+    COL_STATUS: 'Status',
+    COL_PROGRESS: 'Progress',
+    COL_SIZE: 'Size',
+    STATUS_WAITING: 'Waiting',
+    statusReading: (pct) => `Reading the demo… ${pct}%`,
+    STATUS_WRITING: 'Writing…',
+    statusChecking: (pct) => `Checking… ${pct}%`,
+    STATUS_FINISHED: 'Finished',
+    statusFailed: (e) => `Failed: ${e}`,
+    STATUS_CANCELLED: 'Cancelled',
+    NOT_WRITTEN: 'not written',
+    sizeMb: (mb) => `${mb} MB`,
+    splitSummary: (wrote, failed, cancelled) => {
+      const parts = [`Wrote ${wrote} demo${wrote === 1 ? '' : 's'}`];
+      if (failed) parts.push(`${failed} failed`);
+      if (cancelled) parts.push(`${cancelled} cancelled`);
+      return `${parts.join(', ')}.`;
+    },
     TITLE: 'Demos With More Than One Map',
     HINT: "A demo that kept recording through a map change holds every map, but viewdemo only shows the first. Tick the maps to keep: each becomes its own demo next to the original, which is never changed.",
     RECURSIVE: 'Include subfolders',
@@ -142,11 +164,8 @@ export const REPAIR_STRINGS = {
     SPLIT_BUTTON: 'Split Checked Maps',
     CANCEL_SPLIT_BUTTON: 'Cancel',
     CANCELLING_SPLIT: 'Cancelling after this step…',
-    cancelledSplit: (n) => n === 0 ? 'Cancelled. Nothing was written.' : `Cancelled after ${n} demo${n === 1 ? '' : 's'}:`,
     SHOW_IN_FOLDER: 'Show in folder',
     NOTHING_TICKED: 'Tick at least one map to split.',
-    wrote: (n) => `Wrote ${n} demo${n === 1 ? '' : 's'}:`,
-    writtenLine: (name, length, mb) => `${name} (${length}, ${mb} MB)`,
     splitFailed: (e) => `Split failed: ${e}`,
     // A Split now's maps left out as under a minute (split_left_out.js,
     // #2368): the end of its done message.
@@ -352,11 +371,11 @@ export const REPAIR_STRINGS = {
     SPLIT_DAMAGE_CANNOT_REPAIR: "The damage stops a split, and Repair can't cut it out.",
     // The Demo Analyzer's damage notice once the repair's maps were split
     // next to the demo (analyzer_damage.js): nothing is left to repair.
-    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${maps.join(', ')}) next to it.`,
+    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${mapNames(maps)}) next to it.`,
     cannotRepairLog: (path) => `Repair: ${path} is damaged inside a frame, with no gap to cut out; Repair is not offered for it, and Split stays greyed out (the damage stops a split too)`,
     // The analyzer's map list stops at the damage; the repair check's byte
     // scan found the maps after it (repair_status.js).
-    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${maps.join(', ')}), some after its damage; Repair & Split is offered for it`,
+    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${mapNames(maps)}), some after its damage; Repair & Split is offered for it`,
     REPAIR_SPLIT_BUTTON: 'Repair & Split',
     REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
     repairSplitRepairing: (text) => `Repairing: ${text}`,

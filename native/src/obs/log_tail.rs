@@ -59,8 +59,9 @@ pub enum MarkerKind {
     /// `Marker::demo_progress`, 1-based. See issue #98 — this is what a
     /// "loading demo N of M" notification hooks onto.
     DemoStart,
-    /// Playback is about to fast-forward towards a specific upcoming clip —
-    /// one per clip, fired alongside `DemoStart` for clip 1 and alongside
+    /// Playback is about to run up to a specific upcoming clip, in
+    /// fast-forward unless it is a clip 1 too near the demo's start — one per
+    /// clip, fired alongside `DemoStart` for clip 1 and alongside
     /// `FastForward` for every later clip that isn't chained to the one
     /// before it (a chained pair never fast-forwards between them, so there
     /// is nothing to announce). Carries (job_idx, total_jobs, clip_idx,

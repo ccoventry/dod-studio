@@ -29,6 +29,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod ffmpeg_stall;
 pub mod game_cfgs_line;
 pub mod game_folder;
 pub mod game_freeze;
@@ -41,6 +42,7 @@ pub mod hlae_release;
 pub mod hook_dll;
 pub mod kill_gaps;
 pub mod killfeed_layout;
+pub mod known_demos;
 pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
@@ -50,6 +52,7 @@ pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
 pub mod obs_preflight;
+pub mod obs_setup;
 pub mod overview;
 pub mod player_origins;
 pub mod player_overrides;
@@ -61,13 +64,16 @@ pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
+pub mod several_maps;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
+pub mod take_verdict;
 pub mod test_demos;
 pub mod tool_versions;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
+pub mod whole_files;
 pub mod windows_drive;
 
 use std::fmt::Display;
@@ -544,6 +550,34 @@ pub fn combine_failed(log: &str) -> String {
         "FFmpeg stopped without saying why".to_string()
     } else {
         format!("FFmpeg failed: {log}")
+    }
+}
+
+/// FFmpeg exited as if all went well, but only `read_secs` of a clip's `its_secs` can be read.
+pub fn combine_clip_cut_short(clip: &str, read_secs: f64, its_secs: f64, log: &str) -> String {
+    let length = crate::utils::duration_text::duration_text;
+    let (read, its) = (length(read_secs), length(its_secs));
+    format!(
+        "the video was not saved: only {read} of {its} could be read from {clip}.{}",
+        ffmpeg_said(log)
+    )
+}
+
+/// FFmpeg exited as if all went well, but only `written_secs` of the clips' `total_secs` are there.
+pub fn combine_came_out_short(written_secs: f64, total_secs: f64, log: &str) -> String {
+    let length = crate::utils::duration_text::duration_text;
+    let (written, total) = (length(written_secs), length(total_secs));
+    format!(
+        "the video was not saved: only {written} of {total} came out. A clip could not be read while they were joined.{}",
+        ffmpeg_said(log)
+    )
+}
+
+fn ffmpeg_said(log: &str) -> String {
+    if log.is_empty() {
+        String::new()
+    } else {
+        format!(" FFmpeg said: {log}")
     }
 }
 
@@ -1515,14 +1549,6 @@ pub fn obs_recording_quality_not_set(profile: &str, err: impl Display) -> String
     )
 }
 
-pub fn obs_profile_created(profile: &str) -> String {
-    format!("🎬 **OBS** — created the `{profile}` profile (first run on this OBS install).")
-}
-
-pub fn obs_profile_switched(profile: &str) -> String {
-    format!("🎬 **OBS** — switched to profile `{profile}` (restored afterwards).")
-}
-
 pub fn obs_only_profile_applies_next_start(profile: &str) -> String {
     format!(
         "⚠️ **OBS** — `{profile}` is OBS's only profile, so its new recording settings \
@@ -1550,14 +1576,6 @@ pub fn obs_encoder_file_not_written(
         "⚠️ **OBS** — couldn't write `{file}` ({err}), so the `{profile}` profile records \
          in OBS's Simple mode, which may drop frames at 120 fps."
     )
-}
-
-pub fn obs_scene_created(scene: &str) -> String {
-    format!("🎬 **OBS** — created the `{scene}` scene (first run in this scene collection).")
-}
-
-pub fn obs_scene_switched(scene: &str) -> String {
-    format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
 }
 
 pub fn obs_audio_offset_set(source: &str, ms: i64) -> String {
