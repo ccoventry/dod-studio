@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use hl_demo_auditor::{ContentHashes, KeyCache, KeyEntry, canonical_unopened, stamp_unopened};
+use hl_demo_auditor::{
+    ContentHashes, KeyCache, KeyEntry, canonical_unopened, shown_path, stamp_unopened,
+};
 use serde::{Deserialize, Serialize};
 
 use super::copy::FailedDemo;
@@ -254,6 +256,8 @@ pub(super) fn compare_demos_with(
         read_now: HashMap::new(),
         reading: Vec::new(),
         outdated_before: HashMap::new(),
+        named: Vec::new(),
+        doubted: HashSet::new(),
     };
     for (i, (demo, size)) in demos.iter().zip(sizes).enumerate() {
         job.at.demo = i + 1;
@@ -359,6 +363,11 @@ struct CompareJob<'a, 't> {
     /// For each of [`CompareReport::changed`], how many results there were before
     /// the demo whose compare found that.
     outdated_before: HashMap<String, usize>,
+    /// What [`Self::name_good_file`] said: the demo, the file as it is listed and
+    /// as the cache names it, and the hash it held.
+    named: Vec<(String, String, PathBuf, u64)>,
+    /// The files whose earlier reads count no more ([`Self::doubt`]).
+    doubted: HashSet<PathBuf>,
 }
 
 /// Which part of a demo's share of the bar reading a file fills.
@@ -389,6 +398,7 @@ impl CompareJob<'_, '_> {
         let (compared, failed) = (self.report.compared.len(), self.report.failed.len());
         self.reading.clear();
         let ended = self.compare_copies(demo, size);
+        self.name_good_file(demo, compared);
         let results = &self.report.compared[compared..];
         let path = Path::new(&demo.demo);
         let copies = |found: Found| -> Vec<PathBuf> {
@@ -421,6 +431,39 @@ impl CompareJob<'_, '_> {
         ended
     }
 
+    /// Names a file that still holds what `demo`, which isn't that any more, did
+    /// when it was last read, where none of its results from `first` on has: the
+    /// job ended before one was read, or each copy went bad as the demo did.
+    fn name_good_file(&mut self, demo: &DemoAndCopies, first: usize) {
+        let path = Path::new(&demo.demo);
+        let mut results = self.report.compared[first..].iter();
+        if !self.has_changed(path) || results.any(|c| c.found == Found::DemoWentBad) {
+            return;
+        }
+        let (Some(hash), Some(stamp)) = (self.before(path), stamp_unopened(path)) else {
+            return;
+        };
+        let name = canonical_unopened(path);
+        let good = self.tools.cache.file_holding(hash, stamp.size, &name);
+        let Some(good) = good.filter(|good| !is_same_file(path, good)) else {
+            return;
+        };
+        let is_it = |copy: &&String| canonical_unopened(Path::new(copy)) == good;
+        let copy = match demo.copies.iter().find(is_it) {
+            Some(copy) => copy.clone(),
+            None => shown_path(&good),
+        };
+        self.named
+            .push((demo.demo.clone(), copy.clone(), good.clone(), hash));
+        self.report.compared.push(ComparedCopy {
+            demo: demo.demo.clone(),
+            found: Found::DemoWentBad,
+            read_whole_at: self.read_whole_at(&good),
+            why: Some(messages::demo_went_bad(&copy)),
+            copy,
+        });
+    }
+
     /// Takes out what demos were told of a copy by what it held at an earlier
     /// read, before this job found that it changed.
     fn drop_outdated(&mut self) {
@@ -430,6 +473,15 @@ impl CompareJob<'_, '_> {
             let before = self.outdated_before.get(&c.copy).copied().unwrap_or(0);
             c.found != Found::Same || place > before
         });
+        // Only now: the places above are of the whole list.
+        for (demo, copy, good, hash) in std::mem::take(&mut self.named) {
+            if entry_of(&good, self.tools.cache).and_then(|e| e.full) != Some(hash) {
+                let is_it = |c: &ComparedCopy| {
+                    c.found == Found::DemoWentBad && c.demo == demo && c.copy == copy
+                };
+                self.report.compared.retain(|c| !is_it(c));
+            }
+        }
     }
 
     /// What `path` holds now is what a later read has to find.
@@ -568,10 +620,10 @@ impl CompareJob<'_, '_> {
         self.note_reading(copy)?;
         // A demo that isn't what it was may have been replaced, and its copy with
         // it, under the same size and date.
-        let is_doubted = self.is_known_bad(demo)
-            && !self.read_now.contains_key(copy)
-            && !(self.tools.in_cloud)(copy);
-        let there = match self.known(copy).filter(|_| !is_doubted) {
+        if self.is_known_bad(demo) {
+            self.doubt(copy);
+        }
+        let there = match self.known(copy) {
             Some(known) => Ok(known),
             None => self.read(copy, of_copy),
         };
@@ -593,11 +645,23 @@ impl CompareJob<'_, '_> {
         if original.hashes == there.hashes {
             return Ok(Ok(()));
         }
+        // By an earlier read of one of them, which can have been of another file
+        // with its path, size and date: a backup folder that was swapped.
+        if self.doubt(demo) | self.doubt(copy) {
+            return self.compare_copy(demo, &text(copy), of_copy);
+        }
         Ok(Err(why_different(
             copy,
             (original.hashes, there.hashes),
             (self.before(demo), self.before(copy)),
         )))
+    }
+
+    /// Has `path` read anew though an earlier read of it is known, unless that
+    /// would download it or this job read it. Whether it will.
+    fn doubt(&mut self, path: &Path) -> bool {
+        let is_settled = self.read_now.contains_key(path) || (self.tools.in_cloud)(path);
+        !is_settled && self.doubted.insert(path.to_path_buf())
     }
 
     /// What this job goes by without reading `path`: an earlier read of all of
@@ -607,7 +671,7 @@ impl CompareJob<'_, '_> {
             let is_as_it_was = stamp_unopened(path) == Some(read.whole.stamp);
             return is_as_it_was.then_some(read.whole);
         }
-        (!self.tools.again)
+        (!self.tools.again && !self.doubted.contains(path))
             .then(|| ReadWhole::remembered(path, self.tools.cache))
             .flatten()
     }

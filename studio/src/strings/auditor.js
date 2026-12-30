@@ -65,7 +65,7 @@ export const AUDITOR_STRINGS = {
     doneStatus: (demos, groups, elapsed, archiveDemos = 0, testDemos = 0) => `Done in ${elapsed}: ${demos} demo${demos === 1 ? '' : 's'} checked${archiveDemos > 0 ? ` and ${archiveDemos} inside archives` : ''}, ${groups} with copies.${testDemos > 0 ? ` ${testDemos} test demo${testDemos === 1 ? '' : 's'} left out.` : ''}`,
     NO_DUPLICATES_ROW: 'No duplicates found! Your demos are clean.',
     groupToggleLabel: (expanded, count) => `${expanded ? '▼' : '▶'} Group (${count} files)`,
-    identicalHash: (hash) => `Identical Hash: ${hash}`,
+    sameKey: (hash) => `Same size, start and end: ${hash}`,
     ORIGINAL_FILE_TITLE: 'The copy this group keeps. Pick another copy to keep that one instead.',
     KEEP_THIS_TITLE: 'Keep this copy instead. The one kept now becomes a copy you can delete.',
     KEEP_CHANGED_NOTE: 'Kept copy changed by you',

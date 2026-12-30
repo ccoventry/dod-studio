@@ -221,12 +221,22 @@ pub fn find_folder_backups(
                 whole.any(|c| c.path == path)
             };
             // One so short that its ends are all of it shows its repair.
-            let different: Vec<_> = same_size
+            let mut different: Vec<_> = same_size
                 .iter()
                 .filter(|file| !is_whole(&file.path))
                 .filter_map(|file| different(demo, file))
                 .collect();
-            let has_good_copy = different.iter().any(|d| d.damaged == Damaged::Demo);
+            let is_good_copy = |file: &DifferentFile| file.damaged == Damaged::Demo;
+            // What its backups don't hold any more an alike demo may.
+            let holds_it = |file: &&&Side| file.contents.whole_file().map(|f| f.hash) == demo.was;
+            let is_as_it_was = same_size
+                .iter()
+                .filter(holds_it)
+                .any(|file| is_whole(&file.path));
+            if demo.went_bad && !is_as_it_was && !different.iter().any(is_good_copy) {
+                different.extend(good_file_elsewhere(demo, search.cache));
+            }
+            let has_good_copy = different.iter().any(is_good_copy);
             let is_repaired = copies.iter().any(|c| c.likeness == Likeness::Whole);
             DemoStatus {
                 path: demo.path.clone(),
@@ -469,6 +479,15 @@ fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
     Some(DifferentFile {
         path: file.path.clone(),
         damaged,
+    })
+}
+
+/// A file anywhere that holds what `demo`, which went bad, did.
+fn good_file_elsewhere(demo: &Side, cache: &KeyCache) -> Option<DifferentFile> {
+    let file = cache.file_holding(demo.was?, demo.size()?, &demo.canonical)?;
+    Some(DifferentFile {
+        path: PathBuf::from(crate::shown_path(&file)),
+        damaged: Damaged::Demo,
     })
 }
 

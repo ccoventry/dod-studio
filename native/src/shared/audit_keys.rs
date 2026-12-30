@@ -177,7 +177,9 @@ impl Unsaved {
         written.write_all(&serde_json::to_vec(self)?)?;
         written.sync_all()?;
         drop(written);
-        rename_over(&new, &beside)
+        rename_over(&new, &beside).inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        })
     }
 }
 

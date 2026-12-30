@@ -17,7 +17,7 @@
 //! file of this cache that can't be read is never written over.
 
 use crate::volumes::Volumes;
-use crate::{ContentHashes, Stamp, ZipDemoEntry, canonical_unopened};
+use crate::{ContentHashes, Stamp, ZipDemoEntry, canonical_unopened, stamp_unopened};
 use lock_recover::lock_or_recover;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
@@ -617,6 +617,23 @@ impl KeyCache {
             .collect()
     }
 
+    /// Another file than `demo` that held `hash`, of `size` bytes, when all of it
+    /// was last read and hasn't changed since: the first by path.
+    pub fn file_holding(&self, hash: u64, size: u64, demo: &Path) -> Option<PathBuf> {
+        let held = |e: &KeyEntry| e.size == size && e.full == Some(hash);
+        let files = self.entries.iter().filter(|(_, e)| held(e));
+        let mut files: Vec<&Path> = files.map(|(key, _)| Path::new(key)).collect();
+        files.sort();
+        let holds_now = |file: &Path| {
+            let entry = stamp_unopened(file).and_then(|stamp| self.sure_entry(file, stamp));
+            file != demo && entry.is_some_and(|e| held(&e))
+        };
+        files
+            .into_iter()
+            .find(|file| holds_now(file))
+            .map(Path::to_path_buf)
+    }
+
     /// What is remembered about `path`, if it still holds for `stamp`.
     pub fn entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
         self.entries
@@ -968,12 +985,18 @@ impl KeyCache {
         written.write_all(&json)?;
         written.sync_all()?;
         drop(written);
-        if is_broken {
-            let aside = file.with_file_name(BROKEN_NAME);
-            rename(file, &aside)?;
-            self.set_aside = Some(aside);
+        let mut put_in_place = || {
+            if is_broken {
+                let aside = file.with_file_name(BROKEN_NAME);
+                rename(file, &aside)?;
+                self.set_aside = Some(aside);
+            }
+            rename(&tmp, file)
+        };
+        if let Err(e) = put_in_place() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        rename(&tmp, file)?;
         self.saved_taken_in = taken_in;
         self.changes = Changes::default();
         Ok(self.set_aside.take())

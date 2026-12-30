@@ -1738,7 +1738,10 @@ fn a_shared_copy_that_changed_is_named_and_saved_at_once() {
         } else {
             Found::Unreadable
         };
-        assert_eq!(found(&report), [of_a, Found::Same]);
+        // `b` still holds what `a` did, so that is no replaced demo.
+        assert_eq!(found(&report), [of_a, Found::DemoWentBad, Found::Same]);
+        assert_eq!(report.compared[1].copy, text(&b));
+        assert_eq!(report.went_bad, [text(&a)]);
         assert_ne!(likeness_by_then, Some(Likeness::Whole));
     }
 }
@@ -1760,14 +1763,15 @@ fn copies_found_changed_cost_only_the_demos_before_them_their_results() {
     let results = report.compared.iter();
     let results: Vec<_> = results.map(|r| (&*r.demo, &*r.copy, r.found)).collect();
     let (c, copies) = (text(c), copies.map(text));
-    let same = copies.each_ref().map(|copy| (&*c, &**copy, Found::Same));
-    assert_eq!(results, same);
+    let [x, y] = copies.each_ref().map(|copy| (&*c, &**copy, Found::Same));
+    let a = text(&demos[0]);
+    assert_eq!(results, [x, y, (&*c, &*a, Found::DemoWentBad)]);
     assert_eq!(report.changed, copies);
     let scan = f.scan();
     let is_sure = |demo: &ScannedDemo| demo.copies.iter().any(|c| c.likeness == Likeness::Whole);
     assert_eq!(
         scan.demos.iter().map(is_sure).collect::<Vec<_>>(),
-        [false, false, true]
+        [false; 3]
     );
 }
 
@@ -1790,6 +1794,70 @@ fn a_copy_that_went_after_it_was_the_same_is_no_sure_one_of_an_earlier_demo() {
     };
     let read = &mut ReadWhole::from_drive;
     let report = read_again_by(&f, &all, read, &mut remove_before_the_last);
-    assert_eq!(found(&report), [Found::Unreadable]);
+    // The last demo was never read, so it is taken to hold what `b` did.
+    assert_eq!(found(&report), [Found::DemoWentBad, Found::Unreadable]);
     assert_eq!(report.changed, [text(&copy)]);
+}
+
+/// The second demo and the backup it shares are damaged alike: they are the
+/// same, and the first demo shows that neither is what it was.
+#[test]
+fn a_bad_demo_that_is_the_same_as_its_bad_backup_is_told_by_an_alike_demo() {
+    let f = Folders::new("again_alike_demo_tells");
+    let [a, b] = ["a", "b"].map(|n| f.write(&format!("demos/{n}.dem"), &long_demo(1)));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let pairs = [&a, &b].map(|demo| with_copies(demo, &[&copy]));
+    read_again(&f, &pairs);
+    spoil(&b, &damaged());
+    read_again(&f, &pairs);
+    spoil(&copy, &damaged());
+    let report = compare(&f, &pairs[1..]);
+    assert_eq!(found(&report), [Found::Same, Found::DemoWentBad]);
+    assert_eq!(report.went_bad, [text(&b)]);
+    let of_b = |scan: Scan| scan.demos.into_iter().nth(1).unwrap();
+    for _ in 0..2 {
+        let demo = of_b(f.scan());
+        assert!(demo.went_bad);
+        let good = demo.no_backup.iter().find(|file| file.is_good).unwrap();
+        assert_eq!(good.path, text(&a));
+        audit_keys::start_anew(&f.cache_file());
+    }
+    // Once nothing holds what it was, the two were replaced as far as is known.
+    fs::remove_file(&a).unwrap();
+    assert_eq!(found(&compare(&f, &pairs[1..])), [Found::Same]);
+    assert!(!f.scan().demos[0].went_bad);
+}
+
+#[test]
+fn a_cancel_after_a_bad_demo_names_its_good_copy_at_once() {
+    let (f, demo, copy) = backed_up_demo("again_cancel_names_copy");
+    spoil(&demo, &damaged());
+    let cancel = AtomicBool::new(false);
+    let read: &mut ReadFile<'_> = &mut |path, cancelled, on_bytes| match path == copy {
+        true => Err(ReadError::Cancelled),
+        false => ReadWhole::from_drive(path, cancelled, on_bytes),
+    };
+    let job = (Answer::Apart, true);
+    let pair = [with_copies(&demo, &[&copy])];
+    let report = compare_job(&f, &pair, job, (&mut |_| false, read), &cancel, &mut |_| {});
+    assert!(report.cancelled);
+    assert_eq!(found(&report), [Found::DemoWentBad]);
+    assert_eq!(whys(&report), told(&f.scan()));
+}
+
+/// Back Up made a copy of the bad demo at its backup's own path, and then the
+/// folder with the good one came back.
+#[test]
+fn a_backup_folder_that_was_swapped_is_read_before_it_is_called_different() {
+    let (f, demo, copy) = backed_up_demo("again_swapped");
+    spoil(&copy, &damaged());
+    read_elsewhere(&f, &copy);
+    let name = hl_demo_auditor::canonical_unopened(&copy);
+    let mut cache = audit_keys::load(&f.cache_file());
+    cache.found_good(&name, hl_demo_auditor::stamp_unopened(&copy).unwrap());
+    audit_keys::save(&mut cache, &f.cache_file());
+    spoil(&copy, &long_demo(1));
+    let report = compare(&f, &[with_copies(&demo, &[&copy])]);
+    assert_eq!(found(&report), [Found::Same]);
+    assert_eq!(verdict(&f.scan()), (false, false, vec![]));
 }

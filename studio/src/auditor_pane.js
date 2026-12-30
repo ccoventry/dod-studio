@@ -239,7 +239,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
         <td></td>
         <td><button class="group-toggle-btn" type="button">${STRINGS.AUDITOR.groupToggleLabel(isExpanded, group.files.length)}</button></td>
         <td>-</td>
-        <td class="text-muted">${STRINGS.AUDITOR.identicalHash(hashStr)}</td>
+        <td class="text-muted">${STRINGS.AUDITOR.sameKey(hashStr)}</td>
         <td></td>
       `;
       groupRow.querySelector('.group-toggle-btn').addEventListener('click', () => toggleGroup(groupIdx));

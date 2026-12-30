@@ -383,7 +383,12 @@ fn judge_copies(
             path: text(&demo.path),
             size_bytes: demo.size,
             copies,
-            no_backup: demo.different.into_iter().map(NoBackup::from).collect(),
+            no_backup: demo
+                .different
+                .into_iter()
+                .filter(|file| !(links_possible && is_same_file(&file.path, &demo.path)))
+                .map(NoBackup::from)
+                .collect(),
             went_bad: demo.went_bad,
             in_cloud: false,
             unreadable: demo.unreadable,

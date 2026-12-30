@@ -1087,3 +1087,16 @@ fn a_file_with_another_end_is_not_what_was_read() {
     job.set_tail(a(), STAMP, WHOLE.tail + 1);
     assert_eq!(known(&job), (None, Some(WHOLE.full), true));
 }
+
+#[test]
+fn a_save_that_fails_leaves_no_file_of_its_own() {
+    let file = scratch("no_leftover").join("audit_keys.json");
+    let mut job = KeyCache::default();
+    job.put(a(), STAMP, 5);
+    let held = |_: &Path, _: &Path| Err(io::Error::other("held"));
+    assert!(job.save_by(&file, held).is_err());
+    assert_eq!(
+        std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+        0
+    );
+}
