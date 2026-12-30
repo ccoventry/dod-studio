@@ -123,7 +123,7 @@ function pieceNamesOfMap(stem, maps, index, { repaired = false } = {}) {
 }
 
 /** `stem` without the ` (2)` that Split Maps adds to a piece's name when
- *  that name is taken (`free_path`, a second split of the same demo). */
+ *  that name is taken (`place_part`, a second split of the same demo). */
 function withoutCollisionSuffix(stem) {
   return stem.replace(/ \(\d+\)$/, '');
 }

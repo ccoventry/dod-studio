@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!--
+  Harness for the question whose marks to use (queue_marks_question.js,
+  #1735): the themed confirm modal from index.html over a queue holding
+  two.dem and, from an Add Folder before, its first map's piece, both marked.
+  window.__addMaps() runs queue_split.js's Add its maps on two.dem, with a
+  scan that adds the second map's piece; window.__queue() is the queue.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>queue_marks_question.js test harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <div class="modal-content" style="max-width: 420px; padding: 20px;">
+      <h2 id="themed-confirm-title">Confirm</h2>
+      <p id="themed-confirm-message"></p>
+      <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
+        <button id="themed-confirm-ok-btn">Confirm</button>
+        <button id="themed-confirm-cancel-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { createQueueSplit } from '/src/queue_split.js';
+
+    initThemedConfirm();
+    const highlight = (work) => ({
+      player_index: 3, target_player: 'm00cat', kills: [[9000, 90, 'K98'], [9300, 93, 'BAR']], start_index: 0, end_index: 1, status: 'None', ...work,
+    });
+    const demo = (name, streaks = []) => ({ name, path: `C:\\demos\\${name}`, map_name: 'dod_anzio', tickrate: 100, streaks });
+    let demos = [
+      demo('two.dem', [highlight({ curation: 'Skip', notes: 'old' })]),
+      demo('two_split1_anzio.dem', [highlight({ curation: 'Keep', notes: 'new' })]),
+    ];
+    const { addSplitPieces } = createQueueSplit({
+      getDemos: () => demos,
+      removeDemo: (gone) => { demos = demos.filter((d) => d !== gone); },
+      scan: async (paths, { onAdded }) => {
+        const added = demo('two_split2_flash.dem');
+        demos.push(added);
+        onAdded([added.path]);
+        return { ok: true, cancelled: false, added: [added.path], copies: [] };
+      },
+      getTakeIndex: () => ({}),
+      refreshQueue: () => {},
+      pickedDemosPresent: async () => true,
+    });
+    window.__addMaps = () => { addSplitPieces(demos[0], ['two_split1_anzio.dem', 'two_split2_flash.dem']); };
+    window.__queue = () => demos.map((d) => [d.name, ...d.streaks.map((s) => `${s.curation}: ${s.notes}`)]);
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

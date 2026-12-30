@@ -17,10 +17,10 @@ What it does:
 2. Fetches each PR's title, body and labels with `gh api graphql` (the `gh`
    CLI reads GH_TOKEN in CI and the logged-in account locally).
 3. Takes the first `Release note:` line of each body (case-insensitive;
-   "none" or empty means internal work), and groups the notes into New /
-   Fixed / Changed. An explicit `New:` / `Fixed:` / `Changed:` prefix wins;
-   otherwise a `bug` label means Fixed, `enhancement` means New, and anything
-   else is Changed.
+   "none", with or without a reason in brackets, or empty means internal
+   work), and groups the notes into New / Fixed / Changed. An explicit
+   `New:` / `Fixed:` / `Changed:` prefix wins; otherwise a `bug` label means
+   Fixed, `enhancement` means New, and anything else is Changed.
 4. Drops the PRs a later PR in the same range supersedes: a body line
    `Supersedes release note: #710, #731` says that PR's own note replaces the
    notes of the PRs it renames or changes, so the release never names a
@@ -93,6 +93,9 @@ _PREFIX_GROUP = {
     "change": "Changed",
 }
 _NONE_VALUES = {"none", "n/a", "na", "-", "no", "internal"}
+# `none (the unfinished new look, off by default)`: none, with why in brackets,
+# which can hold brackets of their own, as in `(part of the new look (#1111))`.
+_REASON_RE = re.compile(r"[ \t]*\((?:[^()]|\([^()]*\))*\)$")
 _MERGE_RE = re.compile(r"^Merge pull request #(\d+) from ([^/\s]+)/(\S+)")
 _SQUASH_RE = re.compile(r"\(#(\d+)\)\s*$")
 _STABLE_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
@@ -111,6 +114,12 @@ class PullRequest:
 # ---------------------------------------------------------------------------
 
 
+def _is_none(note: str) -> bool:
+    """Whether a note says there is none, with or without a reason in brackets."""
+    bare = _REASON_RE.sub("", note.rstrip("`*_. \t"))
+    return bare.strip().strip("`*_. \t").lower() in _NONE_VALUES
+
+
 def extract_release_note(body: str | None) -> str | None:
     """The first `Release note:` line's text, or None for none/empty/missing.
 
@@ -126,7 +135,7 @@ def extract_release_note(body: str | None) -> str | None:
     note = match.group(1).strip().strip("`").strip()
     if not note or (note.startswith("<") and note.endswith(">")):
         return None
-    if note.rstrip(".").strip().lower() in _NONE_VALUES:
+    if _is_none(note):
         return None
     return note
 
@@ -136,7 +145,7 @@ def classify(note: str, labels: list[str] | None = None) -> tuple[str, str]:
     match = _PREFIX_RE.match(note)
     if match:
         text = match.group(2).strip()
-        if text.rstrip(".").strip().lower() in _NONE_VALUES:
+        if _is_none(text):
             text = ""
         return _PREFIX_GROUP[match.group(1).lower()], text
     names = {label.lower() for label in labels or []}

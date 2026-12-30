@@ -94,8 +94,6 @@ export const ANALYZER_STRINGS = {
     THIS_PC_LABEL: '💻 This PC',
     PICK_FOLDER_FROM_SIDEBAR: 'Pick a folder from the Explorer sidebar.',
     NO_DEMOS_IN_FOLDER: 'No demos found in this folder.',
-    // Under the folder's demos, when it holds some DoD Studio's own tests made (#2135).
-    testDemosNote: (n) => `${counted(n, 'test demo', 'test demos')} left out (Configuration → Pipeline → Show Test Demos).`,
     // A folder's file names are on their way; a cloud drive can take a while.
     READING_FOLDER: 'Reading this folder…',
     // The Map cell until the start of the demo is read.
@@ -126,8 +124,7 @@ export const ANALYZER_STRINGS = {
     multiMapAlreadySplitTitle: (files) => `Split next to it into: ${files.join(', ')}`,
     MULTI_MAP_SPLIT_BUTTON: 'Split now',
     MULTI_MAP_SPLIT_TITLE: 'Writes each map out as a demo of its own, next to this one, and opens the first. '
-      + 'This demo is kept as it is. A map under a minute (the next map loading as the recording stopped) is left out; '
-      + 'the Demo Auditor\'s Split Maps tab lets you pick.',
+      + 'This demo is kept as it is. A map under a minute (the next map loading as the recording stopped) is left out.',
     multiMapSplitDone: (names) => `Split into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
     multiMapSplitFailed: (err) => `Could not split it: ${err}`,
     // #811: a demo damaged partway, read up to the break.

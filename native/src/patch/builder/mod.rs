@@ -8,6 +8,7 @@
 // helper cfg's aliases), `timing` (tick walks, roll floors, block merging),
 // `speed` (the fast-forward and normal-speed aliases), `kill_gaps` (long
 // gaps between kills recorded sped up, #831), `alloc` (drive allocation),
+// `session_folders` (the empty session folders of a refused batch),
 // `workspace` (junctions and the legacy channel-based worker spawner),
 // `safe_stem` (the playdemo-safe name of a demo copy).
 // Calls std::fs::create_dir_all and std::thread::spawn — native-only.
@@ -29,6 +30,7 @@ pub mod planned_kills;
 mod route_links;
 mod safe_stem;
 mod schedule;
+mod session_folders;
 mod speed;
 mod timing;
 mod workspace;
@@ -54,6 +56,7 @@ use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,
     log_post_roll_cut,
 };
+use session_folders::NewSessionFolders;
 pub use speed::*;
 pub use timing::*;
 pub use workspace::*;
@@ -266,7 +269,10 @@ pub const START_BEHIND_ARG: &str = "-dodstudio_start_behind";
 /// and movie.cfg have run (#705), and `GameHandoff`'s settle wait covers the
 /// delay. Every chain job carries `init_commands` and `sys_autodir` itself
 /// ([`final_init_commands`]). Without the DLL nothing else covers the first
-/// two, so the primer stays.
+/// two, so the primer stays. Studio's batches always have the hook DLL: one
+/// without it is refused before launch (studio's
+/// `capture_guards::require_hook_dll`, #2409), so `false` here is only the
+/// path for a config with no hook DLL, which Studio no longer starts.
 pub fn plays_primer(hook_dll: bool) -> bool {
     !hook_dll
 }
@@ -296,6 +302,7 @@ pub fn plays_primer(hook_dll: bool) -> bool {
 /// unset (`NotFound`), when a block fits on no capture drive, when a drive a
 /// block is routed to gets no capture link (every name taken, or the link
 /// can't be made, #2350), and when a folder or the helper cfg can't be made.
+/// The session folders it made go again then ([`NewSessionFolders`]).
 pub fn build_batch_queue(
     raw_streaks: Vec<CaptureStreak>,
     config: &PatcherConfig,
@@ -379,6 +386,7 @@ pub(super) fn build_batch_queue_with(
         alloc::log_windows_drive_folders(&config.capture_directories, keep_free);
     }
     drives.note_windows_drive(windows_keep_free);
+    let new_folders = NewSessionFolders::before_the_build(config);
     let session_dir = make_session_dir(config)?;
     // OBS mode records through no link: the game only echoes a marker at a
     // block's start and OBS writes its own file (`helper_cfg`).
@@ -471,6 +479,7 @@ pub(super) fn build_batch_queue_with(
         ));
     }
     let drive_headroom = drives.headroom(utilized_drives, &config.capture_directories);
+    new_folders.keep();
     Ok((jobs, drive_headroom))
 }
 
