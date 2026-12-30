@@ -1,4 +1,5 @@
 mod activity_log_cmd;
+mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
@@ -42,9 +43,11 @@ mod game_folder;
 mod game_process_manager;
 mod hand_over;
 mod hd_manager;
+mod hlae_release_cmd;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
+mod known_demos_cmd;
 mod launch_error_boxes;
 mod local_copies_manager;
 mod manifest_file;
@@ -64,6 +67,8 @@ mod packet_limit_manager;
 mod panic_log;
 mod patched_route;
 mod pick_paths;
+#[cfg(windows)]
+mod pipe_security;
 mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -105,6 +110,7 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod takes_recording;
 mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
@@ -153,12 +159,17 @@ pub fn run() {
     // starts: copies started together (one per file Explorer opens) then end
     // up in one window (#2051).
     let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
+    let opened_beside = open_files::OpenedBeside::default();
     #[cfg(windows)]
     let open_files_app = match open_files::own_pipe_name()
         .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
         Some(open_files::Launch::Forwarded) => return,
         Some(open_files::Launch::Serving(server) | open_files::Launch::Alone(server)) => {
+            Some(server.serve_into(pending_open_files.clone()))
+        }
+        Some(open_files::Launch::Beside(server)) => {
+            opened_beside.set();
             Some(server.serve_into(pending_open_files.clone()))
         }
         None => None,
@@ -186,6 +197,9 @@ pub fn run() {
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
+        render_manager
+            .renders_at_once()
+            .saved(loaded.render_max_concurrent);
     }
 
     let app = tauri::Builder::default()
@@ -203,6 +217,7 @@ pub fn run() {
         .manage(AuditManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
         .manage(demo_repair_manager::DemoRepairManager::default())
+        .manage(after_damage_cmd::AfterDamageTries::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(local_copies_manager::LocalCopiesManager::default())
@@ -214,6 +229,7 @@ pub fn run() {
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
         .manage(pending_open_files)
+        .manage(opened_beside)
         .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
@@ -285,6 +301,8 @@ pub fn run() {
             demo_cache_cmd::cancel_demo_cache,
             player_search_cmd::find_demos_by_player,
             player_search_cmd::cancel_player_search,
+            known_demos_cmd::other_demo_copies,
+            known_demos_cmd::match_demos_of,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,
@@ -385,7 +403,7 @@ pub fn run() {
             get_render_jobs,
             settings_cmd::get_settings,
             settings_cmd::save_settings,
-            settings_cmd::take_unread_settings_notice,
+            settings_cmd::unread_settings_paths,
             settings_cmd::take_settings_reset_notice,
             settings_cmd::builtin_command_profiles,
             project_session_cmd::save_project_session,
@@ -412,6 +430,8 @@ pub fn run() {
             demo_repair_manager::cancel_demo_repair,
             demo_repair_manager::demo_repairable,
             demo_repair_manager::demos_without_directory,
+            after_damage_cmd::highlights_after_damage,
+            after_damage_cmd::cancel_highlights_after_damage,
             protocol47_convert_manager::find_protocol47_demos_cmd,
             protocol47_convert_manager::cancel_protocol47_scan,
             protocol47_convert_manager::cancel_protocol47_run,
@@ -504,6 +524,8 @@ pub fn run() {
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
+            hlae_release_cmd::look_for_newer_hlae,
+            hlae_release_cmd::newer_hlae,
             updater_manager::download_and_install_update,
             updater_manager::restart_app,
             updater_manager::release_history,
@@ -512,6 +534,9 @@ pub fn run() {
             updater_manager::hook_dll_override_allowed,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
+            open_files::take_opened_beside,
+            open_files::stop_taking_open_files,
+            open_files::take_open_files_again,
             dem_open_with::dem_open_with_status,
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,

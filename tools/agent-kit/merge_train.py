@@ -57,6 +57,11 @@ CHECKS_TIMEOUT_SECS = 45 * 60
 HEAD_MOVE_TIMEOUT_SECS = 120
 MERGED_TIMEOUT_SECS = 60
 SHORT_POLL_SECS = 5
+# How long a PR may show only a draft's quick checks before the train stops waiting for
+# its full run, which starts when the PR is marked ready.
+FULL_RUN_SHOWS_SECS = 180
+# The end of the names ci.yml's two summary jobs carry while a draft owes the Windows tests.
+DRAFT_WAITS = "wait until ready for review"
 # A stacked PR's base branch is deleted when its parent merges and GitHub then retargets
 # the PR to dev; that takes a few seconds, so the train waits this long before it stops.
 RETARGET_TIMEOUT_SECS = 60
@@ -110,6 +115,14 @@ def checks_verdict(required, checks):
     if waiting:
         return PENDING, waiting
     return PASS, []
+
+
+def waits_for_full_tests(required, checks):
+    """Whether only a draft's quick run is there (docs/pr_rules.md): a "wait until ready
+    for review" check in place of a required one, and nothing running that could add it."""
+    return (any(str(name).endswith(DRAFT_WAITS) for name in checks)
+            and any(name not in checks for name in required)
+            and "pending" not in checks.values())
 
 
 def pr_problem(view):
@@ -222,12 +235,55 @@ class Stop(Exception):
     """The train stops at this PR; the message says why."""
 
 
+class FindingsCheck:
+    """Whether a PR's `## Review findings` comment is finished. merge_batch.py uses it too, so
+    both hold every PR to the same rules."""
+
+    def __init__(self, gh):
+        self.gh = gh
+        self.opened = {}  # PR -> when it was opened (never changes)
+        self.facts = {}  # issue number -> issue_facts, read once per run (only its count and body can change)
+
+    def problem(self, pr):
+        comments, commits = self.gh.findings_inputs(pr)
+        return review_findings.findings_problem(comments, commits) or self.small_issue_problem(pr, comments)
+
+    def small_issue_problem(self, pr, comments):
+        """A small row `Filed` on an issue opened after the PR and after the noticed-list rule merged
+        (#2268; review_findings.NOTICED_LIST_SINCE), that names the PR or has no comments: a new issue
+        for a small find, which belongs on the noticed list (docs/pr_rules.md, "Where an unrelated
+        finding goes"). An issue opened before either, a newer one that got a comment and doesn't name
+        the PR, or an open PR passes. A number GitHub can't read is reported as a problem; a failure
+        reading the PR itself raises ToolError."""
+        numbers = review_findings.small_filed_numbers(comments)
+        if not numbers:
+            return None
+        if pr not in self.opened:
+            self.opened[pr] = review_findings.parse_time(self.gh.pr_opened(pr))
+        since = max(self.opened[pr], review_findings.NOTICED_LIST_SINCE)
+        for number in numbers:
+            if number not in self.facts:
+                try:
+                    self.facts[number] = self.gh.issue_facts(number)
+                except (ToolError, ValueError, KeyError) as e:
+                    return f"a small row is `Filed #{number}`, which GitHub can't read ({e}): check the number"
+            created, is_pr, comment_count, body = self.facts[number]
+            if is_pr or review_findings.parse_time(created) <= since:
+                continue
+            if comment_count and not re.search(rf"#{pr}(?!\d)", body):
+                continue
+            return (f"a small row (low, nit, standards or wording) is `Filed #{number}`, an issue opened for it"
+                    " after this PR: a small unrelated find goes on the noticed list #2273 (`Filed #2273 (<n>"
+                    ' lines)`), never a new issue; if it meets the bar in "Where an unrelated finding goes",'
+                    " step 3, rate it medium")
+        return None
+
+
 class Train:
     def __init__(self, gh, options, clock=time.monotonic, sleep=time.sleep, out=print):
         self.gh, self.opt, self.clock, self.sleep, self.out = gh, options, clock, sleep, out
         self.merged_heads = set()  # head branches of the PRs this run merged
-        self.opened = {}  # PR -> when it was opened (never changes)
-        self.facts = {}  # issue number -> issue_facts, read once per run (only its count and body can change)
+        self.findings = FindingsCheck(gh)
 
     def log(self, pr, text):
         self.out(f"[{datetime.now():%H:%M:%S}] #{pr} {text}")
@@ -287,41 +343,10 @@ class Train:
         return missing
 
     def findings_problem(self, pr):
-        comments, commits = self.gh.findings_inputs(pr)
-        problem = review_findings.findings_problem(comments, commits) or self.small_issue_problem(pr, comments)
+        problem = self.findings.problem(pr)
         if problem:
             return (f"{problem} (docs/pr_rules.md, review findings). Only the owner can waive it:"
                     f" --skip-findings-check {pr}")
-        return None
-
-    def small_issue_problem(self, pr, comments):
-        """A small row `Filed` on an issue opened after the PR and after the noticed-list rule merged
-        (#2268; review_findings.NOTICED_LIST_SINCE), that names the PR or has no comments: a new issue
-        for a small find, which belongs on the noticed list (docs/pr_rules.md, "Where an unrelated
-        finding goes"). An issue opened before either, a newer one that got a comment and doesn't name
-        the PR, or an open PR passes. A number GitHub can't read is reported as a problem; a failure
-        reading the PR itself raises ToolError."""
-        numbers = review_findings.small_filed_numbers(comments)
-        if not numbers:
-            return None
-        if pr not in self.opened:
-            self.opened[pr] = review_findings.parse_time(self.gh.pr_opened(pr))
-        since = max(self.opened[pr], review_findings.NOTICED_LIST_SINCE)
-        for number in numbers:
-            if number not in self.facts:
-                try:
-                    self.facts[number] = self.gh.issue_facts(number)
-                except (ToolError, ValueError, KeyError) as e:
-                    return f"a small row is `Filed #{number}`, which GitHub can't read ({e}): check the number"
-            created, is_pr, comment_count, body = self.facts[number]
-            if is_pr or review_findings.parse_time(created) <= since:
-                continue
-            if comment_count and not re.search(rf"#{pr}(?!\d)", body):
-                continue
-            return (f"a small row (low, nit, standards or wording) is `Filed #{number}`, an issue opened for it"
-                    " after this PR: a small unrelated find goes on the noticed list #2273 (`Filed #2273 (<n>"
-                    ' lines)`), never a new issue; if it meets the bar in "Where an unrelated finding goes",'
-                    " step 3, rate it medium")
         return None
 
     def ride(self, pr, required):
@@ -430,7 +455,7 @@ class Train:
 
     def wait_for_green(self, pr, required):
         deadline = self.clock() + self.opt.timeout_secs
-        last = None
+        last = quick_since = None
         while True:
             checks = self.gh.checks(pr)
             verdict, names = checks_verdict(required, checks)
@@ -439,6 +464,13 @@ class Train:
             if verdict == PASS:
                 self.log(pr, f"all {len(required)} required checks green")
                 return
+            if not waits_for_full_tests(required, checks):
+                quick_since = None
+            elif quick_since is None:
+                quick_since = self.clock()  # its full run may be about to show
+            elif self.clock() - quick_since >= FULL_RUN_SHOWS_SECS:
+                raise Stop("only a draft's quick checks ran and no full run is going: mark it a draft and ready "
+                           "again, then run the train again")
             line = ("no checks reported yet (normal right after an update)" if not checks
                     else f"{len(required) - len(names)}/{len(required)} green, waiting on {', '.join(names)}")
             if line != last:
@@ -540,12 +572,17 @@ def queue_command(argv, store):
             print(not_queued_line(dropped))
         if ignored:
             print("Ignored (already queued or merged): " + listed(ignored))
-        print(f"The train (pid {holder}) picks them up after its current PR." if holder
-              else "No train is running, so nothing started. Run `merge_train.py` with no PR numbers to start it.")
+        other = store.other_tool()
+        if other:
+            print(f"{other} is merging a group (pid {holder}) and does not read this queue. Run `merge_train.py` with"
+                  " no PR numbers when it has ended.")
+        else:
+            print(f"The train (pid {holder}) picks them up after its current PR." if holder else
+                  "No train is running, so nothing started. Run `merge_train.py` with no PR numbers to start it.")
     elif args.cmd == "remove":
         print(store.remove(args.pr))
     else:
-        for line in merge_queue.status_lines(*store.snapshot()):
+        for line in merge_queue.status_lines(*store.snapshot(), store.other_tool()):
             print(line)
     return 0
 
@@ -574,6 +611,11 @@ def main(argv=None, store=None, gh=None):
             queue = merge_queue.MemoryQueue(args.prs or saved["pending"], set(waivers) | set(saved["skip_findings"]))
             dropped = not_queued(waivers, queue.pending())
         else:
+            other = store.other_tool()
+            if other:
+                print(f"{other} is merging a group: nothing was queued or started. Run this again when it has ended"
+                      " (`merge_train.py status`).")
+                return 1
             owned, added, ignored = store.acquire(args.prs, waivers)
             dropped = not_queued(waivers, store.pending())
             if ignored:

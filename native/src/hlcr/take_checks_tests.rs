@@ -165,6 +165,36 @@ fn a_sequence_input_follows_hlaes_numbering() {
     assert_eq!(sequence_input(&[], 300.0), None);
 }
 
+/// FFmpeg reads a `%` anywhere in the path as part of the number pattern.
+/// Skipped (passes) where no FFmpeg runs.
+#[test]
+fn a_sequence_in_a_folder_with_a_percent_sign_is_read() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = Scratch::new("take_checks_percent");
+    for name in ["100% frags", "100%done"] {
+        let folder = root.join(name).join("all");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(&folder)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=64x48:rate=30", "-frames:v", "5"])
+            .args(["-start_number", "0", "%05d.bmp"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let picture = sequence_input(&[folder.join("00000.bmp")], 30.0).unwrap();
+        let pass = std::process::Command::new(&ffmpeg)
+            .args(pass_args(&picture, None))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&pass.stderr);
+        assert!(pass.status.success(), "{name}: {log}");
+    }
+}
+
 #[test]
 fn the_pass_reads_hlaes_wav_or_the_videos_own_sound() {
     let video = PictureInput::Video(PathBuf::from("v.avi"));

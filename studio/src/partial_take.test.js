@@ -39,6 +39,7 @@ describe('partial OBS take mark (#2110)', () => {
     // #2115: the clip the batch's end cut.
     expect(partialTakeMark({ why: 'cut_by_batch_end' }).title).toContain('the batch ended while this clip recorded');
     expect(partialTakeMark({ why: 'not_stopped' }).title).toContain('never saw OBS stop this recording');
+    expect(partialTakeMark({ why: 'sound_unfinished' }).title).toContain('its sound file was never finished');
     // A reason a newer build added is still marked partial.
     expect(partialTakeMark({ why: 'something_new' }).title).toContain('not the whole clip');
   });

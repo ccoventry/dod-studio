@@ -132,6 +132,7 @@ mod tests {
             path: String::new(),
             copies: Vec::new(),
             key: String::new(),
+            end: None,
             kind: crate::player_search::matching::MatchKind::Recorded,
             demo_type: crate::player_search::roster::DemoType::Pov,
             map: String::new(),

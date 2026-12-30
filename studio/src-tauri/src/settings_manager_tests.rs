@@ -34,6 +34,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert_eq!(settings.game_folder, "dod");
     // Settings saved before #440 do not start finishing clips on their own.
     assert!(!settings.finish_clips_after_batch);
+    // Unanswered, so the form follows the update check's own box (#1492).
+    assert_eq!(settings.auto_check_hlae, None);
     assert_eq!(settings.finish_codec_obs, "source_copy");
     assert_eq!(settings.finish_codec_video, "render_tab");
     assert_eq!(settings.finish_codec_frames, "render_tab");

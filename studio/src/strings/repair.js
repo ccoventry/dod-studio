@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { restSetAside } from './set_aside.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
@@ -48,6 +49,23 @@ const detailTried = (tried) => {
 // The offer, or what the last repair came to once one was tried. Only the
 // offer is replaced: 'cannot', 'split' and 'running' say more than the try.
 const detailOffer = (offer, tried) => (tried && offer === 'offered' ? detailTried(tried) : (DETAIL_OFFER[offer] || ''));
+// What follows "Damaged at 5:00". `after` is what a repair tried in memory says of the
+// highlights past the damage (#2299, after_damage_logic.js's afterDamageFacts), or null.
+const afterIt = (offer, tried, after) => {
+  if (after?.count === undefined) {
+    return `: highlights after this aren't listed.${after ? ' Looking for what Repair brings back…' : detailOffer(offer, tried)}`;
+  }
+  const { count, shown, laterMaps } = after;
+  const greyed = shown > 0 ? `, ${shown < count ? `${shown} of them ` : ''}greyed at the end of the list` : '';
+  const allHidden = `the Player box hides ${plural(count, 'it', 'them')}`;
+  const hidden = shown < count ? ` (${shown > 0 ? 'the Player box hides the rest' : allHidden})` : '';
+  const back = count > 0
+    ? `${counted(count, 'highlight', 'highlights')} after this${greyed}${hidden}`
+    : `more of the recording, with no highlights ${laterMaps ? 'on its first map' : 'in it'}`;
+  // Only a demo's first map is listed; a split makes a demo of each.
+  const maps = laterMaps ? ' Repair & Split can list more from its later maps.' : '';
+  return `. Repair brings back ${back}.${maps}${offer === 'running' ? DETAIL_OFFER.running : ''}`;
+};
 // A demo cut off before its end (#1983): nothing follows the cut, so its
 // repair is for the console, whose playdemo refuses the file until then. A
 // tried repair takes the place of the "Repair it if" offer; a saved one did
@@ -103,8 +121,29 @@ export const REPAIR_STRINGS = {
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
-    progressWriting: (map, part, parts, pct) => `Writing ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
-    progressChecking: (map, part, parts, pct) => `Checking ${map}${parts > 1 ? ` (${part} of ${parts})` : ''}… ${pct}%`,
+    progressWriting: (map, pct) => `Writing ${map}… ${pct}%`,
+    progressChecking: (map, pct) => `Checking ${map}… ${pct}%`,
+    // Several maps are written and checked side by side (#876).
+    progressMaps: (done, parts, pct) => `Writing and checking ${parts} maps: ${done} done… ${pct}%`,
+    // split_job_rows.js: each map's row while it's split (#876).
+    COL_STATUS: 'Status',
+    COL_PROGRESS: 'Progress',
+    COL_SIZE: 'Size',
+    STATUS_WAITING: 'Waiting',
+    statusReading: (pct) => `Reading the demo… ${pct}%`,
+    STATUS_WRITING: 'Writing…',
+    statusChecking: (pct) => `Checking… ${pct}%`,
+    STATUS_FINISHED: 'Finished',
+    statusFailed: (e) => `Failed: ${e}`,
+    STATUS_CANCELLED: 'Cancelled',
+    NOT_WRITTEN: 'not written',
+    sizeMb: (mb) => `${mb} MB`,
+    splitSummary: (wrote, failed, cancelled) => {
+      const parts = [`Wrote ${wrote} demo${wrote === 1 ? '' : 's'}`];
+      if (failed) parts.push(`${failed} failed`);
+      if (cancelled) parts.push(`${cancelled} cancelled`);
+      return `${parts.join(', ')}.`;
+    },
     TITLE: 'Demos With More Than One Map',
     HINT: "A demo that kept recording through a map change holds every map, but viewdemo only shows the first. Tick the maps to keep: each becomes its own demo next to the original, which is never changed.",
     RECURSIVE: 'Include subfolders',
@@ -125,11 +164,8 @@ export const REPAIR_STRINGS = {
     SPLIT_BUTTON: 'Split Checked Maps',
     CANCEL_SPLIT_BUTTON: 'Cancel',
     CANCELLING_SPLIT: 'Cancelling after this step…',
-    cancelledSplit: (n) => n === 0 ? 'Cancelled. Nothing was written.' : `Cancelled after ${n} demo${n === 1 ? '' : 's'}:`,
     SHOW_IN_FOLDER: 'Show in folder',
     NOTHING_TICKED: 'Tick at least one map to split.',
-    wrote: (n) => `Wrote ${n} demo${n === 1 ? '' : 's'}:`,
-    writtenLine: (name, length, mb) => `${name} (${length}, ${mb} MB)`,
     splitFailed: (e) => `Split failed: ${e}`,
     // A Split now's maps left out as under a minute (split_left_out.js,
     // #2368): the end of its done message.
@@ -298,14 +334,16 @@ export const REPAIR_STRINGS = {
     // answered), 'offered', 'cut_off', 'cannot' (no gap to cut out), 'split'
     // (its repair is already split next to it), 'running' (a repair of it is
     // under way) or 'none'. `tried`: what its last repair came to, or null
-    // (detailTried above). `part` is a group's `{ number, count, name }`.
+    // (detailTried above). `after`: what comes after the damage (afterIt above).
+    // `part` is a group's `{ number, count, name }`.
     // Nothing follows a cut, so a cut-off demo's line has no highlights to miss.
-    detailDamaged: (clock, offer, tried = null) => offer === 'cut_off'
+    detailDamaged: (clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Damaged demo: ${cutOffOrTried(clock, tried)}`
-      : `Damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
-    detailPartDamaged: ({ number, count, name }, clock, offer, tried = null) => offer === 'cut_off'
+      : `Damaged at ${clock}${afterIt(offer, tried, after)}`,
+    detailPartDamaged: ({ number, count, name }, clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Part ${number}/${count} (${name}) is damaged: ${cutOffOrTried(clock, tried)}`
-      : `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
+      : `Part ${number}/${count} (${name}) is damaged at ${clock}${afterIt(offer, tried, after)}`,
+    detailLooking: (percent) => ` ${percent}%`,
     detailAfterRoll: (count, seconds, repairFirst) => `${count} highlight${count === 1 ? ' ends' : 's end'} within ${seconds} s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short.${repairFirst ? ' Repair first.' : ''}`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
     gameDamaged: (name, clock) => (clock
@@ -333,11 +371,11 @@ export const REPAIR_STRINGS = {
     SPLIT_DAMAGE_CANNOT_REPAIR: "The damage stops a split, and Repair can't cut it out.",
     // The Demo Analyzer's damage notice once the repair's maps were split
     // next to the demo (analyzer_damage.js): nothing is left to repair.
-    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${maps.join(', ')}) next to it.`,
+    analyzerAlreadySplit: (maps) => `Already repaired and split into its ${maps.length} maps (${mapNames(maps)}) next to it.`,
     cannotRepairLog: (path) => `Repair: ${path} is damaged inside a frame, with no gap to cut out; Repair is not offered for it, and Split stays greyed out (the damage stops a split too)`,
     // The analyzer's map list stops at the damage; the repair check's byte
     // scan found the maps after it (repair_status.js).
-    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${maps.join(', ')}), some after its damage; Repair & Split is offered for it`,
+    mapsPastDamageLog: (path, maps) => `Repair: ${path} recorded ${maps.length} maps (${mapNames(maps)}), some after its damage; Repair & Split is offered for it`,
     REPAIR_SPLIT_BUTTON: 'Repair & Split',
     REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
     repairSplitRepairing: (text) => `Repairing: ${text}`,

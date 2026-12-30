@@ -40,7 +40,7 @@ use crate::scan;
 
 /// `HandleButtonsDown`'s start: the prologue, the client-time call, and the
 /// first gate (`gViewPort`). Wildcards cover the absolute addresses.
-const PATTERN: &str = "83 EC 0C 56 57 8B F1 FF 15 ?? ?? ?? ?? 8B 86 50 17 00 00 \
+pub(crate) const PATTERN: &str = "83 EC 0C 56 57 8B F1 FF 15 ?? ?? ?? ?? 8B 86 50 17 00 00 \
                        83 CF FF DD 5C 24 0C D9 40 0C E8 ?? ?? ?? ?? 89 44 24 08 \
                        A1 ?? ?? ?? ?? 85 C0 0F 84";
 
