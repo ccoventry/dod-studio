@@ -153,7 +153,7 @@ pub struct ScanOutcome {
     /// differ (#1584). The page has only keys and ends to go by.
     #[serde(default)]
     pub differing: Vec<DifferingDemos>,
-    /// Of the unchanged demos, those whose row has no `file_tail` yet, each
+    /// Of the unchanged demos, those whose row lacks its `file_tail`, each
     /// with it (`scan_known::QueuedDemo::look_at`, #1972).
     #[serde(default)]
     pub file_tails: Vec<KnownDemo>,
@@ -629,7 +629,7 @@ struct SortedFiles {
     keys: Vec<Option<String>>,
     /// How many queued demos were skipped, their files unchanged.
     unchanged: u32,
-    /// Those of them whose rows have no end yet, with it.
+    /// Those of them whose rows lack the end (`QueuedFile`), with it.
     file_tails: Vec<KnownDemo>,
     copies: Vec<ScanCopy>,
     /// Of `to_scan`, those that only look like copies.
@@ -644,12 +644,13 @@ struct SortedFiles {
 /// copies skipped: files at a path `known` doesn't have that are a queued demo,
 /// or another file in this scan (`scan_copies`). A whole demo over or beside a
 /// copy of it cut off before its end is neither (#2059). Only a file's key
-/// (size and first 64 KB) is read and, where it fits, the last 64 KB, and where
-/// that fits too the demo, once (`whole`). That still takes seconds over a
-/// folder of hundreds of demos on a cold disk, so `on_key(done, total)` reports
-/// each file once all of it was read. `cancelled` is asked before each file is
-/// looked at (#1992): a stop ends the step after the file being read and
-/// returns `None`, so a Cancel Scan click never waits for the whole folder.
+/// (size and first 64 KB) is read and, where it fits, its last 64 KB, or more of
+/// one that ends in zeros, and where that fits too the demo, once (`whole`).
+/// That still takes seconds over a folder of hundreds of demos on a cold disk,
+/// so `on_key(done, total)` reports each file once all of it was read.
+/// `cancelled` is asked before each file is looked at (#1992): a stop ends the
+/// step after the file being read and returns `None`, so a Cancel Scan click
+/// never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[QueuedDemo],
@@ -675,7 +676,7 @@ fn skip_known(
     // tells whether it is a copy (demo_copies.js).
     let rows = known
         .iter()
-        .map(|k| (&k.demo, k.outdated && k.demo.file_tail.is_none()));
+        .map(|k| (k, k.outdated && k.demo.file_tail.is_none()));
     let mut files = crate::scan_copies::ScannedFiles::beside(rows, whole);
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {

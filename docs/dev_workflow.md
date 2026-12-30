@@ -1,13 +1,13 @@
 # Dev workflow: measurements and what was checked
 
-How work gets from an issue into `dev`: CI, the agents that build and review PRs, the review findings, the test steps and the merge train. The rules themselves live in CLAUDE.md (GitHub Issues & PRs, Changing CI), `.github/workflows/ci.yml` (each job's reason), `tools/agent-kit/README.md` (`merge_train.py`, `review_findings.py`) and `tools/agent-kit/REVIEW_BRIEF.template.md`. This file holds the measurements behind them and what the step-back reviews of this area checked (`step_back_reviews.md`), so the next review starts here.
+How work gets from an issue into `dev`: CI, the agents that build and review PRs, the review findings, the test steps and the merge train. The rules themselves live in CLAUDE.md (GitHub Issues & PRs, Changing CI), `.github/workflows/ci.yml` (each job's reason), `tools/agent-kit/README.md` (`merge_batch.py`, `merge_train.py`, `review_findings.py`) and `tools/agent-kit/REVIEW_BRIEF.template.md`. This file holds the measurements behind them and what the step-back reviews of this area checked (`step_back_reviews.md`), so the next review starts here.
 
 ## The path of a PR
 
 1. An agent builds the change in its own worktree and opens a PR into `dev` (`.github/pull_request_template.md`).
 2. CI runs (`ci.yml`; on a draft only its Linux jobs, until its full run is asked for, docs/pr_rules.md): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, five Playwright e2e shards (`e2e_shard.py`), Web analyzer and Python, HD texture tools tests (not required, #1797), FFmpeg tests on three FFmpeg versions (not required, #1687), Source checks, Frontend lint and Relay tests, side by side.
 3. The review loop: one full review by a separate reviewer, then re-checks of only the fixes, at most two fix rounds (docs/pr_rules.md, "The review loop"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner, or the game in front when the machine isn't free, through #1909's in-front list.
-4. `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge.
+4. `merge_batch.py` merges approved PRs in groups of five on one branch with one CI run; `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge. By hand on 2026-12-29, the first group of five took 10 minutes from opening its PR to the merge.
 
 ## Measurements (2026-12-17)
 
