@@ -108,39 +108,32 @@ fn value_after(text: &[u8], name_end: usize, blank_assigns: bool) -> Option<Rang
     if text[at..].starts_with(DEBUG_VALUE_START) {
         at += DEBUG_VALUE_START.len();
     }
-    let line_end = text[at..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(text.len(), |p| at + p);
+    // Looks no further than the value: a line can be all of a JSON file, with
+    // a setting in every part of it.
+    let end_from = |start: usize, ends_value: &dyn Fn(usize) -> bool| {
+        (start..text.len())
+            .find(|&i| matches!(text[i], b'\n' | b'\r') || ends_value(i))
+            .unwrap_or(text.len())
+    };
     let (start, end) = if text[at..].starts_with(b"\\\"") {
-        let start = at + 2;
-        let end = text[start..line_end]
-            .windows(2)
-            .position(|w| w == b"\\\"")
-            .map_or(line_end, |p| start + p);
-        (start, end)
+        let ends = |i: usize| text[i..].starts_with(b"\\\"");
+        (at + 2, end_from(at + 2, &ends))
     } else if text.get(at) == Some(&b'"') {
-        let start = at + 1;
-        let end = (start..line_end)
-            .find(|&i| text[i] == b'"' && text[i - 1] != b'\\')
-            .unwrap_or(line_end);
-        (start, end)
+        let ends = |i: usize| text[i] == b'"' && text[i - 1] != b'\\';
+        (at + 1, end_from(at + 1, &ends))
     } else {
-        let end = (at..line_end)
-            .find(|&i| ends_a_bare_value(text[i]))
-            .unwrap_or(line_end);
-        (at, end)
+        (at, end_from(at, &|i| ends_a_bare_value(text[i])))
     };
     (end > start).then_some(start..end)
 }
 
-/// `text` with the value of every setting [`is_secret_name`] matches
-/// replaced by [`HIDDEN_VALUE`] (see the module's comment). Text with no
-/// such setting comes back unchanged.
-pub fn hide_secret_values(text: &str) -> String {
+/// Where the value of every setting [`is_secret_name`] matches lies in
+/// `text` (see the module's comment), in order. Names and the quotes and
+/// blanks around values are ASCII, so every range starts and ends on a
+/// character boundary.
+pub(super) fn secret_values(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied_to = 0;
+    let mut found = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
         if !is_name_byte(bytes[at]) {
@@ -148,20 +141,26 @@ pub fn hide_secret_values(text: &str) -> String {
             continue;
         }
         let name_end = at + bytes[at..].iter().take_while(|&&b| is_name_byte(b)).count();
-        // Names and the quotes and blanks around values are ASCII, so every
-        // range here starts and ends on a character boundary.
         let name = &text[at..name_end];
-        if is_secret_name(name)
-            && !NAMES_OF_NO_SECRET.contains(&name)
-            && let Some(value) = value_after(bytes, name_end, names_a_password(name))
-        {
-            out.push_str(&text[copied_to..value.start]);
-            out.push_str(HIDDEN_VALUE);
-            copied_to = value.end;
-            at = value.end;
-            continue;
-        }
-        at = name_end;
+        let value = (is_secret_name(name) && !NAMES_OF_NO_SECRET.contains(&name))
+            .then(|| value_after(bytes, name_end, names_a_password(name)))
+            .flatten();
+        at = value.as_ref().map_or(name_end, |v| v.end);
+        found.extend(value);
+    }
+    found
+}
+
+/// `text` with the value of every setting [`is_secret_name`] matches
+/// replaced by [`HIDDEN_VALUE`] (see the module's comment). Text with no
+/// such setting comes back unchanged.
+pub fn hide_secret_values(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied_to = 0;
+    for value in secret_values(text) {
+        out.push_str(&text[copied_to..value.start]);
+        out.push_str(HIDDEN_VALUE);
+        copied_to = value.end;
     }
     out.push_str(&text[copied_to..]);
     out

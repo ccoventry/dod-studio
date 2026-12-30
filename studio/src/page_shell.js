@@ -112,9 +112,8 @@ export function createPageShell({ getProject }) {
     const lines = new Map();
     const counts = [];
     const addPage = (page, parent) => {
-      const line = sidebarItem({ label: page.label, iconPath: page.icon, title: page.reason, onPick: () => (page.own ? openOwn(page.id) : openPage(page, lastSettingsTab)) });
+      const line = sidebarItem({ label: page.label, iconPath: page.icon, onPick: () => (page.own ? openOwn(page.id) : openPage(page, lastSettingsTab)) });
       line.dataset.page = page.id;
-      line.disabled = !page.opens && !page.own;
       if (page.count) {
         const count = el('span', 'shell-item-count');
         line.append(count);

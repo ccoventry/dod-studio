@@ -59,14 +59,15 @@
 //! whichever way playback got there.
 //!
 //! That only holds while the recorded view is the recorder's own living eye.
-//! While the recorder is dead or spectates a teammate in first person,
-//! `vieworg` is someone else's eye and `simorg` still the recorder's body, so
-//! the "bob" measured is a large, changing distance (a median of 2-15 units
-//! on dead frames, past the clamp on half of them, in five demos), and the
-//! live `V_CalcRefdef` has gone through the spectator camera too. [`decide`]
-//! leaves the recorded view alone then: while spectating (`g_iUser1`), dead,
-//! in an intermission, or when either measured bob is outside `V_CalcBob`'s
-//! clamp.
+//! While the recorder is dead, `vieworg` is a camera away from the recorded
+//! body, so the "bob" measured is a large, changing distance (a median of
+//! 2-15 units on dead frames, past the clamp on half of them, in five demos),
+//! and the live `V_CalcRefdef` has gone through the spectator camera too.
+//! [`decide`] leaves the recorded view alone then: while spectating
+//! (`g_iUser1`), dead, in an intermission, or when either measured bob is
+//! outside `V_CalcBob`'s clamp. First person on a teammate is spectating too:
+//! there the recorded body is the teammate's, with the eye on it
+//! (`screen_effects`, #2456), and the bob stays as recorded.
 //!
 //! The call site is found by a byte pattern per build, each unique in its own
 //! `hw.dll`, and redirected only once this setting or

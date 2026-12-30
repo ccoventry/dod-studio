@@ -7,7 +7,7 @@
 
 import { STRINGS } from './strings.js';
 import { captureOf } from './take_record.js';
-import { rendersOf as recordedRendersOf } from './take_renders.js';
+import { rendersOf as recordedRendersOf, videoToLocate } from './take_renders.js';
 import { formatWhen, historyLines } from './render_history.js';
 import { killGapsFrom } from './kill_gaps_setting.js';
 
@@ -114,23 +114,26 @@ export function renderEntriesOf(capture, state) {
   return [...onDisk, ...recordedOnly].sort((a, b) => a.started_unix_ms - b.started_unix_ms);
 }
 
-/** Every finished video of `captures` (one disk state each, in order), once
- *  each, for one `locateRenderedVideos` call. */
-export function videoPathList(captures, states) {
-  const paths = captures.flatMap((capture, i) => renderEntriesOf(capture, states?.[i])
+/** An attempt's key in the answers of `locateRenderedVideos`. Not its path, which a
+ *  later render can have too. */
+const videoKey = (attempt) => `${attempt.started_unix_ms}|${attempt.stream}`;
+
+/** Every finished video of `captures` (one disk state each, in order), by its
+ *  key, as one `locateRenderedVideos` call asks about it. */
+export function videosToLocate(captures, states) {
+  return new Map(captures.flatMap((capture, i) => renderEntriesOf(capture, states?.[i])
     .filter((attempt) => attempt.outcome === 'finished' && attempt.output_path)
-    .map((attempt) => attempt.output_path));
-  return [...new Set(paths)];
+    .map((attempt) => [videoKey(attempt), videoToLocate(attempt, { bySize: true })])));
 }
 
 /**
- * Where a finished video is now, given `located` (path -> current path, or
- * null when it was looked for and not found). Not looked up yet: the disk's
- * own answer for a take-folder attempt, and no video for a recorded one.
+ * Where a finished video is now, given `located` (its key -> current path, or
+ * null when it was looked for and not found). Not looked up yet: the disk's own
+ * answer for a take-folder attempt, and no video for a recorded one.
  */
 function placeOf(attempt, located) {
-  if (located.has(attempt.output_path)) {
-    const where = located.get(attempt.output_path);
+  if (located.has(videoKey(attempt))) {
+    const where = located.get(videoKey(attempt));
     return where ? { path: where, missing: false } : { path: null, missing: true };
   }
   if (attempt.output_exists === undefined) return { path: null, missing: false };

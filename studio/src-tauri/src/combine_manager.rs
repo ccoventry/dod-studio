@@ -28,7 +28,8 @@ pub async fn combine_plan(
 
 /// Joins `clips`, in order, into `output`. Emits `combine_progress`: a
 /// `checking` event per clip while they are re-read, then `joining` ones
-/// (at most every 33 ms) while FFmpeg writes (#955).
+/// (as FFmpeg reports, twice a second) while it writes (#955), then `checking` ones again
+/// when the video may lack a clip.
 #[tauri::command]
 pub async fn combine_clips(
     app_handle: AppHandle,
@@ -46,15 +47,10 @@ pub async fn combine_clips(
     let started = std::time::Instant::now();
     native::log_markdown(&crate::messages::combine::combine_started(clips.len()));
     let result = async {
-        let plan = combine::plan_with_progress(&ffmpeg, &paths(&clips), |done, total| {
-            emit(CombineProgress::Checking { done, total })
-        })
-        .await?;
+        let checked = |done, total| emit(CombineProgress::Checking { done, total });
+        let plan = combine::plan_with_progress(&ffmpeg, &paths(&clips), &cancel, checked).await?;
         let output = PathBuf::from(&output);
-        combine::combine(&ffmpeg, &plan, &output, cancel, |fraction| {
-            emit(CombineProgress::Joining { fraction })
-        })
-        .await
+        combine::combine(&ffmpeg, &plan, &output, cancel, emit).await
     }
     .await;
     // Stopped by Studio's own way out: the exit's line says so, as for a
