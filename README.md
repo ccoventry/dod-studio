@@ -83,8 +83,8 @@ page keeps a checklist until the required items are set.
 - **Make clips look right:** an in-game DoD Studio window, spectating that looks
   like POV (gun animations, gunshots, crosshair, scope), a bigger kill feed
   with sharper icons, and switches that hide the scoreboard, spectator bars,
-  voice menus, the red head-hit screen and more. Command profiles such as
-  **Clean clips** set them in one go.
+  command and voice menus, the red head-hit screen and more. Command profiles
+  such as **Clean clips** set them in one go.
 - **HD textures:** AI-upscaled map textures, models, sprites, HUD icons and
   skies, built from the HD Textures page.
 - **Players:** give each player their own spray and crosshair in your clips.
