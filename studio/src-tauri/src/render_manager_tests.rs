@@ -47,7 +47,10 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         outcome,
         output_path: path.to_string(),
         output_size_bytes: Some(7),
+        stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     }
 }
 
@@ -86,6 +89,7 @@ fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> Hist
     HistoryEntry {
         attempt: attempt(stream, outcome, path),
         output_exists: exists,
+        may_be_its_render: true,
     }
 }
 
@@ -106,6 +110,24 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
         Some(("E:/out/hud.mov".to_string(), Some(7)))
     );
     assert_eq!(last_finished_output(&history, "other"), None);
+}
+
+/// #2365: a finished render that can't be of the take as it is now is another
+/// recording's at the same path, never this one's; an older one that can be
+/// still counts.
+#[test]
+fn a_render_of_another_take_at_the_same_path_does_not_count() {
+    let mut other = entry("all", RenderOutcome::Finished, "E:/out/other.mov", true);
+    other.may_be_its_render = false;
+    let own = entry("all", RenderOutcome::Finished, "E:/out/own.mov", true);
+    assert_eq!(
+        last_finished_output(std::slice::from_ref(&other), "all"),
+        None
+    );
+    assert_eq!(
+        last_finished_output(&[own, other], "all"),
+        Some(("E:/out/own.mov".to_string(), Some(7)))
+    );
 }
 
 /// A take whose finished render's video had 7 bytes (`attempt`), and that
@@ -297,11 +319,13 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
 }
 
 /// #1918 review: the footer and the room made before a batch copy the rows
-/// out with `takes_in`, which hands each its Render Settings rate (`fps`),
-/// never the row's `take_fps`, so `native` decides the rate the render
-/// reads at. A finished row needs no room.
+/// out with `takes_in`, which hands each the rate its render is given
+/// (`render_rate`: the batch's when known, else Render Settings'), so both
+/// are worked out for the frames the render reads. A take whose own file
+/// has a rate is still read at that one, which `native` decides
+/// (`take_meta::render_fps`). A finished row needs no room.
 #[test]
-fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
+fn takes_in_hands_each_row_the_rate_its_render_is_given() {
     let manager = RenderManager::new();
     let mut rendering = ended_job(100, Some(60), false);
     rendering.fps = 300;
@@ -310,7 +334,7 @@ fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
     *lock_or_recover(&manager.jobs) = vec![rendering, finished];
     let takes = manager.takes_in(&["Queued", "Rendering"]);
     assert_eq!(takes.len(), 1, "a finished row needs no room");
-    assert_eq!(takes[0].fps, 300, "Render Settings' rate, not the batch's");
+    assert_eq!(takes[0].fps, 60, "the batch's rate, not Render Settings'");
 }
 
 /// Segment room is only planned for when the setting is on and an
@@ -565,6 +589,62 @@ fn start_after_a_retry_of_a_finished_batch_writes_the_recovery_file() {
     let on_disk = saved(&path);
     assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Completed);
     assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+}
+
+/// A second Reset click that lands once the scheduler started the row: put
+/// back to Queued, a second FFmpeg would render the take beside the first,
+/// which nothing could cancel any more.
+#[test]
+fn a_reset_leaves_a_row_that_is_rendering_alone() {
+    let (manager, _dir, path) = recovered_manager("rm_reset_rendering");
+    set_status(&manager, 'a', "Rendering");
+    set_status(&manager, 'b', "Error");
+    let a = id_of(&manager, 'a');
+    let running = manager.reset_ended_rows(&path, |j| j.id == a);
+    assert_eq!(running, Ok(vec![]));
+    assert_eq!(lock_or_recover(&manager.jobs)[0].status, "Rendering");
+    let all = manager.reset_ended_rows(&path, |_| true);
+    assert_eq!(all, Ok(vec!["Error".to_string()]));
+}
+
+/// A render sends its Finished status a moment before the update that records
+/// its video: a batch ended in between would lose the video from the project
+/// and the take's history.
+#[test]
+fn a_batch_waits_for_the_last_renders_end_to_be_recorded() {
+    let (manager, _dir, path) = recovered_manager("rm_end_recorded");
+    set_status(&manager, 'a', "Finished");
+    set_status(&manager, 'b', "Finished");
+    lock_or_recover(&manager.jobs)[1].begin_attempt(5_000);
+    assert!(!manager.handles().end_batch_if_idle(&path));
+    lock_or_recover(&manager.jobs)[1].current_attempt = None;
+    assert!(manager.handles().end_batch_if_idle(&path));
+}
+
+/// The NVENC session error says to lower Max Concurrent Renders and retry:
+/// the Start after it runs the number Settings has now, not the last scan's.
+#[test]
+fn a_start_runs_as_many_renders_at_once_as_settings_has_now() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once");
+    let at_once = || {
+        let (config, _) = start_config_of(&manager).expect("starts");
+        config.max_concurrent_renders
+    };
+    assert_eq!(at_once(), 3, "the batch's own until Settings load");
+    manager.renders_at_once().saved(2);
+    assert_eq!(at_once(), 2);
+}
+
+/// The scheduler's passes read the number through its handles: one saved
+/// after Start took them reaches the batch that is running.
+#[test]
+fn a_running_batch_follows_a_number_saved_after_it_started() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once_running");
+    let (config, _) = start_config_of(&manager).expect("starts");
+    let handles = manager.handles();
+    assert_eq!(handles.batch_renders(&config), 3);
+    manager.renders_at_once().saved(1);
+    assert_eq!(handles.batch_renders(&config), 1);
 }
 
 #[test]
@@ -1101,6 +1181,15 @@ fn a_take_with_no_frame_count_has_no_footage() {
     );
 }
 
+/// A take that grew after its scan logs the footage that was rendered.
+#[test]
+fn a_take_counted_again_logs_all_its_footage() {
+    let jobs = Mutex::new(vec![ended_job(300, Some(300), false)]);
+    note_frames(&jobs, "1", 3000);
+    let stats = ended_render_stats(&lock_or_recover(&jobs)[0], true, Some(1));
+    assert_eq!(stats.footage_ms, Some(10_000));
+}
+
 /// #2006: only the renderer knows it kept segments, so a render it reports
 /// as resumed has no footage and any other keeps it, whatever the history
 /// holds (queued at another rate, a switched FFmpeg that threw them away).
@@ -1537,6 +1626,7 @@ fn new_take(folder: &str) -> ScannedTake {
         history: Vec::new(),
         finished_output: None,
         take_fps: None,
+        recorded_unix_ms: None,
     }
 }
 
@@ -2408,6 +2498,33 @@ fn an_avi_take_with_the_batchs_rate_logs_its_footage() {
     );
 }
 
+/// The attempt in progress says its video stops short, so the row and the
+/// take's file do; an earlier render of the take stays as it was.
+#[test]
+fn a_video_that_stops_short_is_noted_on_the_render_in_progress() {
+    let mut job = ended_job(120, Some(60), false);
+    let mut now = entry("all", RenderOutcome::Started, "", false);
+    now.attempt.started_unix_ms = 2;
+    let mut before = entry("all", RenderOutcome::Finished, "E:/out/a.mov", true);
+    before.attempt.started_unix_ms = 1;
+    job.history = vec![before, now];
+    job.current_attempt = Some(2);
+    let id = job.id.clone();
+    let jobs = Mutex::new(vec![job]);
+    let short = native::hlcr::take_meta::StopsShort {
+        frames: 70,
+        of: 120,
+    };
+    note_stops_short(&jobs, "another row", short);
+    note_stops_short(&jobs, &id, short);
+    let noted: Vec<_> = jobs.lock().unwrap()[0]
+        .history
+        .iter()
+        .map(|h| h.attempt.stops_short)
+        .collect();
+    assert_eq!(noted, [None, Some(short)]);
+}
+
 /// #2006: the renderer's report marks its own row only.
 #[test]
 fn a_resumed_report_marks_only_its_own_row() {
@@ -2457,6 +2574,32 @@ fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
         "{}",
         job.to_view().settings_summary
     );
+}
+
+/// The row says it reads the frames as captured, so its render does: a take
+/// whose file has no rate yet is not read at Render Settings' Source FPS. The
+/// room made for it is worked out at the same rate.
+#[test]
+fn a_take_with_only_its_batchs_rate_renders_at_it() {
+    let rate_of = |take_fps| {
+        let mut job = ended_job(3000, take_fps, false);
+        job.fps = 300;
+        let manager = RenderManager::new();
+        lock_or_recover(&manager.jobs).push(job.clone());
+        let room_rate = manager.takes_in(&["Rendering"])[0].fps;
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        let render_rate = job_config(&RenderConfig::default(), &job, per_job).fps;
+        (render_rate, room_rate)
+    };
+    assert_eq!(rate_of(Some(120)), (120, 120));
+    assert_eq!(rate_of(None), (300, 300));
 }
 
 /// #2010: the batch's rate goes into the recovery file and comes back out

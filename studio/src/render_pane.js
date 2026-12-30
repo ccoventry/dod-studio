@@ -68,6 +68,7 @@ import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
 import { appendNoSoundMark } from './no_sound_take.js';
+import { appendStopsShortMark } from './stops_short.js';
 import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
@@ -386,6 +387,7 @@ function updateJobRow(row, j, rowState = {}) {
 
   fillNameCell(row.querySelector('.rj-name'), j);
   appendNoSoundMark(row.querySelector('.rj-name'), j);
+  appendStopsShortMark(row.querySelector('.rj-name'), j);
   row.querySelector('.rj-stream').textContent = j.stream;
   row.querySelector('.rj-frames').textContent = j.frames;
   row.querySelector('.rj-date').textContent = j.date;
@@ -1166,9 +1168,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     });
   }
 
-  // Codec/FPS/max-concurrent aren't read until Start Render Batch is
-  // clicked, but they're still persisted settings — nothing previously
-  // wired their edits to a save.
+  // Codec and FPS are read by the next Scan for Takes, and Start and a
+  // running batch take Max Concurrent Renders from the saved settings, so
+  // every edit saves them.
   const codecEl = document.querySelector('#render-codec-select');
   const maxConcurrentEl = document.querySelector('#render-max-concurrent-input');
   if (onSettingsChange) {

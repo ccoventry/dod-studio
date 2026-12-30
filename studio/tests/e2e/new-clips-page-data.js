@@ -83,10 +83,11 @@ export const job = (n, more = {}) => ({
 });
 
 /** Boots the shell in the new look with a project open, on its Clips page. `jobs` are the
- *  render list's rows; `gameRuns`: a game may still capture a batch from before. */
-export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false } = {}) {
-  await bootList(page, { demos: [], gameRuns });
-  await page.evaluate((json) => {
+ *  render list's rows; `gameRuns`: a game may still capture a batch from before;
+ *  `settings` and `exportDir` ('' for none) what is set. */
+export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false, settings = {}, exportDir = 'E:/clips' } = {}) {
+  await bootList(page, { demos: [], gameRuns, settings });
+  await page.evaluate(([json, clipFolder]) => {
     // The backend's list: a take queued by its folder is in it from then on.
     const list = [];
     Object.assign(window.__mockInvokeHandlers, {
@@ -107,10 +108,12 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
       },
       diagnose_capture_output_paths: ({ paths }) => paths.map((path) => ({ path, usable: true, status: 'ok' })),
     });
-    document.querySelector('#render-export-dir-input').value = 'E:/clips';
-    document.querySelector('#add-render-export-dir-btn').click();
+    if (clipFolder) {
+      document.querySelector('#render-export-dir-input').value = clipFolder;
+      document.querySelector('#add-render-export-dir-btn').click();
+    }
     document.querySelector('#load-project-btn').click();
-  }, project);
+  }, [project, exportDir]);
   // The offer to scan the project's demos again.
   await page.locator('#themed-confirm-cancel-btn').click();
   if (jobs.length) await sendJobs(page, jobs);

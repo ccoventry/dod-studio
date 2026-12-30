@@ -297,12 +297,27 @@ pub fn scan_left_out_leaving(count: usize) -> String {
     )
 }
 
+/// A scan found takes a capture is still writing and left them out of the
+/// list.
+pub fn scan_left_out_recording(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} left out: still recording (the next scan lists them once they are done)",
+        counted(count, "take", "takes")
+    )
+}
+
 /// Configuration › Render's "Resumable renders" was turned on or off (#1451).
 pub fn resumable_turned(on: bool) -> String {
     format!(
         "[settings] Resumable renders turned {}",
         if on { "on" } else { "off" }
     )
+}
+
+/// Configuration › Render's "Max Concurrent Renders" changed; a running batch
+/// follows it.
+pub fn renders_at_once_changed(renders: usize) -> String {
+    format!("[settings] Max Concurrent Renders now {renders}")
 }
 
 /// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use

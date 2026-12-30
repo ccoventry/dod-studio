@@ -223,7 +223,7 @@ export const RENDER_STRINGS = {
       : `${rendering} takes are rendering. Stop them and empty the list?`),
     CLEAR_QUEUE_CONFIRM_BUTTON: 'Stop and clear',
     SELECT_UNRENDERED_BUTTON: 'Select unrendered',
-    SELECT_UNRENDERED_TITLE: 'Tick only the takes with no finished render in their history.',
+    SELECT_UNRENDERED_TITLE: 'Tick only the takes with no finished render of their own.',
     SELECT_FINISHED_BUTTON: 'Select finished',
     SELECT_FINISHED_TITLE: 'Tick only the takes whose clips are done: the last render of each part finished and the clip file is still there. Then Delete Take folders clears them in one go.',
     FINISHED_AGE_TITLE: 'Which finished takes Select finished ticks: all of them, or only those rendered at least this long ago.',
@@ -306,18 +306,25 @@ export const RENDER_STRINGS = {
     takeSheetSeconds: (secs) => `${secs} s`,
     takeSheetFrame: (frame) => `frame ${frame}`,
     TAKE_SHEET_CLOSE: 'Close',
-    // A partial OBS take (#2110): the mark beside its name and its tooltip.
+    // A partial take (#2110): the mark beside its name and its tooltip.
     PARTIAL_TAKE_LABEL: 'Partial',
     partialTakeStartedLate: (ms) => `Partial take: OBS started recording ${ms} ms after the clip began, so its opening is missing.`,
     PARTIAL_TAKE_CUT_BY_BATCH_END: 'Partial take: the batch ended while this clip recorded, so the take stops early.',
     PARTIAL_TAKE_SALVAGED: "Partial take: OBS's stop failed at the clip's end, so the take may be cut off.",
     PARTIAL_TAKE_NOT_STOPPED: 'Partial take: Studio never saw OBS stop this recording, so it may not be the whole clip.',
     PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
+    PARTIAL_TAKE_SOUND_UNFINISHED: 'Partial take: its sound file was never finished (the game or HLAE closed mid-clip), so the take stops early.',
     PARTIAL_TAKE_OTHER: 'Partial take: not the whole clip.',
     PARTIAL_TAKE_KEPT: `Take cleanup ("After a clip is finished") never removes it by itself: use Delete Take if you don't want it.`,
     // A take with no sound (#2300): the mark beside its name and its tooltip.
     NO_SOUND_LABEL: 'No sound',
     NO_SOUND_TITLE: "This take has no sound: the game's sound export (mirv_movie_export_sound) was off when it was captured. It renders with a silent sound track.",
+    // A video that ends before its take does (stops_short.js): the mark, its tooltip, and
+    // the render history's line.
+    STOPS_SHORT_LABEL: 'Stops early',
+    stopsShortTitle: ({ frames, of }) => `The video stops at frame ${frames} of ${of}: the take can't be read further.`,
+    STOPS_SHORT_KEPT: 'Take cleanup ("After a clip is finished") never removes the take by itself.',
+    historyStopsShort: ({ frames, of }) => `stops at frame ${frames} of ${of}`,
     // Take checks (#1084): the chip under each take's picture, its tooltip
     // and the list on the contact sheet.
     TAKE_CHECK_OK: 'OK',
@@ -395,6 +402,11 @@ export const RENDER_STRINGS = {
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
     scanGone: (n, queued) => (queued > 0 ? `${n} gone (${queued} ${queued === 1 ? 'was' : 'were'} queued)` : `${n} gone`),
+    // Clips a running capture hasn't finished, left out of the list.
+    scanStillRecording: (n) => (n === 1
+      ? "1 clip is still recording. Scan again when it's done."
+      : `${n} clips are still recording. Scan again when they're done.`),
+    scanStillRecordingShort: (n) => `${n} still recording`,
     scanMergedToast: (parts) => `Scan complete: ${parts}.`,
     scanMergedStatus: (parts) => `Status: Scan complete — ${parts}`,
     SCAN_NO_CHANGES: 'Scan complete: no changes, every take found is already in the queue.',
@@ -540,6 +552,7 @@ export const RENDER_STRINGS = {
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
         "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
+    clipLeft: (clip, batchEnded) => `Clip ${clip}${batchEnded ? ' of the batch that just ended' : ''} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

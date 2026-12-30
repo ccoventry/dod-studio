@@ -40,6 +40,15 @@ export function ffmpegAppRow(snap, S) {
 /** Sent to #setup-modal by the new look when another page takes Setup's place. */
 export const SETUP_LEFT = 'setup-left';
 
+/** What is wrong with an executable's `path`, given its state from
+ *  diagnose_executable_paths, or ''. */
+export function exeProblem(path, state, expected) {
+  if (state === 'not_found') return STRINGS.SETUP.PATH_NOT_FOUND;
+  if (state === 'not_a_file') return STRINGS.SETUP.PATH_IS_A_FOLDER;
+  const wrong = wrongExeName(path, expected);
+  return wrong ? STRINGS.SETUP.wrongExe(wrong, expected) : '';
+}
+
 /**
  * @param {object} deps
  *   getSnapshot(): the current state (setup_wiring.js's snapshot).
@@ -130,10 +139,8 @@ export function createSetupWindow(deps) {
 
   function exeStatus(path, state, foundText, expected) {
     if (!path) return '';
-    if (state === 'not_found') return status('bad', S.PATH_NOT_FOUND);
-    if (state === 'not_a_file') return status('bad', S.PATH_IS_A_FOLDER);
-    const wrong = wrongExeName(path, expected);
-    if (wrong) return status('bad', S.wrongExe(wrong, expected));
+    const problem = exeProblem(path, state, expected);
+    if (problem) return status('bad', problem);
     return status('ok', foundText);
   }
 

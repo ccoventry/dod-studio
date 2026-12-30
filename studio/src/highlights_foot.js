@@ -1,10 +1,12 @@
 // highlights_foot.js
 // The line at the bottom of the new look's Demos page (highlights_side.js), which is the
 // way from it to the Clips page: where a Keep goes and how many went, that a capture batch
-// runs, and how one ended that nobody has looked at on Clips yet.
+// runs, and how one ended that nobody has looked at on Clips yet. Under it, when there is
+// one, the match's other demo on this PC (match_line.js).
 
 import { button, el } from './shell_nodes.js';
 import { endWords } from './clips_batch_words.js';
+import { createMatchLine } from './match_line.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.HIGHLIGHTS_SIDE;
@@ -20,13 +22,14 @@ export function isNews(batch, { seen, paths }) {
 
 /**
  * @param {object} app  getDemos() the project's, batch what the Clips page knows of the
- *   capture batch (clips_page.js), and openClips() for the button.
+ *   capture batch (clips_page.js), openClips() for the button, and addDemos(paths) for the
+ *   match's other demos.
  * @returns {{ show: (pane, undo) => Function, saysBatch: () => boolean }}  show() puts the
  *   line at the end of `pane` and answers with what draws it: refresh({ demos, clips }) with
  *   the demos listed and a function that counts their clips. saysBatch(): whether the line
  *   is about a batch, running or ended.
  */
-export function createHighlightsFoot({ getDemos, batch, openClips }) {
+export function createHighlightsFoot({ getDemos, batch, openClips, addDemos }) {
   // When the batch ended whose end was there to see on the Clips page.
   let seen = null;
   let refresh = null;
@@ -44,15 +47,24 @@ export function createHighlightsFoot({ getDemos, batch, openClips }) {
     const foot = el('div', 'highlights-foot');
     const words = el('p');
     words.setAttribute('aria-live', 'polite');
-    foot.append(words, button('highlights-control', S.OPEN_CLIPS, { title: S.OPEN_CLIPS_TITLE, onClick: () => openClips() }));
+    const toClips = button('highlights-control', S.OPEN_CLIPS, { title: S.OPEN_CLIPS_TITLE, onClick: () => openClips() });
+    const match = createMatchLine({ getDemos, addDemos }, {
+      onChange: () => refresh?.(),
+      // Open Clips isn't there for a demo with no highlights.
+      focusAfter: () => (toClips.hidden ? pane.querySelector('.highlights-review') : toClips)?.focus({ preventScroll: true }),
+    });
+    foot.append(words, toClips, match.node);
     pane.append(foot);
     refresh = (now = shown) => {
       shown = now;
       const ofBatch = batchText();
-      foot.hidden = !ofBatch && !shown.demos.some((demo) => demo.streaks?.length);
+      const hasClips = !!ofBatch || shown.demos.some((demo) => demo.streaks?.length);
+      const hasMatch = match.fill(shown.demos);
+      foot.hidden = !hasClips && !hasMatch;
+      [words, toClips].forEach((node) => { node.hidden = !hasClips; });
       const text = ofBatch || S.clipsFromHere(shown.clips(), shown.demos.length > 1);
       // The same words again would be read out again.
-      if (!foot.hidden && words.textContent !== text) words.textContent = text;
+      if (hasClips && words.textContent !== text) words.textContent = text;
     };
     const observer = new MutationObserver(() => refresh?.());
     observer.observe(document.documentElement, { attributeFilter: ['data-page'] });

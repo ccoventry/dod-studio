@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { leftOutNote, restSetAside } from './set_aside.js';
 
 // The search for a moved demo ran out of time (or entries) before it had
@@ -123,11 +124,11 @@ export const WORKSPACE_STRINGS = {
     REMOVE_DEMO_TITLE: 'Remove demo from queue',
     // #217: a queued demo that recorded more than one map.
     multiMapSplitButton: (count) => `${count} maps · Split`,
-    multiMapSplitTitle: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}). `
+    multiMapSplitTitle: (maps) => `This demo recorded ${maps.length} maps (${mapNames(maps)}). `
       + 'Its highlights and captures use the first map only; the maps after it are left out. '
       + 'Click to split it: each map of a minute or more becomes a demo of its own in the queue, in place of this one. The file itself is kept.',
     MULTI_MAP_ALREADY_SPLIT: 'Already split',
-    multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${maps.join(', ')}), already split next to it: `
+    multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${mapNames(maps)}), already split next to it: `
       + `${files.join(', ')}. This row uses the first map only.`,
     MULTI_MAP_SPLITTING: 'This demo is being split.',
     // #2137: a remove refused while a Split or Repair of the demo runs.
@@ -423,6 +424,9 @@ export const WORKSPACE_STRINGS = {
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.
     captureFirstMapOnlyDemo: (name, maps) => {
       const rest = maps.slice(1);
+      if (rest.every((map) => map === maps[0])) {
+        return `[capture] ${name} recorded ${maps[0]} ${maps.length} times: capturing the first only (split the demo to capture the rest)`;
+      }
       return `[capture] ${name} recorded ${maps.length} maps: capturing ${maps[0]} only; `
         + `${rest.join(', ')} ${rest.length === 1 ? 'is' : 'are'} left out (split the demo to capture ${rest.length === 1 ? 'it' : 'them'})`;
     },
@@ -446,10 +450,11 @@ export const WORKSPACE_STRINGS = {
       const was = last > 0 ? ` (about ${n(last)} last time)` : '';
       return `Looking for demos: ${n(folders)} folder${folders === 1 ? '' : 's'}${was}, ${n(demos)} demo${demos === 1 ? '' : 's'} found`;
     },
-    // Then 64 KB of each, to skip demos already queued and identical copies.
-    keyingLine: (done, total) => {
+    // Then 64 KB of each, to skip demos already queued and identical copies; all of
+    // `whole`, one that looks like another (#1584).
+    keyingLine: (done, total, whole = null) => {
       const n = (x) => Number(x || 0).toLocaleString('en-US');
-      return `Checking which demos are new: ${n(done)} of ${n(total)}`;
+      return `Checking which demos are new: ${n(done)} of ${n(total)}${whole ? `, reading all of ${whole} to tell it from a copy` : ''}`;
     },
     scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
       const parts = [

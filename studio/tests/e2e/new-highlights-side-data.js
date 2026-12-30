@@ -78,15 +78,23 @@ function makeProject(demos) {
   });
 }
 
-/** Boots the shell in the new look with a project of `demos` open and its demo `name` opened. */
-export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE } = {}) {
+/** Boots the shell in the new look with a project of `demos` open and its demo `name` opened.
+ *  `outside`: a demo that isn't in the project, a copy of the first of them, that nobody scanned
+ *  yet; `driveGone`: its drive isn't there. `match`: the one demo there is of every
+ *  other one's match, not in the project. `scanned`: they have all that a scan now reads, so Studio doesn't offer to scan them again. */
+export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE, scanned = false, outside = null, driveGone = false, match = null } = {}) {
   await bootList(page, { demos: [] });
-  await page.evaluate((json) => {
+  await page.evaluate(([json, other, away, hltv]) => {
     window.__reviews = [];
     Object.assign(window.__mockInvokeHandlers, {
       'plugin:dialog|open': () => 'D:/projects/WSOD.dodstudio',
       load_project_session: () => json,
       files_exist: ({ paths }) => paths.map(() => true),
+      other_demo_copies: ({ demos: asked }) => asked.map(({ path }) => (other && path !== other.path
+        ? [{ path: other.path, size: 200_000_000, lengthSecs: other.playback_frames / other.tickrate, maps: other.signon_maps, scan: null, driveGone: away }] : [])),
+      match_demos_of: ({ path }) => (hltv && path !== hltv.path ? [{ path: hltv.path, files: [hltv.path] }] : []),
+      ...(hltv && { scan_directory: () => ({ demos: [hltv], unchanged: 0, copies: [], cancelled: false }) }),
+      ...(other && { scan_directory: () => ({ demos: [other], unchanged: 0, copies: [], cancelled: false }) }),
       take_capture_states: ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders: [] })),
       locate_rendered_videos: ({ paths }) => paths,
       check_running_game: () => ({ state: 'match', pid: 1 }),
@@ -97,11 +105,23 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
       },
     });
     document.querySelector('#load-project-btn').click();
-  }, makeProject(demos));
+  }, [makeProject(demos), outside, driveGone, match]);
   // The offer to scan the project's demos again.
-  await page.locator('#themed-confirm-cancel-btn').click();
+  if (!scanned) await page.locator('#themed-confirm-cancel-btn').click();
   await page.locator('#master-demo-table-body .demo-card').nth(demos.length - 1).waitFor();
   await openDemo(page, name);
 }
 
 export const openDemo = (page, name) => page.locator('#master-demo-table-body .demo-card').filter({ hasText: name }).locator('.demo-card-file').click();
+
+/** The damaged demo and a whole copy of it on another drive, both as this version scans them. */
+export function makeCopies() {
+  const read = { victims: ['a', 'b', 'c'], spectated: [], shots: [], through: [] };
+  const kills = [[0, 'Bren'], [3, 'Bren'], [5, 'Bren']];
+  const more = { file_key: '200000000-1', lost_directory: false };
+  const damaged = demo(NAMES.DAMAGED, { map: 'dod_kalt', mins: 10 }, [streak(100, kills, { ...read, curation: 'Keep', notes: 'Three on the bridge' })], {
+    ...more, damage: { read_up_to_secs: 600, bytes_unread: 90_000_000, reason: 'a gap' },
+  });
+  const whole = demo('kalt_full.dem', { map: 'dod_kalt', mins: 38 }, [streak(100, kills, read), streak(1500, [[0, 'Garand'], [4, 'Garand']], read)], more);
+  return [damaged, { ...whole, path: 'E:/old league/kalt_full.dem' }];
+}
