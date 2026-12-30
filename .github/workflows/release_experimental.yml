@@ -3,8 +3,9 @@ name: Release studio (Experimental)
 # Manual only, on demand — this is a separate, deliberately lower-friction
 # channel for trying dev, or the release branch cut from it, before it reaches
 # main, not a build that fires on every push to dev (that would mean a full
-# multi-platform Tauri build on every merge). See issue #133 and updater_manager.rs: this republishes a
-# single fixed release (tag `experimental-latest`) in place each run, since
+# multi-platform Tauri build on every merge). See issue #133 and
+# updater_manager.rs: this republishes a single fixed release (tag
+# `experimental-latest`) in place each run, since
 # the app's "experimental" update channel polls a fixed URL under that tag,
 # not `/releases/latest` (which never resolves to a prerelease).
 on:
@@ -129,8 +130,8 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `dev`'s ruleset, which release
       # branches share, must have passed on this commit or on a commit with the
-      # same tree (its PR head; a merge commit has no CI of its own). It waits while a run is still going, at
-      # most 25 minutes: the wait plus the slowest build (23 min) and the
+      # same tree (its PR head; a merge commit has no CI of its own). It waits
+      # while a run is still going, at most 25 minutes: the wait plus the slowest build (23 min) and the
       # symbols' steps stay under the job's 60-minute limit, so the limit
       # never fires mid-release after experimental-latest is deleted (#2155).
       # CI's own jobs stop at 30.

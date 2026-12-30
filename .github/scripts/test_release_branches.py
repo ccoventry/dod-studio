@@ -177,7 +177,6 @@ class WiringTests(unittest.TestCase):
                 pull_request = re.search(r"(?ms)^  pull_request:\n(.*?)^(?:  )?\w", text(name)).group(1)
                 self.assertRegex(pull_request, r'(?m)^    branches: \[dev, .*"release/\*"\]$')
 
-
     def test_a_release_branchs_merges_are_built_but_not_the_push_that_makes_it(self):
         workflow = text("release_build_check.yml")
         self.assertIn('  push:\n    branches: [dev, "release/*"]\n', workflow)
