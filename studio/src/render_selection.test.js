@@ -123,9 +123,30 @@ describe('finished takes (#644)', () => {
     expect(takeFinishedAt([job({ status: 'Finished', history: [done(9), { outcome: 'failed', started_unix_ms: 5 }] })])).toBe(9);
     // The clip file is gone.
     expect(takeFinishedAt([job({ status: 'Finished', history: [done(5, { output_exists: false })] })])).toBe(null);
+    // Its video ends before the take does: the take is the only whole copy.
+    expect(takeFinishedAt([job({ status: 'Finished', history: [done(5, { stops_short: { frames: 70, of: 120 } })] })])).toBe(null);
     // Queued again by Retry, or rendering now.
     expect(takeFinishedAt([job({ status: 'Queued', history: [done(5)] })])).toBe(null);
     expect(takeFinishedAt([job({ status: 'Rendering', history: [done(5)] })])).toBe(null);
+  });
+
+  it('a new take is not finished by the render of the take that was at its path (#2365)', () => {
+    // Its row was cancelled before it rendered, and lists the old take's render.
+    const old = done(NOW - 10 * DAY, { may_be_its_render: false });
+    const row = job({ id: '1', status: 'Cancelled', take_folder: TAKE, history: [old] });
+    expect(takeFinishedAt([row])).toBe(null);
+    // Nor by an older render that could be its own, as take cleanup has it.
+    expect(takeFinishedAt([{ ...row, history: [done(NOW - 20 * DAY, { may_be_its_render: true }), old] }])).toBe(null);
+    // Its own render finishes it.
+    expect(takeFinishedAt([{ ...row, history: [old, done(NOW - DAY, { may_be_its_render: true })] }])).toBe(NOW - DAY);
+
+    const rows = [job({ id: '0', status: 'Finished', take_folder: 'D:/x/take0001', history: [done(NOW - 2 * DAY)] }), row];
+    const sel = createRenderSelection({ getJobs: () => rows });
+    sel.sync(rows);
+    sel.selectFinished({ nowMs: NOW, minAgeMs: DAY });
+    expect(sel.tickedJobs().map((j) => j.id)).toEqual(['0']);
+    sel.selectUnrendered();
+    expect(sel.tickedJobs().map((j) => j.id)).toEqual(['1']);
   });
 
   it('a HUD pair is finished only when both halves are, at the later time', () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { highlightTags, highlightTagsHtml, FAST_RUN_SECONDS, LONE_ROUND_SECONDS, SNIPE_UNITS } from './highlight_tags.js';
+import { highlightTags, highlightTagsHtml, FAST_RUN_SECONDS, LONE_ROUND_SECONDS, SNIPE_UNITS, FLICK_DEGREES, FLICK_PEAK, FLICK_ONE_MOTION } from './highlight_tags.js';
 import { STRINGS } from './strings.js';
 
 /** A highlight from `[time, weapon]` pairs, its Kill Range the whole life.
@@ -114,6 +114,44 @@ describe('a noscope', () => {
 
   it('counts a double kill\'s bullet once', () => {
     expect(tagTexts(streak([[60, 'Springfield'], [60, 'Springfield'], [90, 'Springfield']], { shots: [shot(), shot(), shot()] }))).toEqual(['Double kill', 'Noscope ×2']);
+  });
+});
+
+describe('a flick', () => {
+  /** The kill of a view that turned `degrees` into the shot, all of it at the end. */
+  const turned = (degrees, extra = {}) => shot({ zoomed: true, turn: { degrees, degrees_longer: degrees, peak: 400, ...extra } });
+  const tagged = (weapon, fired) => tagTexts(streak([[10, weapon]], { shots: [fired] }));
+
+  it('is a rifle or sniper rifle kill after a big, fast turn, and says it is a work in progress', () => {
+    for (const weapon of ['K98', 'Garand', 'Scoped K98', 'Springfield']) expect(tagged(weapon, turned(30))).toEqual(['Flick (WIP)']);
+    expect(highlightTags(streak([[10, 'K98']], { shots: [turned(30)] }))[0].title).toMatch(/^Work in progress/);
+  });
+
+  it('takes the turn, the speed and the one motion, each at its cutoff', () => {
+    const at = { peak: FLICK_PEAK, degrees_longer: FLICK_DEGREES / FLICK_ONE_MOTION - 0.1 };
+    expect(tagged('K98', turned(FLICK_DEGREES, at))).toEqual(['Flick (WIP)']);
+    expect(tagged('K98', turned(FLICK_DEGREES - 0.1, at))).toEqual([]);
+    expect(tagged('K98', turned(FLICK_DEGREES, { ...at, peak: FLICK_PEAK - 1 }))).toEqual([]);
+    expect(tagged('K98', turned(FLICK_DEGREES, { ...at, degrees_longer: FLICK_DEGREES / FLICK_ONE_MOTION + 0.1 }))).toEqual([]);
+  });
+
+  it('is no other gun\'s, and nothing where the scan doesn\'t say how the view turned', () => {
+    expect(tagged('BAR', turned(30, { quiet_before: 0.1 }))).not.toContain('Flick (WIP)');
+    expect(tagged('Luger', turned(30))).not.toContain('Flick (WIP)');
+    expect(tagged('Knife', turned(30))).toEqual(['Melee']);
+    for (const fired of [null, shot({ zoomed: true }), shot({ zoomed: true, turn: null })]) expect(tagged('K98', fired)).toEqual([]);
+  });
+
+  it('comes after a noscope, and counts a double kill\'s bullet once', () => {
+    const noscope = { ...turned(30), zoomed: false };
+    expect(tagTexts(streak([[10, 'Springfield'], [10, 'Springfield'], [20, 'Springfield']], { shots: [noscope, noscope, turned(20)] })))
+      .toEqual(['Double kill', 'Noscope', 'Flick (WIP) ×2']);
+  });
+
+  it('follows the Kill Range', () => {
+    const kills = streak([[10, 'K98'], [20, 'K98']], { shots: [turned(30), turned(3)] });
+    expect(tagTexts(kills)).toEqual(['Flick (WIP)']);
+    expect(tagTexts({ ...kills, start_index: 1 })).toEqual([]);
   });
 });
 

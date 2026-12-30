@@ -115,7 +115,7 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
   }
 }
 
-for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'takePictures', 'needsAttention', 'foundByPlayer', 'report', 'reportReady']) {
+for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'takePictures', 'needsAttention', 'captureNeeds', 'foundByPlayer', 'report', 'reportReady']) {
   test(`${name} fits the smallest window with long names and folders`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 });
     await bootFor(page, name);

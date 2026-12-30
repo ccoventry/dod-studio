@@ -10,7 +10,7 @@ pub(super) const LOAD_TIMEOUT_SKIP: &str = "the demo did not load in three minut
 /// The batch still stops and skips: unlike a review, nobody is watching,
 /// and a longer wait would run into Studio's own watchdogs, which end the
 /// whole batch (`FIRST_MARKER_DEADLINE` for the first demo, OBS mode's
-/// stall check for any, in `native::capture_engine::watch`).
+/// stall check for any, in `native::capture_engine::stall`).
 pub(super) const LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF: &str = "the demo did not load in three minutes, so its load was stopped (ds_demo_fast_load is 0, which loads at the engine's own pace; set it to 1 to load fast)";
 /// [`LOAD_TIMEOUT_SKIP`] when fast loading did not fit this game's build.
 pub(super) const LOAD_TIMEOUT_SKIP_NOT_PATCHED: &str = "the demo did not load in three minutes, so its load was stopped (fast loading isn't available on this game build, so demos load at the engine's own pace)";

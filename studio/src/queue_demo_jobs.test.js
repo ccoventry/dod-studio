@@ -6,7 +6,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
   DEMO_JOB, beginDemoJob, beginDemoJobRun, busyRemoveText, demoJobOf, holdDemoJobsForRescan, isDemoJobRunning,
-  refuseBusyDemos, refuseDemoJobDuringRescan, refuseDuringDemoJobs, renameDemoJobs,
+  isRepairJobRunning, refuseBusyDemos, refuseDemoJobDuringRescan, refuseDuringDemoJobs, renameDemoJobs, watchDemoJobs,
 } = await import('./queue_demo_jobs.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
@@ -15,6 +15,29 @@ const demo = (name) => ({ path: `C:/demos/${name}`, name });
 
 beforeEach(() => vi.clearAllMocks());
 
+describe('which jobs run for a demo', () => {
+  it('counts a Repair & Split as a repair, and a Split not', () => {
+    const a = demo('a.dem');
+    for (const [kind, repairs] of [[DEMO_JOB.REPAIR, true], [DEMO_JOB.REPAIR_SPLIT, true], [DEMO_JOB.SPLIT, false]]) {
+      const end = beginDemoJob(a.path, kind);
+      expect(isRepairJobRunning(a)).toBe(repairs);
+      end();
+    }
+    expect(isRepairJobRunning(a)).toBe(false);
+  });
+
+  it('tells a watcher when a job begins, follows its demo and ends, until it stops', () => {
+    const jobs = [];
+    const stop = watchDemoJobs(() => jobs.push([demoJobOf(demo('a.dem')), demoJobOf(demo('b.dem'))]));
+    const end = beginDemoJob('C:/demos/a.dem', DEMO_JOB.REPAIR);
+    renameDemoJobs('C:/demos/a.dem', 'C:/demos/b.dem');
+    end();
+    stop();
+    beginDemoJob('C:/demos/a.dem', DEMO_JOB.SPLIT)();
+    expect(jobs).toEqual([[DEMO_JOB.REPAIR, null], [null, DEMO_JOB.REPAIR], [null, null]]);
+  });
+});
+
 describe('which queued demos can be removed', () => {
   it('keeps a demo whose split is running, and the toast says it is being split', () => {
     const a = demo('two_maps.dem');
@@ -22,7 +45,7 @@ describe('which queued demos can be removed', () => {
     try {
       expect(refuseBusyDemos([a])).toEqual([]);
       expect(showToast).toHaveBeenCalledExactlyOnceWith(
-        '"two_maps.dem" stays in the queue while it is being split. Remove it once the split ends.', 'warning', 8000);
+        '"two_maps.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.', 'warning', 8000);
     } finally {
       end();
     }
@@ -33,7 +56,7 @@ describe('which queued demos can be removed', () => {
     const end = beginDemoJob(a.path, DEMO_JOB.REPAIR);
     try {
       expect(refuseBusyDemos([a])).toEqual([]);
-      expect(showToast.mock.calls[0][0]).toBe('"damaged.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+      expect(showToast.mock.calls[0][0]).toBe('"damaged.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     } finally {
       end();
     }
@@ -123,7 +146,7 @@ describe('which queued demos can be removed', () => {
     const end = beginDemoJob('C:/demos/x.dem', DEMO_JOB.SPLIT);
     try {
       expect(busyRemoveText([{ path: 'C:/demos/x.dem' }])).toBe(
-        '"C:/demos/x.dem" stays in the queue while it is being split. Remove it once the split ends.');
+        '"C:/demos/x.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     } finally {
       end();
     }
@@ -153,7 +176,7 @@ describe('whether the project can be replaced', () => {
       renameDemoJobs('C:/demos/damaged.dem', 'D:/copies/found.dem');
       expect(refuseDuringDemoJobs()).toBe(true);
       expect(showToast).toHaveBeenCalledExactlyOnceWith(
-        '"found.dem" is being repaired: this project stays open until the repair ends.', 'warning', 8000);
+        '"found.dem" is being repaired or its repair is added: this project stays open until that ends.', 'warning', 8000);
     } finally {
       end();
     }
@@ -175,7 +198,7 @@ describe('what the refusal to replace the project says', () => {
         '"damaged.dem" is being repaired and split: this project stays open until that ends.', 'warning', 8000);
       // Its remove refusal reads as a Repair's, as it did.
       expect(busyRemoveText([demo('damaged.dem')])).toBe(
-        '"damaged.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+        '"damaged.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     } finally {
       end();
     }
@@ -203,7 +226,7 @@ describe('a Split all or Repair all run', () => {
     const endJob = beginDemoJob('C:/demos/damaged.dem', DEMO_JOB.REPAIR);
     expect(refuseDuringDemoJobs()).toBe(true);
     expect(showToast).toHaveBeenLastCalledWith(
-      '"damaged.dem" is being repaired: this project stays open until the repair ends.', 'warning', 8000);
+      '"damaged.dem" is being repaired or its repair is added: this project stays open until that ends.', 'warning', 8000);
     endJob();
     endRun();
     expect(refuseDuringDemoJobs()).toBe(false);
