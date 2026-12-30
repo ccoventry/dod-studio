@@ -903,6 +903,7 @@ mod tests {
         let out = write_new(&demo, b"x").unwrap();
         let dated = fs::metadata(out).unwrap().modified().unwrap();
         assert!(dated.duration_since(recorded).unwrap() < Duration::from_secs(1));
+        assert_ne!(dated, recorded);
         let _ = fs::remove_dir_all(&dir);
     }
 }
