@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use super::scanner::{self, FIRST_FRAME};
 use super::take_frames::{PREVIEW_DIR, is_frame_file};
 use super::take_meta;
+use super::take_record;
 
 /// How many folders deep a take's own files sit: the block, `take0000`, the
 /// stream, and one more for what someone put in it.
@@ -168,7 +169,7 @@ impl TakeListing {
     /// itself when none does.
     pub fn newest_take(&self) -> &Path {
         self.folders_in(&self.block)
-            .filter(|folder| is_take_folder(folder) && self.files_under(folder).next().is_some())
+            .filter(|folder| is_numbered_take(folder) && self.files_under(folder).next().is_some())
             // `take10000` comes after `take9999`.
             .max_by_key(|folder| (name_of(folder).len(), name_of(folder).to_lowercase()))
             .unwrap_or(&self.block)
@@ -179,7 +180,7 @@ impl TakeListing {
     pub fn streams(&self, take: &Path) -> Vec<Stream> {
         let mut streams: Vec<Stream> = self
             .folders_in(take)
-            .filter(|folder| !(take == self.block && is_take_folder(folder)))
+            .filter(|folder| !(take == self.block && is_numbered_take(folder)))
             .map(|folder| Stream {
                 name: name_of(folder),
                 holds: self.stream_holds(folder),
@@ -291,10 +292,10 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
-/// One of the folders HLAE numbers its recordings into, by the same rule as
-/// `take_length::take_folders`.
-fn is_take_folder(folder: &Path) -> bool {
-    name_of(folder).to_lowercase().starts_with("take")
+fn is_numbered_take(folder: &Path) -> bool {
+    folder
+        .file_name()
+        .is_some_and(take_record::is_take_number_folder)
 }
 
 pub(super) fn has_extension(path: &Path, extension: &str) -> bool {
