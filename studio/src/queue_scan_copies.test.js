@@ -167,6 +167,33 @@ describe('a scan and copies of one recording', () => {
     expect(cancelled.offerIdenticalCopies.mock.calls.flatMap(([copies]) => copies)).toEqual([]);
   });
 
+  it('names apart a copy whose row left the queue while the scan ran (#2444)', async () => {
+    const [other, now] = [demoOf('other', [8]), demoOf('now', [2])];
+    const copy = (n, path) => ({ path: `C:/new/${n}.dem`, same_as: path, queued: true });
+    h.outcome = { demos: [], unchanged: 0, copies: [copy('a', 'C:/demos/gone.dem'), copy('b', now.path)], cancelled: false };
+    const { copies, copiesGone } = await make([other, now]).scan.scanFor(['C:/new/a.dem', 'C:/new/b.dem'], { pickedFiles: true });
+    expect(copies.map((c) => c.sameAs)).toEqual([now]);
+    expect(copiesGone).toEqual([{ demo: { path: 'C:/new/a.dem', name: 'a.dem' }, sameAs: { path: 'C:/demos/gone.dem', name: 'gone.dem' } }]);
+  });
+
+  // A repaired connection stall (#2297) has its original's size, start and
+  // end, and the original's row waits in the queue for it (#1735).
+  it('never takes a demo scanned in a row\'s place for an identical copy of that row', async () => {
+    const twin = (name) => ({ ...demoOf(name, [1]), file_key: '900-aa', file_tail: 'bb' });
+    const [other, original, repaired] = [demoOf('other', [8]), twin('stalled'), twin('stalled_repaired')];
+    h.outcome = { demos: [repaired], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, original]);
+    const { added } = await t.scan.scanFor([repaired.path], { pickedFiles: true, besides: original });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(added).toEqual([repaired.path]);
+    expect(t.demos).toEqual([other, original, repaired]);
+    expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+    // Any other scan still leaves the copy out.
+    const plain = make([other, original]);
+    await plain.scan.scanFor([repaired.path], { pickedFiles: true });
+    expect(plain.demos).toEqual([other, original]);
+  });
+
   it('adds a demo with a row\'s size, start and end that the scan read whole and found to differ', async () => {
     const alike = { file_key: '10-aa', file_tail: 'e1' };
     const [whole, stick] = [{ ...demoOf('whole', [1, 2]), ...alike }, { ...demoOf('stick', [1]), ...alike }];

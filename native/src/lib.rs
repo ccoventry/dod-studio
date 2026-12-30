@@ -122,8 +122,6 @@ pub mod known_demos;
 pub mod match_demos;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
-/// Leaving the demos DoD Studio's own tests made out of folder scans (#2135).
-pub mod test_demos;
 /// Whether two demos are the same all through, not just at both ends (#1584).
 pub mod whole_files;
 
