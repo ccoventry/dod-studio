@@ -27,6 +27,9 @@ use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
 use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, open_to_delete, retry_while_in_use};
+pub use crate::sys::recycle_bin::Went;
+use crate::sys::recycle_bin::{NotRecycled, size_on_disk};
+use crate::sys::recycle_bin_check::{BinCheck, path_too_long};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -287,38 +290,64 @@ fn recycle_list(take_folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(list)
 }
 
-/// The total size of the files at or under `path`. Links are not followed,
-/// matching what the Recycle Bin moves.
-pub fn size_on_disk(path: &Path) -> u64 {
-    walkdir::WalkDir::new(path)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum()
+/// Why the Recycle Bin wouldn't keep a checked take, `None` when it would.
+/// `bins` counts it in with the takes asked about before, so one that would
+/// push them out of the bin again doesn't fit.
+pub fn bin_refusal(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<NotRecycled> {
+    bins.count_in(&deletion.take_folder, deletion.size_bytes)
+        .refusal()
 }
 
-/// Sends a checked take to the Recycle Bin, its record kept first. A path the
+/// [`bin_refusal`] as the message that names the take.
+pub fn bin_refusal_text(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<String> {
+    bin_refusal(deletion, bins).map(|why| not_recycled_text(deletion, why))
+}
+
+/// Why the automatic clean-up leaves a checked take where it is, as the
+/// message that names it: the bin wouldn't keep it, or Windows would stop to
+/// ask about it, with nobody there to answer and the takes behind it waiting.
+pub fn unattended_refusal_text(deletion: &TakeDeletion) -> Option<String> {
+    bin_refusal(deletion, &mut BinCheck::unattended())
+        .or_else(|| {
+            let too_long = deletion.recycle.iter().any(|path| path_too_long(path));
+            too_long.then_some(NotRecycled::PathTooLong)
+        })
+        .map(|why| not_recycled_text(deletion, why))
+}
+
+fn not_recycled_text(deletion: &TakeDeletion, why: NotRecycled) -> String {
+    crate::messages::take_delete::could_not_recycle(deletion.take_folder.display(), why)
+}
+
+/// Sends a checked take to the Recycle Bin, its record kept first. A take the
+/// bin wouldn't keep is refused whole, before anything moves. A path the
 /// shell refuses is tried again, as a permanent delete's file in use is
 /// (`retry_while_in_use`, #2013): the shell's error doesn't say why it
 /// refused, and trying a path again is safe, since one already gone counts as
-/// done. Blocking.
-pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
+/// done. A take any part of which went for good is [`Went::ForGood`]. Blocking.
+pub fn recycle_take(deletion: &TakeDeletion) -> Result<Went, String> {
+    if let Some(refusal) = bin_refusal_text(deletion, &mut BinCheck::default()) {
+        return Err(refusal);
+    }
     keep_record(deletion)?;
     let mut pending = deletion.recycle.clone();
     let mut tries = 1;
+    let mut went = Went::ToBin;
     loop {
         let outcome = crate::sys::recycle_bin::recycle(pending.clone(), |_| {});
-        let (failed, errors): (Vec<PathBuf>, Vec<String>) = pending
+        if outcome.contains(&Ok(Went::ForGood)) {
+            went = Went::ForGood;
+        }
+        let (failed, errors): (Vec<PathBuf>, Vec<NotRecycled>) = pending
             .into_iter()
             .zip(outcome)
-            .filter_map(|(path, error)| error.map(|e| (path, e)))
+            .filter_map(|(path, outcome)| outcome.err().map(|e| (path, e)))
             .unzip();
         if failed.is_empty() {
-            return Ok(());
+            return Ok(went);
         }
-        if tries >= IN_USE_TRIES {
+        if tries >= IN_USE_TRIES || !errors.iter().all(NotRecycled::worth_another_try) {
+            let errors: Vec<String> = errors.iter().map(NotRecycled::to_string).collect();
             return Err(crate::messages::take_delete::could_not_recycle(
                 deletion.take_folder.display(),
                 errors.join("; "),
@@ -400,18 +429,19 @@ pub fn remove_emptied_folder(folder: &Path, in_use: impl FnOnce(&Path) -> bool) 
 /// block folder goes. It plans again here, right
 /// before anything is removed, rather than trusting a plan made earlier: the
 /// disk may have changed, and a wrong path must still fail with a message.
+/// It goes file by file, so an error once the first may have gone says so.
 pub fn delete_take_permanently(
     take_folder: &Path,
     capture_dirs: &[PathBuf],
 ) -> Result<TakeDeletion, String> {
     let plan = plan_take_deletion(take_folder, capture_dirs)?;
     keep_record(&plan)?;
-    contents_in_delete_order(&plan.recycle)
-        .and_then(|contents| {
-            check_none_held(&contents)?;
-            remove_contents(&contents)
-        })
+    let contents = contents_in_delete_order(&plan.recycle)
+        .and_then(|contents| check_none_held(&contents).map(|()| contents))
         .map_err(|(path, e)| crate::messages::take_delete::could_not_delete(path.display(), e))?;
+    remove_contents(&contents).map_err(|(path, e)| {
+        crate::messages::take_delete::delete_stopped_partway(path.display(), e)
+    })?;
     Ok(plan)
 }
 
@@ -853,29 +883,39 @@ mod tests {
         let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
         let recycled = recycle_take(&plan);
         letting_go.join().unwrap();
-        purge_recycled_from(&session);
-        assert!(recycled.is_ok(), "{recycled:?}");
+        crate::sys::recycle_bin::purge_recycled_from(&session);
+        assert_eq!(recycled, Ok(Went::ToBin), "found in the bin");
         assert!(!block.exists(), "the block folder went");
     }
 
-    /// Empties out of the Recycle Bin whatever was recycled from `folder`.
+    /// #2273: Windows would ask whether to delete it for good, and a Yes would
+    /// read as a move to the bin.
     #[cfg(windows)]
-    fn purge_recycled_from(folder: &Path) {
-        let folder = folder.to_path_buf();
-        // On its own thread, as `recycle` does: the shell wants its own COM
-        // apartment.
-        std::thread::spawn(move || {
-            let ours: Vec<_> = trash::os_limited::list()
-                .unwrap()
-                .into_iter()
-                .filter(|item| Path::new(&item.original_parent) == folder)
-                .collect();
-            if !ours.is_empty() {
-                trash::os_limited::purge_all(ours).unwrap();
-            }
-        })
-        .join()
-        .unwrap();
+    #[test]
+    fn a_take_the_bin_cannot_hold_is_refused_before_anything_moves() {
+        let _records = records("too_big_for_bin");
+        let (capture, take) = capture_with_take("too_big_for_bin");
+        let mut plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(bin_refusal(&plan, &mut BinCheck::default()), None);
+        plan.size_bytes = u64::MAX;
+        let err = recycle_take(&plan).unwrap_err();
+        assert!(err.contains("has no room for it"), "{err}");
+        assert!(take.join("all").join("00001.bmp").is_file(), "all there");
+    }
+
+    /// The clean-up leaves a take Windows would ask about; Delete Take, with
+    /// somebody there, still tries.
+    #[test]
+    fn a_take_with_a_path_too_long_for_the_bin_stays_in_an_unattended_cleanup() {
+        let (capture, take) = capture_with_take("path_too_long");
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(unattended_refusal_text(&plan), None);
+        // Made in the resolved folder, which on Windows takes any length.
+        let real = take.canonicalize().unwrap();
+        std::fs::write(real.join("n".repeat(250)), b"x").unwrap();
+        let why = unattended_refusal_text(&plan).unwrap();
+        assert!(why.contains("too long for the Recycle Bin"), "{why}");
+        assert_eq!(bin_refusal(&plan, &mut BinCheck::default()), None);
     }
 
     #[test]

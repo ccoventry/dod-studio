@@ -59,6 +59,7 @@ pub mod player_overrides;
 pub mod player_search;
 pub mod problem_report;
 pub mod protocol47;
+pub mod recycle_bin;
 pub mod release_history;
 pub mod render;
 pub mod repair;

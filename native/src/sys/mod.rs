@@ -69,6 +69,8 @@ pub mod pe;
 pub mod process;
 pub mod process_activity;
 pub mod recycle_bin;
+/// Whether a drive's Recycle Bin takes a file, or Windows deletes it (#872).
+pub mod recycle_bin_check;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;
 pub mod steam;

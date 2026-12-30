@@ -2,7 +2,9 @@
 //! folder to the Recycle Bin.
 //!
 //! Two calls, so the confirm can name the size: `measure_take_folders` checks
-//! and measures, `delete_take_folders` checks again and moves. The safety check
+//! and measures, `delete_take_folders` checks again and moves. A take its
+//! drive's Recycle Bin wouldn't keep is deleted for good, but only when the
+//! confirm said so (#2273). The safety check
 //! itself (a real take folder inside a Destinations folder) is
 //! `native::hlcr::take_delete`; this layer adds what only the Render tab knows,
 //! whether a take is rendering. A queued take may go: deleting it pulls its
@@ -14,9 +16,11 @@ use crate::settings_manager::SettingsManager;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
+    TakeDeletion, Tidied, Went, bin_refusal, bin_refusal_text, delete_take_permanently,
+    plan_take_deletion, recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
+use native::sys::recycle_bin_check::BinCheck;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -41,16 +45,32 @@ pub struct TakeSize {
     pub take_folder: String,
     pub take_key: String,
     pub size_bytes: u64,
+    /// Its drive's Recycle Bin wouldn't keep it, so it is deleted for good. In
+    /// a result: it was.
+    pub for_good: bool,
 }
 
 impl TakeSize {
-    fn of(take_folder: &str, plan: &TakeDeletion) -> Self {
+    fn of(take_folder: &str, plan: &TakeDeletion, for_good: bool) -> Self {
         Self {
             take_folder: take_folder.to_string(),
             take_key: plan.take_key.clone(),
             size_bytes: plan.size_bytes,
+            for_good,
         }
     }
+}
+
+/// Refuses the whole delete, before any row leaves the list, when a bin
+/// wouldn't keep a take the confirm didn't name as going for good (the bin was
+/// made smaller since).
+fn check_bins_keep(plans: &[(String, TakeDeletion)], for_good: &[String]) -> Result<(), String> {
+    let mut bins = BinCheck::default();
+    plans
+        .iter()
+        .filter(|(folder, _)| !for_good.contains(folder))
+        .find_map(|(_, plan)| bin_refusal_text(plan, &mut bins))
+        .map_or(Ok(()), Err)
 }
 
 #[derive(Serialize)]
@@ -276,10 +296,12 @@ pub async fn measure_take_folders(
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut progress = Progress::new(app, "measuring", folders.len());
         let mut sizes = Vec::with_capacity(folders.len());
+        let mut bins = BinCheck::default();
         for (i, folder) in folders.iter().enumerate() {
             progress.report(i);
             let plan = plan_take_deletion(Path::new(folder), &dirs)?;
-            sizes.push(TakeSize::of(folder, &plan));
+            let for_good = bin_refusal(&plan, &mut bins).is_some();
+            sizes.push(TakeSize::of(folder, &plan, for_good));
         }
         progress.report(folders.len());
         Ok(sizes)
@@ -289,13 +311,16 @@ pub async fn measure_take_folders(
 
 /// Checks every take again (the disk may have changed since the confirm),
 /// takes their rows out of the list, then sends each folder to the Recycle
-/// Bin. One take failing doesn't stop the others; the result lists both.
+/// Bin, or deletes it for good when it is in `for_good`, the ones the confirm
+/// said that of. One take failing doesn't stop the others; the result lists
+/// both.
 #[tauri::command]
 pub async fn delete_take_folders(
     app: AppHandle,
     render: tauri::State<'_, RenderManager>,
     settings: tauri::State<'_, SettingsManager>,
     take_folders: Vec<String>,
+    for_good: Vec<String>,
 ) -> Result<DeleteTakesResult, String> {
     let folders = unique(take_folders);
     if folders.is_empty() {
@@ -305,12 +330,14 @@ pub async fn delete_take_folders(
     let dirs = capture_dirs(&settings);
     let plans: Vec<(String, TakeDeletion)> =
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking({
-            let folders = folders.clone();
+            let (folders, dirs, for_good) = (folders.clone(), dirs.clone(), for_good.clone());
             move || {
-                folders
+                let plans = folders
                     .into_iter()
                     .map(|f| plan_take_deletion(Path::new(&f), &dirs).map(|p| (f, p)))
-                    .collect::<Result<Vec<_>, String>>()
+                    .collect::<Result<Vec<_>, String>>()?;
+                check_bins_keep(&plans, &for_good)?;
+                Ok(plans)
             }
         }))
         .await?;
@@ -333,7 +360,12 @@ pub async fn delete_take_folders(
         })?;
 
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        let mut progress = Progress::new(app.clone(), "recycling", plans.len());
+        let step = if for_good.is_empty() {
+            "recycling"
+        } else {
+            "deleting"
+        };
+        let mut progress = Progress::new(app.clone(), step, plans.len());
         let mut result = DeleteTakesResult {
             deleted: Vec::new(),
             failed: Vec::new(),
@@ -362,13 +394,21 @@ pub async fn delete_take_folders(
                     )
                 },
             );
-            match recycle_take(plan) {
-                Ok(()) => {
-                    log_markdown(&crate::messages::take_delete::moved_to_recycle_bin(
-                        plan.take_folder.display(),
-                        plan.size_bytes,
-                    ));
-                    result.deleted.push(TakeSize::of(folder, plan));
+            let removed = if for_good.contains(folder) {
+                delete_take_permanently(&plan.take_folder, &dirs).map(|_| Went::ForGood)
+            } else {
+                recycle_take(plan)
+            };
+            match removed {
+                Ok(went) => {
+                    let for_good = went == Went::ForGood;
+                    let (take, bytes) = (plan.take_folder.display(), plan.size_bytes);
+                    log_markdown(&if for_good {
+                        crate::messages::take_delete::deleted_for_good(take, bytes)
+                    } else {
+                        crate::messages::take_delete::moved_to_recycle_bin(take, bytes)
+                    });
+                    result.deleted.push(TakeSize::of(folder, plan, for_good));
                     gone.push(DeletedTake::new(
                         folder,
                         &plan.take_key,
@@ -431,6 +471,30 @@ mod tests {
                 .unwrap()
                 .contains("isn't in the Render tab's list")
         );
+    }
+
+    /// #2273: a take the bin can't hold goes only when the confirm said it is
+    /// deleted for good.
+    #[cfg(windows)]
+    #[test]
+    fn a_take_the_bin_cannot_hold_needs_the_confirms_word() {
+        let scratch = Scratch::new("too_big_for_bin");
+        let take = scratch.join("clip_b0").join("take0000");
+        std::fs::create_dir_all(&take).unwrap();
+        let folder = take.to_string_lossy().into_owned();
+        let plan = TakeDeletion {
+            take_folder: take,
+            take_key: "s1/clip_b0".to_string(),
+            recycle: Vec::new(),
+            size_bytes: u64::MAX,
+            removes_block: false,
+            record: None,
+            session_folder: None,
+        };
+        let plans = [(folder.clone(), plan)];
+        let refused = check_bins_keep(&plans, &[]).unwrap_err();
+        assert!(refused.contains("deleted for good"), "{refused}");
+        assert_eq!(check_bins_keep(&plans, &[folder]), Ok(()));
     }
 
     #[test]

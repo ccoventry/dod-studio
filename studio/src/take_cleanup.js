@@ -81,15 +81,23 @@ export function doneToasts(payload, formatSize) {
   const deleted = payload?.deleted || [];
   const failed = payload?.failed || [];
   const toasts = [];
-  if (deleted.length > 0) {
-    const total = deleted.reduce((sum, d) => sum + (Number(d.size_bytes) || 0), 0);
+  const wentBy = (method, takes) => {
+    if (takes.length === 0) return;
+    const total = takes.reduce((sum, d) => sum + (Number(d.size_bytes) || 0), 0);
     toasts.push({
-      message: STRINGS.TAKE_CLEANUP.doneToast(deleted.length, formatSize(total), payload.reason, payload.method),
+      message: STRINGS.TAKE_CLEANUP.doneToast(takes.length, formatSize(total), payload.reason, method),
       level: 'success',
     });
-  }
+  };
+  wentBy(payload?.method, deleted.filter((d) => !d.for_good));
+  // Meant for the Recycle Bin, and deleted for good on a Yes to Windows (#2273).
+  wentBy(AFTER_FINISH.DELETE, deleted.filter((d) => d.for_good));
   if (failed.length > 0) {
-    toasts.push({ message: STRINGS.TAKE_CLEANUP.failedToast(failed.length, failed[0].error), level: 'error' });
+    // The advice fits the take whose error is shown.
+    const offList = failed.find((f) => !f.still_listed);
+    toasts.push({
+      message: STRINGS.TAKE_CLEANUP.failedToast(failed.length, (offList ?? failed[0]).error, !!offList), level: 'error',
+    });
   } else if (payload?.short) {
     toasts.push({
       message: STRINGS.TAKE_CLEANUP.shortToast(

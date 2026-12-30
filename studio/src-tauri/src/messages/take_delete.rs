@@ -8,6 +8,11 @@ pub fn moved_to_recycle_bin(folder: impl Display, bytes: u64) -> String {
     format!("[take-delete] moved {folder} ({bytes} bytes) to the Recycle Bin")
 }
 
+/// A take its drive's Recycle Bin wouldn't keep (#2273).
+pub fn deleted_for_good(folder: impl Display, bytes: u64) -> String {
+    format!("[take-delete] deleted {folder} ({bytes} bytes) for good")
+}
+
 /// Delete Take stopped the Render tab's `passes` reading a take before moving
 /// it (#2013).
 pub fn stopped_readers(folder: impl Display, passes: &str) -> String {
@@ -44,6 +49,10 @@ mod tests {
         assert_eq!(
             moved_to_recycle_bin("D:/t", 10),
             "[take-delete] moved D:/t (10 bytes) to the Recycle Bin"
+        );
+        assert_eq!(
+            deleted_for_good("D:/t", 10),
+            "[take-delete] deleted D:/t (10 bytes) for good"
         );
         assert_eq!(delete_failed("no"), "[take-delete] no");
         assert_eq!(

@@ -504,12 +504,12 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
     refreshStartButtonState();
     showProgress(deleteProgressView({ step: 'checking', done: 0, total: filesToDelete.length }, permanent));
     try {
-      const { deleted = [], failed = [] } = (await deleteAuditFiles(copies, permanent)) ?? {};
-      if (deleted.length) {
-        showToast(permanent
-          ? STRINGS.AUDITOR.deletedFilesToast(deleted.length)
-          : STRINGS.AUDITOR.recycledFilesToast(deleted.length), 'success');
-      }
+      const { deleted = [], for_good: askedFor = 0, failed = [] } = (await deleteAuditFiles(copies, permanent)) ?? {};
+      // Windows deletes one the bin can't hold for good after a Yes of its own.
+      const forGood = permanent ? deleted.length : askedFor;
+      const recycled = deleted.length - forGood;
+      if (recycled) showToast(STRINGS.AUDITOR.recycledFilesToast(recycled), 'success');
+      if (forGood) showToast(STRINGS.AUDITOR.deletedFilesToast(forGood), 'success');
       if (failed.length) {
         showToast(STRINGS.AUDITOR.someNotDeletedToast(failed.length, failed[0].error), 'error');
       }
@@ -520,7 +520,7 @@ export function initAuditorPane({ getDemos = () => [], onSettingsChange = () => 
       const notCopies = failed.filter((f) => f.not_a_copy).map((f) => f.path);
       notCopies.forEach((p) => ticked.delete(p));
       currentAuditResults = markNotCopies(currentAuditResults, notCopies);
-      setStatus(STRINGS.AUDITOR.deletedStatus(deleted.length, failed.length, permanent));
+      setStatus(STRINGS.AUDITOR.deletedStatus(recycled, forGood, failed.length, permanent));
       if (selectAllCb) selectAllCb.checked = false;
     } catch (e) {
       // ipc_bridge toasts the error.

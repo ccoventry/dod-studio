@@ -76,12 +76,37 @@ describe('the confirm', () => {
       .toBe('Its queued render is removed from the queue. The space comes back when the Recycle Bin is emptied. The render history stays.');
     expect(confirmContent(sizes, fmt, 3).footer.startsWith('3 queued renders are removed from the queue. ')).toBe(true);
   });
+
+  // #2273: Windows would ask it itself, and its Yes reads like a move to the bin.
+  it('says when a take is deleted for good because the Recycle Bin would not keep it', () => {
+    const [a, b] = sizes;
+    const one = confirmContent([{ ...a, for_good: true }], fmt);
+    expect(one.message).toMatch(/^Delete this take \(100 B\) for good\? The Recycle Bin on its drive has no room for it/);
+    expect(one.details[0].secondary).toBe(`100 B · Deleted for good · ${TAKE_A}`);
+    expect(one.footer).toBe("A take deleted for good can't be restored. The render history stays.");
+    expect(one.confirmLabel).toBe('Delete for good');
+
+    const mixed = confirmContent([a, { ...b, for_good: true }], fmt, 1);
+    expect(mixed.message).toMatch(/^Move 1 take \(100 B\) to the Recycle Bin, and delete 1 take \(50 B\) for good\?/);
+    expect(mixed.details.map((d) => d.secondary.includes('Deleted for good'))).toEqual([false, true]);
+    expect(mixed.footer.startsWith('Its queued render is removed from the queue. ')).toBe(true);
+    expect(mixed.confirmLabel).toBe('Move and delete');
+  });
 });
 
 describe('the result', () => {
   it('reports success with the size moved', () => {
     const t = resultToast({ deleted: [{ size_bytes: 7 }], failed: [] }, fmt);
     expect(t).toEqual({ message: 'Take moved to the Recycle Bin (7 B).', level: 'success' });
+  });
+
+  it('never says a take deleted for good is in the Recycle Bin (#2273)', () => {
+    const gone = { size_bytes: 9, for_good: true };
+    expect(resultToast({ deleted: [gone], failed: [] }, fmt).message).toBe('Take deleted for good (9 B).');
+    expect(resultToast({ deleted: [{ size_bytes: 7 }, gone, gone], failed: [] }, fmt).message)
+      .toBe('Take moved to the Recycle Bin (7 B). 2 takes deleted for good (18 B).');
+    expect(resultToast({ deleted: [{ size_bytes: 7 }, gone], failed: [{ error: 'locked' }] }, fmt).message)
+      .toBe('1 take not deleted (1 moved to the Recycle Bin, 1 deleted for good): locked. Scan for Takes to list it again.');
   });
 
   it('reports a failure with the first error', () => {
@@ -93,6 +118,7 @@ describe('the result', () => {
   it('says which step is running', () => {
     expect(progressLine(DELETE_STEP.MEASURING, 0, 2)).toBe('Measuring takes: 0 of 2');
     expect(progressLine(DELETE_STEP.RECYCLING, 1, 2)).toBe('Moving to the Recycle Bin: 1 of 2');
+    expect(progressLine(DELETE_STEP.DELETING, 1, 2)).toBe('Deleting takes: 1 of 2');
   });
 });
 
@@ -121,7 +147,7 @@ describe('the click flow', () => {
     expect(deps.measure).toHaveBeenCalledWith([TAKE_A]);
     expect(deps.confirm).toHaveBeenCalledTimes(1);
     expect(deps.confirm.mock.calls[0][1].footer.startsWith('Its queued render is removed from the queue. ')).toBe(true);
-    expect(deps.remove).toHaveBeenCalledWith([TAKE_A]);
+    expect(deps.remove).toHaveBeenCalledWith([TAKE_A], []);
     expect(calls.toasts).toEqual([{ message: 'Take moved to the Recycle Bin (10 B).', level: 'success' }]);
     expect(calls.busy).toEqual([true, false]);
     expect(calls.progress[0]).toEqual({ step: 'measuring', done: 0, total: 1 });
@@ -156,6 +182,17 @@ describe('the click flow', () => {
     expect(deps.measure).toHaveBeenCalledTimes(1);
     release(true);
     await first;
-    expect(deps.remove).toHaveBeenCalledWith([TAKE_A]);
+    expect(deps.remove).toHaveBeenCalledWith([TAKE_A], []);
+  });
+
+  it('names the takes the confirm said are deleted for good (#2273)', async () => {
+    const { deps, calls, flow } = setup();
+    deps.measure.mockResolvedValueOnce([
+      { take_folder: TAKE_A, size_bytes: 10, for_good: false },
+      { take_folder: TAKE_B, size_bytes: 99, for_good: true },
+    ]);
+    await flow.deleteTakes([TAKE_A, TAKE_B]);
+    expect(deps.remove).toHaveBeenCalledWith([TAKE_A, TAKE_B], [TAKE_B]);
+    expect(calls.progress).toContainEqual({ step: 'deleting', done: 0, total: 2 });
   });
 });

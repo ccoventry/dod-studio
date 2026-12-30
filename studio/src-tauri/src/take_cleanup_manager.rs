@@ -42,8 +42,8 @@ use native::hlcr::take_cleanup::{
     volume_of,
 };
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
-    remove_emptied_session,
+    TakeDeletion, Tidied, Went, delete_take_permanently, plan_take_deletion, recycle_take,
+    remove_emptied_session, unattended_refusal_text,
 };
 use native::log_markdown;
 use native::sys::cloud_file::CloudCheck;
@@ -142,6 +142,8 @@ struct Removed {
     /// `takes_deleted` only (#2272).
     #[serde(skip)]
     removes_block: bool,
+    /// Meant for the Recycle Bin, and deleted for good on a Yes to Windows.
+    for_good: bool,
 }
 
 impl Removed {
@@ -154,6 +156,8 @@ impl Removed {
 struct Failure {
     take_folder: String,
     error: String,
+    /// Its rows are still in the Render tab's list.
+    still_listed: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -199,18 +203,23 @@ impl Done {
         why: Why,
         method: AfterFinish,
         take_folder: &Path,
-        outcome: Result<TakeDeletion, String>,
+        outcome: Result<(TakeDeletion, Went), String>,
         in_use: impl FnOnce(&Path) -> bool,
     ) {
         match outcome {
-            Ok(plan) => {
+            Ok((plan, went)) => {
+                let for_good = method == AfterFinish::Recycle && went == Went::ForGood;
                 if remove_emptied_session(&plan, in_use) {
                     self.tidied.sessions_removed += 1;
                 }
                 log_markdown(&removed_line(
                     &plan.take_folder,
                     plan.size_bytes,
-                    method,
+                    if for_good {
+                        AfterFinish::Delete
+                    } else {
+                        method
+                    },
                     why,
                 ));
                 self.tidied.add(&plan);
@@ -219,16 +228,21 @@ impl Done {
                     take_key: plan.take_key,
                     size_bytes: plan.size_bytes,
                     removes_block: plan.removes_block,
+                    for_good,
                 });
             }
-            Err(error) => {
-                log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(&error));
-                self.failed.push(Failure {
-                    take_folder: take_folder.to_string_lossy().into_owned(),
-                    error,
-                });
-            }
+            Err(error) => self.record_failure(take_folder, error, false),
         }
+    }
+
+    /// Logs and lists a take that stays, and why.
+    fn record_failure(&mut self, take_folder: &Path, error: String, still_listed: bool) {
+        log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(&error));
+        self.failed.push(Failure {
+            take_folder: take_folder.to_string_lossy().into_owned(),
+            error,
+            still_listed,
+        });
     }
 
     /// One line of counts for the whole run, when any block folder went.
@@ -419,6 +433,23 @@ pub(crate) fn after_takes_rendered(app: &AppHandle, takes: Vec<String>) {
     remove_finished(app, takes, false);
 }
 
+/// Whether a quiet run ([`after_takes_rendered`]) of this capture batch has
+/// toasted that the Recycle Bin can't hold a take.
+static BIN_REFUSAL_TOLD: AtomicBool = AtomicBool::new(false);
+
+/// A capture batch that renders as it goes starts: its first take the Recycle
+/// Bin can't hold is toasted again.
+pub(crate) fn capture_batch_starts() {
+    BIN_REFUSAL_TOLD.store(false, Ordering::Relaxed);
+}
+
+/// Whether a take the bin can't hold is toasted: always after a render batch
+/// (`report`), and once while a capture batch goes on, as its clips are of a
+/// size and the activity log has each. `told` is that batch's mark.
+fn toasts_bin_refusal(report: bool, told: &AtomicBool) -> bool {
+    report || !told.swap(true, Ordering::Relaxed)
+}
+
 fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
     if finished_takes.is_empty() {
         return;
@@ -485,11 +516,30 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             // The Delete Take check first, so a take that won't be deleted
             // (say, rendered from outside the Destinations folders) keeps its
             // rows.
-            if let Err(e) = plan_take_deletion(path, &dirs) {
-                log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
-                    path.display(),
-                    e,
-                ));
+            let plan = match plan_take_deletion(path, &dirs) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
+                        path.display(),
+                        e,
+                    ));
+                    continue;
+                }
+            };
+            // Each take on its own: a bin that is full drops its oldest, which
+            // the setting has always meant, but one Windows would ask about
+            // (too big, a path too long) would stop here with nobody there, and
+            // its question could come up over a running capture (#2273).
+            if method == AfterFinish::Recycle
+                && let Some(refusal) = unattended_refusal_text(&plan)
+            {
+                if toasts_bin_refusal(report, &BIN_REFUSAL_TOLD) {
+                    done.record_failure(path, refusal, true);
+                } else {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(
+                        &refusal,
+                    ));
+                }
                 continue;
             }
             // Marked leaving only now, right before its rows go: a take still
@@ -507,8 +557,8 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             stop_take_readers(&app, path);
             let outcome = match method {
                 AfterFinish::Recycle => plan_take_deletion(path, &dirs)
-                    .and_then(|plan| recycle_take(&plan).map(|()| plan)),
-                _ => delete_take_permanently(path, &dirs),
+                    .and_then(|plan| recycle_take(&plan).map(|went| (plan, went))),
+                _ => delete_take_permanently(path, &dirs).map(|plan| (plan, Went::ForGood)),
             };
             done.record(why, method, path, outcome, |s| session_in_use(&app, s));
         }
@@ -880,7 +930,7 @@ pub(crate) fn make_room(
         },
         |folder| {
             stop_take_readers(app, folder);
-            let outcome = delete_take_permanently(folder, &dirs);
+            let outcome = delete_take_permanently(folder, &dirs).map(|plan| (plan, Went::ForGood));
             let deleted = outcome.is_ok();
             done.record(why, AfterFinish::Delete, folder, outcome, |s| {
                 session_in_use(app, s)
@@ -1345,6 +1395,15 @@ mod tests {
         );
     }
 
+    /// #2273: one toast while a batch captures, not one a clip.
+    #[test]
+    fn a_take_too_big_for_the_bin_is_toasted_once_a_batch_and_after_it() {
+        let told = AtomicBool::new(false);
+        assert!(toasts_bin_refusal(false, &told));
+        assert!(!toasts_bin_refusal(false, &told));
+        assert!(toasts_bin_refusal(true, &told));
+    }
+
     /// #1684: a plan that deletes nothing takes down only a bar its search
     /// put up, and a quiet caller's shortfall isn't said again.
     #[test]
@@ -1443,6 +1502,7 @@ mod tests {
             take_key: "b0".to_string(),
             size_bytes: 5,
             removes_block: true,
+            for_good: false,
         };
         assert!(removed.to_deleted_take().rendered);
     }
@@ -1456,6 +1516,7 @@ mod tests {
             take_key: "b0".to_string(),
             size_bytes: 5,
             removes_block,
+            for_good: false,
         };
         assert_eq!(
             removed(true).to_deleted_take().block_folder.as_deref(),

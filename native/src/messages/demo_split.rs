@@ -40,6 +40,12 @@ pub fn cut_short_piece(file: impl Display, kept: Option<&str>) -> String {
     }
 }
 
+/// Activity log: that file isn't in the Recycle Bin after all, as Windows asked
+/// whether to delete it for good and got a Yes.
+pub fn deleted_for_good(file: impl Display) -> String {
+    format!("[split] {file} was deleted for good, after Windows asked")
+}
+
 /// Activity log: a file that isn't the piece has the piece's name.
 pub fn piece_name_taken(file: impl Display) -> String {
     format!(

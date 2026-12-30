@@ -14,6 +14,7 @@ use crate::patch::protocol47_files::recover::sweep_part_files_named;
 use crate::patch::protocol47_files::swap::ASIDE_SUFFIX;
 use crate::sys::file_in_use::retry_while_in_use;
 use crate::sys::file_move::move_no_replace;
+use crate::sys::recycle_bin::Went;
 
 /// A file under a piece's name that an earlier split didn't finish: it does
 /// not read as a whole demo, so its map was written again (#2368).
@@ -184,10 +185,19 @@ fn is_cut_short(path: &Path) -> bool {
     holds_demo_header(path).is_ok_and(|whole| !whole || lost_directory_in(path).unwrap_or(false))
 }
 
-/// Sends the file at `path` to the Recycle Bin, or says why it can't.
+/// Sends the file at `path` to the Recycle Bin, or says why it can't. One that
+/// Windows deleted for good on a Yes of the user's is out of the way too: the
+/// activity log says so.
 pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
     let mut outcome = crate::sys::recycle_bin::recycle(vec![path.to_path_buf()], |_| {});
-    outcome.pop().flatten().map_or(Ok(()), Err)
+    match outcome.pop() {
+        Some(Err(why)) => Err(why.to_string()),
+        Some(Ok(Went::ForGood)) => {
+            crate::log_markdown(&messages::deleted_for_good(path.display()));
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Saves `out` as the piece `name` in `dir`, by way of a part file

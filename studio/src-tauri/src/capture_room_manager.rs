@@ -643,6 +643,7 @@ impl CaptureRoom {
         let renders = renders_beside(&app);
         app.state::<RenderManager>()
             .set_while_capturing(true, renders);
+        crate::take_cleanup_manager::capture_batch_starts();
         log_markdown(&crate::messages::capture::room_on(
             blocks.len(),
             renders,

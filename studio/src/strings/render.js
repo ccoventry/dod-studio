@@ -3,6 +3,16 @@
 
 import { counted, plural } from '../plural.js';
 
+/** " (2 moved to the Recycle Bin, 1 deleted for good)", or nothing when no
+ *  take went. */
+const takesThatWent = (moved, forGood) => {
+  const parts = [
+    ...(moved > 0 ? [`${moved} moved to the Recycle Bin`] : []),
+    ...(forGood > 0 ? [`${forGood} deleted for good`] : []),
+  ];
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+};
+
 export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
@@ -214,7 +224,7 @@ export const RENDER_STRINGS = {
     removeSelected: (n) => `Remove (${n})`,
     REMOVE_SELECTED_TITLE: 'Take the ticked rows off the list. A rendering row stays.',
     deleteTakesSelected: (n) => `Delete Take folders (${n})`,
-    DELETE_TAKES_SELECTED_TITLE: "Move the ticked rows' take folders to the Recycle Bin. A take that is rendering stays; a queued one leaves the queue.",
+    DELETE_TAKES_SELECTED_TITLE: "Move the ticked rows' take folders to the Recycle Bin (one it can't hold is deleted for good, and Studio asks first). A take that is rendering stays; a queued one leaves the queue.",
     CLEAR_QUEUE_BUTTON: 'Clear Queue',
     CLEAR_QUEUE_TITLE: 'Empty the list. Anything rendering is cancelled first.',
     CLEAR_QUEUE_CONFIRM_TITLE: 'Clear Queue',
@@ -250,7 +260,7 @@ export const RENDER_STRINGS = {
     OPEN_TAKE_FOLDER_BUTTON: '📁 Open Take Folder',
     // #644: Delete Take sends the take folder to the Recycle Bin.
     DELETE_TAKE_BUTTON: 'Delete Take',
-    DELETE_TAKE_TITLE: "Move this take's folder to the Recycle Bin. Its render history stays.",
+    DELETE_TAKE_TITLE: "Move this take's folder to the Recycle Bin, or delete it for good when the bin can't hold it: it asks first. Its render history stays.",
     DELETE_TAKE_RENDERING_TITLE: 'This job is rendering. Cancel it first.',
     DELETE_TAKE_PAIR_RENDERING_TITLE: 'Another stream of this take is rendering. Cancel it first.',
     DELETE_TAKE_RUNNING_TITLE: 'A take is being deleted.',
@@ -258,6 +268,18 @@ export const RENDER_STRINGS = {
     deleteTakeConfirmMessage: (n, size) => (n === 1
       ? `Move this take (${size}) to the Recycle Bin?`
       : `Move these ${n} takes (${size}) to the Recycle Bin?`),
+    // #2273: a take its drive's Recycle Bin wouldn't keep is deleted for good.
+    deleteTakeForGoodMessage: (n, size) => (n === 1
+      ? `Delete this take (${size}) for good? The Recycle Bin on its drive has no room for it, or there is none.`
+      : `Delete these ${n} takes (${size}) for good? The Recycle Bin on their drive has no room for them, or there is none.`),
+    deleteTakeMixedMessage: (kept, keptSize, gone, goneSize) =>
+      `Move ${counted(kept, 'take', 'takes')} (${keptSize}) to the Recycle Bin, and delete ${counted(gone, 'take', 'takes')} (${goneSize}) for good? The Recycle Bin has no room for ${gone === 1 ? 'that one' : 'those'}, or there is none on that drive.`,
+    DELETE_TAKE_FOR_GOOD: 'Deleted for good',
+    DELETE_TAKE_FOR_GOOD_FOOTER: "A take deleted for good can't be restored. The render history stays.",
+    DELETE_TAKE_FOR_GOOD_BUTTON: 'Delete for good',
+    DELETE_TAKE_MIXED_BUTTON: 'Move and delete',
+    deleteTakeDeleting: (done, total) => `Deleting takes: ${done} of ${total}`,
+    takesDeletedForGood: (n, size) => `${n === 1 ? 'Take' : `${n} takes`} deleted for good (${size}).`,
     DELETE_TAKE_CONFIRM_FOOTER: 'The space comes back when the Recycle Bin is emptied. The render history stays.',
     deleteTakeQueuedNote: (n) => (n === 1
       ? 'Its queued render is removed from the queue.'
@@ -266,8 +288,8 @@ export const RENDER_STRINGS = {
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,
     takesDeleted: (n, size) => `${n === 1 ? 'Take' : `${n} takes`} moved to the Recycle Bin (${size}).`,
-    takesDeleteFailed: (deleted, failed, firstError) =>
-      `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
+    takesDeleteFailed: (moved, forGood, failed, firstError) =>
+      `${failed} take${failed === 1 ? '' : 's'} not deleted${takesThatWent(moved, forGood)}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
     // #1527: Tidy Take Folders, the one-off clean-up of folders older
     // versions left holding only dodstudio_take.json.
@@ -493,7 +515,7 @@ export const RENDER_STRINGS = {
         'Needs "Delete the take permanently": the Recycle Bin frees no space until you empty it.',
     HINT_KEEP: 'Takes stay on disk. Delete them from the Render tab when you are done.',
     HINT_RECYCLE:
-        'Each take goes to the Recycle Bin once its clip renders. The Recycle Bin frees no space until you empty it.',
+        'Each take goes to the Recycle Bin once its clip renders; one the bin can\'t hold stays on disk. The bin frees no space until you empty it, and when it is full, Windows drops its oldest items for good.',
     HINT_DELETE: 'Each take is deleted for good once its clip renders. It cannot be restored.',
     HINT_DELETE_WHEN_NEEDED:
         'Takes stay until a capture or render batch is short of room. Then the oldest finished takes on that drive are deleted for good until it fits.',
@@ -515,8 +537,11 @@ export const RENDER_STRINGS = {
       if (reason === 'finish') return `Deleted ${takes} (${size}) to make room for the renders.`;
       return `Deleted ${takes} for good (${size}).`;
     },
-    failedToast: (n, error) =>
-      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list it again.`,
+    /** `offList`: a take that stays has left the Render tab's list. */
+    failedToast: (n, error, offList = true) =>
+      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. ${offList
+        ? 'Scan for Takes to list it again.'
+        : `${n === 1 ? 'It stays' : 'They stay'} on disk. Delete Take in the Render tab can delete ${n === 1 ? 'it' : 'them'} for good.`}`,
     shortToast: (reason, needed, available, movedTakes = 0) =>
       `${reason === 'capture' ? 'The capture needs' : 'The renders need'} ${needed} free on one drive, and deleting every finished take would leave at most ${available} on any one drive.${
         movedTakes === 1 ? ' 1 finished take stays because its clip isn\'t where it was rendered (moved or renamed).'

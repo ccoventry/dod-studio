@@ -112,6 +112,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // opened (#1584), whose own code is known_demos_cmd.rs.
     ("studio/src-tauri/src/scan_manager.rs", 1240),
     ("studio/src-tauri/src/audit_manager.rs", 760),
+    // Over the prompt since #2273's take the Recycle Bin can't hold: its size
+    // (1036) plus 3%. One job, the automatic half of deleting takes.
+    ("studio/src-tauri/src/take_cleanup_manager.rs", 1067),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
@@ -126,8 +129,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // settling (its logic is in stop_after_clip.rs).
     // Raised to 1260: a take that never settles is told to the page. And to
     // 1262: it says when a clip has settled, before its render is queued, as a
-    // scan leaves out the takes still being captured (takes_recording.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
+    // scan leaves out the takes still being captured (takes_recording.rs). And to
+    // 1263: a batch tells the take clean-up that it starts, for its one message.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1263),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in

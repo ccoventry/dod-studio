@@ -150,6 +150,33 @@ describe('the reports', () => {
     const [failed] = doneToasts({ reason: 'finished', method: 'delete', deleted: [], failed: [{ take_folder: 'x', error: 'in use' }] }, gb);
     expect(failed.level).toBe('error');
     expect(failed.message).toContain('in use');
+    expect(failed.message).toMatch(/Scan for Takes to list it again\.$/);
+  });
+
+  // #2273: a take too big for the Recycle Bin never leaves the list.
+  it('does not send anyone to scan for a take that is still listed', () => {
+    const [toast] = doneToasts({
+      reason: 'finished', method: 'recycle', deleted: [],
+      failed: [{ take_folder: 'x', error: 'too big', still_listed: true }],
+    }, gb);
+    expect(toast.message)
+      .toBe("Couldn't delete a finished take: too big. It stays on disk. Delete Take in the Render tab can delete it for good.");
+    // The advice goes with the error shown.
+    const [mixed] = doneToasts({
+      reason: 'finished', method: 'recycle', deleted: [],
+      failed: [{ error: 'too big', still_listed: true }, { error: 'in use', still_listed: false }],
+    }, gb);
+    expect(mixed.message).toBe("Couldn't delete 2 finished takes: in use. Scan for Takes to list it again.");
+  });
+
+  it('never says a take Windows deleted for good is in the Recycle Bin (#2273)', () => {
+    const messages = doneToasts({
+      reason: 'finished', method: 'recycle', failed: [],
+      deleted: [{ ...take(1073741824), for_good: false }, { ...take(2 * 1073741824), for_good: true }],
+    }, gb).map((t) => t.message);
+    expect(messages).toEqual([
+      'Moved a finished take to the Recycle Bin (1.0 GB).', 'Deleted a finished take for good (2.0 GB).',
+    ]);
   });
 
   it('a pass that deleted a take and failed on another says both', () => {

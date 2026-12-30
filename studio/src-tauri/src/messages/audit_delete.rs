@@ -20,8 +20,12 @@ pub fn start_log(count: usize, permanent: bool) -> String {
 /// failure with its error (the first few; the rest are counted).
 pub fn end_logs(outcome: &DeleteOutcome, secs: f64) -> Vec<String> {
     let refused = outcome.failed.iter().filter(|f| f.not_a_copy).count();
+    let for_good = match outcome.for_good {
+        0 => String::new(),
+        n => format!(" ({n} for good, after Windows asked)"),
+    };
     let mut lines = vec![format!(
-        "[audit] delete done in {}: {} deleted, {refused} refused as not a copy, {} failed",
+        "[audit] delete done in {}: {} deleted{for_good}, {refused} refused as not a copy, {} failed",
         native::utils::duration_text::duration_text(secs),
         outcome.deleted.len(),
         outcome.failed.len() - refused
@@ -55,6 +59,7 @@ mod tests {
         };
         let outcome = DeleteOutcome {
             deleted: vec!["a".into(), "b".into()],
+            for_good: 0,
             failed: (0..13).map(|n| failure(n, n == 0)).collect(),
         };
         let lines = end_logs(&outcome, 2.0);
@@ -67,5 +72,14 @@ mod tests {
         assert_eq!(lines.len(), 1 + 10 + 1);
         assert_eq!(lines[11], "[audit] and 3 more not deleted");
         assert_eq!(end_logs(&DeleteOutcome::default(), 1.0).len(), 1);
+        let one_for_good = DeleteOutcome {
+            for_good: 1,
+            ..outcome
+        };
+        let lines = end_logs(&one_for_good, 2.0);
+        assert!(
+            lines[0].contains(": 2 deleted (1 for good, after Windows asked), 1 refused"),
+            "{lines:?}"
+        );
     }
 }
