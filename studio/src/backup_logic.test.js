@@ -373,6 +373,9 @@ describe('Read Backups Again', () => {
     const [a, b, c] = afterCompare(demos, report);
     expect([a, b, c].map(demoState)).toEqual(['whole', 'ends', 'whole']);
     expect(c.copies.map((copy) => copy.path)).toEqual([other.path, sure.path]);
+    const good = { path: sure.path, why: 'Keep it.', is_good: true };
+    const [bad] = afterCompare([demo('d', [], { went_bad: true, no_backup: [good, { ...good, path: 'H' }] })], report);
+    expect(bad.no_backup.map((file) => file.path)).toEqual(['H']);
   });
 
   it('names each file that was not read', () => {

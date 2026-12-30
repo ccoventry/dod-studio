@@ -737,7 +737,7 @@ fn two_older_findings_do_not_go_over_a_later_one() {
 /// A copy that can't be read, of which nothing was known.
 #[test]
 fn a_file_that_can_not_be_read_is_not_good_by_an_older_read() {
-    let file = scratch("unreadable").join("audit_keys.json");
+    let file = scratch("forgotten_unread").join("audit_keys.json");
     let mut older = KeyCache::default();
     read_good(&mut older, WHOLE);
     found_at(&mut older, Some(99));

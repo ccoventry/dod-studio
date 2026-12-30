@@ -1742,3 +1742,31 @@ fn a_shared_copy_that_changed_is_named_and_saved_at_once() {
         assert_ne!(likeness_by_then, Some(Likeness::Whole));
     }
 }
+
+/// Three alike demos with two copies, of which only the last demo went bad.
+#[test]
+fn copies_found_changed_cost_only_the_demos_before_them_their_results() {
+    let f = Folders::new("again_many_changed");
+    let demos = ["a", "b", "c"].map(|n| f.write(&format!("demos/{n}.dem"), &long_demo(1)));
+    let copies = ["x", "y"].map(|n| f.write(&format!("backup/{n}.dem"), &long_demo(1)));
+    let copies = copies.each_ref().map(|copy| copy.as_path());
+    let all = demos.each_ref().map(|demo| with_copies(demo, &copies));
+    read_again(&f, &all);
+    let [.., c] = &demos;
+    spoil(c, &damaged());
+    read_elsewhere(&f, c);
+    copies.iter().for_each(|copy| spoil(copy, &damaged()));
+    let report = compare(&f, &all);
+    let results = report.compared.iter();
+    let results: Vec<_> = results.map(|r| (&*r.demo, &*r.copy, r.found)).collect();
+    let (c, copies) = (text(c), copies.map(text));
+    let same = copies.each_ref().map(|copy| (&*c, &**copy, Found::Same));
+    assert_eq!(results, same);
+    assert_eq!(report.changed, copies);
+    let scan = f.scan();
+    let is_sure = |demo: &ScannedDemo| demo.copies.iter().any(|c| c.likeness == Likeness::Whole);
+    assert_eq!(
+        scan.demos.iter().map(is_sure).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+}

@@ -223,7 +223,12 @@ export function afterCompare(demos, report) {
   const inDoubt = (copy) => copy.likeness === 'whole' && changed.has(copy.path);
   const known = (copy) => (inDoubt(copy) ? { ...copy, likeness: 'ends', read_whole_at: null } : copy);
   return demos.map((before) => {
-    const demo = { ...before, copies: before.copies.map(known) };
+    const isNoLonger = (c) => c.is_good && changed.has(c.path);
+    const demo = {
+      ...before,
+      copies: before.copies.map(known),
+      no_backup: (before.no_backup ?? []).filter((c) => !isNoLonger(c)),
+    };
     const compared = byDemo.get(demo.path) ?? [];
     const has = (found) => compared.some((c) => c.found === found);
     const isRepaired = has('same') && !wentBad.has(demo.path);
@@ -235,7 +240,7 @@ export function afterCompare(demos, report) {
     const isNew = (c) => c.found === 'same' && !demo.copies.some((copy) => copy.path === c.copy);
     copies.push(...compared.filter(isNew).map((c) => wholeCopy(c.copy, c.read_whole_at)));
     const no_backup = [
-      ...(demo.no_backup ?? []).filter((c) => !found.has(c.path) && (went_bad || !c.is_good)),
+      ...demo.no_backup.filter((c) => !found.has(c.path) && (went_bad || !c.is_good)),
       ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found, is_good: c.found === WENT_BAD })),
     ];
     return {

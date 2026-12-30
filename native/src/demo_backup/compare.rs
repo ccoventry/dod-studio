@@ -253,6 +253,7 @@ pub(super) fn compare_demos_with(
         finished_bytes: 0,
         read_now: HashMap::new(),
         reading: Vec::new(),
+        outdated_before: HashMap::new(),
     };
     for (i, (demo, size)) in demos.iter().zip(sizes).enumerate() {
         job.at.demo = i + 1;
@@ -292,6 +293,7 @@ pub(super) fn compare_demos_with(
         job.at.done_bytes = job.at.total_bytes;
         (job.tools.progress)(&job.at);
     }
+    job.drop_outdated();
     job.save_cache();
     if job.tools.again {
         audit_keys::end_reading(job.tools.cache_file);
@@ -354,6 +356,9 @@ struct CompareJob<'a, 't> {
     read_now: HashMap<PathBuf, ReadNow>,
     /// The files of the demo at hand that were or are read again.
     reading: Vec<PathBuf>,
+    /// For each of [`CompareReport::changed`], how many results there were before
+    /// the demo whose compare found that.
+    outdated_before: HashMap<String, usize>,
 }
 
 /// Which part of a demo's share of the bar reading a file fills.
@@ -404,25 +409,24 @@ impl CompareJob<'_, '_> {
         }
         for copy in &demo.copies {
             let path = Path::new(copy);
-            if self.has_changed(path) || unreadable.iter().any(|u| u == path) {
-                self.note_changed(copy, compared);
+            let is_changed = self.has_changed(path) || unreadable.iter().any(|u| u == path);
+            if is_changed && !self.report.changed.contains(copy) {
+                self.report.changed.push(copy.clone());
+                self.outdated_before.insert(copy.clone(), compared);
             }
         }
         ended
     }
 
-    /// What the demos before this one, whose results are the first `before`, were
-    /// told of `copy` was what it held at an earlier read.
-    fn note_changed(&mut self, copy: &str, before: usize) {
-        let report = &mut self.report;
-        if report.changed.iter().any(|changed| changed == copy) {
-            return;
-        }
-        report.changed.push(copy.to_owned());
-        let of_this_demo = report.compared.split_off(before);
-        let is_outdated = |c: &ComparedCopy| c.copy == copy && c.found == Found::Same;
-        report.compared.retain(|c| !is_outdated(c));
-        report.compared.extend(of_this_demo);
+    /// Takes out what demos were told of a copy by what it held at an earlier
+    /// read, before this job found that it changed.
+    fn drop_outdated(&mut self) {
+        let mut place = 0;
+        self.report.compared.retain(|c| {
+            place += 1;
+            let before = self.outdated_before.get(&c.copy).copied().unwrap_or(0);
+            c.found != Found::Same || place > before
+        });
     }
 
     /// What `path` holds now is what a later read has to find.
