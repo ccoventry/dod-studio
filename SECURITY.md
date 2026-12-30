@@ -21,7 +21,7 @@ code when Studio or the game opens it.
 
 Please don't open a public issue for it. Instead:
 
-1. Open this repository's **Security** tab.
+1. Open this repository's **Security and quality** tab.
 2. Press **Report a vulnerability**, or go
    [straight to the form](https://github.com/ccoventry/dod-studio/security/advisories/new).
    You need a GitHub account.

@@ -2,9 +2,10 @@ name: Code scan
 
 # CodeQL, GitHub's scanner for risky code (an unchecked path or size, a command
 # built from outside text), over the Rust, JavaScript and Python on dev. What
-# it finds is listed in the repo's Security tab under Code scanning, where only
-# people who can push see it. That page opens on main's alerts, which this never
-# fills: add `branch:dev` to its search box.
+# it finds is listed in the repo's "Security and quality" tab under Code
+# scanning, where only people who can push see it. That page opens on main's
+# alerts, and this files none there: add `branch:dev` to its search box. A run
+# that fails leaves only its error under main, so check the run itself is green.
 #
 # Weekly, and by hand from the Actions tab. Never on a PR or a push: GitHub runs
 # 20 jobs at once for this repo, and three more on every push would hold the
@@ -12,8 +13,10 @@ name: Code scan
 #
 # GitHub starts a schedule, and shows the "Run workflow" button, only for a
 # workflow file on the default branch. That is main, so both start with the
-# first release that carries this file. Each run checks out dev and files its
-# results under dev, whichever branch it was started from.
+# first stable release that carries this file. This repo is a fork, and GitHub
+# can leave a fork's schedules off: after that release, open Actions > Code scan
+# and press "Enable workflow" if it is there. Each run checks out dev and files
+# its results under dev, whichever branch it was started from.
 #
 # Leave GitHub's own "Default setup" for CodeQL off (Settings > Advanced
 # Security): it scans on PRs too, and turning it on disables this workflow.
@@ -35,14 +38,21 @@ jobs:
     name: CodeQL (${{ matrix.language }})
     permissions:
       contents: read
-      security-events: write # to file the results in the Security tab
+      security-events: write # to file the results
+    env:
+      # A run belongs to main, so CodeQL may take it for a base that PR scans
+      # start from and cache its database. No PR scan exists to read that, and it
+      # would push dev's Rust caches out.
+      CODEQL_OVERLAY_DATABASE_MODE: none
     strategy:
       # One language's failure doesn't stop the others.
       fail-fast: false
       matrix:
         include:
           # On Windows, since CodeQL leaves out Rust code that isn't built for
-          # the machine it runs on, and most of this app's is Windows-only.
+          # the machine it runs on, and much of this app's is Windows-only. The
+          # hook's 32-bit-only parts (`target_arch = "x86"`) are still left out:
+          # a clean result says nothing about those.
           - language: rust
             os: windows-latest
           - language: javascript-typescript
@@ -72,9 +82,10 @@ jobs:
         run: mkdir -p target/i686-pc-windows-msvc/release && touch target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.dll
 
       # No build for any of the three. For Rust, CodeQL installs the Rust
-      # version it needs itself. Left out: tests, and the examples folders (R&D
-      # probes), neither of which ships. dem-patch stays in, though it began as
-      # a copy of another project: it reads demos made by strangers.
+      # version it needs itself. Left out: test files, and the examples folders
+      # (R&D probes), neither of which ships. A test module inside a source file
+      # is still scanned. dem-patch stays in, though it began as a copy of
+      # another project: it reads demos made by strangers.
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}

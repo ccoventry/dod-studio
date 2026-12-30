@@ -24,7 +24,13 @@ class CodeScanTests(unittest.TestCase):
 
     def test_it_runs_only_weekly_or_by_hand(self):
         triggers = self.text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
-        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", triggers), ["schedule", "workflow_dispatch"])
+        self.assertEqual(re.findall(r"""(?m)^  ['"]?([\w-]+)['"]?:""", triggers), ["schedule", "workflow_dispatch"])
+        # One time on one weekday.
+        self.assertEqual(len(re.findall(r"cron:", triggers)), 1)
+        self.assertRegex(triggers, r'cron: "\d+ \d+ \* \* [0-6]"')
+
+    def test_it_caches_no_database(self):
+        self.assertRegex(self.text, r"(?m)^      CODEQL_OVERLAY_DATABASE_MODE: none$")
 
     def test_it_scans_dev_and_files_the_results_under_dev(self):
         checkout = self.text.split("uses: actions/checkout@", 1)[1].split("\n      - ", 1)[0]
