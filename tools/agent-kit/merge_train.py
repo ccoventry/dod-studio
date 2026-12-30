@@ -57,6 +57,11 @@ CHECKS_TIMEOUT_SECS = 45 * 60
 HEAD_MOVE_TIMEOUT_SECS = 120
 MERGED_TIMEOUT_SECS = 60
 SHORT_POLL_SECS = 5
+# How long a PR may show only a draft's quick checks before the train stops waiting for
+# its full run, which starts when the PR is marked ready.
+FULL_RUN_SHOWS_SECS = 180
+# The end of the names ci.yml's two summary jobs carry while a draft owes the Windows tests.
+DRAFT_WAITS = "wait until ready for review"
 # A stacked PR's base branch is deleted when its parent merges and GitHub then retargets
 # the PR to dev; that takes a few seconds, so the train waits this long before it stops.
 RETARGET_TIMEOUT_SECS = 60
@@ -110,6 +115,14 @@ def checks_verdict(required, checks):
     if waiting:
         return PENDING, waiting
     return PASS, []
+
+
+def waits_for_full_tests(required, checks):
+    """Whether only a draft's quick run is there (docs/pr_rules.md): a "wait until ready
+    for review" check in place of a required one, and nothing running that could add it."""
+    return (any(str(name).endswith(DRAFT_WAITS) for name in checks)
+            and any(name not in checks for name in required)
+            and "pending" not in checks.values())
 
 
 def pr_problem(view):
@@ -430,7 +443,7 @@ class Train:
 
     def wait_for_green(self, pr, required):
         deadline = self.clock() + self.opt.timeout_secs
-        last = None
+        last = quick_since = None
         while True:
             checks = self.gh.checks(pr)
             verdict, names = checks_verdict(required, checks)
@@ -439,6 +452,13 @@ class Train:
             if verdict == PASS:
                 self.log(pr, f"all {len(required)} required checks green")
                 return
+            if not waits_for_full_tests(required, checks):
+                quick_since = None
+            elif quick_since is None:
+                quick_since = self.clock()  # its full run may be about to show
+            elif self.clock() - quick_since >= FULL_RUN_SHOWS_SECS:
+                raise Stop("only a draft's quick checks ran and no full run is going: mark it a draft and ready "
+                           "again, then run the train again")
             line = ("no checks reported yet (normal right after an update)" if not checks
                     else f"{len(required) - len(names)}/{len(required)} green, waiting on {', '.join(names)}")
             if line != last:
