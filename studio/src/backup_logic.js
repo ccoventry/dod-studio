@@ -81,16 +81,18 @@ export function demosToCompare(demos) {
   }));
 }
 
-/// The demos with a sure copy, each with all the copies that Read Backups Again
-/// reads: those, any that only looks like one, which Compare in Full leaves alone
-/// beside a sure one, and any that was no good, which may be repaired by now.
+/// The demos with a sure copy, and those that went bad with a good one in the
+/// backup folders, each with all the copies that Read Backups Again reads: those,
+/// any that only looks like one, which Compare in Full leaves alone beside a sure
+/// one, and any that was no good, which may be repaired by now.
 export function demosToReadAgain(demos) {
-  return demos.filter((d) => !d.went_bad && sureCopies(d).length).map((d) => ({
+  return demos.filter((d) => (d.went_bad ? hasGoodBackup(d) : sureCopies(d).length)).map((d) => ({
     demo: d.path,
-    copies: [
+    // The good copy of one that went bad is among both.
+    copies: [...new Set([
       ...d.copies.filter((c) => c.likeness !== 'size_only' && !c.may_be_demo),
-      ...(d.no_backup ?? []).filter((c) => c.found !== 'the_demo'),
-    ].map((c) => c.path),
+      ...(d.no_backup ?? []).filter((c) => c.found !== 'the_demo' && !c.is_elsewhere),
+    ].map((c) => c.path))],
   }));
 }
 
@@ -253,6 +255,28 @@ export function afterCompare(demos, report) {
     ];
     return {
       ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies: sureFirst(copies), no_backup,
+    };
+  });
+}
+
+/// The demos after a compare job: as the check that ended it found them, with
+/// what only the job says of them. A job without one goes by its own finds.
+export function afterCompareJob(demos, report) {
+  const rows = afterCompare(demos, report);
+  if (!report.checked) return rows;
+  const byPath = new Map(rows.map((row) => [row.path, row]));
+  return report.checked.demos.map((demo) => {
+    const row = byPath.get(demo.path);
+    if (!row) return demo;
+    const told = (row.no_backup ?? []).filter((c) => ['unreadable', 'the_demo'].includes(c.found));
+    const isTold = (copy) => told.some((c) => c.path === copy.path);
+    const mayBeDemo = (copy) => row.copies.some((c) => c.path === copy.path && c.may_be_demo);
+    const left = demo.copies.filter((copy) => !isTold(copy));
+    return {
+      ...demo,
+      failed: row.failed,
+      copies: left.map((copy) => (mayBeDemo(copy) ? { ...copy, may_be_demo: true } : copy)),
+      no_backup: [...demo.no_backup.filter((copy) => !isTold(copy)), ...told],
     };
   });
 }

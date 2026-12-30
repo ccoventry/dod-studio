@@ -298,11 +298,23 @@ pub fn copy_went_bad(copy: impl Display) -> String {
     )
 }
 
-/// Read again, a demo isn't what it was, and its copy is.
-pub fn demo_went_bad(copy: impl Display) -> String {
+/// Read again, a demo isn't what it was, and its copy still was when that was
+/// last read, at `read_at` (seconds since 1970): it can have gone bad since.
+pub fn demo_went_bad(copy: impl Display, read_at: Option<u64>) -> String {
+    let when = match read_at.and_then(day) {
+        Some(day) => format!("on {day}"),
+        None => "when it was last read".to_string(),
+    };
     format!(
-        "This demo is not what it was when Studio compared it before, and {copy} is: the demo was damaged on its drive, or changed. Keep that copy, and copy it over the demo to repair it. Then check the backups again and compare it in full."
+        "This demo is not what it was when Studio compared it before, and {copy} still was {when}: the demo was damaged on its drive, or changed. Keep that copy. Read the backups again to be sure of it, and then copy it over the demo to repair it. After that, check the backups again and compare the demo in full."
     )
+}
+
+/// The day of `at`, in seconds since 1970, on this PC's clock.
+fn day(at: u64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(i64::try_from(at).ok()?, 0)?;
+    let here = at.with_timezone(&chrono::Local);
+    Some(here.format("%b %-d, %Y").to_string())
 }
 
 /// `why` a demo or its copy couldn't be read, on the demo's row.

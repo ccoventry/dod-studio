@@ -81,6 +81,12 @@ fn told(scan: &Scan) -> Vec<&str> {
     no_backup.map(|file| file.why.as_str()).collect()
 }
 
+/// What is said of a demo that went bad where `copy`, read today, is good.
+fn went_bad_text(copy: &Path) -> String {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    messages::demo_went_bad(copy.display(), Some(now.unwrap().as_secs()))
+}
+
 /// Changes `demo`'s date, as a tool that touches files does.
 fn touch(demo: &Path, at: SystemTime) {
     let file = fs::File::options().write(true).open(demo).unwrap();
@@ -113,7 +119,7 @@ fn only_a_whole_compare_tells_a_damaged_copy_from_a_good_one() {
         again: false,
     };
     let cancel = AtomicBool::new(false);
-    let report = compare_demos(&request, &f.cache_file(), &cancel, &mut |_| {}).unwrap();
+    let report = compare_demos(&request, &f.cache_file(), &cancel, &mut |_| {}, None).unwrap();
     assert_eq!(found(&report), [Found::Different, Found::Same]);
     let why = report.compared[0].why.clone();
     assert_eq!((report.failed, report.cancelled), (vec![], false));
@@ -1304,7 +1310,7 @@ fn a_demo_that_something_else_read_damaged_is_named() {
     spoil(&demo, &damaged());
     read_elsewhere(&f, &demo);
     let bad = f.scan();
-    let good_copy = messages::demo_went_bad(copy.display());
+    let good_copy = went_bad_text(&copy);
     assert_eq!(verdict(&bad), (true, true, vec![good_copy.as_str()]));
     assert_eq!(bad.demos[0].copies[0].likeness, Likeness::Ends);
     // Remembered as it was read, a repair by hand would never show.
@@ -1346,7 +1352,7 @@ fn a_demo_that_went_bad_is_named_also_when_its_backup_is_not_there() {
     let report = compare(&f, &pair);
     assert_eq!(found(&report), [Found::Same, Found::DemoWentBad]);
     assert_eq!(report.went_bad, [text(&demo)]);
-    let good_copy = messages::demo_went_bad(copy.display());
+    let good_copy = went_bad_text(&copy);
     assert_eq!(verdict(&f.scan()), (true, true, vec![good_copy.as_str()]));
 }
 
@@ -1366,7 +1372,7 @@ fn a_file_repaired_after_its_first_read_is_known_when_it_goes_bad_again() {
         assert_eq!(verdict(&f.scan()), (false, false, vec![]));
         spoil(bad, &damaged());
         let expected = match is_demo {
-            true => (Found::DemoWentBad, messages::demo_went_bad(copy.display())),
+            true => (Found::DemoWentBad, went_bad_text(&copy)),
             false => (Found::Different, messages::copy_went_bad(copy.display())),
         };
         let report = read_again(&f, &pair);
@@ -1464,7 +1470,7 @@ fn a_demo_whose_start_changed_while_studio_was_ended_is_named() {
             start[100] ^= 1;
             spoil(&demo, &start);
         }
-        let good_copy = messages::demo_went_bad(copy.display());
+        let good_copy = went_bad_text(&copy);
         let lines = is_changed.then_some(good_copy.as_str());
         let expected = (is_changed, is_changed, Vec::from_iter(lines));
         assert_eq!(verdict(&f.scan()), expected);
@@ -1497,7 +1503,7 @@ fn a_short_demo_that_went_bad_is_not_backed_up_by_a_copy_of_the_damage() {
     spoil(&demo, b"a shorn demo");
     f.write("backup/made.dem", b"a shorn demo");
     read_again(&f, &[with_copies(&demo, &[&good])]);
-    let good_copy = messages::demo_went_bad(good.display());
+    let good_copy = went_bad_text(&good);
     let scan = f.scan();
     assert_eq!(scan.demos[0].copies[0].likeness, Likeness::Whole);
     assert_eq!(verdict(&scan), (true, true, vec![good_copy.as_str()]));
@@ -1574,7 +1580,7 @@ fn a_backup_says_which_demos_went_bad_before_it() {
     fs::rename(&away, &good).unwrap();
     let report = compare(&f, &[with_copies(&demo, &[&good])]);
     assert_eq!(found(&report), [Found::DemoWentBad]);
-    let good_copy = messages::demo_went_bad(good.display());
+    let good_copy = went_bad_text(&good);
     assert_eq!(verdict(&f.scan()), (true, true, vec![good_copy.as_str()]));
 }
 
@@ -1903,4 +1909,74 @@ fn a_hard_link_in_a_backup_folder_is_no_good_copy_either() {
     let kept = f.write("kept.dem", &long_demo(1));
     read_elsewhere(&f, &kept);
     assert_eq!(f.scan().demos[0].no_backup[0].path, text(&kept));
+}
+
+/// A job as the page asks for it, ended by its own check.
+fn compare_and_check(f: &Folders, demos: Vec<DemoAndCopies>, again: bool) -> CompareReport {
+    let request = CompareRequest {
+        demos,
+        folders: vec![text(&f.path("demos"))],
+        backups: vec![text(&f.path("backup"))],
+        again,
+    };
+    let cancel = AtomicBool::new(false);
+    compare_demos(&request, &f.cache_file(), &cancel, &mut |_| {}, None).unwrap()
+}
+
+/// Of the two alike demos only the repaired one is compared; the other learns of
+/// the good copy from the check.
+#[test]
+fn a_job_ends_with_a_check_that_knows_all_it_found() {
+    let (f, demo, copy) = backed_up_demo("again_then_check");
+    let alike = f.write("demos/b.dem", &long_demo(1));
+    let both = || vec![with_copies(&demo, &[&copy]), with_copies(&alike, &[&copy])];
+    let backed_up = |report: CompareReport| -> Vec<bool> {
+        let demos = report.checked.unwrap().demos;
+        let is_whole = |d: &ScannedDemo| d.copies.iter().any(|c| c.likeness == Likeness::Whole);
+        demos.iter().map(|d| is_whole(d) && !d.went_bad).collect()
+    };
+    assert_eq!(backed_up(compare_and_check(&f, both(), true)), [true; 2]);
+    spoil(&demo, &damaged());
+    spoil(&copy, &damaged());
+    assert_eq!(backed_up(compare_and_check(&f, both(), true)), [false; 2]);
+    spoil(&demo, &long_demo(1));
+    spoil(&copy, &long_demo(1));
+    let only_one = vec![with_copies(&demo, &[&copy])];
+    assert_eq!(backed_up(compare_and_check(&f, only_one, false)), [true; 2]);
+}
+
+/// Repaired from a file outside the backup folders, its one copy still bad.
+#[test]
+fn a_repaired_demo_with_a_bad_copy_is_not_backed_up_and_no_longer_bad() {
+    let (f, demo, copy) = backed_up_demo("again_repaired_then_check");
+    let pair = || vec![with_copies(&demo, &[&copy])];
+    spoil(&demo, &damaged());
+    let mut worse = damaged();
+    worse[1024 * 1024 + 9] ^= 1;
+    spoil(&copy, &worse);
+    assert!(compare_and_check(&f, pair(), true).checked.unwrap().demos[0].went_bad);
+    spoil(&demo, &long_demo(1));
+    let checked = compare_and_check(&f, pair(), false).checked.unwrap();
+    let row = &checked.demos[0];
+    assert_eq!((row.went_bad, row.copies.len()), (false, 0), "{row:?}");
+}
+
+/// Its good backup can be read anew before it is copied over the demo.
+#[test]
+fn a_good_copy_of_a_bad_demo_that_went_bad_too_is_no_longer_named() {
+    let (f, demo, copy) = backed_up_demo("again_good_copy_went_bad");
+    let pair = || vec![with_copies(&demo, &[&copy])];
+    spoil(&demo, &damaged());
+    let good = |report: CompareReport| {
+        let demos = report.checked.unwrap().demos;
+        (
+            demos[0].went_bad,
+            demos[0].no_backup.iter().any(|c| c.is_good),
+        )
+    };
+    assert_eq!(good(compare_and_check(&f, pair(), true)), (true, true));
+    let mut worse = long_demo(1);
+    worse[1024 * 1024 + 9] ^= 1;
+    spoil(&copy, &worse);
+    assert_eq!(good(compare_and_check(&f, pair(), true)), (true, false));
 }

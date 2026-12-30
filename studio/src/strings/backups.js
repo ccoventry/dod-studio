@@ -23,7 +23,7 @@ export const BACKUPS_STRINGS = {
     TITLE: 'Back Up Demos',
     HINT: 'See which demos have a copy in a backup folder, and copy the ones that don\'t. A backup folder can be on a USB drive, a network drive, or in a synced Google Drive, OneDrive or Dropbox folder, where Studio checks the copy on this PC and the sync program does the upload. '
       + 'Demos are only copied, never moved, replaced or deleted, and only when you press Back Up.',
-    HINT_MATCHING: 'Backed up means every byte was compared on the day shown, as Studio does with each copy it makes. A drive can spoil a file later: Read Backups Again finds that. Looks backed up means a file\'s size, start and end are the demo\'s, under any name: damage in its middle would not show until you compare it in full. '
+    HINT_MATCHING: 'Backed up means every byte was the same on the day shown, as Studio makes sure of with each copy it makes. A drive can spoil a file after that day, which Check Backups can\'t see: Read Backups Again finds it. Looks backed up means a file\'s size, start and end are the demo\'s, under any name: damage in its middle would not show until you compare it in full. '
       + 'A folder that a sync program keeps the same as the demos\' own is no backup: a demo deleted in one goes in both. '
       + 'The Duplicates tab lists backups as duplicates: leave the backup folders out of its check.',
 
@@ -51,7 +51,7 @@ export const BACKUPS_STRINGS = {
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
     copyNothing: ({ sizeOnly, looks, wentBad }) => {
-      const bad = wentBad ? `${demos(wentBad)} went bad (see the list).` : '';
+      const bad = wentBad ? `${demos(wentBad)} went bad (see the list): once ${plural(wentBad, 'it is', 'they are')} repaired, compare ${plural(wentBad, 'it', 'them')} in full.` : '';
       const every = `Every ${wentBad ? 'other ' : ''}demo that could be read has a match`;
       const parts = [bad];
       if (sizeOnly) {
@@ -68,7 +68,7 @@ export const BACKUPS_STRINGS = {
     COMPARE_TITLE: 'Reads the demos that look backed up, those that went bad, and their copies from start to end, to be sure they are the same. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     AGAIN_BUTTON: 'Read Backups Again',
     againButton: (n) => `Read ${counted(n, 'Backup', 'Backups')} Again`,
-    AGAIN_TITLE: 'Reads every backed up demo and all its copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
+    AGAIN_TITLE: 'Reads every backed up demo, any that went bad, and all their copies again from start to end, to find a file that went bad since. Files that are only in the cloud are left out. This can take a while: a few minutes for every 100 GB on a fast drive, far longer over a network.',
     SIZE_TOO: 'Also copy size matches',
     SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
     COPY_ASKING: 'Still looking for the backup folders…',
@@ -99,9 +99,9 @@ export const BACKUPS_STRINGS = {
     },
     WENT_BAD_TITLE: 'This demo is not what it was when Studio compared it before, so its old copies don\'t match it any more. The line beside it says what to do.',
     // `on` is the day the copy was last read, or '' when that isn't known.
-    comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
-    // Under "Backed up".
-    readOn: (on) => `read in full ${on}`,
+    comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same. Check Backups sees when a file's size, date, start or end changed since, but not damage in its middle: Read Backups Again finds that.`,
+    // Under "Backed up": that is known of the day of the last full read, no later.
+    asOf: (on) => (on ? `as of ${on}` : 'day not known'),
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
     DEMO_WENT_BAD: 'This demo is not what it was when Studio compared it before: it was damaged on its drive, or changed. If you have a backup of it from before, keep that and copy it over the demo. Then check the backups again and compare it in full.',

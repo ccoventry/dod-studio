@@ -286,7 +286,7 @@ test('a backed up demo gives the day, and its backups can be read again', async 
   const copy = (folder, name, at) => ({ path: `${folder}\\${name}`, likeness: 'whole', read_whole_at: at });
   const flash = demo('flash.dem', [copy(USB, 'flash.dem', 86400 * 400), copy(CLOUD, 'flash.dem', 86400 * 700)]);
   const kalt = demo('kalt.dem', [copy(USB, 'kalt.dem', 86400 * 400)]);
-  const day = (at) => page.evaluate((s) => `read in full ${new Date(s * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`, at);
+  const day = (at) => page.evaluate((s) => `as of ${new Date(s * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`, at);
   await check(page, found([flash, kalt, demo('looks.dem', [{ path: `${USB}\\looks.dem`, likeness: 'ends' }])]));
   await expect(rows(page).locator('.backup-read-on')).toHaveText([await day(86400 * 700), await day(86400 * 400)]);
   await page.getByRole('button', { name: 'Read 3 Backups Again' }).click();

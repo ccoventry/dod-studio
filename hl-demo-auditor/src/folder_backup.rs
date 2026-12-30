@@ -69,6 +69,8 @@ pub struct DemoStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DifferentFile {
     pub path: PathBuf,
+    /// When all of it was last read, in seconds since 1970, if that is known.
+    pub read_at: Option<u64>,
     pub damaged: Damaged,
 }
 
@@ -467,7 +469,10 @@ fn differ_inside(a: &Contents, b: &Contents) -> bool {
 /// another one than `demo`, and to say so of. The good copy of a demo that went
 /// bad is told also where that one may be repaired by now.
 fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
-    let held = file.contents.whole_file()?.hash;
+    let WholeFile {
+        hash: held,
+        read_at,
+    } = file.contents.whole_file()?;
     let of_demo = demo.contents.whole_file().map(|whole| whole.hash);
     let starts_and_ends_alike = have_the_same_ends(&demo.contents, &file.contents);
     let damaged = if demo.went_bad && demo.was == Some(held) {
@@ -483,6 +488,7 @@ fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
     };
     Some(DifferentFile {
         path: file.path.clone(),
+        read_at,
         damaged,
     })
 }
@@ -495,6 +501,9 @@ fn good_file_elsewhere(demo: &Side, search: &BackupSearch<'_>) -> Option<Differe
         .file_holding(demo.was?, demo.size()?, is_other)?;
     Some(DifferentFile {
         path: PathBuf::from(crate::shown_path(&file)),
+        read_at: stamp_unopened(&file)
+            .and_then(|stamp| search.cache.entry(&file, stamp))
+            .and_then(|entry| entry.full_at),
         damaged: Damaged::Demo,
     })
 }

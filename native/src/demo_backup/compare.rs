@@ -15,10 +15,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use hl_demo_auditor::{
-    ContentHashes, KeyCache, KeyEntry, canonical_unopened, shown_path, stamp_unopened,
+    AuditProgress, ContentHashes, KeyCache, KeyEntry, canonical_unopened, shown_path,
+    stamp_unopened,
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +28,7 @@ use super::copy::FailedDemo;
 use super::layout::Root;
 use super::own_folder::{Drives, OwnFolders, Pair};
 use super::whole_read::{ReadError, ReadWhole, check_cancel};
-use super::{BackupError, check_folders, root_of, text};
+use super::{BackupError, Scan, ScanRequest, check_folders, root_of, scan, text};
 use crate::log_markdown;
 use crate::messages::demo_backup as messages;
 use crate::shared::audit_keys;
@@ -108,6 +110,10 @@ pub struct CompareReport {
     pub stopped: Option<String>,
     /// The files read only from what Windows held of them.
     pub from_memory: usize,
+    /// A check of the same folders after the job, which goes by all that it
+    /// found: the word on every demo's copies. `None` when the job didn't come to
+    /// its end, its finds couldn't be saved, or the check failed.
+    pub checked: Option<Scan>,
     /// What was found couldn't be written anywhere, so a Studio that is closed
     /// now knows nothing of this.
     pub not_saved: bool,
@@ -173,13 +179,16 @@ impl From<ReadError> for CompareError {
 /// with `again` with all of them (see the module docs). A file that can't be
 /// read is reported and the rest go on, unless no backup folder is there any
 /// more; `cancel` ends the job at the next chunk. What was read goes in
-/// `cache_file`. Every chunk goes to `progress`; throttle it at the caller. Logs
-/// the start, the end, the copies that aren't the same and the failures.
+/// `cache_file`, and a check of the folders by that ends the job
+/// ([`CompareReport::checked`]), its progress sent to `checking`. Every chunk goes
+/// to `progress`; throttle it at the caller. Logs the start, the end, the copies
+/// that aren't the same and the failures.
 pub fn compare_demos(
     request: &CompareRequest,
     cache_file: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&CompareProgress),
+    checking: Option<Sender<AuditProgress>>,
 ) -> Result<CompareReport, BackupError> {
     let started = Instant::now();
     let mut drives = Drives::new();
@@ -203,9 +212,18 @@ pub fn compare_demos(
         progress,
         again: request.again,
     };
-    let report = compare_demos_with(&request.demos, (&roots, &backups), &mut tools);
+    let mut report = compare_demos_with(&request.demos, (&roots, &backups), &mut tools);
     for line in messages::compare_ended(&report, started.elapsed().as_secs_f64()) {
         log_markdown(&line);
+    }
+    if !report.cancelled && report.stopped.is_none() && !report.not_saved {
+        let folders = ScanRequest {
+            folders: request.folders.clone(),
+            backups: request.backups.clone(),
+        };
+        // A failure is logged there, and the job's own finds stand without it.
+        let checked = scan(&folders, cache_file, cancel, checking).ok();
+        report.checked = checked.filter(|scan| !scan.cancelled);
     }
     Ok(report)
 }
@@ -460,13 +478,14 @@ impl CompareJob<'_, '_> {
             Some(copy) => copy.clone(),
             None => shown_path(&good),
         };
+        let read_whole_at = self.read_whole_at(&good);
         self.named
             .push((demo.demo.clone(), copy.clone(), good.clone(), hash));
         self.report.compared.push(ComparedCopy {
             demo: demo.demo.clone(),
             found: Found::DemoWentBad,
-            read_whole_at: self.read_whole_at(&good),
-            why: Some(messages::demo_went_bad(&copy)),
+            read_whole_at,
+            why: Some(messages::demo_went_bad(&copy, read_whole_at)),
             copy,
         });
     }
@@ -658,7 +677,7 @@ impl CompareJob<'_, '_> {
             return self.compare_copy(demo, &text(copy), of_copy);
         }
         Ok(Err(why_different(
-            copy,
+            (copy, self.read_whole_at(copy)),
             (original.hashes, there.hashes),
             (self.before(demo), self.before(copy)),
         )))
@@ -764,11 +783,11 @@ fn entry_of(path: &Path, cache: &KeyCache) -> Option<KeyEntry> {
     cache.sure_entry(&canonical_unopened(path), stamp_unopened(path)?)
 }
 
-/// What to say of `copy`, whose contents aren't its demo's (`now`: the demo's
+/// What to say of `copy`, last read at `read_whole_at`, whose contents aren't its demo's (`now`: the demo's
 /// and its own). `before` is the hash of each at an earlier read: where one of
 /// the two holds what the other did then, that other one changed.
 fn why_different(
-    copy: &Path,
+    (copy, read_whole_at): (&Path, Option<u64>),
     now: (ContentHashes, ContentHashes),
     before: (Option<u64>, Option<u64>),
 ) -> NotTheSame {
@@ -778,7 +797,10 @@ fn why_different(
         return (Found::Different, messages::copy_went_bad(copy));
     }
     if demo_changed && !copy_changed {
-        return (Found::DemoWentBad, messages::demo_went_bad(copy));
+        return (
+            Found::DemoWentBad,
+            messages::demo_went_bad(copy, read_whole_at),
+        );
     }
     // What the scan matched them by.
     let ends = |h: ContentHashes| (h.size, h.head, h.tail);

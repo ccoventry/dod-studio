@@ -159,7 +159,7 @@ impl From<DifferentFile> for NoBackup {
     fn from(file: DifferentFile) -> Self {
         let path = file.path.display();
         let why = match file.damaged {
-            Damaged::Demo => messages::demo_went_bad(path),
+            Damaged::Demo => messages::demo_went_bad(path, file.read_at),
             Damaged::File => messages::copy_went_bad(path),
             Damaged::Either => messages::differs_in_the_middle(path),
         };

@@ -84,6 +84,25 @@ impl ScanProgress {
     }
 }
 
+/// Emits `demo_backup_scan_progress` ([`ScanProgress`]) for what is sent, until
+/// the sender is dropped.
+fn emit_scan_progress(app_handle: AppHandle) -> mpsc::Sender<AuditProgress> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let last_emit = AtomicU32::new(u32::MAX);
+        let mut at = ScanProgress::default();
+        while let Ok(msg) = rx.recv() {
+            at.take(msg);
+            let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
+            if crate::scan_manager::progress_emit_due(&last_emit, now_ms) {
+                let _ = app_handle.emit("demo_backup_scan_progress", &at);
+            }
+        }
+    });
+    tx
+}
+
 /// Whether each of `folders` is there and how much room it has.
 #[tauri::command]
 pub async fn demo_backup_folders(folders: Vec<String>) -> Result<Vec<FolderState>, String> {
@@ -108,28 +127,17 @@ pub async fn scan_demo_backups(
     let request = ScanRequest { folders, backups };
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let _running = running;
-        let (tx, rx) = mpsc::channel();
-        // Ends when the scan drops its sender.
-        std::thread::spawn(move || {
-            let started = Instant::now();
-            let last_emit = AtomicU32::new(u32::MAX);
-            let mut at = ScanProgress::default();
-            while let Ok(msg) = rx.recv() {
-                at.take(msg);
-                let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
-                if crate::scan_manager::progress_emit_due(&last_emit, now_ms) {
-                    let _ = app_handle.emit("demo_backup_scan_progress", &at);
-                }
-            }
-        });
-        demo_backup::scan(&request, &key_cache_file(), &cancel, Some(tx)).map_err(|e| e.to_string())
+        let checking = emit_scan_progress(app_handle);
+        demo_backup::scan(&request, &key_cache_file(), &cancel, Some(checking))
+            .map_err(|e| e.to_string())
     }))
     .await
 }
 
 /// Compares each of `demos`, found by a scan of `folders` with `backups`, with
 /// its copies in full, emitting `demo_backup_compare_progress`
-/// ([`CompareProgress`], [`throttled`]). [`cancel_demo_backup`] stops it; what
+/// ([`CompareProgress`], [`throttled`]), then checks the folders again as
+/// [`scan_demo_backups`] does. [`cancel_demo_backup`] stops it; what
 /// was compared by then counts. A demo that can't be compared is in the report.
 #[tauri::command]
 pub async fn compare_demo_backups(
@@ -155,10 +163,12 @@ pub async fn compare_demo_backups(
             step: (),
             finished: p.done_bytes == p.total_bytes,
         };
+        let checking = emit_scan_progress(app_handle.clone());
         let mut send = throttled(moment, |p| {
             let _ = app_handle.emit("demo_backup_compare_progress", p);
         });
-        demo_backup::compare_demos(&request, &key_cache_file(), &cancel, &mut send)
+        let file = key_cache_file();
+        demo_backup::compare_demos(&request, &file, &cancel, &mut send, Some(checking))
             .map_err(|e| e.to_string())
     }))
     .await

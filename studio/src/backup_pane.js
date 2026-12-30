@@ -4,8 +4,9 @@
 // compares; nothing is copied until Back Up is pressed, and nothing is ever
 // moved, replaced or deleted (native::demo_backup). A row says Backed up only
 // once every byte of a copy was compared: as Studio makes one, or by Compare in
-// Full for a file that only looks like a copy. It gives the day of that, since
-// a drive can spoil a copy later, and Read Backups Again finds that.
+// Full for a file that only looks like a copy. That holds for the day of that
+// read, which the row gives: a drive can spoil a file later and leave its size
+// and date, which no check sees, only Read Backups Again.
 //
 // A job's result shows as soon as it is known: asking the backup folders' drives
 // again can take a while when one is a network drive that is off, so nothing
@@ -21,7 +22,7 @@ import {
 import { setAuditorFooter } from './auditor_footer.js';
 import { changeBackupFolders, getBackupFolders, onBackupFoldersLoaded } from './backup_folders.js';
 import {
-  afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
+  afterCompareJob, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
   copyQuestion, copyResultLine, countToReadAgain, demoState, demosToCompare, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder, wentBadNote,
 } from './backup_logic.js';
 import { gbOrMbText } from './byte_size.js';
@@ -248,11 +249,10 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     stateText.textContent = S.STATE[state];
     stateText.title = stateTitle(demo);
     stateCell.append(stateText);
-    const readOn = lastReadOn(demo);
-    if (readOn) {
+    if (state === 'whole') {
       const day = document.createElement('div');
       day.className = 'backup-read-on';
-      day.textContent = S.readOn(readOn);
+      day.textContent = S.asOf(lastReadOn(demo));
       stateCell.append(day);
     }
 
@@ -329,7 +329,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   }
 
   listen('demo_backup_scan_progress', ({ payload }) => {
-    if (job === 'check') draw({ ...scanProgressView(payload), current: shownPath(payload?.current) });
+    // A compare ends with a check.
+    if (job && job !== 'copy') draw({ ...scanProgressView(payload), current: shownPath(payload?.current) });
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
   listen('demo_backup_copy_progress', ({ payload }) => {
     if (job === 'copy') draw({ ...copyProgressView(payload), current: payload?.file ?? '' });
@@ -397,7 +398,10 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     const done = await run(again ? 'again' : 'compare', compareProgressView(null), () => compareDemoBackups({
       demos: wanted, folders: demoFolders, backups: backupFolders, again,
     }));
-    if (done) demos = afterCompare(demos, done.answer);
+    if (done) {
+      demos = afterCompareJob(demos, done.answer);
+      scan = done.answer.checked ?? scan;
+    }
     render();
     if (done) sayEnded(compareResultLine(done.answer, done.elapsed, again));
   }

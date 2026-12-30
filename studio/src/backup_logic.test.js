@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
   afterCompare, afterCopy, backupTotals, compareProgressView, compareResultLine, copyNote, copyProgressView,
-  copyQuestion, copyResultLine, demoState, demosToCompare, countToReadAgain, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder, wentBadNote,
+  afterCompareJob, copyQuestion, copyResultLine, demoState, demosToCompare, countToReadAgain, demosToCopy, demosToReadAgain, goneSince, lastReadOn, listedDemos, notCheckedLine, roomLine, scanProgressView, stateTitle, targetFolder, wentBadNote,
 } from './backup_logic.js';
 
 const MB = 1024 * 1024;
@@ -44,16 +44,17 @@ describe('a demo\'s state (#1331)', () => {
     expect(S.copyNothing({ sizeOnly: 1, looks: 2 })).toMatch(/1 is matched by size only/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 2 })).toMatch(/2 only look backed up\. Compare them in full/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 0 })).toBe('Every demo that could be read has a backup.');
-    expect(S.copyNothing({ sizeOnly: 0, looks: 0, wentBad: 1 })).toBe('Nothing else to copy. 1 demo went bad (see the list).');
-    expect(S.copyNothing({ sizeOnly: 2, looks: 0, wentBad: 1 })).toMatch(/^1 demo went bad \(see the list\)\. Every other demo that could be read has a match, but 2 are matched by size only.* Tick the box/);
+    expect(S.copyNothing({ sizeOnly: 0, looks: 0, wentBad: 1 })).toBe('Nothing else to copy. 1 demo went bad (see the list): once it is repaired, compare it in full.');
+    expect(S.copyNothing({ sizeOnly: 2, looks: 0, wentBad: 1 })).toMatch(/^1 demo went bad \(see the list\): once it is repaired, compare it in full\. Every other demo that could be read has a match, but 2 are matched by size only.* Tick the box/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 2, wentBad: 1 })).toMatch(/^1 demo went bad .* Every other demo .*2 only look backed up/);
   });
 
   it('says which copies were compared whole', () => {
-    expect(stateTitle(demo('a', [bySize, whole]))).toBe('Compared in full: every byte of the copy was the same.');
+    expect(stateTitle(demo('a', [bySize, whole]))).toMatch(/^Compared in full: every byte of the copy was the same\. .* not damage in its middle/);
     const at = Date.UTC(2026, 11, 24, 12) / 1000;
     const day = new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared in full on ${day}: every byte of the copy was the same.`);
+    expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toContain(`Compared in full on ${day}: every`);
+    expect([STRINGS.BACKUPS.asOf(day), STRINGS.BACKUPS.asOf('')]).toEqual([`as of ${day}`, 'day not known']);
     expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
   });
@@ -198,7 +199,7 @@ describe('Compare in Full', () => {
     expect(all.copies.map((c) => copyNote(all, c))).toEqual(['', 'Not compared in full', 'Matched by size only', 'May be this demo itself']);
     expect(copyNote(demo('a', [ends]), ends)).toBe('');
     // The doubtful one's day is no word on the demo.
-    expect(stateTitle(demo('a', [{ ...itself, read_whole_at: 9 }, whole]))).toBe('Compared in full: every byte of the copy was the same.');
+    expect(stateTitle(demo('a', [{ ...itself, read_whole_at: 9 }, whole]))).toMatch(/^Compared in full: every byte/);
   });
 
   it('says what came of the job, however it ended', () => {
@@ -342,6 +343,31 @@ describe('Read Backups Again', () => {
     // The demo itself never becomes a copy of it.
     const [itself] = afterCompare([row], results('the_demo', 'It is the demo.'));
     expect(demosToReadAgain([itself])[0].copies).toEqual([early.path]);
+  });
+
+  it('reads the good copy of a demo that went bad again, not one that is elsewhere', () => {
+    const good = { path: ends.path, why: 'Keep that copy.', is_good: true };
+    const elsewhere = { path: 'x', why: 'Keep it.', is_good: true, is_elsewhere: true };
+    expect(demosToReadAgain([demo('a', [ends], { went_bad: true, no_backup: [good, elsewhere] })])).toEqual([{ demo: 'a', copies: [ends.path] }]);
+    expect(demosToReadAgain([demo('a', [ends], { went_bad: true, no_backup: [elsewhere] })])).toEqual([]);
+  });
+
+  it('goes by the check that ended the job, with what only the job says', () => {
+    const report = {
+      compared: [
+        { demo: 'a', copy: whole.path, found: 'same', read_whole_at: 9, why: null },
+        { demo: 'c', copy: ends.path, found: 'unreadable', why: 'It could not be read.' },
+        { demo: 'd', copy: whole.path, found: 'may_be_demo', why: '' },
+      ],
+      failed: [{ path: 'b', why: 'In use.' }], in_cloud: [], went_bad: [],
+    };
+    const before = [demo('a', [whole], { went_bad: true }), demo('b', [ends]), demo('c', [ends]), demo('d', [whole]), demo('gone')];
+    const checked = [demo('a', [{ ...whole, read_whole_at: 9 }]), demo('b', [ends]), demo('c', [ends]), demo('d', [whole]), demo('new')];
+    checked.forEach((d) => { d.no_backup = []; });
+    const rows = afterCompareJob(before, { ...report, checked: { demos: checked } });
+    expect(rows.map((d) => [d.path, demoState(d)])).toEqual([['a', 'whole'], ['b', 'ends'], ['c', 'missing'], ['d', 'doubt'], ['new', 'missing']]);
+    expect([rows[1].failed, whys(rows[2])]).toEqual(['Not compared: In use.', ['It could not be read.']]);
+    expect(afterCompareJob(before, report)).toEqual(afterCompare(before, report));
   });
 
   it('goes on naming the good copy after a job that read nothing', () => {
