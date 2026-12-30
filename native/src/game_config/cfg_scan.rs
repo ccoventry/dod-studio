@@ -975,8 +975,8 @@ pub fn demo_filtered_commands(commands: &[String]) -> Vec<DemoFiltered> {
 /// Commands that do nothing specifically in Initial Commands (or a config
 /// the engine executes) — not because the engine drops them, but because the
 /// pipeline itself always overwrites the value before anything downstream
-/// could read it, or never reads it (`SEEK_SKIP_CVAR`). Scheduling one instead is a different, genuinely dangerous
-/// story — see `SCHEDULED_BANNED_COMMANDS`.
+/// could read it, or never reads it (`SEEK_SKIP_CVAR`). Scheduling one instead
+/// is a different, genuinely dangerous story — see `SCHEDULED_BANNED_COMMANDS`.
 /// `ds_capture_run_in_background` and `ds_capture_stay_behind` are set by every
 /// batch after the user's own commands, the second from
 /// `PatcherConfig::keep_game_behind`.
