@@ -214,7 +214,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await gotoHarness(page);
     await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
     await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     await expect(row(page, 'gone.dem')).toHaveCount(1);
     await page.evaluate(() => window.__endJob());
     await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
@@ -225,7 +225,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await gotoHarness(page);
     await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
     await page.locator('#clear-untracked-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
     await page.evaluate(() => window.__endJob());
   });
@@ -239,7 +239,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await tick(page, 'gone.dem');
     await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
     await page.locator('#clear-selected-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 1 selected demo from the queue?');
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(row(page, 'moved.dem')).toHaveCount(0);
@@ -260,7 +260,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(row(page, 'moved.dem')).toHaveCount(0);
     await expect(warnings(page)).toHaveCount(1);
-    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
     await page.evaluate(() => window.__endJob());
   });
@@ -269,7 +269,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await gotoHarness(page);
     await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
     await page.locator('#clear-all-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     // here.dem has work on it, so the tracked-work modal asks, counting 2.
     await expect(page.locator('#clear-all-summary')).toContainText('This removes 2 demos');
     await page.locator('#clear-all-confirm-btn').click();
@@ -286,7 +286,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.locator('#clear-all-confirm-btn').click();
     await expect(row(page, 'here.dem')).toHaveCount(0);
     await expect(warnings(page)).toHaveCount(1);
-    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     expect(await page.evaluate(() => window.__names())).toEqual(['gone.dem']);
     await page.evaluate(() => window.__endJob());
   });
@@ -298,7 +298,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.evaluate(() => window.__beginJob('here.dem', 'SPLIT'));
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(warnings(page)).toHaveCount(1);
-    await expect(warnings(page)).toHaveText('"here.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(warnings(page)).toHaveText('"here.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     await expect(row(page, 'here.dem')).toHaveCount(1);
     await page.evaluate(() => window.__endJob());
   });
