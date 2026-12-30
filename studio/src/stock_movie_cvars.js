@@ -16,7 +16,7 @@ const STOCK_MOVIE_CVARS = {
   cl_hud_objtimer: { text: 'Objective timer: 0 hides it.', saved: true },
   cl_hud_reinforcements: { text: 'Reinforcement clock: 0 hides it (it never shows while spectating).', saved: true },
   hud_deathnotice_time: { text: 'Kill feed: 0 hides new kills.', saved: true },
-  hud_draw: { text: 'Whole classic HUD: 0 hides it (not the scoreboard, spectator bars or menus).' },
+  hud_draw: { text: 'Whole classic HUD: 0 hides it (not the scoreboard, spectator bars or command menu).' },
   // Fog and atmosphere (#1131). The fog's colour and density cvars are left
   // out: cl_fog 1's fog is always grey and linear, and cl_fog 2 drew nothing.
   cl_fog: { text: 'Distance fog: 1 a grey fog from cl_fog_start to cl_fog_end, 0 none.', saved: true },

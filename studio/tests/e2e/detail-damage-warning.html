@@ -74,6 +74,7 @@
       },
       repairSplit: async (demo, update) => { window.__repaired.push(`${demo.name} (split)`); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
     };
+    window.__handlers = handlers; // a test may wire more of the row's buttons
     let current = null;
     let batch = false;
     window.__setBatch = (running) => { batch = running; };
