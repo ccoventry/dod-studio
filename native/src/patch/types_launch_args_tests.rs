@@ -218,3 +218,22 @@ fn the_hook_reads_the_data_folder_variable_studio_sets() {
         "goldsrc-hooks/src/data_folder.rs lacks {expected}"
     );
 }
+
+/// A folder is no DLL: HLAE would be told to inject it, and the game would
+/// start without the hook.
+#[test]
+fn a_folder_as_the_hook_dll_is_passed_over() {
+    let dir = crate::test_support::Scratch::new("hook_dll_folder");
+    let hlae = dir.join("hlae");
+    let beside_hlae = hlae.join("dodstudio_goldsrc_hooks.dll");
+    std::fs::create_dir_all(&hlae).unwrap();
+    std::fs::write(&beside_hlae, b"x").unwrap();
+    let mut cfg = PatcherConfig {
+        hlae_path: hlae.join("HLAE.exe").display().to_string(),
+        goldsrc_hooks_dll_path: Some(dir.path().display().to_string()),
+        ..Default::default()
+    };
+    assert_eq!(cfg.goldsrc_hooks_dll(), Some(beside_hlae.clone()));
+    cfg.goldsrc_hooks_dll_path = Some(beside_hlae.display().to_string());
+    assert_eq!(cfg.goldsrc_hooks_dll(), Some(beside_hlae));
+}

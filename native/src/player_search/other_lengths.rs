@@ -15,8 +15,9 @@ use std::collections::HashMap;
 pub struct Candidate {
     pub recording: Option<String>,
     pub file: OtherLength,
-    /// The first copy's size in bytes.
-    pub size: u64,
+    /// How much of the recording the file holds, in bytes: its size, or where
+    /// the zeros begin that a copy that stopped part way ends in.
+    pub data_bytes: u64,
     pub found: Option<DemoMatch>,
 }
 
@@ -48,10 +49,11 @@ pub fn fold(candidates: Vec<Candidate>) -> Vec<DemoMatch> {
     rows
 }
 
-/// The order a recording's files are listed in, fullest first: by size, since
-/// every file of one recording is its start up to some point (a file without
-/// a directory, often a recording that never finished, may be the fullest
-/// and has no length); then by length, none counting as shortest; then by
+/// The order a recording's files are listed in, fullest first: by the bytes
+/// they hold, since every file of one recording is its start up to some point
+/// (a file without a directory, often a recording that never finished, may be
+/// the fullest and has no length; a copy that stopped part way has its full
+/// size, the rest zeros); then by length, none counting as shortest; then by
 /// path. A total order, as `sort_by` needs.
 fn longer_first(a: &Candidate, b: &Candidate) -> Ordering {
     let secs = |c: &Candidate| c.file.length_secs.filter(|s| s.is_finite());
@@ -61,8 +63,8 @@ fn longer_first(a: &Candidate, b: &Candidate) -> Ordering {
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
     };
-    b.size
-        .cmp(&a.size)
+    b.data_bytes
+        .cmp(&a.data_bytes)
         .then(by_length)
         .then_with(|| a.file.path.cmp(&b.file.path))
 }
@@ -78,6 +80,7 @@ mod tests {
             path: path.into(),
             copies: vec![format!("{path}.copy")],
             key: format!("key-{path}"),
+            end: None,
             length_secs: secs,
         }
     }
@@ -87,6 +90,7 @@ mod tests {
             path: path.into(),
             copies: vec![format!("{path}.copy")],
             key: format!("key-{path}"),
+            end: None,
             kind: MatchKind::InHltv,
             demo_type: DemoType::Hltv,
             map: "dod_armory_b6".into(),
@@ -102,18 +106,19 @@ mod tests {
         }
     }
 
-    /// A demo of `recording`, `size` bytes, the player in it when `matched`.
+    /// A demo of `recording`, `data_bytes` long, the player in it when
+    /// `matched`.
     fn demo(
         recording: Option<&str>,
         path: &str,
         secs: Option<f32>,
-        size: u64,
+        data_bytes: u64,
         matched: bool,
     ) -> Candidate {
         Candidate {
             recording: recording.map(str::to_string),
             file: file(path, secs),
-            size,
+            data_bytes,
             found: matched.then(|| found(path, secs)),
         }
     }

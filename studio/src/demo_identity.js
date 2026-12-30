@@ -1,7 +1,7 @@
 // demo_identity.js
 // What tells a demo's file from another: its key (`file_key`, the size and a
 // hash of the first 64 KB) and how it ends (`file_tail`, a hash of the last
-// 64 KB, #1972). A copy damaged after its start has the key and another end.
+// 64 KB, #1972, or of what comes before the zeros a file ends in). A copy damaged after its start has the key and another end.
 // The backend reads and compares them (native::moved_demos::KnownDemo); a row
 // from a project saved before ends were has no `file_tail`, and goes by its
 // key alone, or by whether the scan read a file cut off before its end
@@ -65,19 +65,23 @@ export function keepWhatItHeld(demo, previous) {
 }
 
 /**
- * Puts the ends a scan read for queued demos that had none saved
- * (`ScanOutcome::file_tails`) on their rows. A row that left the queue, was
- * pointed elsewhere or got one meanwhile is left as it is. Returns how many
- * rows took one. The project isn't marked unsaved for it, as the user changed
- * nothing and an end not saved is read again by the next scan, but Save
- * writes them (project_session.js's noteOwnChange).
+ * Puts the ends a scan read for queued demos that had none saved, or an older
+ * project's for a file that ends in zeros, on their rows
+ * (`ScanOutcome::file_tails`). `asked` holds the rows as the scan was given
+ * them (`queuedDemo`): one that left the queue, was pointed elsewhere or got
+ * another end meanwhile is left as it is. Returns how many rows took one. The
+ * project isn't marked unsaved for it, as the user changed nothing and an end
+ * not saved is read again by the next scan, but Save writes them
+ * (project_session.js's noteOwnChange).
  */
-export function fillFileTails(demos, tails) {
+export function fillFileTails(demos, tails, asked) {
   const byPath = new Map((tails || []).map((t) => [t.path, t]));
+  const endAsked = new Map(asked.map((d) => [d.path, d.file_tail]));
   let filled = 0;
   demos.forEach((demo) => {
     const known = byPath.get(demo.path);
-    if (!known?.file_tail || demo.file_tail || demo.file_key !== known.file_key) return;
+    if (!known?.file_tail || demo.file_key !== known.file_key) return;
+    if ((demo.file_tail || undefined) !== endAsked.get(demo.path)) return;
     demo.file_tail = known.file_tail;
     filled += 1;
   });

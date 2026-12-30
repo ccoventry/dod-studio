@@ -1,7 +1,7 @@
 # DoD Studio
 
 Tooling for **Day of Defeat 1.3** (GoldSrc) demo files: match analytics from
-demos, and batch-recording highlight clips by driving the game with
+demos, and batch-capturing highlight clips by driving the game with
 [HLAE](https://www.advancedfx.org/).
 
 This wiki is built from reviewed files in the

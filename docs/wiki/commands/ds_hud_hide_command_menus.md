@@ -1,9 +1,9 @@
-# Hide the voice-command menus
+# Hide the command and voice menus
 
-Hides the numbered voice-command and hand-signal menus the recorder opened.
+Hides the four menus the recorder gave commands from: the command menu, and the three voice-command menus. By default their keys are X, and C, V and B.
 
 ```
-ds_hud_hide_voice_menus 1
+ds_hud_hide_command_menus 1
 ```
 
 - **Values:** `1` on, `0` off
@@ -13,7 +13,7 @@ ds_hud_hide_voice_menus 1
 ## Good to know
 
 - While it's on, these menus don't show in live play either.
-- The recorded number presses still work, so weapons switch as they did.
+- A hidden voice menu still takes the recorded number presses, so weapons switch as they did.
 - Server plugins' menus and votes are `ds_hud_hide_plugin_text`.
 
 ## Related

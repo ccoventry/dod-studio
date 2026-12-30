@@ -16,10 +16,15 @@ export function selectionKey(job) {
   return `${job.id}|${job.take_folder || ''}|${job.stream || ''}`;
 }
 
-/** A take with a successful render in its history (#438), this session or
- *  an earlier one. */
+/** Whether an attempt in a row's history can be a render of the take as it is
+ *  now. A row also lists the renders of a take that was at its path before,
+ *  which the backend marks (`may_be_its_render`, #2365). */
+const isOfThisTake = (attempt) => attempt.may_be_its_render !== false;
+
+/** A take with a successful render of its own in its history (#438), this
+ *  session or an earlier one. */
 export function wasRendered(job) {
-  return (job.history || []).some((h) => h.outcome === 'finished');
+  return (job.history || []).some((h) => h.outcome === 'finished' && isOfThisTake(h));
 }
 
 /**
@@ -27,12 +32,12 @@ export function wasRendered(job) {
  * it isn't (#644). The same rule as #716's automatic cleanup
  * (`take_cleanup::finished_at`): every stream of the take (both halves of a
  * HUD pair) has a last render attempt, by start time, that finished with a
- * video of the whole take, and that clip file is still on disk. A row waiting
- * or rendering (a Retry queues a finished take again) keeps the take
- * unfinished. The time is the latest of those attempts' start times. #716
- * reads the streams from the take folder; here they are the take's rows,
- * since this only picks rows to tick and Delete Take still asks before
- * anything goes.
+ * video of the whole take, is of the take as it is now (#2365), and whose clip
+ * file is still on disk. A row waiting or rendering (a Retry queues a finished
+ * take again) keeps the take unfinished. The time is the latest of those
+ * attempts' start times. #716 reads the streams from the take folder; here
+ * they are the take's rows, since this only picks rows to tick and Delete Take
+ * still asks before anything goes.
  */
 export function takeFinishedAt(takeJobs) {
   if (!takeJobs?.length) return null;
@@ -43,7 +48,7 @@ export function takeFinishedAt(takeJobs) {
     for (const h of j.history || []) {
       if (!last || (h.started_unix_ms || 0) > (last.started_unix_ms || 0)) last = h;
     }
-    if (!last || last.outcome !== 'finished' || last.stops_short || !last.output_exists) return null;
+    if (!last || last.outcome !== 'finished' || last.stops_short || !last.output_exists || !isOfThisTake(last)) return null;
     latest = Math.max(latest, last.started_unix_ms || 0);
   }
   return latest;

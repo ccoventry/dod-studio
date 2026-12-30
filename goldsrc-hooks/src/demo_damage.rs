@@ -202,11 +202,11 @@ enum Cause {
 /// The console line's text, until #1373 settles the wording. `{at}` is the
 /// demo time.
 const NOTICE: &str = "This demo is damaged at {at} and stopped playing. \
-                      DoD Studio can repair it (Demo Auditor, Repair).";
+                      DoD Studio can repair it: add the demo and press Repair on its row.";
 
 /// The console line for [`Cause::DamagedAtLoad`]. `{at}` is the demo time.
 const NOTICE_AT_LOAD: &str = "This demo is damaged at {at}: it plays only up to there. \
-                              DoD Studio can repair it (Demo Auditor, Repair).";
+                              DoD Studio can repair it: add the demo and press Repair on its row.";
 
 /// The console line for [`Cause::EntityLimit`]. `{at}` is the demo time.
 const ENTITY_NOTICE: &str = "This demo stopped playing at {at}: it shows more \
