@@ -104,7 +104,7 @@ unsafe extern "C" fn wrapped_toggleconsole() {
 }
 
 /// Brings the console up, so a player who isn't looking at it sees a notice
-/// just printed there: our Console tab, or the game's own console where that
+/// just printed there: our window's, or the game's own console where that
 /// is the one in use. While the menu is closed nothing shows until the next
 /// ESC, so nothing covers a game that plays or records.
 pub(crate) fn show_console() {
@@ -138,7 +138,7 @@ pub(super) enum StockConsole {
     NoMenu,
 }
 
-/// Shows the Console tab when it is the console in use (`in_panel`) and the
+/// Shows our window's console when it is the one in use (`in_panel`) and the
 /// window can open. Otherwise the game's own console, if `toggle_stock`, which
 /// says whether it ran, would open it: it closes an open one, and with the
 /// menu closed it brings that up over the game. Returns what it did, for the
@@ -158,7 +158,7 @@ fn bring_up_console(
         (false, _) => format!("{CONSOLE_NAME} is 0"),
         (true, Some(why)) => why,
         (true, None) => match open_tab() {
-            Ok(state) => return format!("on the Console tab ({state})"),
+            Ok(state) => return format!("in the DoD Studio window ({state})"),
             Err(why) => why,
         },
     };

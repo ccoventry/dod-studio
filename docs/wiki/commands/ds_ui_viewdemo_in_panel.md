@@ -1,6 +1,6 @@
 # viewdemo opens the DoD Studio window
 
-`viewdemo` opens the DoD Studio window on its Playback tab, in place of the game's own demo bar.
+`viewdemo` opens the DoD Studio window, which has the playback controls along the top, in place of the game's own demo bar.
 
 Turn it off:
 

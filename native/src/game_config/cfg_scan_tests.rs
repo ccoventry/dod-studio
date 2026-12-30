@@ -49,7 +49,7 @@ fn an_exec_chain_is_followed_and_the_last_value_wins() {
 /// with its command line (docs/goldsrc_dod_quirks.md, "Command Precedence").
 #[test]
 fn config_cfg_has_the_last_word_over_autoexec_cfg() {
-    let dir = scratch("config_after_autoexec");
+    let dir = scratch("config_last_word");
     std::fs::write(dir.join("autoexec.cfg"), "mirv_fov 100\nexec movie.cfg\n").unwrap();
     std::fs::write(
         dir.join("config.cfg"),
