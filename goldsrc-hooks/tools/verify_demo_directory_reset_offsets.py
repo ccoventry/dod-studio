@@ -23,9 +23,10 @@ can prove what the patches rely on:
      the "bogus number of directory entries" warning, the path a count of 0
      takes, follows and stores 2 to `[esi]`.
   5. That store is `bogus_count` past the stolen bytes, is `BOGUS_COUNT` byte
-     for byte, stores into the count (nothing on the way there writes `esi`), and nothing branches or points into it. Every other place
-     that reads the count is listed, for a look by eye: a demo ends where the
-     section it is in reaches it.
+     for byte, stores into the count (nothing on the way there writes `esi`),
+     and nothing branches or points into it. Every other place that reads the
+     count is listed, for a look by eye: a demo ends where the section it is in
+     reaches it.
 
 Every build's facts come out of `demo_directory_reset.rs` rather than being
 restated here, for the reason in `verify_deathmsg_offsets.py`.
@@ -206,11 +207,13 @@ def verify(dll) -> int:
     stores = [i for i in rest if text(i) == "mov dword ptr [esi], 2"]
     check([i.address - base for i in stores] == [at],
           "it is the bogus path's one store" + "".join(f" (+{i.address - base:#x})" for i in stores))
-    # The way there: from the read to its first branch, and from the warning on
-    # (the branch between belongs to a count that passed).
+    # The way there: from the read to its first branch, and from the bogus
+    # path's start, behind the last jump or return before the warning (what is
+    # between belongs to a count that passed).
     branch = next((i.address for i in rest if x86.X86_GRP_JUMP in i.groups), 0)
     warned = pushes[0].address if pushes else 0
-    way = [i for i in rest if i.address <= branch or warned <= i.address < base + at]
+    starts = max((i.address for i in rest if i.mnemonic in ("jmp", "ret") and i.address < warned), default=branch)
+    way = [i for i in rest if i.address <= branch or starts < i.address < base + at]
     writes = [text(i) for i in way if "esi" in map(i.reg_name, i.regs_access()[1])]
     check(branch and warned and not writes, f"nothing writes esi on the way there {writes}")
     interior = range(at + 1, at + len(store))

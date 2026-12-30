@@ -75,8 +75,8 @@
 //! demo played first. So [`before_viewdemo`], which `demo_reload`'s wrapper of
 //! the command calls, loads it from the game's folder a moment earlier and
 //! patches it; the game's own load then finds it there. [`poll`] looks each
-//! frame too, for a `viewdemo` that ran before the command was wrapped (its
-//! first cut-off demo then plays as in the stock game) and for a `Core.dll`
+//! frame too, for a `viewdemo` that ran before the command was wrapped (one on
+//! the launch line: its demo then plays as in the stock game) and for a `Core.dll`
 //! that was loaded again.
 //! Every engine build is patched, 7561 included (its `Core.dll` matches the
 //! pre-Anniversary signature, at `+0x752c`):
@@ -285,7 +285,7 @@ fn load_core_dll() {
 #[cfg(not(target_arch = "x86"))]
 fn load_core_dll() {}
 
-/// Has the patches in before a `viewdemo` reads its demo; the engine's thread,
+/// Has the patches in before a named `viewdemo` reads its demo; the engine's thread,
 /// right before the game's own command.
 pub fn before_viewdemo() {
     if ENABLED.load(Ordering::Relaxed) && core_dll() == 0 {
