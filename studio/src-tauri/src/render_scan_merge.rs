@@ -208,7 +208,8 @@ fn identity(clip: &ClipData) -> (String, String) {
 
 /// What a take keeps when its drive comes back under another letter: its take
 /// key and its own folder's name, since one block folder can hold several
-/// takes. `None` for a take outside a session folder.
+/// takes. Studio's session folders carry a date and time, so two takes never
+/// share it; takes in folders someone named alike on two drives would.
 fn take_anywhere(take_folder: &str) -> Option<(String, String)> {
     let folder = Path::new(take_folder);
     let name = folder.file_name()?.to_string_lossy().to_lowercase();
@@ -288,6 +289,7 @@ fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
 ///   found in another place, its drive back under another letter say, as if it
 ///   had been found where the row has it: no second row beside it. A Rendering
 ///   one stays as it is, and follows with the next scan once it has ended.
+///   The Render tab ticks a row that followed, as it does a new one.
 /// - Takes the list didn't have are added at the end with fresh ids, staged
 ///   the way a scan stages them: Finished when rendered before, else Queued.
 /// - Rows whose take folder is gone are dropped, unless Rendering.
