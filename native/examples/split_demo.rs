@@ -11,7 +11,6 @@
     reason = "dev-only probe run by hand: a panic on bad input is its error report (#1179)"
 )]
 
-use hl_demo_auditor::test_demos::test_demo_name;
 use native::demo_split::{extract, header_protocol, quick_maps, segments, split_name};
 
 fn main() {
@@ -62,7 +61,9 @@ fn main() {
             .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
             .expect("write")
             .expect("not cancelled");
-        let name = test_demo_name(&split_name(&stem, &segs, &segs[i]));
+        // A demo named that already keeps its one prefix.
+        let split = split_name(&stem, &segs, &segs[i]);
+        let name = format!("dstest_{}", split.trim_start_matches("dstest_"));
         let path = std::path::Path::new(&out_dir).join(format!("{name}.dem"));
         std::fs::write(&path, &out).expect("write file");
         let back = dem::open_demo_from_bytes(&out).expect("re-parse");
