@@ -12,6 +12,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
+use super::ffmpeg_failure::{Picture, failure_text};
 use super::partial_output::{self, Reserved};
 use super::segment_board::CombinedProgress;
 use super::{
@@ -274,9 +275,11 @@ async fn run_once(
                 .code()
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "Unknown".to_string());
-            RunEnd::Failed(super::ffmpeg_failure::failure_text(
+            let picture = (!job.is_hud).then(|| Picture::of(&job.clip, job.config.target_codec));
+            RunEnd::Failed(failure_text(
                 &exit_code,
                 err_log.as_deref().unwrap_or(""),
+                picture.as_ref(),
             ))
         }
         Err(e) => RunEnd::Lost(crate::messages::render::ffmpeg_wait_failed(e)),

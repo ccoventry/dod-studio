@@ -8,14 +8,22 @@ use super::*;
 /// The helper cfg's file name, in the game's mod folder.
 const HELPER_CFG: &str = "dodstudio_helper.cfg";
 
+/// What a batch wrote into `dod_quit.cfg` before #2273, byte for byte.
+const OLD_QUIT_CFG: &[u8] = b"quit\n";
+
 /// Removes the cfg files an earlier batch left in `dod_dir`: the helper cfg,
-/// `dodstudio_capture_done.cfg`, `dod_quit.cfg` and every
-/// `dodstudio_chain_*.cfg`. A file that won't go is left for the new batch
-/// to overwrite (the helper cfg) or ignore (the rest, which nothing execs).
+/// `dodstudio_capture_done.cfg`, every `dodstudio_chain_*.cfg` and an older
+/// Studio's `dod_quit.cfg`. That last name could be the player's own file, so
+/// it goes only when it holds exactly what Studio wrote. A file that won't go
+/// is left for the new batch to overwrite (the helper cfg) or ignore (the
+/// rest, which nothing execs).
 pub(super) fn remove_previous_batch_cfgs(dod_dir: &std::path::Path) {
     let _ = std::fs::remove_file(dod_dir.join(HELPER_CFG));
     let _ = std::fs::remove_file(dod_dir.join("dodstudio_capture_done.cfg"));
-    let _ = std::fs::remove_file(dod_dir.join("dod_quit.cfg"));
+    let quit_cfg = dod_dir.join("dod_quit.cfg");
+    if std::fs::read(&quit_cfg).is_ok_and(|held| held == OLD_QUIT_CFG) {
+        let _ = std::fs::remove_file(&quit_cfg);
+    }
     if let Ok(entries) = std::fs::read_dir(dod_dir) {
         for entry in entries.flatten() {
             let filename = entry.file_name().to_string_lossy().to_string();
