@@ -281,8 +281,8 @@
 //! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
 //!   the engine would come back in the same process without this DLL and HLAE,
 //!   or crash (issues #2353, #2354).
-//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
-//!   crashes the game in `client.dll` (issue #1965).
+//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, where there
+//!   is nothing to look at (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
 //!   Anniversary engine draw the world through `platform/gl_shaders` during
 //!   demo playback, which its `sv_allow_shaders` gate otherwise forbids.

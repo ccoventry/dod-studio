@@ -81,8 +81,8 @@ KNOWN = {
                           "read its header -- map_model_guard guards this; check its log line",
     # #1965: client.dll's spectator panel asks for the map's name and hands it
     # to COM_FileBase (+0x22040), which never checks for an empty one, so with
-    # no map loaded (a demo the engine ended, or the menu) strncpy can write
-    # past the stack.
+    # no map loaded (a demo the engine ended, or the menu after a demo)
+    # strncpy can write past the stack.
     "client.dll+0x888a9": "#1965: DoD's spectator panel asked for the map's name with no map loaded and wrote past "
                           "the stack; not the map's fault -- map_name_guard guards this; check its log line, and "
                           "the last demo_damage line, which says why the demo ended",

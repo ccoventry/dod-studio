@@ -15,7 +15,7 @@
 //! CRASH: access violation (0xc0000005) at client.dll+0x888a9
 //! ```
 //!
-//! With no level the name is empty, and it crashes on both engine builds: a
+//! With no level the name is empty, and it can crash both engine builds: a
 //! `spec_mode` typed after an HLTV demo and `stopdemo` did, once on each,
 //! with this function on the stack.
 //!
@@ -199,8 +199,8 @@ pub fn status_line() -> Option<String> {
     (REAL.load(Ordering::Relaxed) != 0).then(|| {
         let stopped = STOPPED.load(Ordering::Relaxed);
         format!(
-            "map name guard: {stopped} empty map name{} answered",
-            if stopped == 1 { "" } else { "s" }
+            "map name guard: {} answered",
+            crate::plural::counted(stopped, "empty map name", "empty map names")
         )
     })
 }
