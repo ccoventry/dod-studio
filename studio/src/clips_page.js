@@ -413,6 +413,9 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const project = { work: oncePerFrame(collect), undo };
     follow('#session-file-indicator', { childList: true }, project);
     follow('#demo-list-footer', { childList: true }, project);
+    // Written at each drawing of the queue, so also when a look at the demos' files found one
+    // gone or back, which is no change to the project.
+    follow('#missing-demos-line', { childList: true, subtree: true }, project);
     // The Render tab draws its rows at each word from the renders, their pictures and checks.
     const renders = oncePerFrame(draw);
     follow('#render-jobs-tbody', { childList: true, subtree: true }, { work: renders, undo });

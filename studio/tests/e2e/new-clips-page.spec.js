@@ -658,6 +658,30 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await expect(details).toHaveCount(0);
 });
 
+test('a clip says that its demo is missing, open or closed, as soon as the window finds it gone, and until it is back', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'avalanche_opening_6k');
+  const other = row(page, 'dod_anzio').first();
+  await arrow(clip).click();
+  const words = clip.locator('.highlights-clip-line .clip-problem');
+  await expect(words).toBeHidden();
+  // The window gets the focus back; two looks right after each other are one.
+  const lookUntil = (there, check) => expect(async () => {
+    await page.evaluate((found) => {
+      window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map((path) => found || !path.includes('avalanche'));
+      window.__mockInvokeHandlers.locate_missing_demos = ({ demos }) => demos.map(({ path }) => ({ path, candidate: null }));
+      window.dispatchEvent(new Event('focus'));
+    }, there);
+    await check({ timeout: 500 });
+  }).toPass();
+  await lookUntil(false, (soon) => expect(words).toBeVisible(soon));
+  await expect(words).toHaveText('Demo missing');
+  await expect(clip.locator('.clip-row')).toContainText('Demo missing');
+  await expect(other.locator('.clip-row')).not.toContainText('Demo missing');
+  await lookUntil(true, (soon) => expect(words).toBeHidden(soon));
+  await expect(clip.locator('.clip-row')).not.toContainText('Demo missing');
+});
+
 test('typing a note keeps the caret, and the row says it once it is closed', async ({ page }) => {
   await bootClips(page);
   const clip = row(page, 'avalanche_opening_6k');
