@@ -549,11 +549,18 @@ export const RENDER_STRINGS = {
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
     // Also the Windows notification's text (#1704), whose one-line entry in the
     // notification centre is cut after a few words: the clip and what it is
-    // short come first.
+    // short, or its unplugged drive (#2014), come first.
     stoppedToast: (clip, reason) => {
       const why = String(reason || 'there was no room').replace(/\.$/, '');
       return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;
     },
+    // A capture drive unplugged mid-batch (#2014).
+    driveGoneHoldingLine: (clip, drive) =>
+      `Clip ${clip}'s capture drive ${drive} is unplugged: the batch waits for it before that clip`,
+    driveGoneHeldLine: (drive, secondsLeft) =>
+      `Waiting for capture drive ${drive} to be plugged back in${secondsLeft == null ? '' : ` (the batch stops in ${secondsLeft} s)`}`,
+    driveGoneToast: (clip, drive) =>
+      `Capture drive ${drive} can't be read (unplugged?) and no other capture drive can take clip ${clip}: the batch waits for it. Plug it back in to go on.`,
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
         "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",

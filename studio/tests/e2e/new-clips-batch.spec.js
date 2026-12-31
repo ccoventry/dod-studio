@@ -130,6 +130,22 @@ test('while the batch waits for room, it is stopped without another clip', async
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
 });
 
+test('while the batch waits for an unplugged capture drive, the strip says which and for how long', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await emit(page, 'capture_clip_recorded', { clip: 1 });
+  await emit(page, 'capture_batch_held', { held: true });
+  await emit(page, 'capture_room_status', { state: 'drive_gone', held: true, clip: 3, drive: 'H:', stops_in_seconds: 42 });
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Waiting to capture 3 of 4');
+  await expect(page.locator('#batch-status')).toBeVisible();
+  await expect(page.locator('#batch-status')).toContainText('Waiting for capture drive H: to be plugged back in (the batch stops in 42 s)');
+  await expect(strip(page).getByRole('button', { name: 'Stop here' })).toBeVisible();
+  await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'drive_gone', endedBy: 'drive_gone' });
+  await expect(strip(page)).toContainText("Stopped: the next clip's capture drive was unplugged. 2 not reached.");
+  await expect(place(page, THIRD)).toContainText('Not reached: the batch stopped first because its capture drive was unplugged');
+});
+
 test('a stop asked for on the way to a clip can still leave it out while the batch waits for it', async ({ page }) => {
   await bootClips(page);
   await startBatch(page);

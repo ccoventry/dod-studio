@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   CAPTURE_SHARES, captureStepView, heldView, endLine, endKind, createCaptureProgress, completedToast, stopToast,
 } from './capture_progress.js';
+import { STRINGS } from './strings.js';
 
 afterEach(() => vi.useRealTimers());
 
@@ -140,6 +141,30 @@ describe('the end of a batch', () => {
     // It raises a Windows notification too; a Cancel (below) has no title for one (#1704).
     expect(toast.notifyTitle).toBe('Captures stopped early');
     expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+  });
+
+  // #2014: a stop for an unplugged capture drive says the drive, never room.
+  it('tells a stop for a gone capture drive from a stop for room', () => {
+    const gone = { status: 'Stopped: capture drive unplugged', stopped_for: 'drive_gone', stopped_clip: 4, stopped_why: "clip 4's capture drive G: has not been readable for a minute (unplugged?)" };
+    expect(endKind(gone)).toBe('drive_stop');
+    expect(endLine(gone, 1000)).toBe('Stopped: capture drive unplugged');
+    const toast = stopToast('drive_stop', gone);
+    expect(toast.type).toBe('warning');
+    // The clip and its drive come first, and it raises a Windows notification
+    // too, as a stop for room does (#1704): the player is mostly away.
+    expect(toast.text).toBe("Clip 4's capture drive G: has not been readable for a minute (unplugged?). The batch stopped before clip 4. The clips recorded so far are kept.");
+    expect(toast.notifyTitle).toBe('Captures stopped early');
+    expect(toast.text).not.toMatch(/room/i);
+  });
+
+  it("words a gone drive's stop in the end log and Last Batch, never as room", () => {
+    expect(STRINGS.CAPTURE_PROGRESS.endLog('drive_stop', '2 min', 1, 2))
+      .toBe('[capture] stopped because a capture drive was unplugged after 2 min: 1 of 2 clips captured');
+    expect(STRINGS.CAPTURE_PROGRESS.endLog('room_stop', '2 min', 1, 2))
+      .toBe('[capture] stopped for lack of room after 2 min: 1 of 2 clips captured');
+    expect(STRINGS.BATCH_RESULTS.outcome('drive_stop', '')).toBe("Stopped: the next clip's capture drive was unplugged.");
+    expect(STRINGS.BATCH_RESULTS.notReachedBy('drive_gone')).toBe('Not reached: the batch stopped first because its capture drive was unplugged');
+    expect(STRINGS.BATCH_RESULTS.cutShortBy('drive_gone')).not.toMatch(/room/);
   });
 
   it('says a stop after a clip as the user\'s own, not as a cancel or a fault', () => {

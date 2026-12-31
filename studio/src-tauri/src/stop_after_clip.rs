@@ -9,7 +9,8 @@
 //! only there is it offered ([`BatchPlan::event`]'s `can_stop_after_clip`).
 //! Two clips so close together that the game records them without a run-up
 //! between have no boundary, so the second is recorded too. A batch that holds
-//! already, for room, ends without another clip.
+//! already, for room or an unplugged capture drive (#2014), ends without
+//! another clip.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

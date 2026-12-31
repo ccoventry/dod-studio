@@ -940,6 +940,14 @@ pub fn stopped_for_room(after: impl Display, clip: usize) -> String {
     format!("[HLAE] Stopped for lack of room before clip {clip} after {after}")
 }
 
+/// The app ended the batch because clip `clip`'s capture drive stayed
+/// unplugged (#2014), which is not the user's Cancel nor a lack of room.
+pub fn stopped_drive_gone(after: impl Display, clip: usize) -> String {
+    format!(
+        "[HLAE] Stopped before clip {clip} after {after}: its capture drive can't be read (unplugged?)"
+    )
+}
+
 pub fn stopped_after_clip(after: impl Display) -> String {
     format!("[HLAE] Stopped after a clip, as asked, after {after}")
 }

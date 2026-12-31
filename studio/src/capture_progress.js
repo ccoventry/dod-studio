@@ -96,6 +96,7 @@ export function endLine(p, ms) {
   if (p?.error) return STRINGS.CAPTURE.captureErrorStatusText(p.status || STRINGS.CAPTURE.CAPTURE_ERROR_TEXT_DEFAULT);
   if (isCancel(p)) return p.status || STRINGS.CAPTURE.CANCELLED;
   if (p?.stopped_for === 'room') return STRINGS.CAPTURE.STOPPED_FOR_ROOM;
+  if (p?.stopped_for === 'drive_gone') return STRINGS.CAPTURE.STOPPED_DRIVE_GONE;
   if (p?.stopped_for === 'after_clip') return STRINGS.CAPTURE.STOPPED_AFTER_CLIP;
   return STRINGS.CAPTURE_PROGRESS.done(durationTextMs(ms), p?.clips_captured ?? null, p?.clips_total ?? null, p?.clips_short ?? 0);
 }
@@ -117,13 +118,14 @@ export function completedToast(p) {
 
 /// The toast for a batch that ended before its end without a failure:
 /// `kind` is `endKind`'s 'cancelled' (the player pressed Cancel), 'clip_stop'
-/// (they had it stop after a clip) or 'room_stop' (Render While Capturing
-/// ended it for lack of room, #1685).
+/// (they had it stop after a clip), 'room_stop' (Render While Capturing ended
+/// it for lack of room, #1685) or 'drive_stop' (it ended it because a capture
+/// drive stayed unplugged, #2014; the reason names the drive).
 /// `{ text, type, ms, notifyTitle }`; `ms` is how long it stays, absent for the
 /// default; `notifyTitle` titles the Windows notification that goes with it,
 /// absent for a Cancel: the player who pressed it is at the PC (#1704).
 export function stopToast(kind, p) {
-  if (kind === 'room_stop') {
+  if (kind === 'room_stop' || kind === 'drive_stop') {
     return {
       text: STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(p?.stopped_clip, p?.stopped_why),
       type: 'warning',
@@ -139,6 +141,8 @@ export function endKind(p) {
   if (p?.error) return 'error';
   // Render While Capturing ended it for lack of room, which is not a Cancel (#1685).
   if (p?.stopped_for === 'room') return 'room_stop';
+  // An unplugged capture drive, not a lack of room (#2014).
+  if (p?.stopped_for === 'drive_gone') return 'drive_stop';
   if (p?.stopped_for === 'after_clip') return 'clip_stop';
   return isCancel(p) ? 'cancelled' : 'completed';
 }
@@ -213,7 +217,7 @@ export function createCaptureProgress({ statusEl, container, now = () => Date.no
       const fill = container?.querySelector('.progress-bar-fill');
       const kind = endKind(p);
       if (fill && kind === 'completed') fill.style.width = '100%';
-      if (fill && ['cancelled', 'room_stop', 'clip_stop'].includes(kind)) fill.style.width = '0%';
+      if (fill && ['cancelled', 'room_stop', 'drive_stop', 'clip_stop'].includes(kind)) fill.style.width = '0%';
       setStatusLine(statusEl, endLine(p, ms));
       saidElsewhere(statusEl);
       if (wasRunning) {

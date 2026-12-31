@@ -166,7 +166,7 @@ fn a_take_whose_video_stops_short_is_never_cleaned_up() {
     let take = block.join("take0000");
     std::fs::create_dir_all(take.join("all")).unwrap();
     std::fs::write(take.join("all").join("00000.bmp"), b"BM").unwrap();
-    std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+    std::fs::write(take.join("sound.wav"), crate::test_support::whole_sound()).unwrap();
     let started = attempt("all", 100, RenderOutcome::Started, "");
     take_meta::record_render_start(&take, &started).unwrap();
     let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
@@ -372,7 +372,7 @@ fn take_with_history(capture: &Scratch, block: &str, history: Vec<RenderAttempt>
         .join(block)
         .join("take0000");
     std::fs::create_dir_all(take.join("all")).unwrap();
-    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("sound.wav"), crate::test_support::whole_sound()).unwrap();
     std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
     recorded_at(&take, 0);
     let mut meta = take_meta::SessionMeta::new("s", 120);
@@ -398,7 +398,7 @@ fn rendered(capture: &Scratch, name: &str) -> String {
 /// A frame-sequence take with a sound at `take`, recorded at `unix_ms`.
 fn take_recorded_at(take: &Path, unix_ms: u64) {
     std::fs::create_dir_all(take.join("all")).unwrap();
-    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("sound.wav"), crate::test_support::whole_sound()).unwrap();
     std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
     recorded_at(take, unix_ms);
 }
@@ -1151,7 +1151,7 @@ fn a_render_of_a_take_named_like_another_plus_a_wav_of_the_other_never_finishes_
     let take = folder.join("take0000");
     let old = folder.join("take0000_old");
     recorded_take(&take);
-    std::fs::write(take.join("old.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("old.wav"), crate::test_support::whole_sound()).unwrap();
     recorded_take(&old);
     let out = rendered(&capture, "movies_take0000_old_all_ab12.mp4");
     save_history(

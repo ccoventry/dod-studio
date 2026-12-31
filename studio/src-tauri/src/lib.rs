@@ -60,6 +60,7 @@ mod map_wads_manager;
 mod match_group_cmd;
 mod menu_scale_manager;
 mod messages;
+mod missing_drive_takes;
 mod movie_copy_manager;
 mod no_video_takes;
 mod obs_manager;
@@ -68,6 +69,7 @@ mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
 mod panic_log;
+mod partial_takes;
 mod patched_route;
 mod pick_paths;
 #[cfg(windows)]

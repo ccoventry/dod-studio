@@ -172,6 +172,14 @@ impl StopDebounce {
             }
         }
     }
+
+    /// How long the reason must still last at `now` before
+    /// [`StopDebounce::should_stop`] says stop; `None` while it has no run
+    /// going (its last look had no reason). For a status line's countdown.
+    pub fn left(&self, now: Instant) -> Option<Duration> {
+        let (at, _) = self.since?;
+        Some(self.lasts.saturating_sub(now.saturating_duration_since(at)))
+    }
 }
 
 /// Where the batch stands at a clip boundary.
@@ -611,6 +619,22 @@ mod tests {
         assert!(!stop.should_stop(true, 12 * GB, at(30)));
         assert!(!stop.should_stop(true, 12 * GB + FREEING_BYTES, at(34)));
         assert!(stop.should_stop(true, 12 * GB, at(35)));
+    }
+
+    /// #2014: the time a run has left counts down from its start, and there
+    /// is none without a run.
+    #[test]
+    fn a_debounce_says_how_long_its_run_has_left() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut stop = StopDebounce::lasting(Duration::from_secs(60));
+        assert_eq!(stop.left(at(0)), None);
+        assert!(!stop.should_stop(true, 0, at(5)));
+        assert_eq!(stop.left(at(5)), Some(Duration::from_secs(60)));
+        assert_eq!(stop.left(at(50)), Some(Duration::from_secs(15)));
+        assert_eq!(stop.left(at(90)), Some(Duration::ZERO));
+        assert!(!stop.should_stop(false, 0, at(51)));
+        assert_eq!(stop.left(at(51)), None);
     }
 
     #[test]

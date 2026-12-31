@@ -129,6 +129,7 @@ frames. Meanwhile eight of them are HLTV by the `analysis` crate's own
 | Probe | Question it answers |
 | --- | --- |
 | `probe_obs` | Does the obs-websocket v5 handshake and record cycle work end to end? |
+| `drive_probe` | Is the drive under each path there, which volume is it, and how much is free? Run before and after unplugging a drive or dismounting a disk mounted in a folder, to see what a batch's drive watch sees (#2014). |
 
 `probe_obs` carries its own copy of the v5 auth handshake. The production
 implementation is `native/src/obs/client.rs`, which is where the pinned

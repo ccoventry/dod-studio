@@ -45,7 +45,7 @@
 
 use crate::capture_engine::ClipSummary;
 use crate::capture_engine::clip_verdict::{self, ClipFailure, ClipVerdict, ShortClip};
-use crate::hlcr::take_length::{self, MeasuredAgainst, ShortTake};
+use crate::hlcr::take_length::{self, MeasuredAgainst};
 use crate::hlcr::take_plan::TakePlan;
 
 // The owner's choices (#1674's plan, section 5). The OBS slacks
@@ -300,6 +300,17 @@ pub enum Note {
     /// `lead_ms` of it where the plan has more ([`obs_lead_secs`]): the
     /// clip is whole, its kills come that much earlier in the video.
     ShortLeadIn { lead_ms: u64 },
+}
+
+/// A video that stops well before it should, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShortTake {
+    pub video_secs: f64,
+    /// How long the video should run: its audio's length, or the plan's for
+    /// a take with no sound (#2300).
+    pub expected_secs: f64,
+    /// Which of the two `expected_secs` is.
+    pub against: MeasuredAgainst,
 }
 
 /// Why a take is not Captured: one reason per take.

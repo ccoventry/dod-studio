@@ -283,7 +283,8 @@ export const SHELL_STRINGS = {
   NOTIFICATIONS: {
     CAPTURES_DONE_TITLE: 'Captures complete',
     CAPTURES_ERROR_TITLE: 'Capture error',
-    // A batch Render While Capturing ended for lack of room (#1704).
+    // A batch Render While Capturing ended for lack of room (#1704), or because
+    // a capture drive stayed unplugged (#2014).
     CAPTURES_STOPPED_TITLE: 'Captures stopped early',
     RENDERS_DONE_TITLE: 'Renders complete',
     RENDERS_ERROR_TITLE: 'Render errors',

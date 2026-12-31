@@ -9,8 +9,9 @@
 //! "Stop after this clip" travels here too: the user asks, the engine has the
 //! hook's batch hold at the next clip boundary, and Studio ends the held batch
 //! with [`StopReason::AfterClip`], so no clip is cut short. A batch that holds
-//! already, for Render While Capturing's room, is ended where it is: it may be
-//! holding because the drive is full, and nothing records while it does.
+//! already, for Render While Capturing's room or an unplugged capture drive
+//! (#2014), is ended where it is: it may be holding because the drive is full,
+//! and nothing records while it does.
 
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
@@ -22,6 +23,10 @@ pub enum StopReason {
     /// (1-based); `why` is its full sentence, with the drive and the
     /// shortfall.
     Room { clip: usize, why: String },
+    /// Render While Capturing held the batch before clip `clip` (1-based)
+    /// because its capture drive was unplugged, and it stayed gone (#2014);
+    /// `why` is its full sentence, with the drive.
+    DriveGone { clip: usize, why: String },
     /// The user asked for the batch to stop once its clip was recorded.
     AfterClip,
 }

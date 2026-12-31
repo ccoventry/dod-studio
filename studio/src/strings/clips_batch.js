@@ -20,7 +20,8 @@ export const CLIPS_BATCH_STRINGS = {
     STARTING_GAME: 'Starting the game',
     LOADING_DEMO: 'Loading the demo',
     capturing: (n, total) => `Capturing ${n} of ${total}`,
-    // It holds between two clips until renders free the next one's room.
+    // It holds between two clips until renders free the next one's room, or until that
+    // one's capture drive is plugged back in (#2014).
     waitingToCapture: (n, total) => `Waiting to capture ${n} of ${total}`,
     STOPPING_HERE: 'Ending the batch',
     CHECKING_TAKES: 'Checking the takes',

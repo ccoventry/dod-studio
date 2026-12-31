@@ -562,7 +562,7 @@ fn scan_marks_an_obs_take_the_session_saw_end_partial() {
     }
     let hlae = session.join("b3").join("take0000");
     write_frames(&hlae, "all");
-    std::fs::write(hlae.join("sound.wav"), b"RIFF").unwrap();
+    std::fs::write(hlae.join("sound.wav"), crate::test_support::whole_sound()).unwrap();
     take_state::save(
         &salvaged,
         ObsTakeState {

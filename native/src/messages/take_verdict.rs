@@ -7,8 +7,8 @@
 // has no closing full stop, so a caller can put it in a cell or a sentence.
 
 use crate::capture_engine::clip_verdict::{ClipFailure, ShortClip};
-use crate::hlcr::take_length::{MeasuredAgainst, ShortTake};
-use crate::hlcr::take_verdict::{CutShortBy, Longer, Refusal};
+use crate::hlcr::take_length::MeasuredAgainst;
+use crate::hlcr::take_verdict::{CutShortBy, Longer, Refusal, ShortTake};
 
 /// The line that says why a take with `refusal` isn't Captured.
 pub fn not_captured(refusal: Refusal) -> String {

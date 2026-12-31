@@ -1102,6 +1102,15 @@ fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
         cancel_line(None, "6 min"),
         "[HLAE] Cancelled by user after 6 min"
     );
+    // #2014: an unplugged capture drive is named as that, not as room.
+    let gone = StopReason::DriveGone {
+        clip: 4,
+        why: "x".into(),
+    };
+    assert_eq!(
+        cancel_line(Some(&gone), "6 min"),
+        "[HLAE] Stopped before clip 4 after 6 min: its capture drive can't be read (unplugged?)"
+    );
     assert_eq!(
         cancel_line(Some(&StopReason::AfterClip), "6 min"),
         "[HLAE] Stopped after a clip, as asked, after 6 min"
@@ -1113,6 +1122,7 @@ fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
 #[test]
 fn a_stop_after_the_clip_asks_for_a_hold_once_that_clip_records() {
     let rig = Rig::new("watch_pass_after_clip");
+    rig.start.set(StartState::Sent);
     let procs = FakeProcesses::default();
     procs.set(&[OURS]);
     let mut watch = rig.watch(false, &procs);
@@ -1136,6 +1146,7 @@ fn a_stop_after_the_clip_asks_for_a_hold_once_that_clip_records() {
 #[test]
 fn a_stop_asked_while_the_batch_waits_for_room_records_no_other_clip() {
     let rig = Rig::new("watch_pass_stop_while_held");
+    rig.start.set(StartState::Sent);
     let procs = FakeProcesses::default();
     procs.set(&[OURS]);
     let mut watch = rig.watch(false, &procs);
@@ -1163,6 +1174,7 @@ fn a_stop_asked_while_the_batch_waits_for_room_records_no_other_clip() {
 #[test]
 fn a_stop_knows_a_batch_that_holds_from_one_that_went_on() {
     let rig = Rig::new("watch_pass_held_or_going");
+    rig.start.set(StartState::Sent);
     let procs = FakeProcesses::default();
     procs.set(&[OURS]);
     let mut watch = rig.watch(false, &procs);
