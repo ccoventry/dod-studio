@@ -87,7 +87,7 @@ def format_stale(row):
     behind = "?" if row["behind"] is None else row["behind"]
     ahead = "?" if row["ahead"] is None else row["ahead"]
     flags = "conflicts" if row["conflicts"] else ""
-    base = "" if row["base"] in ("dev", "main") else f" (on {row['base']})"
+    base = "" if gh_util.is_trunk(row["base"]) else f" (on {row['base']})"
     return (f"#{row['number']:<5} {row['age_days']:>3}d behind {behind:>5} ahead {ahead:>3} {flags:<9} "
             f"{row['title'][:80]}{base}")
 

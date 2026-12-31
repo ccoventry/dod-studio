@@ -47,7 +47,10 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         outcome,
         output_path: path.to_string(),
         output_size_bytes: Some(7),
+        stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     }
 }
 
@@ -86,6 +89,7 @@ fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> Hist
     HistoryEntry {
         attempt: attempt(stream, outcome, path),
         output_exists: exists,
+        may_be_its_render: true,
     }
 }
 
@@ -106,6 +110,135 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
         Some(("E:/out/hud.mov".to_string(), Some(7)))
     );
     assert_eq!(last_finished_output(&history, "other"), None);
+}
+
+/// #2365: a finished render that can't be of the take as it is now is another
+/// recording's at the same path, never this one's; an older one that can be
+/// still counts.
+#[test]
+fn a_render_of_another_take_at_the_same_path_does_not_count() {
+    let mut other = entry("all", RenderOutcome::Finished, "E:/out/other.mov", true);
+    other.may_be_its_render = false;
+    let own = entry("all", RenderOutcome::Finished, "E:/out/own.mov", true);
+    assert_eq!(
+        last_finished_output(std::slice::from_ref(&other), "all"),
+        None
+    );
+    assert_eq!(
+        last_finished_output(&[own, other], "all"),
+        Some(("E:/out/own.mov".to_string(), Some(7)))
+    );
+}
+
+/// A take whose finished render's video had 7 bytes (`attempt`), and that
+/// video's path.
+fn take_rendered_to(scratch: &crate::test_support::Scratch, video: &str) -> (String, PathBuf) {
+    use native::hlcr::take_meta::{self, SessionMeta};
+    let take = scratch.path().join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let video = scratch.path().join(video);
+    let mut meta = SessionMeta::new("s", 300);
+    meta.renders = vec![attempt(
+        "all",
+        RenderOutcome::Finished,
+        &video.to_string_lossy(),
+    )];
+    take_meta::write(&take, &meta).unwrap();
+    (take.to_string_lossy().into_owned(), video)
+}
+
+/// What a scan of `take` stages as its finished video.
+fn staged_video(take: &str) -> Option<(String, Option<u64>)> {
+    let history = history_for(take, &mut CloudCheck::new());
+    assert_eq!(history.len(), 1);
+    last_finished_output(&history, "all")
+}
+
+#[test]
+fn a_video_that_took_an_old_ones_name_does_not_stage_the_old_take_as_finished() {
+    use native::hlcr::clip_id::stream_tag::write_stream_tag;
+    let scratch = crate::test_support::Scratch::new("render_name_taken");
+    let (take, video) = take_rendered_to(&scratch, "clip.mov");
+    std::fs::write(&video, b"another video").unwrap();
+    assert_eq!(staged_video(&take), None);
+    std::fs::write(&video, b"7 bytes").unwrap();
+    let there = Some((video.to_string_lossy().into_owned(), Some(7)));
+    assert_eq!(staged_video(&take), there);
+    // The size alone can't tell two uncompressed videos of one length apart.
+    write_stream_tag(&video, "v1/s/other/99/all").unwrap();
+    assert_eq!(staged_video(&take), None);
+}
+
+#[test]
+fn a_recovered_row_whose_name_was_taken_has_no_video() {
+    let scratch = crate::test_support::Scratch::new("render_recover_name_taken");
+    let (take, video) = take_rendered_to(&scratch, "clip.mov");
+    let mut saved = autosave_job("old", AutosaveJobStatus::Completed, true);
+    saved.take_folder = take;
+    saved.output_path = video.to_string_lossy().into_owned();
+    let mut no_history = saved.clone();
+    no_history.take_folder = "Z:/no-such-takes/gone".to_string();
+    let session = session(vec![saved, no_history]);
+    let recovered = || -> Vec<_> {
+        recovered_jobs(&session)
+            .into_iter()
+            .map(|job| (job.status, job.output_path, job.output_size_bytes))
+            .collect()
+    };
+    let row = |path: &Path, size| {
+        let path = path.to_string_lossy().into_owned();
+        ("Finished".to_string(), path, size)
+    };
+    std::fs::write(&video, b"another video").unwrap();
+    assert_eq!(
+        recovered(),
+        [row(Path::new(""), None), row(&video, Some(13))]
+    );
+    std::fs::write(&video, b"7 bytes").unwrap();
+    assert_eq!(recovered(), [row(&video, Some(7)), row(&video, Some(7))]);
+    // Nothing took its name: the video's drive may only be unplugged.
+    std::fs::remove_file(&video).unwrap();
+    assert_eq!(recovered(), [row(&video, None), row(&video, None)]);
+}
+
+#[test]
+fn a_finished_row_loses_the_name_a_new_render_took() {
+    let row = |id: &str, path: &str, start: u64| {
+        let mut job = ended_job(10, None, false);
+        job.id = id.to_string();
+        job.status = "Finished".to_string();
+        job.output_path = path.to_string();
+        let mut past = entry("all", RenderOutcome::Finished, path, true);
+        past.attempt.started_unix_ms = start;
+        job.history = vec![past];
+        job
+    };
+    // Row 1 is rendered again, after its own video went; row 3's path is the
+    // same one from an export folder saved with the other slash.
+    let mut jobs = vec![
+        row("0", "E:/out/clip.mov", 1),
+        row("1", "E:/out/CLIP.mov", 2),
+        row("2", "E:/out/other.mov", 3),
+        row("3", "E:\\out/clip.mov", 4),
+    ];
+    give_video(&mut jobs, "1", "E:/out/CLIP.mov".to_string(), Some(20));
+    let videos: Vec<_> = jobs
+        .iter()
+        .map(|j| (j.output_path.as_str(), j.output_size_bytes))
+        .collect();
+    let other_size = ended_job(10, None, false).output_size_bytes;
+    assert_eq!(
+        videos,
+        [
+            ("", None),
+            ("E:/out/CLIP.mov", Some(20)),
+            ("E:/out/other.mov", other_size),
+            ("", None)
+        ]
+    );
+    assert!(jobs.iter().all(|j| j.status == "Finished"));
+    let there: Vec<_> = jobs.iter().map(|j| j.history[0].output_exists).collect();
+    assert_eq!(there, [false, false, true, false]);
 }
 
 #[test]
@@ -186,11 +319,13 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
 }
 
 /// #1918 review: the footer and the room made before a batch copy the rows
-/// out with `takes_in`, which hands each its Render Settings rate (`fps`),
-/// never the row's `take_fps`, so `native` decides the rate the render
-/// reads at. A finished row needs no room.
+/// out with `takes_in`, which hands each the rate its render is given
+/// (`render_rate`: the batch's when known, else Render Settings'), so both
+/// are worked out for the frames the render reads. A take whose own file
+/// has a rate is still read at that one, which `native` decides
+/// (`take_meta::render_fps`). A finished row needs no room.
 #[test]
-fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
+fn takes_in_hands_each_row_the_rate_its_render_is_given() {
     let manager = RenderManager::new();
     let mut rendering = ended_job(100, Some(60), false);
     rendering.fps = 300;
@@ -199,7 +334,7 @@ fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
     *lock_or_recover(&manager.jobs) = vec![rendering, finished];
     let takes = manager.takes_in(&["Queued", "Rendering"]);
     assert_eq!(takes.len(), 1, "a finished row needs no room");
-    assert_eq!(takes[0].fps, 300, "Render Settings' rate, not the batch's");
+    assert_eq!(takes[0].fps, 60, "the batch's rate, not Render Settings'");
 }
 
 /// Segment room is only planned for when the setting is on and an
@@ -215,8 +350,8 @@ fn segment_room_is_planned_only_with_the_setting_on_and_a_short_enough_folder() 
     assert_eq!(PieceRoom::for_batch(true, &[long]), PieceRoom::ClipAlone);
 }
 
-/// A job started after "Resumable renders" was changed mid-batch renders
-/// with the new value, like the export folders (#1430).
+/// A job started after "Resumable renders" or "Colours" (#2128) was changed
+/// mid-batch renders with the new value, like the export folders (#1430).
 #[test]
 fn a_job_started_after_the_setting_changes_gets_the_new_value() {
     let manager = RenderManager::new();
@@ -231,13 +366,19 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
         thread_share: 1,
         clip_tag: None,
         resumable: handles.resumable.is_on(),
+        colours: handles.colours.now(),
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
     };
     let config = RenderConfig::default();
-    assert!(job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
+    let before = job_config(&config, &jobs[0], per_job(&handles));
+    assert!(before.resumable_renders);
+    assert_eq!(before.colours, RenderColours::Untagged);
     manager.resumable().saved(false);
-    assert!(!job_config(&config, &jobs[0], per_job(&handles)).resumable_renders);
+    manager.colours().saved("bt709");
+    let after = job_config(&config, &jobs[0], per_job(&handles));
+    assert!(!after.resumable_renders);
+    assert_eq!(after.colours, RenderColours::Bt709);
     assert!(
         config.resumable_renders,
         "the batch's own config is not what decides"
@@ -262,6 +403,7 @@ fn a_started_job_follows_the_schedulers_thread_share() {
             thread_share: 3,
             clip_tag: None,
             resumable: true,
+            colours: RenderColours::Untagged,
             live_thread_share: live.clone(),
             segment_runners: Default::default(),
         },
@@ -454,6 +596,62 @@ fn start_after_a_retry_of_a_finished_batch_writes_the_recovery_file() {
     let on_disk = saved(&path);
     assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Completed);
     assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+}
+
+/// A second Reset click that lands once the scheduler started the row: put
+/// back to Queued, a second FFmpeg would render the take beside the first,
+/// which nothing could cancel any more.
+#[test]
+fn a_reset_leaves_a_row_that_is_rendering_alone() {
+    let (manager, _dir, path) = recovered_manager("rm_reset_rendering");
+    set_status(&manager, 'a', "Rendering");
+    set_status(&manager, 'b', "Error");
+    let a = id_of(&manager, 'a');
+    let running = manager.reset_ended_rows(&path, |j| j.id == a);
+    assert_eq!(running, Ok(vec![]));
+    assert_eq!(lock_or_recover(&manager.jobs)[0].status, "Rendering");
+    let all = manager.reset_ended_rows(&path, |_| true);
+    assert_eq!(all, Ok(vec!["Error".to_string()]));
+}
+
+/// A render sends its Finished status a moment before the update that records
+/// its video: a batch ended in between would lose the video from the project
+/// and the take's history.
+#[test]
+fn a_batch_waits_for_the_last_renders_end_to_be_recorded() {
+    let (manager, _dir, path) = recovered_manager("rm_end_recorded");
+    set_status(&manager, 'a', "Finished");
+    set_status(&manager, 'b', "Finished");
+    lock_or_recover(&manager.jobs)[1].begin_attempt(5_000);
+    assert!(!manager.handles().end_batch_if_idle(&path));
+    lock_or_recover(&manager.jobs)[1].current_attempt = None;
+    assert!(manager.handles().end_batch_if_idle(&path));
+}
+
+/// The NVENC session error says to lower Max Concurrent Renders and retry:
+/// the Start after it runs the number Settings has now, not the last scan's.
+#[test]
+fn a_start_runs_as_many_renders_at_once_as_settings_has_now() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once");
+    let at_once = || {
+        let (config, _) = start_config_of(&manager).expect("starts");
+        config.max_concurrent_renders
+    };
+    assert_eq!(at_once(), 3, "the batch's own until Settings load");
+    manager.renders_at_once().saved(2);
+    assert_eq!(at_once(), 2);
+}
+
+/// The scheduler's passes read the number through its handles: one saved
+/// after Start took them reaches the batch that is running.
+#[test]
+fn a_running_batch_follows_a_number_saved_after_it_started() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once_running");
+    let (config, _) = start_config_of(&manager).expect("starts");
+    let handles = manager.handles();
+    assert_eq!(handles.batch_renders(&config), 3);
+    manager.renders_at_once().saved(1);
+    assert_eq!(handles.batch_renders(&config), 1);
 }
 
 #[test]
@@ -739,9 +937,9 @@ fn a_failed_row_reset_before_the_recovered_batch_starts_is_queued_after_a_crash(
     assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(2));
 }
 
-/// A scan of takes all rendered before holds a file with nothing left to
-/// render, which the next start doesn't offer; no render was started, so a
-/// Retry alone doesn't change that.
+/// A scan into a recovered batch whose takes were all rendered before leaves a
+/// file with nothing left to render, which the next start doesn't offer; no
+/// render was started, so a Retry alone doesn't change that.
 #[test]
 fn a_retry_with_nothing_left_to_render_in_the_file_offers_no_recovery() {
     let (manager, _dir, path) = recovered_manager_of(
@@ -816,11 +1014,11 @@ fn the_file_is_written_through_a_temp_file_that_does_not_stay() {
     assert_eq!(saved(&path).jobs.len(), 2);
 }
 
-/// #1658: the scheduler's follower, from the manager's own handle (what
-/// `save_settings` updates), puts a path picked mid-batch into the config
-/// every job of the next pass is built from, and a Retry'd job runs it.
-#[test]
-fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
+/// #1658: the batch's follower, from the manager's own handle (what
+/// `save_settings` updates), puts a path picked mid-batch into the config of
+/// each job that starts after it, a Retry'd one included.
+#[tokio::test]
+async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     let manager = RenderManager::new();
     manager.ffmpeg().saved(&None);
     let jobs = recovered_jobs(&session(vec![autosave_job(
@@ -832,27 +1030,50 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         ffmpeg_path: "ffmpeg".to_string(),
         ..RenderConfig::default()
     };
-    let (mut config, mut follower, _) = manager.ffmpeg().start_blocking(queued);
-    let per_job = || PerJob {
-        export_directories: Vec::new(),
-        thread_share: 1,
-        clip_tag: None,
-        resumable: true,
-        live_thread_share: Default::default(),
-        segment_runners: Default::default(),
+    let (config, ffmpeg, _) = manager.ffmpeg().start_blocking(queued);
+    let started_now = async || {
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            colours: RenderColours::Untagged,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        let mut started = job_config(&config, &jobs[0], per_job);
+        let never = AtomicBool::new(false);
+        assert!(ffmpeg.apply_logged(&|_| {}, &never, &mut started).await);
+        started.ffmpeg_path
     };
-    assert!(follower.apply(&mut config).is_none());
-    assert_eq!(
-        job_config(&config, &jobs[0], per_job()).ffmpeg_path,
-        "ffmpeg"
-    );
+    let before = started_now().await;
+    assert_eq!(before, config.ffmpeg_path);
     let picked = std::env::current_exe()
         .unwrap()
         .to_string_lossy()
         .into_owned();
     manager.ffmpeg().saved(&Some(picked.clone()));
-    assert!(follower.apply(&mut config).is_some());
-    assert_eq!(job_config(&config, &jobs[0], per_job()).ffmpeg_path, picked);
+    assert_eq!(started_now().await, picked);
+}
+
+/// A render cancelled while its FFmpeg is looked for ends as one cancelled
+/// later does: the status first, then exactly one `Finished` (#2455).
+#[test]
+fn a_render_cancelled_before_it_begins_ends_cancelled() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    send_cancelled(&tx, "7".to_string());
+    drop(tx);
+    let updates: Vec<RenderUpdate> = rx.iter().collect();
+    assert!(
+        matches!(
+            &updates[..],
+            [
+                RenderUpdate::Status(status_of, status),
+                RenderUpdate::Finished(ended, false, Some(_)),
+            ] if status_of == "7" && status == "Cancelled" && ended == "7"
+        ),
+        "{updates:?}"
+    );
 }
 
 /// #1658, #1689: the settings line looks at no file, so a save of a path on a
@@ -966,6 +1187,15 @@ fn a_take_with_no_frame_count_has_no_footage() {
         ended_render_stats(&ended_job(0, Some(300), false), true, Some(1)).footage_ms,
         None
     );
+}
+
+/// A take that grew after its scan logs the footage that was rendered.
+#[test]
+fn a_take_counted_again_logs_all_its_footage() {
+    let jobs = Mutex::new(vec![ended_job(300, Some(300), false)]);
+    note_frames(&jobs, "1", 3000);
+    let stats = ended_render_stats(&lock_or_recover(&jobs)[0], true, Some(1));
+    assert_eq!(stats.footage_ms, Some(10_000));
 }
 
 /// #2006: only the renderer knows it kept segments, so a render it reports
@@ -1404,10 +1634,20 @@ fn new_take(folder: &str) -> ScannedTake {
         history: Vec::new(),
         finished_output: None,
         take_fps: None,
+        recorded_unix_ms: None,
     }
 }
 
 fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSummary, String> {
+    merge_take(manager, path, "Z:/new-take-c")
+}
+
+/// A scan that finds the take at `folder`, as `queue_render_batch` merges it.
+fn merge_take(
+    manager: &RenderManager,
+    path: &Path,
+    folder: &str,
+) -> Result<ScanMergeSummary, String> {
     let settings = NewJobSettings {
         codec: RenderCodec::from_str_id("prores"),
         custom_codec_args: String::new(),
@@ -1416,13 +1656,235 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
     manager
         .merge_into_list(
             path,
-            vec![new_take("Z:/new-take-c")],
+            vec![new_take(folder)],
             &HashSet::new(),
             &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
         )
         .map(|(summary, _)| summary)
+}
+
+// ── A scan with no batch writes no recovery file (#2356) ─────────────────────
+
+/// A fresh manager with a recovery file path in a fresh folder, nothing on it.
+fn fresh_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join(".render_autosave.json");
+    (RenderManager::new(), dir, path)
+}
+
+/// A scan merged in, and the config the scan command keeps for the next Start.
+fn scan_as_the_command_does(manager: &RenderManager, path: &Path, folder: &str) {
+    merge_take(manager, path, folder).expect("merged");
+    *lock_or_recover(&manager.last_config) = Some(RenderConfig::default());
+}
+
+#[test]
+fn closing_after_a_scan_with_no_batch_offers_no_recovery() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_only");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    assert!(
+        !path.exists(),
+        "no batch ran, so there is nothing to recover"
+    );
+    assert!(lock_or_recover(&manager.render_session).is_none());
+    assert!(RenderManager::new().recovery_offer_in(&path).is_none());
+}
+
+#[test]
+fn a_row_removed_after_a_scan_with_no_batch_makes_no_recovery_file() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_then_remove");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-d");
+    lock_or_recover(&manager.jobs).retain(|j| !j.clip.take_folder.ends_with('d'));
+    manager.sync_idle_autosave_to(&path);
+    assert!(!path.exists(), "a Queued row left by a scan is no batch");
+}
+
+#[test]
+fn a_scan_during_a_batch_puts_its_new_row_in_the_recovery_file() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_while_rendering");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    start(&manager, &path).expect("starts");
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    let on_disk = saved(&path);
+    assert_eq!(
+        status_of(&on_disk, "new-take-c"),
+        AutosaveJobStatus::Pending
+    );
+    assert_eq!(
+        status_of(&on_disk, "new-take-d"),
+        AutosaveJobStatus::Pending
+    );
+}
+
+#[test]
+fn a_recovered_batch_scanned_before_its_start_is_still_offered() {
+    let (manager, _dir, path) = recovered_manager("rm_2356_recovered_then_scan");
+    merge_new_take(&manager, &path).expect("merged");
+    let offer = RenderManager::new()
+        .recovery_offer_in(&path)
+        .expect("the recovered batch is still offered");
+    assert_eq!((offer.pending_count, offer.completed_count), (2, 1));
+    assert_eq!(
+        status_of(&saved(&path), "new-take-c"),
+        AutosaveJobStatus::Pending
+    );
+}
+
+/// A fresh manager beside the recovery file an earlier run left when it
+/// crashed mid-batch: `a` rendered, `b` still to render. Nothing recovered.
+fn crashed_run_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let (manager, dir, path) = fresh_manager(tag);
+    let crashed = session(vec![
+        autosave_job("a", AutosaveJobStatus::Completed, true),
+        autosave_job("b", AutosaveJobStatus::Pending, true),
+    ]);
+    std::fs::write(&path, serde_json::to_string(&crashed).unwrap()).unwrap();
+    (manager, dir, path)
+}
+
+/// What the next start offers, as (pending, completed).
+fn offered_counts(path: &Path) -> Option<(usize, usize)> {
+    next_start_offer(path).map(|o| (o.pending_count, o.completed_count))
+}
+
+#[test]
+fn a_scan_with_no_batch_leaves_an_earlier_runs_recovery_file_as_it_was() {
+    // Before #2356 the scan replaced a crashed batch's file with its own
+    // rows, so that batch was never offered.
+    let (manager, _dir, path) = crashed_run_manager("rm_2356_crashed_then_scan");
+    let before = std::fs::read_to_string(&path).unwrap();
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    assert!(
+        !saved(&path)
+            .jobs
+            .iter()
+            .any(|j| j.take_folder.ends_with("new-take-c")),
+        "the scanned row is no part of the crashed batch"
+    );
+    assert_eq!(offered_counts(&path), Some((1, 1)));
+}
+
+#[test]
+fn cancelling_a_scans_only_row_keeps_an_earlier_runs_recovery_file() {
+    // A scan before the start-up prompt showed, then a Cancel of its row:
+    // the crashed batch's file isn't this process's to delete (#2356).
+    let (manager, _dir, path) = crashed_run_manager("rm_2356_crashed_scan_cancel");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let (cancelled, _) = manager.cancel_rows_to(&path, |j| j.clip.take_folder.ends_with('c'));
+    assert_eq!(cancelled, 1);
+    assert_eq!(offered_counts(&path), Some((1, 1)));
+}
+
+#[test]
+fn removing_a_scans_only_row_keeps_an_earlier_runs_recovery_file() {
+    // As above with Remove, which empties the list: `remove_render_job`'s
+    // own steps.
+    let (manager, _dir, path) = crashed_run_manager("rm_2356_crashed_scan_remove");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        assert_eq!(
+            manager.remove_rows(&mut jobs, |j| j.clip.take_folder.ends_with('c')),
+            1
+        );
+    }
+    settle_batch_state_to(&manager, &path);
+    assert!(lock_or_recover(&manager.jobs).is_empty());
+    assert!(lock_or_recover(&manager.last_config).is_none());
+    assert_eq!(offered_counts(&path), Some((1, 1)));
+}
+
+#[test]
+fn removing_a_held_batchs_last_row_still_removes_its_file() {
+    // The other side of the two tests above: the file of a batch this
+    // process holds goes when its rows do.
+    let (manager, _dir, path) = recovered_manager("rm_2356_recovered_remove_all");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        manager.remove_rows(&mut jobs, |_| true);
+    }
+    settle_batch_state_to(&manager, &path);
+    assert!(!path.exists());
+    assert!(lock_or_recover(&manager.render_session).is_none());
+}
+
+#[test]
+fn a_scan_while_a_start_checks_ffmpeg_writes_no_file_if_that_start_is_refused() {
+    // The claim holds the run before the FFmpeg check commits it. A scan
+    // then isn't into a running batch: had it written the file, the refused
+    // Start would leave a batch that never ran to be offered (#2356).
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_during_check");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let StartClaim::Run(..) = manager.claim_start(false).expect("claims") else {
+        unreachable!("a plain Start never hands off");
+    };
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    assert!(!path.exists(), "the Start may still be refused");
+    assert_eq!(manager.release_start(), None);
+    assert!(!path.exists());
+    assert_eq!(offered_counts(&path), None);
+}
+
+#[test]
+fn a_scan_while_a_start_checks_ffmpeg_is_in_the_file_once_that_start_commits() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_during_check_commit");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let StartClaim::Run(config, _) = manager.claim_start(false).expect("claims") else {
+        unreachable!("a plain Start never hands off");
+    };
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    assert_eq!(manager.commit_start(), None);
+    manager.write_start_autosave_to(&path, &config);
+    let on_disk = saved(&path);
+    assert_eq!(
+        status_of(&on_disk, "new-take-c"),
+        AutosaveJobStatus::Pending
+    );
+    assert_eq!(
+        status_of(&on_disk, "new-take-d"),
+        AutosaveJobStatus::Pending
+    );
+}
+
+#[test]
+fn a_recovery_puts_back_its_rows_and_its_session_in_one_jobs_lock() {
+    // A scan beside Recover (render_pane.js lets one run) takes the jobs
+    // lock and reads the session: it must never find the recovered rows
+    // without their session, or it leaves them out of the file (#2356).
+    // With the session lock held here, a recovery stops at it; by then it
+    // must hold the jobs lock, not have put the rows back without it.
+    let dir = crate::test_support::Scratch::new("rm_2356_recover_one_lock");
+    let path = dir.path().join(".render_autosave.json");
+    let saved_batch = session(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]);
+    std::fs::write(&path, serde_json::to_string(&saved_batch).unwrap()).unwrap();
+    let manager = RenderManager::new();
+    std::thread::scope(|scope| {
+        let session_held = lock_or_recover(&manager.render_session);
+        let recovering = scope.spawn(|| manager.recover_from(&path, &settings()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match manager.jobs.try_lock() {
+                Err(std::sync::TryLockError::WouldBlock) => break,
+                Ok(jobs) => assert!(
+                    jobs.is_empty(),
+                    "the recovered rows are in the list while their session isn't held"
+                ),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("jobs lock poisoned"),
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recovery never took the jobs lock"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        drop(session_held);
+        assert_eq!(recovering.join().unwrap().unwrap().len(), 1);
+    });
+    assert!(lock_or_recover(&manager.render_session).is_some());
 }
 
 #[test]
@@ -2044,6 +2506,33 @@ fn an_avi_take_with_the_batchs_rate_logs_its_footage() {
     );
 }
 
+/// The attempt in progress says its video stops short, so the row and the
+/// take's file do; an earlier render of the take stays as it was.
+#[test]
+fn a_video_that_stops_short_is_noted_on_the_render_in_progress() {
+    let mut job = ended_job(120, Some(60), false);
+    let mut now = entry("all", RenderOutcome::Started, "", false);
+    now.attempt.started_unix_ms = 2;
+    let mut before = entry("all", RenderOutcome::Finished, "E:/out/a.mov", true);
+    before.attempt.started_unix_ms = 1;
+    job.history = vec![before, now];
+    job.current_attempt = Some(2);
+    let id = job.id.clone();
+    let jobs = Mutex::new(vec![job]);
+    let short = native::hlcr::take_meta::StopsShort {
+        frames: 70,
+        of: 120,
+    };
+    note_stops_short(&jobs, "another row", short);
+    note_stops_short(&jobs, &id, short);
+    let noted: Vec<_> = jobs.lock().unwrap()[0]
+        .history
+        .iter()
+        .map(|h| h.attempt.stops_short)
+        .collect();
+    assert_eq!(noted, [None, Some(short)]);
+}
+
 /// #2006: the renderer's report marks its own row only.
 #[test]
 fn a_resumed_report_marks_only_its_own_row() {
@@ -2093,6 +2582,33 @@ fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
         "{}",
         job.to_view().settings_summary
     );
+}
+
+/// The row says it reads the frames as captured, so its render does: a take
+/// whose file has no rate yet is not read at Render Settings' Source FPS. The
+/// room made for it is worked out at the same rate.
+#[test]
+fn a_take_with_only_its_batchs_rate_renders_at_it() {
+    let rate_of = |take_fps| {
+        let mut job = ended_job(3000, take_fps, false);
+        job.fps = 300;
+        let manager = RenderManager::new();
+        lock_or_recover(&manager.jobs).push(job.clone());
+        let room_rate = manager.takes_in(&["Rendering"])[0].fps;
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            colours: RenderColours::Untagged,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        let render_rate = job_config(&RenderConfig::default(), &job, per_job).fps;
+        (render_rate, room_rate)
+    };
+    assert_eq!(rate_of(Some(120)), (120, 120));
+    assert_eq!(rate_of(None), (300, 300));
 }
 
 /// #2010: the batch's rate goes into the recovery file and comes back out

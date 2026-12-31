@@ -10,6 +10,8 @@ const { CAPTURE, CFG, FINISH, HIGHLIGHTS, RENDER } = STRINGS;
 describe('where a message says a setting is', () => {
   it.each([
     ['the game’s paths', CAPTURE.PATHS_MISSING_WARNING, 'hlae.exe in Settings, under Game (marked in red)'],
+    // messages/capture.rs, `hook_dll_missing_for`, a build made from source.
+    ['the hook DLL', "DoD Studio's hook DLL, hooks.dll, isn't in D:/repo, and more. Build it, then pick it in Configuration > Paths > GoldSrc Hooks DLL.", 'pick it in Settings, under Advanced > Hook DLL.'],
     ['the FFmpeg row', STRINGS.BATCH_CATCH_UP.noVideo(1), '(the HLAE FFmpeg row in Settings, under Game)'],
     ['a capture folder', CAPTURE.NO_CAPTURE_OUTPUT_DIR, 'folder in Settings, under Where files go first.'],
     ['an export folder', FINISH.SKIPPED_NO_EXPORT_DIR, 'folder in Settings, under Where files go first.'],
@@ -24,6 +26,14 @@ describe('where a message says a setting is', () => {
     ['a tab in brackets', CFG.FILTERED_ADVICE, 'Seek Between Clips (Settings, under Advanced) is off'],
     ['a setting by its tab', CFG.SETTING_FOR_CVAR.r_decals, 'Settings, Advanced → Flush Decals Between Clips'],
     ['Configuration alone', STRINGS.MAPS.NO_GAME_PATH, 'path in Settings to check'],
+    ['the button to the renders', FINISH.VIEW_IN_RENDER_TAB, 'View in Clips'],
+    ['the clips that failed', FINISH.doneSummary(3, 1, 0), 'see the Clips page.'],
+    ['the takes to render by hand', FINISH.SKIPPED_CANCELLED, 'Render the takes from the Clips page if'],
+    ['the failed rows', STRINGS.FINISH_NEEDS.toast({ failedRows: true, ffmpeg: true }, 1), 'the failed rows in the Clips page\'s Render list, press'],
+    ['the new takes', STRINGS.FINISH_NEEDS.toast({ ffmpeg: true }, 1), 'Start Render Batch in the Clips page\'s Render list.'],
+    ['clips to keep as recorded', STRINGS.FINISH_NEEDS.toast({ copy: true, folder: true }, 1), 'Scan for Takes in the Clips page\'s Render list, tick Skip'],
+    // The backend's own (messages.rs, take_not_listed).
+    ['a take that is no longer listed', "D:\\captures\\take0001 isn't in the Render tab's list, so it was not deleted", "isn't in the Clips page's Render list, so it"],
     ['the players', STRINGS.PLAYERS.POV_OWN_SPRAY_RETIRED, 'Change it in Players and sprays.'],
   ])('%s: the Settings page’s section in the new look, as written in today’s', (_, text, part) => {
     look(true);
@@ -46,7 +56,7 @@ describe('where a message says a setting is', () => {
     expect(texts.length).toBeGreaterThan(1000);
     // Titles of today's own panels and tabs, which the new look doesn't show.
     const todays = [HIGHLIGHTS.SUBTAB_CONFIGURATION, STRINGS.CAPTURE_CONFIG.PANEL_TITLE, RENDER.TABLE_HEADER_SETTINGS_TITLE];
-    const old = /\bConfiguration\b|(Paths|Destinations|Pipeline|Commands|Timing|Output Format|Render Output|Players)('s| tab)\b/;
+    const old = /\bConfiguration\b|(Paths|Destinations|Pipeline|Commands|Timing|Output Format|Render Output|Render|Players)('s| tab)\b/;
     expect(texts.filter((text) => !todays.includes(text) && old.test(placesNow(text)))).toEqual([]);
   });
 });

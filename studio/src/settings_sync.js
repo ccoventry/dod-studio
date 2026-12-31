@@ -23,6 +23,7 @@ import { getTakeCleanupSetting, setTakeCleanupSetting } from './take_cleanup.js'
 import { getRenderWhileCapturing, setRenderWhileCapturing } from './render_while_capturing.js';
 import { readWindowsDriveKeepFree, applyWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { readResumableRenders, applyResumableRenders } from './resumable_renders_setting.js';
+import { readRenderColours, applyRenderColours } from './render_colours_setting.js';
 import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
@@ -35,6 +36,11 @@ import { savedDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js
 import { getKeptJsonProjects, setKeptJsonProjects } from './project_convert.js';
 import { getPinnedReviewed, setPinnedReviewed } from './pinned_review.js';
 import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
+
+// "Max Concurrent Renders" as last loaded or saved. Its box saves on every
+// keystroke and a running batch follows the save, so a box emptied to type
+// another number keeps this one: a default could start or stop a render.
+let rendersAtOnce = 2;
 
 /**
  * @param {object} app  What this needs from main.js: getState() the lists the
@@ -120,6 +126,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const notifyUpdates = document.querySelector('#config-notify-updates')?.checked ?? true;
     const updateChannel = selectValueKeeping(document.querySelector('#config-update-channel'), 'stable');
     const autoCheckUpdates = document.querySelector('#config-auto-check-updates')?.checked ?? true;
+    const autoCheckHlae = document.querySelector('#config-auto-check-hlae')?.checked ?? null;
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
     const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
@@ -135,7 +142,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const renderCodec = selectValueKeeping(document.querySelector('#render-codec-select'), 'prores_422');
     const renderCustomCodecArgs = document.querySelector('#render-custom-codec-input')?.value || '';
     const renderFps = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
-    const renderMaxConcurrent = parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2;
+    rendersAtOnce = numberField('#render-max-concurrent-input', rendersAtOnce, { integer: true, positive: true });
     const scanWorkers = state.scanWorkers;
     // "When a batch finishes" (#440). Off unless the select says otherwise.
     const finishClipsAfterBatch = document.querySelector('#config-finish-clips')?.value === 'finish';
@@ -190,6 +197,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       notify_updates: notifyUpdates,
       update_channel: updateChannel,
       auto_check_updates: autoCheckUpdates,
+      auto_check_hlae: autoCheckHlae,
       clip_name_template: getClipNameTemplate(),
       demo_rename_pov_template: getDemoRenameTemplates().pov,
       demo_rename_hltv_template: getDemoRenameTemplates().hltv,
@@ -214,7 +222,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       render_codec: renderCodec,
       render_custom_codec_args: renderCustomCodecArgs,
       render_fps: renderFps,
-      render_max_concurrent: renderMaxConcurrent,
+      render_max_concurrent: rendersAtOnce,
       render_presets: getRenderPresets(),
       scan_workers: scanWorkers,
       render_export_dirs: state.renderExportDirs,
@@ -238,6 +246,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       // "Keep free on the Windows drive" (#1430).
       windows_drive_keep_free_gb: readWindowsDriveKeepFree(),
       render_resumable: readResumableRenders(),
+      render_colours: readRenderColours(),
       new_ui: readNewUi(),
       ...rescanOfferSettings(),
     };
@@ -400,6 +409,10 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setSelectKeeping(document.querySelector('#config-update-channel'), settings.update_channel || 'stable', 'stable');
   const autoCheckUpdatesEl = document.querySelector('#config-auto-check-updates');
   if (autoCheckUpdatesEl) autoCheckUpdatesEl.checked = settings.auto_check_updates !== false;
+  // A settings file from before this box follows the one above, so someone
+  // who turned Studio's own checks off isn't given a new one (#1492).
+  const autoCheckHlaeEl = document.querySelector('#config-auto-check-hlae');
+  if (autoCheckHlaeEl) autoCheckHlaeEl.checked = settings.auto_check_hlae ?? settings.auto_check_updates !== false;
   applyDemOpenTarget(settings.dem_open_target);
   setKeptJsonProjects(settings.kept_json_projects);
   setClipNameTemplate(settings.clip_name_template);
@@ -446,6 +459,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     if (inputEl) inputEl.value = settings.render_fps;
   }
   if (settings.render_max_concurrent) {
+    rendersAtOnce = settings.render_max_concurrent;
     const inputEl = document.querySelector('#render-max-concurrent-input');
     if (inputEl) inputEl.value = settings.render_max_concurrent;
   }
@@ -469,6 +483,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
+  applyRenderColours(settings.render_colours);
   applyNewUi(settings.new_ui);
   applySetupUseSettings(settings);
 }

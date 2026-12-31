@@ -1,5 +1,6 @@
 use crate::capture_manager::CustomCommandPayload;
 use crate::settings_migrations::MIGRATIONS;
+use native::hlcr::config::RenderColours;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -241,6 +242,12 @@ pub struct AppSettings {
     /// settings file from before it, as `resumable_renders_setting.js`.
     #[serde(default = "default_true")]
     pub render_resumable: bool,
+    /// Configuration > Render's "Colours" (#2128), a `RenderColours` id, read
+    /// as each render starts. A fresh install starts on BT.709. A settings
+    /// file from before it keeps the old output, so a project in progress
+    /// stays matched until the user switches.
+    #[serde(default = "colours_before_the_choice")]
+    pub render_colours: String,
     /// Named render setups (#108), applied from Configuration > Render
     /// Output. Each carries a codec, its custom args, source FPS and
     /// concurrency; the frontend owns the shape (`render_presets.js`).
@@ -271,11 +278,17 @@ pub struct AppSettings {
     #[serde(default = "default_notify_updates")]
     pub notify_updates: bool,
     /// Which release channel `check_for_update` polls: `"stable"` (built from
-    /// `main`) or `"experimental"` (built from `dev`, on-demand). See issue #133.
+    /// `main`) or `"experimental"` (`dev` or a release branch, on demand). See #133.
     #[serde(default = "default_update_channel")]
     pub update_channel: String,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    /// Whether Studio looks once a day for a newer HLAE (#1492). `None` in a
+    /// file from before the setting: the Setup page then goes by
+    /// `auto_check_updates`, so someone who turned Studio's own checks off
+    /// isn't given a new one.
+    #[serde(default)]
+    pub auto_check_hlae: Option<bool>,
     /// "When a batch finishes" (#440): `true` queues and starts a Render
     /// Studio job for every take the batch verified, so each clip ends up as
     /// one video with audio in the export folder without a Render tab visit.
@@ -585,6 +598,9 @@ fn default_scan_include_subfolders() -> bool {
 pub(crate) fn default_keep_game_behind() -> bool {
     true
 }
+pub(crate) fn colours_before_the_choice() -> String {
+    RenderColours::Untagged.to_str_id().to_string()
+}
 /// An OBS take already is a finished file with its audio in it, so the
 /// default finish is a plain copy (`RenderCodec::SourceCopy`).
 fn default_finish_codec_obs() -> String {
@@ -681,6 +697,8 @@ impl Default for AppSettings {
             render_fps: default_render_fps(),
             render_max_concurrent: default_render_max_concurrent(),
             render_resumable: true,
+            // On a fresh install only: see the field.
+            render_colours: RenderColours::Bt709.to_str_id().to_string(),
             render_presets: Vec::new(),
             scan_workers: default_scan_workers(),
             render_export_dirs: Vec::new(),
@@ -693,6 +711,7 @@ impl Default for AppSettings {
             notify_updates: default_notify_updates(),
             update_channel: default_update_channel(),
             auto_check_updates: default_auto_check_updates(),
+            auto_check_hlae: None,
             // On for a fresh install only: see the field.
             finish_clips_after_batch: true,
             finish_codec_obs: default_finish_codec_obs(),

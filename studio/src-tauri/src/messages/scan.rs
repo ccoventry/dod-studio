@@ -2,6 +2,7 @@
 // Activity-log lines of the demo scan and the demo cache (`scan_manager.rs`,
 // `demo_cache_cmd.rs`) (#237).
 
+use crate::scan_manager::ScanCap;
 use native::utils::plural::counted;
 use std::fmt::Display;
 
@@ -83,6 +84,27 @@ pub fn cache_demos_done(
     )
 }
 
+/// The activity log's line when a folder scan hit its bounds (#531).
+pub fn stopped_short(cap: &ScanCap) -> String {
+    let mut parts = Vec::new();
+    if cap.depth {
+        parts.push(format!(
+            "folders more than {} levels down were not read",
+            cap.max_depth
+        ));
+    }
+    if cap.entries {
+        parts.push(format!(
+            "the folder walk stopped after {} files and folders",
+            cap.max_entries
+        ));
+    }
+    format!(
+        "Scan: some demos may be missing: {}. Pick a folder further down to scan the rest.",
+        parts.join("; ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +150,19 @@ mod tests {
             "Cache demos: 3 of 3 done (1 upgraded, 1 already cached, 0 failed), stopped"
         );
         assert!(cache_demos_done(1, 1, 0, 1, 0, false).ends_with("0 failed)"));
+    }
+
+    #[test]
+    fn the_stopped_short_line_names_each_bound_that_was_hit() {
+        let cap = ScanCap {
+            depth: true,
+            entries: true,
+            max_depth: 6,
+            max_entries: 200,
+        };
+        assert_eq!(
+            stopped_short(&cap),
+            "Scan: some demos may be missing: folders more than 6 levels down were not read; the folder walk stopped after 200 files and folders. Pick a folder further down to scan the rest."
+        );
     }
 }

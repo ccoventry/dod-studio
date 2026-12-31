@@ -143,6 +143,20 @@ class QueueTrainTests(unittest.TestCase):
         self.assertIn("not in the queue", other.remove(9))
         self.assertEqual(self.store.snapshot()[0]["pending"], [1, 3])
 
+    def test_a_train_started_during_a_group_merge_is_told_to_wait_not_queued(self):
+        self.store.acquire([], tool="merge_batch.py")
+        gh = FakeGh({77: pr([(GREEN, "")])})
+        for argv, code, word in ((["77"], 1, "nothing was queued"), (["add", "78"], 0, "does not read this queue"),
+                                 (["status"], 0, "merge_batch.py: merging a group (pid 100)")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(mt.main(argv, store=self.other(), gh=gh), code, argv)
+            self.assertIn(word, out.getvalue())
+            self.assertNotIn("picks them up", out.getvalue())
+        self.assertEqual(self.store.snapshot()[0]["pending"], [78])
+        self.store.release()
+        self.assertIsNone(self.store.other_tool())
+
     def test_status_names_current_queue_and_done(self):
         self.store.acquire([1, 2, 3])
         self.store.take()

@@ -4,6 +4,8 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
+use native::hlcr::config::RenderColours;
+use native::messages::render::colours_name;
 use native::utils::plural::{counted, plural};
 use std::fmt::{Debug, Display};
 
@@ -205,6 +207,10 @@ pub fn take_failed(
     )
 }
 
+/// A cancelled render's reason, when Cancel came before its job began. The
+/// renderer's own says the same.
+pub const CANCELLED_BY_USER: &str = "Cancelled by user";
+
 pub const CLEAR_QUEUE_EMPTIED: &str =
     "[render] clear_render_queue: list emptied once the batch stopped";
 
@@ -284,12 +290,35 @@ pub fn scan_left_out_leaving(count: usize) -> String {
     )
 }
 
+/// A scan found takes a capture is still writing and left them out of the
+/// list.
+pub fn scan_left_out_recording(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} left out: still recording (the next scan lists them once they are done)",
+        counted(count, "take", "takes")
+    )
+}
+
 /// Configuration › Render's "Resumable renders" was turned on or off (#1451).
 pub fn resumable_turned(on: bool) -> String {
     format!(
         "[settings] Resumable renders turned {}",
         if on { "on" } else { "off" }
     )
+}
+
+/// Configuration › Render's "Colours" was changed (#2128).
+pub fn colours_changed(now: RenderColours) -> String {
+    format!(
+        "[settings] Render colours now {}, from the next render on",
+        colours_name(now)
+    )
+}
+
+/// Configuration › Render's "Max Concurrent Renders" changed; a running batch
+/// follows it.
+pub fn renders_at_once_changed(renders: usize) -> String {
+    format!("[settings] Max Concurrent Renders now {renders}")
 }
 
 /// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
@@ -306,6 +335,20 @@ pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
 /// takes were queued (#1658).
 pub fn ffmpeg_path_refreshed(was: &str, now: &str) -> String {
     format!("[render] FFmpeg changed since the takes were queued: was {was}, now {now}")
+}
+
+/// The drive or network address of a missing pick took `took` to say so, so a
+/// batch's next renders don't ask it again for `keep` (#2455).
+pub fn ffmpeg_pick_slow(
+    picked: &str,
+    took: std::time::Duration,
+    keep: std::time::Duration,
+) -> String {
+    format!(
+        "[render] looking for {picked} took {:.0} s, so this batch's renders don't look for it again for {} minutes",
+        took.as_secs_f32(),
+        keep.as_secs() / 60
+    )
 }
 
 /// The FFmpeg picked in Configuration > Paths is not there (#1658): said once

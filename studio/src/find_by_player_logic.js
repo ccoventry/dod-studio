@@ -7,6 +7,7 @@ import { folderOf, pathKey } from './path_display.js';
 import { splitPieceTable, mapsWithPieces } from './same_highlight.js';
 import { BYTES_PER_MB } from './byte_size.js';
 import { STRINGS } from './strings.js';
+import { endsDiffer } from './demo_identity.js';
 
 /** The match kinds native::player_search::matching::MatchKind sends. */
 export const KINDS = Object.freeze(['recorded', 'inHltv', 'inPov']);
@@ -81,7 +82,8 @@ function piecesOf(m, table) {
 }
 
 /** The search's matches as table rows: each with `inProject`, true when a
- *  queued demo has the same content (its `file_key`) or sits at the match's
+ *  queued demo has the same content (its `file_key`, and no other end: a
+ *  damaged copy in the project is not the whole demo, #1972) or sits at the match's
  *  path or one of its copies', or when the project holds the Split Maps piece
  *  of every one of its maps. A demo with only some of its pieces in gets
  *  `splitPieces: { have, of }` and stays not in project, so it can be ticked;
@@ -91,9 +93,11 @@ function piecesOf(m, table) {
  *  project too. By content, since a project can hold a demo under another
  *  file name. */
 export function rowsFor(matches, demos) {
-  const keys = new Set((demos || []).map((d) => d?.file_key).filter(Boolean));
+  const byKey = new Map();
+  (demos || []).filter((d) => d?.file_key).forEach((d) => byKey.set(d.file_key, [...(byKey.get(d.file_key) ?? []), d]));
   const paths = new Set((demos || []).map((d) => pathKey(d?.path)).filter(Boolean));
-  const holds = (file) => keys.has(file.key) || [file.path, ...(file.copies || [])].some((p) => paths.has(pathKey(p)));
+  const sameDemo = (file) => (byKey.get(file.key) ?? []).some((d) => !endsDiffer(d, { file_tail: file.end }));
+  const holds = (file) => sameDemo(file) || [file.path, ...(file.copies || [])].some((p) => paths.has(pathKey(p)));
   const table = splitPieceTable(demos);
   return (matches || []).map((m) => {
     const held = holds(m);

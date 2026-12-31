@@ -7,6 +7,7 @@
 
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { switchNavTab } from './nav.js';
 import { openSetting } from './capture_summary_ui.js';
 import { finishNeedsSetting } from './finish_needs.js';
@@ -85,5 +86,6 @@ function endIfNothingLeft(footer) {
   if (unfinished.left.length > 0) return;
   const { clips, status } = unfinished;
   clearFinishNeeds();
-  if (footer.text() === status) footer.set(clips > 0 ? STRINGS.FINISH.doneSummary(clips, 0, 0) : STRINGS.CAPTURE_CONFIG.STATUS_WAITING);
+  // As the look now on words it, which may have changed since.
+  if (footer.text() === placesNow(status)) footer.set(clips > 0 ? STRINGS.FINISH.doneSummary(clips, 0, 0) : STRINGS.CAPTURE_CONFIG.STATUS_WAITING);
 }

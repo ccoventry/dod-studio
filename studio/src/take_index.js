@@ -13,6 +13,8 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordCapture, carryCaptures } from './take_record.js';
 import { carryRenders } from './take_renders.js';
 import { allHighlights, highlightsSetAside } from './set_aside.js';
+import { killsSentFor } from './batch_highlights.js';
+import { updateStreakVisuals } from './streak_visuals.js';
 
 /**
  * Content-addressed id for one highlight, stable across re-scans, project
@@ -160,6 +162,14 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     // claim (#105).
     if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
     if (streak.statusByHand) markCleared = true;
+    // It took the place of the highlight sent, with more kills than the clip
+    // has. A range that is set stands: the swap's, or the user's since.
+    const isMarked = streak.status === HIGHLIGHT_STATUS.CAPTURED && !streak.statusByHand;
+    const kills = isMarked || isRangeModified(streak) ? null : killsSentFor(streak);
+    if (kills) {
+      Object.assign(streak, kills);
+      updateStreakVisuals(streak);
+    }
     if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) {
       advanced += 1;
       // Which highlights this batch marked, for its end toast, counted once each (#1667).
@@ -278,7 +288,7 @@ export function isRangeModified(streak) {
  * capture pass without selecting it yet — so it is exactly the kind of
  * on-purpose signal this predicate exists to protect.
  */
-function isHighlightTracked(streak) {
+export function isHighlightTracked(streak) {
   if (!streak) return false;
   if (streak.status === HIGHLIGHT_STATUS.PENDING || streak.status === HIGHLIGHT_STATUS.CAPTURED || streak.status === HIGHLIGHT_STATUS.RENDERED) return true;
   if (streak.notes && streak.notes.trim()) return true;

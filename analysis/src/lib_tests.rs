@@ -47,16 +47,24 @@ fn is_relevant_message_rejects_unlisted_names() {
 }
 
 /// The PRE install's `dod` folder, the library the demo tests fall back to.
-const PRE_DOD_FOLDER: &str =
+pub(crate) const PRE_DOD_FOLDER: &str =
     r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
+
+/// The other installs' `dod` folders, where a demo asked for by name may be
+/// when the PRE install no longer holds it (#2140).
+const OTHER_DOD_FOLDERS: [&str; 2] = [
+    r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - POST-Anniversary for Movies\dod",
+    r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life\dod",
+];
 
 /// Where the demo called `name` is: in the `DOD_ANALYSIS_DEMOS` folder
 /// (`env_folder`; the folder holding it when the variable names one file),
-/// else in `fallback`. `Err` names every folder tried.
+/// else in the first of `fallbacks` that has it. `Err` names every folder
+/// tried.
 fn find_library_demo(
     name: &str,
     env_folder: Option<&std::path::Path>,
-    fallback: &std::path::Path,
+    fallbacks: &[&std::path::Path],
 ) -> Result<std::path::PathBuf, String> {
     let env_folder = env_folder.map(|p| {
         if p.is_file() {
@@ -65,7 +73,10 @@ fn find_library_demo(
             p
         }
     });
-    let tried: Vec<_> = env_folder.into_iter().chain([fallback]).collect();
+    let tried: Vec<_> = env_folder
+        .into_iter()
+        .chain(fallbacks.iter().copied())
+        .collect();
     for folder in &tried {
         let path = folder.join(name);
         if path.is_file() {
@@ -80,17 +91,16 @@ fn find_library_demo(
 }
 
 /// The library demo called `name`, from [`find_library_demo`] with the
-/// environment and the PRE install. Panics when it is not there, so an
+/// environment and the installs, PRE first. Panics when it is not there, so an
 /// `#[ignore]`d test that needs it fails loudly instead of passing without
 /// checking anything.
-fn library_demo(name: &str) -> std::path::PathBuf {
+pub(crate) fn library_demo(name: &str) -> std::path::PathBuf {
     let env_folder = std::env::var_os("DOD_ANALYSIS_DEMOS").map(std::path::PathBuf::from);
-    find_library_demo(
-        name,
-        env_folder.as_deref(),
-        std::path::Path::new(PRE_DOD_FOLDER),
-    )
-    .unwrap_or_else(|why| panic!("{why}"))
+    let installs: Vec<_> = std::iter::once(PRE_DOD_FOLDER)
+        .chain(OTHER_DOD_FOLDERS)
+        .map(std::path::Path::new)
+        .collect();
+    find_library_demo(name, env_folder.as_deref(), &installs).unwrap_or_else(|why| panic!("{why}"))
 }
 
 #[cfg(test)]
@@ -113,15 +123,19 @@ mod library_demo_tests {
     fn a_demo_in_the_env_folder_is_found_before_the_fallback() {
         let fallback = fixtures().join("../test-fixtures");
         assert_eq!(
-            find_library_demo("ci_fixture.dem", Some(&fixtures()), &fallback),
+            find_library_demo("ci_fixture.dem", Some(&fixtures()), &[&fallback]),
             Ok(fixtures().join("ci_fixture.dem"))
         );
     }
 
     #[test]
-    fn a_demo_only_in_the_fallback_is_found_when_the_env_folder_lacks_it() {
+    fn a_demo_only_in_a_later_fallback_is_found() {
         assert_eq!(
-            find_library_demo("ci_fixture.dem", Some(&nowhere()), &fixtures()),
+            find_library_demo(
+                "ci_fixture.dem",
+                Some(&nowhere()),
+                &[&nowhere(), &fixtures()]
+            ),
             Ok(fixtures().join("ci_fixture.dem"))
         );
     }
@@ -130,7 +144,11 @@ mod library_demo_tests {
     fn an_env_variable_naming_one_file_means_the_folder_holding_it() {
         let one_file = fixtures().join("ci_fixture.dem");
         assert_eq!(
-            find_library_demo("dodstudio_benchmark_anzio.dem", Some(&one_file), &nowhere()),
+            find_library_demo(
+                "dodstudio_benchmark_anzio.dem",
+                Some(&one_file),
+                &[&nowhere()]
+            ),
             Ok(fixtures().join("dodstudio_benchmark_anzio.dem"))
         );
     }
@@ -139,7 +157,7 @@ mod library_demo_tests {
     fn a_demo_in_neither_folder_names_both() {
         let env = nowhere();
         let fallback = fixtures().join("also_no_folder");
-        let why = find_library_demo("a.dem", Some(&env), &fallback).unwrap_err();
+        let why = find_library_demo("a.dem", Some(&env), &[&fallback]).unwrap_err();
         assert!(why.contains(&env.display().to_string()), "{why}");
         assert!(why.contains(&fallback.display().to_string()), "{why}");
     }
@@ -177,32 +195,76 @@ pub(crate) fn comparison_demos() -> Vec<std::path::PathBuf> {
 /// every message through -- and asserts the two states match. Catches a
 /// speed-up that skips something an analyzer needed. Ignored because CI has
 /// no demos: `cargo test -p analysis -- --ignored test_optimized_vs_unoptimized`.
+///
+/// One odd file never hides the demos after it (#2140): the test goes through
+/// them all, then names every demo whose two states differ and every one it
+/// skipped because it doesn't parse. It fails when one differs, and when it
+/// skipped too many ([`too_many_skipped`]).
 #[test]
 #[ignore = "compares more demos than the fixture: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn test_optimized_vs_unoptimized() {
+    use std::io::Write;
+
     let paths = comparison_demos();
     assert!(
         !paths.is_empty(),
         "no demos found: set DOD_ANALYSIS_DEMOS to a folder or a .dem file"
     );
 
+    let (mut same, mut skipped, mut differ) = (0, vec![], vec![]);
     for path in &paths {
         println!(
             "Testing optimized vs unoptimized parsing on: {}",
             path.display()
         );
-        let file_bytes = fs::read(path).expect("failed to read demo");
-        assert_optimized_matches_unoptimized(&file_bytes);
+        let file_bytes = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // A difference panics where it is found; its message is printed there.
+        match std::panic::catch_unwind(|| assert_optimized_matches_unoptimized(&file_bytes)) {
+            Ok(Ok(())) => same += 1,
+            Ok(Err(why)) => skipped.push(format!("{}: {why}", path.display())),
+            Err(_) => differ.push(path.display().to_string()),
+        }
     }
 
-    println!("All existing demos match perfectly!");
+    let summary = format!(
+        "{same} demos match, {} differ, {} don't parse.\nDiffer:\n{}\nDon't parse:\n{}\n",
+        differ.len(),
+        skipped.len(),
+        differ.join("\n"),
+        skipped.join("\n")
+    );
+    // Straight to stderr: the test runner hides what `println!` says when a
+    // test passes, and the skipped demos are to be seen then too.
+    std::io::stderr().write_all(summary.as_bytes()).unwrap();
+    assert!(differ.is_empty(), "the two parses differ:\n{summary}");
+    assert!(
+        !too_many_skipped(paths.len(), skipped.len()),
+        "too many demos don't parse, which points at the parser:\n{summary}"
+    );
+}
+
+/// Whether so many of `demos` didn't parse that the parser is the likely
+/// cause and not a few damaged files: all of them, or more than one in fifty
+/// (one is always allowed when others were compared).
+fn too_many_skipped(demos: usize, skipped: usize) -> bool {
+    skipped >= demos || skipped > (demos / 50).max(1)
+}
+
+#[test]
+fn a_few_damaged_demos_pass_and_a_broken_parser_does_not() {
+    assert!(!too_many_skipped(498, 4), "a few in a large folder");
+    assert!(!too_many_skipped(3, 1), "one odd file in a small folder");
+    assert!(too_many_skipped(498, 10));
+    assert!(too_many_skipped(3, 2));
+    assert!(too_many_skipped(1, 1), "nothing was compared");
 }
 
 /// The comparison itself, also run on the checked-in fixture in CI
-/// (`tests_fixture.rs`).
-pub(crate) fn assert_optimized_matches_unoptimized(file_bytes: &[u8]) {
+/// (`tests_fixture.rs`). `Err` when the demo doesn't parse, so there was
+/// nothing to compare; panics on a difference.
+pub(crate) fn assert_optimized_matches_unoptimized(file_bytes: &[u8]) -> Result<(), String> {
     // Unoptimized parse
-    let demo = dem::open_demo_from_bytes(file_bytes).unwrap();
+    let demo = dem::open_demo_from_bytes(file_bytes).map_err(|e| e.to_string())?;
     let mut state_unopt = initial_state(&demo);
     let mut last_live_frame = None;
     let mut processed_frames = 0;
@@ -265,6 +327,7 @@ pub(crate) fn assert_optimized_matches_unoptimized(file_bytes: &[u8]) {
     );
 
     assert_states_eq(&state_unopt, &state_opt);
+    Ok(())
 }
 
 fn assert_states_eq(left: &AnalyzerState, right: &AnalyzerState) {
@@ -639,7 +702,7 @@ fn a_same_map_signon_before_gameplay_ends_the_demo_too() {
 
 /// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_inspect_lenn_demo`.
 #[test]
-#[ignore = "needs ktps8w1-m00cat_soul_lenn_h2.dem: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+#[ignore = "needs ktps8w1-m00cat_soul_lenn_h2.dem: DOD_ANALYSIS_DEMOS or any install's dod folder"]
 fn test_inspect_lenn_demo() {
     let path = library_demo("ktps8w1-m00cat_soul_lenn_h2.dem");
     let file_bytes = fs::read(path).unwrap();
@@ -726,7 +789,7 @@ fn test_pub_demo_natural_end_detection() {
 
 /// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_stealth_partial_demo`.
 #[test]
-#[ignore = "needs ktps8w8-stealth_ih_saints_h1_p2.dem: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+#[ignore = "needs ktps8w8-stealth_ih_saints_h1_p2.dem: DOD_ANALYSIS_DEMOS or any install's dod folder"]
 fn test_stealth_partial_demo() {
     let path = library_demo("ktps8w8-stealth_ih_saints_h1_p2.dem");
     let file_bytes = fs::read(path).unwrap();

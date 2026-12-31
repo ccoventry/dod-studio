@@ -29,6 +29,9 @@
 //! (#428): `SPR_Set` also notes whether the sheet is one of the crosshair's,
 //! and a draw of it goes through `player_crosshair::swap`.
 //!
+//! And they keep the game from drawing a sprite it has already unloaded, which
+//! crashes the engine (`hud_sprite_guard`, #2480).
+//!
 //! Installed from `engine/client_exports.rs` as soon as client.dll's `Initialize` has run,
 //! before the HUD's first `VidInit` loads its sheets (a hook put in on the
 //! first `add` would never see those loads and could not name a handle).
@@ -194,8 +197,9 @@ fn note_drawn(sheet: &str) {
 static HANDLES: RwLock<Vec<(i32, String)>> = RwLock::new(Vec::new());
 
 /// What `SPR_Set` picked last: the index into [`HANDLES`] (`usize::MAX` for
-/// unknown), and whether that whole sheet is hidden. Atomics, since the draws
-/// run many times a frame.
+/// unknown), and whether none of it is drawn: the whole sheet is hidden, or
+/// the game has unloaded it (`hud_sprite_guard`). Atomics, since the draws run
+/// many times a frame.
 static CURRENT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static CURRENT_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// The handle and colour `SPR_Set` was given last, and whether its sheet is
@@ -256,7 +260,7 @@ unsafe extern "C" fn hook_spr_load(name: *const c_char) -> i32 {
 
 unsafe extern "C" fn hook_spr_set(handle: i32, r: i32, g: i32, b: i32) {
     use crate::player_crosshair::Sheet;
-    let (index, hidden, sheet, soft) = match HANDLES.read() {
+    let (index, hidden, unloaded, sheet, soft) = match HANDLES.read() {
         Ok(map) => match map.iter().position(|(h, _)| *h == handle) {
             Some(i) => {
                 let path = &map[i].1;
@@ -264,22 +268,27 @@ unsafe extern "C" fn hook_spr_set(handle: i32, r: i32, g: i32, b: i32) {
                 (
                     i,
                     crate::hide_asset::should_hide(path, DrawnAs::HudSprite),
+                    crate::hud_sprite_guard::unloaded(handle, path),
                     Sheet::of(path),
                     crate::hud_sprite_edges::soft_sheet(path),
                 )
             }
-            None => (usize::MAX, false, Sheet::Other, 0),
+            None => (usize::MAX, false, false, Sheet::Other, 0),
         },
-        Err(_) => (usize::MAX, false, Sheet::Other, 0),
+        Err(_) => (usize::MAX, false, false, Sheet::Other, 0),
     };
     CURRENT.store(index, Ordering::Relaxed);
     CURRENT_SOFT.store(soft, Ordering::Relaxed);
-    CURRENT_HIDDEN.store(hidden, Ordering::Relaxed);
+    CURRENT_HIDDEN.store(hidden || unloaded, Ordering::Relaxed);
     CURRENT_HANDLE.store(handle, Ordering::Relaxed);
     for (slot, value) in CURRENT_RGB.iter().zip([r, g, b]) {
         slot.store(value, Ordering::Relaxed);
     }
     CURRENT_SHEET.store(sheet as u8, Ordering::Relaxed);
+    if unloaded {
+        // The engine's SPR_Set reads the model without looking (#2480).
+        return;
+    }
     let real = REAL_SPR_SET.load(Ordering::Acquire);
     if !real.is_null() {
         let real: SprSetFn = unsafe { std::mem::transmute(real) };
@@ -287,8 +296,9 @@ unsafe extern "C" fn hook_spr_set(handle: i32, r: i32, g: i32, b: i32) {
     }
 }
 
-/// Whether the draw about to happen is of something hidden: the whole sheet,
-/// or this rectangle of it as a hidden `hud.txt` entry.
+/// Whether the draw about to happen is of something hidden: the whole sheet
+/// (or one the game has unloaded), or this rectangle of it as a hidden
+/// `hud.txt` entry.
 fn skip_draw(prc: *const Wrect) -> bool {
     if CURRENT_HIDDEN.load(Ordering::Relaxed) {
         return true;
@@ -463,7 +473,8 @@ pub fn installed() -> bool {
 /// (`ds_map_hide_asset`, by the game's sheet or icon, or by `sheet`, the
 /// stand-in's path), blended as a soft sheet's draw when `blend`, and the
 /// game's sprite and colour set back after. Returns `false`, drawing
-/// nothing, when the hooks aren't in.
+/// nothing, when the hooks aren't in or the engine has unloaded `handle`
+/// (`hud_sprite_guard`).
 ///
 /// # Safety
 ///
@@ -486,6 +497,9 @@ pub unsafe fn draw_holes_instead(
     }
     if skip_draw(game_rect) || crate::hide_asset::should_hide(sheet, DrawnAs::HudSprite) {
         return true;
+    }
+    if crate::hud_sprite_guard::unloaded(handle, sheet) {
+        return false;
     }
     let set: SprSetFn = unsafe { std::mem::transmute(set) };
     let draw: SprDrawFn = unsafe { std::mem::transmute(draw) };
@@ -531,6 +545,7 @@ pub fn install() {
                 "hud_sprites: client.dll's gEngfuncs copy not found yet; HUD sprites not hidden",
             )
         };
+        crate::hud_sprite_guard::report_not_installed("client.dll's gEngfuncs copy not found yet");
         return;
     };
     if INSTALLED_AT.load(Ordering::Acquire) == gengfuncs as usize {
@@ -577,6 +592,13 @@ pub fn install() {
     }
     if done == hooks.len() {
         INSTALLED_AT.store(gengfuncs as usize, Ordering::Release);
+        // Only with all five in: the guard goes by the numbers `SPR_Load`
+        // gave, and a skipped `SPR_Set` relies on the draws after it being
+        // dropped too.
+        // Safety: the live copy.
+        unsafe { crate::hud_sprite_guard::install(gengfuncs) };
+    } else {
+        crate::hud_sprite_guard::report_not_installed("not every SPR_* hook went in");
     }
     unsafe {
         crate::debug::report(&format!(
@@ -628,6 +650,144 @@ mod tests {
             (icons[0].rect.left, icons[0].rect.top),
             (icons[1].rect.left, icons[1].rect.top)
         );
+    }
+
+    const UNLOADED: i32 = 9001;
+    const LOADED: i32 = 9002;
+    const NEVER_HANDED_OUT: i32 = 9003;
+    const RECT: Wrect = Wrect {
+        left: 0,
+        right: 8,
+        top: 0,
+        bottom: 8,
+    };
+
+    static ENGINE_SETS: RwLock<Vec<i32>> = RwLock::new(Vec::new());
+    static ENGINE_DRAWS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn engine_set(handle: i32, _: i32, _: i32, _: i32) {
+        ENGINE_SETS.write().unwrap().push(handle);
+    }
+    unsafe extern "C" fn engine_draw(_: i32, _: i32, _: i32, _: *const Wrect) {
+        ENGINE_DRAWS.fetch_add(1, Ordering::Relaxed);
+    }
+    /// The engine's list after a load emptied it: only [`LOADED`] has a model.
+    unsafe extern "C" fn engine_sprite(handle: i32) -> *const c_void {
+        if handle == LOADED {
+            std::ptr::dangling()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    /// Stand-ins behind the real hooks, taken out again when dropped.
+    struct Engine(
+        #[allow(dead_code, reason = "held for its Drop")] crate::hud_sprite_guard::TestEngine,
+    );
+
+    impl Engine {
+        /// `guard`: whether the hook can ask which sprites have a model.
+        fn new(guard: bool) -> Engine {
+            let engine = crate::hud_sprite_guard::TestEngine::new(if guard {
+                engine_sprite as *mut c_void
+            } else {
+                std::ptr::null_mut()
+            });
+            *HANDLES.write().unwrap() = vec![
+                (UNLOADED, "sprites/test_tnt.spr".to_string()),
+                (LOADED, "sprites/test_hud.spr".to_string()),
+            ];
+            Self::put(engine_set as *mut c_void, engine_draw as *mut c_void);
+            Self::reset();
+            Engine(engine)
+        }
+
+        fn put(set: *mut c_void, draw: *mut c_void) {
+            REAL_SPR_SET.store(set, Ordering::Release);
+            for slot in [
+                &REAL_SPR_DRAW,
+                &REAL_SPR_DRAW_HOLES,
+                &REAL_SPR_DRAW_ADDITIVE,
+            ] {
+                slot.store(draw, Ordering::Release);
+            }
+        }
+
+        fn reset() {
+            ENGINE_SETS.write().unwrap().clear();
+            ENGINE_DRAWS.store(0, Ordering::Relaxed);
+        }
+
+        /// What reached the engine since the last look: the sprites set, and
+        /// how many draws.
+        fn saw(&self) -> (Vec<i32>, u32) {
+            let saw = (
+                ENGINE_SETS.read().unwrap().clone(),
+                ENGINE_DRAWS.load(Ordering::Relaxed),
+            );
+            Self::reset();
+            saw
+        }
+
+        /// The game picks `handle` and draws it with each of the three draws.
+        fn draw_all(&self, handle: i32) -> (Vec<i32>, u32) {
+            // Safety: stand-ins for the engine's functions, and a live rect.
+            unsafe {
+                hook_spr_set(handle, 255, 255, 255);
+                hook_spr_draw(0, 0, 0, &RECT);
+                hook_spr_draw_holes(0, 0, 0, &RECT);
+                hook_spr_draw_additive(0, 0, 0, &RECT);
+            }
+            self.saw()
+        }
+    }
+
+    impl Drop for Engine {
+        fn drop(&mut self) {
+            Self::put(std::ptr::null_mut(), std::ptr::null_mut());
+            HANDLES.write().unwrap().clear();
+        }
+    }
+
+    /// #2480: the item icon a player carries, drawn by its old number after a
+    /// demo load emptied the engine's sprite list.
+    #[test]
+    fn a_sprite_the_game_has_unloaded_never_reaches_the_engine() {
+        let engine = Engine::new(true);
+        assert_eq!(engine.draw_all(UNLOADED), (vec![], 0), "skipped whole");
+        assert_eq!(
+            engine.draw_all(LOADED),
+            (vec![LOADED], 3),
+            "the next one draws"
+        );
+        assert_eq!(
+            engine.draw_all(NEVER_HANDED_OUT),
+            (vec![NEVER_HANDED_OUT], 3),
+            "a number SPR_Load never gave is left to the engine"
+        );
+    }
+
+    #[test]
+    fn without_the_guard_every_sprite_goes_to_the_engine() {
+        let engine = Engine::new(false);
+        assert_eq!(engine.draw_all(UNLOADED), (vec![UNLOADED], 3));
+    }
+
+    /// The kill feed's even layout draws its atlas by a number from before
+    /// the load too, in place of a game icon that has its model again.
+    #[test]
+    fn an_unloaded_stand_in_leaves_the_draw_to_the_game() {
+        let engine = Engine::new(true);
+        // Safety: as in `draw_all`.
+        let draw = |handle| unsafe {
+            hook_spr_set(LOADED, 255, 255, 255);
+            engine.saw();
+            draw_holes_instead(handle, "sprites/a.spr", 0, (0, 0), &RECT, &RECT, false)
+        };
+        assert!(!draw(UNLOADED), "the caller falls back to the game's icon");
+        assert_eq!(engine.saw(), (vec![], 0));
+        assert!(draw(LOADED));
+        assert_eq!(engine.saw(), (vec![LOADED, LOADED], 1));
     }
 
     #[test]
