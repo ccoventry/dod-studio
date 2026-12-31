@@ -639,11 +639,13 @@ pub fn nvenc_cannot_encode() -> String {
 
 /// Leads a failed render's text when the codec can't store a picture with an
 /// odd number of pixels across, or for H.264 (Software) down. The two named
-/// take any odd size. A retry keeps the row's codec, so the row has to go and
-/// come back with a scan.
+/// take any odd size. VEGAS 21 opened an odd-sized `.avi` of the RGB one
+/// (#2273); it imports no DNxHR `.mov` (docs/intermediate_codec_comparison.md).
+/// A retry keeps the row's codec, so the row has to go and come back with a
+/// scan.
 pub fn codec_needs_even_size(codec: &str, width: u32, height: u32) -> String {
     format!(
-        "This take is {width}x{height}, and {codec} can't store a picture with an odd size like that. Remove this row, pick DNxHR HQ or Uncompressed RGB, then press Scan for Takes: Retry keeps the codec."
+        "This take is {width}x{height}, and {codec} can't store a picture with an odd size like that. Remove this row, pick Uncompressed RGB (big files), then press Scan for Takes: Retry keeps the codec. DNxHR HQ takes this size too, but VEGAS 21 can't open it."
     )
 }
 

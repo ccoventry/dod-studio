@@ -201,6 +201,12 @@ mod tests {
             assert!(text.contains(codec.label()), "{text}");
             // A retry keeps the row's codec, so it can't be what to do.
             assert!(text.contains("Scan for Takes"), "{text}");
+            // The one VEGAS opens comes first; the other is named with its catch.
+            assert!(text.contains("pick Uncompressed RGB"), "{text}");
+            assert!(
+                text.contains("DNxHR HQ takes this size too, but VEGAS 21 can't open it."),
+                "{text}"
+            );
             assert!(text.ends_with(&plain), "{text}");
             assert_eq!(failed(codec, 1280, 720), plain, "{codec:?}");
             assert_eq!(
