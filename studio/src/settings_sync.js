@@ -21,6 +21,7 @@ import { getCommandProfiles, getActiveCommandProfile, getBuiltinProfileNotice } 
 import { setRenderPresets, getRenderPresets } from './render_presets_ui.js';
 import { getTakeCleanupSetting, setTakeCleanupSetting } from './take_cleanup.js';
 import { getRenderWhileCapturing, setRenderWhileCapturing } from './render_while_capturing.js';
+import { sourceFps } from './render_scan_payload.js';
 import { readWindowsDriveKeepFree, applyWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { readResumableRenders, applyResumableRenders } from './resumable_renders_setting.js';
 import { readRenderColours, applyRenderColours } from './render_colours_setting.js';
@@ -139,7 +140,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
 
     const renderCodec = selectValueKeeping(document.querySelector('#render-codec-select'), 'prores_422');
     const renderCustomCodecArgs = document.querySelector('#render-custom-codec-input')?.value || '';
-    const renderFps = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
+    const renderFps = sourceFps();
     rendersAtOnce = numberField('#render-max-concurrent-input', rendersAtOnce, { integer: true, positive: true });
     const scanWorkers = state.scanWorkers;
     // "When a batch finishes" (#440). Off unless the select says otherwise.

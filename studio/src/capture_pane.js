@@ -8,6 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { createBatchCancel } from './batch_cancel.js';
 import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchPatched, batchVerified } from './batch_results.js';
@@ -70,7 +71,7 @@ let unlistenPatchingFinished = null;
 // re-enables Start Capture out from under the capture_status "running" lock.
 let capturingInFlight = false;
 // Cancel Batch was pressed, until that batch ends.
-let cancelAsked = false;
+const batchCancel = createBatchCancel({ onSilent: () => { capturingInFlight = false; refreshLaunchGuard(); } });
 // Start Capture's checks before the batch (#953): while they run,
 // refreshLaunchGuard() leaves Start greyed out too.
 let precheck = null;
@@ -85,7 +86,7 @@ export function isCaptureRunning() {
 
 /** Whether Cancel Batch was pressed on the batch that still runs. */
 export function isCaptureCancelled() {
-  return cancelAsked && isCaptureRunning();
+  return batchCancel.isAsked() && isCaptureRunning();
 }
 
 /** Whether Start Capture's checks are running, before the batch's first
@@ -126,9 +127,10 @@ function holdsStart() {
   return capturingInFlight || isCaptureStarting() || document.querySelector('#cancel-batch-btn')?.disabled === false;
 }
 
-/** Whether a batch is in the way of one more: one running, or about to. */
+/** Whether a batch is in the way of one more: one running or about to, a
+ *  cancelled one until it has ended (or gone silent, batch_cancel.js). */
 export function isCaptureBusy() {
-  return holdsStart() || isCaptureRunning();
+  return holdsStart() || batchCancel.isAsked();
 }
 // getState callback captured from initCaptureUI() so refreshLaunchGuard()
 // can be called with no args from other panes (e.g. main.js after a target
@@ -269,46 +271,6 @@ export async function refreshLaunchGuard(state) {
 
   const resolvedState = state || (currentGetState ? currentGetState() : null) || { targetDrives: [], currentScannedDemos: [] };
 
-  const preRollVal = numberField('#config-pre-roll', 5.0);
-  const postRollVal = numberField('#config-post-roll', 1.0);
-  const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
-  const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
-  const captureFpsVal = numberField('#config-capture-fps', 120, { integer: true, positive: true });
-  const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
-  const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
-  // AGR mode writes a few KB a frame, at its own rate, and a video take is
-  // compressed (#1096) — sizing either like a frame sequence would block
-  // batches that fit with room to spare.
-  const captureMode = document.querySelector('#config-capture-mode')?.value;
-  const captureCodec = document.querySelector('#config-capture-codec')?.value;
-  const agrMode = captureMode === 'agr';
-  const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
-  // Sizing a blocked (blank) AGR batch still needs some rate.
-  const agrFpsVal = effectiveAgrFps(agrFpsRaw);
-  const requiredBytes = computeRequiredCaptureBytes(resolvedState.currentScannedDemos, {
-    preRollSeconds: preRollVal,
-    postRollSeconds: postRollVal,
-    recordStartLead: recordStartLeadVal,
-    recordStopTrail: recordStopTrailVal,
-    captureFps: agrMode ? agrFpsVal : captureFpsVal,
-    resWidth: resWidthVal,
-    resHeight: resHeightVal,
-    bytesPerFrame: bytesPerFrameFor(captureMode, captureCodec, resWidthVal, resHeightVal),
-    // Two streams more a take with the HUD written apart from the picture.
-    streamsFactor: separateHudFactor(captureMode, captureCodec, separateHudOn()),
-    // An OBS take is billed by its length at its quality's rate (#1096).
-    bytesPerSecond: captureMode === 'obs'
-      ? obsBytesPerSecond(
-        document.querySelector('#config-obs-recording-quality')?.value,
-        resWidthVal,
-        resHeightVal,
-        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-      )
-      : undefined,
-    // Long gaps between kills recorded sped up write fewer frames (#831).
-    killGaps: estimateKillGaps(readKillGaps(), batchSeeks()),
-  });
-
   // Mirrors buildCapturePayload's outputDrivePool — Capture Output is the
   // sole (required) source of output directories now that Primary Media Dir
   // is gone.
@@ -352,6 +314,47 @@ export async function refreshLaunchGuard(state) {
   // Sized for clips that were to be captured without the ticked ones, and that
   // is over: the refresh startNarrowed ends with is the one to show.
   if (narrowed && !isNarrowed()) return null;
+
+  // Read once the folders have answered: a slow one gives time to correct a box.
+  const preRollVal = numberField('#config-pre-roll', 5.0);
+  const postRollVal = numberField('#config-post-roll', 1.0);
+  const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
+  const captureFpsVal = numberField('#config-capture-fps', 120, { integer: true, positive: true });
+  const resWidthVal = numberField('#config-res-width', 1280, { integer: true, positive: true });
+  const resHeightVal = numberField('#config-res-height', 720, { integer: true, positive: true });
+  // AGR mode writes a few KB a frame, at its own rate, and a video take is
+  // compressed (#1096) — sizing either like a frame sequence would block
+  // batches that fit with room to spare.
+  const captureMode = document.querySelector('#config-capture-mode')?.value;
+  const captureCodec = document.querySelector('#config-capture-codec')?.value;
+  const agrMode = captureMode === 'agr';
+  const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
+  // Sizing a blocked (blank) AGR batch still needs some rate.
+  const agrFpsVal = effectiveAgrFps(agrFpsRaw);
+  const requiredBytes = computeRequiredCaptureBytes(resolvedState.currentScannedDemos, {
+    preRollSeconds: preRollVal,
+    postRollSeconds: postRollVal,
+    recordStartLead: recordStartLeadVal,
+    recordStopTrail: recordStopTrailVal,
+    captureFps: agrMode ? agrFpsVal : captureFpsVal,
+    resWidth: resWidthVal,
+    resHeight: resHeightVal,
+    bytesPerFrame: bytesPerFrameFor(captureMode, captureCodec, resWidthVal, resHeightVal),
+    // Two streams more a take with the HUD written apart from the picture.
+    streamsFactor: separateHudFactor(captureMode, captureCodec, separateHudOn()),
+    // An OBS take is billed by its length at its quality's rate (#1096).
+    bytesPerSecond: captureMode === 'obs'
+      ? obsBytesPerSecond(
+        document.querySelector('#config-obs-recording-quality')?.value,
+        resWidthVal,
+        resHeightVal,
+        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
+      )
+      : undefined,
+    // Long gaps between kills recorded sped up write fewer frames (#831).
+    killGaps: estimateKillGaps(readKillGaps(), batchSeeks()),
+  });
 
   // Zero configured (or zero-space) drives must lock the button on its own —
   // `requiredBytes > availableBytes` alone would pass with requiredBytes 0.
@@ -429,7 +432,7 @@ export async function refreshLaunchGuard(state) {
   const sizeWarning = syncGameSize();
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
-  if (!holdsStart()) {
+  if (!isCaptureBusy()) {
     startBtn.disabled = blocked;
   }
   // Every change that can block Start comes through here, so the strip
@@ -991,6 +994,14 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     });
   }
 
+  // The batch goes on, so Cancel can be pressed again. One that ended before
+  // its cancel failed has nothing left to cancel.
+  const cancelFailed = () => {
+    if (!batchCancel.isAsked()) return;
+    batchCancel.over();
+    if (cancelBtn) cancelBtn.disabled = false;
+  };
+
   if (!unlistenCaptureStatus) {
     listen('capture_status', (event) => {
       const payload = event.payload || {};
@@ -999,6 +1010,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // user's last batch.
       const testBatch = isTestBatch();
       if (payload.running) {
+        batchCancel.heard();
+        // The batch forgets a Cancel sent before it had claimed its start.
+        if (batchCancel.isAsked() && !isCaptureRunning()) cancelCaptureBatch().catch(cancelFailed);
         // The first running report of a batch: the last one's results go.
         // A Cancel clears capturingInFlight before the takes are checked,
         // and that check still reports as running: it is the same batch.
@@ -1007,12 +1021,13 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         setBatchRunning(true);
         captureProgress.update(payload);
         if (startBtn) startBtn.disabled = true;
-        // The game has closed once the takes are checked: nothing to cancel.
-        if (cancelBtn) cancelBtn.disabled = payload.stage === 'checking';
+        // The game has closed once the takes are checked: nothing to cancel,
+        // and nothing more to cancel on a batch that is stopping.
+        if (cancelBtn) cancelBtn.disabled = payload.stage === 'checking' || batchCancel.isAsked();
       } else {
         capturingInFlight = false;
         batchStopped(!testBatch && payload.no_take_check !== true); // the close prompt's cancel waits for the take check's marks (#1981)
-        cancelAsked = false;
+        batchCancel.over();
         // The line says how it ended; the toasts below say it too.
         captureProgress.end(payload);
         setBatchRunning(false);
@@ -1488,7 +1503,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           showToast(STRINGS.CAPTURE.startBatchError(err), "error");
           // Refused as another batch runs: Cancel and the close question are that one's.
           if (captureProgress.isRunning()) return;
-          cancelAsked = false;
+          batchCancel.over();
           if (cancelBtn) cancelBtn.disabled = true;
           capturingInFlight = false;
           // The batch never started, so the reminder must not be left standing.
@@ -1503,7 +1518,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       if (cancelCutOffRepairs()) { cancelBtn.disabled = true; return; }
       showToast(STRINGS.CAPTURE.CANCELLING_BATCH_TOAST, "info");
       cancelBtn.disabled = true;
-      cancelAsked = true;
+      batchCancel.ask();
       cancelCaptureBatch()
         .then(() => {
           capturingInFlight = false;
@@ -1511,9 +1526,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         })
         .catch((err) => {
           console.error("IPC Execution Error (cancel_capture_batch):", err);
-          cancelAsked = false;
-          capturingInFlight = false;
-          refreshLaunchGuard();
+          cancelFailed();
         });
     });
   }
