@@ -637,7 +637,7 @@ async function initStandaloneLaunchButton() {
     }
 
     if (engineAlreadyRunning) {
-      requestProcessGuardedLaunch(performLaunch);
+      requestProcessGuardedLaunch(performLaunch, { button: btn });
       return;
     }
 
@@ -1461,7 +1461,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // Its window asks what to do and starts the batch itself; Start comes
         // back behind it in case the answer is no.
         precheck.stop(STRINGS.CAPTURE_PRECHECK.GAME_OPEN);
-        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true });
+        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true, button: startBtn });
         return;
       }
 

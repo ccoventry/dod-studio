@@ -296,7 +296,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
       if (engineAlreadyRunning) {
         if (await sendPreviewToOpenGame(hlaePath, hlPath, highlights)) return;
-        requestProcessGuardedLaunch(() => performLaunchPreview(hlaePath, hlPath, highlights));
+        requestProcessGuardedLaunch(() => performLaunchPreview(hlaePath, hlPath, highlights), { button: btnLaunchPreview });
         return;
       }
 

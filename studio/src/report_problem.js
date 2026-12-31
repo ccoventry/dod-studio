@@ -15,6 +15,7 @@ import { mbOrKbText } from './byte_size.js';
 import { fileNameOf } from './path_display.js';
 import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
+import { createPlainWindow } from './plain_window.js';
 import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { startReportSending } from './report_send.js';
 import { neverFitsASentReport } from './report_send_logic.js';
@@ -89,6 +90,8 @@ function fileRow(file, ticked, onToggle, onShow) {
  */
 function createProblemReport(deps) {
   const R = STRINGS.REPORT;
+  const modal = $('#report-modal');
+  const view = modal && createPlainWindow(modal, $('#report-close-btn'));
   let files = [];
   let desktopDir = null;
   let versions = null;
@@ -340,9 +343,8 @@ function createProblemReport(deps) {
    *  again (a log may have appeared since). While a save runs, only shows
    *  it again, so the save's end lands in the same form. */
   async function open() {
-    const modal = $('#report-modal');
-    if (!modal) return;
-    modal.style.display = 'flex';
+    if (!view) return;
+    view.open(busy ? null : $('#report-description'));
     if (busy) return;
     deps.log(R.openedLog);
     drawKind();
@@ -350,7 +352,6 @@ function createProblemReport(deps) {
     drawSaveButton();
     drawNewButton();
     sending.drawSendButton();
-    $('#report-description')?.focus();
     await Promise.all([readFilesAndVersions(), sending.readWaiting()]);
   }
 
@@ -424,18 +425,12 @@ function createProblemReport(deps) {
     await readFilesAndVersions();
   }
 
-  function close() {
-    const modal = $('#report-modal');
-    if (modal) modal.style.display = 'none';
-  }
-
   function wire() {
     for (const input of document.querySelectorAll('input[name="report-kind"], input[name="report-where"]')) {
       input.addEventListener('change', applyPreticks);
     }
     for (const id of ['#report-description', '#report-discord']) $(id)?.addEventListener('input', formChanged);
     $('#report-save-btn')?.addEventListener('click', saveReport);
-    $('#report-close-btn')?.addEventListener('click', close);
     $('#report-new-btn')?.addEventListener('click', startNew);
     $('#report-github-btn')?.addEventListener('click', openGitHub);
     $('#report-other-way-btn')?.addEventListener('click', showFileAndCopy);
@@ -453,7 +448,7 @@ function createProblemReport(deps) {
     settle: (held) => { sentForm = held; },
   });
   wire();
-  return { open, openFor, close, saveReport, startNew };
+  return { open, openFor, close: () => view?.close(), saveReport, startNew };
 }
 
 /** Wires Help > Report a problem to the dialog with the real backend.
