@@ -37,8 +37,8 @@ use std::borrow::Cow;
 /// What stands in for the hidden arguments.
 pub const HIDDEN: &str = "<hidden>";
 
-/// `line` with the arguments of every password command hidden; unchanged
-/// (borrowed) when it sets none.
+/// `line` with the arguments of every password command hidden; borrowed when
+/// it sets none, and the same text when they are hidden already.
 pub fn masked(line: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut changed = false;
@@ -213,13 +213,32 @@ fn masked_comment(comment: &str) -> Option<String> {
 
 /// An `echo` whose text names a password further in (`echo my password x`),
 /// read as a comment's: `echo` itself, then the text with the rest hidden.
-fn masked_echo<'a>(command: &'a str, args: &[Arg]) -> Option<(&'a str, String)> {
+/// None when that changes nothing, or a real comment follows, which is read
+/// as one already.
+fn masked_echo(command: &str) -> Option<String> {
+    let args = args_of(command);
     let name = args.first()?;
-    if !command[name.inner.clone()].eq_ignore_ascii_case("echo") {
+    if !command[name.inner.clone()].eq_ignore_ascii_case("echo")
+        || comment_at(command, &args).is_some()
+    {
         return None;
     }
     let (shown, text) = command.split_at(name.end);
-    Some((shown, masked_comment(text)?))
+    let hidden = masked_comment(text)?;
+    (hidden != text).then(|| format!("{shown}{hidden}"))
+}
+
+/// Appends `command` (one, no `;`) masked to `out`; says whether it hid
+/// anything.
+fn push_masked(out: &mut String, command: &str) -> bool {
+    let from = out.len();
+    let changed = push_masked_command(out, command);
+    let Some(hidden) = masked_echo(&out[from..]) else {
+        return changed;
+    };
+    out.truncate(from);
+    out.push_str(&hidden);
+    true
 }
 
 /// Appends `command`, whose `//` comment starts at `start`, masked to `out`:
@@ -245,9 +264,8 @@ fn push_masked_comment(out: &mut String, command: &str, start: usize) -> bool {
     push_masked(out, text)
 }
 
-/// Appends `command` (one, no `;`) masked to `out`; says whether it hid
-/// anything.
-fn push_masked(out: &mut String, command: &str) -> bool {
+/// [`push_masked`] but for what an `echo` names further in.
+fn push_masked_command(out: &mut String, command: &str) -> bool {
     let args = args_of(command);
     let comment = comment_at(command, &args);
     // `//password=x` is a comment, not a command with a password-like name.
@@ -258,9 +276,11 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         };
         let hidden = masked_address(command, &args).or_else(|| masked_quoted(command, last));
         let more = args.len() > at + 1;
-        if hidden.is_none() && !more {
+        // A line masked before stays as it is, its spaces too.
+        let masked_before = command[last.end..].trim() == HIDDEN;
+        if hidden.is_none() && (!more || masked_before) {
             out.push_str(command);
-            return false;
+            return masked_before;
         }
         match hidden {
             Some(hidden) => {
@@ -293,6 +313,14 @@ fn push_masked(out: &mut String, command: &str) -> bool {
             })
             .collect();
         if let Cow::Owned(joined) = masked(&body.join(" ")) {
+            let typed: Vec<&str> = args[first..]
+                .iter()
+                .map(|arg| &command[arg.inner.clone()])
+                .collect();
+            if joined == typed.join(" ") {
+                out.push_str(command);
+                return true;
+            }
             out.push_str(&command[..start]);
             out.push(' ');
             out.push_str(&joined);
@@ -317,11 +345,6 @@ fn push_masked(out: &mut String, command: &str) -> bool {
             copied = arg.inner.end;
             changed = true;
         }
-    }
-    if !changed && let Some((shown, hidden)) = masked_echo(command, &args) {
-        out.push_str(shown);
-        out.push_str(&hidden);
-        return true;
     }
     out.push_str(&command[copied..]);
     changed

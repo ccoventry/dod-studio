@@ -34,18 +34,18 @@ pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 ///
 /// `valve.rc` first: it is the engine's own first `exec` (`Host_Init`), and
 /// the stock one execs `autoexec.cfg` at boot. `autoexec.cfg` is listed too,
-/// for a mod folder with no `valve.rc` of its own (the `valve` fallback
-/// folder is not modelled), and is read as an entry point only there: a
-/// folder's own `valve.rc` that doesn't exec it leaves it unrun (#2273).
+/// for a game none of whose folders has a `valve.rc` the scan can read (the
+/// `valve` fallback folder is not modelled), and is an entry point only
+/// there: a `valve.rc` that doesn't exec it leaves it unrun (#2273).
 /// `config.cfg` last: it runs once the command line is done
 /// (`ForceReloadProfile`), after `autoexec.cfg` (`docs/goldsrc_dod_quirks.md`,
 /// "Command Precedence"), and runs again there even when a `valve.rc` exec'd
-/// it. `userconfig.cfg` is not one of them: the game runs it only through an `exec` line, so it is
-/// followed like any other `exec`. The usual one is the `exec userconfig.cfg`
-/// the engine writes as the last line of each `config.cfg` it saves
-/// (`Host_WriteConfiguration` in ReHLDS, a rebuild of the engine). With no
-/// such line the game leaves it unrun: the #2214 test run saw it not run by
-/// itself on both builds (#2273).
+/// it. `userconfig.cfg` is not one of them: the game runs it only through an
+/// `exec` line, so it is followed like any other `exec`. The usual one is the
+/// `exec userconfig.cfg` the engine writes as the last line of each
+/// `config.cfg` it saves (`Host_WriteConfiguration` in ReHLDS, a rebuild of
+/// the engine). With no such line the game leaves it unrun: the #2214 test
+/// run saw it not run by itself on both builds (#2273).
 const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
