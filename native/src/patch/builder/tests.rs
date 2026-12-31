@@ -953,7 +953,15 @@ fn build_agr_batch(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
+    // Free space of its own, so the disk the tests run on can be nearly full.
+    let (jobs, _) = build_batch_queue_with(
+        streaks,
+        &config,
+        &std::collections::HashMap::new(),
+        |_| Some(1 << 40),
+        RouteLinks::Make(OtherBatches::now()),
+    )
+    .unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     // `mock_config_in`'s guard removes the folder when the test ends. The
     // route junction `build_batch_queue` made beside hl.exe goes with it:
@@ -3222,6 +3230,8 @@ struct NotedClip {
     clip_index: usize,
     job_index: usize,
     demo_frames: i32,
+    /// The last clip runs straight on from the first.
+    chained: bool,
 }
 
 /// The first (`clip_index` 0) or the last (1) clip of the first demo, its
@@ -3232,6 +3242,7 @@ fn noted_clip(kill: i32, clip_index: usize) -> NotedClip {
         clip_index,
         job_index: 0,
         demo_frames: 30_000,
+        chained: false,
     }
 }
 
@@ -3269,6 +3280,7 @@ fn note_on(
         tick,
         clip.clip_index,
         &window,
+        &[false, clip.chained],
     )
 }
 
@@ -3289,6 +3301,66 @@ fn an_after_command_past_a_demos_last_clip_is_noted_as_never_running() {
     // Between two clips the demo plays on, in fast-forward.
     let note = note_on(after(8.0), noted_clip(3000, 0)).expect("a note");
     assert!(note.contains("runs during fast-forward"), "{note}");
+}
+
+/// Offsets count from the kill, so the lead or the trail the clip records
+/// comes on top of the roll in the offset the note advises (#2273).
+#[test]
+fn the_fast_forward_note_advises_the_largest_offset_that_works() {
+    let before = |offset| ("sv_gravity 1", offset, CommandRelation::Before);
+    let after = |offset| ("sv_gravity 1", offset, CommandRelation::After);
+    let note = note_on(before(10.5), noted_clip(3000, 1)).expect("a note");
+    assert!(note.contains("is set 10.5s before the highlight"), "{note}");
+    assert!(note.contains("keep the offset under 10.0s"), "{note}");
+    assert_eq!(note_on(before(9.9), noted_clip(3000, 1)), None);
+    let note = note_on(after(8.0), noted_clip(3000, 0)).expect("a note");
+    assert!(note.contains("keep the offset under 6.0s"), "{note}");
+    assert_eq!(note_on(after(5.9), noted_clip(3000, 0)), None);
+}
+
+/// Playback stays at normal speed from a clip into one chained to it (#2273).
+#[test]
+fn a_command_between_two_chained_clips_gets_no_fast_forward_note() {
+    let before = ("sv_gravity 1", 10.5, CommandRelation::Before);
+    let after = ("sv_gravity 1", 8.0, CommandRelation::After);
+    for (command, clip_index) in [(before, 1), (after, 0)] {
+        let clip = noted_clip(3000, clip_index);
+        assert!(note_on(command, clip).is_some());
+        let clip = NotedClip {
+            chained: true,
+            ..noted_clip(3000, clip_index)
+        };
+        assert_eq!(note_on(command, clip), None);
+    }
+}
+
+/// The room a clip is given and its demo's place in the batch go by the Kill
+/// Range's kills, as its recording does, where the ticks are still the whole
+/// highlight's (#2273).
+#[test]
+fn a_kill_range_with_stale_ticks_is_sized_and_ordered_by_its_kills() {
+    let config = mock_config();
+    let whole = streak_with_kills(1000, 9000, &[1000, 5000, 5100, 9000]);
+    let ranged = CaptureStreak {
+        start_index: 1,
+        end_index: 2,
+        ..whole.clone()
+    };
+    let same = streak_with_kills(5000, 5100, &[5000, 5100]);
+    let bytes = |streak| block_byte_estimate(&config, streak, 100.0);
+    assert_eq!(bytes(&ranged), bytes(&same));
+    assert!(bytes(&whole) > bytes(&ranged));
+
+    let other = CaptureStreak {
+        source_demo: "demo2.dem".to_string(),
+        ..streak_with_kills(3000, 3100, &[3000, 3100])
+    };
+    let highlights = [ranged, other];
+    let order: Vec<_> = group_highlights(&highlights)
+        .iter()
+        .map(|group| group.source_demo)
+        .collect();
+    assert_eq!(order, ["demo2.dem", "demo1.dem"]);
 }
 
 /// The batch's last demo hands over a tick later, once BATCH_COMPLETE has run.

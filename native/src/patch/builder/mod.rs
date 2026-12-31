@@ -190,7 +190,8 @@ pub const RUN_IN_BACKGROUND: &str = "ds_capture_run_in_background";
 /// Bytes one recording block is expected to need on its capture drive: the
 /// figure `build_batch_queue` routes blocks to drives by.
 fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps: f32) -> u64 {
-    let anchor_duration = ((streak.end_tick - streak.start_tick) as f32) / demo_fps.max(1.0);
+    let recorded_frames = last_kill_frame(streak) - first_kill_frame(streak);
+    let anchor_duration = recorded_frames as f32 / demo_fps.max(1.0);
     let clip_duration_secs = config.calculate_total_capture_duration(anchor_duration);
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         crate::sys::disk::calculate_agr_bytes(config.effective_agr_fps(), clip_duration_secs)
@@ -833,7 +834,7 @@ fn schedule_clips(
                 .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
         }
 
-        schedule.push_custom_commands(i, &window, frame_times, streak);
+        schedule.push_custom_commands(i, &window, &cut.chained_to_previous, frame_times, streak);
         schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
     }
 

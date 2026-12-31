@@ -269,22 +269,21 @@ pub(super) fn fast_forward_note(
         (
             "before playback drops back to real time",
             format!(
-                "keep the offset under the {:.1}s pre-roll, or raise the pre-roll",
-                config.pre_roll_seconds
+                "keep the offset under {:.1}s (the Start Lead and the Pre-roll), or raise the Pre-roll",
+                config.record_start_lead + config.pre_roll_seconds
             ),
         )
     } else {
         (
             "after the post-roll ends and fast-forward resumes",
             format!(
-                "keep the offset under the {:.1}s post-roll, or raise the post-roll",
-                config.post_roll_seconds
+                "keep the offset under {:.1}s (the Stop Trail and the Post-roll), or raise the Post-roll",
+                config.record_stop_trail + config.post_roll_seconds
             ),
         )
     };
     Some(crate::messages::schedule::runs_during_fast_forward(
         crate::game_config::command_mask::masked(&custom.command),
-        relation_label(&custom.relation).to_lowercase(),
         custom.offset,
         if matches!(custom.relation, CommandRelation::Before) {
             "before"
@@ -454,10 +453,12 @@ impl<'a> JobSchedule<'a> {
     ///
     /// One that lands past the demo's last frame is left out, with its marker,
     /// and logged: the patcher could not write it anyway (#1192).
+    /// `chained_to_previous` is the job's whole list ([`Blocks`]).
     pub fn push_custom_commands(
         &mut self,
         clip_index: usize,
         window: &ClipWindow,
+        chained_to_previous: &[bool],
         frame_times: &[f32],
         streak: &CaptureStreak,
     ) {
@@ -475,7 +476,9 @@ impl<'a> JobSchedule<'a> {
                 target_tick
             );
             self.push_echos(target_tick, &marker);
-            if let Some(note) = self.off_speed_note(custom, target_tick, clip_index, window) {
+            if let Some(note) =
+                self.off_speed_note(custom, target_tick, clip_index, window, chained_to_previous)
+            {
                 crate::log_markdown(&note);
             }
             self.push(target_tick, custom.command.clone());
@@ -489,13 +492,15 @@ impl<'a> JobSchedule<'a> {
     /// else [`fast_forward_note`]'s. `None` when there is nothing to say, as
     /// in the batch's first demo ahead of a clip 1 that nothing fast-forwards
     /// to. A later patched demo still opens in the fast-forward that the one
-    /// before it ended in.
+    /// before it ended in. Nor is there between two clips chained by
+    /// `chained_to_previous` ([`Blocks`]), where playback stays at normal speed.
     pub(super) fn off_speed_note(
         &self,
         custom: &crate::patch::CustomCommand,
         target_tick: i32,
         clip_index: usize,
         window: &ClipWindow,
+        chained_to_previous: &[bool],
     ) -> Option<String> {
         if self.is_last_clip(clip_index) && target_tick > self.hand_over_tick(window) {
             let command = crate::game_config::command_mask::masked(&custom.command);
@@ -522,6 +527,15 @@ impl<'a> JobSchedule<'a> {
             && !self.fast_forwards_to_clip_1
             && target_tick < window.speed_drop_tick
         {
+            return None;
+        }
+        let chained = |clip: usize| chained_to_previous.get(clip).copied().unwrap_or(false);
+        let between_chained_clips = if target_tick < window.speed_drop_tick {
+            chained(clip_index)
+        } else {
+            chained(clip_index + 1)
+        };
+        if between_chained_clips {
             return None;
         }
         fast_forward_note(self.config, custom, target_tick, window)
