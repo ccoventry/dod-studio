@@ -98,6 +98,10 @@ describe('projectCard', () => {
     });
   });
 
+  it('writes its counts with commas (part of #2273)', () => {
+    expect(projectCard({ path: null, clips: 1200, demos: 43053 }).line).toBe('1,200 clips · 43,053 demos');
+  });
+
   it('takes the ending off an old .json project, and no other', () => {
     expect(projectCard({ path: 'D:/a.json', clips: 0, demos: 0 }).name).toBe('a');
     expect(projectCard({ path: 'D:/a.v2.dodstudio', clips: 0, demos: 0 }).name).toBe('a.v2');

@@ -5,9 +5,9 @@
 import { test, expect, waitForBoot } from './fixtures.js';
 import { makeDemos } from './sizing-data.js';
 
-/** Boots the shell with three demos queued. `testBuild` is a debug build or one
+/** Boots the shell with demos queued, three unless told. `testBuild` is a debug build or one
  *  made on this PC, the only kinds with the switch. */
-async function boot(page, { on = false, testBuild = true, settings = {} } = {}) {
+async function boot(page, { on = false, testBuild = true, settings = {}, count = 3 } = {}) {
   await page.addInitScript(([demos, newUi, allowed, more]) => {
     window.__saved = [];
     window.__launches = [];
@@ -26,7 +26,7 @@ async function boot(page, { on = false, testBuild = true, settings = {} } = {}) 
       // Held open until the test lets it go.
       launch_standalone_game: () => new Promise((resolve) => { window.__launches.push(resolve); }),
     };
-  }, [makeDemos(3), on, testBuild, settings]);
+  }, [makeDemos(count), on, testBuild, settings]);
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
@@ -123,6 +123,12 @@ test('a main button shows the keyboard where it is on a page that isn\'t redrawn
   await page.keyboard.press('Shift');
   await start.focus();
   await expect(start).toHaveCSS('outline', 'rgb(229, 239, 234) solid 2px');
+});
+
+test('big counts have commas, on the Demos line and on the project card (part of #2273)', async ({ page }) => {
+  await boot(page, { on: true, count: 1001 });
+  await expect(line(page, 'demos').locator('.shell-item-count')).toHaveText('1,001');
+  await expect(sidebar(page).locator('.shell-project-line')).toHaveText(/1,001 demos$/);
 });
 
 test('the sidebar follows a page something else opened', async ({ page }) => {

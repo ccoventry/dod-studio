@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { counted, plural } from './plural.js';
+import { counted, countedWithCommas, plural } from './plural.js';
 
 describe('plural', () => {
   it('gives the singular word for exactly one', () => {
@@ -20,4 +20,9 @@ describe('counted', () => {
     expect(counted(0, 'take', 'takes')).toBe('0 takes');
     expect(counted(3, 'entry', 'entries')).toBe('3 entries');
   });
+});
+
+it('countedWithCommas puts commas in a big count', () => {
+  expect(countedWithCommas(1, 'demo', 'demos')).toBe('1 demo');
+  expect(countedWithCommas(43053, 'demo', 'demos')).toBe('43,053 demos');
 });

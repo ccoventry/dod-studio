@@ -529,7 +529,7 @@ export const WORKSPACE_STRINGS = {
     scanCapToast: (cap) => {
       const parts = [];
       if (cap.depth) parts.push(`folders more than ${cap.max_depth} levels down were not read`);
-      if (cap.entries) parts.push(`the walk stopped after ${Number(cap.max_entries).toLocaleString('en-US')} files and folders`);
+      if (cap.entries) parts.push(`the walk stopped after ${withCommas(cap.max_entries)} files and folders`);
       return `Some demos may be missing: ${parts.join(', and ')}. Add a folder further down to scan the rest.`;
     },
     scanCancelledToast: (count) =>
