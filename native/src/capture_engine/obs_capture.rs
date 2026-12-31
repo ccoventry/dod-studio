@@ -156,3 +156,52 @@ pub(super) fn finish(
         ));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::obs::client::REQUIRED_REQUESTS;
+    use crate::obs::fake_obs::{Reply, serve};
+    use serde_json::json;
+
+    /// The warnings a batch sends the window as it starts, with an OBS whose
+    /// one microphone is `muted` already, or can't be muted.
+    fn warnings_at_start(muted: bool) -> Vec<String> {
+        let obs = serve(move |kind, _| match kind {
+            "GetVersion" => Reply::ok(json!({ "availableRequests": REQUIRED_REQUESTS })),
+            "GetSpecialInputs" => Reply::ok(json!({ "desktop1": null, "mic1": "Blue Yeti" })),
+            "GetInputMute" => Reply::ok(json!({ "inputMuted": muted })),
+            "SetInputMute" => Reply::err("no"),
+            _ => Reply::ok(json!({})),
+        });
+        let (host, port) = obs.url["ws://".len()..].split_once(':').unwrap();
+        let mut config = crate::patch::PatcherConfig::default();
+        (config.obs.host, config.obs.port) = (host.into(), port.parse().unwrap());
+        let folders = crate::obs::TakeFolders::by_demo(vec![vec!["unused".into()]]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let nowhere = std::env::temp_dir().join("dod_studio_test_no_such_folder");
+        let scratch = crate::shared::paths::ScratchClear::default();
+        let mut cleanup = CaptureCleanupGuard::new(nowhere.join("a"), nowhere.join("b"), scratch);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (session, poller) = start(&config, &folders, &cancel, &tx, &mut cleanup)
+            .unwrap_or_else(|e| panic!("the batch starts: {e:?}"));
+        cancel.store(true, Ordering::Relaxed);
+        drop((session, cleanup));
+        if let Some(poller) = poller {
+            poller.stop_and_wait();
+        }
+        let warnings = rx.try_iter().filter_map(|event| match event {
+            EngineEvent::ObsWarning(warning) => Some(warning),
+            _ => None,
+        });
+        warnings.collect()
+    }
+
+    #[test]
+    fn a_microphone_that_stays_on_is_told_once_as_the_batch_starts() {
+        let warnings = warnings_at_start(false);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("Blue Yeti"), "{warnings:?}");
+        assert_eq!(warnings_at_start(true), Vec::<String>::new());
+    }
+}

@@ -27,8 +27,8 @@ struct State {
     /// OBS's own sound inputs, by their place in Settings > Audio.
     own_sound: BTreeMap<&'static str, &'static str>,
     muted: BTreeSet<String>,
-    /// The input OBS won't mute.
-    stays_heard: Option<&'static str>,
+    /// The inputs OBS won't mute, with its status code.
+    stays_heard: BTreeMap<&'static str, u16>,
     /// OBS is gone right after it mutes an input, before it answers.
     gone_after_mute: bool,
     recording: bool,
@@ -71,7 +71,7 @@ impl UsersObs {
             scene: LIVE.into(),
             own_sound: BTreeMap::from([("desktop1", DESKTOP), ("mic1", MIC)]),
             muted: BTreeSet::new(),
-            stays_heard: None,
+            stays_heard: BTreeMap::new(),
             gone_after_mute: false,
             recording: false,
             closes_at: None,
@@ -241,8 +241,8 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
         "GetInputMute" if is_users_input => {
             Reply::ok(json!({ "inputMuted": obs.muted.contains(&input) }))
         }
-        "SetInputMute" if obs.stays_heard.is_some_and(|heard| heard == input) => {
-            Reply::err("refused")
+        "SetInputMute" if obs.stays_heard.contains_key(&*input) => {
+            Reply::refused(obs.stays_heard[&*input], "no")
         }
         "SetInputMute" if is_users_input => {
             if data["inputMuted"] == true {
@@ -346,27 +346,49 @@ fn sound_warning(obs: &UsersObs) -> Option<String> {
 #[test]
 fn a_sound_obs_will_not_mute_is_warned_about_and_the_batch_starts() {
     let obs = UsersObs::new();
-    obs.change(|o| o.stays_heard = Some(MIC));
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500)]));
     let warning = sound_warning(&obs).expect("a warning");
     assert!(
         warning.contains(MIC) && !warning.contains(DESKTOP),
         "{warning}"
     );
     obs.assert_own_setup();
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500), (DESKTOP, 703)]));
+    let warning = sound_warning(&obs).expect("a warning");
+    assert!(
+        warning.contains("\"Desktop Audio\", \"Mic/Aux\""),
+        "{warning}"
+    );
+    assert!(warning.contains("mute them in OBS"), "{warning}");
 }
 
 /// Told so, the user mutes it by hand: theirs, and it stays muted.
 #[test]
 fn a_mute_the_user_makes_after_the_warning_stays() {
     let obs = UsersObs::new();
-    obs.change(|o| o.stays_heard = Some(MIC));
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500)]));
     let mut session = obs.start_batch().expect("the batch starts");
     obs.change(|o| {
-        o.stays_heard = None;
+        o.stays_heard.clear();
         o.muted.insert(MIC.into());
     });
     session.finish();
     assert_eq!(obs.now().muted, BTreeSet::from([MIC.to_string()]));
+}
+
+/// An input that is gone or of a kind this PC doesn't have, as in a scene
+/// collection from a Mac: nothing of it is heard, and the others are muted.
+#[test]
+fn an_input_without_sound_is_no_warning() {
+    for code in [600, 604] {
+        let obs = UsersObs::new();
+        obs.change(|o| o.stays_heard = BTreeMap::from([(DESKTOP, code)]));
+        assert_eq!(sound_warning(&obs), None, "code {code}");
+        let session = obs.start_batch().expect("the batch starts");
+        assert_eq!(obs.now().muted, BTreeSet::from([MIC.to_string()]));
+        drop(session);
+        obs.assert_own_setup();
+    }
 }
 
 #[test]

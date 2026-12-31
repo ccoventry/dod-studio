@@ -45,9 +45,10 @@ describe('the OBS check', () => {
 });
 
 it("keeps a batch's warning up until it is closed", () => {
-  let handler = null;
+  const handlers = {};
   const toast = vi.fn();
-  startObsWarnings({ listenTo: (_name, h) => { handler = h; }, toast });
-  handler({ payload: 'not back yet' });
+  startObsWarnings({ listenTo: (name, h) => { handlers[name] = h; }, toast });
+  // capture_manager.rs's name for it.
+  handlers.obs_warning({ payload: 'not back yet' });
   expect(toast).toHaveBeenCalledWith('not back yet', 'warning', 0, { sticky: true });
 });

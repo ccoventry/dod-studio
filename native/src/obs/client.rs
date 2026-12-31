@@ -137,6 +137,15 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// obs-websocket's `NotReady` status.
 const NOT_READY_CODE: i64 = 207;
 
+/// OBS's status codes for an input it can't mute because there is none by
+/// that name (600), or it "does not support audio" (604).
+const NO_SOUND_CODES: [i64; 2] = [600, 604];
+
+/// How a refusal's `detail` ends.
+fn code_text(code: impl std::fmt::Display) -> String {
+    format!("(code {code})")
+}
+
 /// Socket read timeout. Nothing waits on a single read; the timeout only makes
 /// the read loop interruptible so an overall deadline can be enforced.
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(200);
@@ -214,6 +223,13 @@ impl ObsError {
     pub(super) fn is_not_ready(&self) -> bool {
         matches!(self, Self::Request { detail, .. } if detail == obs_setup::NOT_READY)
     }
+
+    /// Whether OBS refused because the input it was asked about is gone, or
+    /// makes no sound: a microphone of a kind this PC doesn't have.
+    pub(super) fn is_no_sound(&self) -> bool {
+        matches!(self, Self::Request { detail, .. }
+            if NO_SOUND_CODES.iter().any(|code| detail.ends_with(&code_text(code))))
+    }
 }
 
 /// What a preflight found, for reporting to the user before a batch starts.
@@ -245,7 +261,7 @@ pub struct ObsPreflight {
 
 /// Requests the capture path issues. Checked up front so a batch fails before
 /// it spawns the game rather than half way through.
-pub(super) const REQUIRED_REQUESTS: &[&str] = &[
+pub(crate) const REQUIRED_REQUESTS: &[&str] = &[
     "StartRecord",
     "StopRecord",
     "GetRecordStatus",
@@ -1251,9 +1267,9 @@ impl ObsClient {
         let detail = match status["code"].as_i64() {
             Some(NOT_READY_CODE) => obs_setup::NOT_READY.to_string(),
             _ => format!(
-                "{} (code {})",
+                "{} {}",
                 status["comment"].as_str().unwrap_or("refused"),
-                status["code"]
+                code_text(&status["code"])
             ),
         };
         Err(ObsError::Request {
