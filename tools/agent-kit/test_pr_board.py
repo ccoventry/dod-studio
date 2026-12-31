@@ -63,6 +63,10 @@ class FlagTests(unittest.TestCase):
         self.assertEqual(pb.merge_flags(pr), ["conflicts", "stacked on feat/x-1"])
         self.assertEqual(pb.merge_flags({"mergeStateStatus": "BEHIND", "baseRefName": "dev"}), ["behind"])
 
+    def test_a_fix_for_a_release_is_not_stacked(self):
+        # ci.yml runs for a PR into a release branch as for one into dev.
+        self.assertEqual(pb.merge_flags({"baseRefName": "release/0.3.0"}), [])
+
 
 class BodyTests(unittest.TestCase):
     def test_the_first_test_done_line_is_read(self):

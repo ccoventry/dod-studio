@@ -9,6 +9,8 @@ How work gets from an issue into `dev`: CI, the agents that build and review PRs
 3. The review loop: one full review by a separate reviewer, then re-checks of only the fixes, at most two fix rounds (docs/pr_rules.md, "The review loop"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner, or the game in front when the machine isn't free, through #1909's in-front list.
 4. `merge_batch.py` merges approved PRs in groups of five on one branch with one CI run; `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge. By hand on 2026-12-29, the first group of five took 10 minutes from opening its PR to the merge.
 
+A release has a branch of its own, `release/X.Y.Z`, cut from `dev`; fixes for it are PRs into that branch, merged back into `dev` (docs/versioning_and_releases.md, "Release branches").
+
 ## Measurements (2026-12-17)
 
 Commands: `gh run list` / `gh api .../actions/runs/<id>/jobs` for CI, `gh pr list --state merged --base dev` plus each PR's issue comments for the PR figures.
