@@ -31,7 +31,7 @@ import { createClipsTable } from './clips_table.js';
 import { buildClipsTickBar } from './clips_tick_bar.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates, takeFolderSizes } from './ipc_bridge.js';
-import { deleteNotes, takesToDelete } from './clip_takes.js';
+import { deleteNotes, stayingNotes, takesToDelete } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
 import { createOpenHint } from './open_hint.js';
 import { watchRenderStarts } from './render_queue.js';
@@ -301,11 +301,14 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
    *  and the start of it. */
   function deleteOf(keys) {
     const jobs = renderJobs();
-    const { folders, rendering } = takesToDelete([{ keys }], { byTake: source.byTake(), jobs });
+    const byTake = source.byTake();
+    const { folders, rendering } = takesToDelete([{ keys }], { byTake, jobs });
     // Looked at again however it ended: one that failed part way says no take is deleted.
     const run = async () => {
       const clip = source.all().filter(({ streak }) => streak === parts.rows.openStreak());
-      await deleteTakes(folders, deleteNotes(clip, folders, { jobs, takeIndex: getTakeIndex(), all: source.all() }));
+      await deleteTakes(folders, [
+        ...stayingNotes(keys, folders, { byTake }), ...deleteNotes(clip, folders, { jobs, takeIndex: getTakeIndex(), all: source.all() }),
+      ]);
       lookAgain();
     };
     return { off: folders.length ? '' : (rendering ? S.TAKE_IN_RENDER : S.NEEDS_SCAN), run };

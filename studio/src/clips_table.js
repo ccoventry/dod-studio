@@ -86,7 +86,7 @@ export function createClipsTable(list, { details, same, onOpen, onTick, onAction
     if (live !== null) entry.row.querySelector('.clip-line').textContent = live;
     entry.row.querySelector('.clip-tick').checked = clip.streak.selected === true;
     const inside = entry.item.children[1];
-    const wanted = open ? details.of(clip) : undefined;
+    const wanted = open ? details.of(clip, { opened: !inside }) : undefined;
     if (inside !== wanted) {
       inside?.remove();
       if (wanted) entry.item.append(wanted);

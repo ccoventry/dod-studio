@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
+import { deleteNotes, isRendered, stayingNotes, takesToDelete } from './clip_takes.js';
 import { jobsByTake } from './clips_page_logic.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { recordTake } from './take_index.js';
@@ -22,6 +22,19 @@ describe('the takes a delete can move', () => {
   it('a take that renders is left out', () => {
     const jobs = [job('a', 'Rendering'), job('b', 'Finished')];
     expect(takesToDelete([clip(1, ['a']), clip(2, ['b'])], { byTake: jobsByTake(jobs), jobs })).toEqual({ folders: ['D:/b'], rendering: true });
+  });
+});
+
+describe('the takes a delete leaves', () => {
+  const said = (keys, jobs) => stayingNotes(keys, takesToDelete([clip(1, keys)], { byTake: jobsByTake(jobs), jobs }).folders, { byTake: jobsByTake(jobs) });
+
+  it('are named with why, and none when all go', () => {
+    expect(said(['a', 'b'], [job('a', 'Finished'), job('b', 'Queued')])).toEqual([]);
+    expect(said(['a', 'b'], [job('a', 'Finished')])).toEqual([
+      "1 more take on the disk stays, as Studio hasn't scanned it. To delete it too, cancel and press Scan for Takes first, under ⋯ at the top.",
+    ]);
+    expect(said(['a', 'b', 'c'], [job('a', 'Finished')])).toEqual([S.unscannedStay(2)]);
+    expect(said(['a', 'b', 'c'], [job('a', 'Finished'), job('b', 'Rendering')])).toEqual([S.unscannedStay(1), '1 more take stays, as it is rendering.']);
   });
 });
 

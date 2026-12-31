@@ -149,6 +149,9 @@ export const CLIPS_PAGE_STRINGS = {
       const list = [...names, ...(more ? [`${more} more`] : [])].join(', ');
       return `${plural(n, 'Another clip loses its', `${n} other clips lose their`)} take too${names.length ? `: ${list}` : ''}.`;
     },
+    // In the question for a clip's older takes: those on the disk that it can't move.
+    unscannedStay: (n) => `${counted(n, 'more take', 'more takes')} on the disk ${plural(n, 'stays', 'stay')}, as Studio hasn't scanned ${plural(n, 'it', 'them')}. To delete ${plural(n, 'it', 'them')} too, cancel and press Scan for Takes first, under ⋯ at the top.`,
+    renderingStay: (n) => `${counted(n, 'more take', 'more takes')} ${plural(n, 'stays, as it is', 'stay, as they are')} rendering.`,
     // Under an open clip
     REVIEW: 'Review',
     STATUS: 'Status',

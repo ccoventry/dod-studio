@@ -723,7 +723,7 @@ test('an open clip shows its newest take, and the others in one line that opens'
   await foldedLine(page).click();
   await expect(foldedLine(page)).toHaveAttribute('aria-expanded', 'true');
   await expect(names.filter({ visible: true })).toHaveText(['take0003', 'take0007', 'take0001']);
-  await expect(takes.locator('.clip-takes-row:first-child > td:nth-child(4)')).toHaveText(['Not rendered', 'Rendered', 'Take deleted']);
+  await expect(takes.locator('.clip-takes-row:first-child > td:nth-child(4)')).toHaveText(['Not rendered', 'Rendered', 'Moved or deleted']);
   const videos = takes.nth(1).locator('.clip-takes-video');
   await expect(videos.locator('.clip-takes-name')).toHaveText(['anzio_5k_v2.mov', 'anzio_5k_lost.mov']);
   await expect(videos.nth(0)).toContainText('ProRes 422, 120 fps');
@@ -766,16 +766,55 @@ test('Delete on the older takes\' line asks, and leaves the newest take', async 
     window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: folder.includes('session_1'), renders: [] }));
     window.__mockEmit('takes_deleted', [{ take_folder: 'H:/captures/session_0/take0007', take_key: 'session_0/take0007', rendered: true }]);
   });
-  await expect(foldedLine(page)).toHaveText('2 older takes, all deleted');
+  await expect(foldedLine(page)).toHaveText('2 older takes, all moved or deleted');
   await expect(remove).toBeHidden();
 });
 
 test('a clip whose newest take is gone shows the newest one that is there', async ({ page }) => {
   await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_1/take0003', 'H:/captures/session_0/take0001'] });
   await inTheWindow(page).locator('.clip-open').click();
-  await expect(foldedLine(page)).toHaveText('2 other takes, all deleted');
+  await expect(foldedLine(page)).toHaveText('2 other takes, all moved or deleted');
   await expect(page.locator('.clip-takes-take').first().locator('.clip-takes-name').first()).toHaveText('take0007');
   await expect(page.locator('.clip-takes-folded').getByRole('button', { name: 'Delete…' })).toBeHidden();
+});
+
+test('Delete on the older takes\' line says which of them stays while the render list has not all', async ({ page }) => {
+  await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()) });
+  await inTheWindow(page).locator('.clip-open').click();
+  await expect(foldedLine(page)).toHaveText('2 older takes, 15 GB');
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.measure_take_folders = ({ takeFolders }) => takeFolders.map((f) => ({ take_folder: f, take_key: 'k', size_bytes: 1024 }));
+  });
+  const remove = page.locator('.clip-takes-folded').getByRole('button', { name: 'Delete…' });
+  const question = page.locator('#themed-confirm-modal');
+  const older = (n) => job(n, { status: 'Finished', take_key: `session_0/take000${n}`, take_folder: `H:/captures/session_0/take000${n}` });
+  // As after a render of one of them, with no scan.
+  await sendJobs(page, [older(7)]);
+  await remove.click();
+  await expect(question).toContainText('H:/captures/session_0/take0007');
+  await expect(question).toContainText("1 more take on the disk stays, as Studio hasn't scanned it.");
+  await question.locator('#themed-confirm-cancel-btn').click();
+  await sendJobs(page, [older(7), older(1)]);
+  await remove.click();
+  await expect(question).toContainText('H:/captures/session_0/take0001');
+  await expect(question).not.toContainText('more take');
+});
+
+test('a clip looks for its takes again each time it is opened', async ({ page }) => {
+  await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001'] });
+  const clip = inTheWindow(page);
+  const first = page.locator('.clip-takes-take').first().locator('.clip-takes-name').first();
+  await arrow(clip).click();
+  await expect(first).toHaveText('take0003');
+  await arrow(clip).click();
+  await expect(page.locator('.clip-details')).toHaveCount(0);
+  // Moved in Explorer meanwhile, which nothing tells Studio.
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: folder.endsWith('take0007'), renders: [] }));
+  });
+  await arrow(clip).click();
+  await expect(first).toHaveText('take0007');
+  await expect(foldedLine(page)).toHaveText('2 other takes, all moved or deleted');
 });
 
 test('each take has its own Render, which says what it does', async ({ page }) => {
@@ -805,7 +844,7 @@ test('each take has its own Render, which says what it does', async ({ page }) =
   // Deleted while the clip is open, it has none any more. The focus stays with the take.
   await page.evaluate(() => { window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: !/take000[17]$/.test(folder), renders: [] })); });
   await sendJobs(page, []);
-  await expect(status).toHaveText('Take deleted');
+  await expect(status).toHaveText('Moved or deleted');
   await expect(press.nth(1)).toBeHidden();
   await expect(takes.nth(1).locator('.clip-takes-made')).toBeFocused();
 });

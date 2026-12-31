@@ -30,6 +30,17 @@ export function takesToDelete(clips, { byTake, jobs }) {
 }
 
 /**
+ * What a delete of the takes `keys`, all on the disk, says of those not in `folders`,
+ * the ones it moves: the render list doesn't have them yet, or they render.
+ */
+export function stayingNotes(keys, folders, { byTake }) {
+  const listed = keys.map((key) => foldersOf(byTake.get(key) ?? []));
+  const unscanned = listed.filter((own) => !own.length).length;
+  const rendering = listed.filter((own) => own.length && !own.some((folder) => folders.includes(folder))).length;
+  return [unscanned && S.unscannedStay(unscanned), rendering && S.renderingStay(rendering)].filter(Boolean);
+}
+
+/**
  * What to know before `folders` go: how many have no finished video, and which clips not
  * in `clips` lose their take too, since one take can hold several.
  * @param {object} page  jobs, takeIndex and all the page's clips, for their names

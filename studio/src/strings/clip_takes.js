@@ -9,9 +9,9 @@ export const CLIP_TAKES_STRINGS = {
   CLIP_TAKES: {
     TITLE: 'Takes and renders',
     // The line the takes but the one shown fold into. `newer`: one of them came after it,
-    // and was deleted. `size` once it is known.
+    // and is gone from its place. `size` once it is known.
     foldedTakes: (n, newer, size) => [counted(n, `${newer ? 'other' : 'older'} take`, `${newer ? 'other' : 'older'} takes`), size].filter(Boolean).join(', '),
-    foldedGone: (n) => plural(n, 'deleted', 'all deleted'),
+    foldedGone: (n) => plural(n, 'moved or deleted', 'all moved or deleted'),
     DELETE_FOLDED: 'Delete…',
     DELETE_FOLDED_TITLE: 'Moves them to the Recycle Bin. Asks first, with a list of them.',
     // The columns
@@ -25,7 +25,7 @@ export const CLIP_TAKES_STRINGS = {
     // A take's status
     RENDERED: 'Rendered',
     NOT_RENDERED: 'Not rendered',
-    TAKE_GONE: 'Take deleted',
+    TAKE_GONE: 'Moved or deleted',
     FOLDER_NOT_SAVED: 'Folder not saved',
     CHECKING: 'Checking…',
     NOT_CHECKED: 'Not checked',

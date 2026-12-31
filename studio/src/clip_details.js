@@ -156,8 +156,9 @@ function buildDemoLine({ demo }, showInDemos) {
  *   what the render list has of a take that its table shows, thumbOf(clip) the render list's
  *   picture of its take or null, captureItem(clip) the menu's Capture for it, showInDemos(clip),
  *   and onEdit(clip) for each change made here.
- * @returns {{ of: Function, focusNote: Function, settleFocus: Function }}  of(clip) is the
- *   clip's details, brought up to date: the same element while the same clip is open.
+ * @returns {{ of: Function, focusNote: Function, settleFocus: Function }}  of(clip, { opened })
+ *   is the clip's details, brought up to date: the same element while the same clip is open.
+ *   `opened`: it was closed until now.
  *   focusNote() goes to its note. settleFocus(arrow), once they are in the page, gives the
  *   focus to the clip's own button when what had it is gone.
  */
@@ -210,8 +211,10 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     return { streak, node, note, refresh };
   }
 
-  function of(clip) {
-    if (shown.streak !== clip.streak) shown = build(clip);
+  function of(clip, { opened }) {
+    // Made anew each time it is opened, so its takes are looked for on the disk again: one
+    // can have been moved by hand since.
+    if (opened || shown.streak !== clip.streak) shown = build(clip);
     shown.refresh(clip);
     return shown.node;
   }

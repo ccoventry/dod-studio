@@ -57,7 +57,7 @@ describe('a take', () => {
   });
 
   it('that was deleted, or that nothing was found out of, says so and has no folder to open', () => {
-    expect(takeOf(lineOf(TAKE, { exists: false, renders: [] }))).toMatchObject({ status: 'Take deleted', gone: true, folder: null });
+    expect(takeOf(lineOf(TAKE, { exists: false, renders: [] }))).toMatchObject({ status: 'Moved or deleted', gone: true, folder: null });
     expect(takeOf(lineOf(TAKE, undefined))).toMatchObject({ status: 'Checking…', gone: false, folder: null });
     expect(takeOf(lineOf(TAKE, null))).toMatchObject({ status: 'Not checked', folder: null });
   });
@@ -128,8 +128,8 @@ describe('the takes that fold', () => {
   });
 
   it('say when none of them is there any more', () => {
-    expect(foldedWords(standing('exists', 'gone'), null, mb)).toBe('1 older take, deleted');
-    expect(foldedWords(standing('exists', 'gone', 'gone'), null, mb)).toBe('2 older takes, all deleted');
+    expect(foldedWords(standing('exists', 'gone'), null, mb)).toBe('1 older take, moved or deleted');
+    expect(foldedWords(standing('exists', 'gone', 'gone'), null, mb)).toBe('2 older takes, all moved or deleted');
     expect(foldedWords(standing('exists', 'gone', 'unknown'), null, mb)).toBe('2 older takes');
   });
 });
