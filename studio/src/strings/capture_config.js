@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
+import { withCommas } from '../number_text.js';
 import { counted } from '../plural.js';
 
 // Demos Review's left-out line names before "and N more".
@@ -297,7 +298,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // how a "3 second" margin turned out to be 0.6.
     CAPTURE_FPS_TITLE:
       'Frames per second written to the recorded video. Nothing to do with the demo\'s own tickrate, which is a property of how the demo was recorded and is not adjustable here. Not used in OBS mode — see OBS Capture FPS in the OBS Connection section below.',
-    OUTPUT_DIR_PLACEHOLDER: 'Capture output directory path...',
+    OUTPUT_DIR_PLACEHOLDER: 'Capture output folder path...',
     // The chip at the end of each Capture Output row (#25).
     OUTPUT_ROW_CHECKING: 'Checking…',
     outputRowsCheckedLog: (folders, bad, ms) => `Capture Output: checked ${counted(folders, 'folder', 'folders')}, ${bad} with a problem, in ${ms} ms`,
@@ -859,7 +860,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     recording: (rate, status) => `Capturing at ${rate} fps: ${status || 'starting…'}`,
     // No count until the clip's frame total is known, rather than "frame 0 of 0".
     readingClip: (done, total) => (total > 0
-      ? `Reading the clip: frame ${done.toLocaleString()} of ${total.toLocaleString()}`
+      ? `Reading the clip: frame ${withCommas(done)} of ${withCommas(total)}`
       : 'Reading the clip…'),
     DELETING: 'Deleting the test clip…',
     RESTORING: 'Putting OBS back to your OBS Capture FPS…',

@@ -398,10 +398,16 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, clip = nu
   ].filter(Boolean);
 }
 
+/** Whether `to` has the Kill Range that a joined entry brought: its own can have stayed. */
+function hasJoinedRange({ to, start_index, end_index }) {
+  return (to.start_index ?? 0) === start_index && (to.end_index ?? (to.kills || []).length - 1) === end_index;
+}
+
 /**
  * One activity log line per highlight of `original` whose Kill Range was
- * narrowed or whose work didn't carry, naming its time, player and all its
- * work, or whose set-aside work met other work on it. `words` holds
+ * narrowed, also where its work joined other work, or whose work didn't
+ * carry, naming its time, player and all its work, or whose set-aside work
+ * met other work on it. For after the work is on (applyMatchedWork). `words` holds
  * the split's, the repair's (with `repaired` set) or the rescan's wording;
  * `result.holder` says whether what didn't carry is set aside.
  */
@@ -409,7 +415,7 @@ export function workLossLines(original, result, words) {
   const at = (s) => clockRound(highlightStartSeconds(s, original.tickrate));
   const who = (s) => s.target_player || `player ${s.player_index}`;
   return [
-    ...result.carried.filter((c) => c.narrowed)
+    ...[...result.carried, ...result.joined.filter(hasJoinedRange)].filter((c) => c.narrowed)
       .map((c) => words.narrowed(at(c.from), who(c.from), fileNameOf(c.piece.path))),
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
       from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),
