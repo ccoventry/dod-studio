@@ -13,6 +13,7 @@ const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
 const { renameDemoInTakeIndex } = await import('./take_index.js');
 const { DEMO_JOB, beginDemoJob, demoJobOf } = await import('./queue_demo_jobs.js');
+const { STRINGS } = await import('./strings.js');
 
 const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
@@ -239,6 +240,28 @@ describe('Locate…', () => {
     await app.locateDemoByHand(a);
     expect(a).toMatchObject({ path: 'E:/new/a.dem', missing: false });
     expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' });
+  });
+
+  describe('a demo that a review or a batch works on', () => {
+    it('is refused before a file is picked', async () => {
+      const a = missingRow('a.dem');
+      await setUp([a], { isInUse: (path) => path === a.path }).locateDemoByHand(a);
+      expect(pickPath).not.toHaveBeenCalled();
+      expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual([[STRINGS.MAIN.locateInUse('a.dem'), 'error']]);
+    });
+
+    it.each([['same'], ['different'], ['different_end']])('keeps its file when that began while a file was picked and read (%s)', async (match) => {
+      const a = missingRow('a.dem');
+      let used = false;
+      pickPath.mockResolvedValueOnce('E:/new/a.dem');
+      matchDemoFiles.mockImplementationOnce(async () => { used = true; return [match]; });
+      themedConfirm.mockResolvedValueOnce(true);
+      const scan = vi.fn();
+      await setUp([a], { scan, isInUse: () => used }).locateDemoByHand(a);
+      expect(a).toMatchObject({ path: 'C:/old/a.dem', missing: true });
+      expect(scan).not.toHaveBeenCalled();
+      expect(showToast.mock.lastCall[0]).toBe(STRINGS.MAIN.locateInUse('a.dem'));
+    });
   });
 
   it.each([['different'], ['unreadable']])('a %s file changes nothing and looks for no others', async (match) => {
@@ -510,9 +533,10 @@ describe('the question when a project opens', () => {
 describe('Start Capture Batch', () => {
   const picked = () => row('a.dem', { streaks: [{ selected: true }] });
 
+  // Null, not false: nothing is known to be missing.
   it('does not start when its check failed, and says so', async () => {
     locateMissingDemos.mockResolvedValueOnce(null);
-    expect(await setUp([picked()]).pickedDemosPresent()).toBe(false);
+    expect(await setUp([picked()]).pickedDemosPresent()).toBeNull();
     expect(showToast.mock.calls[0][0]).toContain("the batch wasn't started");
     expect(changedDemos).not.toHaveBeenCalled();
   });

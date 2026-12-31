@@ -305,6 +305,8 @@ export const CAPTURE_STRINGS = {
         ? `Left out of the batch: ${list}. It is damaged before its map starts, so the game can't load it.`
         : `Left out of the batch: ${list}. They are damaged before their map starts, so the game can't load them.`;
     },
+    // Launch Preview, Watch in Game and Test Capture, on one such demo.
+    notPlayed: (name) => `${name} is damaged before its map starts, so the game can't load it.`,
     NOT_STARTED: "Capture not started: every demo with picked highlights is damaged before its map starts, so the game can't load any of them.",
   },
   // ── capture_precheck.js: the Capture footer's line while Start Capture

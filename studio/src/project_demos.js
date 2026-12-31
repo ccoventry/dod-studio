@@ -27,6 +27,7 @@ import { isPicked } from './capture_pick.js';
  *   refreshQueue(changed) re-render (and mark the project unsaved when
  *   `changed`), scan(paths, opts) main.js's triggerAutoScan,
  *   removeDemo(demo) take one row out of the queue,
+ *   isInUse(path) whether a review or a batch works on the demo at `path`,
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
  *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
  *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
@@ -41,7 +42,7 @@ import { isPicked } from './capture_pick.js';
 export function createProjectDemos({
   getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo,
   renameDemoPath = () => {}, offerOthers = async () => {}, onRelocated = async () => {},
-  progress = queueProgress(),
+  isInUse = () => false, progress = queueProgress(),
 }) {
   const M = STRINGS.MISSING_DEMOS;
   const toastToRead = (text, type) => showToast(text, type, toastReadMs(text));
@@ -241,14 +242,18 @@ export function createProjectDemos({
   // Start Capture Batch's check: a demo can go missing after the queue was
   // loaded. True when every demo with a highlight picked is where the queue
   // says, after any the user chose to relocate; false when one is missing, or
-  // null when one has changed, about which the user was asked here.
+  // null when that couldn't be checked, which a toast here says, or when one
+  // has changed, about which the user was asked here.
   // `onProgress({ done, total })` counts the changed-demo check, for Start
   // Capture's line (#953).
   async function pickedDemosPresent({ onProgress = null } = {}) {
     const picked = getDemos().filter((d) => (d.streaks || []).some(isPicked));
     if (picked.length === 0) return true;
     const missing = await checkMissingDemos(null, [], picked);
-    if (missing === null) toastToRead(M.PICKED_CHECK_FAILED, 'error');
+    if (missing === null) {
+      toastToRead(M.PICKED_CHECK_FAILED, 'error');
+      return null;
+    }
     if (missing !== 0) return false;
 
     // A file replaced in place (or pointed at by an older build's "Use it
@@ -483,7 +488,7 @@ export function createProjectDemos({
       title: STRINGS.MAIN.LOCATE_MISMATCH_TITLE,
       confirmLabel: STRINGS.MAIN.LOCATE_MISMATCH_CONFIRM,
     });
-    if (ok && isQueued(demo)) await replaceDemoWithScan(demo, newPath);
+    if (ok && isQueued(demo) && !refuseInUse(demo)) await replaceDemoWithScan(demo, newPath);
   }
 
   // Asks about a pick with the demo's size and start but another end: most
@@ -523,9 +528,19 @@ export function createProjectDemos({
     await offerOthers({ from, to: newPath });
   }
 
-  // Whether another row uses the file picked for `demo`, which is then
-  // refused with a toast.
+  // Whether a review or a batch still names `demo`'s highlights by its file's
+  // path, which is then refused with a toast: pointed elsewhere, the row
+  // would miss their answers and clips.
+  function refuseInUse(demo) {
+    if (!isInUse(demo.path)) return false;
+    toastToRead(STRINGS.MAIN.locateInUse(demo.name || fileNameOf(demo.path)), 'error');
+    return true;
+  }
+
+  // Whether `demo` can't be pointed at the file picked for it: the row is in
+  // use, or another row uses the file. Refused with a toast.
   function refuseUsedPick(demo, file) {
+    if (refuseInUse(demo)) return true;
     const user = rowUsing(file, demo);
     if (user) toastToRead(STRINGS.MAIN.locateAlreadyQueued(user.name || fileNameOf(file)), 'error');
     return Boolean(user);
@@ -536,6 +551,7 @@ export function createProjectDemos({
   // differently, ask first; when it is used, the other missing demos are
   // looked for near it (#1964).
   async function locateDemoByHand(demo) {
+    if (refuseInUse(demo)) return;
     const from = demo.path;
     const name = demo.name || fileNameOf(from);
     try {

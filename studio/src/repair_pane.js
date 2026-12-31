@@ -23,7 +23,7 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
-import { demoJobOf } from './queue_demo_jobs.js';
+import { beginOutsideRepair, demoJobOf } from './queue_demo_jobs.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -248,6 +248,7 @@ export function createRepairPane() {
     const bar = repairProgressBar();
     row.cell.appendChild(bar.el);
     splitting.add(d.path);
+    const endRepair = beginOutsideRepair(d.path);
     try {
       const { result, written, already, cutShort, leftOut } = await repairThenSplit(d.path, bar.update);
       showResult(row, result);
@@ -261,6 +262,7 @@ export function createRepairPane() {
       row.result.textContent = repairFailedText(err, R.repairSplitFailed);
       return false;
     } finally {
+      endRepair();
       bar.el.remove();
       splitting.delete(d.path);
       row.button.disabled = false;

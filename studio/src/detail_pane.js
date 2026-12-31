@@ -12,6 +12,7 @@ import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { confirmCutOffDemos, cutOffStopLine, demoToPreview } from './cut_off_demos.js';
 import { confirmMissingWads } from './missing_wads.js';
+import { isDamagedWithNoMap } from './no_map_demos.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
@@ -299,6 +300,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // the one previewed (#2409's review).
       const parts = liveParts();
       let previewDemo = previewPartOf(parts) || currentDemo;
+      if (isDamagedWithNoMap(previewDemo)) return showToast(STRINGS.NO_MAP_DEMOS.notPlayed(previewDemo.name || previewDemo.path), 'error');
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       // Before the demo file check, the Google Drive question and copy and
