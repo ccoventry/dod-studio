@@ -119,7 +119,7 @@ export const POP_UPS = {
     askAboutMissingDemo({ name: 'scrim_flash.dem', path: 'D:/demos/scrim_flash.dem', foundAt: 'E:/demos/scrim_flash.dem' });
   })],
   gameOpen: ['#process-detector-modal', (page) => page.evaluate(async () => {
-    const { requestProcessGuardedLaunch } = await import('/src/detail_pane.js');
+    const { requestProcessGuardedLaunch } = await import('/src/guarded_launch.js');
     requestProcessGuardedLaunch(() => {}, { forBatch: true });
   })],
   unsaved: ['#unsaved-changes-modal', (page) => page.evaluate(async () => {

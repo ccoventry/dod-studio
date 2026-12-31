@@ -281,7 +281,7 @@ test('the window about an open game keeps its own words each time it opens', asy
   await expect(words).toContainText("this batch can't run in it");
   await popUp.locator('#process-modal-cancel-btn').click();
   await expect(popUp).toBeHidden();
-  await page.evaluate(async () => (await import('/src/detail_pane.js')).requestProcessGuardedLaunch(() => {}));
+  await page.evaluate(async () => (await import('/src/guarded_launch.js')).requestProcessGuardedLaunch(() => {}));
   await expect(words).toContainText('starting the game a second time');
   await expect(popUp.locator('h2')).toHaveText('The game is already open');
 });
