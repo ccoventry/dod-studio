@@ -227,7 +227,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/decals/decal_probe.rs", 1957),
     // Raised to 1318, its size (1280) plus 3%, for two more requests: the
     // scene collections and an input's mute, which `obs/borrowed.rs` puts back.
-    ("native/src/obs/client.rs", 1318),
+    // Raised to 1325 for one more `ObsError`: an OBS that came back after a
+    // dropped connection and couldn't be set up again (`provision.rs`).
+    ("native/src/obs/client.rs", 1325),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs

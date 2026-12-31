@@ -304,6 +304,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         })
     );
     // The stop ends the recording and keeps the late start.
@@ -319,6 +320,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         })
     );
 
@@ -374,6 +376,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         },
     );
     let _obs = stops_cleanly(&mut session, &dest);
@@ -396,12 +399,14 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
     let dest = block.join(TAKE_FOLDER).join(STREAM_FOLDER);
     std::fs::create_dir_all(&dest).unwrap();
     std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
-    // No client: the stop fails, as it does once OBS's recording ended.
+    // No client, and none to be had: the stop fails, as it does once OBS
+    // is gone.
     let mut session = session_recording(&dest, std::time::Instant::now());
     session.active_late_ms = Some(80);
     session.finish();
     assert_eq!(session.take_salvaged(), vec![block.clone()]);
     assert!(session.take_salvaged().is_empty(), "handed over once");
+    assert!(session.is_dead(), "with no OBS to reach, the batch ends");
     assert_eq!(session.recorded.len(), 1);
     assert!(session.recorded[0].salvaged);
     assert!(dest.join("video.mp4").is_file());
@@ -415,6 +420,7 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         })
     );
 
@@ -469,6 +475,7 @@ fn the_state_says_recording_until_the_stop_answers() {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         },
     );
     let seen = Arc::new(Mutex::new(None));
@@ -500,6 +507,7 @@ fn the_state_says_recording_until_the_stop_answers() {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         }),
         "once it failed"
     );
