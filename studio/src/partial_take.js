@@ -1,8 +1,9 @@
 // partial_take.js
-// The Render tab's mark on a partial OBS take (#2110): a take OBS started
+// The Render tab's mark on a partial take (#2110): an OBS take that started
 // late (#1109), one the batch's end cut (#2115), one whose stop failed
-// (#2066), or one Studio never saw stop.
-// The scan reads why from the OBS state beside the take (`partial` on each
+// (#2066), or one Studio never saw stop; or an HLAE take whose sound file was
+// never finished.
+// The scan reads why from the files beside the take (`partial` on each
 // row); the row says it beside the take's name, and take cleanup leaves the
 // take alone, so the tooltip says that too.
 import { STRINGS } from './strings.js';
@@ -21,6 +22,7 @@ export function partialTakeMark(partial) {
     case 'salvaged': why = R.PARTIAL_TAKE_SALVAGED; break;
     case 'not_stopped': why = R.PARTIAL_TAKE_NOT_STOPPED; break;
     case 'unreadable': why = R.PARTIAL_TAKE_UNREADABLE; break;
+    case 'sound_unfinished': why = R.PARTIAL_TAKE_SOUND_UNFINISHED; break;
     // A reason a newer build added: still partial, still kept.
     default: why = R.PARTIAL_TAKE_OTHER;
   }
@@ -31,10 +33,14 @@ export function partialTakeMark(partial) {
 export function fillNameCell(cell, job) {
   if (!cell) return;
   cell.textContent = job.name;
-  const mark = partialTakeMark(job.partial);
-  if (!mark) return;
+  appendMark(cell, partialTakeMark(job.partial), 'rj-partial');
+}
+
+/** Adds a row's `mark` (`{ label, title }`, `null` for none) after its name. */
+export function appendMark(cell, mark, className) {
+  if (!cell || !mark) return;
   const chip = document.createElement('span');
-  chip.className = 'rj-partial';
+  chip.className = className;
   chip.textContent = mark.label;
   chip.title = mark.title;
   cell.append(' ', chip);

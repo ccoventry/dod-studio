@@ -1,14 +1,15 @@
 import { configurePickPath } from './pick_path.js';
-import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_bridge.js';
+import { getSettings, openActivityLog, builtinCommandProfiles, setBatchProject } from './ipc_bridge.js';
 import { createQueueSplit } from './queue_split.js';
-import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
+import { renderMasterList, initMasterPane, setRepairDemoHandlers, setAddPiecesHandler, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
 import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
+import { startAfterDamage } from './after_damage_rows.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
-import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
+import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureBusy, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
@@ -18,19 +19,15 @@ import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
 import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
-import { initAuditorPane } from './auditor_pane.js';
-import { initAuditorTabs } from './auditor_tabs.js';
-import { initSplitPane } from './split_pane.js';
-import { createRepairPane } from './repair_pane.js';
-import { createP47ConvertPane } from './p47_convert_pane.js';
+import { startAuditorPage } from './auditor_page.js';
 import { createQueueRepair } from './queue_repair.js';
 import { initCombineClips } from './combine_clips.js';
-import { initDemoRenamePane } from './demo_rename_ui.js';
 import { initThemedConfirm } from './themed_confirm.js';
 import { startOpenFromExplorer } from './open_from_explorer.js';
 import { initHdPane } from './hd_pane.js';
 import { initBlenderPane } from './blender_pane.js';
 import { initOverviewsPane } from './overviews_pane.js';
+import { startCommandsPage } from './commands_page.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
@@ -41,6 +38,7 @@ import { initInfoTooltips } from './info_tooltip.js';
 import { initOsNotifications, updateNotificationSettings } from './os_notifications.js';
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
+import { startHelpLinks } from './help_links.js';
 import { startProblemReport } from './report_problem.js';
 import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
@@ -59,6 +57,7 @@ import { startCloseGuard } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
+import { createDemoInUse } from './demo_in_use.js';
 import { createProjectDemos } from './project_demos.js';
 import { createLocalCopies } from './local_copies.js';
 import { createMissingDemos } from './missing_demos.js';
@@ -88,6 +87,7 @@ import { createSettingValues } from './setting_values.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createQueueCoveredDemos } from './queue_covered_demos.js';
+import { createOutsideCopies } from './outside_copies.js';
 import { createHltvPicker } from './review_hltv_picker.js';
 import { createSetup } from './setup_wiring.js';
 import { offerPinnedReview } from './pinned_review.js';
@@ -175,7 +175,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     offerRescan: () => offerRescan(),
     getReviewSettings: () => hltvPick.getState(),
     setReviewSettings: (raw) => hltvPick.setState(raw),
-    onProjectFile: (path) => recentProjects.remember(path),
+    onProjectFile: (path) => recentProjects.remember(path), onSavedAs: setBatchProject,
     offerConvert: createProjectConvert({ persist: () => persistAppSettings() }).offerConvert,
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
     refuseDuringBatch: batchGuard.refuseDuringBatch,
@@ -191,28 +191,21 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Demos whose highlights are all in another copy in the project (#1963): queue_covered_demos.js.
   const coveredDemos = createQueueCoveredDemos({
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
-    isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
+    isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart, openDemo: queue.open,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
     onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
-    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
+    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange, outside: createOutsideCopies({ getDemos: queue.getDemos }), scan: (paths, opts) => triggerAutoScan(paths, opts),
   });
   // File → Open Recent (#935), saved in the settings file.
   const recentProjects = createRecentProjects({ openProject, persistAppSettings: () => persistAppSettings(), heldReason: batchGuard.heldReason });
 
   // Initialize modular UI panes
   initThemedConfirm();
-  initAuditorPane({ getDemos: queue.getDemos, onSettingsChange: () => persistAppSettings() });
-  initAuditorTabs();
-  initSplitPane();
-  createRepairPane(); // Damaged Demos (#15)
-  createP47ConvertPane(); // its old protocol-47 demos (#1553)
-  initDemoRenamePane({
-    projectTeams: () => projectTeams,
-    onChange: () => persistAppSettings(),
-  });
+  startAuditorPage({ getDemos: queue.getDemos, getProjectTeams: () => projectTeams, persist: () => persistAppSettings() }); // where this build has it
   initHdPane();
   initBlenderPane();
   initOverviewsPane();
+  startCommandsPage(); // what each ds_ command does (#1325)
   initTeamsPane({
     getDemos: queue.getDemos,
     getProjectTeams: () => projectTeams,
@@ -283,6 +276,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
+  startHelpLinks();
   startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
@@ -300,7 +294,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
+    isInUse: createDemoInUse({ isReviewOf: (path) => reviewMode.isReviewOf(path) }),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved, use) => offerOthers(moved, use), onRelocated: (moves) => followRelocated(moves),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -317,30 +312,28 @@ window.addEventListener("DOMContentLoaded", async () => {
     isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpMarking() || reviewMode.isReviewOf(path) });
 
   // Demos that recorded more than one map (#217): queue_split.js.
-  const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
+  const { splitQueuedDemo, addSplitPieces, captureDemosReady } = createQueueSplit({
     getDemos: queue.getDemos,
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    scan: (paths, opts) => triggerAutoScan(paths, opts),
+    scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     pickedDemosPresent, replaceInGroup: demoGroups.replacePart,
   });
+  setAddPiecesHandler(addSplitPieces); // Add its maps beside a row's "Already split" (#1735)
 
   // Demos damaged partway (#15): queue_repair.js; the row's buttons run it.
-  const { repairQueuedDemo, repairAndSplitQueuedDemo } = createQueueRepair({
+  const { repairQueuedDemo, rowHandlers: repairHandlers } = createQueueRepair({
     getDemos: queue.getDemos,
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    scan: (paths, opts) => triggerAutoScan(paths, opts),
+    scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
+    addPieces: addSplitPieces, // Add its maps on a damaged row whose repair's maps are split (#1735)
   });
-  const repairHandlers = {
-    repair: (demo, update) => repairQueuedDemo(demo, { update }),
-    repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
-  };
   setRepairDemoHandlers(repairHandlers);
-  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)
+  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected(), tries: startAfterDamage({ getRepair: () => repairHandlers.repair, getGamePath: readHlPath, isBusy: () => batchGuard.isHeld() || isScanning() }) })); // Highlight Details' warning (#1668) and the highlights after the damage (#2299)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.
   initConfigWiring({ persistAppSettings });
@@ -379,8 +372,8 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Add Demo Files / Add Folder, Cancel Scan and the scan itself:
   // queue_scan.js. Declared before anything can start a scan; the earlier
-  // callers above reach triggerAutoScan through closures.
-  const { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
+  // callers above reach triggerAutoScan and scanFor through closures.
+  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
     getSelectedDemoIdx: queue.getSelectedIdx,
@@ -444,7 +437,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
-  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
+  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, copies: coveredDemos, addDemos: (paths) => triggerAutoScan(paths, { leaveOutCopies: true, staysOpen: true }), clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // The in-game Review tab's From the start / From here (#1142).
@@ -516,8 +509,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   // A batch that ran while Studio was closed (#545): mark its finished clips,
   // and offer to capture the ones it never got to (#20).
   createBatchCatchUp({ getDemos: queue.getDemos, getTakeIndex: () => takeIndex,
-    getSessionPath: projectSession.currentPath, onStatusChange: onHighlightStatusChange,
-    openProject, startCapture: startCaptureFromOffer, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
+    getSessionPath: projectSession.currentPath, isLoading: projectSession.isLoading, onStatusChange: onHighlightStatusChange,
+    openProject, startCapture: startCaptureFromOffer, isCaptureBusy, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
   startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,

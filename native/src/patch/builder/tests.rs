@@ -486,6 +486,22 @@ fn test_drive_headroom_omits_drive_0_when_no_block_is_routed_there() {
     );
 }
 
+/// [`build_batch_queue`] with `free` bytes on every capture drive, so a test
+/// passes with the machine's own disk nearly full.
+pub(super) fn build_with_room(
+    streaks: Vec<CaptureStreak>,
+    config: &PatcherConfig,
+    free: u64,
+) -> std::io::Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>)> {
+    build_batch_queue_with(
+        streaks,
+        config,
+        &std::collections::HashMap::new(),
+        |_| Some(free),
+        RouteLinks::Make(OtherBatches::now()),
+    )
+}
+
 #[test]
 fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     let mut config = mock_config();
@@ -494,8 +510,7 @@ fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     config.capture_directories = vec![temp_drive.to_path_buf()];
     let raw_streaks = vec![streak_with_kills(1000, 1200, &[1000, 1200])];
 
-    let (_jobs, drive_headroom) =
-        build_batch_queue(raw_streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (_jobs, drive_headroom) = build_with_room(raw_streaks, &config, 1 << 40).unwrap();
 
     assert_eq!(
         drive_headroom.len(),
@@ -504,8 +519,8 @@ fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     );
     assert_eq!(drive_headroom[0].path, *temp_drive);
     assert!(
-        drive_headroom[0].free_bytes > 0 && drive_headroom[0].free_bytes < u64::MAX,
-        "expected a real free-byte count for an existing directory, got {}",
+        drive_headroom[0].free_bytes > 0 && drive_headroom[0].free_bytes < 1 << 40,
+        "expected the drive's free bytes less the clip's, got {}",
         drive_headroom[0].free_bytes
     );
 }
@@ -519,13 +534,8 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
     let temp_drive = Scratch::new("test_render_while_capturing_fits");
     std::fs::create_dir_all(&temp_drive).expect("failed to create dummy capture drive");
     config.capture_directories = vec![temp_drive.to_path_buf()];
-    let room = crate::sys::disk::get_available_bytes(&temp_drive)
-        .expect("the temp drive's free space is readable")
-        .saturating_sub(crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES);
-    assert!(
-        room > 1_000_000_000,
-        "the test drive needs a GB past the headroom"
-    );
+    let room = 100_000_000_000;
+    let free = room + crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES;
     // Two clips far apart in one demo, each about 60% of the room.
     let streaks = || {
         vec![
@@ -540,12 +550,11 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
         .max(1);
     config.capture_fps = ((room as f64 * 0.6) / per_fps as f64).ceil() as i32;
 
-    let refused = build_batch_queue(streaks(), &config, &std::collections::HashMap::new());
+    let refused = build_with_room(streaks(), &config, free);
     assert!(refused.is_err(), "both clips at once don't fit the drive");
 
     config.render_while_capturing = true;
-    let (jobs, headroom) =
-        build_batch_queue(streaks(), &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, headroom) = build_with_room(streaks(), &config, free).unwrap();
     let blocks: usize = jobs.iter().map(|j| j.blocks.len()).sum();
     assert_eq!(blocks, 2);
     assert_eq!(headroom.len(), 1);
@@ -569,10 +578,10 @@ fn a_clip_bigger_than_the_drive_is_refused_even_when_renders_free_space_while_ca
     config.resolution_height = 20_000;
     config.capture_fps = 100_000;
     config.render_while_capturing = true;
-    let refused = build_batch_queue(
+    let refused = build_with_room(
         vec![streak_with_kills(1000, 3000, &[1000, 3000])],
         &config,
-        &std::collections::HashMap::new(),
+        1 << 40,
     );
     assert!(refused.is_err(), "the clip can't fit the drive on its own");
 }
@@ -589,8 +598,7 @@ fn test_patched_demos_land_directly_in_dod_not_on_a_capture_directory() {
     config.capture_directories = vec![unused.to_path_buf()];
     let raw_streaks = vec![streak_with_kills(1000, 1200, &[1000, 1200])];
 
-    let (jobs, _drive_headroom) =
-        build_batch_queue(raw_streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, _drive_headroom) = build_with_room(raw_streaks, &config, 1 << 40).unwrap();
 
     let expected_dod_dir = std::path::Path::new(&config.game_path)
         .parent()
@@ -713,7 +721,7 @@ pub(super) fn streak_with_kills(
 /// Named after the running test, which the harness puts on the thread. That
 /// is unique per test, so folders are isolated; `mock_config_in` removes
 /// each one when the test ends (#1595).
-fn mock_config() -> PatcherConfig {
+pub(super) fn mock_config() -> PatcherConfig {
     let tag = std::thread::current()
         .name()
         .map(|n| n.replace(|c: char| !c.is_ascii_alphanumeric(), "_"))
@@ -849,6 +857,33 @@ fn agr_mode_sends_the_picture_to_ffmpegs_null_muxer_and_keeps_the_sound() {
     assert!(!frames.contains("enabled 1"), "{frames}");
 }
 
+/// The hook tells a capture's lines from a Watch in Game's, and what is left
+/// of a clip as its demo ends, by these aliases' names.
+#[test]
+fn the_aliases_the_hook_reads_a_clip_by_are_the_helper_cfgs() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../goldsrc-hooks/src/batch/demo_end.rs"),
+    )
+    .expect("the hook's demo_end.rs");
+    let names: Vec<&str> = source
+        .lines()
+        .filter_map(|l| l.split_once("_LINE: &str = \"")?.1.strip_suffix("\";"))
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    let dir = Scratch::absent("test_hook_alias_names");
+    use crate::patch::CaptureMode::*;
+    for mode in [FrameSequence, DirectToVideo, Obs, Agr] {
+        let cfg = helper_cfg_preamble(&config_in_mode(mode), &dir);
+        for name in &names {
+            assert!(
+                cfg.contains(&format!("\nalias {name} \"")),
+                "{mode:?}: {name}"
+            );
+        }
+    }
+}
+
 /// A batch in a game already open (#725) inherits the batch before it's
 /// `mirv_movie_ffmpeg`: after AGR's null muxer, a frame-sequence batch
 /// would write no frame. Every mode says what it wants, last.
@@ -953,7 +988,7 @@ fn build_agr_batch(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, _) = build_with_room(streaks, &config, 1 << 40).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     // `mock_config_in`'s guard removes the folder when the test ends. The
     // route junction `build_batch_queue` made beside hl.exe goes with it:
@@ -1769,23 +1804,24 @@ fn test_a_sound_flush_clamped_at_the_demos_start_gives_a_shorter_lead_in() {
     let job = &jobs[1];
     let syncs = audio_sync_ticks(job);
     assert_eq!(syncs, vec![0], "the flush is clamped to the demo's start");
-    // The hook batch runs both on load (everything up to the first
-    // fast-forward does), so the video starts at the demo's start either
-    // way: 0.5 s ahead of the window, as planned.
+    // The hook batch starts OBS on the AUDIO_SYNC at the demo's start and
+    // the window 0.5 s later, at its own time, as planned.
     let planned = plan_leads_secs(job);
     assert_eq!(planned.len(), 1);
     assert!((planned[0] - 0.5).abs() < 0.01, "plan {planned:?}");
     // The video the plan expects is what the batch records: from the
-    // demo's start (record start on load) to the record stop, 4.5 s.
+    // AUDIO_SYNC at the demo's start to the record stop, 4.5 s.
     let text = crate::patch::runtime_batch::batch_file(&jobs, &streaks, false).unwrap();
     let at = |command: &str| -> f64 {
         text.lines()
-            .find(|l| l.ends_with(command))
+            .find(|l| l.contains(command))
             .and_then(|l| l.split('\t').nth(1))
             .and_then(|t| t.parse().ok())
             .unwrap_or_else(|| panic!("no {command} in {text}"))
     };
-    let recorded = at("sys_record_stop") - at("sys_record_start");
+    let lead_in = at("sys_record_start") - at("AUDIO_SYNC - Tick");
+    assert!((lead_in - planned[0]).abs() < 0.002, "batch {text}");
+    let recorded = at("sys_record_stop") - at("AUDIO_SYNC - Tick");
     assert!((recorded - 4.5).abs() < 0.002, "batch {text}");
     let plan = job.blocks[0].plan.as_ref().expect("a plan");
     assert!(
@@ -2921,7 +2957,7 @@ fn a_patched_batch_plans_its_takes_at_real_time() {
 
 #[test]
 fn a_patched_obs_batch_keeps_its_takes_lead_in() {
-    // Seek Between Clips off: the gaps are kept at real time, but OBS still
+    // A patched batch: the gaps are kept at real time, but OBS still
     // starts each take on its AUDIO_SYNC, so the plan keeps its lead (#2357).
     let mut config = mock_config();
     fast_forward_gaps(&mut config);
@@ -3020,6 +3056,9 @@ fn a_two_clip_hltv_demo_schedules_every_stage_in_this_order() {
         (1000, "dodstudio_chain_01_route_0".into()),
         (1000, "sys_record_start".into()),
         (1000, echo("START_RECORD - Tick 1000")),
+        (1050, echo("BREADCRUMB - Tick 1050")),
+        (1100, echo("BREADCRUMB - Tick 1100")),
+        (1150, echo("BREADCRUMB - Tick 1150")),
         (1200, "sys_record_stop".into()),
         (1200, echo("STOP_RECORD - Tick 1200")),
         (1260, "sys_fast_forward".into()),
@@ -3039,6 +3078,9 @@ fn a_two_clip_hltv_demo_schedules_every_stage_in_this_order() {
         (5000, "sys_record_start".into()),
         (5000, echo("START_RECORD - Tick 5000")),
         (5000, echo("BREADCRUMB - Tick 5000")),
+        (5050, echo("BREADCRUMB - Tick 5050")),
+        (5100, echo("BREADCRUMB - Tick 5100")),
+        (5150, echo("BREADCRUMB - Tick 5150")),
         (5200, "sys_record_stop".into()),
         (5200, echo("STOP_RECORD - Tick 5200")),
         (5260, "sys_fast_forward".into()),
@@ -3095,7 +3137,50 @@ fn breadcrumbs_echo_from_tick_0_every_interval_short_of_the_demo_end() {
         .map(|(t, _)| *t)
         .collect();
     let step = crate::patch::BREADCRUMB_INTERVAL_TICKS;
-    assert_eq!(crumbs, vec![0, step, 2 * step]);
+    // The clip's own come on top.
+    assert_eq!(crumbs, vec![0, 1050, 1100, 1150, step, 2 * step]);
+}
+
+/// The breadcrumbs inside a clip come twice a second by the demo's average
+/// rate and never outside it, one a tick, and each fits a demo's 64-byte
+/// command frame. A batch the hook runs gets none.
+#[test]
+fn a_clip_has_a_breadcrumb_every_half_second_between_its_start_and_stop() {
+    let config = mock_config();
+    let mut streak = streak_with_kills(4700, 5700, &[4700, 5700]);
+    streak.total_demo_frames = 20_000;
+    let (jobs, _) = build_batch_queue(
+        vec![streak.clone()],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let job = &jobs[1];
+    let fps = streak.demo_fps;
+    let block = &job.blocks[0];
+    let (start, stop) = (block.record_start_tick, block.record_stop_tick);
+    let crumbs: Vec<i32> = job
+        .scheduled_commands
+        .iter()
+        .filter(|(tick, c)| c.contains("BREADCRUMB") && (start..=stop).contains(tick))
+        .inspect(|(_, c)| assert!(c.len() < crate::patch::CMD_FRAME_SIZE, "{c}"))
+        .map(|(tick, _)| *tick)
+        .collect();
+    let half_second = (fps * crate::patch::CLIP_BREADCRUMB_SECS) as i32;
+    let marks = [vec![start], crumbs.clone(), vec![stop]].concat();
+    assert!(crumbs.len() >= 15, "{crumbs:?}");
+    for pair in marks.windows(2) {
+        let apart = pair[1] - pair[0];
+        assert!((1..=half_second).contains(&apart), "{marks:?}");
+    }
+    let outside = job
+        .scheduled_commands
+        .iter()
+        .filter(|(tick, c)| c.contains("BREADCRUMB") && !(start..=stop).contains(tick));
+    let step = crate::patch::BREADCRUMB_INTERVAL_TICKS;
+    assert!(outside.into_iter().all(|(tick, _)| tick % step == 0));
+    let longest = format!("echo \"[dod-studio] BREADCRUMB - Tick {}\"", i32::MAX);
+    assert!(longest.len() < crate::patch::CMD_FRAME_SIZE);
 }
 
 #[test]
@@ -3212,6 +3297,264 @@ fn a_scheduled_command_landing_on_a_stage_tick_runs_one_tick_after_it() {
     }
 }
 
+/// A clip a Scheduled Command's activity-log note is asked for: one of its
+/// demo's two, in the first of two demos of a patched batch with the shipped
+/// rolls (Start Lead, Stop Trail and Pre-roll 5 s, Post-roll 1 s).
+#[derive(Clone, Copy)]
+struct NotedClip {
+    kill: i32,
+    clip_index: usize,
+    job_index: usize,
+    demo_frames: i32,
+    /// The demo's other clip's kill.
+    other_kill: Option<i32>,
+    /// The last clip runs straight on from the first.
+    chained: bool,
+}
+
+/// The first (`clip_index` 0) or the last (1) clip of the first demo, its
+/// kill at `kill`.
+fn noted_clip(kill: i32, clip_index: usize) -> NotedClip {
+    NotedClip {
+        kill,
+        clip_index,
+        job_index: 0,
+        demo_frames: 30_000,
+        other_kill: None,
+        chained: false,
+    }
+}
+
+/// The activity-log note on `command` for `clip`.
+fn note_on(
+    (command, offset, relation): (&str, f32, CommandRelation),
+    clip: NotedClip,
+) -> Option<String> {
+    let mut config = mock_config();
+    config.hook_runs_batch = false;
+    config.initial_delay = 3.0;
+    config.pre_roll_seconds = 5.0;
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.post_roll_seconds = 1.0;
+    let mut streak = streak_with_kills(clip.kill, clip.kill, &[clip.kill]);
+    streak.total_demo_frames = clip.demo_frames;
+    let window = clip_window(&streak, &[], &config, 100.0);
+    let mut windows = vec![clip_window(&streak, &[], &config, 100.0)];
+    if let Some(kill) = clip.other_kill {
+        let mut other = streak_with_kills(kill, kill, &[kill]);
+        other.total_demo_frames = clip.demo_frames;
+        let other = clip_window(&other, &[], &config, 100.0);
+        windows.insert(1 - clip.clip_index, other);
+    }
+    let real_time = real_time_stretches(&windows, &[false, clip.chained]);
+    let custom = crate::patch::CustomCommand {
+        command: command.to_string(),
+        offset,
+        relation,
+    };
+    let job = ChainJob {
+        demo_name: "dodstudio_chain_01",
+        index: clip.job_index,
+        total: 2,
+        clip_count: 2,
+        demo_fps: 100.0,
+        spectate: None,
+    };
+    let tick = schedule::custom_command_tick(&custom, &window, &[], 100.0);
+    JobSchedule::start(&config, job, window.speed_drop_tick).off_speed_note(
+        &custom,
+        tick,
+        clip.clip_index,
+        &window,
+        &real_time,
+    )
+}
+
+#[test]
+fn an_after_command_past_a_demos_last_clip_is_noted_as_never_running() {
+    let after = |offset| ("r_drawviewmodel 1", offset, CommandRelation::After);
+    let note = note_on(after(8.0), noted_clip(3000, 1)).expect("a note");
+    assert!(note.contains("never runs"), "{note}");
+    assert!(note.contains("`r_drawviewmodel 1`"), "{note}");
+    // The Stop Trail and the Post-roll both hold the demo.
+    assert!(note.contains("6.0s"), "{note}");
+    assert_eq!(
+        note_on(after(6.0), noted_clip(3000, 1)),
+        None,
+        "the last that runs"
+    );
+
+    // Between two clips the demo plays on, in fast-forward.
+    let note = note_on(after(8.0), noted_clip(3000, 0)).expect("a note");
+    assert!(note.contains("runs during fast-forward"), "{note}");
+}
+
+/// Offsets count from the kill, so the lead or the trail the clip records
+/// comes on top of the roll in the offset the note advises (#2273).
+#[test]
+fn the_fast_forward_note_advises_the_largest_offset_that_works() {
+    let before = |offset| ("sv_gravity 1", offset, CommandRelation::Before);
+    let after = |offset| ("sv_gravity 1", offset, CommandRelation::After);
+    let note = note_on(before(10.5), noted_clip(3000, 1)).expect("a note");
+    assert!(note.contains("is set 10.5s before the highlight"), "{note}");
+    assert!(note.contains("keep the offset under 10.0s"), "{note}");
+    assert_eq!(note_on(before(9.9), noted_clip(3000, 1)), None);
+    let note = note_on(after(8.0), noted_clip(3000, 0)).expect("a note");
+    assert!(note.contains("keep the offset under 6.0s"), "{note}");
+    assert_eq!(note_on(after(5.9), noted_clip(3000, 0)), None);
+}
+
+/// Playback stays at normal speed from a clip into one chained to it, but not
+/// past the last of them (#2273).
+#[test]
+fn a_command_between_two_chained_clips_gets_no_fast_forward_note() {
+    let before = |offset| ("sv_gravity 1", offset, CommandRelation::Before);
+    let after = |offset| ("sv_gravity 1", offset, CommandRelation::After);
+    let pair = |clip_index, chained| NotedClip {
+        other_kill: Some([4650, 3000][clip_index]),
+        chained,
+        ..noted_clip([3000, 4650][clip_index], clip_index)
+    };
+    // Normal speed: 2000 to 3600 and 3650 to 5250, or 2000 to 5250 chained.
+    for (command, clip_index) in [(before(10.2), 1), (after(6.2), 0)] {
+        let note = note_on(command, pair(clip_index, false)).expect("a note");
+        assert!(note.contains("runs during fast-forward"), "{note}");
+        assert_eq!(note_on(command, pair(clip_index, true)), None);
+    }
+    for (command, clip_index) in [(before(30.0), 1), (after(30.0), 0)] {
+        let note = note_on(command, pair(clip_index, true)).expect("a note");
+        assert!(note.contains("runs during fast-forward"), "{note}");
+    }
+}
+
+/// A command that reaches into another clip runs at that one's normal speed.
+#[test]
+fn a_command_inside_another_clip_gets_no_fast_forward_note() {
+    let clip = NotedClip {
+        other_kill: Some(3000),
+        ..noted_clip(9000, 1)
+    };
+    let before = |offset| ("sv_gravity 1", offset, CommandRelation::Before);
+    assert_eq!(note_on(before(60.0), clip), None);
+    assert!(note_on(before(40.0), clip).is_some());
+    // On the tick fast-forward resumes, after it.
+    assert!(note_on(before(54.0), clip).is_some());
+    assert_eq!(note_on(before(54.1), clip), None);
+}
+
+/// The room a clip is given and its demo's place in the batch go by the Kill
+/// Range's kills, as its recording does, where the ticks are still the whole
+/// highlight's (#2273).
+#[test]
+fn a_kill_range_with_stale_ticks_is_sized_and_ordered_by_its_kills() {
+    let config = mock_config();
+    let whole = streak_with_kills(1000, 9000, &[1000, 5000, 5100, 9000]);
+    let ranged = CaptureStreak {
+        start_index: 1,
+        end_index: 2,
+        ..whole.clone()
+    };
+    let same = streak_with_kills(5000, 5100, &[5000, 5100]);
+    let bytes = |streak| block_byte_estimate(&config, streak, 100.0);
+    assert_eq!(bytes(&ranged), bytes(&same));
+    assert!(bytes(&whole) > bytes(&ranged));
+
+    let other = CaptureStreak {
+        source_demo: "demo2.dem".to_string(),
+        ..streak_with_kills(3000, 3100, &[3000, 3100])
+    };
+    let highlights = [ranged, other];
+    let ranged_group = &group_highlights(&highlights)[1];
+    let events = schedule::director_events(ranged_group);
+    assert_eq!(events.iter().filter(|(tick, _)| *tick == 5000).count(), 1);
+    let order: Vec<_> = group_highlights(&highlights)
+        .iter()
+        .map(|group| group.source_demo)
+        .collect();
+    assert_eq!(order, ["demo2.dem", "demo1.dem"]);
+}
+
+/// The batch's last demo hands over a tick later, once BATCH_COMPLETE has run.
+#[test]
+fn an_after_command_beside_the_last_demos_batch_complete_still_runs() {
+    let after = ("r_drawviewmodel 1", 6.01, CommandRelation::After);
+    let never_runs = |job_index| {
+        let clip = NotedClip {
+            job_index,
+            ..noted_clip(3000, 1)
+        };
+        note_on(after, clip).is_some_and(|note| note.contains("never runs"))
+    };
+    assert!(never_runs(0), "the first demo has made way");
+    assert!(!never_runs(1), "the last one is still up");
+}
+
+/// The rolls don't hold a demo past its own end, so neither their sum nor a
+/// longer Post-roll is any help there.
+#[test]
+fn an_after_command_past_a_clip_cut_at_the_demos_end_is_told_when_the_demo_ends() {
+    let after = |offset| ("r_drawviewmodel 1", offset, CommandRelation::After);
+    let cut = NotedClip {
+        demo_frames: 3302,
+        ..noted_clip(3000, 1)
+    };
+    let note = note_on(after(3.0), cut).expect("a note");
+    assert!(note.contains("keep the offset to 2.9s or less"), "{note}");
+    assert!(!note.contains("Post-roll"), "{note}");
+    assert_eq!(note_on(after(2.9), cut), None, "the offset it advises runs");
+
+    // The hand-over an exact 2.9 s after the kill: a command there lands on
+    // the record stop, which moves it past the hand-over.
+    let cut = NotedClip {
+        demo_frames: 3295,
+        ..cut
+    };
+    let note = note_on(after(2.9), cut).expect("a note");
+    assert!(note.contains("keep the offset to 2.8s or less"), "{note}");
+    assert_eq!(note_on(after(2.8), cut), None, "the offset it advises runs");
+}
+
+/// What the note tells of is what the schedule does: the hand-over to the
+/// next demo comes first, and the hook reads no line after it.
+#[test]
+fn an_after_command_past_a_demos_last_clip_comes_after_the_hand_over() {
+    let mut config = mock_config();
+    config.record_stop_trail = 5.0;
+    config.post_roll_seconds = 1.0;
+    config.custom_commands = vec![crate::patch::CustomCommand {
+        command: "r_drawviewmodel 1".to_string(),
+        offset: 8.0,
+        relation: CommandRelation::After,
+    }];
+    let (jobs, _) = build_batch_queue(
+        vec![streak_with_kills(3000, 3200, &[3000, 3200])],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let command = ticks_for(&jobs[1], "r_drawviewmodel 1")[0];
+    assert!(command > ticks_for(&jobs[1], "dodstudio_chain_01_next")[0]);
+}
+
+#[test]
+fn a_before_command_ahead_of_a_clip_nothing_fast_forwards_to_gets_no_note() {
+    let early = ("echo early", 10.5, CommandRelation::Before);
+    // A kill 11 s in: the pre-roll starts at 1 s, and the demo plays at
+    // normal speed from its first frame.
+    let near = noted_clip(1100, 0);
+    assert_eq!(note_on(early, near), None);
+    // The next demo opens in the fast-forward the first one ended in.
+    let second_demo = NotedClip {
+        job_index: 1,
+        ..near
+    };
+    for clip in [second_demo, noted_clip(3000, 0)] {
+        let note = note_on(early, clip).expect("a note");
+        assert!(note.contains("runs during fast-forward"), "{note}");
+    }
+}
+
 #[test]
 fn demos_play_in_the_order_of_their_first_highlight() {
     let config = mock_config();
@@ -3254,7 +3597,9 @@ fn the_previous_batchs_cfg_files_are_removed_and_nothing_else() {
         "dodstudio_chain_07.cfg",
     ];
     for name in stale {
-        std::fs::write(dod.join(name), "x").unwrap();
+        // What an older Studio wrote into dod_quit.cfg; the others go
+        // whatever they hold.
+        std::fs::write(dod.join(name), "quit\n").unwrap();
     }
     std::fs::write(dod.join("dodstudio_chain_notes.txt"), "keep").unwrap();
     build_batch_queue(
@@ -3268,6 +3613,28 @@ fn the_previous_batchs_cfg_files_are_removed_and_nothing_else() {
     }
     assert!(dod.join("dodstudio_chain_notes.txt").exists());
     assert!(dod.join("dodstudio_helper.cfg").exists());
+}
+
+/// #2273: each batch wrote over a player's own `dod_quit.cfg`, then deleted
+/// it.
+#[test]
+fn a_players_own_quit_cfg_is_left_alone() {
+    let config = mock_config();
+    let quit_cfg = config
+        .primary_media_dir
+        .clone()
+        .unwrap()
+        .join("dod")
+        .join("dod_quit.cfg");
+    let own = "echo bye\nquit\n";
+    std::fs::write(&quit_cfg, own).unwrap();
+    build_batch_queue(
+        vec![streak_with_kills(1000, 1200, &[1000, 1200])],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&quit_cfg).unwrap(), own);
 }
 
 #[test]

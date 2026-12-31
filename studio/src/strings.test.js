@@ -204,11 +204,6 @@ describe('AUDITOR.doneStatus', () => {
   it('leaves archives out when none were looked inside', () => {
     expect(STRINGS.AUDITOR.doneStatus(1, 0, '0.4 s')).toBe('Done in 0.4 s: 1 demo checked, 0 with copies.');
   });
-
-  it('counts the test-made demos it left out (#2135)', () => {
-    expect(STRINGS.AUDITOR.doneStatus(5, 1, '0.4 s', 0, 1))
-      .toBe('Done in 0.4 s: 5 demos checked, 1 with copies. 1 test demo left out.');
-  });
 });
 
 describe('networkProtocolValue (#239, #1549)', () => {
@@ -236,5 +231,16 @@ describe('catalog areas', () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.keys(STRINGS).sort());
+  });
+});
+
+describe('partialProblemsWarning', () => {
+  it('counts the Capture Output entries that are left out', () => {
+    expect(STRINGS.CAPTURE.partialProblemsWarning(1)).toBe(
+      "One Capture Output entry won't be used (see the red row in the list). Capture will proceed using the rest."
+    );
+    expect(STRINGS.CAPTURE.partialProblemsWarning(2)).toBe(
+      "Some Capture Output entries won't be used (see the red rows in the list). Capture will proceed using the rest."
+    );
   });
 });

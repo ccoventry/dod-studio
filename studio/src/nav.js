@@ -67,7 +67,13 @@ export function setCaptureDetailSubtab(subtab) {
   announce();
 }
 
+/** Whether a top tab's page is switched off in this version (page_off.js). */
+export const isPageOff = (button) => button?.getAttribute?.('aria-disabled') === 'true';
+
+/** Shows the page of the top tab `navKey`, or nothing new when that page is switched
+ *  off in this version, whoever asks. */
 export function switchNavTab(navKey) {
+  if (isPageOff(document.querySelector(`.nav-tab-btn[data-nav="${navKey}"]`))) return;
   const workspacePane = document.querySelector('#pane-workspace');
   const detailsPane = document.querySelector('#pane-details-config');
   const captureSubtabsBar = document.querySelector('#capture-detail-subtabs');
@@ -79,8 +85,9 @@ export function switchNavTab(navKey) {
   const hdPane = document.querySelector('#pane-hd-textures');
   const blenderPane = document.querySelector('#pane-blender');
   const overviewsPane = document.querySelector('#pane-overviews');
+  const commandsPane = document.querySelector('#pane-commands');
 
-  [workspacePane, detailsPane, captureSubtabsBar, detailPane, exportPanel, renderPanel, auditorPane, analyzerPane, hdPane, blenderPane, overviewsPane]
+  [workspacePane, detailsPane, captureSubtabsBar, detailPane, exportPanel, renderPanel, auditorPane, analyzerPane, hdPane, blenderPane, overviewsPane, commandsPane]
     .forEach((el) => { if (el) el.style.display = 'none'; });
 
   const footerCaptureStudio = document.querySelector('#footer-capture-studio');
@@ -117,6 +124,8 @@ export function switchNavTab(navKey) {
     if (overviewsPane) overviewsPane.style.display = 'flex';
     if (footerOverviews) footerOverviews.style.display = 'flex';
     overviewsPane?.dispatchEvent(new CustomEvent('overviews-shown'));
+  } else if (navKey === 'commands') {
+    if (commandsPane) commandsPane.style.display = 'flex';
   }
 
   document.querySelectorAll('.nav-tab-btn').forEach((b) => {

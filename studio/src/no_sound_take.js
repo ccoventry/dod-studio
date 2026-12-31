@@ -4,6 +4,7 @@
 // silent track. The scan marks such a take (`has_no_sound` on each row); the
 // row says so beside the take's name, in the partial-take mark's style, so
 // the user knows the clip will be silent before rendering it.
+import { appendMark } from './partial_take.js';
 import { STRINGS } from './strings.js';
 
 /** The mark for a row, `{ label, title }`, or `null` for a take with sound. */
@@ -16,12 +17,5 @@ export function noSoundMark(job) {
 /** Adds the mark after a name cell `fillNameCell` filled, when the take has
  *  no sound. */
 export function appendNoSoundMark(cell, job) {
-  if (!cell) return;
-  const mark = noSoundMark(job);
-  if (!mark) return;
-  const chip = document.createElement('span');
-  chip.className = 'rj-no-sound';
-  chip.textContent = mark.label;
-  chip.title = mark.title;
-  cell.append(' ', chip);
+  appendMark(cell, noSoundMark(job), 'rj-no-sound');
 }

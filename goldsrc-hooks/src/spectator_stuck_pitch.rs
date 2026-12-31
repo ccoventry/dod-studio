@@ -56,6 +56,7 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::setting::Setting;
 use crate::{engine, scan};
 
@@ -220,8 +221,11 @@ impl Tally {
         let easings = self.easings.load(Ordering::Relaxed);
         (leftovers > 0 || director > 0 || easings > 0).then(|| {
             format!(
-                "HLTV stuck pitch fix: {}, this session cleared {leftovers} leftover value(s), kept the auto-director's target out of the view {director} time(s) and stopped {easings} mortar easing(s)",
-                if on { "on" } else { "off" }
+                "HLTV stuck pitch fix: {}, this session cleared {leftovers} leftover {}, kept the auto-director's target out of the view {} and stopped {easings} mortar {}",
+                if on { "on" } else { "off" },
+                plural(leftovers, "value", "values"),
+                counted(director, "time", "times"),
+                plural(easings, "easing", "easings")
             )
         })
     }
@@ -726,7 +730,7 @@ mod tests {
         tally.new_demo();
         assert!(tally.easing_stopped(52.93, 12.09).is_some());
         let line = tally.status_line(true).expect("something was stopped");
-        assert!(line.contains("stopped 3 mortar easing(s)"), "{line}");
+        assert!(line.contains("stopped 3 mortar easings"), "{line}");
     }
 
     #[test]
@@ -771,8 +775,8 @@ mod tests {
             tally.cleared(second, true);
         }
         let line = tally.status_line(true).expect("something was cleared");
-        assert!(line.contains("cleared 1 leftover value(s)"), "{line}");
-        assert!(line.contains("out of the view 3 time(s)"), "{line}");
+        assert!(line.contains("cleared 1 leftover value"), "{line}");
+        assert!(line.contains("out of the view 3 times"), "{line}");
     }
 
     static SPECTATE_ONLY: AtomicI32 = AtomicI32::new(0);

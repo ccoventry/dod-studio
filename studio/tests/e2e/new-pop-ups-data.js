@@ -119,7 +119,7 @@ export const POP_UPS = {
     askAboutMissingDemo({ name: 'scrim_flash.dem', path: 'D:/demos/scrim_flash.dem', foundAt: 'E:/demos/scrim_flash.dem' });
   })],
   gameOpen: ['#process-detector-modal', (page) => page.evaluate(async () => {
-    const { requestProcessGuardedLaunch } = await import('/src/detail_pane.js');
+    const { requestProcessGuardedLaunch } = await import('/src/guarded_launch.js');
     requestProcessGuardedLaunch(() => {}, { forBatch: true });
   })],
   unsaved: ['#unsaved-changes-modal', (page) => page.evaluate(async () => {
@@ -196,6 +196,12 @@ export const POP_UPS = {
     document.querySelector('#render-error-log-modal').style.display = 'flex';
   })],
   needsAttention: ['#queue-attention-modal', press('#queue-attention-review-btn')],
+  // Clips' question before a capture, with HLAE wrong and both folders missing.
+  captureNeeds: ['#clips-needs-modal', (page) => page.evaluate(async () => {
+    const { askForMissing } = await import('/src/capture_needs.js');
+    const { RUN } = await import('/src/clips_page_logic.js');
+    askForMissing({ mode: RUN.CAPTURE_AND_RENDER, label: 'Capture and render 12 clips', run: () => {}, onlyCapture: () => {} });
+  }), { settings: { hl_path: 'C:/Half-Life/hl.exe', hlae_path: 'C:/HLAE/notepad.exe' } }],
   findByPlayer: ['#find-by-player-modal', press('#find-by-player-btn')],
   foundByPlayer: ['#find-by-player-modal', async (page) => {
     await press('#find-by-player-btn')(page);

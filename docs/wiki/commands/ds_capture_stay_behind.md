@@ -1,6 +1,6 @@
 # Stay behind your other windows
 
-The game stays behind your other windows while it records, instead of coming to the front.
+The game stays behind your other windows while it captures, instead of coming to the front.
 
 ```
 ds_capture_stay_behind 1
@@ -12,7 +12,7 @@ ds_capture_stay_behind 1
 ## Good to know
 
 - Studio sets this itself for every batch, from Configuration > Pipeline > Keep the Game Behind Your Windows While Capturing.
-- A minimised game moves off the screen instead, because a minimised one records black. Click its taskbar button to bring it back.
+- A minimised game moves off the screen instead, because a minimised one captures black. Click its taskbar button to bring it back.
 
 ## Related
 

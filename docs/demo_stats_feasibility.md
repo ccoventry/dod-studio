@@ -133,7 +133,7 @@ file name; a content-based library is on #685).
   their `#` prefix to match the convention every other file already used. See
   `normalize_key` in `analysis/src/localization.rs`.
 - **Brought `main` current** (2026-08-22) — it was ~300 commits behind `dev` and still
-  advertised a removed `egui` GUI. Fast-forwarded then; `main` now only takes `dev` releases.
+  advertised a removed `egui` GUI. Fast-forwarded then; `main` now only takes releases.
 - **Test suite was green** at that point: 21 passed, 0 failed (was 4 failing before the localization fix
   and one stale fixture-dependent test — `test_inspect_lenn_demo` — was changed to skip
   rather than panic when its uncommitted fixture demo is absent).

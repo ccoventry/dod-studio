@@ -207,6 +207,15 @@ describe('noteRepairResult', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it('finds a "not damaged" verdict under either slash and any case, keeping the maps the scan found', async () => {
+    const { ask, status } = checker({ repairable: true, maps: ['a', 'b'] });
+    await status.check(DAMAGED.path);
+    noteRepairResult('c:\\demos\\A.dem', { verdict: 'not_damaged' }, status);
+    expect(status.last(DAMAGED.path)).toBe(false);
+    expect(status.lastMaps(DAMAGED.path)).toEqual(['a', 'b']);
+    expect(ask.mock.calls).toEqual([[DAMAGED.path]]);
+  });
+
   it('leaves the answer alone for any other verdict', () => {
     const { status } = checker();
     noteRepairResult(DAMAGED.path, { verdict: 'refused' }, status);
@@ -268,6 +277,17 @@ describe('what the last repair of a demo came to', () => {
     expect(status.lastTry('C:/demos/a.dem')).toEqual({ verdict: 'failed', error: 'a.dem: cannot read the file: access denied' });
     expect(repairErrorText('C:/demos/a.dem', 'C:\\demos\\a.dem: no frames')).toBe('a.dem: no frames');
     expect(repairErrorText('C:/demos/a.dem', 'Background task crashed: x')).toBe('Background task crashed: x');
+  });
+
+  it('tells who shows it once a repair that says something new ended, wherever it ran', () => {
+    const { status } = checker();
+    const heard = [];
+    status.onTried(() => heard.push([status.last(DAMAGED.path), status.lastTry(DAMAGED.path)?.verdict ?? null]));
+    noteRepairFailed(DAMAGED.path, 'locked', status);
+    noteRepairResult(DAMAGED.path, { verdict: 'cancelled' }, status);
+    noteRepairResult(DAMAGED.path, saved(), status);
+    noteRepairResult(DAMAGED.path, { verdict: 'not_damaged' }, status);
+    expect(heard).toEqual([[null, 'failed'], [null, 'repaired'], [false, 'repaired']]);
   });
 
   it('is forgotten when the queue scans the demo again (#1974)', () => {

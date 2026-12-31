@@ -1,6 +1,7 @@
 //! A batch's capture folders that can't be used (#2446): the activity-log
-//! line for each one left out, and the error when none is left.
-//! `patch/capture_folders.rs`.
+//! line for each one left out, and the error when none is left
+//! (`patch/capture_folders.rs`). And the drives short of room for the batch
+//! (`patch/builder/alloc.rs`, `capture_engine/preflight.rs`).
 
 use std::fmt::Display;
 
@@ -23,9 +24,31 @@ pub fn unusable(dir: impl Display, why: impl Display) -> String {
     format!("{dir}: {why}")
 }
 
+/// No drive has room for one of the batch's clips: `note` names what is kept
+/// free on the Windows drive, if that counts.
+pub fn no_room_for_a_clip(needed: impl Display, best: impl Display, note: impl Display) -> String {
+    format!(
+        "Not enough free space on any capture drive for this batch: a clip needs {needed} free on one drive, and the most any one has is {best}.{note}"
+    )
+}
+
+/// A capture drive is nearly full before the game starts.
+pub fn drive_nearly_full(drive: impl Display, required_gb: f64) -> String {
+    format!(
+        "{drive} has less than {required_gb:.1} GB free space. Free some space or pick another capture directory."
+    )
+}
+
+/// hl.exe's drive has no room for the patched demos.
+pub fn no_room_for_patched_demos(drive: impl Display, required_gb: f64) -> String {
+    format!(
+        "{drive} (hl.exe's own drive) has less than {required_gb:.1} GB free space for the patched demos."
+    )
+}
+
 pub const NOT_A_FULL_PATH: &str = "it is not a full path";
 pub const NOT_A_VALID_PATH: &str = "it is not a valid path";
-pub const A_FILE: &str = "it is a file, not a folder";
+pub const A_FILE: &str = "it is a file, or has one where a folder should be";
 /// Nothing is found there. A folder not made yet on a connected network drive
 /// reads the same.
 pub const DRIVE_NOT_FOUND: &str = "its drive isn't connected, or is a network drive";

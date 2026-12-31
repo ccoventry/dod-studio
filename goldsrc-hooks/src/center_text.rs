@@ -46,6 +46,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_center_text");
@@ -179,8 +180,9 @@ pub fn status_line() -> Option<String> {
         "; the engine's svc_centerprint is NOT hidden (see the log)"
     };
     Some(format!(
-        "{NAME} = {} -- {hidden} TextMsg centre line(s) hidden this session{engine}",
-        u8::from(wanted)
+        "{NAME} = {} -- {hidden} TextMsg centre {} hidden this session{engine}",
+        u8::from(wanted),
+        plural(hidden, "line", "lines")
     ))
 }
 

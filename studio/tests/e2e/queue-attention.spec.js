@@ -310,6 +310,121 @@ test('opening the window puts focus in it, and closing returns it to Review & fi
   await expect(page.locator('#queue-attention-review-btn')).toBeFocused();
 });
 
+test('Tab stays inside the window, both ways (#2273)', async ({ page }) => {
+  await openWindow(page);
+  const close = page.locator('#queue-attention-close-btn');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(modal(page).locator('button').first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+});
+
+test('dismissing a row by keyboard leaves the focus on the next row (#2273)', async ({ page }) => {
+  await openWindow(page);
+  const rows = section(page, 'camera').locator('tbody tr');
+  await rows.first().locator('.queue-attention-dismiss').focus();
+  await page.keyboard.press('Enter');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator('.queue-attention-dismiss')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(section(page, 'camera')).toHaveCount(0);
+  await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
+});
+
+// The browser presses the focused button again on every repeat.
+const holdEnter = async (page) => {
+  for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+};
+
+test('Enter held on a × dismisses one row and leaves the window open (#2273)', async ({ page }) => {
+  await openWindow(page);
+  const camera = section(page, 'camera').locator('tbody tr');
+  await camera.first().locator('.queue-attention-dismiss').focus();
+  await holdEnter(page);
+  await expect(camera).toHaveCount(1);
+  await expect(modal(page)).toBeVisible();
+  await expect(camera.first().locator('.queue-attention-dismiss')).toBeFocused();
+  // Let go: the next press counts.
+  await page.keyboard.press('Enter');
+  await expect(section(page, 'camera')).toHaveCount(0);
+});
+
+test('Enter held on Review & fix leaves the window open (#2273)', async ({ page }) => {
+  await page.locator('#queue-attention-review-btn').focus();
+  await holdEnter(page);
+  await expect(modal(page)).toBeVisible();
+  await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
+});
+
+for (const [what, demo, selector] of [
+  ['Split', 'two_maps.dem', '.multimap-split-btn'], ['Repair', 'broken.dem', '.damaged-repair-btn'],
+]) {
+  test(`${what} pressed by keyboard leaves the focus in the window while it runs (#2273)`, async ({ page }) => {
+    await openWindow(page);
+    const button = rowFor(page, demo).locator(selector);
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(button).toBeDisabled();
+    await expect(page.locator('.queue-attention-window')).toBeFocused();
+  });
+}
+
+test('dismissing a map row by keyboard leaves the focus on the next one, then in the window (#2273)', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.check_demo_maps = () => ['dod_x', 'dod_y'].map((mapName) => (
+      { state: 'missing', mapName, demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 }));
+    return window.__checkMaps();
+  });
+  await openWindow(page);
+  const dismiss = page.locator('#map-warning-banner .map-row-dismiss');
+  await expect(dismiss).toHaveCount(2);
+  await dismiss.first().focus();
+  await holdEnter(page);
+  await expect(dismiss).toHaveCount(1);
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#map-warning-banner')).toBeHidden();
+  await expect(page.locator('.queue-attention-window')).toBeFocused();
+});
+
+test('Tab goes round in a window opened over this one (#2273)', async ({ page }) => {
+  await openWindow(page);
+  await page.evaluate(() => {
+    const over = document.createElement('div');
+    over.className = 'modal';
+    over.style.display = 'flex';
+    over.innerHTML = `<div class="modal-content"><details><summary id="over-more">More</summary><button>Folded</button></details>
+      <input type="radio" name="over-kind"><input type="radio" name="over-kind" id="over-picked" checked>
+      <button id="over-close">Close</button></div>`;
+    document.body.append(over);
+    // A window such as Setup focuses nothing as it opens.
+    document.activeElement.blur();
+  });
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#over-more')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#over-close')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#over-picked')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#over-close')).toBeFocused();
+});
+
+test('a redraw from elsewhere leaves the window where it was scrolled to (#2273)', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 420 });
+  await openWindow(page);
+  const scrolled = () => page.locator('.queue-attention-body').evaluate((el) => el.scrollTop);
+  await rowFor(page, 'worked.dem').locator('.queue-attention-dismiss').focus();
+  expect(await scrolled()).toBeGreaterThan(0);
+  await page.locator('.queue-attention-body').evaluate((el) => { el.scrollTop = 0; });
+  await page.evaluate(() => window.__redraw());
+  await expect(rowFor(page, 'worked.dem').locator('.queue-attention-dismiss')).toBeFocused();
+  expect(await scrolled()).toBe(0);
+});
+
 test('Escape leaves the window open while another dialog is on top', async ({ page }) => {
   await openWindow(page);
   await page.evaluate(() => {
@@ -474,7 +589,7 @@ test('the garbage can keeps a demo being repaired and says why (#2137)', async (
   await openWindow(page);
   await page.evaluate(() => window.__beginJob('frozen.dem', 'REPAIR'));
   await rowFor(page, 'frozen.dem').locator('.list-editor-remove-btn').click();
-  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
   await expect(rowFor(page, 'frozen.dem')).toHaveCount(1);
   expect(await page.evaluate(() => window.__demos.some((d) => d.name === 'frozen.dem'))).toBe(true);
   await page.evaluate(() => window.__endJob());
@@ -484,7 +599,7 @@ test('Remove all keeps a demo being split, says why, and removes the others (#21
   await openWindow(page);
   await page.evaluate(() => window.__beginJob('frozen.dem', 'SPLIT'));
   await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();
-  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split. Remove it once the split ends.');
+  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
   await expect(page.locator('#themed-confirm-message')).toContainText('Remove 1 demo from the project?');
   await page.locator('#themed-confirm-ok-btn').click();
   await expect(rowFor(page, 'worked.dem')).toHaveCount(0);
@@ -501,7 +616,7 @@ test('Remove all keeps a demo whose split starts while its confirm is open, with
   await page.evaluate(() => window.__beginJob('frozen.dem', 'SPLIT'));
   await page.locator('#themed-confirm-ok-btn').click();
   await expect(rowFor(page, 'worked.dem')).toHaveCount(0);
-  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split. Remove it once the split ends.');
+  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
   await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
   expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toContain('frozen.dem');
   expect(await logLine(page, 'Remove all: 1 demo, 1 with work')).toBeTruthy();
@@ -589,4 +704,7 @@ test('closing after the last row is fixed puts focus on the queue, not the page 
   await expect(bar(page)).toBeHidden();
   await page.locator('#queue-attention-close-btn').click();
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('master-demo-table');
+  // Focusable only until it loses the focus: a later click on it takes none.
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(page.locator('#master-demo-table')).not.toHaveAttribute('tabindex');
 });

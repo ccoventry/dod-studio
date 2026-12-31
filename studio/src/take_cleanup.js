@@ -16,6 +16,7 @@
 // (take_cleanup.test.js).
 import { listen } from '@tauri-apps/api/event';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { renderSizeText } from './byte_size.js';
@@ -200,6 +201,14 @@ function sizeText(bytes) {
   return renderSizeText(bytes, 2);
 }
 
+const drawnWatchers = []; // onTakeCleanupDrawn()'s
+
+/** Calls `watcher` each time the setting is drawn: loaded, changed, or put back
+ *  when the question about deleting was cancelled. */
+export function onTakeCleanupDrawn(watcher) {
+  drawnWatchers.push(watcher);
+}
+
 function renderSetting({ choice, whenNeeded, whenNeededEnabled, hint }) {
   const select = document.querySelector('#config-take-after-finish');
   const box = document.querySelector('#config-take-delete-when-needed');
@@ -213,7 +222,8 @@ function renderSetting({ choice, whenNeeded, whenNeededEnabled, hint }) {
     const label = document.querySelector('label[for="config-take-delete-when-needed"]');
     if (label) label.title = title;
   }
-  if (hintEl) hintEl.textContent = hint;
+  if (hintEl) hintEl.textContent = placesNow(hint);
+  drawnWatchers.forEach((watcher) => watcher());
 }
 
 /** The Render tab's take-delete bar, shared with Delete Take: one delete at a

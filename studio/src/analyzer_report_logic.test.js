@@ -1,9 +1,57 @@
 import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
-  teamColor, teamLabel, durSecs, formatGameTime, formatDuration, demoPlaybackSecs,
+  teamColor, teamLabel, durSecs, recordingBegan, clockSpan, formatGameTime, formatDuration, demoPlaybackSecs,
   isConnected, playerClientId, mortalityLifespans, groupConsecutiveWeapons,
 } from './analyzer_report_logic.js';
+
+describe('recordingBegan and clockSpan', () => {
+  const secs = (n) => ({ secs: Math.floor(n), nanos: Math.round((n % 1) * 1e9) });
+  const at = (server, recorded) => ({ viewdemo_offset: secs(server), real_offset: secs(recorded) });
+  const round = (start, end) => ({ Completed: { start_time: start, end_time: end } });
+  const span = (r, state) => clockSpan(r.Completed.start_time, r.Completed.end_time, recordingBegan(state));
+
+  it("starts a round replayed from before the recording at the recording's own start", () => {
+    // test-fixtures/ci_fixture.dem's: joined at 43.7 s of the map, recorded from 303.5 s.
+    const first = round(at(43.7, 22.66), at(598.98, 295.47));
+    const state = { rounds: [first], team_scores: { timeline: [[at(304.99, 1.48), 'Allies', 1]] }, current_time: at(612.23, 308.7) };
+    const { startSecs, lengthSecs } = span(first, state);
+    expect(startSecs).toBeCloseTo(303.53, 1);
+    expect(lengthSecs).toBeCloseTo(295.45, 1);
+  });
+
+  it("isn't misled by the closing frame of an older Studio's repair, recorded at 0 s", () => {
+    const [first, last] = [round(at(43.7, 22.66), at(598.98, 295.47)), round(at(604, 300.5), at(612.23, 0))];
+    const state = { rounds: [first, last], team_scores: { timeline: [[at(304.99, 1.48), 'Allies', 1]] }, current_time: at(612.23, 0) };
+    expect(span(first, state).startSecs).toBeCloseTo(303.51, 1);
+    expect(span(last, state).lengthSecs).toBeCloseTo(8.23, 1);
+  });
+
+  it("starts a round opened before the demo told the server's clock there too", () => {
+    const only = round(at(0, 0), at(1210, 40));
+    expect(span(only, { rounds: [only], current_time: at(1210, 40) })).toEqual({ startSecs: 1170, lengthSecs: 40 });
+  });
+
+  it("leaves a pause out, for the server's clock stands still: one round's and the whole match's length agree", () => {
+    // Recorded from 19:00, with a 3-minute pause in the second of two 5-minute rounds.
+    const first = round(at(0, 0), at(1440, 300));
+    const second = round(at(1440, 300), at(1740, 780));
+    const state = { rounds: [first, second], current_time: at(1745, 785) };
+    expect(span(first, state)).toEqual({ startSecs: 1140, lengthSecs: 300 });
+    expect(span(second, state)).toEqual({ startSecs: 1440, lengthSecs: 300 });
+    expect(clockSpan(at(0, 0), at(1740, 780), recordingBegan(state)).lengthSecs).toBe(600);
+  });
+
+  it("goes by the server's clock alone when the frames carry no time", () => {
+    const only = round(at(0, 0), at(1210, 0));
+    expect(span(only, { rounds: [only], current_time: at(1210, 0) })).toEqual({ startSecs: 0, lengthSecs: 1210 });
+  });
+
+  it('is never below zero, and reads a report with no times', () => {
+    expect(clockSpan(at(300, 10), at(200, 5), 0).lengthSecs).toBe(0);
+    expect(recordingBegan({ rounds: [] })).toBe(0);
+  });
+});
 
 describe('team colours and labels', () => {
   it('colours known teams and falls back to white', () => {

@@ -62,7 +62,7 @@ const APP = [
 
 const PICTURE = [
   { id: 'captureMode', field: '#config-capture-mode', nodes: [['#config-capture-mode', GROUP]] },
-  { id: 'size', nodes: [['#config-res-width', GROUP], ['#config-res-height', GROUP]], keepLabels: true },
+  { id: 'size', nodes: [['#config-res-width', GROUP], ['#config-res-height', GROUP], '#config-game-size-note'], keepLabels: true },
   { id: 'frameRate', nodes: ['#capture-fps-group', '#agr-fps-group'], keepLabels: true, shownWith: ['#capture-fps-group', '#agr-fps-group'] },
   { id: 'captureCodec', field: '#config-capture-codec', nodes: ['#capture-codec-group'], shownWith: ['#capture-codec-group'] },
 ];
@@ -74,12 +74,12 @@ const LENGTH = [
   { id: 'killGaps', long: 'narrow', nodes: [['#config-kill-gap-seconds', STACKED]], keepLabels: true },
   seconds('preRoll', '#config-pre-roll'),
   seconds('postRoll', '#config-post-roll'),
-  seconds('initialDelay', '#config-initial-delay', { shownWith: ['#config-initial-delay-group'] }),
   { id: 'timeline', nodes: ['.timing-diagram'] },
 ];
 
 const RENDER = [
   { id: 'codec', field: '#render-codec-select', nodes: [['#render-codec-select', GROUP], '#render-custom-codec-group'], keep: ['#render-custom-codec-group label'] },
+  { id: 'colours', field: '#render-colours-select', nodes: [['#render-colours-select', GROUP]] },
   { id: 'sourceFps', field: '#render-fps-input', nodes: [['#render-fps-input', GROUP]] },
   { id: 'renderCount', field: '#render-max-concurrent-input', nodes: [['#render-max-concurrent-input', GROUP]] },
   { id: 'preset', field: '#render-preset-select', nodes: [['#render-preset-select', INPUT_ROW]] },
@@ -95,10 +95,8 @@ const NAMES = [
 
 const ADVANCED = [
   { id: 'decals', field: '#config-decal-flush', nodes: [['#config-decal-flush', GROUP]] },
-  { id: 'seek', field: '#config-hook-runs-batch', nodes: [['#config-hook-runs-batch', GROUP]] },
   { id: 'scanWorkers', field: '#config-scan-workers', nodes: [['#config-scan-workers', INPUT_ROW]] },
   { id: 'tempDemos', field: '#config-auto-clear-temp-demos', nodes: [['#config-auto-clear-temp-demos', GROUP]] },
-  { id: 'testDemos', field: '#config-show-test-demos', nodes: [['#config-show-test-demos', GROUP]] },
   { id: 'patchedCopy', field: '#config-save-local-patched', nodes: [['#config-save-local-patched', GROUP]] },
   { id: 'hookDll', long: 'narrow', field: '#goldsrc-hooks-dll-choice', nodes: ['#goldsrc-hooks-dll-row', '#goldsrc-hooks-path-warning'], shownWith: ['#goldsrc-hooks-dll-row'] },
 ];

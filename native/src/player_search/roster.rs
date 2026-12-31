@@ -88,11 +88,13 @@ pub struct Roster {
     pub map: String,
     /// Every map the demo signs on to, in order (`demo_split::quick_maps`'s
     /// list): Find by Player tells a multi-map demo's Split Maps pieces
-    /// from the demo itself with it (#2076). Empty when `maps_read` is not set.
+    /// from the demo itself with it (#2076).
     #[serde(default)]
     pub maps: Vec<String>,
-    /// Whether `maps` was read: false in a roster a version 1 cache saved,
-    /// which is read again when a copy is on this PC.
+    /// Whether the demo was read whole for this: false in a roster a version
+    /// 1 cache saved, which has no `maps`, and in one that may be of another
+    /// file with the demo's key (`RosterCache`). Both are read again when a
+    /// copy is on this PC.
     #[serde(default)]
     pub maps_read: bool,
     /// Which recording this is, the same for its trims and cuts
@@ -378,6 +380,11 @@ fn signon_info(bytes: &[u8]) -> Option<(u8, String)> {
 /// [`super::recording`] keys a recording by.
 pub(super) fn server_info_len(bytes: &[u8]) -> Option<usize> {
     signon_fields(bytes).map(|(_, _, len)| len)
+}
+
+/// The map of the `svc_serverinfo` at the start of `bytes`, as [`signon_info`] reads it.
+pub(super) fn server_info_map(bytes: &[u8]) -> Option<String> {
+    signon_info(bytes).map(|(_, map)| map)
 }
 
 /// [`signon_info`]'s slot and map, and the length through the map string's NUL.

@@ -97,8 +97,10 @@ test('the ladder climbs until a rate clearly fails and recommends one step below
   await expect(page.locator('#obs-test-rows tr')).toHaveCount(4);
   // OBS goes back to the user's rate afterwards.
   await expect.poll(async () => (await invocations(page, 'obs_test_connection')).length).toBeGreaterThan(1);
-  const last = (await invocations(page, 'obs_test_connection')).pop();
-  expect(last.obsCaptureFps).toBe(144);
+  const checks = await invocations(page, 'obs_test_connection');
+  expect(checks.at(-1).obsCaptureFps).toBe(144);
+  // The check before the batches leaves setting OBS up to them.
+  expect(checks.map((c) => c.setUp)).toEqual([false, true]);
   // The button offers the recommended rate, not the highest steady one.
   await expect(page.locator('#obs-test-apply-btn')).toHaveText('Use 120 fps');
 });
