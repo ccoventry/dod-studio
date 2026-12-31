@@ -148,7 +148,7 @@ test.describe('master_pane Status and Review counts', () => {
   });
 });
 
-test('searching and filtering keep the open demo\'s row marked (part of #2273)', async ({ page }) => {
+test('searching keeps the open demo\'s row marked (part of #2273)', async ({ page }) => {
   await gotoHarness(page);
   await row(page, 'moved.dem').locator('.queue-name-cell span').first().click();
   await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);

@@ -184,17 +184,6 @@ function buildScanLine(parent, { getDemos, undo, onStep }) {
   update();
 }
 
-/** Keeps the arrow keys of an open menu from also opening the next demo, as they do from
- *  anywhere on the page (master_pane.js). */
-function keepArrows(undo) {
-  const keep = (e) => {
-    if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    if (e.target.closest?.('.context-menu')) e.stopPropagation();
-  };
-  document.addEventListener('keydown', keep);
-  undo.push(() => document.removeEventListener('keydown', keep));
-}
-
 /**
  * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review
  *   button's count, copies.betterOf(demo) says which better copy there is of a demo and
@@ -229,7 +218,6 @@ export function createDemosPage({ getDemos, reviewMode, copies, persist }) {
     const reviewRow = buildReviewRow(page, { getDemos, reviewMode, persist, undo });
     const tickBar = buildTickBar(list, undo);
     undo.push(retext(find('#queue-attention-review-btn'), S.FIX));
-    keepArrows(undo);
     list.append(drop);
     undo.push(() => [page, drop].forEach((node) => node.remove()));
 

@@ -76,4 +76,7 @@ test('a long demo group name is cut beside its arrow, not wrapped under it (part
   expect(box.x).toBeGreaterThanOrEqual(arrow.x + arrow.width);
   expect(box.y).toBeLessThan(arrow.y + arrow.height);
   expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  // What stands behind the name drops under it, and squeezes it no further.
+  const ungroup = await cell.getByRole('button', { name: 'Ungroup' }).boundingBox();
+  expect(ungroup.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
 });

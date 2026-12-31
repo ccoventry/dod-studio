@@ -57,7 +57,8 @@ function nameCell(view, { expanded, attention, onToggle, onUngroup }) {
     onToggle();
   });
   const name = document.createElement('span');
-  // The width keeps a long name on the arrow's line, shortened, when the cell wraps (styles.css).
+  // All but the arrow and its gap (2em): asking for more, a long name would wrap under the
+  // arrow (styles.css), and this way the badges still drop to a line of their own.
   name.style.cssText = 'min-width:0;max-width:calc(100% - 2em);flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
   name.textContent = groupName(view);
   name.title = W.badgeTitle(view.parts.map((d) => d.name || d.path));

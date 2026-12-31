@@ -469,8 +469,9 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
     if (activeTab !== 'workspace' || isAnyDialogOpen() || isPageCovered()) return;
-    // A dropdown, a note or a number box keeps its arrows, as does any field of Configuration or Render.
-    if (e.target?.closest?.('select, textarea, input[type="number"], :is(#export-config-panel, #render-studio-panel) input')) return;
+    // An open menu, a dropdown, a note or a number box keeps its arrows, as does any field
+    // of Configuration or Render.
+    if (e.target?.closest?.('.context-menu, select, textarea, input[type="number"], :is(#export-config-panel, #render-studio-panel) input')) return;
 
     // The arrows step over what is no demo of its own: a header line (#685, #823), and
     // the row of an open group, whose click opens its first part, listed under it.
