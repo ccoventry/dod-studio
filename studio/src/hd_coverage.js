@@ -40,7 +40,7 @@ export function gapsSentence(style, gaps) {
   const name = (type) => STRINGS.HD.TYPE_NAMES_LOWER[type] || type;
   const none = gaps.filter((g) => g.files === 0).map((g) => name(g.asset_type));
   const some = gaps.filter((g) => g.files > 0)
-    .map((g) => STRINGS.HD.someOf(g.files.toLocaleString(), g.most.toLocaleString(), name(g.asset_type)));
+    .map((g) => STRINGS.HD.someOf(g.files, g.most, name(g.asset_type)));
   return STRINGS.HD.styleGaps(style, none, some);
 }
 

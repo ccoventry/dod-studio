@@ -90,11 +90,17 @@ pub(super) fn buffered_while_loading() -> Option<f64> {
     }
 }
 
+/// `None` before the session's first demo too: the player reads its start and
+/// end times through its world, which is null until then.
 pub(super) fn clock() -> Option<Clock> {
     let (player, _) = find().ok()?;
-    // Safety: every slot is checked against both builds by
+    // Safety: the field and every slot are checked against both builds by
     // tools/verify_demo_seek_offsets.py, and `find` refused any other.
     unsafe {
+        let world = *((player as *const u8).add(FIELD_WORLD) as *const *mut c_void);
+        if world.is_null() {
+            return None;
+        }
         let is_active: ByteFn = slot(player, SLOT_IS_ACTIVE);
         let is_loading: ByteFn = slot(player, SLOT_IS_LOADING);
         let is_paused: ByteFn = slot(player, SLOT_IS_PAUSED);

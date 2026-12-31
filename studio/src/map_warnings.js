@@ -26,6 +26,7 @@ import { fetchWads, onWadsArrived } from './missing_wads.js';
 import { downloadErrorText, isCancelledDownload } from './map_download_error.js';
 import { focusBoxWhenSpent } from './dialog_focus.js';
 import { keepBannerFocus } from './map_banner_focus.js';
+import { wrapAtUnderscores } from './wrap_file_name.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
  *  copyBeside }. */
@@ -388,6 +389,7 @@ function drawBannerRows(el) {
         <tbody>${rows}</tbody>
       </table>
     </div>`;
+  el.querySelectorAll('.map-warning-demos').forEach(wrapAtUnderscores);
 }
 
 /** A problem row's Add a build… or Use <copy> click (#1547): adds the file to

@@ -37,7 +37,8 @@ class El {
     this.listeners = {};
   }
   append(...nodes) {
-    for (const node of nodes) {
+    for (const given of nodes) {
+      const node = typeof given === 'string' ? Object.assign(new El('#text'), { textContent: given }) : given;
       node.parentNode = this;
       this.children.push(node);
     }
@@ -100,12 +101,15 @@ box.className = 'modal-content';
 box.append(byId['#queue-attention-rows'], byId['#queue-attention-close-btn']);
 modal.append(box);
 const body = new El('body');
+const pageKeys = [];
+let windows = []; // the app's `.modal` windows
 globalThis.document = {
   activeElement: null,
   body,
   createElement: (tag) => new El(tag),
   querySelector: (sel) => byId[sel] ?? null,
-  addEventListener: () => {},
+  addEventListener: (type, fn) => pageKeys.push(fn),
+  querySelectorAll: () => windows,
 };
 
 const { createQueueAttention } = await import('./queue_attention.js');
@@ -286,5 +290,33 @@ describe('the focus after Needs attention removes demos (#2418)', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(document.activeElement).toBe(can);
+  });
+});
+
+describe('the Needs attention window (part of #2273)', () => {
+  const another = (place) => ({ isConnected: true, getClientRects: () => [{}], compareDocumentPosition: () => place });
+  const esc = () => pageKeys.forEach((fn) => fn({ key: 'Escape', stopImmediatePropagation: () => {} }));
+
+  it('closes on Esc with another window open beneath it, and not with one over it', () => {
+    vi.stubGlobal('getComputedStyle', () => ({ zIndex: '1000' }));
+    modal.compareDocumentPosition = () => 4; // the other one follows it in the page
+    openWindow();
+    windows = [modal, another(2)];
+    esc();
+    expect(modal.style.display).toBe('flex');
+    modal.compareDocumentPosition = () => 2;
+    windows = [modal, another(4)];
+    esc();
+    expect(modal.style.display).toBe('none');
+    windows = [];
+    vi.unstubAllGlobals();
+  });
+
+  it('gives a long file name places to wrap at its underscores', () => {
+    demos = [camera('dod_anzio_half1.dem')];
+    openWindow();
+    const name = section().querySelector('.queue-attention-demo');
+    expect(name.children.map((c) => (c.tagName === 'wbr' ? '|' : c.textContent)).join('')).toBe('dod_|anzio_|half1.dem');
+    expect(name.title).toBe('dod_anzio_half1.dem');
   });
 });

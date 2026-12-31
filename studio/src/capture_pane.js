@@ -99,10 +99,10 @@ let startCaptureClick = null;
 
 /** Runs Start Capture Batch as its click does, every check included, for a
  *  batch Studio offers itself (batch_resume.js, #20); `one` is a highlight to
- *  capture alone. */
+ *  capture alone. The click goes past a greyed-out Start, so not with a batch on. */
 export function startCaptureFromOffer(one = null) {
   if (one) return captureOne(one);
-  return startCaptureClick ? startCaptureClick() : Promise.resolve();
+  return startCaptureClick && !isCaptureBusy() ? startCaptureClick() : Promise.resolve();
 }
 
 async function startNarrowed(start) {
@@ -1475,7 +1475,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     keepRenderSettings(activePayload.session_id);
     // A new project's first save can come while the checks run; another project's queue is not this batch's.
     if (getState?.().currentScannedDemos === state.currentScannedDemos) activePayload.project_path = getState().projectPath || activePayload.project_path;
-    return startCaptureBatch(activePayload)
+    return startCaptureBatch(dispatches.sent(activePayload))
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The
         // footer shows the batch from its first capture_status.

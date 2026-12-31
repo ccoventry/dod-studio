@@ -3,7 +3,7 @@ import { setUseAsTable } from './player_alias.js';
 import {
   DEFAULT_POV_TEMPLATE, DEFAULT_HLTV_TEMPLATE, parseDemoTemplate, demoValues, planRenames, renamePairs,
   placeholdersFor, nameWithoutTag, DEMO_PLACEHOLDERS, DEMO_PLACEHOLDER_GROUPS, listProgressView,
-  renameProgressView, renameDoneLine,
+  renameProgressView, renameDoneLine, needsWholeList,
 } from './demo_rename.js';
 import { emptyProjectTeams, renameTeam, mergeTeam } from './project_teams.js';
 
@@ -12,7 +12,7 @@ const DIR = 'C:\\demos\\';
 const MODIFIED = new Date(2026, 8, 28, 12).getTime() / 1000;
 
 const pov = (fileName, extra = {}) => ({
-  path: DIR + fileName, file_name: fileName, map: 'dod_anzio', modified_unix_secs: MODIFIED,
+  path: DIR + fileName, file_name: fileName, map: 'dod_anzio', modified_unix_secs: MODIFIED, size_bytes: 9,
   demo_type: 'pov', name: 'krod', kills: 31, deaths: 12, side: 'Axis',
   teams: [{ side: 'Allies', tag: 'dicE' }, { side: 'Axis', tag: 'gskiLL' }], error: null, ...extra,
 });
@@ -94,8 +94,8 @@ describe('planRenames', () => {
       ['rename', 'dicE_v_gskiLL_anzio_2026-09-28.dem'],
     ]);
     expect(renamePairs(rows)).toEqual([
-      { from: `${DIR}a.dem`, to: `${DIR}krod_31k_v_dicE_anzio.dem` },
-      { from: `${DIR}h.dem`, to: `${DIR}dicE_v_gskiLL_anzio_2026-09-28.dem` },
+      { from: `${DIR}a.dem`, to: `${DIR}krod_31k_v_dicE_anzio.dem`, size_bytes: 9, modified_unix_secs: MODIFIED },
+      { from: `${DIR}h.dem`, to: `${DIR}dicE_v_gskiLL_anzio_2026-09-28.dem`, size_bytes: 9, modified_unix_secs: MODIFIED },
     ]);
   });
 
@@ -166,6 +166,85 @@ describe('planRenames', () => {
   it('makes every name plain: letters, digits, - and _ only', () => {
     const rows = plan([pov('a.dem', { name: 'Zoë [x] #1 :D' })], { povTemplate: '{name} {kills}k' });
     expect(rows[0].to).toBe('Zoe_x_1_D_31k.dem');
+  });
+
+  it('never lets a name in another alphabet vanish: it reads as unknown, or the fallback word', () => {
+    const players = ['Снайпер', 'Волк', '狙击手'].map((name, i) => pov(`${i}.dem`, { name }));
+    expect(plan(players).map((r) => r.to)).toEqual([
+      'unknown_31k_v_dicE_anzio.dem', 'unknown_31k_v_dicE_anzio_2.dem', 'unknown_31k_v_dicE_anzio_3.dem',
+    ]);
+    expect(plan([players[0]], { povTemplate: '{name|noname}_{map}' })[0].to).toBe('noname_anzio.dem');
+    expect(plan([players[0]], { povTemplate: '{name}' })[0].to).toBe('unknown.dem');
+    // The fallback word too, unless it was left empty on purpose.
+    expect(plan([players[0]], { povTemplate: '{name|игрок}_{map}' })[0].to).toBe('unknown_anzio.dem');
+    expect(plan([players[0]], { povTemplate: '{name|}_{map}' })[0].to).toBe('anzio.dem');
+    // One of only the signs a name may have was typed so as not to get a word.
+    expect(plan([players[0]], { povTemplate: '{map}_{name|-}_{kills}' })[0].to).toBe('anzio_-_31.dem');
+    expect(plan([players[0]], { povTemplate: '{name|_}_{map}' })[0].to).toBe('anzio.dem');
+    expect(plan([pov('a.dem', { name: '★ krod b' })], { povTemplate: '{name:first}' })[0].to).toBe('krod.dem');
+  });
+
+  it('never gives a name Windows keeps for a device', () => {
+    const rows = ['aux', 'NUL', 'com1', 'console'].map((name) => plan([pov('a.dem', { name })], { povTemplate: '{name}' })[0]);
+    expect(rows.map((r) => r.to)).toEqual(['aux_.dem', 'NUL_.dem', 'com1_.dem', 'console.dem']);
+  });
+
+  it('cuts a name that would make the path too long to open, and not a short one', () => {
+    const deep = `C:\\${'x'.repeat(200)}\\`;
+    const demo = { ...pov('a.dem', { name: 'n'.repeat(80) }), path: `${deep}a.dem` };
+    const [row] = plan([demo], { povTemplate: '{name}_{map}' });
+    expect(row.folder.length + row.to.length).toBeLessThanOrEqual(250);
+    expect(row.to).toMatch(/^n+_\w+\.dem$/);
+    expect(plan([pov('a.dem', { name: 'n'.repeat(80) })], { povTemplate: '{name}' })[0].to).toBe(`${'n'.repeat(80)}.dem`);
+  });
+
+  it('never cuts a number or a date, and leaves out a demo whose name cannot fit', () => {
+    let tooLong = 0;
+    for (let length = 200; length < 250; length++) {
+      const folder = `C:\\${'x'.repeat(length - 4)}\\`;
+      for (const povTemplate of [undefined, '{map}_{date}', '{match}_{half}_{deaths}']) {
+        const demo = { ...pov('a.dem', { match_number: 12, half: 2, deaths: 12 }), path: `${folder}a.dem` };
+        const [row] = plan([demo], povTemplate ? { povTemplate } : {});
+        if (row.status === 'toolong') {
+          tooLong += 1;
+          continue;
+        }
+        expect(row.folder.length + row.to.length).toBeLessThanOrEqual(250);
+        expect(row.to).toMatch(/31k|2026-09-28|^12_h2_12\./);
+      }
+    }
+    expect(tooLong).toBeGreaterThan(0);
+  });
+
+  it('counts the number a clash adds as part of the name', () => {
+    const folder = `C:\\${'x'.repeat(230)}\\`;
+    const longest = 250 - folder.length - '.dem'.length;
+    const twins = ['a', 'b'].map((n) => ({ ...pov(`${n}.dem`, {}), path: `${folder}${n}.dem` }));
+    const [first, second] = plan(twins, { povTemplate: '9'.repeat(longest) });
+    expect([first.status, second.status, second.numbered]).toEqual(['rename', 'toolong', false]);
+  });
+
+  it('keeps the name a long path already allows', () => {
+    const demo = { ...pov('a.dem', { name: 'n'.repeat(30) }), path: `C:\\${'x'.repeat(260)}\\${'a'.repeat(40)}.dem`, file_name: `${'a'.repeat(40)}.dem` };
+    expect(plan([demo], { povTemplate: '{name}' })[0].to).toBe(`${'n'.repeat(30)}.dem`);
+  });
+
+  it('gives no match or half from part of the folder', () => {
+    const demos = [pov('a.dem', { match_number: 1 }), hltv('h.dem')];
+    const rows = plan(demos, { povTemplate: '{match}_{name}', partial: true });
+    expect(rows.map((r) => r.status)).toEqual(['partial', 'rename']);
+  });
+
+  it("marks a name whose kills count some from before the recording", () => {
+    const early = pov('a.dem', { score_from_before: true });
+    expect(plan([early])[0].scoreBefore).toBe(true);
+    expect(plan([early], { povTemplate: '{name}_{map}' })[0].scoreBefore).toBe(false);
+    expect(plan([pov('a.dem')])[0].scoreBefore).toBe(false);
+    expect(plan([early], { povTemplate: '{name}_{deaths}' })[0].scoreBefore).toBe(true);
+  });
+
+  it('says which templates need the whole folder listed', () => {
+    expect([DEFAULT_POV_TEMPLATE, '{match}_{map}', '{map}_{half|x}'].map(needsWholeList)).toEqual([false, true, true]);
   });
 
   it('lower-cases the whole name when asked', () => {
@@ -265,8 +344,10 @@ describe('Rename and Undo progress (#958)', () => {
   });
 
   it('ends with how many, how long, and what failed', () => {
-    const ok = { renamed: new Array(40).fill({}), failed: [] };
+    const ok = { renamed: new Array(40).fill({}), failed: [], without_undo: 0 };
     expect(renameDoneLine('apply', ok, '1.2 s')).toBe('Renamed 40 demos in 1.2 s.');
+    expect(renameDoneLine('apply', { ...ok, without_undo: 40 }, '1.2 s')).toContain(" These can't be undone");
+    expect(renameDoneLine('apply', { ...ok, without_undo: 2 }, '1.2 s')).toContain(" 2 of these can't be undone");
     expect(renameDoneLine('undo', { renamed: [{}], failed: [{}, {}] }, '0.1 s'))
       .toBe("Put back 1 demo in 0.1 s. 2 couldn't be renamed.");
   });

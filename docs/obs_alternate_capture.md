@@ -728,7 +728,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
 | The hook refuses the batch file | `BATCH_PROBLEM` with no demo named, then the menu | The batch ends at once, with the hook's words as the reason |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
-| OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
+| OBS closed or crashes during a batch | Requests start failing | One reconnect and one more try, at a clip's start and at its end, then abort the batch. The reconnect keeps trying for 10 s (`obs/reconnect.rs`): OBS's WebSocket server switched off and on in OBS's own window goes off only once Studio next uses the connection, and came back 4 s later (measured, #2585); the old connection is closed first, since OBS's server waits for that before it is off. A clip OBS still records after the reconnect is stopped then and counts as whole; one it no longer records is a partial take, and the batch goes on. A stop OBS did get has 6 s to finish first, more than the slowest measured (4.5 s, #2027), since a second one would cut it short; a second one OBS refuses means that the first is still finishing, and gets 10 s more. When the second one counts, the video runs on past its clip: the log says by how much, and the take's state keeps it (`ran_on_ms`), so the Render tab's take check doesn't warn about the length. Before the next clip records, OBS is set up again (profile, scene, sources, your sound muted), since one that closed comes back on whatever it last saved; when that can't be done (OBS streams, or refuses), the batch ends and says why. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
 | dod-studio force-killed, or power cut | — | Nothing |
 
@@ -769,7 +769,8 @@ That folded take is not the clip as planned: nobody stopped it at the clip's end
 writes `dodstudio_obs_take.json` into the block folder while OBS records (`obs::take_state`), and
 removes it at the stop; a late start (#1109), or a lead-in clearly off its second (for the kill
 times, #2067), is kept in it after the stop. The next start's catch-up
-(#20) reads it and counts neither take as captured.
+(#20) reads it and counts neither take as captured. A stop that came late after a dropped connection
+is kept in it too (`ran_on_ms`); that take is whole.
 
 Two smaller ones found on the way:
 

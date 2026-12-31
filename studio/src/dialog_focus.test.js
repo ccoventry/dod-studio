@@ -94,7 +94,7 @@ const promptAt = (el) => (el.classList?.contains('over-question') ? '1110' : '10
 globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : promptAt(el)) });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
-const { closeOnEscape, focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
+const { closeOnEscape, closeOnEscapeWhileOpen, focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
 initThemedConfirm();
 const session = createProjectSession({ getDemos: () => [] });
 
@@ -350,6 +350,21 @@ describe('Esc in a window with a Close button (#2273)', () => {
     esc({ repeat: true });
     esc({ defaultPrevented: true });
     expect(closed).toEqual([]);
+  });
+
+  it('is the key of a window made as it opens too, until it closes, and no window beneath hears it', () => {
+    const made = Object.assign(fakeElement({ box: fakeElement() }), { zIndex: '1001' });
+    document.querySelectorAll = () => [low, high, made];
+    const stop = closeOnEscapeWhileOpen(made, () => {
+      made.style.display = 'none';
+      closed.push('made');
+      stop();
+    });
+    const stopImmediatePropagation = vi.fn();
+    key('keydown', 'Escape', { stopImmediatePropagation });
+    expect(closed).toEqual(['made']);
+    expect(stopImmediatePropagation).toHaveBeenCalled();
+    expect(windowListeners).toEqual([]);
   });
 });
 

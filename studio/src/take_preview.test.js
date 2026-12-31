@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { previewKey, frameLabel, passProgress, createTakePreview, sheetFailedText, PREVIEW_STATE, RECHECK_MS, RETRY_MS } from './take_preview.js';
+import { previewKey, frameLabel, passProgress, createTakePreview, openOnKey, sheetFailedText, PREVIEW_STATE, RECHECK_MS, RETRY_MS } from './take_preview.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -154,5 +154,33 @@ describe('take pictures (#1069)', () => {
     await settle();
     expect(thumb).toHaveBeenCalledTimes(3);
     expect(preview.stateFor(key)).toMatchObject({ status: PREVIEW_STATE.DONE, uri: 'data:ok', failures: 0 });
+  });
+});
+
+describe('a take\'s picture from the keyboard (part of #2273)', () => {
+  it('is reached with Tab and named after its take', async () => {
+    const attributes = {};
+    const picture = { dataset: {}, setAttribute: (name, value) => { attributes[name] = value; } };
+    vi.stubGlobal('document', { createElement: () => picture });
+    const preview = createTakePreview({ thumb: async () => ({ uri: 'data:x' }), sheet: vi.fn(), cancel: vi.fn(), getFps: () => 300, onChange: () => {} });
+    preview.sync([job()]);
+    await settle();
+    preview.fillCell({ dataset: {}, replaceChildren: () => {}, appendChild: () => {} }, job({ name: 'anzio triple' }));
+    expect(picture.tabIndex).toBe(0);
+    expect(attributes).toEqual({ role: 'button', 'aria-label': 'Take pictures: anzio triple' });
+    vi.unstubAllGlobals();
+  });
+
+  it('opens on Enter and Space, once for a held key, and on no other key or place', () => {
+    const img = { click: vi.fn() };
+    const press = (key, extra = {}) => {
+      const e = { key, repeat: false, target: { closest: () => img }, preventDefault: vi.fn(), ...extra };
+      openOnKey(e);
+      return e.preventDefault.mock.calls.length > 0;
+    };
+    expect([press('Enter'), press(' '), press('Enter', { repeat: true })]).toEqual([true, true, true]);
+    expect(img.click).toHaveBeenCalledTimes(2);
+    expect([press('Tab'), press('Enter', { target: { closest: () => null } })]).toEqual([false, false]);
+    expect(img.click).toHaveBeenCalledTimes(2);
   });
 });

@@ -23,6 +23,7 @@
 // from the highlights whose pattern fits exactly one place; if that still
 // leaves more than one, or none, the work is reported, never guessed.
 
+import { noteCapturedRange } from './captured_range.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -114,8 +115,21 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+/** Where the kills `original`'s take was captured with sit in `target`, or null
+ *  when its range isn't known or `target` doesn't hold them all in a row: a
+ *  take that no longer fits the highlight says nothing about its Kill Range. */
+function capturedIn(target, original, place) {
+  const range = original.capturedRange;
+  if (!range) return null;
+  const kills = place.flat.slice(place.at + range.start, place.at + range.end + 1);
+  const start = kills[0]?.k;
+  const inRow = kills.length === range.end - range.start + 1 && kills.every((f, i) => f.streak === target && f.k === start + i);
+  return inRow ? { start, end: start + kills.length - 1 } : null;
+}
+
 /** Where the selected kills (the Kill Range) land: the piece highlight that
- *  holds most of them, and the range in its own kill indices. */
+ *  holds most of them, and the range in its own kill indices; `captured` is
+ *  the take's own range in them (capturedIn). */
 function rangeTarget(original, place) {
   const last = Math.max((original.kills || []).length - 1, 0);
   const end = Math.min(original.end_index ?? last, last);
@@ -134,6 +148,7 @@ function rangeTarget(original, place) {
     target: best.streak,
     start_index: Math.min(...best.ks),
     end_index: Math.max(...best.ks),
+    captured: capturedIn(best.streak, original, place),
     narrowed: byStreak.size > 1,
   };
 }
@@ -176,7 +191,7 @@ export function firstMapPieceIn(written, demos) {
  * file's scan couldn't read. Those still not found are `uncarried` too: they
  * go on with another demo, which is news. Pure: changes nothing.
  *
- * Resolves `{ carried: [{ from, to, piece, start_index, end_index, narrowed }],
+ * Resolves `{ carried: [{ from, to, piece, start_index, end_index, captured, narrowed }],
  * joined, uncarried: [{ from, reason }], setAside, holder, withWork }`:
  * addSetAside's lists, and the piece to keep `setAside` with, the one that
  * holds the original's highlights. With no such piece (`holder` null) every
@@ -284,9 +299,10 @@ export function matchByKills(original, candidates, worked, taken, result) {
  */
 export function applyCarriedWork(original, carried) {
   const uids = new Map();
-  carried.forEach(({ from, to, piece, start_index, end_index }) => {
+  carried.forEach(({ from, to, piece, start_index, end_index, captured }) => {
     if (from.status !== undefined) to.status = from.status;
     if (from.statusByHand) to.statusByHand = true;
+    noteCapturedRange(to, captured);
     if (from.selected !== undefined) to.selected = from.selected;
     if (from.notes !== undefined) to.notes = from.notes;
     if (from.clipName !== undefined) to.clipName = from.clipName;
@@ -382,10 +398,16 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, clip = nu
   ].filter(Boolean);
 }
 
+/** Whether `to` has the Kill Range that a joined entry brought: its own can have stayed. */
+function hasJoinedRange({ to, start_index, end_index }) {
+  return (to.start_index ?? 0) === start_index && (to.end_index ?? (to.kills || []).length - 1) === end_index;
+}
+
 /**
  * One activity log line per highlight of `original` whose Kill Range was
- * narrowed or whose work didn't carry, naming its time, player and all its
- * work, or whose set-aside work met other work on it. `words` holds
+ * narrowed, also where its work joined other work, or whose work didn't
+ * carry, naming its time, player and all its work, or whose set-aside work
+ * met other work on it. For after the work is on (applyMatchedWork). `words` holds
  * the split's, the repair's (with `repaired` set) or the rescan's wording;
  * `result.holder` says whether what didn't carry is set aside.
  */
@@ -393,7 +415,7 @@ export function workLossLines(original, result, words) {
   const at = (s) => clockRound(highlightStartSeconds(s, original.tickrate));
   const who = (s) => s.target_player || `player ${s.player_index}`;
   return [
-    ...result.carried.filter((c) => c.narrowed)
+    ...[...result.carried, ...result.joined.filter(hasJoinedRange)].filter((c) => c.narrowed)
       .map((c) => words.narrowed(at(c.from), who(c.from), fileNameOf(c.piece.path))),
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
       from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),

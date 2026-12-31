@@ -219,7 +219,9 @@ fn list_directory(path: Option<String>) -> Result<DirListing, String> {
             let modified_unix_secs = meta
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs_f64())
+                // To the second, so a repair sorts beside its demo by name:
+                // only the fraction of the second tells their dates apart.
+                .map(|d| d.as_secs() as f64)
                 .unwrap_or(0.0);
             // No file is opened here: on a cloud drive that fetched every
             // demo before the folder could show (read_demo_heads does it).

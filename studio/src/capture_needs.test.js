@@ -1,7 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { askState } from './capture_needs.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { askForMissing, askState } from './capture_needs.js';
 import { RUN } from './clips_page_logic.js';
+import { shareSetup } from './setup_shared.js';
 import { namesOf } from './strings/capture_needs.js';
+
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 
 const NO_ROOM = 'Not enough free space.';
 
@@ -30,5 +33,37 @@ describe('namesOf', () => {
   it('lists the missing steps as a sentence does', () => {
     expect(namesOf(['hlae'])).toBe('HLAE');
     expect(namesOf(['hlae', 'captures', 'renders'])).toBe('HLAE, a capture folder and a folder for finished clips');
+  });
+});
+
+describe('the question for what is missing', () => {
+  afterEach(() => {
+    shareSetup(null);
+    vi.unstubAllGlobals();
+  });
+
+  /** Asks for a folder, over or under another window, and presses Esc: whether it closed. */
+  function closesOnEsc({ otherIsAbove }) {
+    const node = () => ({
+      style: {}, dataset: {}, classList: { toggle() {} }, isConnected: true,
+      append() {}, setAttribute() {}, addEventListener() {}, focus() {}, getClientRects: () => [{}],
+      compareDocumentPosition: () => (otherIsAbove ? 4 : 2),
+      remove() { this.removed = true; },
+    });
+    let asked;
+    let onKey;
+    vi.stubGlobal('window', { addEventListener: (_type, run) => { onKey = run; }, removeEventListener() {} });
+    vi.stubGlobal('document', {
+      createElement: node, querySelectorAll: () => [node()], body: { append: (modal) => { asked = modal; } },
+    });
+    shareSetup({ missing: () => ['renders'], valueOf: () => '' });
+    askForMissing({ mode: RUN.RENDER, label: 'Render', run() {} });
+    onKey({ key: 'Escape', stopImmediatePropagation() {} });
+    return !!asked.removed;
+  }
+
+  it('closes on Esc with another window open beneath it, and not with one over it (part of #2273)', () => {
+    expect(closesOnEsc({ otherIsAbove: false })).toBe(true);
+    expect(closesOnEsc({ otherIsAbove: true })).toBe(false);
   });
 });

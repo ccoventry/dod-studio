@@ -210,8 +210,7 @@ fn local_player() -> Option<&'static ClEntityS> {
 /// The demo's own clock under `viewdemo`, else the engine's. Not the
 /// engine's under `viewdemo`: the demo player's stepped seek replays seconds
 /// of messages while the engine clock runs on smoothly, and only the demo
-/// clock shows the jump. Only called while a demo plays: the demo player's
-/// clock read during start-up crashes it.
+/// clock shows the jump.
 fn clock() -> Option<f32> {
     crate::demo_seek::clock()
         .filter(|c| c.active && !c.loading)
