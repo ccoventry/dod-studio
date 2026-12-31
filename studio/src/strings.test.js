@@ -237,10 +237,10 @@ describe('catalog areas', () => {
 describe('partialProblemsWarning', () => {
   it('counts the Capture Output entries that are left out', () => {
     expect(STRINGS.CAPTURE.partialProblemsWarning(1)).toBe(
-      "One Capture Output entry won't be used (see the red row in the list). Capture will proceed using the others."
+      "One Capture Output entry won't be used (see the red row in the list). Capture will proceed using the rest."
     );
     expect(STRINGS.CAPTURE.partialProblemsWarning(2)).toBe(
-      "Some Capture Output entries won't be used (see the red rows in the list). Capture will proceed using the others."
+      "Some Capture Output entries won't be used (see the red rows in the list). Capture will proceed using the rest."
     );
   });
 });

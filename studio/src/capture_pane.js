@@ -818,7 +818,7 @@ export function markClipCaptured(clip) {
   if (!dispatch) return;
   const takeIndex = currentGetTakeIndex ? currentGetTakeIndex() : null;
   const { advanced, markCleared } = markBlockCaptured(clip, dispatch, takeIndex);
-  if ((advanced > 0 || markCleared) && currentOnStatusChange) currentOnStatusChange();
+  if (checkChangedProject({ advanced, markCleared, captured: 1 }, dispatch) && currentOnStatusChange) currentOnStatusChange();
 }
 
 export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTakeIndex, onBatchFinished, pickedDemosPresent) {
@@ -973,9 +973,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
    '#config-auto-clear-temp-demos', '#config-save-local-patched',
    '#config-notify-patching', '#config-notify-demo-loading', '#config-notify-between-clips',
    '#config-notify-captures-done', '#config-notify-renders-done', '#config-notify-error',
+   '#config-keep-game-behind', '#config-hook-runs-batch', '#config-decal-flush',
    // A <select> fires `change`, not `input` — it belongs here rather than in
    // the list above, which is wired for text/number/checkbox inputs.
-   '#config-keep-game-behind', '#config-hook-runs-batch',
    '#config-capture-codec', '#config-capture-mode'].forEach(selector => {
     const el = document.querySelector(selector);
     if (el) el.addEventListener('change', () => notifySettingsChange());

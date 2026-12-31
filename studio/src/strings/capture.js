@@ -25,7 +25,7 @@ export const CAPTURE_STRINGS = {
     insufficientSpaceWarning: (required, available) => `Insufficient disk space: capture needs ~${required} GB, only ${available} GB available across the export pool.`,
     insufficientSpaceMakesRoom: (required, available) => `Capture needs ~${required} GB and ${available} GB is free: finished takes will be deleted to make room when the batch starts ("Only when space is needed").`,
     insufficientSpaceRendersMakeRoom: (required, available) => `Capture needs ~${required} GB and ${available} GB is free: the batch will wait between clips for renders to free room ("Render while capturing").`,
-    partialProblemsWarning: (unusable) => `${plural(unusable, 'One Capture Output entry', 'Some Capture Output entries')} won't be used (see the red ${plural(unusable, 'row', 'rows')} in the list). Capture will proceed using the others.`,
+    partialProblemsWarning: (unusable) => `${plural(unusable, 'One Capture Output entry', 'Some Capture Output entries')} won't be used (see the red ${plural(unusable, 'row', 'rows')} in the list). Capture will proceed using the rest.`,
     willBeCreatedSingle: (path, doesnt) => `${path} ${doesnt} exist yet — it'll be created when the capture starts.`,
     willBeCreatedMultiple: (doesnt, list) => `These Capture Output entries ${doesnt} exist yet — they'll be created when the capture starts:\n${list}`,
     DOESNT_SINGULAR: "doesn't",

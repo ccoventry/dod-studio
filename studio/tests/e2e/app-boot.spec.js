@@ -582,21 +582,25 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
     .some((c) => JSON.stringify(c.args).includes('C:/Movies/hl.exe')))).toBe(true);
 });
 
-test('a tick on Keep the Game Behind or Seek Between Clips is saved at once', async ({ page }) => {
+test('a tick on Keep the Game Behind, Seek Between Clips or Flush Decals is saved at once', async ({ page }) => {
   await page.goto('/index.html');
   await waitForBoot(page);
   const lastSaved = (name) => page.evaluate((key) => window.__mockInvocations
     .filter((c) => c.cmd === 'save_settings').at(-1)?.args.settings[key], name);
-  const untick = (id) => page.evaluate((selector) => {
+  const set = (id, on) => page.evaluate(([selector, checked]) => {
     const box = document.querySelector(selector);
-    box.checked = false;
+    box.checked = checked;
     box.dispatchEvent(new Event('change', { bubbles: true }));
-  }, id);
+  }, [id, on]);
 
-  await untick('#config-keep-game-behind');
+  await set('#config-keep-game-behind', false);
   await expect.poll(() => lastSaved('keep_game_behind')).toBe(false);
-  await untick('#config-hook-runs-batch');
+  await set('#config-hook-runs-batch', false);
   await expect.poll(() => lastSaved('hook_runs_batch')).toBe(false);
+  await set('#config-decal-flush', false);
+  await expect.poll(() => lastSaved('decal_flush')).toBe(false);
+  await set('#config-decal-flush', true);
+  await expect.poll(() => lastSaved('decal_flush')).toBe(true);
 });
 
 test('swallows reload and session shortcuts and the browser context menu', async ({ page }) => {

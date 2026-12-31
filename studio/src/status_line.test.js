@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { STRINGS } from './strings.js';
-import { isSaidElsewhere, saidElsewhere, setStatusLine, uiStatusText } from './status_line.js';
+import { isSaidElsewhere, isSaying, saidElsewhere, setStatusLine, uiStatusText } from './status_line.js';
 
 describe('capture status line (#534)', () => {
   it("drops the engine's log-only pointers", () => {
@@ -26,6 +26,17 @@ describe('capture status line (#534)', () => {
     vi.unstubAllGlobals();
     expect(el.textContent).toContain('Settings, under OBS');
     expect(el.title).toBe(el.textContent);
+  });
+
+  it('still says a text once the other look renamed its places, and not once it says something else', () => {
+    const el = {};
+    setStatusLine(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
+    vi.stubGlobal('document', { documentElement: { classList: { contains: () => true } } });
+    expect(isSaying(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING)).toBe(true);
+    el.textContent = 'Something new';
+    expect(isSaying(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING)).toBe(false);
+    vi.unstubAllGlobals();
+    expect(isSaying(null, 'x')).toBe(false);
   });
 
   it('a line marked as said elsewhere in today’s look still is once the new look renamed it', () => {
