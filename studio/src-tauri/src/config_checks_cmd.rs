@@ -4,8 +4,10 @@
 // to be. Both only convert the frontend's arguments and call `native`.
 
 use crate::capture_manager::CustomCommandPayload;
+use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use native::game_config::cfg_report::{CfgReport, CfgReportRequest, cfg_report};
-use native::patch::CustomCommand;
+use native::patch::seek_route::patches_batches;
+use native::patch::{CustomCommand, PatcherConfig};
 use serde::{Deserialize, Serialize};
 
 /// What the game's own config files set, and what the app's init commands will
@@ -15,24 +17,40 @@ use serde::{Deserialize, Serialize};
 /// config file — the fix is always the user's to make.
 #[tauri::command]
 pub async fn scan_game_configs(
+    app: tauri::AppHandle,
     game_path: String,
     init_commands: Vec<String>,
     custom_commands: Vec<CustomCommandPayload>,
     capture_fps: Option<i32>,
     decal_flush: Option<bool>,
-    hook_runs_batch: Option<bool>,
 ) -> Result<CfgReport, String> {
-    let request = CfgReportRequest {
+    let launch = launch_for(&app, &game_path);
+    let mut request = CfgReportRequest {
         game_path,
         init_commands,
         scheduled_commands: custom_commands.iter().map(CustomCommand::from).collect(),
         capture_fps,
         decal_flush,
-        hook_runs_batch,
+        // Known once the DLLs are read, off the main thread below.
+        hook_runs_batch: true,
     };
-    tokio::task::spawn_blocking(move || cfg_report(request))
-        .await
-        .map_err(crate::messages::config_scan_failed)
+    tokio::task::spawn_blocking(move || {
+        request.hook_runs_batch = !patches_batches(&launch);
+        cfg_report(request)
+    })
+    .await
+    .map_err(crate::messages::config_scan_failed)
+}
+
+/// What a batch in `game_path`'s game would launch with, for
+/// [`patches_batches`]: a batch that can't seek is patched, and the game then
+/// filters its commands. The path is the page's, which may not be saved yet.
+pub(crate) fn launch_for(app: &tauri::AppHandle, game_path: &str) -> PatcherConfig {
+    let request = LaunchRequest {
+        game_path: Some(game_path.to_string()),
+        ..LaunchRequest::default()
+    };
+    launch_config(&saved_settings(app), &request)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

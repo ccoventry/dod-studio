@@ -808,3 +808,48 @@ fn a_batch_demo_stopped_on_a_build_without_fast_loading_says_so() {
     assert!(why.contains("fast loading isn't available"), "{why}");
     assert!(!why.contains("cloud drive"), "{why}");
 }
+
+/// A config's `ds_demo_seek_skip_between 1` is for the seeks its user types:
+/// a clip landed on that way has no names or teams for the players who
+/// joined on the way there.
+#[test]
+fn a_batchs_own_seeks_never_skip_what_lies_between() {
+    let _held = crate::demo_seek::tests::hold_queue_for_test();
+    let clock = crate::demo_seek::Clock {
+        active: true,
+        loading: false,
+        paused: false,
+        now: 12.0,
+        start: 0.0,
+        end: 900.0,
+        time_scale: 1.0,
+    };
+    let asked = crate::demo_seek::tests::seeks_with_skip_between_on(|| {
+        for then in [Then::Seek(600.0), Then::Back(5.0)] {
+            let (cursor, beat) = (Cursor { next: 0 }, Instant::now());
+            let mut guard = Some(Batch {
+                plan: Plan {
+                    demos: vec![DemoPlan::default()],
+                    end: Vec::new(),
+                },
+                at: 0,
+                phase: Phase::Playing {
+                    cursor: cursor.clone(),
+                    beat,
+                },
+                started: beat,
+                skipped: Vec::new(),
+                said_complete: false,
+                runs_out_at: None,
+            });
+            act(&mut guard, cursor, beat, then, &clock, 1);
+        }
+        // Played past its first clip's lines while it loaded.
+        let entry = |at| Entry {
+            at,
+            action: Action::Run("echo clip".into()),
+        };
+        late_load::go_back(0, &[entry(3.0)], &clock);
+    });
+    assert_eq!(asked, [(600.0, false), (5.0, false), (0.0, false)]);
+}

@@ -12,9 +12,9 @@
 //! picture needs them ([`recorded_frames`]), goes back if the demo played
 //! past its first timed line as it loaded ([`late_load`]), then runs its timed
 //! commands on the demo player's clock. Where the patched demo would fast-forward to the next clip,
-//! the batch seeks there (`ds_demo_seek_to`'s stepped seek, #601). At the
-//! demo's `next` time it moves on to the next demo, and after the last one it
-//! runs the `end` commands. A demo that runs out with only the end of its
+//! the batch seeks there (`demo_seek::seek_for_batch`, a stepped seek, #601).
+//! At the demo's `next` time it moves on to the next demo, and after the last
+//! one it runs the `end` commands. A demo that runs out with only the end of its
 //! last clip still waiting runs those lines then ([`demo_end`]); one that ends
 //! with a clip still to come, or stops before its end with one not whole, is
 //! skipped.
@@ -946,7 +946,7 @@ fn act(
             go_to(guard, next);
         }
         Then::Seek(to) => {
-            match crate::demo_seek::seek_to_seconds(to) {
+            match crate::demo_seek::seek_for_batch(to) {
                 Ok(how) => trace(&format!(
                     "demo {}: seeking from {:.1} to {to:.1} ({how})",
                     batch.at + 1,
@@ -960,7 +960,7 @@ fn act(
             batch.phase = Phase::Playing { cursor, beat };
         }
         Then::Back(to) => {
-            match crate::demo_seek::rewind_to_seconds(to) {
+            match crate::demo_seek::seek_for_batch(to) {
                 Ok(how) => trace(&format!(
                     "demo {}: going back from {:.1} to {to:.1} for the next pass ({how})",
                     batch.at + 1,

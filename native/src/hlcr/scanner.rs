@@ -354,6 +354,16 @@ pub(super) fn stream_frame_counts(folder: &Path) -> Vec<usize> {
         .collect()
 }
 
+/// The picture size of the streams directly inside `folder` (one take
+/// folder), from an AVI's header or the first frame's. `None` when no stream
+/// there says it this cheaply (an OBS take, no stream).
+pub(crate) fn take_picture_size(folder: &Path) -> Option<(u32, u32)> {
+    collect_image_folders(folder)
+        .iter()
+        .map(|stream| stream_dimensions(stream))
+        .find(|&(width, height)| width > 0 && height > 0)
+}
+
 /// The audio HLAE wrote beside the streams in one take folder (#1105): the
 /// first `.wav` by name, as the render pass picks it.
 pub fn take_wav(folder: &Path) -> Option<PathBuf> {

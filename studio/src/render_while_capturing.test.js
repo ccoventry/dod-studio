@@ -166,7 +166,7 @@ describe('roomStatusLine', () => {
 });
 
 describe('holdsForRoom', () => {
-  const on = { enabled: true, captureMode: 'direct_to_video', hookRunsBatch: true, takeChoice: 'delete' };
+  const on = { enabled: true, captureMode: 'direct_to_video', seeks: true, takeChoice: 'delete' };
 
   it('lets a batch short of room start when it can hold for deleted takes', () => {
     expect(holdsForRoom(on)).toBe(true);
@@ -175,7 +175,7 @@ describe('holdsForRoom', () => {
 
   it('needs the setting, the hook running the batch and permanent deletion, and not AGR', () => {
     expect(holdsForRoom({ ...on, enabled: false })).toBe(false);
-    expect(holdsForRoom({ ...on, hookRunsBatch: false })).toBe(false);
+    expect(holdsForRoom({ ...on, seeks: false })).toBe(false);
     expect(holdsForRoom({ ...on, takeChoice: 'recycle' })).toBe(false);
     expect(holdsForRoom({ ...on, takeChoice: 'keep' })).toBe(false);
     expect(holdsForRoom({ ...on, captureMode: 'agr' })).toBe(false);

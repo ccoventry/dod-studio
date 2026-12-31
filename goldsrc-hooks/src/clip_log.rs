@@ -66,7 +66,7 @@ pub(crate) fn take_frames(counted: u32) -> u32 {
 }
 
 /// The demo time to note for a marker: the demo player's clock, only while a
-/// `viewdemo` demo is in the player. A patched demo (Seek Between Clips off)
+/// `viewdemo` demo is in the player. A patched demo (a batch that can't seek)
 /// plays through `playdemo`, which leaves that clock where it was (0.00), so
 /// a time read from it would make every clip 0 s long (#2227); with no time,
 /// Studio measures the take by its frames instead.
@@ -387,7 +387,7 @@ mod tests {
         }
     }
 
-    /// A `viewdemo` demo (Seek Between Clips) is timed by the player's clock.
+    /// A `viewdemo` demo (a seeking batch's) is timed by the player's clock.
     #[test]
     fn a_viewdemo_demo_is_timed_by_the_players_clock() {
         assert_eq!(demo_time(Some(clock(true, 11.5))), Some(11.5));

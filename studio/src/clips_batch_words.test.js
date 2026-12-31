@@ -68,6 +68,13 @@ describe('how the last batch ended', () => {
     expect(endWords({ batch: batch({ rows: rows(9), ms: null }) }).detail).toBe('');
   });
 
+  it('says that it used patched copies, beside what OBS lost, whatever became of its takes', () => {
+    const patchedLine = 'Patched copies.';
+    expect(endWords({ batch: batch({ patchedLine, obsLine: 'OBS lagged.' }) }).note).toBe('Patched copies. OBS lagged.');
+    expect(endWords({ batch: batch({ patchedLine, rows: null }) }).note).toBe(patchedLine);
+    expect(endWords({ batch: batch({ patchedLine, noTakeCheck: true }) }).note).toBe(patchedLine);
+  });
+
   it("tells clips it never got to from failed ones, and says why it ended early", () => {
     const stopped = batch({ kind: 'clip_stop', outcome: 'Stopped after a clip.', rows: rows(3, 1, 5), ms: null });
     expect(endWords({ batch: stopped }).detail).toBe('Stopped after a clip. 1 needs another go. 5 not reached.');
