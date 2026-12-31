@@ -244,30 +244,43 @@ function firstWord(value) {
   return text.split(/\s+/)[0] || text;
 }
 
+/** What placeholder `p` puts in the name for `value`: the value, else its
+ *  fallback word, else `unknown`. `plain` (Rename Demos) cleans a value
+ *  further, and one it leaves nothing of counts as missing: `:first` then
+ *  takes the first word that has something left. */
+function placeholderText(p, value, plain) {
+  const wordOf = (text) => {
+    if (p.modifier !== 'first') return plain ? plain(text) : text;
+    return plain ? String(text).trim().split(/\s+/).map(plain).find(Boolean) ?? '' : firstWord(text);
+  };
+  const says = (text) => text !== null && text !== undefined && text !== '' && (!plain || wordOf(text) !== '');
+  // One of only `-` and `_` was typed so as not to get a word.
+  if (plain && !says(value) && /^[-_ ]+$/.test(p.fallback ?? '')) return cleanValue(p.fallback);
+  // A fallback typed empty (`{name|}`) stays empty.
+  const typed = p.fallback === '' || says(p.fallback) ? p.fallback : STRINGS.CLIP_NAME.MISSING_VALUE;
+  return applyModifier(cleanValue(wordOf(says(value) ? value : typed)), p.modifier);
+}
+
 /**
  * Builds a name from a parsed template. Each placeholder's value is cleaned
  * for a file name; a missing one gives its fallback word, else `unknown`.
  * With `maxLength`, long parts are cut (victims, demo, weapons first) until
- * it fits; `{row}`, `{time}` and literal text are never cut.
+ * it fits; `{row}`, `{time}`, the `neverCut` placeholders and literal text are
+ * never cut. `plain` cleans a value further (`placeholderText`).
  */
-export function buildName(parsed, values, { maxLength } = {}) {
+export function buildName(parsed, values, { maxLength, plain, neverCut } = {}) {
   const pieces = parsed.parts.map((p) => {
     if (p.text !== undefined) return { text: p.text, name: null };
     // Shown as typed, so the preview points at it (the error says why).
     if (!(parsed.placeholders || PLACEHOLDERS).includes(p.name)) return { text: p.raw, name: null };
-    const value = values[p.name];
-    const raw = value === null || value === undefined || value === ''
-      ? (p.fallback ?? STRINGS.CLIP_NAME.MISSING_VALUE)
-      : value;
-    const text = cleanValue(p.modifier === 'first' ? firstWord(raw) : raw);
-    return { text: applyModifier(text, p.modifier), name: p.name };
+    return { text: placeholderText(p, values[p.name], plain), name: p.name };
   });
   const joined = () => pieces.map((p) => p.text).join('').replace(/[. ]+$/, '');
   let trimmed = false;
   if (maxLength) {
     const cutOrder = [
       ...TRIM_ORDER,
-      ...pieces.filter((p) => p.name && !NEVER_TRIM.has(p.name) && !TRIM_ORDER.includes(p.name))
+      ...pieces.filter((p) => p.name && !NEVER_TRIM.has(p.name) && !neverCut?.has(p.name) && !TRIM_ORDER.includes(p.name))
         .sort((a, b) => b.text.length - a.text.length).map((p) => p.name),
     ];
     for (const name of distinct(cutOrder)) {

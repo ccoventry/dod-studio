@@ -13,14 +13,16 @@
 //! would read it (a directory offset inside the file, an entry count the game
 //! takes, 1 to 1024, and the whole table inside the file) and, past what the
 //! hook checks, every entry's frames lie inside the file: an entry the game
-//! would seek past the end of is as good as none. Only the header and the
-//! directory are read, so a caller with a file reads a few hundred bytes, not
-//! the demo. A file without a demo's header is not a demo, and has lost
+//! would seek past the end of is as good as none. Only the header, the
+//! directory and, of a demo that lost it, the file's last 94 KB are read, so a
+//! caller with a file reads little of the demo. A file without a demo's header is not a demo, and has lost
 //! nothing.
 
 use dod::le::u32_at;
 
-use super::frame_walk::{DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE};
+use super::frame_walk::{
+    DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE, NEXT_SECTION, frame_time,
+};
 
 /// The magic every demo file starts with.
 const MAGIC: &[u8; 6] = b"HLDEMO";
@@ -65,7 +67,9 @@ fn reader(bytes: &[u8]) -> impl FnMut(u64, &mut [u8]) -> Result<(), ()> {
 /// nothing more to find anywhere, has none and is `false`. With one, the
 /// frames ran up to it, and they are missing when the file ends before it or
 /// has zeros there (a copy that stopped at full size, #2059): the last frame
-/// is a section's end, whose header is never all zeros.
+/// is a section's end, whose header is never all zeros. A file with its
+/// directory at its end is whole, and only the header's address of it is
+/// damaged.
 ///
 /// # Errors
 /// The first error `read_at` returns.
@@ -80,6 +84,12 @@ pub fn missing_end_with<E>(
     read_at(0, &mut header)?;
     let offset = u64::from(u32_at(&header, DIRECTORY_OFFSET_POS).unwrap_or_default());
     if offset < (DEMO_HEADER_SIZE + FRAME_HEADER_SIZE) as u64 {
+        return Ok(false);
+    }
+    let tail_len = file_len.min(TAIL_BYTES as u64);
+    let mut tail = vec![0u8; tail_len as usize];
+    read_at(file_len - tail_len, &mut tail)?;
+    if directory_in_tail(&tail, file_len - tail_len).is_some() {
         return Ok(false);
     }
     if offset > file_len {
@@ -128,6 +138,93 @@ pub fn lost_directory_with<E>(
         .0
         .iter()
         .all(|entry| entry_inside(entry, file_len)))
+}
+
+/// The most bytes [`directory_in_tail`] looks at: the largest directory, and
+/// the frame before it.
+const TAIL_BYTES: usize = FRAME_HEADER_SIZE + 4 + MAX_ENTRIES as usize * ENTRY_SIZE;
+
+/// Where the directory is in a demo whose header names another place for it:
+/// at the end of the file, where the game writes it, right behind the frame
+/// that closes the recording. `None` when no directory reads there.
+pub(super) fn directory_at_end(bytes: &[u8]) -> Option<usize> {
+    let tail_at = bytes.len().saturating_sub(TAIL_BYTES);
+    directory_in_tail(&bytes[tail_at..], tail_at as u64).map(|at| at as usize)
+}
+
+/// [`directory_at_end`] of a file whose last bytes, from `tail_at` on, are
+/// `tail`.
+fn directory_in_tail(tail: &[u8], tail_at: u64) -> Option<u64> {
+    (1..=MAX_ENTRIES as usize)
+        .filter_map(|count| tail.len().checked_sub(4 + count * ENTRY_SIZE))
+        .find(|&at| {
+            let place = tail_at + at as u64;
+            place >= (DEMO_HEADER_SIZE + FRAME_HEADER_SIZE) as u64
+                && follows_a_section_end(tail, at)
+                && u32_at(tail, at).is_some_and(|n| at + 4 + n as usize * ENTRY_SIZE == tail.len())
+                && (tail[at + 4..].as_chunks::<ENTRY_SIZE>().0.iter())
+                    .all(|entry| entry_inside(entry, place))
+        })
+        .map(|at| tail_at + at as u64)
+}
+
+/// Whether the frame that ends a directory entry is right before `at`, as it
+/// is before the directory.
+pub(super) fn follows_a_section_end(bytes: &[u8], at: usize) -> bool {
+    at.checked_sub(FRAME_HEADER_SIZE)
+        .filter(|&frame| bytes.get(frame) == Some(&NEXT_SECTION))
+        .is_some_and(|frame| frame_time(bytes, frame).is_some())
+}
+
+/// `bytes` with the right address of its directory in its header, when that
+/// address alone was damaged: the directory itself reads at the end of the
+/// file.
+pub(super) fn with_its_address(bytes: &[u8]) -> Option<Vec<u8>> {
+    let at = directory_at_end(bytes).filter(|_| lost_directory(bytes))?;
+    let mut fixed = bytes.to_vec();
+    let address = u32::try_from(at).ok()?.to_le_bytes();
+    fixed[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].copy_from_slice(&address);
+    Some(fixed)
+}
+
+/// An entry of a demo's directory: its type (1 for a recording's playback),
+/// where its frames start and how many bytes they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub type_: u32,
+    pub start: usize,
+    pub length: usize,
+}
+
+impl Entry {
+    /// Whether it plays a recording: `appenddemo` can leave one that holds
+    /// its closing frame alone.
+    pub fn is_playback(&self) -> bool {
+        self.type_ == 1 && self.length > FRAME_HEADER_SIZE
+    }
+}
+
+/// The entries of the directory the header names, or of the one at the end of
+/// the file when that doesn't read ([`lost_directory`]). None without either.
+pub(super) fn entries(bytes: &[u8]) -> Vec<Entry> {
+    let table = u32_at(bytes, DIRECTORY_OFFSET_POS)
+        .filter(|_| bytes.starts_with(MAGIC) && !lost_directory(bytes))
+        .map(|offset| offset as usize)
+        .or_else(|| directory_at_end(bytes));
+    let Some((table, count)) = table.and_then(|at| Some((at + 4, u32_at(bytes, at)? as usize)))
+    else {
+        return Vec::new();
+    };
+    (bytes[table..].as_chunks::<ENTRY_SIZE>().0.iter())
+        .take(count)
+        .filter_map(|entry| {
+            Some(Entry {
+                type_: u32_at(entry, 0)?,
+                start: u32_at(entry, ENTRY_OFFSET_AT)? as usize,
+                length: u32_at(entry, ENTRY_LENGTH_AT)? as usize,
+            })
+        })
+        .collect()
 }
 
 /// Whether the frames a directory entry points at lie inside the file, after

@@ -117,7 +117,7 @@ export const REPAIR_STRINGS = {
     COL_DONE: 'Already split',
     ALREADY_SPLIT_CHIP: 'Already split',
     ALREADY_SPLIT_TITLE: 'A split already wrote this map next to the demo, so it starts unticked. Tick it to write it again (as a new file beside the old one).',
-    ALREADY_SPLIT_DEMO_TITLE: 'A split already wrote every map it keeps next to the demo.',
+    ALREADY_SPLIT_DEMO_TITLE: 'Each map a split keeps has a file next to the demo, with its name, map and length. What is in the file is not checked here.',
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
@@ -152,11 +152,17 @@ export const REPAIR_STRINGS = {
     CHOOSE_FOLDER_FIRST: 'Choose a folder first.',
     scanning: (done, total, demo) => `Finding demos: ${done} of ${total} checked${demo ? ` (${demo})` : ''}`,
     readingLengths: (n, total, demo) => `Reading map lengths: ${n} of ${counted(total, 'demo', 'demos')} (${demo})`,
+    // Cancelled while looking for them: said before what was found.
+    cancelledFinding: (done, total) => `Cancelled: ${done} of ${counted(total, 'demo', 'demos')} checked.`,
     cancelledListed: (listed, total) => `Cancelled: ${listed} of ${counted(total, 'demo', 'demos')} with more than one map listed.`,
     CANCELLING: 'Cancelling...',
-    found: (n, total) => n === 0
-      ? 'No demo here has more than one map.'
-      : `${n} demo${n === 1 ? '' : 's'} with more than one map${total ? ` (of the ones checked)` : ''}.`,
+    // `partly`: of the demos checked before a Cancel, not of the folder.
+    found: (n, partly) => {
+      if (n === 0) return partly ? 'None of them has more than one map.' : 'No demo here has more than one map.';
+      return `${counted(n, 'demo', 'demos')} with more than one map.`;
+    },
+    // None found, and some files couldn't be read (unchecked_files.js).
+    NONE_AMONG_READ: 'No demo among the files that could be read has more than one map.',
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     mapsCount: (n) => `${n} maps`,
     detailsFailed: (e) => `Couldn't read this demo's maps: ${e}`,
@@ -179,12 +185,20 @@ export const REPAIR_STRINGS = {
     cutShortReplaced: (names) => `; the cut-short ${names.join(', ')} from an earlier split went to the Recycle Bin`,
     SOURCE_TITLE: { cache: 'Remembered from an earlier check', analyzer: 'From the analyzer cache', scan: 'Read from the demo' },
   },
+  // unchecked_files.js: the files Split Maps' and Damaged Demos' searches
+  // could say nothing about.
+  UNCHECKED_FILES: {
+    more: (n) => ` and ${n} more`,
+    unread: (n, names) => `${counted(n, 'file', 'files')} couldn't be read, so ${plural(n, "it wasn't", "they weren't")} checked: ${names}.`,
+    empty: (n, names) => `${counted(n, 'file has', 'files have')} no demo in ${plural(n, 'it', 'them')} (empty, only zeros, or cut off at the very start), so there is nothing to repair: ${names}.`,
+    badStart: (n, names) => `${counted(n, "file doesn't", "files don't")} start like a demo, which Repair can't mend: ${names}. ${plural(n, 'Its', 'Their')} recording may still be there, so keep ${plural(n, 'it', 'them')}.`,
+  },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
   // queue_repair.js, analyzer_damage.js).
   REPAIR: {
     TAB: 'Damaged Demos',
     TITLE: 'Damaged Demos',
-    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed. Damage too small to make a gap is not looked for.',
     RECURSIVE: 'Include subfolders',
     FIND_BUTTON: 'Find Damaged Demos',
     CANCEL_BUTTON: 'Cancel',
@@ -199,21 +213,26 @@ export const REPAIR_STRINGS = {
     breaksTitle: (missing = false) => 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.' + missingEndShort(missing),
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
+    NO_GAP: 'No gap, the list of its parts',
+    NO_GAP_TITLE: "The recording is all there. The list of its parts at the end of the file, or the header's note of where that is, is damaged, so the game won't play it until it's repaired.",
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
     cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
-    found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
+    found: (n) => (n === 0 ? 'No demo here with a gap or a missing end.' : `${counted(n, 'damaged demo', 'damaged demos')}.`),
+    // None found, and some files couldn't be read (unchecked_files.js).
+    NONE_AMONG_READ: 'No gap or missing end in the files that could be read.',
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
     scanFailed: (e) => `Couldn't check the folder: ${e}`,
     footer: (damaged, repaired) => `Damaged demos: ${damaged} | Repaired: ${repaired}`,
     ALREADY_REPAIRED_CHIP: 'Repaired before',
-    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. Repairing again saves a new copy beside it.`,
+    alreadyRepairedTitle: (name) => `A repair is already saved next to it: ${name}. It starts unticked: repairing again saves a new copy beside it.`,
     NOTHING_TICKED: 'Tick at least one demo to repair.',
     repairingN: (i, n, name) => `Repairing ${i} of ${n}: ${name}`,
     repairedN: (done, n) => `Repaired ${done} of ${n} demo${n === 1 ? '' : 's'}.`,
+    repairedNCancelled: (done, n) => `Cancelled: repaired ${done} of ${counted(n, 'demo', 'demos')}.`,
     // repair_pane.js's activity-log lines for a run over the ticked demos.
     auditorRepairStartLog: (n) => `[repair] Auditor: repairing ${n} checked ${plural(n, 'demo', 'demos')}`,
-    auditorRepairDoneLog: (done, n, elapsed) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}`,
+    auditorRepairDoneLog: (done, n, elapsed, cancelled = false) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}${cancelled ? ', then cancelled' : ''}`,
     // A repair's progress line, one per step (analysis::repair::RepairStep).
     STEP: {
       finding_holes: 'Finding the gaps',
@@ -226,6 +245,8 @@ export const REPAIR_STRINGS = {
     // What a repair came to.
     gap: (from, to, lost) => `${from}–${to} (${lost} s)`,
     repaired: (gaps, lost, kept, name) => `Repaired: ${gaps} gap${gaps === 1 ? '' : 's'} cut out (${gaps === 1 ? '' : 'in all '}${lost} s of recording lost, ${kept}% kept). Saved as ${name}.`,
+    // Only the directory, or its address in the header, was damaged.
+    repairedDirectory: (name) => `Repaired: the list of its parts was damaged and is written anew; nothing of the recording was lost. Saved as ${name}.`,
     // A connection stall put right (#2297): nothing is cut out.
     stallRepaired: (name) => `Repaired: the connection stall in it no longer stops the game. Saved as ${name}.`,
     gapsTitle: (list) => `Gaps, in time since the recording started: ${list}`,

@@ -16,15 +16,25 @@ pub fn scan_started(folder: impl Display, recursive: bool) -> String {
     format!("[split] scanning {folder}{deep} for demos with more than one map")
 }
 
-/// A multi-map scan ends.
-pub fn scan_ended(found: usize, secs: f64, cancelled: bool) -> String {
+/// A demo a multi-map scan couldn't read, so it says nothing of it.
+pub fn scan_unread(path: impl Display, err: impl Display) -> String {
+    format!("[split] {path} could not be read, so its maps are not known: {err}")
+}
+
+/// A multi-map scan ends. `unread` demos couldn't be read.
+pub fn scan_ended(found: usize, unread: usize, secs: f64, cancelled: bool) -> String {
     let how = if cancelled {
         "cancelled after"
     } else {
         "done in"
     };
+    let not_read = if unread == 0 {
+        String::new()
+    } else {
+        format!(", {unread} not read")
+    };
     format!(
-        "[split] scan {how} {}: {found} multi-map {} found",
+        "[split] scan {how} {}: {found} multi-map {} found{not_read}",
         duration_text(secs),
         plural(found, "demo", "demos")
     )
@@ -161,10 +171,16 @@ mod tests {
         assert!(
             scan_started("E:/demos", false).ends_with("E:/demos for demos with more than one map")
         );
-        let done = scan_ended(3, 2.0, false);
+        let done = scan_ended(3, 0, 2.0, false);
         assert!(done.starts_with("[split] scan done in "), "{done}");
         assert!(done.ends_with("3 multi-map demos found"), "{done}");
-        assert!(scan_ended(0, 1.0, true).contains("cancelled after"));
+        assert!(scan_ended(0, 0, 1.0, true).contains("cancelled after"));
+        let some = scan_ended(1, 2, 1.0, false);
+        assert!(
+            some.ends_with("1 multi-map demo found, 2 not read"),
+            "{some}"
+        );
+        assert!(scan_unread("a.dem", "in use").starts_with("[split] a.dem could not be read"));
         assert_eq!(scan_failed("nope"), "[split] scan failed: nope");
     }
 

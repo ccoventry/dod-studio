@@ -111,7 +111,7 @@ pub(crate) mod test_drive {
         pub(crate) fn over(folder: &Path) -> Self {
             use std::sync::atomic::{AtomicUsize, Ordering};
             static TRIED: AtomicUsize = AtomicUsize::new(0);
-            const LETTERS: [char; 8] = ['Y', 'W', 'V', 'U', 'T', 'S', 'R', 'Q'];
+            const LETTERS: [char; 11] = ['Y', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N'];
             let letter = std::iter::from_fn(|| LETTERS.get(TRIED.fetch_add(1, Ordering::SeqCst)))
                 .copied()
                 .find(|letter| dos_device(*letter).is_none())
