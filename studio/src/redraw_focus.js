@@ -20,22 +20,10 @@ function selectorOf(el) {
   return el.classList[0] ? `.${el.classList[0]}` : null;
 }
 
-// Whether a number box is being typed in, by box: its caret can be neither read nor set.
-const typedIn = new WeakMap();
-
-/** Notes the typing in a number box, for a redraw of its card. It goes on until the box
- *  is left or its number is selected. When only the window loses the focus, the box stays
- *  the active one. */
-export function followNumberTyping(box) {
-  box.addEventListener('input', () => typedIn.set(box, true));
-  // It can come after the first digit took the selection's place.
-  box.addEventListener('select', () => { if (String(document.getSelection())) typedIn.set(box, false); });
-  box.addEventListener('blur', () => { if (document.activeElement !== box) typedIn.delete(box); });
-}
-
-/** Whether what is typed next goes on behind the number in `box`. The entered number
- *  counts too: Enter, an arrow key or the window losing the focus enters what was typed. */
-export const isTypedOn = (box) => typedIn.get(box) ?? box.value !== box.defaultValue;
+/** Whether what is typed next goes on behind the number in `box`, the active one: true
+ *  unless the number is selected, as a Tab into the box leaves it. A number box's caret
+ *  can't be read, but the page's selection holds what is selected in it. */
+export const isTypedOn = (box) => box.type === 'number' && !String(document.getSelection());
 
 /** Where the focus is in `container`, whose cards are `cardSelector`'s; null
  *  with the focus elsewhere. */
@@ -55,9 +43,8 @@ function spotIn(container, cardSelector) {
   };
 }
 
-/** Puts the caret of a number box drawn again where it was: behind the number when the
- *  one before was `typed` in (isTypedOn). Else the number is selected, as a Tab into the
- *  box leaves it, so the next digit takes its place. */
+/** Puts the caret of a number box drawn again behind its number when the one before was
+ *  `typed` in (isTypedOn). Else the number is selected, so the next digit takes its place. */
 export function settleNumberCaret(box, typed) {
   if (!typed) {
     box.select();
@@ -66,7 +53,6 @@ export function settleNumberCaret(box, typed) {
   const number = box.value;
   box.value = '';
   box.value = number;
-  typedIn.set(box, true);
 }
 
 function focusSpot(container, cardSelector, spot) {

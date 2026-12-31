@@ -91,7 +91,7 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     const box = document.activeElement;
     const inList = list.contains(box);
     const caret = inList ? caretOf(box) : null;
-    const typed = box?.type === 'number' && isTypedOn(box);
+    const typed = inList && isTypedOn(box);
     move();
     if (!inList || box === document.activeElement || !list.contains(box)) return;
     box.focus({ preventScroll: true });
