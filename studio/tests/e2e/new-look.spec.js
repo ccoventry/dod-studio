@@ -5,9 +5,10 @@
 import { test, expect, waitForBoot } from './fixtures.js';
 import { makeDemos } from './sizing-data.js';
 
-/** Boots the shell with three demos queued. `testBuild` is a debug build or one
+/** Boots the shell with demos queued, three unless told (many come without
+ *  highlights, to be drawn sooner). `testBuild` is a debug build or one
  *  made on this PC, the only kinds with the switch. */
-async function boot(page, { on = false, testBuild = true, settings = {} } = {}) {
+async function boot(page, { on = false, testBuild = true, settings = {}, count = 3 } = {}) {
   await page.addInitScript(([demos, newUi, allowed, more]) => {
     window.__saved = [];
     window.__launches = [];
@@ -26,7 +27,7 @@ async function boot(page, { on = false, testBuild = true, settings = {} } = {}) 
       // Held open until the test lets it go.
       launch_standalone_game: () => new Promise((resolve) => { window.__launches.push(resolve); }),
     };
-  }, [makeDemos(3), on, testBuild, settings]);
+  }, [count > 3 ? makeDemos(count).map((demo) => ({ ...demo, streaks: [] })) : makeDemos(3), on, testBuild, settings]);
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
@@ -62,6 +63,7 @@ test('each line opens its page, is the one marked and names the page on top', as
     ['analyzer', 'Analyzer', '#pane-demo-analyzer'],
     ['auditor', 'Auditor', '#pane-demo-auditor'],
     ['overviews', 'Overviews', '#pane-overviews'],
+    ['commands', 'Commands', '#pane-commands'],
     ['demos', 'Demos', '#pane-workspace'],
   ];
   for (const [id, title, panel] of pages) {
@@ -71,9 +73,63 @@ test('each line opens its page, is the one marked and names the page on top', as
     await expect(sidebar(page).locator('[aria-current="page"]')).toHaveCount(1);
     await expect(line(page, id)).toHaveAttribute('aria-current', 'page');
   }
-  // The one page with nothing to open yet says so.
-  await expect(line(page, 'map-lighting')).toBeDisabled();
-  await expect(line(page, 'map-lighting')).toHaveAttribute('title', /isn't built yet/);
+  // All listed, under two names, and none that can't be opened.
+  await expect(sidebar(page).locator('.shell-group')).toHaveText(['Studio', 'Tools']);
+  // A top tab that no group names comes after these.
+  const labels = await sidebar(page).locator('.shell-nav .shell-item-label').allTextContents();
+  expect(labels.slice(0, 8)).toEqual([
+    'Demos', 'Clips', 'Blender', 'Players and sprays', 'HD textures', 'Analyzer', 'Auditor', 'Overviews',
+  ]);
+  for (const item of await sidebar(page).locator('.shell-nav .shell-item').all()) await expect(item).toBeEnabled();
+});
+
+test('a bar that fills or slides stands out on a page that isn\'t redrawn', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'auditor').click();
+  const bar = page.locator('#audit-progress');
+  await bar.evaluate((el) => {
+    el.hidden = false;
+    el.firstElementChild.style.width = '40%';
+    // One of the browser's own, as the map downloads have, with no size yet.
+    el.insertAdjacentHTML('afterend', '<progress id="sliding"></progress>');
+  });
+  await expect(bar).toHaveCSS('background-color', 'rgb(26, 43, 38)');
+  await expect(bar.locator('.progress-bar-fill')).toHaveCSS('background-color', 'rgb(229, 239, 234)');
+  await expect(page.locator('#sliding')).toHaveCSS('animation-name', 'progress-indeterminate-behind');
+  await page.locator('#sliding').evaluate((el) => { el.value = 0.5; });
+  await expect(page.locator('#sliding')).toHaveCSS('animation-name', 'none');
+});
+
+test('the update window has one main button, also with both of its own there', async ({ page }) => {
+  await boot(page, { on: true });
+  await page.evaluate(() => { document.querySelector('#update-modal').style.display = 'flex'; });
+  const [install, restart] = [page.locator('#download-install-update-btn'), page.locator('#restart-to-apply-btn')];
+  const show = (button) => button.evaluate((el) => { el.style.display = 'inline-block'; });
+  await show(install);
+  await expect(install).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await show(restart);
+  await expect(restart).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await expect(install).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
+test('a main button shows the keyboard where it is on a page that isn\'t redrawn, and can be read when it can\'t be pressed', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'auditor').click();
+  const start = page.locator('#run-audit-btn');
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveCSS('opacity', '1');
+  await expect(start).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await start.evaluate((button) => { button.disabled = false; });
+  await expect(start).toHaveCSS('background-color', 'rgb(46, 125, 91)');
+  await page.keyboard.press('Shift');
+  await start.focus();
+  await expect(start).toHaveCSS('outline', 'rgb(229, 239, 234) solid 2px');
+});
+
+test('big counts have commas, on the Demos line and on the project card (part of #2273)', async ({ page }) => {
+  await boot(page, { on: true, count: 1001 });
+  await expect(line(page, 'demos').locator('.shell-item-count')).toHaveText('1,001');
+  await expect(sidebar(page).locator('.shell-project-line')).toHaveText(/1,001 demos$/);
 });
 
 test('the sidebar follows a page something else opened', async ({ page }) => {
@@ -162,11 +218,17 @@ test('switching it on and off again saves each and leaves the window as it was',
   await toggle.click();
   await expect(page.locator('.shell-title')).toHaveText('Settings');
   await expect(page.locator('#top-navbar')).toBeHidden();
+  // Collapsed too, it leaves nothing on the page, and is so again the next time.
+  await sidebar(page).locator('[data-action="sidebar-width"]').click();
+  await expect(page.locator('html')).toHaveClass(/shell-thin/);
   await toggle.click();
   await expect(sidebar(page)).toHaveCount(0);
+  await expect(page.locator('html')).not.toHaveClass(/shell-thin/);
   await expect(page.locator('#top-navbar')).toBeVisible();
   expect(await app()).toBe(before);
   await expect.poll(() => page.evaluate(() => window.__saved)).toEqual([true, false]);
+  await toggle.click();
+  await expect(page.locator('html')).toHaveClass(/shell-thin/);
 });
 
 test('a narrow window keeps the sidebar to its icons, and both panes of Demos in reach', async ({ page }) => {
@@ -180,14 +242,59 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
 });
 
-test('at the smallest window every part of Demos scrolls into view, and the Analyzer shows every tab', async ({ page }) => {
+test('the sidebar collapses to its icons and opens again, also from the keyboard, and stays so the next time', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await boot(page, { on: true });
+  const width = async () => (await sidebar(page).boundingBox()).width;
+  const toggle = sidebar(page).locator('[data-action="sidebar-width"]');
+  const label = line(page, 'clips').locator('.shell-item-label');
+  expect(await width()).toBe(232);
+  await toggle.click();
+  expect(await width()).toBe(58);
+  await expect(label).toBeHidden();
+  await expect(line(page, 'clips')).toHaveAttribute('title', 'Clips');
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await expect(toggle).toHaveAttribute('title', 'Expand sidebar');
+  // The page takes the room.
+  expect((await page.locator('#main-content-split').boundingBox()).x).toBe(58);
+
+  await page.reload();
+  await waitForBoot(page);
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  expect(await width()).toBe(58);
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  expect(await width()).toBe(232);
+  await expect(label).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+});
+
+test('a narrow window has no line to open the sidebar, and a wide one gives back the width chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await boot(page, { on: true });
+  const toggle = sidebar(page).locator('[data-action="sidebar-width"]');
+  const width = async () => (await sidebar(page).boundingBox()).width;
+  await expect(toggle).toBeHidden();
+  expect(await width()).toBe(58);
+  await page.setViewportSize({ width: 1151, height: 800 });
+  await expect(toggle).toBeVisible();
+  expect(await width()).toBe(232);
+  await toggle.click();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(toggle).toBeHidden();
+  await expect(line(page, 'settings')).toBeFocused();
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect(toggle).toBeVisible();
+  expect(await width()).toBe(58);
+});
+
+test('at the smallest window both sides of Demos fit, and the Analyzer shows every tab', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await boot(page, { on: true });
   await page.locator('#master-demo-table-body tr').first().click();
-  const launch = page.locator('#btn-launch-standalone-game');
-  await page.locator('#main-content-split').hover({ position: { x: 10, y: 10 } });
-  await page.mouse.wheel(400, 0);
-  await expect(launch).toBeInViewport({ ratio: 1 });
+  const detail = await page.locator('#detail-pane').boundingBox();
+  expect(detail.x + detail.width).toBeLessThanOrEqual(800);
   await line(page, 'analyzer').click();
   for (const tab of await page.locator('#pane-demo-analyzer .analyzer-subtab-btn').all()) {
     if (await tab.isVisible()) await expect(tab).toBeInViewport({ ratio: 1 });
@@ -199,6 +306,7 @@ test('in a low window every page has its line in view, the open one always', asy
   await boot(page, { on: true });
   await expect(line(page, 'demos')).toBeInViewport({ ratio: 0.9 });
   await expect(line(page, 'overviews')).toBeInViewport({ ratio: 0.9 });
+  await expect(sidebar(page).locator('[data-action="sidebar-width"]')).toBeInViewport({ ratio: 0.9 });
   // Lower than the window can go, so the list has to scroll.
   await page.setViewportSize({ width: 1200, height: 420 });
   await expect(line(page, 'overviews')).not.toBeInViewport({ ratio: 0.9 });
@@ -233,4 +341,11 @@ test('today\'s look keeps the Explorer\'s limit at 500px short of the window', a
   await boot(page);
   await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
   expect(await widestExplorer(page)).toBe(700);
+});
+
+test('a command that names a place of Configuration names the new look\'s', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'commands').click();
+  await page.locator('#commands-list .cp-row[title="ds_player_overrides"]').click();
+  await expect(page.locator('#commands-page .cp-what')).toContainText('(Players and sprays)');
 });

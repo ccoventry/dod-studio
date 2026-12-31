@@ -4,6 +4,8 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
+use native::hlcr::config::RenderColours;
+use native::messages::render::colours_name;
 use native::utils::plural::{counted, plural};
 use std::fmt::{Debug, Display};
 
@@ -31,6 +33,15 @@ pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
 
+pub const AUTOSAVE_ANOTHER_STUDIOS: &str = "[render_autosave] Another DoD Studio's render batch, still rendering or left unfinished, is in the recovery file, so this one's batch isn't saved for recovery";
+
+pub const RECOVERY_NOT_OFFERED: &str = "[render_autosave] The saved render batch is another open DoD Studio's: not offered for recovery here";
+
+pub const RECOVERED_ELSEWHERE: &str = "Another open DoD Studio has this render batch now.";
+
+pub const RECOVERY_GONE: &str =
+    "This render batch is gone: another DoD Studio recovered or discarded it.";
+
 pub fn autosave_read_failed(path: impl Display, err: impl Display) -> String {
     format!("Couldn't read {path}: {err}")
 }
@@ -41,6 +52,36 @@ pub fn autosave_parse_failed(path: impl Display, err: impl Display) -> String {
 
 pub fn recover_gap(gap: impl Display) -> String {
     format!("[render] recover_render_batch: {gap}")
+}
+
+/// A Recover that went through, from the status of each row it brought back:
+/// how many came back in which one, left out at 0.
+pub fn batch_recovered<'a>(statuses: impl Iterator<Item = &'a str>) -> String {
+    const IN_WORDS: [(&str, &str); 4] = [
+        ("Queued", "queued to render"),
+        ("Finished", "finished"),
+        ("Cancelled", "cancelled"),
+        ("Error", "failed"),
+    ];
+    let mut counts = [0usize; IN_WORDS.len()];
+    let mut rows = 0;
+    for status in statuses {
+        rows += 1;
+        if let Some(at) = IN_WORDS.iter().position(|(known, _)| *known == status) {
+            counts[at] += 1;
+        }
+    }
+    let by_state: Vec<String> = IN_WORDS
+        .iter()
+        .zip(counts)
+        .filter(|(_, count)| *count > 0)
+        .map(|((_, words), count)| format!("{count} {words}"))
+        .collect();
+    format!(
+        "[render] recover_render_batch: {} recovered ({})",
+        counted(rows, "row", "rows"),
+        by_state.join(", ")
+    )
 }
 
 pub fn history_end_not_recorded(take_folder: impl Display, error: impl Display) -> String {
@@ -207,7 +248,7 @@ pub fn take_failed(
 
 /// A cancelled render's reason, when Cancel came before its job began. The
 /// renderer's own says the same.
-pub const CANCELLED_BY_USER: &str = "Cancelled by user";
+pub const CANCELLED_BY_USER: &str = native::messages::render::CANCELLED;
 
 pub const CLEAR_QUEUE_EMPTIED: &str =
     "[render] clear_render_queue: list emptied once the batch stopped";
@@ -288,12 +329,52 @@ pub fn scan_left_out_leaving(count: usize) -> String {
     )
 }
 
+/// Listed takes whose drive wasn't there during a scan, so their rows stayed.
+pub fn scan_kept_out_of_reach(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} kept in the list, {} drive isn't connected (not deleted)",
+        counted(count, "take", "takes"),
+        plural(count, "its", "their")
+    )
+}
+
+/// Rows whose take a scan found in another place, and which follow it there.
+pub fn scan_followed_moved(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} found again in another place, on a drive with another letter say, and followed there instead of listed twice",
+        counted(count, "row's take", "rows' takes")
+    )
+}
+
+/// A scan found takes a capture is still writing and left them out of the
+/// list.
+pub fn scan_left_out_recording(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} left out: still recording (the next scan lists them once they are done)",
+        counted(count, "take", "takes")
+    )
+}
+
 /// Configuration › Render's "Resumable renders" was turned on or off (#1451).
 pub fn resumable_turned(on: bool) -> String {
     format!(
         "[settings] Resumable renders turned {}",
         if on { "on" } else { "off" }
     )
+}
+
+/// Configuration › Render's "Colours" was changed (#2128).
+pub fn colours_changed(now: RenderColours) -> String {
+    format!(
+        "[settings] Render colours now {}, from the next render on",
+        colours_name(now)
+    )
+}
+
+/// Configuration › Render's "Max Concurrent Renders" changed; a running batch
+/// follows it.
+pub fn renders_at_once_changed(renders: usize) -> String {
+    format!("[settings] Max Concurrent Renders now {renders}")
 }
 
 /// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
@@ -496,6 +577,18 @@ mod tests {
     use native::hlcr::take_meta::RenderOutcome;
 
     #[test]
+    fn a_recover_says_how_many_rows_came_back_in_which_state() {
+        assert_eq!(
+            batch_recovered(["Finished", "Queued", "Queued", "Error"].into_iter()),
+            "[render] recover_render_batch: 4 rows recovered (2 queued to render, 1 finished, 1 failed)"
+        );
+        assert_eq!(
+            batch_recovered(["Queued"].into_iter()),
+            "[render] recover_render_batch: 1 row recovered (1 queued to render)"
+        );
+    }
+
+    #[test]
     fn render_lines_keep_their_wording() {
         assert_eq!(
             videos_located(3, 1, 1, 9),
@@ -513,6 +606,15 @@ mod tests {
             autosave_parse_failed("C:/x", "bad"),
             "Couldn't parse C:/x: bad"
         );
+    }
+
+    #[test]
+    fn the_scan_lines_go_by_the_count() {
+        let kept = scan_kept_out_of_reach;
+        assert!(kept(1).contains("1 take kept in the list, its drive isn't"));
+        assert!(kept(2).contains("2 takes kept in the list, their drive isn't"));
+        assert!(scan_followed_moved(1).contains("1 row's take found again"));
+        assert!(scan_followed_moved(2).contains("2 rows' takes found again"));
     }
 
     #[test]

@@ -15,8 +15,20 @@
 }
 
 :root.new-ui {
-  /* The main colour: main buttons, ticks, the project badge, focus rings.
-     These three lines are all of it. */
+  /* Dark scroll bars, and dark for whatever a page gives no colours of its own. */
+  color-scheme: dark;
+
+  /* A page's main button, its words, and the button and its edge under the pointer: the
+     words are 4.5 to 1 on both greens, and both stand out from the page and a panel
+     (new_ui_css.test.js). A lighter green under the pointer would dim the words. */
+  --button: #2e7d5b;
+  --button-ink: #f0f8f3;
+  --button-hover: #2b7555;
+  --button-line: #6fb795;
+
+  /* The main colour: ticks, focus rings, the project badge, progress bars and the
+     marks of what is open or chosen. The buttons' green is too dark for those. These three
+     lines are all of it. */
   --accent: #e5efea;
   --accent-ink: #0d1513;
   --accent-wash: rgba(229, 239, 234, 0.12);

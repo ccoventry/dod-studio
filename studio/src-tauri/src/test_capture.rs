@@ -33,8 +33,10 @@ pub fn takes_event(session_id: Option<&str>) -> &'static str {
 
 /// Whether a batch's takes stay out of Render While Capturing (#861): a
 /// Test Capture's take is the test's to look at, never rendered or deleted.
+/// The OBS capture test's clip (#646) is too: the test reads and deletes it
+/// itself, and a render beside its next clip would slow the PC it measures.
 pub fn keeps_its_take(session_id: &str) -> bool {
-    is_test_session(session_id)
+    is_test_session(session_id) || crate::obs_test_manager::is_test_session(session_id)
 }
 
 /// Before any capture batch records: a Test Capture removes the earlier
@@ -105,10 +107,10 @@ mod tests {
     }
 
     #[test]
-    fn a_test_captures_take_is_never_rendered_while_capturing() {
+    fn a_tests_take_is_never_rendered_while_capturing() {
         assert!(keeps_its_take("test_capture_20261217_100000"));
         assert!(!keeps_its_take("session_20261217_100000"));
-        assert!(!keeps_its_take("obs_test_20261217_100000_120fps"));
+        assert!(keeps_its_take("obs_test_20261217_100000_120fps"));
     }
 
     #[test]

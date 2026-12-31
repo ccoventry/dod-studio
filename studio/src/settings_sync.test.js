@@ -13,7 +13,7 @@ vi.stubGlobal('document', { querySelector: () => null, querySelectorAll: () => [
 
 const { saveSettings, logFrontendEvent } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
-const { createSettingsSync } = await import('./settings_sync.js');
+const { createSettingsSync, applySettingsToForm } = await import('./settings_sync.js');
 const { STRINGS } = await import('./strings.js');
 
 describe('persistAppSettings after a failed startup load (#1820 review)', () => {
@@ -45,6 +45,30 @@ describe('persistAppSettings after a failed startup load (#1820 review)', () => 
     await expect(sync.persistAppSettings()).resolves.toEqual({ failed: false });
     expect(saveSettings).not.toHaveBeenCalled();
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
+  });
+});
+
+describe('Max Concurrent Renders, which a running batch follows', () => {
+  it('an empty Max Concurrent Renders box saves the last number', async () => {
+    const box = { value: '6' };
+    vi.stubGlobal('document', { ...document, querySelector: (s) => (s === '#render-max-concurrent-input' ? box : null) });
+    const sync = createSettingsSync({ getState: () => ({}), currentCaptureMode: () => 'frame_sequence' });
+    const saved = async (typed) => {
+      box.value = typed;
+      saveSettings.mockClear();
+      await sync.persistAppSettings();
+      return saveSettings.mock.calls[0][0].render_max_concurrent;
+    };
+    expect(await saved('1')).toBe(1);
+    expect(await saved('')).toBe(1);
+    expect(await saved('0')).toBe(1);
+    expect(await saved('3')).toBe(3);
+    expect(await saved('')).toBe(3);
+    // As loaded, when emptying the box is the session's first edit.
+    applySettingsToForm({ render_max_concurrent: 5 }, { refreshHlaeFfmpegStatus() {}, applyCaptureModeUI() {} });
+    expect(box.value).toBe(5);
+    expect(await saved('')).toBe(5);
+    saveSettings.mockClear();
   });
 });
 

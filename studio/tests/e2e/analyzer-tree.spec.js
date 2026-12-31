@@ -7,8 +7,8 @@ const css = (path) => path.replace(/\\/g, '\\\\');
 const toggle = (page, path) => page.locator(`.tree-toggle[data-path="${css(path)}"]`);
 const label = (page, path) => page.locator(`.tree-label[data-path="${css(path)}"]`);
 
-async function gotoHarness(page) {
-  await page.goto('/tests/e2e/analyzer-tree.html');
+async function gotoHarness(page, query = '') {
+  await page.goto(`/tests/e2e/analyzer-tree.html${query}`);
   await page.waitForFunction(() => window.__harnessReady === true);
 }
 
@@ -116,26 +116,42 @@ test("a cloud folder's demos with no cache entry are not read", async ({ page })
   expect(reads).toBe(0);
 });
 
-// Demos DoD Studio's own tests made (#2135): the backend leaves them out of
-// the folder's list and says how many.
-test('the Demos list says how many test demos it left out', async ({ page }) => {
+// A drive that isn't plugged in when Studio starts, or on a Refresh.
+test('a pinned folder that cannot be read stays pinned and leaves only Recent', async ({ page }) => {
   await gotoHarness(page);
-  await page.evaluate(() => {
-    const browse = window.__mockInvokeHandlers.browse_directory;
-    window.__mockInvokeHandlers.browse_directory = async (args) => {
-      const listing = await browse(args);
-      return { ...listing, test_demos: args.path === 'D:\\Users\\name' ? 2 : 0 };
-    };
-    window.__openDemo('D:\\Users\\name\\x.dem');
-  });
-  await expect(row(page, 'D:\\Users\\name\\a.dem')).toBeVisible();
-  await expect(page.locator('#analyzer-demo-tbody tr').last())
-    .toHaveText('2 test demos left out (Configuration → Pipeline → Show Test Demos).');
+  const folder = 'D:\\Users\\name';
+  await page.evaluate((path) => {
+    window.__pinned = [path];
+    window.__recent = [path];
+    window.__unreadable.add(path);
+    // Not awaited: the analysis never finishes here.
+    window.__openDemo(`${path}\\x.dem`);
+  }, folder);
+  await expect.poll(() => page.evaluate(() => window.__recent)).toEqual([]);
+  expect(await page.evaluate(() => window.__pinned)).toEqual([folder]);
+});
 
-  // With a filter nothing matches, the line stays.
-  await page.locator('#analyzer-filter-search').fill('dstest');
-  await expect(page.locator('#analyzer-demo-tbody tr')).toHaveText([
-    'No demos match the current filters.',
-    '2 test demos left out (Configuration → Pipeline → Show Test Demos).',
-  ]);
+test('starts in the first pinned folder that can be read, and a pin counts its demos once its drive is back', async ({ page }) => {
+  const [out, there] = ['D:\\Program Files (x86)\\Steam', 'D:\\Users\\name'];
+  const query = new URLSearchParams([['pinned', out], ['pinned', there], ['unreadable', out]]);
+  await gotoHarness(page, `?${query}`);
+  const pin = (path) => page.locator(`.quicklink-row[data-path="${path.replaceAll('\\', '\\\\')}"]`);
+  await expect(pin(there)).toHaveClass(/selected/);
+  await expect(page.locator('#analyzer-demo-table')).toContainText('a.dem');
+  expect(await page.evaluate(() => window.__pinned)).toEqual([out, there]);
+
+  // `there` has two demos; unread at first, it counts none.
+  await page.evaluate((path) => window.__unreadable.add(path), there);
+  await page.locator('#analyzer-tree-refresh-btn').click();
+  await expect(pin(there)).toContainText('(0)');
+  await page.evaluate((path) => window.__unreadable.delete(path), there);
+  await pin(there).locator('.quicklink-label').click();
+  await expect(pin(there)).toContainText('(2)');
+});
+
+test('starts in the first recent folder that can be read, and keeps the others in Recent', async ({ page }) => {
+  const [out, there] = ['D:\\Program Files (x86)\\Steam', 'D:\\Users\\name'];
+  await gotoHarness(page, `?${new URLSearchParams([['recent', out], ['recent', there], ['unreadable', out]])}`);
+  await expect(page.locator('#analyzer-demo-table')).toContainText('a.dem');
+  expect(await page.evaluate(() => window.__recent)).toEqual([out, there]);
 });

@@ -3,6 +3,7 @@
 // demos are damaged, and which highlights' capture would run into the damage.
 
 import { isDamagedDemo } from './repair_view.js';
+import { isMultiMapDemo } from './queue_multimap.js';
 import { highlightEndSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 
@@ -38,9 +39,10 @@ export function captureTail(stopTrail, postRoll) {
  *  `tail` seconds after the last kill reach it. `isVisible(streak)` limits
  *  the count to the highlights the list shows (the Player filter). A
  *  highlight without a playback clock (saved before viewdemo_times) is not
- *  counted. Pure. */
+ *  counted, and none is when the demo is damaged after its first map: the
+ *  highlights are the first map's, and the clock starts over with each. Pure. */
 export function afterRollsHittingDamage(demo, tail, isVisible = () => true) {
-  if (!isDamagedDemo(demo) || !(tail > 0)) return 0;
+  if (!isDamagedDemo(demo) || isMultiMapDemo(demo) || !(tail > 0)) return 0;
   const damageAt = demo.damage.read_up_to_secs;
   return (demo.streaks || []).filter((streak) => {
     if (!isVisible(streak)) return false;

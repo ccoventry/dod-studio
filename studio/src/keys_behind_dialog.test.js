@@ -81,14 +81,37 @@ describe('keys for the page, with a dialog open', () => {
   });
 });
 
-it("the arrows are a field's own in Configuration and Render, the queue's anywhere else", () => {
-  analyzerShown = false;
-  const fieldIn = (panel) => ({ closest: (sel) => (sel.includes(panel) && sel.includes('select') ? {} : null) });
-  for (const panel of ['#export-config-panel', '#render-studio-panel']) {
-    expect(press('ArrowDown', { dialogOpen: false, target: fieldIn(panel) })).toBe(false);
-  }
-  expect(queueRows[1].click).not.toHaveBeenCalled();
-  expect(press('ArrowDown', { dialogOpen: false, target: fieldIn('#queue-group-by') })).toBe(true);
+/** A box to press a key in: what it `is` (selectors), and the panel it stands in. Its
+ *  `closest` reads a list of plain selectors, each maybe behind one `:is(#panel, …)`. */
+const boxOf = (is, panel = '') => ({
+  closest: (sel) => (sel.split(/, *(?![^(]*\))/).some((one) => {
+    const [, panels, own] = one.match(/^(?::is\(([^)]*)\) )?(.+)$/);
+    return is.includes(own) && (!panels || panels.split(', ').includes(panel));
+  }) ? {} : null),
+});
+
+describe('the arrows in a box', () => {
+  const arrowIn = (...box) => {
+    analyzerShown = false;
+    return press('ArrowDown', { dialogOpen: false, target: boxOf(...box) });
+  };
+
+  it.each([
+    ['an open menu', ['.context-menu']],
+    ['a dropdown', ['select']],
+    ['a note', ['textarea']],
+    ['a number box', ['input', 'input[type="number"]']],
+    ['any box of Configuration', ['input'], '#export-config-panel'],
+    ['any box of Render', ['input'], '#render-studio-panel'],
+  ])('are its own in %s', (_, is, panel) => {
+    expect(arrowIn(is, panel)).toBe(false);
+    expect(queueRows[1].click).not.toHaveBeenCalled();
+  });
+
+  it("are the queue's in its search box", () => {
+    expect(arrowIn(['input'], '#pane-workspace')).toBe(true);
+    expect(queueRows[1].click).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('keys stay off a page that another stands over', () => {

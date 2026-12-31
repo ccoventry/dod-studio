@@ -16,7 +16,11 @@ export default defineConfig({
   globalSetup: './tests/e2e/global-setup.js',
   use: {
     baseURL: 'http://localhost:5183',
-    trace: 'retain-on-failure',
+    // A trace copies the whole page before and after every step, which makes the test with the most
+    // steps take three times as long. So CI has none, only the picture taken when a test fails.
+    trace: process.env.CI ? 'off' : 'retain-on-failure',
+    // Goes in test-results/, which ci.yml keeps when a shard fails.
+    screenshot: 'only-on-failure',
   },
   webServer: [
     {

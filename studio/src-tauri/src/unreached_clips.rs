@@ -38,6 +38,7 @@ pub(crate) fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
         || block.clip_verdict.is_some()
         || block.skipped_by_game.is_some()
         || block.no_video
+        || block.wrong_size.is_some()
         || block.obs_salvaged
         || block.obs_not_recorded
 }
@@ -171,6 +172,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                wrong_size: None,
                 obs_salvaged: false,
                 obs_not_recorded: false,
                 freeze_secs: Vec::new(),

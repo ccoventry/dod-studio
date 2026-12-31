@@ -91,7 +91,7 @@
 //!   `docs/goldsrc_scoreboard.md`.
 //! - `voice`: the `ds_sound_mute_voice_commands` cvar -- silence "fire in the
 //!   hole!" and the rest, without overwriting the game's own `.wav` files.
-//! - `voice_menus`: the `ds_hud_hide_voice_menus` cvar -- hide the
+//! - `voice_menus`: the `ds_hud_hide_command_menus` cvar -- hide the
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
@@ -478,6 +478,7 @@ mod player_names;
 mod player_overrides;
 mod player_table;
 mod plugin_text;
+mod plural;
 mod pmove_guard;
 mod position;
 mod pov_crosshair_gap;
@@ -491,6 +492,7 @@ mod review_ask;
 mod review_form;
 mod review_header;
 mod review_in_player;
+mod review_key_places;
 mod review_keys;
 mod review_load;
 mod review_lock;

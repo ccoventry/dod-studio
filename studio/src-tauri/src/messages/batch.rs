@@ -16,6 +16,20 @@ pub fn manifest_not_written(dir: impl Display, err: impl Display) -> String {
     format!("Could not write the capture manifest to {dir}: {err}")
 }
 
+/// The file that says this Studio has a batch in hand (`batch_owner.rs`)
+/// could not be locked.
+pub fn batch_not_locked(path: impl Display, err: impl Display) -> String {
+    format!(
+        "[capture] Could not lock {path}, so another DoD Studio window may check this batch's clips too: {err}"
+    )
+}
+
+/// The project a running batch came from was saved in `path`
+/// (`batch_project.rs`).
+pub fn batch_project_saved(session: impl Display, path: impl Display) -> String {
+    format!("[capture] session {session}: its project is now {path}")
+}
+
 /// A batch refused because a demo cannot be trimmed; `line` is the toast text.
 pub fn batch_not_started(line: impl Display) -> String {
     format!("⛔ **Batch not started** — {line}")

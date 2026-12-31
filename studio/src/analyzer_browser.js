@@ -15,7 +15,6 @@ import { initDemoCache } from './demo_cache.js';
 import { createFolderPlayers } from './folder_players.js';
 import { unloadedOpenNodes } from './tree_loads.js';
 import { escapeHtml as esc } from './html.js';
-import { placesNow } from './place_names.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { isPageCovered } from './nav.js';
 import { shortenPath, isFolderPath, parentDirOf, ancestorChain, isAncestorOf, demoDateISO } from './analyzer_browser_logic.js';
@@ -59,7 +58,6 @@ let localFoldersScanTriggered = false;
 const quickLinkCountCache = new Map(); // path -> demo_count
 
 let currentFolderDemos = []; // DemoFileEntry[] for currentDir only
-let currentFolderTestDemos = 0; // test-made demos the listing left out (#2135)
 // The folder whose file names are still being read: the Demos table says so
 // instead of showing the last folder's demos.
 let listingDir = null;
@@ -406,17 +404,13 @@ function treeLeft() {
   if (parent) setCurrentDir(parent).then(() => scrollTreeRowIntoView(parent));
 }
 
-async function forgetInvalidFolder(path) {
-  if ((getPinnedFolders() || []).includes(path)) await unpinFolder(path);
-  await forgetDemoFolderVisit(path);
-}
-
 // Sets the single folder the Demos panel and Explorer Tree are scoped to.
 // Key mechanic: whenever a node's ancestor chain contains `currentDir`, that
 // node force-opens on the next render — so simply changing `currentDir`
 // (from a tree click *or* a Quick Links click) is what makes the tree
 // auto-expand down to the newly selected folder (tree.rs:358-368).
-async function setCurrentDir(path) {
+// `keepInRecent`: a folder that start-up only tries stays in Recent unread.
+async function setCurrentDir(path, { keepInRecent = false } = {}) {
   // currentDir (and the tree's ancestor-open state) update unconditionally,
   // even when the folder below turns out to be unreadable — an inaccessible
   // folder (permission denied, etc.) still exists and is still a real place
@@ -453,7 +447,9 @@ async function setCurrentDir(path) {
     listingDir = null;
     browserError = String(err);
     currentFolderDemos = [];
-    await forgetInvalidFolder(path);
+    // Out of Recent, but a pin stays: the folder may only be on a drive that
+    // isn't plugged in, and its 📌 takes a pin off.
+    if (!keepInRecent) await forgetDemoFolderVisit(path);
     renderQuickLinksSection();
     await renderExplorerTree();
     renderDemoTable();
@@ -461,12 +457,13 @@ async function setCurrentDir(path) {
   }
 
   dirCache.set(path, listing);
+  // A pin on a drive that was out counted 0 demos.
+  quickLinkCountCache.set(path, listing.demos.length);
   if (currentDir !== path) return;
   listingDir = null;
   browserError = null;
   const demos = listing.demos;
   currentFolderDemos = demos;
-  currentFolderTestDemos = listing.test_demos ?? 0;
   startPlayerIndex(demos);
   readDemoHeadsInto(demos, {
     read: readDemoHeads,
@@ -562,16 +559,13 @@ function renderDemoTable() {
     tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.READING_FOLDER}</td></tr>`;
     return;
   }
-  const testDemosRow = currentFolderTestDemos > 0
-    ? `<tr><td colspan="4" class="table-empty">${esc(placesNow(STRINGS.ANALYZER.testDemosNote(currentFolderTestDemos)))}</td></tr>`
-    : '';
   if (currentFolderDemos.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_IN_FOLDER}</td></tr>${testDemosRow}`;
+    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_IN_FOLDER}</td></tr>`;
     return;
   }
   const list = sortedFilteredDemos();
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_MATCH_FILTERS}</td></tr>${testDemosRow}`;
+    tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.ANALYZER.NO_DEMOS_MATCH_FILTERS}</td></tr>`;
     return;
   }
 
@@ -587,7 +581,7 @@ function renderDemoTable() {
       <td>${esc(mapCellText(entry, { reading: STRINGS.ANALYZER.MAP_READING, dash: STRINGS.ANALYZER.EMPTY_DASH }))}</td>
       <td>${esc(demoDateDisplay(entry))}</td>
     </tr>`;
-  }).join('') + testDemosRow;
+  }).join('');
 
   tbody.querySelectorAll('tr[data-path]').forEach((tr) => {
     tr.addEventListener('click', () => selectDemo(tr.dataset.path));
@@ -657,7 +651,14 @@ function initAnalyzerBrowserKeyboardNav() {
 function initAnalyzerBrowser() {
   const refreshBtn = document.querySelector('#analyzer-tree-refresh-btn');
   if (refreshBtn) {
-    refreshBtn.addEventListener('click', refreshAnalyzerFolders);
+    refreshBtn.addEventListener('click', () => {
+      dirCache.clear();
+      driveRoots = [];
+      quickLinkCountCache.clear();
+      triggerLocalFoldersScan(true);
+      renderExplorerTree();
+      if (currentDir) setCurrentDir(currentDir);
+    });
   }
 
   // Focus-scoping: click into either list and arrow keys apply to it. #99.
@@ -730,10 +731,14 @@ function initAnalyzerBrowser() {
   triggerLocalFoldersScan();
 
   (async () => {
-    const startDir = (getPinnedFolders() || []).filter(isFolderPath)[0]
-      || (getDemoFolderHistory() || []).filter(isFolderPath)[0]
-      || (await defaultBrowseDir());
-    if (startDir) setCurrentDir(startDir);
+    // The first that can be read: a pin can be on a drive that isn't plugged in.
+    const folders = [...(getPinnedFolders() || []), ...(getDemoFolderHistory() || [])].filter(isFolderPath);
+    for (const folder of folders) {
+      await setCurrentDir(folder, { keepInRecent: true });
+      if (currentDir !== folder || !browserError) return;
+    }
+    const startDir = await defaultBrowseDir();
+    if (startDir && (currentDir === null || browserError)) setCurrentDir(startDir);
   })();
 }
 
@@ -749,7 +754,9 @@ const EXPLORER_DEFAULT_WIDTH = 260;
 // column get squeezed below a usable width — rather than a window-relative
 // percentage, which produced a confusingly different max % depending on
 // whether the window was maximized, restored, or moved to another monitor.
-const MIN_MAIN_COLUMN_WIDTH = 500;
+// The page's padding and the drag handle come out of it too, so a drag leaves
+// the column itself about 470 px, and a saved width 460 (styles.css).
+const ROOM_BESIDE_EXPLORER = 500;
 
 function initExplorerResize() {
   const handle = document.querySelector('#analyzer-explorer-resize-handle');
@@ -762,7 +769,7 @@ function initExplorerResize() {
     handle,
     axis: 'x',
     measure: () => sidebar.getBoundingClientRect().width,
-    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - MIN_MAIN_COLUMN_WIDTH }),
+    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - ROOM_BESIDE_EXPLORER }),
     apply: (px) => { sidebar.style.width = `${px}px`; },
     commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); }, // best-effort: a width that is not saved falls back to the default
     reset: () => {
@@ -819,17 +826,6 @@ export function browserFolder() {
 // pane, such as the start-up pinned-folders review unpinning folders (#533).
 export function refreshAnalyzerQuickLinks() {
   renderQuickLinksSection();
-}
-
-/** Reads every folder the Explorer shows again: its Refresh, and after a
- *  setting changed what a folder lists. */
-export function refreshAnalyzerFolders() {
-  dirCache.clear();
-  driveRoots = [];
-  quickLinkCountCache.clear();
-  triggerLocalFoldersScan(true);
-  renderExplorerTree();
-  if (currentDir) setCurrentDir(currentDir);
 }
 
 /** Points the Explorer at `path`'s folder and marks `path` in its Demos

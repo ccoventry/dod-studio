@@ -1033,6 +1033,41 @@ test.describe('start-up recovery dialog', () => {
     expect(await invocationsFor(page, 'discard_render_autosave')).toHaveLength(1);
     expect(await invocationsFor(page, 'recover_render_batch')).toEqual([]);
   });
+
+  // The owner's call on #2362: Recover or Discard has to be picked first.
+  test('the keyboard starts in the dialog and Tab stays on its two buttons', async ({ page }) => {
+    await showDialog(page);
+    await expect(page.locator('#render-recovery-modal .modal-content')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#render-recovery-recover-btn')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#render-recovery-discard-btn')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#render-recovery-recover-btn')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#render-recovery-discard-btn')).toBeFocused();
+  });
+
+  test('Escape and Enter on the box answer nothing; the dialog stays up', async ({ page }) => {
+    await showDialog(page);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#render-recovery-modal')).toBeVisible();
+    expect(await invocationsFor(page, 'discard_render_autosave')).toEqual([]);
+    expect(await invocationsFor(page, 'recover_render_batch')).toEqual([]);
+    expect(await invocationsFor(page, 'queue_render_batch')).toEqual([]);
+  });
+
+  test('a Discard that fails still lets Studio go on, and says the batch is offered again', async ({ page }) => {
+    await showDialog(page);
+    await page.evaluate(() => {
+      window.__mockInvokeHandlers.discard_render_autosave = () => Promise.reject('file in use');
+    });
+    await page.locator('#render-recovery-discard-btn').click();
+    await expect(page.locator('#render-recovery-modal')).toBeHidden();
+    await expect(page.locator('#toast-container')).toContainText(
+      "Couldn't discard the interrupted render batch, so Studio offers it again at the next start: file in use");
+  });
 });
 
 test.describe('take pictures (#1069)', () => {
@@ -1071,6 +1106,19 @@ test.describe('take pictures (#1069)', () => {
     await expect(page.locator('#take-sheet-modal figcaption').nth(4)).toHaveText('9.0 s · frame 2700');
     await page.locator('#take-sheet-modal .take-sheet-close').click();
     await expect(page.locator('#take-sheet-modal')).toBeHidden();
+
+    // Tab goes no further than the window's one button, and Esc closes it (part of #2273).
+    const before = page.locator('tr[data-job-id="2"] button').first();
+    await before.focus();
+    await page.locator('tr[data-job-id="2"] img.rj-thumb').dispatchEvent('click');
+    const close = page.getByRole('dialog', { name: 'Take pictures: other' }).getByRole('button');
+    for (let i = 0; i < 2; i += 1) {
+      await page.keyboard.press('Tab');
+      await expect(close).toBeFocused();
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#take-sheet-modal')).toBeHidden();
+    await expect(before).toBeFocused();
   });
 
   test('a take FFmpeg can\'t read shows a dash that says why', async ({ page }) => {

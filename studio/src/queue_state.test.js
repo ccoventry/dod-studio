@@ -1,11 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('./master_pane.js', () => ({ getCheckedDemoPaths: () => [], setCheckedDemoPaths: () => {} }));
+
 import { createQueueState } from './queue_state.js';
 
-function setup() {
+function setup({ ticked = [] } = {}) {
   const deps = {
     renderList: vi.fn(),
     renderDetail: vi.fn(),
-    clearChecked: vi.fn(),
+    clearChecked: vi.fn(() => { deps.ticked = []; }),
+    checkedRows: { get: () => deps.ticked, set: (paths) => { deps.ticked = paths; } },
+    ticked,
     resetMapWarnings: vi.fn(),
     keepMapWarningsFor: vi.fn(),
     updateFooter: vi.fn(),
@@ -117,9 +122,28 @@ describe('createQueueState', () => {
       expect(queue.getSelectedIdx()).toBe(1);
       expect(queue.selectedDemo()).toBe(c);
       expect(deps.renderDetail).toHaveBeenLastCalledWith(c, 1);
-      expect(deps.clearChecked).toHaveBeenCalledTimes(1);
       expect(deps.markDirty).toHaveBeenCalledTimes(1);
       expect(deps.resetMapWarnings).not.toHaveBeenCalled();
+    });
+
+    it('keeps the ticks of the demos still in the queue, and drops those of the ones that left', () => {
+      const [a, b, c] = [demo('a'), demo('b'), demo('c')];
+      const { queue, deps } = setup({ ticked: [a.path, c.path] });
+      queue.load([a, b, c]);
+      queue.replace([b, c]); // a's Split or Repair swaps its row out
+      expect(deps.ticked).toEqual([c.path]);
+      queue.replace([]);
+      expect(deps.ticked).toEqual([]);
+    });
+
+    it('resets the ticks before the kept ones go back, and draws the list after', () => {
+      const [a, b] = [demo('a'), demo('b')];
+      const { queue, deps } = setup({ ticked: [b.path] });
+      queue.load([a, b]);
+      deps.renderList.mockImplementation(() => { deps.tickedWhenDrawn = deps.ticked; });
+      queue.replace([b]);
+      expect(deps.clearChecked).toHaveBeenCalledTimes(1);
+      expect(deps.tickedWhenDrawn).toEqual([b.path]);
     });
 
     it('falls back to the first demo when the selected one was removed', () => {

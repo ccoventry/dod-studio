@@ -1,6 +1,6 @@
 # The analyzer cache's field paths at this SCHEMA_VERSION: see
 # analysis/src/cache/shape_tests.rs before changing this file.
-schema_version 25
+schema_version 27
 entry .analysis.demo_info.damage.byte_offset
 entry .analysis.demo_info.damage.bytes_unread
 entry .analysis.demo_info.damage.frame_index
@@ -81,6 +81,9 @@ entry .analysis.state.kill_positions[].killer_team
 entry .analysis.state.kill_positions[].shot
 entry .analysis.state.kill_positions[].shot.quiet_after
 entry .analysis.state.kill_positions[].shot.quiet_before
+entry .analysis.state.kill_positions[].shot.turn.degrees
+entry .analysis.state.kill_positions[].shot.turn.degrees_longer
+entry .analysis.state.kill_positions[].shot.turn.peak
 entry .analysis.state.kill_positions[].shot.zoomed
 entry .analysis.state.kill_positions[].teamkill
 entry .analysis.state.kill_positions[].time.frame_index

@@ -132,6 +132,30 @@ html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn {
   color: var(--text);
 }
 
+html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn:disabled {
+  color: var(--text-faint);
+}
+
+/* The update window's answer, which today's look has as a plain button: Download & Install,
+   or Restart once that shows. A check after a download can bring both. */
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn) {
+  border-color: var(--button);
+  background: var(--button);
+  color: var(--button-ink);
+}
+
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):hover:not(:disabled) {
+  border-color: var(--button-line);
+  background: var(--button-hover);
+}
+
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
 html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -207,7 +231,6 @@ html.new-ui .modal .modal-content :is(input[type="text"], input[type="number"], 
   border-color: var(--line);
   border-radius: 9px;
   background-color: var(--bg-input);
-  color-scheme: dark;
   font-size: 13px;
 }
 
@@ -348,36 +371,6 @@ html.new-ui #find-by-player-table th:nth-child(4) {
   html.new-ui #find-by-player-table th:nth-child(5) {
     width: 92px;
   }
-}
-
-/* ── Work under way ───────────────────────────────────────────────────────── */
-
-html.new-ui .modal .progress-bar-container {
-  border-radius: 999px;
-  background: var(--panel-raised);
-}
-
-html.new-ui .modal .progress-bar-fill {
-  border-radius: 999px;
-  background: var(--accent);
-}
-
-html.new-ui :is(.modal, #wad-download-status) progress {
-  appearance: none;
-  height: 6px;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--panel-raised);
-}
-
-html.new-ui :is(.modal, #wad-download-status) progress::-webkit-progress-bar {
-  background: var(--panel-raised);
-}
-
-html.new-ui :is(.modal, #wad-download-status) progress::-webkit-progress-value {
-  border-radius: 999px;
-  background: var(--accent);
 }
 
 /* ── One window at a time ─────────────────────────────────────────────────── */

@@ -8,11 +8,12 @@ import {
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
 import { CURATION } from './take_index.js';
-import { captureOf } from './take_record.js';
+import { capturedAtOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
 import { partialTakeMark } from './partial_take.js';
+import { stopsShortMark } from './stops_short.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -40,7 +41,7 @@ function stateLine({ state, keys, takeIndex }) {
   if (state?.kind === 'queued') return { text: S.WAITING };
   if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
   if (!keys.length) return null;
-  const at = captureOf(takeIndex, keys[0])?.captured_at;
+  const at = capturedAtOf(takeIndex, keys[0]);
   const name = keys[0].split('/').pop();
   // The day in the row, and the time too where the row is pointed at.
   return at ? { text: S.takeOf(name, formatWhen(at).split(' ')[0]), title: formatWhen(at) } : { text: name };
@@ -49,7 +50,7 @@ function stateLine({ state, keys, takeIndex }) {
 /** What is wrong with the newest take, `[{ label, title }]`: the Render tab's own marks,
  *  and `warningOf(job)`, what its checks found. */
 function takeProblems(jobs, warningOf) {
-  const marks = (jobs || []).flatMap((job) => [partialTakeMark(job.partial), noSoundMark(job), warningOf(job)]).filter(Boolean);
+  const marks = (jobs || []).flatMap((job) => [partialTakeMark(job.partial), noSoundMark(job), stopsShortMark(job), warningOf(job)]).filter(Boolean);
   // Both rows of a take with the HUD's own video say the same of it.
   return marks.filter((mark, i) => marks.findIndex((other) => other.label === mark.label) === i);
 }

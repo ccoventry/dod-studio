@@ -9,7 +9,7 @@
 // toggled here; progress_view.js's `showBar` draws the same bar for the jobs
 // that have a step line of their own (#951).
 import { STRINGS } from './strings.js';
-import { setStatusLine } from './status_line.js';
+import { isSaying, setStatusLine } from './status_line.js';
 
 /// The line for `step`; `done`/`total` count the picked demos read so far.
 export function precheckLine(step, done = 0, total = 0) {
@@ -68,6 +68,12 @@ export function createCapturePrecheck({ startBtn, statusEl, progressContainer, r
       if (progressContainer) progressContainer.style.display = shownBefore;
       if (why) setStatusLine(statusEl, why);
       refreshStart?.();
+    },
+
+    /// `why` stopped a batch and no longer holds: the line is as before any
+    /// batch, unless it says something else by now.
+    takeBack(why) {
+      if (!checking && isSaying(statusEl, why)) setStatusLine(statusEl, STRINGS.CAPTURE_CONFIG.STATUS_WAITING);
     },
 
     /// Every check passed: the batch's own lines take over from here.

@@ -1,8 +1,8 @@
-//! `ds_hud_hide_voice_menus`: hide the numbered voice-command and
-//! hand-signal menus a POV demo's player opened, so they don't pop up over the
-//! shot. `ds_sound_mute_voice_commands` silences what the player then picked
-//! and `ds_player_hide_hand_signals` hides the gesture; this hides the list
-//! they picked it from.
+//! `ds_hud_hide_command_menus` (`ds_hud_hide_voice_menus` until its rename):
+//! hide the command menu and the three voice-command menus a POV demo's player
+//! opened, so they don't pop up over the shot. `ds_sound_mute_voice_commands`
+//! silences what the player then picked and `ds_player_hide_hand_signals` hides
+//! the gesture; this hides the list they picked it from.
 //!
 //! It also holds the menu half of `ds_hud_hide_plugin_text` (#342): while
 //! that is on, every `ShowMenu` menu that is not a voice menu is hidden the
@@ -74,10 +74,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::scan;
 use crate::setting::Cvar;
 
-pub const NAME: &str = console_name!("hud_hide_voice_menus");
+pub const NAME: &str = console_name!("hud_hide_command_menus");
 
 /// The user message both menus' text comes in.
 pub(crate) const SHOW_MENU: &str = "ShowMenu";
@@ -448,13 +449,15 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     Some(format!(
-        "{NAME} = {} -- {hidden} voice menu(s) hidden this session; +commandmenu (hand signals) {}; {plugin_hidden} plugin menu(s) hidden by {}",
+        "{NAME} = {} -- {hidden} voice {} hidden this session; +commandmenu (hand signals) {}; {plugin_hidden} plugin {} hidden by {}",
         if wanted { "1" } else { "0" },
+        plural(hidden, "menu", "menus"),
         if COMMAND_MENU_BLOCKED.load(Ordering::Relaxed) {
             "blocked"
         } else {
             "opens normally"
         },
+        plural(plugin_hidden, "menu", "menus"),
         crate::plugin_text::NAME
     ))
 }
