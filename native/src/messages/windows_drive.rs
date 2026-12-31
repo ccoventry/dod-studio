@@ -18,6 +18,12 @@ pub fn kept_free_note(keep_free: u64) -> String {
     )
 }
 
+/// [`kept_free_note`] inside a sentence: added to a stopped batch's reason,
+/// which ends with no full stop before it and is given one after it.
+pub fn kept_free_in_reason(keep_free: u64) -> String {
+    format!(".{}", kept_free_note(keep_free).trim_end_matches('.'))
+}
+
 /// A render passed over an export folder on the Windows drive that had room
 /// for it but for the setting.
 pub fn render_folder_skipped(
@@ -54,6 +60,16 @@ mod tests {
         assert!(note.starts_with(' '));
         assert!(note.contains("50.0 GB"), "{note}");
         assert!(note.contains("Keep free on the Windows drive"), "{note}");
+    }
+
+    #[test]
+    fn a_reason_with_the_note_reads_as_two_sentences() {
+        let why = format!("no drive has room{}", kept_free_in_reason(50 * GB));
+        assert!(
+            why.starts_with("no drive has room. The Windows drive is used only"),
+            "{why}"
+        );
+        assert!(why.ends_with("a folder on another drive"), "{why}");
     }
 
     #[test]

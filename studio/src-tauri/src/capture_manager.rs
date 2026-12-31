@@ -1129,7 +1129,7 @@ fn check_takes(
             "renderable_count": renderable_count,
             "blocks": blocks,
             // Both read by the frontend's automatic finish step (#440): it
-            // only finishes a batch that ran to completion, and a frame
+            // leaves a cancelled or stopped batch alone, and a frame
             // sequence has to be encoded at the rate it was captured at.
             "outcome": outcome,
             // What ended a batch that stopped early, for its clips it never
@@ -1229,8 +1229,8 @@ pub async fn start_capture_batch_impl(
     // ── Guard: banned commands (native::game_config::cfg_scan::BANNED_COMMANDS) ─────
     // The frontend already disables Start Capture Batch while one is present
     // (capture_pane.js's refreshLaunchGuard) — this is the same "the frontend
-    // check is only as good as the frontend" reasoning as the separate-HUD
-    // guard below: whatever reaches this command directly must be refused
+    // check is only as good as the frontend" reasoning as for
+    // the guards below: whatever reaches this command directly must be refused
     // independently, not trusted because some UI state claimed it was clean.
     if let Some(err) = crate::capture_guards::first_banned_command_error(
         &payload.init_commands,
@@ -1242,15 +1242,9 @@ pub async fn start_capture_batch_impl(
     // ── Guards: an AGR batch's own rate, DoD Studio's hook DLL ────────────────
     crate::capture_guards::refuse_before_start(&config_from_payload(&payload))?;
 
-    // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
-    // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured
-    // both ways against one demo, see docs/direct_to_video_capture.md. Capture
-    // and render both report success and the clip is a black rectangle, so
-    // nothing downstream can catch it. Checked here as well as in the launch
-    // guard because the frontend check is only as good as the frontend.
-    //
-    // Rejected before the running flag is claimed, so a refused batch does not
-    // leave the manager wedged.
+    // Every guard above comes before the running flag is claimed, so a refused
+    // batch does not leave the manager wedged.
+
     // ── Guard: reject concurrent batches ──────────────────────────────────────
     claim_batch(manager)?;
 

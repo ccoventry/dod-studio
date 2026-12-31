@@ -4146,7 +4146,8 @@ input[type="checkbox"].hd-box-pattern {
   color: var(--ok-lighter);
 }
 
-#rename-table td.rename-note {
+#rename-table td.rename-note,
+#rename-table td .rename-note {
   color: var(--text-muted);
   font-style: italic;
 }

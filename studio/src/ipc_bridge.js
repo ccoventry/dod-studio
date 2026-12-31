@@ -1563,7 +1563,7 @@ export async function demoRenameList(folder) {
   return invoke("demo_rename_list", { folder })
     .catch((err) => {
       console.error("IPC Execution Error (demo_rename_list):", err);
-      showToast(STRINGS.IPC.demoRenameFailed(err), 'error');
+      showToast(STRINGS.IPC.demoRenameListFailed(err), 'error');
       throw err;
     });
 }

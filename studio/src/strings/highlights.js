@@ -239,6 +239,8 @@ export const HIGHLIGHTS_STRINGS = {
     MISSING_SKIP: 'Skip and keep reviewing',
     MISSING_CANCEL: 'Cancel review',
     nothingLeftAfterSkip: (skipped) => `Nothing is left to review without the skipped ${plural(skipped, 'demo', 'demos')}.`,
+    // Its demos left the queue, or their marks changed, during the first checks.
+    NOTHING_LEFT_IN_QUEUE: 'Nothing is left to review: the queue changed while the review was starting.',
     // #1142: the in-game Review tab asked for a review of the demo it has loaded.
     FROM_GAME_SCANNING: 'Scanning the demo in DoD Studio...',
     FROM_GAME_STARTING: 'Starting the review...',
@@ -304,7 +306,7 @@ export const HIGHLIGHTS_STRINGS = {
       full_name: "The highlight player's name as it is, tag included, or their Use as name from Players",
       faction: 'Their side: Allies, British, Axis',
       enemy_faction: 'The side of the players they killed',
-      kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills in the whole demo instead)",
+      kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills on the scoreboard instead)",
       headshots: 'Headshots in the chosen Kill Range, from the helmet that flies off in the demo. A kill the demo cannot tell (a British victim, whose helmet may not pop, or in an HLTV demo, which loses about half of them, a kill with no helmet seen) is not counted; with none known it gives unknown',
       weapons: 'Each weapon used, joined with -',
       first_weapon: 'The weapon of the first kill',

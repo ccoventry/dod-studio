@@ -57,6 +57,23 @@ for (const [how, open, before] of [
     await page.locator('#whats-new-menu-btn').focus();
     await page.keyboard.press('Enter');
   }, 'add-folder-btn'],
+  ['picked with the keys gives the focus back to Help when it was reached with Tab', async (page) => {
+    await page.locator('#help-menu-btn').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('#whats-new-menu-btn').focus();
+    await page.keyboard.press('Enter');
+  }, 'help-menu-btn'],
+  ['picked with Tab and Enter gives the focus back to Help when it was reached with Tab', async (page) => {
+    await page.locator('#help-menu-btn').focus();
+    await page.keyboard.press('Enter');
+    const item = page.locator('#whats-new-menu-btn');
+    await expect.poll(async () => {
+      await page.keyboard.press('Tab');
+      return item.evaluate((el) => el === document.activeElement);
+    }).toBe(true);
+    await page.keyboard.press('Enter');
+  }, 'help-menu-btn'],
   ['opened with the mouse and closed with Esc leaves no focus ring on Help', async (page) => {
     await page.locator('#help-menu-btn').click();
     await page.locator('#whats-new-menu-btn').click();

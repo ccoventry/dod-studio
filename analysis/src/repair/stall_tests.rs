@@ -606,3 +606,24 @@ fn a_stalls_repair_is_refused_for_what_it_makes_worse() {
         [Refusal::StillStalls { at_secs: 2.0 }]
     );
 }
+
+/// The search for the directory puts a stalled demo right without looking for
+/// gaps, and the frames behind a stray section end were gone: a stall and a
+/// wrong address at once keep every frame too.
+#[test]
+fn a_stalled_demo_with_a_stray_section_end_keeps_what_follows_it() {
+    use super::frame_walk::{DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, NEXT_SECTION};
+    let mut bytes = stalled_fixture(1);
+    let frames = playback_frames(&bytes).len();
+    let end = super::frame_walk::frames_end(&bytes);
+    let (starts, _) = super::frame_walk::frame_starts(&bytes, DEMO_HEADER_SIZE, end);
+    let at = starts[starts.len() * 3 / 4];
+    let stray = [NEXT_SECTION, 0, 0, 0, 0, 0, 0, 0, 0];
+    bytes.splice(at..at, stray);
+    bytes[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
+    let RepairOutcome::Repaired { bytes, report } = repair(&bytes).unwrap() else {
+        panic!("not repaired");
+    };
+    let kept = playback_frames(&bytes).len();
+    assert!(kept + 1 >= frames, "{kept} of {frames}: {report:?}");
+}

@@ -4,6 +4,7 @@ mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
 mod auditor_build;
+mod auditor_folder;
 mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
