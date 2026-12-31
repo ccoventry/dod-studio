@@ -85,20 +85,15 @@ impl WmiLaunchError {
 
 impl std::fmt::Display for WmiLaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::PowerShell(e) => write!(f, "could not run PowerShell for WMI: {e}"),
-            Self::TimedOut => write!(
-                f,
-                "WMI did not start the process within {} s",
-                TIMEOUT.as_secs()
-            ),
-            Self::Script(text) => write!(f, "PowerShell's WMI call failed: {text}"),
-            Self::Refused(code) => {
-                write!(f, "Win32_Process.Create refused with return value {code}")
-            }
-            Self::Unreadable(text) => write!(f, "unreadable answer from WMI: {text:?}"),
-            Self::Cancelled(_) => write!(f, "cancelled while WMI was starting the process"),
-        }
+        use crate::messages::game_start as say;
+        f.write_str(&match self {
+            Self::PowerShell(e) => say::powershell_would_not_run(e),
+            Self::TimedOut => say::wmi_timed_out(TIMEOUT.as_secs()),
+            Self::Script(text) => say::wmi_script_failed(text),
+            Self::Refused(code) => say::wmi_refused(code),
+            Self::Unreadable(text) => say::wmi_unreadable(text),
+            Self::Cancelled(_) => say::WMI_CANCELLED.to_string(),
+        })
     }
 }
 

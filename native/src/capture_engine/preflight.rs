@@ -51,10 +51,9 @@ fn capture_drive_short_of_room(drive_headroom: &[crate::patch::DriveHeadroom]) -
         .iter()
         .find(|entry| entry.free_bytes < crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES)?;
     let required_gb = crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES as f64 / GIB;
-    Some(format!(
-        "{} has less than {:.1} GB free space. Free some space or pick another capture directory.",
+    Some(crate::messages::capture_folders::drive_nearly_full(
         entry.path.display(),
-        required_gb
+        required_gb,
     ))
 }
 
@@ -76,10 +75,9 @@ fn game_drive_short_of_room(
     required: u64,
 ) -> Option<String> {
     free.is_some_and(|free| free < required).then(|| {
-        format!(
-            "{} (hl.exe's own drive) has less than {:.1} GB free space for the patched demos.",
+        crate::messages::capture_folders::no_room_for_patched_demos(
             hl_exe_parent.display(),
-            required as f64 / GIB
+            required as f64 / GIB,
         )
     })
 }

@@ -188,6 +188,8 @@ fn a_steam_box_is_logged_then_the_launch_ended_then_told_and_failed() {
     }
     // Every other action ends nothing; a plain report logs, then tells.
     assert_eq!(BoxAction::Report.steps(), [Step::LogBox, Step::Tell]);
+    let question = BoxAction::ReportQuestion.steps();
+    assert_eq!(question, [Step::LogBox, Step::TellItWaits]);
     assert!(
         BoxAction::Answer
             .steps()
@@ -736,7 +738,7 @@ fn a_closed_game_fails_the_launch_while_hlaes_question_is_still_up() {
     };
     let at = |secs: u64| t0 + Duration::from_secs(secs);
     pass(&mut watch, &mut env, t0);
-    assert_eq!(env.acted, vec![(1, BoxAction::Report)]);
+    assert_eq!(env.acted, vec![(1, BoxAction::ReportQuestion)]);
     assert!(!env.launch_failed, "Yes goes on with the game");
     env.games.clear();
     assert!(!pass(&mut watch, &mut env, at(5)));

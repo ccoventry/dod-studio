@@ -260,6 +260,25 @@ pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: boo
     )
 }
 
+/// An Initial or Scheduled Command of `len` bytes doesn't fit a demo's frame.
+pub fn command_too_long(command: impl Display, len: usize, max: usize) -> String {
+    format!(
+        "\"{command}\" is {len} bytes — Initial and Scheduled Commands must be under {max} bytes each to fit in a demo. Split it into shorter commands."
+    )
+}
+
+pub fn command_not_allowed(command: impl Display, cvar: impl Display) -> String {
+    format!(
+        "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
+    )
+}
+
+pub fn command_not_allowed_scheduled(command: impl Display, cvar: impl Display) -> String {
+    format!(
+        "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
+    )
+}
+
 /// A missing hook DLL's text for any feature that needs it: where it was
 /// looked for, `needs` (what goes without it) and the fix for the kind of
 /// build, so Start Capture Batch, Watch in Game, Launch Preview and Review
