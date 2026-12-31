@@ -235,3 +235,41 @@ test('a right click on a searchable list box opens the menu and not the list', a
   await rows.nth(1).click();
   expect(await page.evaluate(() => window.__picks)).toEqual(['b']);
 });
+
+for (const [what, text] of [
+  ['blank lines, tabs and spaces', '\n\n  a\t b  \n\n\nc'],
+  ['a line break at its end', 'a\nb\n'],
+  ['text that looks like markup', '<b>a</b>\n&amp; <script>x</script>\n<br>'],
+]) {
+  test(`a paste of several lines with ${what} gives what Ctrl+V gives, and one Ctrl+Z takes it back`, async ({ page }) => {
+    const box = page.locator('#lines');
+    await page.evaluate((held) => { window.__clipboard = held.replaceAll('\n', '\r\n'); return navigator.clipboard.writeText(held); }, text);
+    await box.focus();
+    await box.selectText();
+    await page.keyboard.press('Control+v');
+    await expect(box).not.toHaveValue('one');
+    const byKeys = await box.inputValue();
+    await page.keyboard.press('Control+z');
+    await expect(box).toHaveValue('one');
+
+    await rightClickSelected(page, '#lines');
+    await item(page, 'Paste').click();
+    await expect(box).toHaveValue(byKeys);
+    await page.keyboard.press('Control+z');
+    await expect(box).toHaveValue('one');
+    await page.keyboard.press('Control+y');
+    await expect(box).toHaveValue(byKeys);
+  });
+}
+
+test('a paste of 10,000 lines goes in at once', async ({ page }) => {
+  const line = 'L 12/30/2026 - 19:20:00: World says hi';
+  const text = Array(10000).fill(line).join('\n');
+  await page.evaluate((held) => { window.__clipboard = held; }, text);
+  await rightClickSelected(page, '#lines');
+  const started = Date.now();
+  await item(page, 'Paste').click();
+  await page.waitForFunction((n) => document.querySelector('#lines').value.length === n, text.length, { timeout: 5000 });
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(await page.locator('#lines').inputValue() === text).toBe(true);
+});

@@ -49,9 +49,9 @@ describe('textFor', () => {
 
 describe('pasteInto', () => {
   /** Pastes what `readClipboard` gives into a box, focused unless said otherwise. */
-  async function paste(readClipboard, { focused = true, inserted = true } = {}) {
+  async function paste(readClipboard, { focused = true, inserted = true, tagName = 'INPUT' } = {}) {
     const execCommand = vi.fn(() => inserted);
-    const box = { tagName: 'INPUT', ownerDocument: { execCommand } };
+    const box = { tagName, ownerDocument: { execCommand } };
     box.ownerDocument.activeElement = focused ? box : {};
     const toast = vi.fn();
     await pasteInto(box, { readClipboard, toast });
@@ -62,6 +62,10 @@ describe('pasteInto', () => {
     const { execCommand, toast } = await paste(async () => 'dod_flash');
     expect(execCommand.mock.calls).toEqual([['insertText', false, 'dod_flash']]);
     expect(toast).not.toHaveBeenCalled();
+  });
+  it('gives a box with several lines all of them at once, as text and not as markup', async () => {
+    const { execCommand } = await paste(async () => '<b>a</b>\r\n&amp;', { tagName: 'TEXTAREA' });
+    expect(execCommand.mock.calls).toEqual([['insertHTML', false, '&lt;b&gt;a&lt;/b&gt;\n&amp;amp;']]);
   });
   it.each([['no text', null], ['only a line break', '\r\n']])('leaves the box alone when the clipboard holds %s, and says so', async (_, held) => {
     const { execCommand, toast } = await paste(async () => held);

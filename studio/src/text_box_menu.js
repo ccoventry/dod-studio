@@ -6,6 +6,7 @@
 
 import { isTextEntry } from './app_menu_logic.js';
 import { createContextMenu } from './context_menu.js';
+import { escapeHtml } from './html.js';
 import { clipboardText } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
@@ -41,6 +42,18 @@ export function textFor(box, text) {
   return box.tagName === 'TEXTAREA' ? lines : lines.replace(/\n+$/, '').replace(/\n/g, ' ');
 }
 
+/**
+ * Types `text` into the focused `box`, one step for Ctrl+Z. The browser's
+ * insertText puts lines in one by one, which hangs the window on
+ * thousands of them. insertHTML takes them all at once, as Ctrl+V does, and a
+ * text box makes plain text of what it is given.
+ * @returns {boolean} whether the box took it
+ */
+function typeInto(box, text) {
+  const lines = text.includes('\n');
+  return box.ownerDocument.execCommand(lines ? 'insertHTML' : 'insertText', false, lines ? escapeHtml(text) : text);
+}
+
 /** Puts the clipboard's text in `box` over its selected text, or says why not.
  *  `readClipboard` and `toast` are for tests. */
 export async function pasteInto(box, { readClipboard = clipboardText, toast = showToast } = {}) {
@@ -58,7 +71,7 @@ export async function pasteInto(box, { readClipboard = clipboardText, toast = sh
   }
   // The focus may have left the box, or the box the page, during the read.
   const doc = box.ownerDocument;
-  if (doc.activeElement !== box || !doc.execCommand('insertText', false, text)) toast(S.PASTE_FAILED, 'error');
+  if (doc.activeElement !== box || !typeInto(box, text)) toast(S.PASTE_FAILED, 'error');
 }
 
 /** @returns {{ openFor: (e: MouseEvent) => void }} */
