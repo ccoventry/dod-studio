@@ -1315,8 +1315,9 @@ pub async fn start_capture_batch_impl(
         let mut slot = lock_or_recover(&manager.last_config);
         *slot = Some(patcher_config.clone());
     }
-    // Each config an Initial `exec` runs is read once for this batch's jobs,
-    // flush and recorded settings, until its planning ends (#1975).
+    // The configs the game runs at start-up, and each an Initial `exec` runs,
+    // are read afresh and once for this batch's jobs, flush and recorded
+    // settings, until its planning ends (#1975).
     let execs_held = native::game_config::hold_followed_execs(&patcher_config);
 
     let reuse_game_pid = payload.reuse_game_pid;

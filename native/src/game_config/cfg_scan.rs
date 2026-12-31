@@ -1073,17 +1073,28 @@ pub fn scan(game_dir: &Path) -> CfgScan {
     out
 }
 
-/// `scan`, reading each folder at most once per process.
+type ScanCache = std::sync::RwLock<std::collections::HashMap<PathBuf, std::sync::Arc<CfgScan>>>;
+
+fn scan_cache() -> &'static ScanCache {
+    static CACHE: std::sync::OnceLock<ScanCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Makes `scan` what [`scan_cached`] answers for `game_dir` from here on.
+pub(super) fn keep_scan(game_dir: &Path, scan: std::sync::Arc<CfgScan>) {
+    if let Ok(mut write) = scan_cache().write() {
+        write.insert(normalise(game_dir), scan);
+    }
+}
+
+/// `scan`, as it was last kept for the folder; read now when it never was.
 ///
 /// The pipeline asks per demo — once to resolve the capture FOV and once to
 /// report — so a batch of forty demos would otherwise re-read and re-parse the
-/// same configs eighty times. Configs do not change mid-batch, and if the user
-/// edits one the next run picks it up.
+/// same configs eighty times. Each batch and each config report reads them
+/// afresh first (`init_stated`), so a config edited while Studio is open counts.
 pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::RwLock<std::collections::HashMap<PathBuf, std::sync::Arc<CfgScan>>>,
-    > = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = scan_cache();
     let key = normalise(game_dir);
 
     if let Ok(read) = cache.read()
