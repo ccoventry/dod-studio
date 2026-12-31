@@ -88,10 +88,7 @@ impl RenderManager {
     /// open by another program) is returned for the caller to log.
     pub(super) fn drop_recovery_file(&self, autosave: &Path) -> std::io::Result<()> {
         *lock_or_recover(&self.render_session) = None;
-        match std::fs::remove_file(autosave) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
+        native::hlcr::autosave_lock::remove(autosave)
     }
 
     /// Whether a Start's make-room cleanup (#644) runs: the setting makes

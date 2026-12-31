@@ -133,31 +133,24 @@ fn dem_open_target_defaults_to_the_analyzer() {
     assert_eq!(restored.kept_json_projects, ["D:/projects/old.json"]);
 }
 
-/// A file saved while Seek Between Clips was experimental (off by default)
-/// gets the new default once; a later choice sticks (#434).
+/// A file from when Seek Between Clips and its Initial Delay were settings
+/// still loads, with the first one saved off or not: every batch seeks now,
+/// so both are ignored.
 #[test]
-fn seek_between_clips_turns_on_once_for_an_older_settings_file() {
-    let file = |extra: &str| -> AppSettings {
-        serde_json::from_str(&format!(
-            r#"{{"hlae_path": "C:/hlae/hlae.exe", "hl_path": "C:/dod/hl.exe", "ffmpeg_path": null,
-                "pinned_folders": [], "language": "en", "capture_fps": 300,
-                "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6{extra}}}"#
-        ))
-        .expect("a settings file")
-    };
-    let mut saved_off = file(r#", "hook_runs_batch": false"#);
-    let _ = saved_off.migrate();
-    assert!(saved_off.hook_runs_batch);
-    assert_eq!(saved_off.settings_migrations, MIGRATIONS);
-
-    let mut turned_off_again = file(r#", "hook_runs_batch": false, "settings_migrations": 1"#);
-    let _ = turned_off_again.migrate();
-    assert!(!turned_off_again.hook_runs_batch);
-
-    // A file from before the setting existed has the new default.
-    let mut older = file("");
-    let _ = older.migrate();
-    assert!(older.hook_runs_batch);
+fn a_file_with_seek_between_clips_saved_off_still_loads() {
+    let mut settings: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "C:/hlae/hlae.exe", "hl_path": "C:/dod/hl.exe", "ffmpeg_path": null,
+            "pinned_folders": [], "language": "en", "capture_fps": 300,
+            "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6,
+            "hook_runs_batch": false, "initial_delay": 8.0, "settings_migrations": 1}"#,
+    )
+    .expect("a settings file");
+    let _ = settings.migrate();
+    assert_eq!(settings.settings_migrations, MIGRATIONS);
+    assert_eq!(settings.capture_fps, 300);
+    let saved = serde_json::to_value(&settings).expect("settings must serialize");
+    assert_eq!(saved.get("hook_runs_batch"), None);
+    assert_eq!(saved.get("initial_delay"), None);
 }
 
 /// Hidden installs (#931) round-trip; a file from before them hides none.

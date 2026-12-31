@@ -17,6 +17,7 @@ use crate::render_live_resumable::LiveResumable;
 use crate::render_log_stats::{self, BatchTotals, RenderStats};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
+use native::hlcr::autosave_lock;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::kill_list;
@@ -36,7 +37,7 @@ use native::log_markdown;
 use native::shared::paths::take_key;
 use native::sys::cloud_file::CloudCheck;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -46,7 +47,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, read_scanned, take_rate};
+use scan_merge::{NewJobSettings, read_scanned, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -62,8 +63,8 @@ mod remove;
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_path, is_stub_clip, mark_finished_in_autosave_to, recovered_config,
-    recovered_jobs, stub_needs_scan,
+    RecoverySettings, autosave_path, discard_autosave_at, is_stub_clip,
+    mark_finished_in_autosave_to, recovered_config, recovered_jobs, stub_needs_scan,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -1411,7 +1412,7 @@ impl SchedulerHandles {
             return false;
         }
         *lock_or_recover(&self.wake_lock) = None; // Drop releases the wake lock.
-        let _ = std::fs::remove_file(autosave);
+        let _ = autosave_lock::remove(autosave);
         *lock_or_recover(&self.render_session) = None;
         // Clear Queue (#70) asked while this batch ran: every render has
         // stopped by now, so the whole list can go.
@@ -1513,7 +1514,7 @@ async fn scan_and_merge(
     let scan_app = app.clone();
     let clip_names = payload.clip_names.clone();
     let batch_capture_fps = payload.capture_fps;
-    let (scanned, gone_folders, being_recorded): (Vec<ScannedTake>, HashSet<String>, usize) =
+    let (scanned, missing, being_recorded) =
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
@@ -1555,7 +1556,7 @@ async fn scan_and_merge(
                 }
                 let looks = [capture_before, crate::takes_recording::look(&capture_app)];
                 let being_recorded = leave_out_being_written(&mut clips, &looks);
-                let (mut scanned, gone) =
+                let (mut scanned, missing) =
                     read_scanned(clips, known_folders, &clip_names, batch_capture_fps);
                 for take in &mut scanned {
                     let folder = Path::new(&take.clip.take_folder);
@@ -1563,7 +1564,7 @@ async fn scan_and_merge(
                         .take_fps
                         .or_else(|| looks.iter().find_map(|l| l.capture_fps(folder)));
                 }
-                (scanned, gone, being_recorded)
+                (scanned, missing, being_recorded)
             }
         }))
         .await?;
@@ -1603,7 +1604,7 @@ async fn scan_and_merge(
     let (mut summary, empty) = state.merge_into_list(
         &autosave_path(),
         scanned,
-        &gone_folders,
+        &missing,
         &scan,
         &new_job_settings,
         &config,
@@ -1895,7 +1896,7 @@ fn settle_batch_state_to(state: &RenderManager, autosave: &Path) {
     *lock_or_recover(&state.recovery_gap) = None;
     let mut session = lock_or_recover(&state.render_session);
     if session.take().is_some() {
-        let _ = std::fs::remove_file(autosave);
+        let _ = autosave_lock::remove(autosave);
     }
 }
 
@@ -2122,16 +2123,13 @@ pub fn check_render_autosave(
     // Only treat it as a real interruption when nothing is actively running,
     // and nothing is queued either (#771): a reload over a staged batch
     // leaves the file there too, and Recover would replace the live queue.
-    state.recovery_offer_in(&autosave_path())
+    state.recovery_offer_at_start()
 }
 
 #[tauri::command(async)]
 pub fn discard_render_autosave() -> Result<(), String> {
-    match std::fs::remove_file(autosave_path()) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(crate::messages::failed_to_discard_render_autosave(e)),
-    }
+    discard_autosave_at(&autosave_path())
+        .map_err(crate::messages::failed_to_discard_render_autosave)
 }
 
 /// Repopulates the job table from `.render_autosave.json` — Completed jobs
