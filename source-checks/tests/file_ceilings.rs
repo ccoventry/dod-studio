@@ -198,7 +198,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `demo_seek_tests.rs`). Lowered to 1100 by #2113, which moved the calls
     // into DemoPlayer.dll's interface (the x86 `player` module) to
     // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
-    ("goldsrc-hooks/src/demo_seek.rs", 1059),
+    // Raised to 1065 by #2526: its module lines, the calls that start, stop and
+    // land the bodies' notes (the work is in demo_seek/bodies.rs), and the
+    // player's `time_scale`, which the kill feed's restamping shares.
+    ("goldsrc-hooks/src/demo_seek.rs", 1065),
     // The demo parsers (`dod`). Added by #2247 at its size (2001) plus 3%:
     // the user-message parsers, all after its `mod tests;` at the top, which
     // hid them from the count. One job, the demo's message formats.
