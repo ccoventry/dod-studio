@@ -33,6 +33,15 @@ pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
 
+pub const AUTOSAVE_ANOTHER_STUDIOS: &str = "[render_autosave] Another DoD Studio's render batch, still rendering or left unfinished, is in the recovery file, so this one's batch isn't saved for recovery";
+
+pub const RECOVERY_NOT_OFFERED: &str = "[render_autosave] The saved render batch is another open DoD Studio's: not offered for recovery here";
+
+pub const RECOVERED_ELSEWHERE: &str = "Another open DoD Studio has this render batch now.";
+
+pub const RECOVERY_GONE: &str =
+    "This render batch is gone: another DoD Studio recovered or discarded it.";
+
 pub fn autosave_read_failed(path: impl Display, err: impl Display) -> String {
     format!("Couldn't read {path}: {err}")
 }
@@ -290,6 +299,23 @@ pub fn scan_left_out_leaving(count: usize) -> String {
     )
 }
 
+/// Listed takes whose drive wasn't there during a scan, so their rows stayed.
+pub fn scan_kept_out_of_reach(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} kept in the list, {} drive isn't connected (not deleted)",
+        counted(count, "take", "takes"),
+        plural(count, "its", "their")
+    )
+}
+
+/// Rows whose take a scan found in another place, and which follow it there.
+pub fn scan_followed_moved(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} found again in another place, on a drive with another letter say, and followed there instead of listed twice",
+        counted(count, "row's take", "rows' takes")
+    )
+}
+
 /// A scan found takes a capture is still writing and left them out of the
 /// list.
 pub fn scan_left_out_recording(count: usize) -> String {
@@ -538,6 +564,15 @@ mod tests {
             autosave_parse_failed("C:/x", "bad"),
             "Couldn't parse C:/x: bad"
         );
+    }
+
+    #[test]
+    fn the_scan_lines_go_by_the_count() {
+        let kept = scan_kept_out_of_reach;
+        assert!(kept(1).contains("1 take kept in the list, its drive isn't"));
+        assert!(kept(2).contains("2 takes kept in the list, their drive isn't"));
+        assert!(scan_followed_moved(1).contains("1 row's take found again"));
+        assert!(scan_followed_moved(2).contains("2 rows' takes found again"));
     }
 
     #[test]

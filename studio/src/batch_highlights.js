@@ -4,8 +4,9 @@
 // puts new highlight objects there, while the batch's report names the ones it
 // was sent with: marked on those, the clip's Captured status and its take were
 // lost, and the next batch captured it again. So set_aside_work.js, which
-// moves the work, says here what took a highlight's place, and the batch's
-// list is read through that (capture_pane_logic.js). A copy of a demo never
+// moves the work, says here what took a highlight's place, as does
+// capture_pane_logic.js's pointAtQueue for a demo taken out and added again, and
+// the batch's list is read through that. A copy of a demo never
 // takes its row's place while a batch runs (queue_covered_demos.js).
 
 /** The highlights batches were sent with, and those that took their places. */
@@ -30,7 +31,7 @@ export function noteSent(streaks) {
 export const wasSent = (streak) => sent.has(streak);
 
 /** `streak`'s Kill Range, set or not. */
-function rangeOf({ start_index, end_index, kills = [] }) {
+export function rangeOf({ start_index, end_index, kills = [] }) {
   return { start_index: start_index ?? 0, end_index: end_index ?? Math.max(kills.length - 1, 0) };
 }
 

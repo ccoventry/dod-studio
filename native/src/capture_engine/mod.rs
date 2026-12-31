@@ -18,6 +18,7 @@ mod launch;
 mod leftovers;
 mod markers;
 mod obs_capture;
+mod patched_clips;
 mod preflight;
 mod processes;
 mod stall;
@@ -98,9 +99,10 @@ pub enum EngineEvent {
     /// whatever its folder holds. Sent at the clip's trigger, before its
     /// `ClipStarted`.
     ObsNotRecorded(std::path::PathBuf),
-    /// OBS mode: the user's own OBS setup could not be put back when the
-    /// batch ended (`obs::borrowed`), with the warning to show.
-    ObsSetupWaits(String),
+    /// OBS mode, a warning to show: as the batch starts, that some of the
+    /// user's own sound isn't muted (`obs::own_sound`), and as it ends, that
+    /// their OBS setup could not be put back yet (`obs::borrowed`).
+    ObsWarning(String),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.
@@ -216,10 +218,18 @@ pub fn spawn_capture_engine(
         map_demos,
     };
     let tx = batch.tx.clone();
+    // Before the thread, so one that can't start leaves no demos either.
+    let leftovers = batch
+        .hl_path
+        .parent()
+        .map(|root| {
+            leftovers::Leftovers::with_demos_in(&crate::shared::paths::mod_dir(root), &batch.jobs)
+        })
+        .unwrap_or_default();
     start_engine_thread(
         std::thread::Builder::new().name("capture_engine".into()),
         &tx,
-        move || run_batch(batch),
+        move || run_batch(batch, leftovers),
     );
 }
 
@@ -238,7 +248,10 @@ fn start_engine_thread(
 
 /// The batch's stages in order; each returns at the first failure, which it
 /// has already reported.
-fn run_batch(batch: Batch) {
+///
+/// `leftovers` outlives every local here, so each return before the launch
+/// takes the copies, links and readers made so far with it (#1212).
+fn run_batch(batch: Batch, mut leftovers: leftovers::Leftovers) {
     let tx = &batch.tx;
     if tx.send(EngineEvent::Starting(batch.jobs.len())).is_err() {
         return;
@@ -249,9 +262,6 @@ fn run_batch(batch: Batch) {
     };
     let dod_dir = crate::shared::paths::mod_dir(hl_exe_parent);
 
-    // Declared first so it drops last: every return before the launch
-    // takes the copies, links and readers made so far with it (#1212).
-    let mut leftovers = leftovers::Leftovers::default();
     let Some(mut workspace) = workspace::Workspace::prepare(
         &batch.config,
         batch.runtime_batch.as_ref(),
@@ -372,7 +382,10 @@ fn watch_inputs<'a>(
         batch_start: &batch.batch_start,
         obs_mode: feed.obs_mode,
         hook_runs_batch: batch.runtime_batch.is_some(),
-        clip_lengths: batch.runtime_batch.as_ref().map(|b| &b.clip_lengths),
+        clip_waits: batch.runtime_batch.as_ref().map_or_else(
+            || stall::ClipWaits::Each(patched_clips::clip_wait(&batch.config)),
+            |b| stall::ClipWaits::Planned(&b.clip_lengths),
+        ),
         reuse_game,
         marker_rx: &feed.marker_rx,
         log_path: &feed.log_path,
@@ -478,7 +491,10 @@ fn start_marker_feed(
 
     let log_path = hl_exe_parent.join("qconsole.log");
     let log_len_before_launch = markers::console_log_len(&log_path);
-    if let Err(e) = markers::start_readers(&log_path, marker_tx, &tail_cancel, &marker_gate) {
+    let patched = batch.runtime_batch.is_none();
+    if let Err(e) =
+        markers::start_readers(&log_path, patched, marker_tx, &tail_cancel, &marker_gate)
+    {
         abort(tx, &crate::messages::console_log_reader_failed(e));
         return None;
     }
@@ -641,10 +657,10 @@ mod tests {
     }
 
     /// The poll loop hears how long each clip of a batch the hook runs
-    /// records, without which a long OBS clip passes for a frozen game. A
-    /// patched batch has breadcrumbs instead.
+    /// records, without which a long OBS clip passes for a frozen game, and
+    /// how long each clip of a patched batch may go without a word.
     #[test]
-    fn the_poll_loop_is_given_a_hook_batchs_clip_lengths() {
+    fn the_poll_loop_is_given_the_batchs_clip_lengths() {
         use crate::patch::runtime_batch::RuntimeBatch;
         let text = "demo\ta.dem\n\
             at\t10.000\techo \"[dod-studio] START_RECORD - Tick 900\"\n\
@@ -655,7 +671,11 @@ mod tests {
             tx: std::sync::mpsc::channel().0,
             cancel_token: Arc::default(),
             stop_cause: Arc::default(),
-            config: crate::patch::PatcherConfig::default(),
+            config: crate::patch::PatcherConfig {
+                capture_mode: crate::patch::CaptureMode::DirectToVideo,
+                capture_fps: 120,
+                ..Default::default()
+            },
             drive_headroom: Vec::new(),
             obs_take_folders: crate::obs::TakeFolders::default(),
             runtime_batch: Some(RuntimeBatch::new("batch.txt".into(), text)),
@@ -675,13 +695,16 @@ mod tests {
         let path = std::path::Path::new("");
         let inputs = watch_inputs(&batch, &feed, None, path, path);
         assert!(inputs.hook_runs_batch);
-        let lengths = inputs.clip_lengths.expect("a hook batch's lengths");
-        assert_eq!(lengths[&900], std::time::Duration::from_secs(420));
+        let secs = std::time::Duration::from_secs;
+        assert_eq!(inputs.clip_waits.of(Some(900)), secs(420));
+        assert_eq!(inputs.clip_waits.of(Some(901)), secs(0));
 
         batch.runtime_batch = None;
         let inputs = watch_inputs(&batch, &feed, None, path, path);
         assert!(!inputs.hook_runs_batch);
-        assert_eq!(inputs.clip_lengths, None);
+        // A second of demo time at 120 fps, a frame every five seconds.
+        assert_eq!(inputs.clip_waits.of(Some(900)), secs(600));
+        assert_eq!(inputs.clip_waits.of(None), secs(600));
     }
 
     #[test]

@@ -77,6 +77,23 @@ test('a saved split too wide for a smaller window keeps the details pane at its 
   expect(right).toBeLessThanOrEqual(total + 1);
 });
 
+test('at the smallest window the Studio tab scrolls sideways to its right edge (part of #2273)', async ({ page }) => {
+  await boot(page);
+  const area = page.locator('#main-content-split');
+  expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.locator('#pane-details-config').hover({ position: { x: 100, y: 200 } });
+  await page.mouse.wheel(2000, 0);
+  await expect.poll(() => page.locator('#pane-details-config').evaluate((el) => Math.round(el.getBoundingClientRect().right))).toBeLessThanOrEqual(800);
+});
+
+test('an Explorer width saved in a wider window leaves the Analyzer its room in a smaller one (part of #2273)', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await boot(page, { analyzer_explorer_width: 690 });
+  await page.locator('[data-nav="demo-analyzer"]').click();
+  expect(await width(page, '.analyzer-main-column')).toBeGreaterThanOrEqual(450);
+});
+
 test('double-clicking the Capture Studio handle goes back to the default split', async ({ page }) => {
   await boot(page, { capture_split_left_permille: 600 });
   await page.locator('#capture-split-handle').dblclick();

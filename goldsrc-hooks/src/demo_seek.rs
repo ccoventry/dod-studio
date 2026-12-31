@@ -39,9 +39,10 @@
 //! By default these commands do exactly what the engine does. Set
 //! `ds_demo_seek_skip_between 1` to make a seek land clean instead: it moves
 //! the two "last sent" marks to the landing frame, so the next frame runs that
-//! frame's own commands and nothing before it. That is what a capture batch
-//! wants -- the commands in between belong to other clips -- but it is wrong
-//! for a POV demo, whose type-3 frames are the player's own key presses: skip a
+//! frame's own commands and nothing before it. The client then misses what the
+//! passed frames told it: a player who joined in between has no name or team,
+//! so a capture batch's own seeks never skip ([`seek_for_batch`]). In a POV
+//! demo the type-3 frames are the player's own key presses: skip a
 //! `-showscores` and the scoreboard stays up. HLTV demos record none.
 //!
 //! ## Long forward seeks go in steps (#596)
@@ -281,7 +282,8 @@ fn rewound(last_frame_time: f64, from: f64) -> bool {
 /// events and console commands it jumps over. Off by default, so a seek does
 /// what the engine's own Goto does until asked otherwise.
 ///
-/// Read from the cvar when a seek runs, so it needs no per-frame poll.
+/// Read from the cvar when a seek runs, so it needs no per-frame poll. A
+/// capture batch's own seeks don't read it ([`seek_for_batch`]).
 pub static SKIP_BETWEEN: Setting = Setting::new(SKIP_BETWEEN_NAME, false);
 
 fn skip_between() -> bool {
@@ -990,14 +992,17 @@ pub fn seek_to_seconds_then(seconds: f64, then: Option<String>) -> Result<String
     seek_with(seconds, skip_between(), then)
 }
 
-/// A capture batch's `back` line (#1085): lands on `seconds` the way
-/// [`rewinds`](rewind::rewinds) goes back, whatever `ds_demo_seek_skip_between` says, since
-/// the take after it must look as if the demo had played up to there.
-pub fn rewind_to_seconds(seconds: f64) -> Result<String, String> {
+/// A capture batch's own seek, forward (`seek`) or back (`back`, #1085):
+/// lands on `seconds` with everything up to there run, whatever
+/// `ds_demo_seek_skip_between` says, since the take after it must look as if
+/// the demo had played up to there.
+pub fn seek_for_batch(seconds: f64) -> Result<String, String> {
     seek_with(seconds, false, None)
 }
 
 fn seek_with(seconds: f64, skip_between: bool, then: Option<String>) -> Result<String, String> {
+    #[cfg(test)]
+    tests::record_seek(seconds, skip_between);
     cancel_queued("you started another seek");
     #[cfg(target_arch = "x86")]
     return player::seek(seconds, false, skip_between, then);

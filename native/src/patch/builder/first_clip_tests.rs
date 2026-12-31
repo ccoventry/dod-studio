@@ -353,8 +353,8 @@ fn a_first_clip_nothing_seeks_to_still_gets_its_decal_clear() {
     assert_eq!(file.matches(CLEAR_DECALS).count(), 2, "{file}");
 }
 
-/// The Initial Delay is hidden with Seek Between Clips on, so one set for
-/// patched batches never leaves the hook playing up to clip 1 in real time.
+/// The Initial Delay is for patched demos: in a seeking batch it never leaves
+/// the hook playing up to clip 1 in real time.
 #[test]
 fn a_long_initial_delay_does_not_stop_the_hook_seeking_to_clip_1() {
     let game = mock_config();
@@ -420,7 +420,7 @@ fn a_patched_hltv_demos_near_first_clip_gets_its_camera_again_past_the_first_fra
     // A clip with a run-up has its opening and its speed drop.
     assert_eq!(camera_ticks(&game, 30.0, 3.0), [300, 2000]);
     // A batch planned for the hook falls back to patching without a new plan,
-    // so it has them too, but for the Initial Delay's, a setting hidden there.
+    // so it has them too, but for the Initial Delay's.
     game.hook_runs_batch = true;
     assert_eq!(camera_ticks(&game, 9.0, 3.0), [0, 400]);
     assert_eq!(camera_ticks(&game, 2.0, 3.0), [0, 100]);

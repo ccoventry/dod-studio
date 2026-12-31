@@ -399,7 +399,7 @@ test('Tab goes round in a window opened over this one (#2273)', async ({ page })
       <input type="radio" name="over-kind"><input type="radio" name="over-kind" id="over-picked" checked>
       <button id="over-close">Close</button></div>`;
     document.body.append(over);
-    // What's new focuses nothing as it opens.
+    // A window such as Setup focuses nothing as it opens.
     document.activeElement.blur();
   });
   await page.keyboard.press('Tab');

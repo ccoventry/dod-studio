@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { checkForUpdate, downloadAndInstallUpdate, restartApp, getAppVersion, isDebugBuild, localGitBranch } from './ipc_bridge.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
+import { createPlainWindow } from './plain_window.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
@@ -224,18 +225,15 @@ async function beginDownloadAndInstall() {
  *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch. */
 export async function initUpdater(settings, persistSettings, batchGuard) {
   const modal = document.querySelector('#update-modal');
+  const view = modal && createPlainWindow(modal, document.querySelector('#update-modal-close-btn'));
   displayCurrentVersion();
   batchGuard?.onChange(showBatchHold);
 
   for (const id of ['#update-check-btn', '#update-chip']) {
     document.querySelector(id)?.addEventListener('click', () => {
-      if (modal) modal.style.display = 'flex';
+      view?.open();
     });
   }
-
-  document.querySelector('#update-modal-close-btn')?.addEventListener('click', () => {
-    if (modal) modal.style.display = 'none';
-  });
 
   for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates']) {
     document.querySelector(id)?.addEventListener('change', () => persistSettings?.());

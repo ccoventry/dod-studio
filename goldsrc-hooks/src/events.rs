@@ -58,8 +58,9 @@ pub(crate) const TAG: &str = "[dod-studio]";
 )]
 pub const HELLO: &str = "dodstudio-hooks events 1";
 
-/// Lines queued and not yet written. A batch echoes a few per clip plus a
-/// breadcrumb every 5000 frames, so this is days of markers.
+/// Lines queued and not yet written. A batch echoes a few per clip; one that
+/// plays patched demos also a breadcrumb every 5000 frames and two a second
+/// inside a clip, so this is over half an hour of recorded clips.
 const MAX_PENDING: usize = 4096;
 
 static PENDING: AtomicUsize = AtomicUsize::new(0);

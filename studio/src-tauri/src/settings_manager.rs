@@ -175,8 +175,6 @@ pub struct AppSettings {
     pub record_start_lead: f32,
     #[serde(default = "default_record_stop_trail")]
     pub record_stop_trail: f32,
-    #[serde(default = "default_initial_delay")]
-    pub initial_delay: f32,
     #[serde(default = "default_fast_forward_speed")]
     pub fast_forward_speed: f32,
     /// Capture Output pool — required, no fallback (see capture_pane.js's
@@ -208,10 +206,6 @@ pub struct AppSettings {
     pub builtin_profile_notice: Vec<String>,
     #[serde(default)]
     pub save_local_patched_copy: bool,
-    /// `PatcherConfig::hook_runs_batch` (#434): Seek Between Clips, the
-    /// default route. The setting stays as the switch back to patching.
-    #[serde(default = "native::patch::types::default_hook_runs_batch")]
-    pub hook_runs_batch: bool,
     /// Which one-time changes to saved values have run (`MIGRATIONS`), so a
     /// new default can reach a settings file that saved the old one.
     #[serde(default)]
@@ -497,9 +491,6 @@ fn default_obs_capture_fps() -> i32 {
 fn default_resolution_height() -> i32 {
     default_resolution().1
 }
-fn default_initial_delay() -> f32 {
-    3.0
-}
 fn default_fast_forward_speed() -> f32 {
     0.05
 }
@@ -669,7 +660,6 @@ impl Default for AppSettings {
             auto_clear_temp_demos: default_auto_clear_temp_demos(),
             record_start_lead: default_record_start_lead(),
             record_stop_trail: default_record_stop_trail(),
-            initial_delay: default_initial_delay(),
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
             // Empty, so a fresh install plays demos as the stock game does
@@ -687,7 +677,6 @@ impl Default for AppSettings {
             command_profile_active: String::new(),
             builtin_profile_notice: Vec::new(),
             save_local_patched_copy: false,
-            hook_runs_batch: native::patch::types::default_hook_runs_batch(),
             settings_migrations: MIGRATIONS,
             pov_own_spray_notice: false,
             hints_follow_ah_notice: false,

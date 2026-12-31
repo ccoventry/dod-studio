@@ -25,9 +25,9 @@
 //!   Studio connects, and an old freeze at the menu, or the end of one a
 //!   cancelled batch stopped reading, must not reach that batch. A freeze
 //!   still going on when it connects is told then. Studio reads the pipe for
-//!   the whole of a batch, with Seek Between Clips on (the hook's batch) or
-//!   off (patched demos), and for a review, whose reader skips lines it
-//!   doesn't know.
+//!   the whole of a batch, one that seeks (the hook's batch) or one on
+//!   patched demos, and for a review, whose reader skips lines it doesn't
+//!   know.
 
 use std::time::Duration;
 

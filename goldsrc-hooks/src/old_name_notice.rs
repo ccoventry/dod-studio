@@ -366,8 +366,9 @@ fn cvar_named(new: &str) -> *mut crate::engine::CvarSPartial {
 /// The text the cvar `new` holds now, or `None` when there is no such cvar.
 fn cvar_text(new: &str) -> Option<String> {
     let cvar = cvar_named(new);
-    // Safety: a non-null pointer is a cvar the engine keeps for the session;
-    // its `string` is the engine's own copy of the value.
+    // Safety: a non-null pointer is a cvar the engine keeps until the client
+    // shuts down (`HUD_Shutdown`); its `string` is the engine's own copy of
+    // the value.
     let text = (!cvar.is_null()).then(|| unsafe { (*cvar).string })?;
     (!text.is_null()).then(|| {
         unsafe { std::ffi::CStr::from_ptr(text) }

@@ -315,28 +315,30 @@ fn build_number(month_index: usize, day: u32, year: u32) -> Option<u32> {
     days.checked_sub(FIRST_BUILD_DAY)
 }
 
+/// The build of `dll` in the install holding `hl_exe`, read from its header;
+/// `None` when the file is missing or unreadable.
+pub fn installed_build(dll: EngineDll, hl_exe: &Path) -> Option<Identity> {
+    let path = dll.path_in(hl_exe.parent()?);
+    super::pe::image_identity(&path).ok().map(Identity::from)
+}
+
 /// Reads the engine DLLs of the install holding `hl_exe` (headers only; all
 /// of `hw.dll` when the build isn't supported, for its build line) and
 /// classifies them. Read only. Reads a few MB, so call it off the main
 /// thread.
 pub fn check(hl_exe: &Path) -> EngineCheck {
-    let Some(install) = hl_exe.parent() else {
-        return EngineCheck::Unreadable;
-    };
     let found: Vec<(EngineDll, Option<Identity>)> = EngineDll::ALL
         .iter()
-        .map(|&dll| {
-            let id = super::pe::image_identity(&dll.path_in(install)).ok();
-            (dll, id.map(Identity::from))
-        })
+        .map(|&dll| (dll, installed_build(dll, hl_exe)))
         .collect();
     // Only an unknown hw.dll's build line is worth reading ([`classify`]).
     let hw_differs = found
         .iter()
         .any(|(dll, id)| *dll == EngineDll::Hw && !dll.accepts(*id));
     let exe_build = if hw_differs {
-        std::fs::read(EngineDll::Hw.path_in(install))
-            .ok()
+        hl_exe
+            .parent()
+            .and_then(|install| std::fs::read(EngineDll::Hw.path_in(install)).ok())
             .and_then(|bytes| exe_build_of(&bytes))
     } else {
         None
