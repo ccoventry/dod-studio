@@ -250,6 +250,38 @@ fn too_many_skipped(demos: usize, skipped: usize) -> bool {
     skipped >= demos || skipped > (demos / 50).max(1)
 }
 
+/// Names the demos that a test over a folder left out because they don't
+/// parse, and fails when they are [`too_many_skipped`] of its `demos`.
+pub(crate) fn name_skipped_demos(demos: usize, skipped: &[String]) {
+    use std::io::Write;
+
+    let summary = format!(
+        "{} of {demos} demos don't parse:\n{}\n",
+        skipped.len(),
+        skipped.join("\n")
+    );
+    // Straight to stderr, as above: seen when the test passes too.
+    std::io::stderr().write_all(summary.as_bytes()).unwrap();
+    assert!(
+        !too_many_skipped(demos, skipped.len()),
+        "too many demos don't parse, which points at the parser:\n{summary}"
+    );
+}
+
+#[test]
+fn one_skipped_demo_of_three_is_only_named() {
+    name_skipped_demos(3, &["a.dem: cut off".to_string()]);
+}
+
+#[test]
+#[should_panic(expected = "b.dem: cut off")]
+fn too_many_skipped_demos_fail_by_name() {
+    name_skipped_demos(
+        3,
+        &["a.dem: cut off".to_string(), "b.dem: cut off".to_string()],
+    );
+}
+
 #[test]
 fn a_few_damaged_demos_pass_and_a_broken_parser_does_not() {
     assert!(!too_many_skipped(498, 4), "a few in a large folder");
