@@ -29,17 +29,21 @@
 //!
 //! ## In front, with its title bar
 //!
-//! The popup takes the window's frame off in the same command that starts the
-//! recording, and now and then a clip's first frame or two still came out
-//! drawn for the old frame: 8 px right and 31 px down, with a black edge at
-//! the top and left (2 of 28 clips over both builds, and most takes started by
-//! hand on a hidden desktop with the demo paused, 2026-12-31). So a batch that the user wants to
-//! watch skips it too, with the setting at 2: the entry function jumps to
-//! [`come_forward`], which puts the window on top with its frame on.
+//! The popup moves the window and takes its frame off in the same command that
+//! starts the recording, and for the next few frames the picture HLAE reads
+//! still lies where the window's inside was: 8 px right and 31 px down, black
+//! at the top and left, or by the window's whole place on the screen in a
+//! batch's first clip. Measured 2026-12-31 on both builds: 16 of 52 batch
+//! clips started with 1 to 7 such frames, and 32 of 69 takes started by hand;
+//! with the popup skipped 0 of 44 and 0 of 27. So a batch that the user wants
+//! to watch skips it too, with the setting at 2: the entry function jumps to
+//! [`come_forward`], which only puts the window on top. Nothing may move or
+//! resize the window there.
 //!
 //! The popup also gave the window its capture size at every clip, and HLAE
 //! reads a picture of that size whatever the window has. In front the user can
-//! drag its edge or maximise it, so at 2 [`crate::capture_window_size`] gives the size back.
+//! drag its edge or maximise it, so at 2 [`poll`] has
+//! [`crate::capture_window_size`] give the size back as soon as it changes.
 //!
 //! ## A minimised game is parked off-screen (#723)
 //!
@@ -372,23 +376,22 @@ fn set_entry(mode: Mode) {
 }
 
 /// Runs in place of HLAE's popup as a recording starts, on the game's thread,
-/// with [`Mode::Front`]: the window goes on top of the others, its frame
-/// untouched, so nothing it draws moves, and its size only put right where the
-/// user changed it. It doesn't take the keyboard, which the user can be using
-/// elsewhere.
+/// with [`Mode::Front`]: the window goes on top of the others, where and as it
+/// is, since a window that moves now shifts the clip's first frames. It
+/// doesn't take the keyboard, which the user can be using elsewhere. One the
+/// user minimised stays out of sight, where it records right.
 extern "C" fn come_forward() {
-    let was_parked = HIDDEN.load(Ordering::Acquire) != SHOWN;
-    bring_back("a recording starts");
     let Some(hwnd) = window() else {
         report("a recording starts, and the game window wasn't found to bring it forward");
         return;
     };
-    let was_minimised = unsafe { IsIconic(hwnd) } != 0;
-    if was_minimised {
-        unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    // Minimised since the last check: it would record black until the next.
+    if unsafe { IsIconic(hwnd) } != 0 {
+        hide(hwnd);
     }
-    crate::capture_window_size::keep(hwnd);
-    let how = if has_foreground(hwnd) && !was_parked && !was_minimised {
+    let how = if HIDDEN.load(Ordering::Acquire) != SHOWN {
+        "minimised by the user, so it stays out of sight"
+    } else if has_foreground(hwnd) {
         "already in front"
     } else if raise(hwnd) {
         "raised"
@@ -398,8 +401,7 @@ extern "C" fn come_forward() {
     let (left, top) = window_rect(hwnd).map_or((0, 0), |r| (r.left, r.top));
     let (width, height) = crate::capture_window_size::client_size(hwnd).unwrap_or_default();
     report(&format!(
-        "a recording starts with the game in front: {how}{}, at ({left}, {top}), picture {width}x{height}",
-        if was_minimised { " from minimised" } else { "" }
+        "a recording starts with the game in front: {how}, at ({left}, {top}), picture {width}x{height}"
     ));
 }
 
@@ -904,7 +906,6 @@ pub fn poll() {
     let iconic = unsafe { IsIconic(hwnd) } != 0;
     if !iconic {
         WAITED.store(0, Ordering::Relaxed);
-        // Here as well as at a clip's start, which then has nothing to change.
         if mode == Mode::Front {
             crate::capture_window_size::keep(hwnd);
         }
