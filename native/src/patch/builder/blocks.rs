@@ -90,8 +90,9 @@ pub(super) fn group_highlights(highlights: &[CaptureStreak]) -> Vec<HighlightGro
             // `cut_blocks` keeps a block's first highlight's start, so a
             // highlight merged in later must not start before it. This is
             // the `start_tick` order unless `start_tick` is not the first
-            // recorded kill, as after a Kill Range edit in the game's Review,
-            // which leaves it at the whole highlight's first kill (#1395).
+            // recorded kill. Studio's Kill Range edits move `start_tick` with
+            // the range (`streak_visuals.js`); the order must not rest on
+            // every sender doing so (#1395).
             //
             // Highlights that share a first kill are told apart by their last
             // recorded kill, then by their kill ticks, so the order (and the
