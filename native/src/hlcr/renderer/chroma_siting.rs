@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use super::ffmpeg_run::{GivenUp, cancelled};
 use super::{RenderJob, is_exiting};
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
@@ -28,8 +29,6 @@ const UNTAG: &str = "setparams=chroma_location=unspecified";
 /// How long FFmpeg may take to describe one filter. It takes well under a
 /// second; a busy PC gets more, and one that never answers is not waited on.
 const ASK_LIMIT: Duration = Duration::from_secs(10);
-/// How often a waiting job looks at its cancel flag, as `ffmpeg_run` does.
-const CANCEL_POLL: Duration = Duration::from_millis(200);
 
 /// The options that give a picture its filters; with a `/`, from a file.
 const FILTER_OPTIONS: &[&str] = &[
@@ -46,11 +45,6 @@ const FILTER_OPTIONS: &[&str] = &[
 ];
 /// The options that name a picture's encoder, or `copy`.
 const CODEC_OPTIONS: &[&str] = &["-c", "-codec", "-vcodec"];
-
-/// The question to FFmpeg was given up: the job was cancelled, or Studio is
-/// closing. Not "no filter", which would read as other settings and clear
-/// the segments a stopped render left to resume.
-pub(super) struct GivenUp;
 
 /// The filter `job`'s main picture goes through before it is encoded:
 /// [`UNTAG`], or `None` when the render needs none ([`can_need_untag`]), is
@@ -85,13 +79,6 @@ pub(super) async fn filter_for(job: &RenderJob) -> Result<Option<&'static str>, 
             None
         }
     })
-}
-
-/// Returns once `cancel` is set.
-async fn cancelled(cancel: &AtomicBool) {
-    while !cancel.load(Ordering::Relaxed) {
-        tokio::time::sleep(CANCEL_POLL).await;
-    }
 }
 
 /// [`UNTAG`] when `help`, FFmpeg's own list of `setparams` options, has the
