@@ -682,6 +682,26 @@ test('a clip says that its demo is missing, open or closed, as soon as the windo
   await expect(clip.locator('.clip-row')).not.toContainText('Demo missing');
 });
 
+test('a captured clip whose kills are changed says so on its row and beside its status, until they are put back', async ({ page }) => {
+  const demos = makeDemos();
+  demos[1].streaks[0].capturedRange = { start: 0, end: 4 };
+  await bootClips(page, { project: makeProject(demos) });
+  const clip = inTheWindow(page);
+  await arrow(clip).click();
+  const inRow = clip.locator('.clip-row').getByText('changed since');
+  const byStatus = clip.locator('.clip-status-field').getByText('changed since');
+  await expect(clip.locator('.clip-status-word')).toHaveText('Captured');
+  await expect(inRow).toHaveCount(0);
+  const last = clip.getByRole('spinbutton', { name: 'Last kill' });
+  await last.fill('4');
+  await last.press('Tab');
+  await expect(inRow).toBeVisible();
+  await expect(byStatus).toBeVisible();
+  await clip.getByRole('button', { name: /reset/i }).click();
+  await expect(inRow).toHaveCount(0);
+  await expect(byStatus).toHaveCount(0);
+});
+
 test('typing a note keeps the caret, and the row says it once it is closed', async ({ page }) => {
   await bootClips(page);
   const clip = row(page, 'avalanche_opening_6k');
