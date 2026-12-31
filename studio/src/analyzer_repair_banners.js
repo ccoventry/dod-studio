@@ -14,7 +14,7 @@ import { renderMultiMapBanner } from './analyzer_multimap.js';
 import { renderDamageBanner } from './analyzer_damage.js';
 import { repairAnalyzedDemo, repairSplitAnalyzedDemo } from './analyzer_repair.js';
 import { repairableStatus } from './repair_status.js';
-import { demoJobOf, watchDemoJobs } from './queue_demo_jobs.js';
+import { demoJobOf, isRepairedOutside, watchDemoJobs } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -45,6 +45,8 @@ export function createRepairBanners({ onSplit, relistFolderOf, open }) {
   function repairing(demo, repair) {
     return async (update) => {
       if (queueWorksOn(demo.path)) return STRINGS.REPAIR.QUEUE_BUSY;
+      // The Damaged Demos tab's.
+      if (isRepairedOutside(demo)) return STRINGS.REPAIR.ALREADY_RUNNING;
       demo.repairing = true;
       try {
         const text = await repair(demo.path, update, { relistFolderOf, open });

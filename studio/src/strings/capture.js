@@ -304,17 +304,19 @@ export const CAPTURE_STRINGS = {
       ? 'Lower OBS Capture FPS to 60 (Configuration → Output Format) and capture again.'
       : 'Lower OBS Capture FPS or the resolution (Configuration → Output Format) and capture again.'),
   },
-  // ── no_map_demos.js: damaged demos Start Capture Batch leaves out, the
+  // ── no_map_demos.js: damaged demos Start Capture Batch and Review leave out, the
   //    game being unable to load them (#2228)
   NO_MAP_DEMOS: {
-    leftOut: (names) => {
+    leftOut: (names, from = 'batch') => {
       const shown = names.slice(0, NO_MAP_NAMES_MAX);
       const rest = names.length - shown.length;
       const list = shown.join(', ') + (rest > 0 ? ` and ${rest} more` : '');
       return names.length === 1
-        ? `Left out of the batch: ${list}. It is damaged before its map starts, so the game can't load it.`
-        : `Left out of the batch: ${list}. They are damaged before their map starts, so the game can't load them.`;
+        ? `Left out of the ${from}: ${list}. It is damaged before its map starts, so the game can't load it.`
+        : `Left out of the ${from}: ${list}. They are damaged before their map starts, so the game can't load them.`;
     },
+    // Launch Preview, Watch in Game and Test Capture, on one such demo.
+    notPlayed: (name) => `${name} is damaged before its map starts, so the game can't load it.`,
     NOT_STARTED: "Capture not started: every demo with picked highlights is damaged before its map starts, so the game can't load any of them.",
   },
   // ── capture_precheck.js: the Capture footer's line while Start Capture

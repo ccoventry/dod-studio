@@ -299,6 +299,7 @@ export const WORKSPACE_STRINGS = {
       `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "couldn't be matched to all your marks"}.`
       + `${sameStart ? '' : " Its size or start is different, so use it only if it's the same recording, not another demo."}\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
     LOCATE_RESCAN_CONFIRM: 'Scan it here',
+    demosInUse: (names) => `${names.length === 1 ? names[0] : counted(names.length, 'demo', 'demos')} can't be pointed at another file now: a review is using ${plural(names.length, 'it', 'them')}, or a batch from before DoD Studio closed is still being checked. Try again once that is done.`,
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
       const shown = names.slice(0, 3).join(', ');
