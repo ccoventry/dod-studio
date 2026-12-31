@@ -94,7 +94,8 @@ impl ClipEvidence {
     /// Keeps a freeze still going as the batch ends (Cancel, the game closed),
     /// as long as it got. The batch's end cuts its clip short
     /// (`mark_cut_short`), which is what Last Batch says; the still picture in
-    /// the partial take is the freeze's.
+    /// the partial take is the freeze's. The hook says when the game goes on
+    /// again for as long as Studio listens, so one left here never ended.
     pub(crate) fn end_freeze(&mut self) {
         if let Some((freeze, said_at)) = self.frozen_in.take() {
             let stalled = freeze.stalled + said_at.elapsed();
@@ -386,9 +387,9 @@ fn holds_still_pictures(manifest: &CaptureManifest) -> bool {
     manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id()
 }
 
-/// Puts each freeze on the OBS take recording when it began (#2388). Only a captured take is marked: one that isn't already
-/// says why (cut short, started late, salvaged, failed), and a take gets one
-/// reason. A clip held still by two freezes keeps both lengths. The take's own
+/// Puts each freeze on the OBS take recording when it began (#2388). Only a
+/// captured take is marked: one that isn't already says why (cut short,
+/// started late, salvaged, failed), and a take gets one reason. A clip held still by two freezes keeps both lengths. The take's own
 /// state on disk says it either way, for the Render tab's take checks.
 fn mark_frozen(manifest: &CaptureManifest, verified: &mut [VerifiedBlock], freezes: &[ClipFreeze]) {
     if !holds_still_pictures(manifest) {
