@@ -25,7 +25,7 @@ pub fn unusable(dir: impl Display, why: impl Display) -> String {
 
 pub const NOT_A_FULL_PATH: &str = "it is not a full path";
 pub const NOT_A_VALID_PATH: &str = "it is not a valid path";
-pub const A_FILE: &str = "it is a file, not a folder";
+pub const A_FILE: &str = "it is a file, or has one where a folder should be";
 /// Nothing is found there. A folder not made yet on a connected network drive
 /// reads the same.
 pub const DRIVE_NOT_FOUND: &str = "its drive isn't connected, or is a network drive";

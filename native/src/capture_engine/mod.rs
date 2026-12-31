@@ -308,7 +308,7 @@ fn run_batch(batch: Batch) {
         let _ = tx.send(EngineEvent::MapBuildWarnings(map_builds.warnings));
     }
     let map_builds = map_builds.placement;
-    let Some(game) = launch::start_game(&batch, &workspace.export_dir, &dod_dir) else {
+    let Some(game) = launch::start_game(&batch, &workspace.export_dir) else {
         map_builds.release_after_game(std::time::Duration::ZERO);
         return;
     };
@@ -339,7 +339,6 @@ fn run_batch(batch: Batch) {
     stop_markers(tx, &mut watch, &feed, drop_poller);
     let files = workspace::BatchFiles {
         demo_copies: leftovers.demo_copies(),
-        cfg_path: &game.cfg_path,
         dummy_path: &game.dummy_path,
         exit_trigger: &workspace.exit_trigger,
         session_junction: &workspace.session_junction,

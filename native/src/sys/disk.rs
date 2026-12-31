@@ -443,7 +443,8 @@ pub enum PathStatus {
     /// Well-formed and absolute, but nothing exists there (or the drive
     /// letter isn't mounted).
     NotFound,
-    /// Exists, but is a file, not a directory.
+    /// Exists, but is a file, not a directory, or lies under a file, where no
+    /// folder can ever be made.
     NotADirectory,
 }
 
@@ -462,10 +463,39 @@ pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
         Err(e) => match e.raw_os_error() {
             // ERROR_INVALID_NAME, ERROR_INVALID_PARAMETER, ERROR_BAD_PATHNAME
             Some(123) | Some(87) | Some(161) => PathStatus::Malformed,
+            _ if lies_under_a_file(path, &e) => PathStatus::NotADirectory,
             // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_DRIVE, or unknown
             _ => PathStatus::NotFound,
         },
     }
+}
+
+/// Windows' `ERROR_PATH_NOT_FOUND`: a folder on the way to a path isn't there
+/// or is a file. Its answer when only the path's own last part is missing is
+/// `ERROR_FILE_NOT_FOUND`.
+const ERROR_PATH_NOT_FOUND: i32 = 3;
+
+/// Whether `path`, which answered `error` when looked up, can't be there
+/// because one of the folders above it is a file. Other systems say so
+/// themselves; Windows says only that the way there wasn't found, so the
+/// folders above are asked in turn until one gives another answer. A drive or
+/// share that doesn't answer gives another error, so it is asked no further.
+fn lies_under_a_file(path: &std::path::Path, error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::NotADirectory {
+        return true;
+    }
+    if !cfg!(windows) || error.raw_os_error() != Some(ERROR_PATH_NOT_FOUND) {
+        return false;
+    }
+    path.ancestors()
+        .skip(1)
+        .map(std::fs::metadata)
+        .find(|found| {
+            !found
+                .as_ref()
+                .is_err_and(|e| e.raw_os_error() == Some(ERROR_PATH_NOT_FOUND))
+        })
+        .is_some_and(|found| found.is_ok_and(|above| !above.is_dir()))
 }
 
 #[cfg(test)]
@@ -489,6 +519,27 @@ mod tests {
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
         );
+    }
+
+    /// #2273: a folder under a file read as one that would be made when the
+    /// capture starts, though the batch leaves it out.
+    #[test]
+    fn a_folder_under_a_file_is_told_apart_from_one_not_made_yet() {
+        let scratch = crate::test_support::Scratch::new("disk_under_a_file");
+        let file = scratch.join("notes.txt");
+        std::fs::write(&file, b"x").unwrap();
+        for under in [file.join("captures"), file.join("captures").join("2026")] {
+            assert_eq!(
+                diagnose_path(&under),
+                PathStatus::NotADirectory,
+                "{}",
+                under.display()
+            );
+            assert_eq!(get_available_bytes(&under), None, "{}", under.display());
+        }
+        let not_made = scratch.join("captures").join("2026").join("october");
+        assert_eq!(diagnose_path(&not_made), PathStatus::NotFound);
+        assert!(get_available_bytes(&not_made).is_some_and(|b| b > 0));
     }
 
     /// An answer is kept for TTL_MS, so a second call within it gives the first
