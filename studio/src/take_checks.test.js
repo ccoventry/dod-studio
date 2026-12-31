@@ -46,6 +46,17 @@ describe('take checks (#1084)', () => {
     expect(findingLine({ check: 'no_plan', cause: 'unknown', warn: false }).cause).toBe('');
   });
 
+  it("says nothing about the picture of a take's HUD stream, which is mostly black and still", () => {
+    const FROZEN = { check: 'frozen', cause: 'capture', warn: true, at_secs: 0, secs: 6 };
+    const NO_SOUND = { check: 'no_sound', cause: 'capture', warn: true };
+    const chip = (stream, findings) => checkChip({ status: CHECK_STATE.DONE, result: { stream, findings } });
+    for (const stream of ['hudcolor', 'hudColor']) {
+      expect(chip(stream, [BLACK, FROZEN, HOLDS]).label).toBe('OK');
+      expect(findingLines({ stream, findings: [BLACK, NO_SOUND] })).toEqual([findingLine(NO_SOUND)]);
+    }
+    expect(chip('all', [BLACK, FROZEN]).label).toBe('⚠ 2');
+  });
+
   it('lists warnings before notes', () => {
     const lines = findingLines({ findings: [HOLDS, BLACK] });
     expect(lines.map((l) => l.warn)).toEqual([true, false]);

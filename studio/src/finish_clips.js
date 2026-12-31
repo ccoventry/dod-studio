@@ -17,7 +17,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
 import { placesNow } from './place_names.js';
-import { saidElsewhere } from './status_line.js';
+import { saidElsewhere, setStatusLine } from './status_line.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
@@ -479,7 +479,7 @@ function setFooter(text, pct, { indeterminate = false } = {}) {
   const statusEl = document.querySelector('#batch-status');
   const container = document.querySelector('#capture-progress-container');
   const bar = document.querySelector('#capture-progress-bar');
-  if (statusEl) statusEl.textContent = placesNow(text);
+  setStatusLine(statusEl, text);
   // The renders' own numbers.
   if (pct != null) saidElsewhere(statusEl);
   // The sliding block (#954) for the steps that can't be measured: the wait
