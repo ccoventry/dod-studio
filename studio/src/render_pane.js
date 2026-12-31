@@ -1177,6 +1177,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   const maxConcurrentEl = document.querySelector('#render-max-concurrent-input');
   if (onSettingsChange) {
     if (codecEl) codecEl.addEventListener('change', () => onSettingsChange());
+    document.querySelector('#render-custom-codec-input')?.addEventListener('input', () => onSettingsChange());
     const fpsEl = document.querySelector('#render-fps-input');
     if (fpsEl) fpsEl.addEventListener('input', () => onSettingsChange());
     if (maxConcurrentEl) maxConcurrentEl.addEventListener('input', () => onSettingsChange());
