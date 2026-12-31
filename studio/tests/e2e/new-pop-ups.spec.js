@@ -115,7 +115,7 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
   }
 }
 
-for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'takePictures', 'needsAttention', 'foundByPlayer', 'report', 'reportReady']) {
+for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'takePictures', 'needsAttention', 'captureNeeds', 'foundByPlayer', 'report', 'reportReady']) {
   test(`${name} fits the smallest window with long names and folders`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 });
     await bootFor(page, name);
@@ -281,9 +281,60 @@ test('the window about an open game keeps its own words each time it opens', asy
   await expect(words).toContainText("this batch can't run in it");
   await popUp.locator('#process-modal-cancel-btn').click();
   await expect(popUp).toBeHidden();
-  await page.evaluate(async () => (await import('/src/detail_pane.js')).requestProcessGuardedLaunch(() => {}));
+  await page.evaluate(async () => (await import('/src/guarded_launch.js')).requestProcessGuardedLaunch(() => {}));
   await expect(words).toContainText('starting the game a second time');
   await expect(popUp.locator('h2')).toHaveText('The game is already open');
+});
+
+test('Esc in the window about an open game drops the launch, as Cancel does (part of #2273)', async ({ page }) => {
+  await bootFor(page, 'gameOpen');
+  const popUp = await openPopUp(page, 'gameOpen');
+  await page.keyboard.press('Tab');
+  await expect(popUp.locator('#process-modal-force-relaunch-btn')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(popUp.locator('#process-modal-cancel-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(popUp).toBeHidden();
+  expect(await calls(page, 'kill_engine_processes')).toEqual([]);
+});
+
+for (const [name, opener, closeButton] of [
+  ['Setting Values', '#setting-values-btn', '#setting-values-close'],
+  ['Check for Updates', '#update-check-btn', '#update-modal-close-btn'],
+  ['About DoD Studio', '#about-menu-btn', '#about-modal-close-btn'],
+]) {
+  test(`the ${name} window keeps Tab, and Esc closes it (part of #2273)`, async ({ page }) => {
+    await bootPopUps(page, { on: false });
+    await page.evaluate((selector) => document.querySelector(selector).click(), opener);
+    const popUp = page.getByRole('dialog', { name });
+    const isInside = () => popUp.evaluate((el) => el.contains(document.activeElement));
+    await expect(popUp).toBeVisible();
+    expect(await isInside()).toBe(true);
+    await popUp.locator(closeButton).focus();
+    await page.keyboard.press('Tab');
+    expect(await isInside()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(popUp).toBeHidden();
+  });
+}
+
+test('Esc closes the FFmpeg error log (part of #2273)', async ({ page }) => {
+  await bootFor(page, 'errorLog');
+  const popUp = await openPopUp(page, 'errorLog');
+  await page.keyboard.press('Escape');
+  await expect(popUp).toBeHidden();
+});
+
+test('a press on the dark area beside a question leaves the keyboard on its button (part of #2273)', async ({ page }) => {
+  await bootFor(page, 'question');
+  const popUp = await openPopUp(page, 'question');
+  const cancel = popUp.getByRole('button', { name: 'Cancel' });
+  await cancel.focus();
+  const corner = { x: 4, y: 200 };
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).id, corner)).toBe('themed-confirm-modal');
+  await page.mouse.click(corner.x, corner.y);
+  await expect(popUp).toBeVisible();
+  await expect(cancel).toBeFocused();
 });
 
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c), cmd);

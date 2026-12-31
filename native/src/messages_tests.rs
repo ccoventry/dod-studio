@@ -195,7 +195,7 @@ fn obs_session_messages_match_their_original_inline_text() {
 #[test]
 fn obs_log_lines_match_their_original_inline_text() {
     assert_eq!(
-        obs_profile_switched("[DoD-Studio]"),
+        obs_setup::profile_switched("[DoD-Studio]"),
         "🎬 **OBS** — switched to profile `[DoD-Studio]` (restored afterwards)."
     );
     assert_eq!(
@@ -368,7 +368,11 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         demo_split::map_read_back_as_other_maps(2, "dod_anzio", 0),
-        "map 2 (dod_anzio) read back as 0 maps; nothing more was written"
+        "map 2 (dod_anzio) read back as 0 maps; it was not saved"
+    );
+    assert_eq!(
+        demo_split::still_written(&["a.dem".into(), "b.dem".into()]),
+        " (still written: a.dem, b.dem)"
     );
     assert_eq!(player_origins::parse_failed("x"), "parse: x");
     assert_eq!(
@@ -536,6 +540,13 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
         "could not copy a to b: e"
     );
     assert_eq!(
+        [1, 3].map(source_copies::unplayed_demos_removed),
+        [
+            "🧹 **Batch ended before the game started** — removed 1 demo it had written into the game folder",
+            "🧹 **Batch ended before the game started** — removed 3 demos it had written into the game folder"
+        ]
+    );
+    assert_eq!(
         release_history::list_unreadable("e"),
         "GitHub's release list could not be read: e"
     );
@@ -561,7 +572,7 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
     );
     assert_eq!(
         viewdemo_clock::no_demo_player_times("d"),
-        "d has no demo-player times for its kills (scan it again)"
+        "the highlights of d have no clip times yet (scan it again)"
     );
     assert_eq!(
         render::source_copy_reached_codec_path(),
@@ -717,4 +728,13 @@ fn a_stop_says_how_many_held_lines_it_dropped() {
          which had not come when the batch stopped"
     );
     assert!(open_game_held_lines_dropped_at_stop(3).starts_with("[HLAE] Dropped 3 lines "));
+}
+
+/// With no decals to draw, walls stay clean: nothing is lost (#2273).
+#[test]
+fn a_decal_flush_with_no_ring_says_nothing_needs_cleaning() {
+    assert!(DECAL_FLUSH_SKIPPED_NO_RING.ends_with(
+        "The game draws no decals at that value, so there is nothing to clean between clips. \
+         Capture continues."
+    ));
 }

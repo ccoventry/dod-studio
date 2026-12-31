@@ -15,6 +15,7 @@
 import { logFrontendEvent } from './ipc_bridge.js';
 import { projectFolders } from './project_paths.js';
 import { queueProgress } from './queue_progress.js';
+import { focusableFromCode } from './dialog_focus.js';
 import { askMovedDemos, movedDemoEntry } from './moved_demos_dialog.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { isPickingPath } from './pick_path.js';
@@ -30,14 +31,11 @@ const DIALOG_POLL_MS = 200;
  *  disabled while the look runs and had already lost the focus as the list
  *  opened (a row's own is redrawn by then), or the queue once nothing is
  *  missing and the line has gone (#2420). The table is made focusable from
- *  code only when it is the one returned, so a click on it otherwise leaves
- *  the focus where it was. */
+ *  code only when it is the one returned, and only until it loses the focus. */
 function lookAgainOrQueue() {
   const lookAgain = document.querySelector('#look-again-btn');
   if (lookAgain?.isConnected && lookAgain.getClientRects().length > 0) return [lookAgain];
-  const table = document.querySelector('#master-demo-table');
-  if (table) table.tabIndex = -1;
-  return [table];
+  return [focusableFromCode(document.querySelector('#master-demo-table'))];
 }
 
 const nameOf = (demo) => demo.name || fileNameOf(demo.path);
@@ -134,7 +132,7 @@ export function createMissingDemosLook({
   // Offers the files found for `rows`, once no other dialog is open. Resolves
   // `{ held, used }`: whether a batch kept it from asking, and the rows
   // pointed at their file. Says which of the chosen files couldn't be used.
-  async function offer(rows, texts) {
+  async function offer(rows, texts, use) {
     const nothing = { held: false, used: [] };
     let open;
     for (;;) {
@@ -153,7 +151,7 @@ export function createMissingDemosLook({
     const chosen = await ask(open.map((d) => movedDemoEntry(d.path, d.foundAt)), { ...texts(open.length), returnTo: lookAgainOrQueue });
     logFrontendEvent(S.answerLog(chosen.length, open.length));
     if (chosen.length === 0) return nothing;
-    const done = await projectDemos.relocateFound(chosen.map((i) => open[i]));
+    const done = await projectDemos.relocateFound(chosen.map((i) => open[i]), use);
     if (!done) toastToRead(S.FOUND_CHECK_FAILED, 'error');
     if (done?.gone.length > 0) toastToRead(STRINGS.MAIN.foundCopiesGoneToast(done.gone), 'warning');
     return { held: false, used: done?.used ?? [] };
@@ -261,8 +259,9 @@ export function createMissingDemosLook({
    * new one) and matched: looks for the other missing demos near it and
    * offers those found, or says why it didn't look. Resolves once the offer is answered, so a caller
    * asking about one missing demo after another (Review) sees the answer.
+   * `use`: demo_in_use.js's options, as the located demo's.
    */
-  async function offerOthers({ from, to }) {
+  async function offerOthers({ from, to }, use) {
     located = { demo: getDemos().find((d) => d.path === to), from, to };
     const others = getDemos().filter((d) => d.missing && d.file_key);
     if (others.length === 0) return;
@@ -292,7 +291,7 @@ export function createMissingDemosLook({
       }
       const { used } = await offer(found, (n) => ({
         title: S.OTHERS_TITLE, message: S.othersMessage(n, fileNameOf(to)), cancelLabel: S.OTHERS_CANCEL,
-      }));
+      }), use);
       if (used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(used.length), 'success');
       sayInCloud(unfound.filter((m) => m.online_only).map((m) => m.demo));
       const damaged = unfound.filter((m) => m.ends_differ).length;

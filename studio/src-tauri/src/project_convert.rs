@@ -76,11 +76,7 @@ pub fn convert(path: &Path) -> Result<PathBuf, String> {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             already_there(&target)
         } else {
-            format!(
-                "Could not rename {} to {}: {e}",
-                path.display(),
-                target.display()
-            )
+            crate::messages::project_convert::could_not_rename(path.display(), target.display(), e)
         }
     })?;
     native::log_markdown(&crate::messages::settings::project_switched(
@@ -91,10 +87,7 @@ pub fn convert(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn already_there(target: &Path) -> String {
-    format!(
-        "{} already exists, so the project stays as .json",
-        target.display()
-    )
+    crate::messages::project_convert::already_there(target.display())
 }
 
 /// `std::fs::rename` replaces an existing file on Windows; this doesn't.

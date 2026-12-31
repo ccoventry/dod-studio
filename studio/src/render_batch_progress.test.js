@@ -41,6 +41,9 @@ describe('scanEndLine', () => {
     expect(scanEndLine({ total: 1, added: 1, refreshed: 0 }, 300)).toBe('Found 1 take (1 new) in 0.3 s');
     expect(scanEndLine({ total: 4, added: 1, refreshed: 2, gone: 1, gone_queued: 1 }, 1000))
       .toBe('Found 4 takes (1 new, 2 refreshed, 1 gone (1 was queued)) in 1.0 s');
+    expect(scanEndLine({ total: 4, added: 1, recording: 1 }, 1000)).toBe('Found 4 takes (1 new, 1 still being captured) in 1.0 s');
+    expect(scanEndLine({ total: 0, recording: 1 }, 1000)).toBe('Found 0 takes (1 still being captured) in 1.0 s');
+    expect(scanEndLine({ total: 0, out_of_reach: 1 }, 1000)).toBe("Found 0 takes (1 kept (its drive isn't connected)) in 1.0 s");
     expect(scanEndLine({ total: 0 }, 800)).toBe('Found no takes in 0.8 s');
   });
 });

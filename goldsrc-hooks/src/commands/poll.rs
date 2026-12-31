@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use super::*;
 use crate::engine::{self};
+use crate::plural::{counted, plural};
 use crate::{
     anim_fix, crosshair, demo_list_folders, demo_other_drives, ex_interp, hand_signals, hudelement,
     overview_map, scoreboard, spectator_crosshair, spectator_eye, spectator_target, texture_hires,
@@ -224,7 +225,8 @@ fn poll_overviewmap() {
             OVERVIEWMAP_COMPLAINED.store(false, Ordering::Relaxed);
             unsafe {
                 crate::debug::report(&format!(
-                    "commands: {OVERVIEWMAP_NAME} re-applied {written} field(s) -- VidInit had recomputed them"
+                    "commands: {OVERVIEWMAP_NAME} re-applied {} -- VidInit had recomputed them",
+                    counted(written, "field", "fields")
                 ))
             };
         }
@@ -252,7 +254,8 @@ fn poll_hudelements() {
             HUDELEMENT_COMPLAINED.store(false, Ordering::Relaxed);
             unsafe {
                 crate::debug::report(&format!(
-                    "commands: hudelement wrote {written} vftable slot(s) -- {}",
+                    "commands: hudelement wrote {written} vftable {} -- {}",
+                    plural(written, "slot", "slots"),
                     hudelement::status()
                 ))
             };
@@ -410,7 +413,7 @@ pub fn poll() {
     // ds_hud_hide_plugin_text: one hw.dll call, byte-checked each frame.
     crate::plugin_text::poll();
     // Keeps the ShowMenu handler prepended and the voice and command menus
-    // hidden while ds_hud_hide_voice_menus is on, and every other menu while
+    // hidden while ds_hud_hide_command_menus is on, and every other menu while
     // ds_hud_hide_plugin_text is (after plugin_text::poll, which it reads).
     crate::voice_menus::poll();
     // With ds_hud_hints_follow_ah 1 the hint box follows _ah in demo

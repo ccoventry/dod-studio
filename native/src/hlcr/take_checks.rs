@@ -40,7 +40,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hlcr::take_frames::{self, SourceStamp, StreamMedia};
+use crate::hlcr::take_frames::{self, SourceStamp, StreamMedia, sequence_pattern};
 use crate::hlcr::take_plan::{self, TakePlan};
 
 /// The checks' results, beside the stream's pictures.
@@ -386,7 +386,7 @@ pub fn sequence_input(files: &[PathBuf], fps: f64) -> Option<PictureInput> {
         return None;
     }
     Some(PictureInput::Sequence {
-        pattern: first.with_file_name(format!("%0{}d.{ext}", stem.len())),
+        pattern: sequence_pattern(&first.parent()?.to_string_lossy(), stem.len(), ext).into(),
         start: stem.parse().ok()?,
         fps,
     })

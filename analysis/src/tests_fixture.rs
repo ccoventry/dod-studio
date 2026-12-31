@@ -186,7 +186,16 @@ const EXPECTED_HIGHLIGHTS: [(&str, usize); 4] = [
 
 #[test]
 fn optimized_matches_unoptimized() {
-    crate::tests::assert_optimized_matches_unoptimized(&fixture());
+    crate::tests::assert_optimized_matches_unoptimized(&fixture()).unwrap();
+}
+
+/// So a folder run can skip it and go on (#2140).
+#[test]
+fn a_demo_that_does_not_parse_is_an_error_not_a_panic() {
+    let mut demo = fixture();
+    demo[540..544].copy_from_slice(&i32::MAX.to_le_bytes());
+    let why = crate::tests::assert_optimized_matches_unoptimized(&demo).unwrap_err();
+    assert!(why.contains("cannot parse demo"), "{why}");
 }
 
 #[test]
@@ -597,6 +606,29 @@ fn the_recorders_kills_carry_their_shot() {
     assert!(others.iter().all(|k| k.shot.is_none()));
     // No scope on a Garand, a Colt, a knife or a grenade.
     assert!(own.iter().all(|k| k.shot.unwrap().zoomed == Some(false)));
+    // How the view turned into each, in demo order: degrees over 0.25 s and
+    // over 0.6 s, and the peak. Worked out from the demo's own bytes by a
+    // separate script. The second is a flick.
+    let turns: Vec<_> = own
+        .iter()
+        .map(|k| k.shot.unwrap().turn.unwrap())
+        .map(|turn| [turn.degrees, turn.degrees_longer, turn.peak])
+        .collect();
+    let expected = [
+        [1.3, 4.4, 61.4],
+        [45.9, 49.5, 249.1],
+        [5.0, 6.4, 38.5],
+        [4.4, 4.5, 46.3],
+        [0.1, 1.1, 1.8],
+        [1.7, 4.9, 29.0],
+        [2.3, 2.9, 18.5],
+        [6.0, 7.7, 35.0],
+    ];
+    assert_eq!(turns.len(), expected.len(), "{turns:?}");
+    for (got, want) in turns.iter().zip(expected) {
+        let close = got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.15);
+        assert!(close, "{got:?} for {want:?}");
+    }
     // Seconds the gun was quiet before and after the round that killed, as
     // the demo's `CurWeapon` messages time them, by gun kill in demo order.
     let quiet: Vec<_> = own
@@ -713,5 +745,57 @@ fn distance_walked_follows_the_recorders_team_and_what_the_recorder_saw() {
         if p.team != recorder.team {
             assert!(t.seconds < recorder.travel.seconds, "{}: {t:?}", p.name);
         }
+    }
+}
+
+/// The recorder joined at 43.7 s of the server's clock and recorded from
+/// about 303.5 s, so the replayed first round's own start isn't in the demo.
+#[test]
+fn rounds_start_no_earlier_than_the_recording() {
+    let ends_at_zero = Analysis::try_from_bytes(&with_closing_frame_at_zero(fixture())).unwrap();
+    assert_eq!(
+        ends_at_zero.state.current_time.real_offset.as_secs(),
+        0,
+        "the closing frame is the last time read"
+    );
+    for state in [&analysis().state, &ends_at_zero.state] {
+        check_round_spans(state);
+    }
+}
+
+/// `bytes` with its last frame stamped 0 s, as repairs from before #2368 end.
+fn with_closing_frame_at_zero(mut bytes: Vec<u8>) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let closing = i32_at(playback + 84) + i32_at(playback + 88) - 9;
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[closing + 1..closing + 5].copy_from_slice(&0f32.to_le_bytes());
+    bytes
+}
+
+fn check_round_spans(state: &AnalyzerState) {
+    let began = state.recording_began();
+    let spans: Vec<[f64; 2]> = state
+        .rounds
+        .iter()
+        .filter_map(|round| match round {
+            Round::Completed {
+                start_time,
+                end_time,
+                ..
+            } => {
+                let (start, length) = clock_span(start_time, end_time, began);
+                Some([start.as_secs_f64(), length.as_secs_f64()])
+            }
+            _ => None,
+        })
+        .collect();
+    let expected = [[303.5, 295.5], [604.0, 8.2]];
+    assert_eq!(spans.len(), expected.len(), "{spans:?}");
+    for (span, expected) in spans.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((span - expected).abs() < 0.1, "{spans:?}");
     }
 }

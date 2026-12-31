@@ -323,7 +323,8 @@ pub struct GameHandoff {
     ready: Ready,
     started: Instant,
     answered: Option<(u32, Instant)>,
-    /// When the start lines went.
+    /// When the start lines went: just before they were written, so what the
+    /// game answers them with is never read earlier.
     sent: Option<Instant>,
 }
 
@@ -495,6 +496,18 @@ impl GameHandoff {
         }
     }
 
+    /// When the start lines went, once they have.
+    pub fn sent_at(&self) -> Option<Instant> {
+        self.sent
+    }
+
+    /// Whether the start lines had gone when `marker` was read: one read
+    /// earlier can't be the game's answer to them, only an earlier batch's
+    /// line that a source without the echo let go ([`Self::sort`]).
+    pub fn read_after_start(&self, marker: &Marker) -> bool {
+        self.sent.is_some_and(|sent| marker.at >= sent)
+    }
+
     /// Whether the start waits on the game's echo, which the caller looks
     /// for more often than its usual pass.
     pub fn waits_on_echo(&self) -> bool {
@@ -557,15 +570,19 @@ impl GameHandoff {
             if !self.ready_since(at) {
                 return Handoff::Waiting;
             }
+            // Taken before the send: the game can answer before it returns,
+            // and an answer read "before" the start would pass for an earlier
+            // batch's ([`Self::read_after_start`]).
+            let sending = Instant::now();
             return match send_console_commands(pid, &self.lines) {
                 Ok(Sent::Delivered) => {
-                    self.sent = Some(Instant::now());
+                    self.sent = Some(sending);
                     Handoff::JustSent(pid)
                 }
-                Ok(Sent::NotListening) => Handoff::Failed(format!(
-                    "the game (PID {pid}) stopped taking commands before the batch could start"
-                )),
-                Err(e) => Handoff::Failed(format!("could not start the batch in the game: {e}")),
+                Ok(Sent::NotListening) => {
+                    Handoff::Failed(crate::messages::game_start::stopped_taking_commands(pid))
+                }
+                Err(e) => Handoff::Failed(crate::messages::game_start::batch_not_sent(e)),
             };
         }
         for &pid in game_pids {
@@ -577,10 +594,8 @@ impl GameHandoff {
             }
         }
         if self.started.elapsed() > PIPE_WAIT {
-            return Handoff::Failed(format!(
-                "the game never opened its command pipe in {} s, so the batch could not start. \
-                 Is the DoD Studio hook DLL turned on?",
-                PIPE_WAIT.as_secs()
+            return Handoff::Failed(crate::messages::game_start::pipe_never_opened(
+                PIPE_WAIT.as_secs(),
             ));
         }
         Handoff::Waiting

@@ -54,6 +54,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::scan;
 use crate::setting::Setting;
 
@@ -270,7 +271,8 @@ pub fn poll() {
         if !NO_FREE_LOGGED.swap(true, Ordering::Relaxed) {
             unsafe {
                 crate::debug::report(&format!(
-                    "env_models: {count} map model(s) have no carrier and CClientEnvModel::Think made none: the game had no temp entity free; trying again each frame"
+                    "env_models: {count} map {} no carrier and CClientEnvModel::Think made none: the game had no temp entity free; trying again each frame",
+                    plural(count, "model has", "models have")
                 ))
             };
         }
@@ -280,7 +282,9 @@ pub fn poll() {
     if created <= LOG_LINES {
         unsafe {
             crate::debug::report(&format!(
-                "env_models: {count} map model(s) had no carrier to draw them (a demo played as HLTV); CClientEnvModel::Think made one ({created} so far)"
+                "env_models: {count} map {} had no carrier to draw {} (a demo played as HLTV); CClientEnvModel::Think made one ({created} so far)",
+                plural(count, "model", "models"),
+                plural(count, "it", "them")
             ))
         };
     }
@@ -291,7 +295,7 @@ pub fn status_line() -> Option<String> {
     let created = CREATED.load(Ordering::Relaxed);
     (created > 0).then(|| {
         format!(
-            "map models fix: the map's models drawn again in a demo played as HLTV, {created} time(s) this session"
+            "map models fix: the map's models drawn again in a demo played as HLTV, {} this session", counted(created, "time", "times")
         )
     })
 }

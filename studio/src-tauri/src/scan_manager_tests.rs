@@ -194,59 +194,6 @@ fn list_rel(root: &Path, dirs: &[PathBuf], subfolders: bool) -> (Vec<String>, Li
 }
 
 #[test]
-fn test_made_demos_are_left_out_and_counted_and_a_players_split_stays() {
-    let scratch = Scratch::new("list_test_demos");
-    let root = drive_like(&scratch);
-    std::fs::create_dir_all(root.join("games/dod/dstest")).unwrap();
-    for f in [
-        "dstest_a.dem",
-        "games/dod/dstest/c.dem",
-        "games/dod/a_split1_anzio.dem",
-        "games/dod/recovered_m1_h2_v1.dem",
-        "games/dod/a (1).dem",
-    ] {
-        std::fs::write(root.join(f), b"").unwrap();
-    }
-    let (found, listing) = list_rel(&root, std::slice::from_ref(&root), true);
-    assert_eq!(
-        found,
-        [
-            "b.dem",
-            "games/dod/a (1).dem",
-            "games/dod/a.dem",
-            "games/dod/a_split1_anzio.dem",
-            "games/dod/recovered_m1_h2_v1.dem",
-        ]
-    );
-    assert_eq!(listing.test_demos, 2);
-
-    // The test folder picked itself: its demos are listed.
-    let picked = root.join("games/dod/dstest");
-    let (found, listing) = list_rel(&root, std::slice::from_ref(&picked), true);
-    assert_eq!(found, ["games/dod/dstest/c.dem"]);
-    assert_eq!(listing.test_demos, 0);
-}
-
-#[test]
-fn a_test_made_demo_picked_by_hand_is_not_left_out() {
-    // Picked files are in the list before the folders are walked.
-    let scratch = Scratch::new("list_picked_test_demo");
-    let root = drive_like(&scratch);
-    let picked = root.join("dstest_a.dem");
-    std::fs::write(&picked, b"").unwrap();
-    let mut list = vec![picked.clone()];
-    let listing = list_scan_demos(&[], true, &mut list, &|| false, &mut |_, _| {});
-    assert_eq!(list, std::slice::from_ref(&picked));
-    assert_eq!(listing.test_demos, 0);
-
-    // Dropped together with its folder: added, so not counted as left out.
-    let folder = std::slice::from_ref(&root);
-    let listing = list_scan_demos(folder, true, &mut list, &|| false, &mut |_, _| {});
-    assert!(list.contains(&picked));
-    assert_eq!(listing.test_demos, 0);
-}
-
-#[test]
 fn without_subfolders_only_the_folders_own_demos_are_listed() {
     let scratch = Scratch::new("list_no_subfolders");
     let root = drive_like(&scratch);
@@ -266,6 +213,20 @@ fn an_upper_case_dem_is_listed() {
     std::fs::write(root.join("Final.Dem"), b"").unwrap();
     let (demos, _) = list_rel(&root, std::slice::from_ref(&root), true);
     assert_eq!(demos, ["Final.Dem", "sub/MATCH.DEM"]);
+}
+
+/// A player's demo can have any name, so none is told apart by it (#2135).
+#[test]
+fn no_name_or_folder_keeps_a_demo_out_of_the_list() {
+    let scratch = Scratch::new("list_any_name");
+    let root = scratch.path().to_path_buf();
+    std::fs::create_dir_all(root.join("dstest")).unwrap();
+    let names = ["a_split1_anzio.dem", "dstest/b.dem", "dstest_c.dem"];
+    for name in names {
+        std::fs::write(root.join(name), b"").unwrap();
+    }
+    let (demos, _) = list_rel(&root, std::slice::from_ref(&root), true);
+    assert_eq!(demos, names);
 }
 
 #[test]
@@ -370,6 +331,7 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     let sorted = skip_known(
         vec![a, b.clone(), c.clone()],
         &known,
+        &mut read_whole(&scratch),
         &|| false,
         &mut |done, total| reported.push((done, total)),
     )
@@ -384,6 +346,11 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     assert!(sorted.copies.is_empty());
     // Another size, which the analyzer cache tells by itself.
     assert!(sorted.replaced.is_empty());
+}
+
+/// The memory of whole demos read, in `scratch`.
+fn read_whole(scratch: &Scratch) -> WholeFiles<'static> {
+    WholeFiles::new(scratch.path().join("audit_keys.json"), &|| false)
 }
 
 /// #1972: a copy damaged after its start put over a queued demo is scanned
@@ -413,6 +380,7 @@ fn a_queued_demos_end_is_compared_or_filled_in() {
         skip_known(
             vec![a.clone()],
             std::slice::from_ref(known),
+            &mut read_whole(&scratch),
             &|| false,
             &mut |_, _| {},
         )
@@ -433,6 +401,113 @@ fn a_queued_demos_end_is_compared_or_filled_in() {
     assert_eq!(sorted.replaced, vec![a.clone()]);
 }
 
+/// A copy damaged in its middle has the size, start and end of the whole demo
+/// (#1584). It is scanned beside it, and the page hears that it is no copy,
+/// where a true one of either is skipped.
+#[test]
+fn a_copy_damaged_in_its_middle_is_scanned_and_said_to_differ() {
+    let scratch = Scratch::new("skip_damaged_middle");
+    let bytes = vec![7u8; 400_000];
+    let mut damaged = bytes.clone();
+    damaged[150_000..200_000].fill(0);
+    let demo = |name: &str, bytes: &[u8]| {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let (whole, stick) = (demo("whole.dem", &bytes), demo("stick.dem", &damaged));
+    let (again, stick_again) = (demo("again.dem", &bytes), demo("stick 2.dem", &damaged));
+    let row = queued_row(KnownDemo {
+        cut_off: false,
+        path: whole.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&whole).unwrap(),
+        file_tail: DemoEnd::of(&whole).map(|end| end.text().to_owned()),
+    });
+    let sorted = skip_known(
+        vec![again.clone(), stick_again.clone(), stick.clone()],
+        &[row],
+        &mut read_whole(&scratch),
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(sorted.to_scan, vec![stick.clone()]);
+    let mut copies: Vec<_> = sorted
+        .copies
+        .iter()
+        .map(|c| (PathBuf::from(&c.path), PathBuf::from(&c.same_as), c.queued))
+        .collect();
+    copies.sort();
+    assert_eq!(
+        copies,
+        [
+            (again.clone(), whole.clone(), true),
+            (stick_again, stick.clone(), false)
+        ]
+    );
+    let mut differing: Vec<_> = sorted
+        .differing
+        .iter()
+        .map(|d| (PathBuf::from(&d.path), PathBuf::from(&d.other)))
+        .collect();
+    differing.sort();
+    assert_eq!(differing, [(stick.clone(), again), (stick, whole)]);
+    let holds = |d: &DifferingDemos| (d.path_holds.clone(), d.other_holds.clone());
+    let [first, second] = &sorted.differing[..] else {
+        panic!("two pairs");
+    };
+    assert_eq!(holds(first), holds(second));
+    assert_ne!(first.path_holds, first.other_holds);
+}
+
+/// A row that an older Studio scanned, with no saved end, is left to the page,
+/// which hears that the whole demo isn't a copy of the damaged one.
+#[test]
+fn a_whole_demo_is_said_to_differ_from_an_old_row_of_a_damaged_one() {
+    let scratch = Scratch::new("skip_old_row");
+    let bytes = vec![7u8; 400_000];
+    let mut damaged = bytes.clone();
+    damaged[150_000..200_000].fill(0);
+    let (whole, stick) = (
+        scratch.path().join("whole.dem"),
+        scratch.path().join("stick.dem"),
+    );
+    std::fs::write(&whole, &bytes).unwrap();
+    std::fs::write(&stick, &damaged).unwrap();
+    let row = QueuedDemo {
+        outdated: true,
+        ..queued_row(KnownDemo {
+            cut_off: false,
+            path: stick.to_string_lossy().into_owned(),
+            file_key: demo_file_key(&stick).unwrap(),
+            file_tail: None,
+        })
+    };
+    // Its own file is scanned again too, or isn't.
+    for list in [
+        vec![whole.clone()],
+        vec![whole.clone(), stick.clone()],
+        vec![stick.clone(), whole.clone()],
+    ] {
+        let sorted = skip_known(
+            list,
+            std::slice::from_ref(&row),
+            &mut read_whole(&scratch),
+            &|| false,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert!(sorted.copies.is_empty());
+        let [pair] = &sorted.differing[..] else {
+            panic!("said once");
+        };
+        assert_eq!(
+            (Path::new(&pair.path), Path::new(&pair.other)),
+            (whole.as_path(), stick.as_path())
+        );
+    }
+}
+
 /// Cancel during the "checking which demos are already queued" step ends it
 /// at the file where the stop was asked, not after the whole folder (#1992):
 /// the step returns nothing and no further file is keyed.
@@ -447,9 +522,13 @@ fn cancel_stops_keying_at_the_file_it_was_asked_on() {
         })
         .collect();
     let keyed = std::cell::Cell::new(0u32);
-    let out = skip_known(files, &[], &|| keyed.get() >= 3, &mut |done, _| {
-        keyed.set(done)
-    });
+    let out = skip_known(
+        files,
+        &[],
+        &mut read_whole(&scratch),
+        &|| keyed.get() >= 3,
+        &mut |done, _| keyed.set(done),
+    );
     assert!(out.is_none());
     assert_eq!(keyed.get(), 3, "no file past the stop is keyed");
 }
@@ -485,6 +564,7 @@ fn identical_copies_are_skipped_before_parsing() {
             queued.clone(),
         ],
         &known,
+        &mut read_whole(&scratch),
         &|| false,
         &mut |_, _| {},
     )
@@ -665,6 +745,7 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     let sorted = skip_known(
         vec![copy.clone(), demo.clone()],
         &known.map(queued_row),
+        &mut read_whole(&scratch),
         &|| false,
         &mut |_, _| {},
     )
@@ -701,6 +782,7 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     let sorted = skip_known(
         vec![demo.clone(), kept.clone(), lone.clone()],
         &[],
+        &mut read_whole(&scratch),
         &|| false,
         &mut |_, _| {},
     )
@@ -758,7 +840,8 @@ fn a_whole_demo_beside_its_cut_off_copy(end_saved: bool) {
     };
     let scan = |paths: &[&PathBuf], known: &[QueuedDemo]| {
         let paths = paths.iter().map(|p| p.to_path_buf()).collect();
-        let sorted = skip_known(paths, known, &|| false, &mut |_, _| {}).unwrap();
+        let mut whole = read_whole(&scratch);
+        let sorted = skip_known(paths, known, &mut whole, &|| false, &mut |_, _| {}).unwrap();
         let copies: Vec<_> = sorted
             .copies
             .into_iter()

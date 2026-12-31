@@ -91,7 +91,7 @@
 //!   `docs/goldsrc_scoreboard.md`.
 //! - `voice`: the `ds_sound_mute_voice_commands` cvar -- silence "fire in the
 //!   hole!" and the rest, without overwriting the game's own `.wav` files.
-//! - `voice_menus`: the `ds_hud_hide_voice_menus` cvar -- hide the
+//! - `voice_menus`: the `ds_hud_hide_command_menus` cvar -- hide the
 //!   numbered voice-command menus and the hand-signal command menu a POV
 //!   demo's player opened; and the menu half of `ds_hud_hide_plugin_text`,
 //!   every other `ShowMenu` menu (#342).
@@ -272,6 +272,9 @@
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
 //! - `map_model_guard`: leave out a map model that isn't loaded, which crashes
 //!   the game in `client.dll` where DoD draws the map's models (issue #1495).
+//! - `map_name_guard`: answer the spectator panel's question for the map's
+//!   name with no map loaded, which crashes the game in `client.dll` when a
+//!   demo ends by itself (issue #1965).
 //! - `hud_sprite_guard`: skip a HUD sprite the game has already unloaded,
 //!   which crashes it when a demo loads while an objective icon shows (issue
 //!   #2480).
@@ -438,6 +441,7 @@ mod map_cfgs;
 mod map_file_leak;
 mod map_light;
 mod map_model_guard;
+mod map_name_guard;
 mod map_old_build;
 mod map_sounds;
 mod map_text;
@@ -477,6 +481,7 @@ mod player_names;
 mod player_overrides;
 mod player_table;
 mod plugin_text;
+mod plural;
 mod pmove_guard;
 mod position;
 mod pov_crosshair_gap;
@@ -490,6 +495,7 @@ mod review_ask;
 mod review_form;
 mod review_header;
 mod review_in_player;
+mod review_key_places;
 mod review_keys;
 mod review_load;
 mod review_lock;
@@ -686,6 +692,11 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         Ordering::Relaxed,
     );
     // A crash fix, so on unless asked not to.
+    map_name_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_MAP_NAME_GUARD", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix, so on unless asked not to.
     pmove_guard::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_PMOVE_GUARD", true),
         Ordering::Relaxed,
@@ -824,6 +835,9 @@ fn install_fixes() {
     // Before any map loads; looks at the code itself, so a reloaded
     // client.dll gets it again.
     map_model_guard::install();
+    // Before any map loads; asks the entry itself, so a reloaded client.dll
+    // gets it again.
+    map_name_guard::install();
     // Before any map loads, so before the first demo's InitHUD.
     pmove_guard::install();
     // Before any map loads, so before the first HUD sprite is uploaded.

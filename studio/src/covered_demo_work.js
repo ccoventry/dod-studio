@@ -18,6 +18,10 @@
 //   included, unless the staying highlight's range was narrowed: that one
 //   stays, and the status stands, as when a captured highlight's range is
 //   changed in Highlight Details.
+//
+// Two leaving copies can have different marks for a staying highlight that has
+// none. Neither is then the answer: it stays without a mark, and without their
+// ticks, so Review asks about it (differingMarks, the owner's call on #1590).
 
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { CURATION, isRangeModified, isSkipped, setCuration, setVerifiedStatus, streakUid } from './take_index.js';
@@ -33,7 +37,7 @@ export const WORK = Object.freeze({
 const CLIP_STATUSES = [HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.RENDERED];
 const hasClip = (streak) => CLIP_STATUSES.includes(streak.status);
 /** Set by a capture or render that found the clip on disk, not by hand. */
-const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
+export const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
 
 function hasStatus(streak) {
   return (streak.status !== undefined && streak.status !== HIGHLIGHT_STATUS.NONE) || streak.statusByHand === true;
@@ -123,16 +127,17 @@ function moveNote(from, to) {
  * or Rendered, the kills its clip has in `to`'s numbers (`{ start, end }`,
  * else null) and whether `to`'s Kill Range is now another (`clipDiffers`): the
  * take moves whatever the status did. The caller redraws `to`, whose Kill
- * Range may have changed.
+ * Range may have changed. `unanswered`: the leaving copies' marks differ
+ * (differingMarks), so no mark moves, nor the tick of a marked one.
  */
-export function moveWork(from, to, at) {
+export function moveWork(from, to, at, { unanswered = false } = {}) {
   const overruled = hasStatus(to) && statusMoves(from, to)
     ? { status: to.status ?? HIGHLIGHT_STATUS.NONE, byHand: to.statusByHand === true } : null;
   const clip = hasClip(from) ? rangeIn(from, at) : null;
   // The range before the status: a status moved here came with its range.
   const parts = [
-    moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
-    moveStatus(from, to), moveTick(from, to), moveNote(from, to),
+    !unanswered && moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
+    moveStatus(from, to), !(unanswered && from.curation) && moveTick(from, to), moveNote(from, to),
   ].filter(Boolean);
   return {
     moved: parts.filter((p) => p.moved).map((p) => p.moved),
@@ -148,20 +153,62 @@ export function moveWork(from, to, at) {
  * the saved Review marks as its demo was added: the project's own work wins
  * over those, which can be older, and they fill in only what it leaves
  * empty. Also returns `gaveWay`: null, or `{ parts, saved }`, the saved parts
- * that were dropped and the highlight as it was saved.
+ * that were dropped and the highlight as it was saved. An `unanswered`
+ * highlight (moveWork's) loses its saved mark too: the project's are newer.
  */
-export function moveWorkOverSaved(from, to, at) {
+export function moveWorkOverSaved(from, to, at, { unanswered = false } = {}) {
   const { kills, curation, notes, start_index, end_index } = to;
   const saved = { kills, curation, notes, start_index, end_index };
   setCuration(to, '');
   delete to.notes;
   to.start_index = 0;
   to.end_index = lastKill(to);
-  const result = moveWork(from, to, at);
+  const result = moveWork(from, to, at, { unanswered });
   const ownNote = to.notes?.trim();
-  const parts = moveWork({ ...saved, notes: ownNote ? '' : notes }, to, 0).behind;
+  const parts = moveWork({ ...saved, notes: ownNote ? '' : notes }, to, 0, { unanswered }).behind;
+  if (unanswered && curation) parts.unshift(WORK.MARK);
   if (ownNote && notes?.trim() && notes.trim() !== ownNote) parts.push(WORK.NOTE);
   return { ...result, gaveWay: parts.length > 0 ? { parts, saved } : null };
+}
+
+/** The fields that hold a highlight's work. */
+const WORK_FIELDS = ['curation', 'notes', 'start_index', 'end_index', 'clipName', 'status', 'statusByHand', 'selected'];
+
+/**
+ * moveWork with `from`'s work winning over `to`'s own, which only fills in
+ * what `from` lacks: the same rules, the other way round (the notes are
+ * joined, and a status a capture or render set on `to` still stands over one
+ * set by hand). `behind` are then the parts of `to`'s own that gave way,
+ * `overruled` is `from`'s status when `to`'s stood, `clip` and `clipDiffers`
+ * are of `to`'s own clip, and `own` is `to` as it was.
+ */
+export function moveWorkWinning(from, to, at) {
+  const own = { ...to };
+  const { start, end } = rangeIn(from, at);
+  const both = { ...from, kills: to.kills, start_index: start, end_index: end };
+  const { behind, overruled, clip, clipDiffers } = moveWork(own, both, 0);
+  WORK_FIELDS.forEach((field) => {
+    if (both[field] === undefined) delete to[field];
+    else to[field] = both[field];
+  });
+  return { behind, overruled, clip, clipDiffers, own };
+}
+
+/**
+ * The staying highlights left without an answer because the copies leaving
+ * for them were marked differently: each -> `[{ demo, mark }]`, in `plans`'
+ * order. `plans` are findCoveredDemos'. `hasOwnMark(move, demo)` whether the
+ * staying highlight has a mark that wins over theirs, `counts(move, demo)`
+ * whether a leaving highlight's mark is the project's own.
+ */
+export function differingMarks(plans, { hasOwnMark, counts }) {
+  const marks = new Map();
+  plans.forEach(({ demo, moves }) => moves.forEach((move) => {
+    if (!move.from.curation || hasOwnMark(move, demo) || !counts(move, demo)) return;
+    if (!marks.has(move.to)) marks.set(move.to, []);
+    marks.get(move.to).push({ demo, mark: move.from.curation });
+  }));
+  return new Map([...marks].filter(([, given]) => new Set(given.map((g) => g.mark)).size > 1));
 }
 
 /**

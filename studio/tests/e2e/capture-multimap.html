@@ -48,7 +48,10 @@
       refreshQueue: () => {},
       pickedDemosPresent: async () => true,
     });
-    initCaptureUI(() => window.__state, () => {}, () => {}, () => null, () => {}, captureDemosReady);
+    // How often the page was told that the project changed, and the takes it holds.
+    window.__projectChanges = 0;
+    window.__takeIndex = {};
+    initCaptureUI(() => window.__state, () => {}, () => { window.__projectChanges += 1; }, () => window.__takeIndex, () => {}, captureDemosReady);
     window.__harnessReady = true;
   </script>
 </body>

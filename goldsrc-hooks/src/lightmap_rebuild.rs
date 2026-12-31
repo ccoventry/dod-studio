@@ -85,6 +85,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::hw_call_site::{Build, CallSite, call_bytes};
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::scan;
 use crate::setting::Setting;
 
@@ -339,8 +340,9 @@ pub fn poll() {
     if LOGGED_LEFT.swap(left, Ordering::Relaxed) != left {
         unsafe {
             crate::debug::report(&format!(
-                "lightmap_rebuild: the first gamma check after a map load left the map as built ({} 0, as the stock engine does; {left} time(s) so far)",
-                crate::lightmap_gamma::NAME
+                "lightmap_rebuild: the first gamma check after a map load left the map as built ({} 0, as the stock engine does; {} so far)",
+                crate::lightmap_gamma::NAME,
+                counted(left, "time", "times")
             ))
         };
     }
@@ -352,7 +354,8 @@ pub fn poll() {
     LOGGED.store(now, Ordering::Relaxed);
     unsafe {
         crate::debug::report(&format!(
-            "lightmap_rebuild: a gamma change rebuilt the lightmaps ({now} time(s) so far) (#662)"
+            "lightmap_rebuild: a gamma change rebuilt the lightmaps ({} so far) (#662)",
+            counted(now, "time", "times")
         ))
     };
 }
@@ -361,16 +364,17 @@ pub fn poll() {
 pub fn status_line() -> Option<String> {
     PREPARED.load(Ordering::Relaxed).then(|| {
         format!(
-            "gamma relights the map ({NAME}): {}{}, {} rebuild(s), {} change(s) with no map loaded, {} first check(s) after a map load left stock ({} 0)",
+            "gamma relights the map ({NAME}): {}{}, {}, {} with no map loaded, {} first {} after a map load left stock ({} 0)",
             if SETTING.on() { "on" } else { "off" },
             if INSTALLED.load(Ordering::Relaxed) {
                 ""
             } else {
                 " (calls not written yet: stock engine)"
             },
-            REBUILT.load(Ordering::Relaxed),
-            NO_MAP.load(Ordering::Relaxed),
+            counted(REBUILT.load(Ordering::Relaxed), "rebuild", "rebuilds"),
+            counted(NO_MAP.load(Ordering::Relaxed), "change", "changes"),
             LEFT_STOCK.load(Ordering::Relaxed),
+            plural(LEFT_STOCK.load(Ordering::Relaxed), "check", "checks"),
             crate::lightmap_gamma::NAME
         )
     })

@@ -1,36 +1,41 @@
 import { describe, it, expect } from 'vitest';
-import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
+import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard, countText } from './page_shell_logic.js';
 
 const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'].map((nav) => ({ nav, label: nav }));
 const ids = (group) => group.pages.map((p) => p.id);
+const pageCalled = ({ groups }, id) => groups.flatMap((g) => g.pages).find((p) => p.id === id);
 
 describe('shellPages', () => {
   it('lists every page in its group, with Help and Settings at the foot', () => {
     const { groups, foot } = shellPages(TABS);
-    expect(groups.map((g) => g.label)).toEqual(['Studio', 'Studio tools', 'Tools']);
+    expect(groups.map((g) => g.label)).toEqual(['Studio', 'Tools']);
     expect(groups.map(ids)).toEqual([
-      ['demos', 'clips', 'blender'],
-      ['players', 'map-lighting', 'hd-textures'],
-      ['analyzer', 'auditor', 'overviews'],
+      ['demos', 'clips'],
+      ['blender', 'players', 'hd-textures', 'analyzer', 'auditor', 'overviews'],
     ]);
     expect(foot.map((p) => p.id)).toEqual(['help', 'settings']);
   });
 
   it('puts a top tab it does not know at the end of Tools under its own name, and only there', () => {
     const { groups } = shellPages([...TABS, { nav: 'commands', label: 'Commands' }]);
-    const tools = groups[2].pages;
-    expect(tools.map((p) => p.id)).toEqual(['analyzer', 'auditor', 'overviews', 'commands']);
-    expect(tools[3]).toMatchObject({ label: 'Commands', opens: { nav: 'commands' } });
+    const tools = groups[1].pages;
+    expect(tools.map((p) => p.id)).toEqual(['blender', 'players', 'hd-textures', 'analyzer', 'auditor', 'overviews', 'commands']);
+    expect(tools.at(-1)).toMatchObject({ label: 'Commands', opens: { nav: 'commands' } });
     expect(ids(groups[0])).not.toContain('commands');
     // The list the next call starts from is untouched.
-    expect(ids(shellPages(TABS).groups[2])).toEqual(['analyzer', 'auditor', 'overviews']);
+    expect(ids(shellPages(TABS).groups[1])).not.toContain('commands');
   });
 
-  it('a page that opens nothing says why', () => {
-    const pages = shellPages(TABS).groups.flatMap((g) => g.pages);
-    const closed = pages.filter((p) => !p.opens);
-    expect(closed.map((p) => p.id)).toEqual(['map-lighting']);
-    expect(closed[0].reason).toMatch(/isn't built yet/);
+  it('lists a page whose tab is switched off, as off, and leaves the others on', () => {
+    const tabs = TABS.map((tab) => ({ ...tab, off: tab.nav === 'demo-auditor' }));
+    const off = shellPages([...tabs, { nav: 'commands', label: 'Commands', off: true }]).groups.flatMap((g) => g.pages).filter((p) => p.off);
+    expect(off.map((p) => p.id)).toEqual(['auditor', 'commands']);
+    expect(shellPages(TABS).groups.flatMap((g) => g.pages).filter((p) => p.off)).toEqual([]);
+  });
+
+  it('lists only pages that open', () => {
+    const { groups, foot } = shellPages(TABS);
+    expect([...groups.flatMap((g) => g.pages), ...foot].filter((p) => !p.opens && !p.own)).toEqual([]);
   });
 });
 
@@ -64,8 +69,9 @@ describe('the frame’s own pages', () => {
 });
 
 it('Settings leaves the Players tab for the last tab of its own, and keeps any other', () => {
-  const { groups, foot: [, settings] } = shellPages(TABS);
-  const [demos, players] = [groups[0].pages[0], groups[1].pages[0]];
+  const pages = shellPages(TABS);
+  const [, settings] = pages.foot;
+  const [demos, players] = ['demos', 'players'].map((id) => pageCalled(pages, id));
   expect(configTabFor(settings, 'tab-players', 'tab-timing')).toBe('tab-timing');
   expect(configTabFor(settings, 'tab-paths', 'tab-timing')).toBe(null);
   expect(configTabFor(players, 'tab-paths', 'tab-paths')).toBe('tab-players');
@@ -74,10 +80,15 @@ it('Settings leaves the Players tab for the last tab of its own, and keeps any o
 });
 
 it('covers today’s page with the frame’s own pages, and the queue with every other page of the Studio tab', () => {
-  const { groups, foot: [help, settings] } = shellPages(TABS);
-  const [[demos, clips, blender], [players]] = groups.map((g) => g.pages);
+  const pages = shellPages(TABS);
+  const [help, settings] = pages.foot;
+  const [demos, clips, blender, players] = ['demos', 'clips', 'blender', 'players'].map((id) => pageCalled(pages, id));
   expect([help, ownPage('setup'), settings, players, clips].map(coversToday)).toEqual([true, true, true, true, true]);
   expect([demos, blender, null].map(coversToday)).toEqual([false, false, false]);
+});
+
+it('a page\'s count has commas, and is not there for none (part of #2273)', () => {
+  expect([0, undefined, 7, 43053].map(countText)).toEqual(['', '', '7', '43,053']);
 });
 
 describe('projectCard', () => {
@@ -85,6 +96,10 @@ describe('projectCard', () => {
     expect(projectCard({ path: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false, clips: 1, demos: 2 })).toEqual({
       name: 'WSOD 25', line: '1 clip · 2 demos', newer: false, title: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false,
     });
+  });
+
+  it('writes its counts with commas (part of #2273)', () => {
+    expect(projectCard({ path: null, clips: 1200, demos: 43053 }).line).toBe('1,200 clips · 43,053 demos');
   });
 
   it('takes the ending off an old .json project, and no other', () => {

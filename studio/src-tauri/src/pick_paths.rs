@@ -163,6 +163,7 @@ mod tests {
 
     #[test]
     fn no_dialog_is_shown_in_a_process_without_one() {
+        let _alone = lock_recover::lock_or_recover(&crate::test_support::DIALOG_ON_SCREEN);
         assert!(!file_dialog_shown());
     }
 

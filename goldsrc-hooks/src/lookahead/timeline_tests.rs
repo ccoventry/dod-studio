@@ -1,11 +1,13 @@
 use super::*;
+use crate::stair_smoothing::Player;
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../test-fixtures/ci_fixture.dem"
+);
 
 fn fixture() -> std::fs::File {
-    std::fs::File::open(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../test-fixtures/ci_fixture.dem"
-    ))
-    .unwrap()
+    std::fs::File::open(FIXTURE).unwrap()
 }
 
 /// The ground crouches the reader lists for entity 1 over these
@@ -142,6 +144,12 @@ fn the_summary_counts_crouched_and_prone_ends_alike() {
     let summary = t.summary();
     assert!(
         summary.contains("2 small-hull pitch-0 run ends"),
+        "{summary}"
+    );
+    t.pitch_resumes[1].clear();
+    let summary = t.summary();
+    assert!(
+        summary.contains("1 small-hull pitch-0 run end and"),
         "{summary}"
     );
 }
@@ -329,7 +337,7 @@ fn the_readers_first_living_view_draws_its_own_recorded_eye() {
 #[test]
 fn a_stair_frame_of_the_fixture_is_found_and_blended() {
     let (t, kept) = kept_frames();
-    // Looked up at its own time and body, a frame inside a stair glide
+    // Looked up at its own time, body and eye, a frame inside a stair glide
     // gives its own offset; half way from the frame before, the blend.
     let (i, (time, body, stair)) = kept
         .iter()
@@ -337,12 +345,24 @@ fn a_stair_frame_of_the_fixture_is_found_and_blended() {
         .skip(1)
         .find(|(i, (_, body, stair))| *stair < -1.0 && (body[2] - kept[i - 1].1[2]).abs() > 1.0)
         .expect("a stair step in the fixture");
-    let found = t.recorder.at(*time, *body).expect("its own frame");
-    assert!((found - stair).abs() < 1e-4, "{found} {stair}");
+    let eyes: Vec<[f32; 3]> = recorded_views_by_entry()
+        .iter()
+        .flatten()
+        .skip_while(|v| !v.own_eye)
+        .map(|v| v.eye)
+        .collect();
+    let at = |body, eye| {
+        let found = t.recorder.at(*time, body, eye, Player::Viewdemo);
+        let found = found.expect("on the recorded path");
+        assert!(found.by_eye, "the eye read with the body");
+        found.stair
+    };
+    let found = at(*body, eyes[i]);
+    assert!((found - stair).abs() < 1e-3, "{found} {stair}");
     let (_, before, before_stair) = kept[i - 1];
-    let half = [0, 1, 2].map(|k| (before[k] + body[k]) / 2.0);
-    let blended = t.recorder.at(*time, half).expect("half way");
-    let want = (before_stair + stair) / 2.0;
+    let half = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| f32::midpoint(a[k], b[k]));
+    let blended = at(half(before, *body), half(eyes[i - 1], eyes[i]));
+    let want = f32::midpoint(before_stair, *stair);
     assert!((blended - want).abs() < 1e-3, "{blended} {want}");
 }
 
@@ -393,9 +413,9 @@ fn a_small_window_reads_the_same_timeline() {
     // frames split across every refill.
     let whole = read(fixture(), &|| false).unwrap();
     let mut file = fixture();
-    let directory = crate::demo_file::read_directory(&mut file).unwrap();
+    let sections = crate::demo_file::sections(&mut file).unwrap();
     let frames = Frames::with_window(file, 160 << 10, 80 << 10);
-    let small = read_frames(&directory, frames, &|| false).unwrap();
+    let small = read_frames(&sections, frames, &|| false).unwrap();
     assert_eq!(small, whole);
 }
 
@@ -414,6 +434,49 @@ fn a_read_stops_once_superseded() {
 fn a_file_that_isnt_a_demo_says_so() {
     let not_a_demo = std::io::Cursor::new(vec![0u8; 4096]);
     assert_eq!(read(not_a_demo, &|| false), Err(ReadError::NotADemo));
+}
+
+#[test]
+fn a_demo_cut_off_before_its_directory_reads_up_to_the_cut() {
+    let whole = read(fixture(), &|| false).unwrap();
+    let all: Vec<_> = whole.recorder.drawn().collect();
+    let mut file = std::fs::read(FIXTURE).unwrap();
+    let cut = file.len() * 3 / 5;
+    let mut filled_up = file.clone();
+    filled_up[cut..].fill(0);
+    file.truncate(cut);
+    // Cut off afterwards, its header still names a directory past the end;
+    // never finished, it names none.
+    let mut never_finished = file.clone();
+    never_finished[540..544].fill(0);
+    for file in [file, never_finished] {
+        let t = read(std::io::Cursor::new(file), &|| false).unwrap();
+        assert_eq!(t.recording, whole.recording);
+        assert!(
+            t.frames > whole.frames / 3 && t.frames < whole.frames,
+            "{}",
+            t.summary()
+        );
+        // The recorder's frames are the whole demo's, up to the cut.
+        let kept: Vec<_> = t.recorder.drawn().collect();
+        assert!(
+            kept.len() > all.len() / 3,
+            "{} of {}",
+            kept.len(),
+            all.len()
+        );
+        assert!(kept[..] == all[..kept.len()]);
+    }
+    // A copy that stopped there, with zeros up to its whole size: at most the
+    // frame the cut fell in on top, never the zeros.
+    let plain = read(std::io::Cursor::new(&filled_up[..cut]), &|| false).unwrap();
+    let t = read(std::io::Cursor::new(&filled_up), &|| false).unwrap();
+    assert!(t.frames <= plain.frames + 1, "{}", t.summary());
+    assert!(
+        t.recorder.len() <= plain.recorder.len() + 1,
+        "{}",
+        t.summary()
+    );
 }
 
 /// The fixture with its frames from `cut` on replaced by `tail`, and its
@@ -513,7 +576,7 @@ fn the_survey_hltv_demo_gives_its_crouches() {
 }
 
 /// Who made each demo of a pool, as this reader says (#1755's review,
-/// step 15): every demo with a directory must get an answer. Prints one
+/// step 15): every demo must get an answer. Prints one
 /// `kind<TAB>file` line per demo, to set against the analyzer's
 /// `is_hltv_demo` over the same pool (`analysis/examples/weapon_anim_probe`).
 #[test]
@@ -533,7 +596,7 @@ fn every_demo_of_the_pool_says_who_made_it() {
         .collect();
     demos.sort();
     assert!(!demos.is_empty(), "no demos in {folder}");
-    let (mut spectator, mut pov, mut no_directory, mut unknown) = (0, 0, 0, Vec::new());
+    let (mut spectator, mut pov, mut not_demos, mut unknown) = (0, 0, 0, Vec::new());
     for path in &demos {
         let kind = match std::fs::File::open(path).map(|file| read(file, &|| false)) {
             Ok(Ok(t)) => match t.recording {
@@ -551,14 +614,14 @@ fn every_demo_of_the_pool_says_who_made_it() {
                 }
             },
             Ok(Err(_)) | Err(_) => {
-                no_directory += 1;
-                "no directory".to_string()
+                not_demos += 1;
+                "not a demo".to_string()
             }
         };
         eprintln!("{kind}\t{}", path.display());
     }
     eprintln!(
-        "{} demos: {spectator} spectator, {pov} POV, {no_directory} without a directory, {} not known",
+        "{} files: {spectator} spectator, {pov} POV, {not_demos} not demos, {} not known",
         demos.len(),
         unknown.len()
     );
@@ -610,6 +673,7 @@ fn the_recorders_view_is_read_for_the_stair_smoothing() {
     let view = recorded_view(&ref_params(0, 100));
     assert_eq!(view.time, 12.5);
     assert_eq!(view.body, [1.0, 2.0, 100.0]);
+    assert_eq!(view.eye, [1.0, 2.0, 115.0 + crate::pov_live_bob::NUDGE]);
     assert!((view.eye_below + 7.0).abs() < 1e-4, "{view:?}");
     assert!(view.onground && view.own_eye && !view.smoothing);
     assert!(!recorded_view(&ref_params(0, -20)).own_eye);

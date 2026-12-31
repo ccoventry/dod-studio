@@ -1,5 +1,6 @@
 use crate::capture_manager::CustomCommandPayload;
 use crate::settings_migrations::MIGRATIONS;
+use native::hlcr::config::RenderColours;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -174,8 +175,6 @@ pub struct AppSettings {
     pub record_start_lead: f32,
     #[serde(default = "default_record_stop_trail")]
     pub record_stop_trail: f32,
-    #[serde(default = "default_initial_delay")]
-    pub initial_delay: f32,
     #[serde(default = "default_fast_forward_speed")]
     pub fast_forward_speed: f32,
     /// Capture Output pool — required, no fallback (see capture_pane.js's
@@ -207,10 +206,6 @@ pub struct AppSettings {
     pub builtin_profile_notice: Vec<String>,
     #[serde(default)]
     pub save_local_patched_copy: bool,
-    /// `PatcherConfig::hook_runs_batch` (#434): Seek Between Clips, the
-    /// default route. The setting stays as the switch back to patching.
-    #[serde(default = "native::patch::types::default_hook_runs_batch")]
-    pub hook_runs_batch: bool,
     /// Which one-time changes to saved values have run (`MIGRATIONS`), so a
     /// new default can reach a settings file that saved the old one.
     #[serde(default)]
@@ -241,6 +236,12 @@ pub struct AppSettings {
     /// settings file from before it, as `resumable_renders_setting.js`.
     #[serde(default = "default_true")]
     pub render_resumable: bool,
+    /// Configuration > Render's "Colours" (#2128), a `RenderColours` id, read
+    /// as each render starts. A fresh install starts on BT.709. A settings
+    /// file from before it keeps the old output, so a project in progress
+    /// stays matched until the user switches.
+    #[serde(default = "colours_before_the_choice")]
+    pub render_colours: String,
     /// Named render setups (#108), applied from Configuration > Render
     /// Output. Each carries a codec, its custom args, source FPS and
     /// concurrency; the frontend owns the shape (`render_presets.js`).
@@ -271,11 +272,17 @@ pub struct AppSettings {
     #[serde(default = "default_notify_updates")]
     pub notify_updates: bool,
     /// Which release channel `check_for_update` polls: `"stable"` (built from
-    /// `main`) or `"experimental"` (built from `dev`, on-demand). See issue #133.
+    /// `main`) or `"experimental"` (`dev` or a release branch, on demand). See #133.
     #[serde(default = "default_update_channel")]
     pub update_channel: String,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    /// Whether Studio looks once a day for a newer HLAE (#1492). `None` in a
+    /// file from before the setting: the Setup page then goes by
+    /// `auto_check_updates`, so someone who turned Studio's own checks off
+    /// isn't given a new one.
+    #[serde(default)]
+    pub auto_check_hlae: Option<bool>,
     /// "When a batch finishes" (#440): `true` queues and starts a Render
     /// Studio job for every take the batch verified, so each clip ends up as
     /// one video with audio in the export folder without a Render tab visit.
@@ -374,10 +381,6 @@ pub struct AppSettings {
     /// reads its subfolders' demos. On by default, today's behaviour.
     #[serde(default = "default_scan_include_subfolders")]
     pub scan_include_subfolders: bool,
-    /// "Show Test Demos" (#2135): folder scans also list the demos DoD
-    /// Studio's own tests made ([`apply_show_test_demos`]).
-    #[serde(default)]
-    pub show_test_demos: bool,
     /// Configuration > Players (#428): the spray and crosshair each player
     /// gets in a demo, what everyone else gets, and whether the game uses it.
     /// Mirrored for the hook DLL by `players_tab::mirror_table` on load and
@@ -488,9 +491,6 @@ fn default_obs_capture_fps() -> i32 {
 fn default_resolution_height() -> i32 {
     default_resolution().1
 }
-fn default_initial_delay() -> f32 {
-    3.0
-}
 fn default_fast_forward_speed() -> f32 {
     0.05
 }
@@ -589,6 +589,9 @@ fn default_scan_include_subfolders() -> bool {
 pub(crate) fn default_keep_game_behind() -> bool {
     true
 }
+pub(crate) fn colours_before_the_choice() -> String {
+    RenderColours::Untagged.to_str_id().to_string()
+}
 /// An OBS take already is a finished file with its audio in it, so the
 /// default finish is a plain copy (`RenderCodec::SourceCopy`).
 fn default_finish_codec_obs() -> String {
@@ -657,7 +660,6 @@ impl Default for AppSettings {
             auto_clear_temp_demos: default_auto_clear_temp_demos(),
             record_start_lead: default_record_start_lead(),
             record_stop_trail: default_record_stop_trail(),
-            initial_delay: default_initial_delay(),
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
             // Empty, so a fresh install plays demos as the stock game does
@@ -675,7 +677,6 @@ impl Default for AppSettings {
             command_profile_active: String::new(),
             builtin_profile_notice: Vec::new(),
             save_local_patched_copy: false,
-            hook_runs_batch: native::patch::types::default_hook_runs_batch(),
             settings_migrations: MIGRATIONS,
             pov_own_spray_notice: false,
             hints_follow_ah_notice: false,
@@ -685,6 +686,8 @@ impl Default for AppSettings {
             render_fps: default_render_fps(),
             render_max_concurrent: default_render_max_concurrent(),
             render_resumable: true,
+            // On a fresh install only: see the field.
+            render_colours: RenderColours::Bt709.to_str_id().to_string(),
             render_presets: Vec::new(),
             scan_workers: default_scan_workers(),
             render_export_dirs: Vec::new(),
@@ -697,6 +700,7 @@ impl Default for AppSettings {
             notify_updates: default_notify_updates(),
             update_channel: default_update_channel(),
             auto_check_updates: default_auto_check_updates(),
+            auto_check_hlae: None,
             // On for a fresh install only: see the field.
             finish_clips_after_batch: true,
             finish_codec_obs: default_finish_codec_obs(),
@@ -718,7 +722,6 @@ impl Default for AppSettings {
             setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
-            show_test_demos: false,
             players: native::player_overrides::PlayerTable::default(),
             hidden_installs: Vec::new(),
             review_covers: default_review_covers(),
@@ -838,7 +841,6 @@ impl SettingsManager {
         let settings = AppSettings::load_or_default();
         apply_game_folder(&settings);
         apply_windows_drive_keep_free(&settings);
-        apply_show_test_demos(&settings);
         // At start too, so the hook's copy follows a settings.json edited or
         // restored while Studio was closed.
         crate::players_tab::mirror_table(&settings);
@@ -871,19 +873,6 @@ pub fn apply_windows_drive_keep_free(settings: &AppSettings) {
     if native::sys::windows_drive::keep_free_bytes() != before {
         native::log_markdown(&crate::messages::settings::windows_drive_keep_free(
             native::sys::windows_drive::keep_free_bytes(),
-        ));
-    }
-}
-
-/// Hands "Show Test Demos" to the folder scans (#2135), on load and on every
-/// save. Logged only when it changes.
-pub fn apply_show_test_demos(settings: &AppSettings) {
-    use hl_demo_auditor::test_demos;
-    let before = test_demos::shown();
-    test_demos::set_shown(settings.show_test_demos);
-    if settings.show_test_demos != before {
-        native::log_markdown(native::messages::test_demos::shown_turned(
-            settings.show_test_demos,
         ));
     }
 }

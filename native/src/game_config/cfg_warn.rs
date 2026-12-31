@@ -21,22 +21,6 @@ pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
         return;
     }
 
-    // Once per folder per run. This is called per demo, and a batch of forty
-    // would otherwise write the same paragraph into the activity log forty
-    // times — which is how a warning worth reading becomes one nobody reads.
-    {
-        static WARNED: std::sync::OnceLock<
-            std::sync::RwLock<std::collections::HashSet<std::path::PathBuf>>,
-        > = std::sync::OnceLock::new();
-        let warned = WARNED.get_or_init(Default::default);
-        let Ok(mut w) = warned.write() else {
-            return;
-        };
-        if !w.insert(dir.clone()) {
-            return;
-        }
-    }
-
     let lines: Vec<String> = found
         .iter()
         .map(|s| {
@@ -50,7 +34,26 @@ pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
         })
         .collect();
 
-    crate::log_markdown(&game_cfgs_line(config, &lines.join(", ")));
+    let found = lines.join(", ");
+    if said_already(&dir, &found) {
+        return;
+    }
+    crate::log_markdown(&game_cfgs_line(config, &found));
+}
+
+/// Whether the log already has the line for what `dir`'s configs set. This is
+/// asked per demo, and a batch of forty would otherwise write the same
+/// paragraph into the activity log forty times — which is how a warning worth
+/// reading becomes one nobody reads. A config edited since gets a new line.
+fn said_already(dir: &std::path::Path, found: &str) -> bool {
+    static SAID: std::sync::OnceLock<
+        std::sync::RwLock<std::collections::HashMap<std::path::PathBuf, String>>,
+    > = std::sync::OnceLock::new();
+    let Ok(mut said) = SAID.get_or_init(Default::default).write() else {
+        return true;
+    };
+    said.insert(dir.to_path_buf(), found.to_string())
+        .is_some_and(|before| before == found)
 }
 
 /// The game-configs line for `config`, listing `found`: it says the configs'
@@ -105,6 +108,14 @@ mod tests {
             ..PatcherConfig::default()
         };
         (root, config)
+    }
+
+    #[test]
+    fn a_config_edited_since_the_line_was_logged_gets_a_new_one() {
+        let dir = std::path::Path::new("a folder only this test names");
+        assert!(!said_already(dir, "`r_decals 300`"));
+        assert!(said_already(dir, "`r_decals 300`"));
+        assert!(!said_already(dir, "`r_decals 512`"));
     }
 
     #[test]

@@ -39,6 +39,8 @@ const DEFAULT_HANDLERS = {
   diagnose_executable_paths: () => [],
   diagnose_capture_output_paths: () => [],
   scan_demo_folders: () => [],
+  // A build made on this PC: the Demo Auditor's page opens.
+  demo_auditor_allowed: () => true,
   overview_installs: () => [],
   get_export_pool_free_gb: () => 0,
   browse_directory: (args) => ({ path: args?.path ?? '', dirs: [], subdirs: [], demos: [] }),

@@ -1,10 +1,10 @@
 // demos_filters.js
 // The new look's search, order and filters for the demo list (demos_page.js):
 // the search box, then Group by, Sort and Filters in one row, the filters in a
-// panel under it, and a chip per filter that is on. The boxes are today's own,
-// moved. The kills chips can be on together, which today's one dropdown can't
-// say, so they set master_pane.js's filter themselves; the others press today's
-// tick boxes, which stay in the page, hidden.
+// panel under it, and a line that names the ones that are on. The boxes are
+// today's own, moved. The kills filters can be on together, which today's one
+// dropdown can't say, so they are tick boxes that set master_pane.js's filter
+// themselves; the others press today's tick boxes, which stay in the page, hidden.
 
 import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { KILLS_FILTER } from './queue_filters.js';
@@ -14,7 +14,7 @@ import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
 
-const KILLS_CHIPS = [
+const KILLS_CHOICES = [
   { kills: KILLS_FILTER.WITH_KILLS, label: S.FILTER_WITH_KILLS, title: S.FILTER_WITH_KILLS_TITLE },
   { kills: KILLS_FILTER.MULTI_KILL, label: S.FILTER_MULTI_KILL, title: S.FILTER_MULTI_KILL_TITLE },
   { kills: KILLS_FILTER.HEADSHOT, label: S.FILTER_HEADSHOT, title: S.FILTER_HEADSHOT_TITLE },
@@ -41,7 +41,7 @@ function killsFilters(undo) {
     select.value = kills.at(-1) ?? KILLS_FILTER.ALL;
     if (kills.length > 1) setKillsFilter(select.value);
   });
-  return KILLS_CHIPS.map(({ kills: kind, label, title }) => ({
+  return KILLS_CHOICES.map(({ kills: kind, label, title }) => ({
     label,
     title: () => title,
     isOn: () => kills.includes(kind),
@@ -52,9 +52,9 @@ function killsFilters(undo) {
   }));
 }
 
-/** Every filter with a chip in the panel: `{ label, title, isOn, isOff, set }`,
+/** Every filter with a tick box in the panel: `{ label, title, isOn, isOff, set }`,
  *  `isOff` for one that can't be picked now. */
-function chipFilters(undo) {
+function tickFilters(undo) {
   const povOnly = find('#master-owner-only-cb');
   const trackedOnly = find('#master-tracked-only-cb');
   return [
@@ -92,7 +92,7 @@ function buildFindRow(area, undo) {
 }
 
 /**
- * The panel with a chip per filter and the player box. `filtersOn()` is every
+ * The panel with a tick box per filter and the player box. `filtersOn()` is every
  * filter that is on; `onChange()` hears of each one set here.
  * @returns {{ panel: HTMLElement, done: HTMLElement, refresh: Function }}  refresh(on count)
  */
@@ -100,14 +100,19 @@ function buildPanel({ filters, player, filtersOn, onChange, undo }) {
   const panel = el('div', 'demos-panel');
   panel.setAttribute('role', 'group');
   panel.setAttribute('aria-label', S.FILTERS_LABEL);
-  const chips = el('div', 'demos-chips');
-  const buttons = filters.map((filter) => button('demos-chip', filter.label, {
-    onClick: () => {
-      filter.set(!filter.isOn());
+  const ticks = el('div', 'demos-filter-ticks');
+  const boxes = filters.map((filter) => {
+    const box = el('input');
+    box.type = 'checkbox';
+    box.addEventListener('change', () => {
+      filter.set(box.checked);
       onChange();
-    },
-  }));
-  chips.append(...buttons);
+    });
+    const label = el('label', 'demos-filter-tick');
+    label.append(box, filter.label);
+    ticks.append(label);
+    return box;
+  });
   const recordedBy = el('label', 'demos-recorded-by', S.RECORDED_BY);
   undo.push(borrow(player, recordedBy));
   const clearAll = button('demos-text-btn', S.CLEAR_FILTERS, {
@@ -121,13 +126,15 @@ function buildPanel({ filters, player, filtersOn, onChange, undo }) {
   const done = button('demos-text-btn demos-done', S.CLOSE_FILTERS);
   const actions = el('div', 'demos-panel-actions');
   actions.append(clearAll, done);
-  panel.append(chips, recordedBy, actions);
+  panel.append(ticks, recordedBy, actions);
 
   function refresh(onCount) {
     filters.forEach(({ isOn, isOff, title }, i) => {
-      buttons[i].setAttribute('aria-pressed', String(isOn()));
-      buttons[i].disabled = isOff?.() ?? false;
-      buttons[i].title = title();
+      boxes[i].checked = isOn();
+      boxes[i].disabled = isOff?.() ?? false;
+      // On the words for a pointer, on the box for a screen reader.
+      boxes[i].title = title();
+      boxes[i].parentElement.title = title();
     });
     // "All players" alone leaves nothing to pick.
     recordedBy.hidden = player.options.length <= 1 && !player.value;
@@ -136,16 +143,16 @@ function buildPanel({ filters, player, filtersOn, onChange, undo }) {
   return { panel, done, refresh };
 }
 
-/** The row with a chip per filter that is on; pressing one takes it off, then `onRemove()`. */
+/** The line of the filters that are on; pressing one takes it off, then `onRemove()`. */
 function buildOnRow(onRemove) {
-  const row = el('div', 'demos-chips demos-filters-on');
+  const row = el('div', 'demos-filters-on');
   row.setAttribute('role', 'group');
   row.setAttribute('aria-label', S.FILTERS_ON_LABEL);
   // The labels it shows now.
   let shown = '';
 
-  function chip({ label, clear }) {
-    const node = button('demos-chip', '', {
+  function word({ label, clear }) {
+    const node = button('demos-filter-on', '', {
       onClick: () => {
         clear();
         onRemove();
@@ -154,9 +161,9 @@ function buildOnRow(onRemove) {
     node.setAttribute('aria-label', S.removeFilter(label));
     // One line, however many names a player used: the rest is in the tooltip.
     node.title = label;
-    const cross = el('span', 'demos-chip-x', '×');
+    const cross = el('span', 'demos-filter-x', '×');
     cross.setAttribute('aria-hidden', 'true');
-    node.append(el('span', 'demos-chip-text', label), cross);
+    node.append(el('span', 'demos-filter-text', label), cross);
     return node;
   }
 
@@ -164,7 +171,7 @@ function buildOnRow(onRemove) {
     row.hidden = on.length === 0;
     // Left alone while the same filters are on, so a redraw takes no focus.
     const labels = on.map((f) => f.label).join('\n');
-    if (labels !== shown) row.replaceChildren(...on.map(chip));
+    if (labels !== shown) row.replaceChildren(...on.map(word));
     shown = labels;
   }
   return { row, refresh };
@@ -181,7 +188,7 @@ export function buildDemosFilters(parent, undo) {
   const row = buildFindRow(area, undo);
 
   const player = find('#master-player-filter');
-  const filters = chipFilters(undo);
+  const filters = tickFilters(undo);
   /** The filters that are on, as `{ label, clear }`. */
   function filtersOn() {
     const on = filters.filter((f) => f.isOn()).map((f) => ({ label: f.label, clear: () => f.set(false) }));
@@ -201,7 +208,7 @@ export function buildDemosFilters(parent, undo) {
   });
   const { row: onRow, refresh: refreshOnRow } = buildOnRow(() => {
     refresh();
-    // The chip is gone, and the focus with it.
+    // Its word is gone, and the focus with it.
     toggle.focus();
   });
   area.append(panel, onRow);

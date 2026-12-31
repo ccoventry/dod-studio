@@ -6,7 +6,7 @@
     reason = "integration test: its helpers sit outside a #[test], where clippy.toml's test allowance does not reach (#1179)"
 )]
 
-use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::renderer::{RenderUpdate, run_render_job, stop_renders_for_exit};
 use native::hlcr::scanner::{ClipData, ClipType};
 use std::collections::HashMap;
@@ -122,11 +122,13 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
         target_codec: RenderCodec::Custom,
         // Slow on purpose, so the render is still running at the close.
         custom_codec_args: "-c:v libx264 -preset placebo -crf 0".to_string(),
+        colours: RenderColours::Untagged,
         max_concurrent_renders: 1,
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     };
     let (tx, rx) = mpsc::channel();
     let reservations = Arc::new(Mutex::new(HashMap::new()));

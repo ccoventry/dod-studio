@@ -34,9 +34,10 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, FileTags, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, FileTags, audio_codec_args, hud_graph, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
 /// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
 /// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
@@ -272,7 +273,7 @@ impl SegmentArgs<'_> {
             .map(
                 |folder| match (self.plan.pictures, clip.video_file.as_deref()) {
                     (Pictures::Video, Some(video)) => format!("{folder}/{video}"),
-                    _ => format!("{folder}/%05d.bmp"),
+                    _ => sequence_pattern(folder, 5, "bmp"),
                 },
             )
             .collect()
@@ -310,7 +311,7 @@ impl SegmentArgs<'_> {
     fn graph(&self, pictures: usize) -> String {
         let segment = self.segment;
         let picture = if pictures == 2 {
-            HUD_ALPHA_MERGE.to_string()
+            hud_graph(self.picture_filter)
         } else {
             format!("[0:v]{}", self.picture_filter.unwrap_or("null"))
         };
@@ -411,7 +412,7 @@ pub(super) struct KeySettings<'a> {
 
 /// Bumped when a segment's command line changes in a way the key's parts
 /// don't show, so segments of an older build are thrown away.
-const KEY_FORMAT: &str = "1";
+const KEY_FORMAT: &str = "2";
 
 /// The key of `clip`'s segments under `settings`. FFmpeg's thread count is
 /// left out: it doesn't change what an intra-frame encoder writes, and it
@@ -501,7 +502,7 @@ pub(super) fn peak_bytes(clip_bytes: u64, plan: &SegmentPlan, frames_on_disk: us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hlcr::config::RenderConfig;
+    use crate::hlcr::config::{RenderColours, RenderConfig};
     use crate::hlcr::renderer::ffmpeg_args::encode_settings;
     use std::path::PathBuf;
 
@@ -668,11 +669,13 @@ mod tests {
             fps: 300,
             target_codec: codec,
             custom_codec_args: String::new(),
+            colours: RenderColours::Untagged,
             max_concurrent_renders: 1,
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
+            stall_limit: Default::default(),
         }
     }
 
@@ -766,11 +769,21 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
+            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1,trim=end_frame=300[v];[2:a]atrim="),
             "{line}"
         );
         assert!(
             line.contains("-profile:v 4444 -pix_fmt yuva444p10le"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_hud_segments_filter_goes_between_the_merge_and_the_cut() {
+        let take = clip(Some("video.avi"), true);
+        let line = filtered_args_line(&take, Pictures::Video, 1, Some("hflip"));
+        assert!(
+            line.contains(";[0:v][alpha]alphamerge=shortest=1,hflip,trim=end_frame=300[v];"),
             "{line}"
         );
     }
@@ -824,6 +837,7 @@ mod tests {
         let tags = FileTags {
             clip: Some("v1/s/t/1/all"),
             kills: Some("v1/9.000/4.510,,"),
+            colours: None,
         };
         let args = join_args(&list, &out, ".mov", tags);
         assert_eq!(

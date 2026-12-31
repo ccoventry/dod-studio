@@ -69,7 +69,7 @@ test('Stop after this clip asks once, and what is left is one press away', async
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
   await expect(strip(page).getByRole('button', { name: 'Capture the 2 left' })).toBeEnabled();
   // A batch that was stopped renders nothing by itself: the strip offers it, not a message.
-  await expect(page.locator('#toast-container')).not.toContainText('Render tab');
+  await expect(page.locator('#toast-container')).not.toContainText('clips were not finished');
   await expect(strip(page).getByRole('button', { name: 'Render the 2 captured' })).toBeEnabled();
   // Their own stop is no fault.
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
@@ -81,6 +81,24 @@ test('Stop after this clip asks once, and what is left is one press away', async
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBeGreaterThan(0);
   const [{ payload: rendered }] = await calls(page, 'queue_render_batch');
   expect([rendered.codec, rendered.capture_fps, rendered.render_directories.length]).toEqual(['h264_nvenc', 120, 2]);
+});
+
+test('a codec changed while a batch captures counts from the next batch', async ({ page }) => {
+  await bootClips(page);
+  await choose(page, '#config-finish-clips', 'finish');
+  await choose(page, '#config-finish-codec-frames', 'h264');
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await choose(page, '#config-finish-codec-frames', 'dnxhr');
+  // One rendered as it lands, and the batch's takes at its end.
+  await emit(page, 'capture_clip_ready', {
+    session_id: payload.session_id, block_index: 0, source_streak_indices: [0], take_key: `${payload.session_id}/take0001`,
+    take_folder: `H:/captures/${payload.session_id}/take0001`, capture_fps: 120, capture_mode: payload.capture_mode,
+  });
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
+  await endBatch(page, payload, { results: ['ok', 'ok', 'ok', 'ok'] });
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(2);
+  expect((await calls(page, 'queue_render_batch')).map((call) => call.payload.codec)).toEqual(['h264', 'h264']);
 });
 
 test('while the batch waits for room, it is stopped without another clip', async ({ page }) => {
@@ -148,8 +166,13 @@ test('a batch that ran while Studio was closed is waited for, then said like any
   await expect(place(page, SECOND)).toContainText('Captured');
   await expect(place(page, THIRD).locator('.clip-problem')).toContainText('Cut short: the game closed');
   await expect(strip(page).getByRole('button', { name: 'Capture it again' })).toBeEnabled();
-  await page.locator('.shell-item[data-page="demos"]').click();
+  // Each take's size and folder are a press away.
+  await expect(page.locator('#batch-results')).toBeHidden();
+  await strip(page).getByRole('button', { name: 'Takes', exact: true }).click();
   await expect(page.locator('#batch-results')).toContainText('Last batch, checked');
+  await expect(page.locator('#batch-results').getByRole('button', { name: 'Open Folder' })).toHaveCount(3);
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(page.locator('#batch-results')).toBeHidden();
   // Today's look has no such panel after a restart.
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   await expect(page.locator('#batch-results')).toHaveCSS('display', 'none');
@@ -322,19 +345,35 @@ test('renders have the same strip, and can stop after the one at work', async ({
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
 });
 
-test('on the other pages a batch is in the bottom bar, as before, and it is known here after', async ({ page }) => {
+test('Demos says that a batch runs and opens this page, which knows what came meanwhile', async ({ page }) => {
   await bootClips(page);
   await startBatch(page);
   await page.locator('.shell-item[data-page="demos"]').click();
   await goTo(page, 1);
   await emit(page, 'capture_demo_skipped', { demo: 'kalt.dem', number: 4, why: 'the file changed' });
-  const bar = page.locator('#footer-capture-studio');
-  for (const line of ['#batch-status', '#capture-progress-container', '#skipped-demos-warning', '#cancel-batch-btn']) {
-    await expect(bar.locator(line)).toBeVisible();
-  }
-  await page.locator('.shell-item[data-page="clips"]').click();
+  await expect(page.locator('.highlights-foot')).toContainText('A capture batch is running.');
+  await page.locator('.highlights-foot').getByRole('button', { name: 'Open Clips' }).click();
   await expect(strip(page)).toContainText('Capturing 2 of 4');
+  await expect(strip(page)).toContainText('the file changed');
   await expect(place(page, SECOND)).toHaveText('Recording now');
+});
+
+test('Demos says how a batch ended, until Clips was opened', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await goTo(page, 3);
+  const foot = page.locator('.highlights-foot');
+  // While its takes are checked, when it can no longer be cancelled, it still runs.
+  await status(page, { stage: 'checking', index: 4 });
+  await expect(page.locator('#cancel-batch-btn')).toBeDisabled();
+  await expect(foot).toContainText('A capture batch is running.');
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
+  await expect(foot).toContainText('The batch ended. 3 of 4 captured. 1 needs another go.');
+  await foot.getByRole('button', { name: 'Open Clips' }).click();
+  await expect(strip(page)).toContainText('3 of 4 captured');
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(foot).not.toContainText('The batch ended.');
 });
 
 test('another project does not get the last one\'s batch, or a list cut down to it', async ({ page }) => {

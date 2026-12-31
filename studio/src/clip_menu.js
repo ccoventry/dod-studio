@@ -6,8 +6,10 @@
 import { createContextMenu } from './context_menu.js';
 import { captureOne, isCaptureBusy, isCaptureStarting } from './capture_pane.js';
 import { CLIP_ACTION } from './clip_view.js';
-import { capturedBefore } from './clips_page_logic.js';
+import { askForMissing } from './capture_needs.js';
+import { capturedBefore, RUN } from './clips_page_logic.js';
 import { locateRenderedVideos, logFrontendEvent, playVideo, revealInExplorer } from './ipc_bridge.js';
+import { videoToLocate } from './take_renders.js';
 import { deleteTakes } from './render_pane.js';
 import { find } from './shell_nodes.js';
 import { isTryBusy, TRY_EVENT, tryButtonTitle } from './watch_in_game_logic.js';
@@ -25,9 +27,10 @@ const jobButton = (job, name) =>
 const reveal = (path) => revealInExplorer(path).catch(() => {}); // it toasts and logs its own failure
 const play = (path) => playVideo(path).catch(() => {}); // so does this
 
-/** Hands a finished video to `show`, wherever it was moved to since. */
-async function withVideo(path, show) {
-  const [now] = await locateRenderedVideos([path]) ?? [path];
+/** Hands a finished video (`videoOf`) to `show`, wherever it was moved to since, never
+ *  another render's that has its name now. */
+async function withVideo(video, show) {
+  const [now] = await locateRenderedVideos([videoToLocate(video, { bySize: true })]) ?? [video.output_path];
   if (now) show(now);
   else showToast(S.VIDEO_GONE, 'warning', VIDEO_GONE_TOAST_MS);
 }
@@ -73,9 +76,10 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
       logFrontendEvent(S.CAPTURE_ONE_LOG);
       captureOne(clip.streak);
     };
+    const ask = () => askForMissing({ mode: RUN.CAPTURE, label: STRINGS.CAPTURE_NEEDS.captureOne, run: start });
     return {
       label: capturedBefore([clip]) ? S.CAPTURE_AGAIN : S.CAPTURE_ONE,
-      title: S.CAPTURE_ONE_TITLE, disabled: captureReason(view), onSelect: start,
+      title: S.CAPTURE_ONE_TITLE, disabled: captureReason(view), onSelect: ask,
     };
   }
 

@@ -57,6 +57,38 @@ test('a demo that is missing stops it: Start comes back and the line says why', 
   await expect(page.locator('#capture-progress-container')).toBeHidden();
 });
 
+test('a project first saved while the checks run is the one the batch names', async ({ page }) => {
+  await loadHarness(page);
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.steam_state = () => 'ready';
+    window.__state = { ...window.__state, projectPath: 'C:\\p\\new.dodstudio' };
+    window.__demosDone(true);
+  });
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+  const { payload } = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args);
+  expect(payload.project_path).toBe('C:\\p\\new.dodstudio');
+});
+
+test('a project opened behind the open-game window is not the one the batch names', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__state = { ...window.__state, projectPath: 'C:\\p\\first.dodstudio' };
+    window.__mockInvokeHandlers.check_engine_processes = () => true;
+  });
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => window.__demosDone(true));
+  // The window is up: Start is back, and a project opens from Explorer.
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  await page.evaluate(() => { window.__state = { ...window.__state, projectPath: 'C:\\p\\other.dodstudio', currentScannedDemos: [] }; });
+  await page.click('#process-modal-force-relaunch-btn');
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+  const { payload } = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args);
+  expect(payload.project_path).toBe('C:\\p\\first.dodstudio');
+});
+
 test('a question answered no says it was not started', async ({ page }) => {
   await loadHarness(page);
   await page.click('#start-capture-btn');
@@ -228,4 +260,63 @@ test('a refused batch shows only its error, in plain words, once', async ({ page
     .filter((a) => a.includes('[toast ')));
   expect(toasts.filter((a) => a.includes('[toast success]'))).toEqual([]);
   expect(toasts.filter((a) => a.includes('[toast error]'))).toHaveLength(1);
+});
+
+test('the space a batch needs counts the HUD streams once the config check finds them on', async ({ page }) => {
+  await loadHarness(page);
+  const needed = (separateHud) => page.evaluate(async (on) => {
+    window.__mockInvokeHandlers.scan_game_configs = () => ({ separateHud: on });
+    const m = await import('/src/capture_pane.js');
+    await m.refreshInitCommandWarnings();
+    const guard = await m.refreshLaunchGuard({
+      targetDrives: ['D:/captures'],
+      currentScannedDemos: [{ streaks: [{ selected: true, kills: [[0, 10, 'x'], [0, 14, 'y']] }] }],
+    });
+    return guard.requiredBytes;
+  }, separateHud);
+  const picture = await needed(false);
+  expect(picture).toBeGreaterThan(0);
+  expect(await needed(true)).toBe(3 * picture);
+});
+
+// #2409's review: without the hook DLL the batch is refused before the slow
+// steps (the demo check and its Google Drive copy, Repair first, a running
+// game's Force Relaunch), with the backend's own text on the line.
+test('a missing hook DLL stops it before any other check', async ({ page }) => {
+  const text = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:\\Studio\\goldsrc-hooks, and DoD Studio doesn't capture without it.";
+  await loadHarness(page);
+  await page.evaluate((refusal) => { window.__mockInvokeHandlers.capture_hook_dll_missing = () => refusal; }, text);
+  await page.click('#start-capture-btn');
+  await expect(page.locator('#batch-status')).toHaveText(text);
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  expect(await page.evaluate(() => window.__demosCalls)).toBe(0);
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).toContain('capture_hook_dll_missing');
+  for (const later of ['demos_without_directory', 'running_game_for_batch', 'validate_paths', 'start_capture_batch']) {
+    expect(calls).not.toContain(later);
+  }
+});
+
+test('the line under Start blames OBS only when nothing else greys Start out', async ({ page }) => {
+  await loadHarness(page);
+  const guardWith = (selected) => page.evaluate(async (ticked) => {
+    if (!document.querySelector('#config-capture-mode')) {
+      document.body.insertAdjacentHTML('beforeend',
+        '<select id="config-capture-mode"><option value="obs"></option></select><div id="disk-space-warning-banner"></div>');
+    }
+    const { setObsConnected } = await import('/src/obs_status.js');
+    const { refreshLaunchGuard } = await import('/src/capture_pane.js');
+    setObsConnected(false);
+    window.__state.currentScannedDemos[0].streaks[0].selected = ticked;
+    await refreshLaunchGuard();
+  }, selected);
+  const line = page.locator('#disk-space-warning-banner');
+
+  await guardWith(false);
+  await expect(line).toContainText('No highlights selected');
+  await expect(page.locator('#start-capture-btn')).toBeDisabled();
+
+  await guardWith(true);
+  await expect(line).toContainText('Not connected to OBS');
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
 });

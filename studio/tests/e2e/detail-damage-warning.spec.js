@@ -65,7 +65,7 @@ test('the count leaves out highlights the Player filter hides', async ({ page })
 test('a damaged demo with no highlights still warns', async ({ page }) => {
   await show(page, 'empty');
   await expect(warning(page)).toContainText('Damaged at 0:20');
-  await expect(page.locator('#detail-streaks-container')).toContainText('No highlights detected in this demo.');
+  await expect(page.locator('#detail-streaks-container')).toContainText('No highlights detected before the damage.');
 });
 
 test('damage Repair cannot fix does not tell the user to repair', async ({ page }) => {
@@ -193,11 +193,12 @@ test('after a repair that found nothing to cut out, the pane stops offering Repa
   await page.evaluate(() => {
     window.__mockInvokeHandlers.demo_repairable = () => ({ repairable: false, maps: ['dod_anzio'] });
   });
-  // The verdict is remembered by the repair job; here the 30 s cache answer is what it reads.
+  // The repair's own verdict comes while its job runs: the handler waits on
+  // __gate, which notes it then.
   await page.evaluate(async () => {
     const { noteRepairResult } = await import('/src/repair_status.js');
     window.__repaired = [];
-    window.__gate = Promise.resolve().then(() => noteRepairResult('C:/demos/broken.dem', { verdict: 'not_damaged' }));
+    window.__gate = { then: (done) => { noteRepairResult('C:/demos/broken.dem', { verdict: 'not_damaged' }); done(); } };
   });
   await repairBtn(page).click();
   await expect(warning(page)).toContainText("Repair can't fix this damage.");
@@ -288,6 +289,96 @@ test('after a repair that failed a check, the line says so in place of the offer
   // A redraw keeps it: the try is remembered for the path.
   await show(page, 'broken');
   await expect(warning(page)).toContainText("Repair couldn't fix it");
+});
+
+test('a repair of the demo that ends elsewhere changes the line in place, the list not redrawn', async ({ page }) => {
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText('Repair may recover some of them.');
+  // What the Analyzer, the game's notice and the Damaged Demos tab note, none
+  // of which touches the pane, for another demo and then for this one.
+  const noted = (path) => page.evaluate(async (p) => {
+    const { noteRepairResult } = await import('/src/repair_status.js');
+    window.__listBefore = document.querySelector('#detail-streaks-list');
+    noteRepairResult(p, { verdict: 'refused', reasons: ['3 entity counts disagree'] });
+  }, path);
+  await noted('C:/demos/half2.dem');
+  await expect(warning(page)).toContainText('Repair may recover some of them.');
+  await noted('c:\\demos\\broken.dem');
+  await expect(warning(page)).toContainText("Repair couldn't fix it: the repaired copy failed a check (3 entity counts disagree), so nothing was saved.");
+  await expect(note(page)).not.toContainText('Repair first');
+  expect(await page.evaluate(() => window.__listBefore === document.querySelector('#detail-streaks-list'))).toBe(true);
+});
+
+test('a Repair & Split of the demo that ends elsewhere takes both offers away in place, the list not redrawn', async ({ page }) => {
+  await page.evaluate(() => {
+    const h = window.__mockInvokeHandlers;
+    window.__splitDone = false;
+    h.demo_split_status = () => ({ split: window.__splitDone, files: [] });
+    h.repair_demo_cmd = () => ({ verdict: 'repaired', written: 'C:/demos/multi_repaired.dem', holes: [{}], reasons: [] });
+    h.split_demo_auto = () => new Promise((resolve) => {
+      window.__endSplit = () => { window.__splitDone = true; resolve({ written: [], left_out: [], cancelled: false }); };
+    });
+  });
+  await show(page, 'multi');
+  const both = warning(page).locator('.damaged-repair-btn', { hasText: 'Repair & Split' });
+  await expect(both).toBeVisible();
+  // As the Analyzer and the Damaged Demos tab run it, neither of which
+  // touches the pane; its list holds this path, spelled another way.
+  await page.evaluate(async () => {
+    const { repairThenSplit } = await import('/src/repair_split.js');
+    window.__containerBefore = document.querySelector('.detail-damage-warning');
+    window.__ran = repairThenSplit('c:\\demos\\multi.dem');
+  });
+  await expect(warning(page)).toContainText('Repair saved multi_repaired.dem next to it.');
+  await expect(both).toBeVisible();
+  await page.evaluate(async () => { window.__endSplit(); await window.__ran; });
+  await expect(warning(page)).toContainText('Its repair is already split next to it.');
+  await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
+  await expect(warning(page).locator('.detail-damage-line')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__containerBefore === document.querySelector('.detail-damage-warning'))).toBe(true);
+});
+
+test("the pane's own Repair & Split ends with the line saying it is split", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { splitStatus } = await import('/src/split_status.js');
+    window.__splitDone = false;
+    window.__mockInvokeHandlers.demo_split_status = () => ({ split: window.__splitDone, files: [] });
+    // The split ends, then the queue's job goes on (it scans the pieces).
+    window.__splitEnds = () => { window.__splitDone = true; splitStatus.forget('C:/demos/multi.dem'); };
+  });
+  await show(page, 'multi');
+  await holdRepairs(page);
+  await warning(page).locator('.damaged-repair-btn', { hasText: 'Repair & Split' }).click();
+  await expect(warning(page)).toContainText('Repairing...');
+  await page.evaluate(() => window.__splitEnds());
+  await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
+  await page.evaluate(() => window.__release());
+  await expect(warning(page)).toContainText('Its repair is already split next to it.');
+  await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
+});
+
+test("Add its repair in the warning puts the saved repair in the demo's place (#1735)", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { createQueueRepair } = await import('/src/queue_repair.js');
+    const { broken } = window.__demos;
+    const repaired = { ...broken, name: 'broken_repaired.dem', path: 'C:/demos/broken_repaired.dem', damage: null };
+    window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map((path) => path === repaired.path);
+    window.__queue = [broken];
+    const { rowHandlers } = createQueueRepair({
+      getDemos: () => window.__queue,
+      removeDemo: (gone) => { window.__queue = window.__queue.filter((d) => d !== gone); },
+      scan: async (paths, opts) => {
+        window.__queue.push(repaired);
+        opts.onAdded(paths);
+        return { ok: true, cancelled: false, added: paths };
+      },
+      getTakeIndex: () => ({}), refreshQueue: () => {}, renderQueue: () => {},
+    });
+    window.__handlers.addRepair = rowHandlers.addRepair;
+  });
+  await show(page, 'broken');
+  await warning(page).getByRole('button', { name: 'Add its repair' }).click();
+  await expect.poll(() => page.evaluate(() => window.__queue.map((d) => d.name))).toEqual(['broken_repaired.dem']);
 });
 
 test('until the repair check answers, the line says nothing of what Repair can do (#1974)', async ({ page }) => {

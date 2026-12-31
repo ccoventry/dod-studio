@@ -47,10 +47,14 @@ pub const MAX_ECHO_CHUNK_SIZE: usize = 55;
 pub const PRIMER_DELAY_TICKS: i32 = 500;
 
 pub const BREADCRUMB_INTERVAL_TICKS: i32 = 5000;
+/// How far apart breadcrumbs are inside a clip, in demo time by the demo's
+/// average frame rate. A game that writes frames plays far slower than real
+/// time, and this is how the capture loop knows it from one that stopped.
+pub const CLIP_BREADCRUMB_SECS: f32 = 0.5;
 
 pub mod types;
 
-/// A Seek Between Clips batch in the game that is already open (#725).
+/// A seeking batch in the game that is already open (#725).
 pub mod batch_reuse;
 pub mod builder;
 /// The capture folders a batch can record to (#2446).
@@ -68,11 +72,13 @@ pub mod highlevel;
 pub mod launch_settings;
 pub mod le_bytes;
 pub mod map_text;
+pub mod prepared_demos;
 pub mod protocol47;
 pub mod protocol47_files;
 pub mod protocol48_copies;
 pub mod runtime_batch;
 pub mod scanner;
+pub mod seek_route;
 pub mod settled_demo;
 pub mod sound_mute;
 pub mod source_copies;
@@ -109,6 +115,6 @@ pub use builder::{
 };
 
 pub use scanner::{
-    check_sources_unchanged, is_hltv_demo, is_hltv_head, scan_demo_for_highlights,
+    check_sources_unchanged, is_hltv_demo, is_hltv_head, rows_to_show, scan_demo_for_highlights,
     scan_demo_for_highlights_with_analysis,
 };
