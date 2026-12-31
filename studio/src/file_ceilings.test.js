@@ -34,7 +34,7 @@ const CEILINGS = {
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
-  'strings/render.js': 640, // +1: the Codec picker's tooltip, which says a running batch keeps its own; +5: the texts of #2362, #2535 and #2536 together, each within the old number by itself; +6: a take still being captured, left out of a scan; +4: Colours, its two choices and its hint (#2128)
+  'strings/render.js': 641, // +1: what a HUD's own row with no finding says; +1: the Codec picker's tooltip, which says a running batch keeps its own; +5: the texts of #2362, #2535 and #2536 together, each within the old number by itself; +6: a take still being captured, left out of a scan; +4: Colours, its two choices and its hint (#2128)
   // Over the prompt with #2262's refusals while a queued demo's job runs, and
   // #1735's kept-row and Add its maps lines and #2444's queued copies: its size
   // (656) plus 3%.

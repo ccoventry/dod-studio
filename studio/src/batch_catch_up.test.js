@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending, onGameWait } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
-import { captureOf, capturesToSave, recordCapture } from './take_record.js';
+import { captureOf, capturesToSave } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
 import { CURRENT_SCHEMA } from './project_migrations.js';
@@ -80,20 +80,6 @@ describe('capturedTakes', () => {
 });
 
 describe('applyCaughtUpBatch', () => {
-  it("dates a take by its session folder's name, and keeps a date that is recorded", () => {
-    const d = demos();
-    const caught = batch(d);
-    const takeKey = 'session_x/chain_01_b0';
-    caught.blocks[0].take_folder = 'D:/caps/session_20261228_193005/chain_01_b0';
-    const takeIndex = {};
-    applyCaughtUpBatch(caught, d, takeIndex);
-    expect(captureOf(takeIndex, takeKey).captured_at).toBe(new Date(2026, 11, 28, 19, 30, 5).getTime());
-
-    recordCapture(takeIndex, takeKey, { captured_at: 5 });
-    expect(applyCaughtUpBatch(caught, d, takeIndex).changed).toBe(false);
-    expect(captureOf(takeIndex, takeKey).captured_at).toBe(5);
-  });
-
   it('marks the captured highlights and records the take', () => {
     const d = demos();
     const takeIndex = {};

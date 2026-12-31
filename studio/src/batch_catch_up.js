@@ -26,7 +26,7 @@ import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile,
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { captureOf } from './take_record.js';
-import { captureRateOf, attachCaptures, capturesToSave, sessionFolderTime } from './take_record.js';
+import { captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
 import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
 import { updateSummary } from './project_migrations.js';
 import { showToast } from './toast.js';
@@ -141,10 +141,7 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
       // holds: a batch of other demos, or one applied twice, changes nothing (#2041).
       const known = new Set(takeIndex?.[takeKey] || []);
       const factsBefore = JSON.stringify(captureOf(takeIndex, takeKey) ?? null);
-      // Nobody saw when the take ended; its session folder says when its batch began.
-      const captured_at = captureOf(takeIndex, takeKey)?.captured_at
-        ?? sessionFolderTime(meta.take_folder) ?? sessionFolderTime(takeKey);
-      recordTake(takeIndex, takeKey, uids, { ...meta, captured_at });
+      recordTake(takeIndex, takeKey, uids, meta);
       // Facts that reach a take the index already knows are saved too.
       const factsChanged = JSON.stringify(captureOf(takeIndex, takeKey) ?? null) !== factsBefore;
       if (uids.some((uid) => held.has(uid) && (!known.has(uid) || factsChanged))) changed = true;

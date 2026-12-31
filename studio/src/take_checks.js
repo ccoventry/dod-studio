@@ -70,6 +70,9 @@ export function findingLines(result) {
   return [...lines.filter((l) => l.warn), ...lines.filter((l) => !l.warn)];
 }
 
+/** What a take with no finding is said to have: what was looked at. */
+const allGood = (result) => (isHudStream(result?.stream) ? STRINGS.RENDER.TAKE_CHECK_HUD_GOOD : STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
+
 /** What a take's chip says: `null` when there is nothing to show. */
 export function checkChip(state) {
   const R = STRINGS.RENDER;
@@ -83,7 +86,7 @@ export function checkChip(state) {
   const warnings = lines.filter((l) => l.warn).length;
   const title = lines.length
     ? lines.map((l) => `${l.warn ? '⚠ ' : ''}${l.text}${l.cause ? ` (${l.cause})` : ''}`).join('\n')
-    : R.TAKE_CHECK_ALL_GOOD;
+    : allGood(state.result);
   return warnings
     ? { label: R.takeCheckWarnings(warnings), cls: 'rj-check-warn', title }
     : { label: R.TAKE_CHECK_OK, cls: 'rj-check-ok', title };
@@ -289,7 +292,7 @@ function wireSheetChecks({ table, checks, modal }) {
     const lines = findingLines(state.result);
     if (!lines.length) {
       const li = document.createElement('li');
-      li.textContent = STRINGS.RENDER.TAKE_CHECK_ALL_GOOD;
+      li.textContent = allGood(state.result);
       ul.appendChild(li);
     }
     for (const l of lines) {
