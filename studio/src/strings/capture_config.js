@@ -261,7 +261,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     SAVE_LOCAL_PATCHED_LABEL: 'Save Local Patched Copy',
     KEEP_GAME_BEHIND_LABEL: 'Keep the Game Behind Your Windows While Capturing',
     KEEP_GAME_BEHIND_TITLE:
-      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it captures each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
+      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front as each clip starts, so you can watch. It leaves your keyboard alone, and may have no sound until you click it. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
     PRE_ROLL_LABEL: 'Pre-roll (s):',
     PRE_ROLL_HINT: 'Time between the game reaching the clip and capture starting.',
     POST_ROLL_LABEL: 'Post-roll (s):',

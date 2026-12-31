@@ -386,6 +386,7 @@ fn watch_inputs<'a>(
             |b| stall::ClipWaits::Planned(&b.clip_lengths),
         ),
         reuse_game,
+        keep_game_behind: batch.config.keep_game_behind,
         marker_rx: &feed.marker_rx,
         log_path: &feed.log_path,
         log_len_before_launch: feed.log_len_before_launch,

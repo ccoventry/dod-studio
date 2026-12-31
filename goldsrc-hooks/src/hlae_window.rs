@@ -32,10 +32,14 @@
 //! The popup takes the window's frame off in the same command that starts the
 //! recording, and now and then a clip's first frame or two still came out
 //! drawn for the old frame: 8 px right and 31 px down, with a black edge at
-//! the top and left (2 of 28 clips over both builds, 2026-12-31; none of
-//! 2,400 frames with the popup skipped). So a batch that the user wants to
+//! the top and left (2 of 28 clips over both builds, and most takes started by
+//! hand with the demo paused, 2026-12-31). So a batch that the user wants to
 //! watch skips it too, with the setting at 2: the entry function jumps to
-//! [`come_forward`], which puts the window on top as it is.
+//! [`come_forward`], which puts the window on top with its frame on.
+//!
+//! The popup also gave the window its capture size at every clip, and HLAE
+//! reads a picture of that size whatever the window has. In front the user can
+//! drag its edge or maximise it, so at 2 [`crate::capture_window_size`] gives the size back.
 //!
 //! ## A minimised game is parked off-screen (#723)
 //!
@@ -107,11 +111,25 @@ impl Mode {
     fn now() -> Self {
         Self::of(CVAR.value().unwrap_or(0.0))
     }
+
+    fn stays_behind(self) -> bool {
+        self == Self::Behind
+    }
+
+    /// In front too: a window the user minimises would record black.
+    fn parks_a_minimise(self) -> bool {
+        self != Self::Popup
+    }
+
+    /// Whether a window parked in this mode comes back as `next` takes over.
+    fn unparks_for(self, next: Self) -> bool {
+        self != next && !next.stays_behind()
+    }
 }
 
 /// Whether the game is to stay behind the user's windows now.
 pub fn wanted() -> bool {
-    Mode::now() == Mode::Behind
+    Mode::now().stays_behind()
 }
 
 /// The start of HLAE's "make the window a popup" function. The exit function
@@ -157,9 +175,11 @@ const FOREGROUND_WAIT_CHECKS: u32 = 4;
 /// Consecutive checks that found the game minimised and still in the
 /// foreground.
 static WAITED: AtomicU32 = AtomicU32::new(0);
-/// The setting's value at the last frame, to notice it going off, and for the
-/// start-up watch, whose thread must not read a cvar (#2358).
+/// Whether the setting was on at the last frame, for the start-up watch,
+/// whose thread must not read a cvar (#2358).
 static WAS_ON: AtomicBool = AtomicBool::new(false);
+/// The [`Mode`] at the last frame, to notice it changing.
+static LAST_MODE: AtomicU8 = AtomicU8::new(Mode::Popup as u8);
 
 /// How a minimise was turned into something that still records (#723).
 const SHOWN: u8 = 0;
@@ -214,11 +234,11 @@ struct Point {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-struct Rect {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
+pub(crate) struct Rect {
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) right: i32,
+    pub(crate) bottom: i32,
 }
 
 #[repr(C)]
@@ -356,31 +376,56 @@ fn set_entry(mode: Mode) {
 /// frame untouched, so nothing it draws moves. It doesn't take the keyboard,
 /// which the user can be using elsewhere.
 extern "C" fn come_forward() {
+    let was_parked = HIDDEN.load(Ordering::Acquire) != SHOWN;
     bring_back("a recording starts");
     let Some(hwnd) = window() else {
+        report("a recording starts, and the game window wasn't found to bring it forward");
         return;
     };
-    if unsafe { IsIconic(hwnd) } != 0 {
+    let was_minimised = unsafe { IsIconic(hwnd) } != 0;
+    if was_minimised {
         unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     }
-    if has_foreground(hwnd) {
-        return;
-    }
-    // Topmost and back again: on top of the user's window, and no longer kept
-    // there.
-    for after in [HWND_TOPMOST, HWND_NOTOPMOST] {
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
-            );
-        }
-    }
+    crate::capture_window_size::keep(hwnd);
+    let how = if has_foreground(hwnd) && !was_parked && !was_minimised {
+        "already in front"
+    } else if raise(hwnd) {
+        "raised"
+    } else {
+        "Windows refused to raise it"
+    };
+    let (left, top) = window_rect(hwnd).map_or((0, 0), |r| (r.left, r.top));
+    let (width, height) = crate::capture_window_size::client_size(hwnd).unwrap_or_default();
+    report(&format!(
+        "a recording starts with the game in front: {how}{}, at ({left}, {top}), picture {width}x{height}",
+        if was_minimised { " from minimised" } else { "" }
+    ));
+}
+
+/// Puts the window on top of the user's, without activating it or keeping it
+/// there: topmost, and back again.
+fn raise(hwnd: *mut c_void) -> bool {
+    [HWND_TOPMOST, HWND_NOTOPMOST].iter().all(|&after| unsafe {
+        SetWindowPos(
+            hwnd,
+            after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE,
+        ) != 0
+    })
+}
+
+/// The game's command line, program first. `args_os`, not `args`:
+/// `std::env::args()` panics on any argument that isn't valid Unicode (a demo
+/// or folder name), and a panic here aborts the game under `panic = "abort"`.
+/// A lossy argument just fails to match.
+pub(crate) fn command_line() -> Vec<String> {
+    std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
 }
 
 unsafe extern "system" fn find_window(hwnd: *mut c_void, _: isize) -> i32 {
@@ -693,13 +738,7 @@ fn asks_start_behind<S: AsRef<str>>(args: &[S]) -> bool {
 /// Starts the start-up watch when the launch line asks for it. Called once,
 /// from the DLL's worker thread, before the game opens its window.
 pub fn start_behind_if_asked() {
-    // `args_os`, not `args`: `std::env::args()` panics on any argument that
-    // isn't valid Unicode (a demo or folder name), and a panic here aborts
-    // the game under `panic = "abort"`. A lossy argument just fails to match.
-    let args: Vec<String> = std::env::args_os()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    if !asks_start_behind(&args) {
+    if !asks_start_behind(&command_line()) {
         return;
     }
     report(&format!(
@@ -738,7 +777,7 @@ fn client_centre(hwnd: *mut c_void) -> Option<Point> {
 }
 
 /// The game window on screen, frame included.
-fn window_rect(hwnd: *mut c_void) -> Option<Rect> {
+pub(crate) fn window_rect(hwnd: *mut c_void) -> Option<Rect> {
     let mut r = Rect::default();
     (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then_some(r)
 }
@@ -832,12 +871,16 @@ pub fn poll() {
     if mode as u8 != ENTRY_MODE.load(Ordering::Acquire) {
         set_entry(mode);
     }
-    // In front too: a window the user minimises would record black.
-    let on = mode != Mode::Popup;
+    let on = mode.parks_a_minimise();
+    WAS_ON.store(on, Ordering::Release);
     // Followed apart from ENTRY_MODE, which stays as it is when HLAE's popup
     // isn't found.
-    if WAS_ON.swap(on, Ordering::AcqRel) && !on {
-        bring_back(&format!("{NAME} is off"));
+    let last = Mode::of(LAST_MODE.swap(mode as u8, Ordering::AcqRel).into());
+    if last.unparks_for(mode) {
+        bring_back(&format!(
+            "{NAME} went from {} to {}",
+            last as u8, mode as u8
+        ));
     }
     if !on
         || !FRAMES
@@ -847,7 +890,7 @@ pub fn poll() {
         return;
     }
     // Turned on without the launch flag, or a module that loaded late.
-    if !crate::behind_imports::all_installed() {
+    if mode.stays_behind() && !crate::behind_imports::all_installed() {
         crate::behind_imports::install_loaded();
     }
     let Some(hwnd) = window() else {
@@ -856,6 +899,10 @@ pub fn poll() {
     let iconic = unsafe { IsIconic(hwnd) } != 0;
     if !iconic {
         WAITED.store(0, Ordering::Relaxed);
+        // Here as well as at a clip's start, which then has nothing to change.
+        if mode == Mode::Front {
+            crate::capture_window_size::keep(hwnd);
+        }
         if HIDDEN.load(Ordering::Acquire) != SHOWN {
             let foreground = has_foreground(hwnd);
             if activated(
@@ -904,6 +951,27 @@ mod tests {
         // Any other value that is on keeps the game behind, as it always did.
         assert_eq!(Mode::of(3.0), Mode::Behind);
         assert_eq!(Mode::of(-1.0), Mode::Behind);
+    }
+
+    #[test]
+    fn in_front_it_never_steps_aside_but_a_minimise_still_records() {
+        use Mode::*;
+        assert_eq!(
+            [Popup, Behind, Front].map(Mode::stays_behind),
+            [false, true, false]
+        );
+        assert_eq!(
+            [Popup, Behind, Front].map(Mode::parks_a_minimise),
+            [false, true, true]
+        );
+        // A game left parked by a batch that stayed behind is back before the
+        // first clip of one the user watches.
+        for (from, to) in [(Behind, Front), (Behind, Popup), (Front, Popup)] {
+            assert!(from.unparks_for(to), "{from:?} to {to:?}");
+        }
+        for (from, to) in [(Front, Behind), (Popup, Behind), (Front, Front)] {
+            assert!(!from.unparks_for(to), "{from:?} to {to:?}");
+        }
     }
 
     #[test]
