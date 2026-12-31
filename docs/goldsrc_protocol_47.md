@@ -30,7 +30,7 @@ Studio's previews, capture batches that seek, Review, and the in-game Load Demo 
   - tpg-lennon-mania-axis (POV) plays on plain `hl.exe` on both builds, unconverted.
   - So the crash can hit any first demo of a session that sends InitHUD early, protocol 47 or 48, in a game without the hook. Converting changed nothing in any of the 16 runs. The console's `Protocol Version 47, Spawn count N (HLTV)` line stays on a converted HLTV copy: it is text the HLTV proxy recorded, not the engine's check.
 
-Two early-2004 demos of the archive (GameWyze-mts-donner-1 and -2) crash the game at load, converted or not, in `client.dll` (a null model header read while looping over a model's attachments). That is not a protocol matter.
+Two early-2004 demos of the archive (GameWyze-mts-donner-1 and -2) crash the game at load, converted or not, at `client.dll+0x4a3f0`. That is not a protocol matter: today's `dod_donner` places `models/mapmodels/wood_barrel1.mdl` twice, these demos never name it, and DoD's own loop over a map's models reads its missing header. The hook's `map_model_guard` leaves such a model out (#1495); `donner-dice-highball1`, on the same map, loads all eight kinds the map places.
 
 ## What differs between 47 and 48
 

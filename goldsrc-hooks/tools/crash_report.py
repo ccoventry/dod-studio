@@ -75,6 +75,10 @@ KNOWN = {
     # src/demoplayer_dict_cache.rs. Often a silent exit instead of this line.
     "demoplayer.dll+0x48e0": "#1392 (25th Anniversary build): the demo player's event list read a freed array "
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
+    # #1495: DoD's loop over the map's own models reads the header of one that
+    # isn't loaded. Guarded by src/map_model_guard.rs.
+    "client.dll+0x4a3f0": "#1495: the map places a model that isn't loaded, as when the demo doesn't name it, and DoD's "
+                          "client read its header -- map_model_guard guards this; check its log line",
     # #1965: client.dll's spectator panel asks for the map's name and hands it
     # to COM_FileBase (+0x22040), which never checks for an empty one, so with
     # no map loaded (a demo the engine ended, or the menu after a demo)

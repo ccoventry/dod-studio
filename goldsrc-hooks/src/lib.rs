@@ -270,6 +270,8 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `map_model_guard`: leave out a map model that isn't loaded, which crashes
+//!   the game in `client.dll` where DoD draws the map's models (issue #1495).
 //! - `map_name_guard`: answer the spectator panel's question for the map's
 //!   name with no map loaded, which crashes the game in `client.dll` when a
 //!   demo ends by itself (issue #1965).
@@ -438,6 +440,7 @@ mod lookahead;
 mod map_cfgs;
 mod map_file_leak;
 mod map_light;
+mod map_model_guard;
 mod map_name_guard;
 mod map_old_build;
 mod map_sounds;
@@ -684,6 +687,11 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         Ordering::Relaxed,
     );
     // A crash fix, so on unless asked not to.
+    map_model_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_MAP_MODEL_GUARD", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix, so on unless asked not to.
     map_name_guard::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_MAP_NAME_GUARD", true),
         Ordering::Relaxed,
@@ -824,6 +832,9 @@ fn install_fixes() {
     hltv_print_fix::install();
     // hw.dll, once; before the first demo, which is the one it may catch.
     demo_damage::install();
+    // Before any map loads; looks at the code itself, so a reloaded
+    // client.dll gets it again.
+    map_model_guard::install();
     // Before any map loads; asks the entry itself, so a reloaded client.dll
     // gets it again.
     map_name_guard::install();

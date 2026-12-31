@@ -91,7 +91,7 @@ const THINK_STORE_AT: usize = 0x82;
 pub const CARRIER_OFFSET: usize = 0x14;
 pub const COUNT_OFFSET: usize = 0x8418;
 /// `AddEnvModel`'s limit.
-const MAX_MODELS: i32 = 192;
+pub const MAX_MODELS: i32 = 192;
 
 /// What [`locate`] found: `CClientEnvModel` and its `Think`.
 #[derive(Clone, Copy, Debug, PartialEq)]
