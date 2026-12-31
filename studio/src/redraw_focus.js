@@ -3,8 +3,10 @@
 // elements, so the control that had the focus is found again by its card's
 // place in the list and its own class.
 
-import { caretOf } from './clip_details.js';
 import { ignoreHeldPress } from './dialog_focus.js';
+
+/** The caret's place in a text box, or null: a number box or a button has none to read. */
+const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
 
 /** Where the work goes on when a redraw takes away the button that had the
  *  focus: Reset goes with the narrowed Kill Range, "Use on both" with its line. */
