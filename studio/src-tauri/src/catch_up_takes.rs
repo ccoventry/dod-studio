@@ -268,6 +268,7 @@ pub(crate) fn apply_obs_take_states(
             if take_state::partial_take(&block.take_folder) == Some(PartialTake::Unreadable) {
                 v.captured = false;
                 v.renderable = false;
+                v.obs_state_unreadable = true;
                 log_markdown(&crate::messages::catch_up::cut_short_because(
                     &block.take_key,
                     crate::messages::catch_up::OBS_STATE_UNREADABLE,
@@ -381,6 +382,7 @@ mod tests {
                 no_video: false,
                 obs_salvaged: false,
                 obs_not_recorded: false,
+                obs_state_unreadable: false,
                 freeze_secs: Vec::new(),
             })
             .collect()
@@ -574,7 +576,9 @@ mod tests {
         let mut blocks = verified(&m);
         assert_eq!(apply_obs_take_states(&m, &mut blocks), 1);
         assert!(!blocks[0].captured && !blocks[0].renderable);
+        assert!(blocks[0].obs_state_unreadable);
         assert!(blocks[1].captured && blocks[1].renderable);
+        assert!(!blocks[1].obs_state_unreadable);
     }
 
     /// #2271 after a mid-batch close: a file where clip 2's take folder

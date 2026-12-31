@@ -122,7 +122,8 @@ pub fn read_for_take(take_folder: &Path) -> Option<ObsTakeState> {
 /// crash or a full drive mid-write leaves the old one. Not flushed to the disk
 /// first, unlike the take's own file (`take_record::replace_whole`): the
 /// session writes this as a clip starts and stops, and mustn't wait for a
-/// drive that OBS keeps busy.
+/// drive that OBS keeps busy. So a power cut can still leave a file that can't
+/// be read, which reads as [`PartialTake::Unreadable`].
 fn replace(block_folder: &Path, json: &[u8]) -> std::io::Result<()> {
     let partial = block_folder.join(FILE_PARTIAL);
     std::fs::write(&partial, json)
@@ -130,6 +131,17 @@ fn replace(block_folder: &Path, json: &[u8]) -> std::io::Result<()> {
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&partial);
         })
+}
+
+/// Whether `state` says that its take isn't the whole clip.
+fn isnt_whole(state: &ObsTakeState) -> bool {
+    state.partial().is_some() || state.not_recorded
+}
+
+/// Whether the file in `block_folder` keeps its take from reading as whole.
+fn kept_as_not_whole(block_folder: &Path) -> bool {
+    partial_at(block_folder).flatten().is_some()
+        || read(block_folder).is_some_and(|state| isnt_whole(&state))
 }
 
 /// Writes `state` into `block_folder`, or removes the file when there is
@@ -148,10 +160,10 @@ pub fn save(block_folder: &Path, state: ObsTakeState) {
             .and_then(|json| replace(block_folder, &json))
     };
     if let Err(e) = result {
-        if (state.partial().is_some() || state.not_recorded) && !path.exists() {
-            // With no file at all this take would read whole; an empty one
-            // reads as `PartialTake::Unreadable`. Best-effort: the failure
-            // is logged below.
+        if isnt_whole(&state) && !kept_as_not_whole(block_folder) {
+            // With no file, or an older one of a whole take, this take would
+            // read whole; an empty one reads as `PartialTake::Unreadable`.
+            // Best-effort: the failure is logged below.
             let _ = std::fs::File::create(&path);
         }
         crate::log_markdown(&crate::messages::obs_take_state_not_recorded(
@@ -599,6 +611,24 @@ mod tests {
         };
         save(block.path(), salvaged);
         assert_eq!(read(block.path()), Some(late));
+    }
+
+    /// An older state of a whole take doesn't stand for one the batch's end
+    /// cut: that take isn't whole, whatever could be written.
+    #[test]
+    fn a_failed_write_never_leaves_a_cut_take_reading_whole() {
+        let block = Scratch::new("obs_take_state_cut_write_fails");
+        let odd_lead = ObsTakeState {
+            lead_ms: Some(400),
+            ..ObsTakeState::default()
+        };
+        save(block.path(), odd_lead);
+        std::fs::create_dir(block.path().join(FILE_PARTIAL)).unwrap();
+        // One that is whole keeps its older state.
+        note_frozen(block.path(), Duration::from_secs(20));
+        assert_eq!(read(block.path()), Some(odd_lead));
+        note_cut_by_batch_end(block.path());
+        assert_eq!(partial_take(block.path()), Some(PartialTake::Unreadable));
     }
 
     /// With no older state to keep, a take that isn't whole must not read as

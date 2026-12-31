@@ -650,6 +650,10 @@ pub struct VerifiedBlock {
     /// OBS's recording of this clip did not start (#2271, `clip_verdicts`):
     /// reached, not captured, whatever its folder holds; Last Batch: Missing.
     pub obs_not_recorded: bool,
+    /// The state kept beside this OBS take can't be read (`catch_up_takes`),
+    /// so it may be cut off: not captured, not renderable, and Last Batch and
+    /// the catch-up's toast say why. Only for a batch caught up on.
+    pub obs_state_unreadable: bool,
     /// The seconds of each freeze the game came back from while this OBS
     /// clip recorded (#2388, `clip_verdicts`): OBS went on recording the
     /// still window, so the take holds a still picture that long. Captured
@@ -965,6 +969,7 @@ pub(crate) fn verify_capture_takes_settling(
                 no_video: false,
                 obs_salvaged: false,
                 obs_not_recorded: false,
+                obs_state_unreadable: false,
                 freeze_secs: Vec::new(),
             }
         })

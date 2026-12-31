@@ -19,6 +19,7 @@
 //! the disk does not wait.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::patch::ObsConfig;
 
@@ -72,25 +73,49 @@ fn looks_like_ours(dir: &Path) -> bool {
 ///
 /// While a Studio captures, its loan has this OBS and the recording is its
 /// clip, not a leftover: a second window mustn't offer to stop it. The loan's
-/// lock goes with a Studio that was killed, so its recording is still found.
+/// lock goes with a Studio that was killed, so its recording is still found,
+/// after up to [`LOCK_LET_GO`]: run this off the main thread.
 pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
+    check_within(cfg, LOCK_LET_GO)
+}
+
+/// How long the lock of a Studio that was killed is waited for: Windows may
+/// let go of it only a while after the process is gone, and Studio may be open
+/// again by then.
+const LOCK_LET_GO: Duration = Duration::from_secs(5);
+
+/// Between two looks at that lock. Each asks OBS again too, since a Studio
+/// that is still there may end its batch meanwhile.
+const LOCK_LOOK_EVERY: Duration = Duration::from_millis(250);
+
+fn check_within(cfg: &ObsConfig, limit: Duration) -> Result<OrphanReport, ObsError> {
     let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
-    let recording = client.is_recording()?;
-    if !recording {
-        give_back_leftovers(&mut client, &cfg.address(), &cfg.password);
+    let give_up_at = Instant::now() + limit;
+    loop {
+        if !client.is_recording()? {
+            give_back_leftovers(&mut client, &cfg.address(), &cfg.password);
+            return Ok(OrphanReport {
+                recording: false,
+                directory: String::new(),
+                ours: false,
+            });
+        }
+        let directory = client.record_directory()?;
+        let shaped_like_ours = looks_like_ours(Path::new(&directory));
+        let others = shaped_like_ours && in_use(&cfg.address());
+        if others && Instant::now() < give_up_at {
+            std::thread::sleep(LOCK_LOOK_EVERY);
+            continue;
+        }
+        if others {
+            crate::log_markdown(crate::messages::obs_setup::RECORDING_OF_OTHER_STUDIO);
+        }
         return Ok(OrphanReport {
-            recording: false,
-            directory: String::new(),
-            ours: false,
+            recording: true,
+            directory,
+            ours: shaped_like_ours && !others,
         });
     }
-    let directory = client.record_directory()?;
-    let ours = looks_like_ours(Path::new(&directory)) && !in_use(&cfg.address());
-    Ok(OrphanReport {
-        recording,
-        directory,
-        ours,
-    })
 }
 
 /// Stops an orphaned recording, folds its file into the take folder and puts
@@ -187,7 +212,7 @@ mod tests {
         let (fake, config) = recording_into(&dest);
 
         let first_studio = Loan::take(&config.address(), "").expect("no one has this OBS");
-        let found = check(&config).unwrap();
+        let found = check_within(&config, Duration::ZERO).unwrap();
         assert!(found.recording && !found.ours, "{found:?}");
         assert!(matches!(recover(&config), Err(ObsError::InUse)));
         assert_eq!(fake.sent("StopRecord"), 0);
@@ -197,6 +222,25 @@ mod tests {
         let video = recover(&config).unwrap().expect("the video is kept");
         assert!(video.is_file(), "{}", video.display());
         assert_eq!(fake.sent("StopRecord"), 1);
+        remove_files(&fake.url);
+    }
+
+    /// Windows lets go of a dead Studio's lock late: one that opens right after
+    /// a crash waits for it and offers the recording.
+    #[test]
+    fn a_recording_is_offered_when_its_dead_studios_lock_goes_late() {
+        let root = Scratch::new("obs_recover_late_lock");
+        let dest = root.path().join("chain_01_b0").join("take0000").join("all");
+        let (fake, config) = recording_into(&dest);
+        let dead_studio = Loan::take(&config.address(), "").expect("no one has this OBS");
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(dead_studio);
+            });
+            let found = check(&config).unwrap();
+            assert!(found.recording && found.ours, "{found:?}");
+        });
         remove_files(&fake.url);
     }
 

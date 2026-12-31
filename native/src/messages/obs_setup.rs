@@ -28,6 +28,9 @@ pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — DoD Studio is still using
      Connection or a batch, or another DoD Studio), and puts your own profile, scene and sound \
      back when it is done.";
 
+pub const RECORDING_OF_OTHER_STUDIO: &str = "🎬 **OBS** — another DoD Studio is using this OBS, so \
+     the clip OBS is recording is left to it.";
+
 pub fn profile_created(profile: &str) -> String {
     format!("🎬 **OBS** — created the `{profile}` profile (first run on this OBS install).")
 }

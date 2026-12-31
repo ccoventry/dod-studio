@@ -274,6 +274,19 @@ describe('a batch that ran while Studio was closed', () => {
     expect(last.rows[1].text).toContain('the game closed');
   });
 
+  it("shows an OBS take whose note can't be read as maybe cut off, with its folder", () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    batchCaughtUp({
+      streak_uids: ['a'],
+      blocks: [block({ captured: false, renderable: false, obs_state_unreadable: true, bytes: 900000, take_folder: 'D:/cap/s1/b0' })],
+    }, []);
+    expect(lastBatch().rows[0]).toMatchObject({
+      status: 'obs_state_unreadable',
+      text: "Its OBS note can't be read, so it may be cut off (partial take, not captured)",
+      folder: 'D:/cap/s1/b0',
+    });
+  });
+
   it('says where a setting is as the look that shows does', () => {
     vi.stubGlobal('document', { querySelector: () => null, documentElement: { classList: { contains: () => true } } });
     batchStarted();

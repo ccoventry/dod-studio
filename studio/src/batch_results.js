@@ -113,11 +113,14 @@ export function resultsOf(payload, dispatch) {
     // renderable, so it stays 'ok'.
     // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
     // where OBS's recording ended (#2066).
+    // obs_state_unreadable: an OBS take of a batch caught up on, whose note
+    // can't be read, so whether it is whole isn't known.
     // frozen: an OBS take recorded across a game freeze, holding a still
     // picture that long (#2388): captured, with the freeze's length. It
     // comes before short_plan: the freeze is what the row has to say.
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
       : b.obs_salvaged ? 'obs_salvaged'
+      : b.obs_state_unreadable && !b.captured ? 'obs_state_unreadable'
       : b.no_video ? 'no_video'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'

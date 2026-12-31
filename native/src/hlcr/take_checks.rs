@@ -368,17 +368,28 @@ pub fn findings(report: &Report) -> Vec<Finding> {
     out
 }
 
-/// Puts a still picture down to the game freeze of `frozen_ms` an OBS take was
-/// recorded across, not to the demo: capturing again gives one without it. A
-/// run more than twice as long is still for another reason. A run is longer
-/// than its freeze when the camera stood still around it.
+/// The shortest freeze the game reports: the hook's watchdog waits this long
+/// for a frame, unless `ds_debug_hang_report_seconds` says otherwise.
+const GAME_FREEZE_MIN_SECS: f64 = 20.0;
+
+/// How much shorter than its freeze a still picture may be: the watchdog
+/// measures a freeze up to about a second over.
+const GAME_FREEZE_SLACK_SECS: f64 = 2.0;
+
+/// Puts a still picture down to a game freeze an OBS take was recorded across,
+/// not to the demo: capturing again gives one without it. `frozen_ms` is the
+/// longest freeze, so a run as long as the shortest the game reports may be
+/// another one's; a shorter run, or one more than twice as long as the longest,
+/// is still for another reason. A run is longer than its freeze when the
+/// camera stood still around it.
 fn blame_game_freeze(found: &mut [Finding], frozen_ms: Option<u64>) {
     let Some(frozen_ms) = frozen_ms else {
         return;
     };
-    let longest = frozen_ms as f64 / 1000.0 * 2.0;
+    let freeze = frozen_ms as f64 / 1000.0;
+    let blamed = freeze.min(GAME_FREEZE_MIN_SECS) - GAME_FREEZE_SLACK_SECS..=freeze * 2.0;
     for finding in found {
-        if finding.check == Check::Frozen && finding.secs.is_some_and(|secs| secs <= longest) {
+        if finding.check == Check::Frozen && finding.secs.is_some_and(|s| blamed.contains(&s)) {
             finding.cause = Cause::Capture;
         }
     }
@@ -570,6 +581,15 @@ fn recorded_freeze_ms(take_folder: &Path) -> Option<u64> {
     crate::obs::take_state::read_for_take(take_folder)?.frozen_ms
 }
 
+/// The findings in the report on the take in `take_folder`, and the game
+/// freeze they were made with.
+fn findings_for(take_folder: &Path, report: &Report) -> (Vec<Finding>, Option<u64>) {
+    let frozen_ms = recorded_freeze_ms(take_folder);
+    let mut found = findings(report);
+    blame_game_freeze(&mut found, frozen_ms);
+    (found, frozen_ms)
+}
+
 fn sound_stamp(wav: &Path) -> SourceStamp {
     take_frames::source_stamp(&StreamMedia::Video(wav.to_path_buf()))
 }
@@ -738,9 +758,7 @@ async fn run_checks(
         StreamMedia::Video(_) => decoded_frames,
     };
     let (plan, plan_fps) = recorded_plan(take_folder);
-    let frozen_ms = recorded_freeze_ms(take_folder);
-    let mut found = findings(&report);
-    blame_game_freeze(&mut found, frozen_ms);
+    let (mut found, frozen_ms) = findings_for(take_folder, &report);
     found.extend(plan_findings(
         plan.as_ref(),
         frame_rate(&picture, video_fps, plan_fps),

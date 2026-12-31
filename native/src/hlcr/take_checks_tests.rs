@@ -122,10 +122,42 @@ fn a_still_picture_in_a_take_with_a_game_freeze_is_the_captures() {
     assert_eq!(cause(21.0, None), Cause::Demo);
     assert_eq!(cause(21.0, Some(20_600)), Cause::Capture);
     assert_eq!(cause(60.0, Some(20_600)), Cause::Demo, "still far longer");
+    assert_eq!(
+        cause(3.0, Some(20_600)),
+        Cause::Demo,
+        "no freeze is so short"
+    );
+    // Freezes of 25 s and 40 s in one clip: only the longest is kept.
+    assert_eq!(cause(25.0, Some(40_000)), Cause::Capture);
+    assert_eq!(cause(40.0, Some(40_000)), Cause::Capture);
+    // The watchdog set to 5 s.
+    assert_eq!(cause(5.0, Some(5_600)), Cause::Capture);
     // The demo's own brief holds stay the demo's.
     let mut holds = [Finding::new(Check::Holds, Cause::Demo, false)];
     blame_game_freeze(&mut holds, Some(20_600));
     assert_eq!(holds[0].cause, Cause::Demo);
+}
+
+/// The checks read the freeze from the state the batch's end left beside the
+/// take.
+#[test]
+fn a_takes_findings_are_made_with_its_saved_game_freeze() {
+    let dir = Scratch::new("take_checks_game_freeze");
+    let report = Report {
+        frozen: vec![Run {
+            start: 4.0,
+            secs: 21.0,
+        }],
+        ..Report::default()
+    };
+    let cause = || {
+        let (found, frozen_ms) = findings_for(dir.path(), &report);
+        let still = found.iter().find(|f| f.check == Check::Frozen);
+        (still.unwrap().cause, frozen_ms)
+    };
+    assert_eq!(cause(), (Cause::Demo, None));
+    crate::obs::take_state::note_frozen(dir.path(), Duration::from_secs(20));
+    assert_eq!(cause(), (Cause::Capture, Some(20_000)));
 }
 
 #[test]

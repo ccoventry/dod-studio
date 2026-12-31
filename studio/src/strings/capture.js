@@ -139,6 +139,8 @@ export const CAPTURE_STRINGS = {
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
+    // Its OBS takes whose dodstudio_obs_take.json can't be read, not marked Captured.
+    obsStateUnreadable: (n) => ` ${n} not marked Captured: ${plural(n, 'its OBS note', 'their OBS notes')} can't be read, so ${plural(n, 'the take', 'the takes')} may be cut off.`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
@@ -229,6 +231,8 @@ export const CAPTURE_STRINGS = {
       late: 'OBS started late (missing the opening, not captured)',
       // An OBS take salvaged after OBS's stop failed (#2066).
       obs_salvaged: "OBS's stop failed at the clip's end: may be cut off (partial take, not captured)",
+      // An OBS take whose dodstudio_obs_take.json can't be read.
+      obs_state_unreadable: "Its OBS note can't be read, so it may be cut off (partial take, not captured)",
       // A direct-to-video take with sound and no video (#2082).
       no_video: "No video: HLAE's FFmpeg never started, check HLAE's ffmpeg.ini path (not captured)",
     },
