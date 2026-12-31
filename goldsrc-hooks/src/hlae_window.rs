@@ -37,13 +37,13 @@
 //! clips started with 1 to 7 such frames, and 32 of 69 takes started by hand;
 //! with the popup skipped 0 of 44 and 0 of 27. So a batch that the user wants
 //! to watch skips it too, with the setting at 2: the entry function jumps to
-//! [`come_forward`], which only puts the window on top. Nothing may move or
-//! resize the window there.
+//! [`come_forward`], which only puts the window on top: a move or a resize
+//! there would probably shift the same frames.
 //!
 //! The popup also gave the window its capture size at every clip, and HLAE
 //! reads a picture of that size whatever the window has. In front the user can
 //! drag its edge or maximise it, so at 2 [`poll`] has
-//! [`crate::capture_window_size`] give the size back as soon as it changes.
+//! [`crate::capture_window_size`] give the size back within a few checks.
 //!
 //! ## A minimised game is parked off-screen (#723)
 //!
@@ -377,31 +377,33 @@ fn set_entry(mode: Mode) {
 
 /// Runs in place of HLAE's popup as a recording starts, on the game's thread,
 /// with [`Mode::Front`]: the window goes on top of the others, where and as it
-/// is, since a window that moves now shifts the clip's first frames. It
-/// doesn't take the keyboard, which the user can be using elsewhere. One the
+/// is, since a window that moves now probably shifts the clip's first frames.
+/// It doesn't take the keyboard, which the user can be using elsewhere. One the
 /// user minimised stays out of sight, where it records right.
 extern "C" fn come_forward() {
     let Some(hwnd) = window() else {
         report("a recording starts, and the game window wasn't found to bring it forward");
         return;
     };
-    // Minimised since the last check: it would record black until the next.
-    if unsafe { IsIconic(hwnd) } != 0 {
+    // Minimised since the last check: moved now, as it would record black until
+    // the next. With the foreground it waits for `poll`, which lets Windows hand
+    // that on first.
+    if unsafe { IsIconic(hwnd) } != 0 && !has_foreground(hwnd) {
         hide(hwnd);
     }
-    let how = if HIDDEN.load(Ordering::Acquire) != SHOWN {
-        "minimised by the user, so it stays out of sight"
+    let how = if unsafe { IsIconic(hwnd) } != 0 || HIDDEN.load(Ordering::Acquire) != SHOWN {
+        "minimised by the user, so not brought to the front"
     } else if has_foreground(hwnd) {
         "already in front"
     } else if raise(hwnd) {
         "raised"
     } else {
-        "Windows refused to raise it"
+        "not raised, as Windows refused"
     };
     let (left, top) = window_rect(hwnd).map_or((0, 0), |r| (r.left, r.top));
     let (width, height) = crate::capture_window_size::client_size(hwnd).unwrap_or_default();
     report(&format!(
-        "a recording starts with the game in front: {how}, at ({left}, {top}), picture {width}x{height}"
+        "a recording starts: the game is {how}, at ({left}, {top}), picture {width}x{height}"
     ));
 }
 
@@ -888,6 +890,15 @@ pub fn poll() {
             "{NAME} went from {} to {}",
             last as u8, mode as u8
         ));
+    }
+    // Minimised before this batch, at the game's menu: the user wants to watch.
+    if mode == Mode::Front
+        && last != Mode::Front
+        && let Some(hwnd) = window()
+        && unsafe { IsIconic(hwnd) } != 0
+    {
+        unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        report("the game was minimised before the batch; shown again");
     }
     if !on
         || !FRAMES
