@@ -1312,7 +1312,10 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 /* ── Under the list ────────────────────────────────────────────────────────── */
 
+/* What a message that stays stands over here (styles.css, #toast-container), so Change on
+   the capture line isn't under it: the bottom bar is below it, or not there. */
 .clips-foot {
+  anchor-name: --bottom-bar;
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -1358,6 +1361,7 @@ html.new-ui.clips-render-list .clips-foot > :is(.clips-total, .clips-capture-lin
    own button starts it, its strip shows and stops it, its tick bar has the room, and the
    line under the list says how it would run. */
 html.new-ui[data-page="clips"] #pinned-action-bar {
+  anchor-name: none;
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
