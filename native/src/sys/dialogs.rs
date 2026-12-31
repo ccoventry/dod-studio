@@ -23,6 +23,8 @@ pub struct ErrorDialog {
     /// Identifies the box, so a watcher reports each one once.
     pub window: isize,
     pub pid: u32,
+    /// The HLAE launcher or its injector shows it, not the game.
+    pub from_launcher: bool,
     pub title: String,
     /// Every non-button line of text on it, in window order.
     pub lines: Vec<String>,
@@ -68,15 +70,18 @@ impl ErrorDialog {
     pub fn summary(&self) -> String {
         let text = self.lines.join(" ");
         let lower = text.to_lowercase();
-        if self.is_steam_auth_failure() {
+        // Three of these boxes are the game's own: the same words on one of
+        // the launcher's say nothing about the game.
+        let from_game = !self.from_launcher;
+        if from_game && self.is_steam_auth_failure() {
             say::STEAM_AUTH_FAILURE.to_string()
-        } else if lower.contains("only one instance") {
+        } else if from_game && lower.contains("only one instance") {
             say::ONLY_ONE_GAME.to_string()
         } else if self.is_injection_question() {
             say::INJECTION_QUESTION.to_string()
         } else if lower.contains("afxhook error") {
             say::afxhook_error(self.hlae_error_parts().code)
-        } else if self.is_assertion_failure() {
+        } else if from_game && self.is_assertion_failure() {
             let expression = self
                 .lines
                 .iter()
@@ -97,6 +102,9 @@ impl ErrorDialog {
             };
             if self.title.eq_ignore_ascii_case("HLAE Error") {
                 say::hlae_error(&cut(self.hlae_error_parts().text()))
+            } else if self.from_launcher {
+                // A translated HLAE's box, or one of a launcher that crashed.
+                say::hlae_unknown(&self.title, &cut(text))
             } else {
                 say::unknown(&self.title, &cut(text))
             }
@@ -303,6 +311,7 @@ mod win {
                 Some(ErrorDialog {
                     window,
                     pid,
+                    from_launcher: is_launcher,
                     title,
                     lines,
                 })
@@ -319,6 +328,7 @@ mod tests {
         ErrorDialog {
             window: 1,
             pid: 2,
+            from_launcher: false,
             title: title.to_string(),
             lines: lines.iter().map(|l| l.to_string()).collect(),
         }
@@ -457,6 +467,39 @@ mod tests {
             "The game showed an error box, \"Something\": line one line two"
         );
         assert_eq!(other.full_text(), "\"Something\": line one | line two");
+    }
+
+    /// A box of the launcher's under another title (a translated HLAE's, or
+    /// a crash's) is not told as the game's.
+    #[test]
+    fn an_unknown_box_of_the_launchers_is_told_as_hlaes() {
+        let box_of_hlae = ErrorDialog {
+            from_launcher: true,
+            ..dialog("HLAE Fehler", &["OpenProcess failed", "1000"])
+        };
+        assert_eq!(
+            box_of_hlae.summary(),
+            "HLAE showed an error box while it started the game, which may have opened without HLAE: \"HLAE Fehler\": OpenProcess failed 1000"
+        );
+    }
+
+    /// The launcher's own crash, in words the game's boxes use too, is not
+    /// told as the game stopping, needing Steam or already running.
+    #[test]
+    fn a_launcher_box_in_the_games_words_is_told_as_hlaes() {
+        for line in [
+            "Assertion failed! Expression: ok",
+            "Failed to initalize authentication interface",
+            "Only one instance can run",
+        ] {
+            let box_of_hlae = ErrorDialog {
+                from_launcher: true,
+                ..dialog("injector.exe", &[line])
+            };
+            let told = box_of_hlae.summary();
+            assert!(told.starts_with("HLAE showed"), "{told}");
+            assert!(told.ends_with(line), "{told}");
+        }
     }
 
     #[test]
