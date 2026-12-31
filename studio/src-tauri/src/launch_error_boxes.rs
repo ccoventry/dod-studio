@@ -529,7 +529,7 @@ impl LaunchEnv for LiveEnv {
                 )),
                 Step::Tell => self.tell(dialog.summary()),
                 Step::TellAsSteam => {
-                    self.tell(native::sys::dialogs::STEAM_AUTH_FAILURE_SUMMARY.to_string());
+                    self.tell(native::messages::error_boxes::STEAM_AUTH_FAILURE.to_string());
                 }
                 Step::FailLaunch => self.fail_launch(),
                 Step::EndLaunch => self.end_launch(launcher_pids, dialog.pid),

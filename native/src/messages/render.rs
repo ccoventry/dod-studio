@@ -26,6 +26,26 @@ pub fn reservation_released(
     )
 }
 
+/// Why a render with no export folder is refused. Studio's Render button says
+/// the same before it gets that far.
+pub const NO_EXPORT_FOLDER: &str =
+    "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
+
+pub fn output_folder_not_made(err: impl Display) -> String {
+    format!("Failed to create output folder: {err}")
+}
+
+pub const CANCELLED: &str = "Cancelled by user";
+
+/// Source Copy's video is gone.
+pub fn source_video_not_found(video: impl Display) -> String {
+    format!("Source video not found: {video}")
+}
+
+pub fn source_copy_failed(err: impl Display) -> String {
+    format!("Failed to copy source video to export pool: {err}")
+}
+
 /// A job claimed room on an export drive.
 pub fn reservation_made(
     job_id: impl Display,

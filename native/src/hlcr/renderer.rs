@@ -403,11 +403,6 @@ impl Drop for ReservationGuard {
     }
 }
 
-/// Why a render with no export folder is refused. Studio's Render button
-/// says the same before it gets this far.
-pub const NO_EXPORT_FOLDER: &str =
-    "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
-
 /// Renders one take into the export pool and reports it on `tx`, ending
 /// with exactly one `Finished`: checks the take, reserves room on an export
 /// drive, then copies the source video (Skip) or runs FFmpeg.
@@ -464,7 +459,7 @@ pub async fn run_render_job(
         return;
     };
     if let Err(e) = std::fs::create_dir_all(&output_folder) {
-        job.refuse(format!("Failed to create output folder: {}", e));
+        job.refuse(crate::messages::render::output_folder_not_made(e));
         return;
     }
     let naming = OutputNaming::new(&job);
@@ -705,7 +700,7 @@ impl RenderJob {
         self.send(RenderUpdate::Finished(
             self.job_id.clone(),
             false,
-            Some("Cancelled by user".to_string()),
+            Some(crate::messages::render::CANCELLED.to_string()),
         ));
     }
 
@@ -846,7 +841,7 @@ fn reserve_export_dir(
     // No export folder: refused, never written into the working directory
     // (for an installed app, its install folder), where nobody would look.
     if config.export_directories.is_empty() {
-        return Err(NO_EXPORT_FOLDER.to_string());
+        return Err(crate::messages::render::NO_EXPORT_FOLDER.to_string());
     }
     // Read per job, not per batch: a change to "Keep free on the Windows
     // drive" reaches the next render of a running batch (#1430).
@@ -1018,9 +1013,8 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
     let video_name = clip.video_file.as_deref().unwrap_or_default();
     let source_video = job.take_folder.join(&clip.img_folder).join(video_name);
     if !source_video.is_file() {
-        job.refuse(format!(
-            "Source video not found: {}",
-            source_video.display()
+        job.refuse(crate::messages::render::source_video_not_found(
+            source_video.display(),
         ));
         return;
     }
@@ -1062,7 +1056,7 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
         },
         Err(e) => {
             remove_partial_output(&output.partial).await;
-            job.finish_error(format!("Failed to copy source video to export pool: {}", e));
+            job.finish_error(crate::messages::render::source_copy_failed(e));
         }
     }
 }

@@ -141,11 +141,10 @@ pub fn first_banned_command_error(
     // shows no password's value (#1955).
     let shown = |command: &str| native::game_config::command_mask::masked(command).into_owned();
     if let Some(command) = too_long.first() {
-        return Some(format!(
-            "\"{}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
+        return Some(crate::messages::capture::command_too_long(
             shown(command),
             command.len(),
-            native::patch::MAX_CONSOLE_CMD_LEN
+            native::patch::MAX_CONSOLE_CMD_LEN,
         ));
     }
 
@@ -154,9 +153,9 @@ pub fn first_banned_command_error(
         &custom_texts,
     ));
     if let Some((cvar, command)) = banned.first() {
-        return Some(format!(
-            "\"{}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app.",
-            shown(command)
+        return Some(crate::messages::capture::command_not_allowed(
+            shown(command),
+            cvar,
         ));
     }
 
@@ -166,10 +165,7 @@ pub fn first_banned_command_error(
     // break that sizing rather than merely surprise.
     let scheduled_banned = native::game_config::cfg_scan::scheduled_banned_commands(&custom_texts);
     scheduled_banned.first().map(|(cvar, command)| {
-        format!(
-            "\"{}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead.",
-            shown(command)
-        )
+        crate::messages::capture::command_not_allowed_scheduled(shown(command), cvar)
     })
 }
 

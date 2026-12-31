@@ -690,7 +690,10 @@ async fn a_render_with_no_export_folder_is_refused() {
     let updates = drain(&rx);
     assert_eq!(
         last_finished(&updates),
-        Some((false, Some(NO_EXPORT_FOLDER.to_string()))),
+        Some((
+            false,
+            Some(crate::messages::render::NO_EXPORT_FOLDER.to_string())
+        )),
         "{:?}",
         updates
     );

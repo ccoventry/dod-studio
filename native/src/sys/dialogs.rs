@@ -12,9 +12,10 @@
 //! caller's. The one exception is `dismiss`, for a box whose process can't
 //! be ended any other way (see there).
 
-/// What the Steam box means, in plain words: also said for a game that
-/// exited for want of Steam before its Steam box was read (#1627).
-pub const STEAM_AUTH_FAILURE_SUMMARY: &str = "The game closed because Steam isn't running or isn't signed in (\"Failed to initalize authentication interface\"). Start Steam, sign in, and try again.";
+use crate::messages::error_boxes as say;
+
+/// The most of a box's text a summary quotes, in characters.
+const QUOTED: usize = 300;
 
 /// One error box, and the text on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,20 +69,18 @@ impl ErrorDialog {
         let text = self.lines.join(" ");
         let lower = text.to_lowercase();
         if self.is_steam_auth_failure() {
-            STEAM_AUTH_FAILURE_SUMMARY.to_string()
+            say::STEAM_AUTH_FAILURE.to_string()
         } else if lower.contains("only one instance") {
-            "Day of Defeat is already running, and it only allows one copy at a time. Close it and try again.".to_string()
-        } else if lower.contains("afxhook error") || self.title.eq_ignore_ascii_case("HLAE Error") {
+            say::ONLY_ONE_GAME.to_string()
+        } else if self.is_injection_question() {
+            say::INJECTION_QUESTION.to_string()
+        } else if lower.contains("afxhook error") {
             let code = self
                 .lines
                 .iter()
                 .position(|l| l.trim_end_matches(':').eq_ignore_ascii_case("code"))
-                .and_then(|i| self.lines.get(i + 1))
-                .map(|c| format!(", code {}", c.trim()))
-                .unwrap_or_default();
-            format!(
-                "HLAE couldn't attach to the game (AfxHook error{code}). The game closed while HLAE was starting it, or opened without HLAE. Steam not signed in, the game crashing at startup, antivirus blocking HLAE or a damaged HLAE file can cause this."
-            )
+                .and_then(|i| self.lines.get(i + 1));
+            say::afxhook_error(code.map(|c| c.trim()))
         } else if self.is_assertion_failure() {
             let expression = self
                 .lines
@@ -93,20 +92,17 @@ impl ErrorDialog {
                         .map(|(_, e)| e.lines().next().unwrap_or("").trim().to_string())
                 })
                 .unwrap_or_default();
-            if expression.is_empty() {
-                "The game stopped on one of its own internal checks (an \"Assertion failed\" box)."
-                    .to_string()
-            } else {
-                format!(
-                    "The game stopped on one of its own internal checks (\"Assertion failed\": {expression})."
-                )
-            }
+            say::assertion_failed(&expression)
         } else {
             let mut line = text;
-            if line.chars().count() > 300 {
-                line = line.chars().take(300).collect::<String>() + "…";
+            if line.chars().count() > QUOTED {
+                line = line.chars().take(QUOTED).collect::<String>() + "…";
             }
-            format!("The game showed an error box, \"{}\": {line}", self.title)
+            if self.title.eq_ignore_ascii_case("HLAE Error") {
+                say::hlae_error(&line)
+            } else {
+                say::unknown(&self.title, &line)
+            }
         }
     }
 }
@@ -322,8 +318,27 @@ mod tests {
             &["Image injection problem.\nContinue waiting?"],
         );
         assert!(question.is_injection_question());
+        assert!(
+            question.summary().starts_with("HLAE had trouble attaching"),
+            "{}",
+            question.summary()
+        );
         let error = dialog("HLAE Error", &["AfxHook error", "Code:", "1"]);
         assert!(!error.is_injection_question());
+    }
+
+    /// Not every "HLAE Error" box is an AfxHook error: another one names its
+    /// own cause, which is quoted (#2273).
+    #[test]
+    fn an_hlae_error_box_with_another_cause_is_quoted() {
+        for text in ["Could not start hl.exe.", "The injector was blocked."] {
+            assert_eq!(
+                dialog("HLAE Error", &[text]).summary(),
+                format!("HLAE showed an error box while it started the game: {text}")
+            );
+        }
+        let no_code = dialog("HLAE Error", &["AfxHook error"]).summary();
+        assert!(no_code.contains("(AfxHook error)."), "{no_code}");
     }
 
     #[test]
