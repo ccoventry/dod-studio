@@ -2,7 +2,7 @@
 //! its own, which Studio can point at another capture drive before the clip
 //! starts (#1489).
 
-use super::tests::{mock_config_in, streak_with_kills};
+use super::tests::{build_with_room, mock_config_in, streak_with_kills};
 use super::*;
 
 /// A batch of two clips far apart in one demo, on two capture drives in the
@@ -33,7 +33,7 @@ fn build_two_drive_batch(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, _) = build_with_room(streaks, &config, 1 << 40).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     (jobs, cfg, game, drives)
 }
@@ -247,8 +247,8 @@ fn build_with(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new())
-        .expect("a batch dev builds builds here too");
+    let (jobs, _) =
+        build_with_room(streaks, &config, 1 << 40).expect("a batch dev builds builds here too");
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     (jobs, cfg, game)
 }
