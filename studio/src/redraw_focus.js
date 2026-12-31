@@ -20,6 +20,9 @@ function selectorOf(el) {
   return el.classList[0] ? `.${el.classList[0]}` : null;
 }
 
+// The number boxes whose caret stands behind the number, where typing goes on.
+const caretBehind = new WeakSet();
+
 /** Where the focus is in `container`, whose cards are `cardSelector`'s; null
  *  with the focus elsewhere. */
 function spotIn(container, cardSelector) {
@@ -33,14 +36,16 @@ function spotIn(container, cardSelector) {
     selector,
     at: [...(card ?? container).querySelectorAll(selector)].indexOf(active),
     value: active.value,
-    typed: active.value !== active.defaultValue,
+    typed: active.value !== active.defaultValue || caretBehind.has(active),
     caret: caretOf(active),
   };
 }
 
 /** The caret of a number box, which can be neither read nor set: a Tab into it
  *  selects the number, so the next digit takes its place; after Enter or an
- *  arrow key (`typed`) typing goes on behind it. */
+ *  arrow key (`typed`) typing goes on behind it, also when the list is drawn
+ *  once more, until the box is left. The window losing the focus isn't leaving
+ *  it: the box is still the active one then. */
 function settleNumberCaret(box, typed) {
   if (!typed) {
     box.select();
@@ -49,6 +54,8 @@ function settleNumberCaret(box, typed) {
   const number = box.value;
   box.value = '';
   box.value = number;
+  caretBehind.add(box);
+  box.addEventListener('blur', () => { if (document.activeElement !== box) caretBehind.delete(box); });
 }
 
 function focusSpot(container, cardSelector, spot) {

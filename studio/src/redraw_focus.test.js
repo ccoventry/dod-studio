@@ -12,8 +12,12 @@ vi.mock('./dialog_focus.js', () => ({ ignoreHeldPress: vi.fn() }));
 function fakeBox(className, { value: text = '', defaultValue = text, type = 'text', id = '' } = {}) {
   let value = text;
   const caret = type === 'number' ? null : value.length;
+  const heard = [];
   const box = {
     id, type, defaultValue, classList: [className], set: [],
+    addEventListener: (kind, fn) => { if (kind === 'blur') heard.push(fn); },
+    /** The box or its window loses the focus; `next` is the active one after that. */
+    blurTo: (next) => { document.activeElement = next; heard.forEach((fn) => fn()); },
     get value() { return value; },
     set value(to) { value = to; box.set.push(to); }, selectionStart: caret, selectionEnd: caret,
     selected: false,
@@ -88,6 +92,20 @@ describe('a list drawn again (#2273)', () => {
     expect(drawnTyped.value).toBe('5');
     // Set again: that puts the caret behind it.
     expect(drawnTyped.set).toEqual(['', '5']);
+  });
+
+  it('types on behind an entered number through every redraw, until the box is left (#2646)', () => {
+    const [typed, entered, landed, left] = [['1', '12'], ['1'], ['1'], ['1']]
+      .map(([value, defaultValue = value]) => fakeBox('kr-end-input', { type: 'number', value, defaultValue }));
+    // The window loses the focus, which enters the 1 and draws the list; then takes land.
+    change([[typed]], typed, [[entered]]);
+    entered.blurTo(entered);
+    change([[entered]], entered, [[landed]]);
+    expect([landed.selected, landed.set]).toEqual([false, ['', '1']]);
+    // Left and come back to with Tab: the number is selected again.
+    landed.blurTo(document.body);
+    change([[landed]], landed, [[left]]);
+    expect(left.selected).toBe(true);
   });
 
   it.each([
