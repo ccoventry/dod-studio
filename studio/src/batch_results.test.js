@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { batchCaughtUp, batchEnded, batchStarted, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
+import { batchCaughtUp, batchEnded, batchPatched, batchStarted, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
 import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
@@ -282,6 +282,17 @@ describe('a batch that ran while Studio was closed', () => {
       { uids: ['c'], status: 'cut_short', captured: false },
     ]);
     expect(last.rows[1].text).toContain('the game closed');
+  });
+
+  it('keeps why a batch played patched copies until the next batch starts', () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    batchStarted();
+    batchPatched('no hook DLL');
+    batchEnded('completed', '');
+    expect(lastBatch().patchedLine).toBe(STRINGS.BATCH_RESULTS.patched('no hook DLL'));
+    batchStarted();
+    batchEnded('completed', '');
+    expect(lastBatch().patchedLine).toBe('');
   });
 
   it('says where a setting is as the look that shows does', () => {

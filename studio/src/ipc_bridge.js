@@ -460,7 +460,6 @@ export async function scanGameConfigs(
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   })
     .catch((err) => {
       console.error("IPC Execution Error (scan_game_configs):", err);
@@ -480,7 +479,6 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   }).catch((err) => {
     console.error('IPC Execution Error (setting_values):', err);
     throw err;
@@ -964,8 +962,8 @@ export async function checkRunningGame(request = null) {
  *  (#725): its pid, or null when the batch needs a fresh game (the activity
  *  log says why). `request` as for checkRunningGame. Resolves null when the
  *  check itself fails, which leaves the usual Force Relaunch question. */
-export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
-  return invoke("running_game_for_batch", { request, captureMode, hookRunsBatch })
+export async function runningGameForBatch(request, captureMode) {
+  return invoke("running_game_for_batch", { request, captureMode })
     .catch((err) => {
       console.error("IPC Execution Error (running_game_for_batch):", err);
       return null;

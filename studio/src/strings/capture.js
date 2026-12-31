@@ -92,6 +92,9 @@ export const CAPTURE_STRINGS = {
     insufficientDiskSpaceToast: (required, available) => `Insufficient disk space. Required: ${required} GB, Available: ${available} GB`,
     INITIALIZING_CAPTURE_BATCH: 'Initializing capture batch...',
     BATCH_IN_OPEN_GAME_TOAST: 'Running the batch in the game that is already open. It stays open afterwards.',
+    // A batch that can't jump to its clips; `why` is the backend's
+    // (seek_route.rs, hook_batch.rs).
+    patchedInstead: (why) => `This batch can't jump to its clips: ${why}. It plays patched copies of your demos instead, which takes longer.`,
     // On the message that hl.exe or HLAE isn't at its path (broken_path.js).
     OPEN_BROKEN_PATH: 'Open the setting',
     startBatchError: (err) => `Error starting batch: ${err}`,
@@ -213,6 +216,8 @@ export const CAPTURE_STRINGS = {
       error: /[.!?]$/.test(text) ? `Stopped: ${text}` : `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,
+    // `why` is the one the message at the batch's start gave (CAPTURE.patchedInstead).
+    patched: (why) => `This batch used patched copies of your demos, because it couldn't jump to its clips: ${why}.`,
     CHECKING: 'Checking the takes on disk…',
     kills: (n) => `${n} kill${n === 1 ? '' : 's'}`,
     merged: (n) => `(+${n} more, recorded as one take)`,

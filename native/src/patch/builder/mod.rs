@@ -862,6 +862,7 @@ fn schedule_clips(
 
         schedule.push_custom_commands(i, &window, frame_times, streak);
         schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
+        schedule.push_clip_breadcrumbs(&window);
     }
 
     schedule.push_breadcrumbs(total_demo_frames);

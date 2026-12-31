@@ -348,7 +348,7 @@ pub fn checking_takes(done: usize, total: usize) -> String {
 }
 
 /// The batch status line while a demo whose highlights have no demo-player
-/// times is read again before a Seek Between Clips batch (#434). 1-based.
+/// times is read again before a batch that seeks (#434). 1-based.
 pub fn reading_demo_again(demo: &str, index: u32, total: u32) -> String {
     format!("Reading {demo} again for its clip times ({index} of {total})")
 }
@@ -357,11 +357,11 @@ pub fn reading_demo_again(demo: &str, index: u32, total: u32) -> String {
 /// which only a fresh game can play. `why` says why it can't seek.
 pub fn batch_needs_fresh_game(why: &str) -> String {
     format!(
-        "This batch has to be patched ({why}), and a patched batch needs a fresh game. Close Day of Defeat and start the batch again."
+        "This batch can't jump to its clips ({why}), so it plays patched copies of the demos, and that needs a fresh game. Close Day of Defeat and start the batch again."
     )
 }
 
-/// The activity-log line when a Seek Between Clips batch falls back to
+/// The activity-log line when a batch falls back to
 /// patching and some of its Initial or Scheduled Commands are ones the
 /// game's demo filter drops (#679), or `None` when there are none.
 pub fn dropped_when_patched(
@@ -906,8 +906,10 @@ pub fn failed_to_check_demo_sources(err: impl Display) -> String {
     failed_to("check the demos against the scan", err)
 }
 
+/// Why a batch can't jump to its clips, so it reads after a colon like
+/// `native::messages::seek_route`'s.
 pub fn failed_to_copy_demos_for_batch(err: impl Display) -> String {
-    failed_to("copy the demos for the batch", err)
+    format!("the demos couldn't be copied beside the game: {err}")
 }
 
 pub fn failed_to_read_map_for_flags(err: impl Display) -> String {
