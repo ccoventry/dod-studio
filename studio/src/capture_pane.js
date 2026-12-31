@@ -1475,7 +1475,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     keepRenderSettings(activePayload.session_id);
     // A new project's first save can come while the checks run; another project's queue is not this batch's.
     if (getState?.().currentScannedDemos === state.currentScannedDemos) activePayload.project_path = getState().projectPath || activePayload.project_path;
-    return startCaptureBatch(activePayload)
+    return startCaptureBatch(dispatches.sent(activePayload))
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The
         // footer shows the batch from its first capture_status.

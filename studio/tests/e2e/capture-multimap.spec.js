@@ -54,6 +54,29 @@ test('the end-of-batch toast counts highlights marked per clip as well as at the
   await expect(page.locator('.toast, [class*="toast"]').filter({ hasText: '2 highlights marked Captured' })).toHaveCount(1);
 });
 
+// The batch is sent with the Kill Range each highlight has then: a change after Start
+// leaves the clip Captured, and its row says it was changed since.
+test('a Kill Range changed while its batch captures is said on the row, which still turns Captured', async ({ page }) => {
+  await openWithDemos(page, [WHOLE]);
+  await page.evaluate(() => {
+    Object.assign(window.__state.currentScannedDemos[0].streaks[0], { kills: [[10, 1, 'K98'], [20, 2, 'K98']], end_index: 1 });
+  });
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+
+  const said = await page.evaluate(async () => {
+    const { payload } = window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args;
+    const streak = window.__state.currentScannedDemos[0].streaks[0];
+    streak.end_index = 0;
+    const { markClipCaptured } = await import('/src/capture_pane.js');
+    markClipCaptured({ session_id: payload.session_id, take_key: `${payload.session_id}/b0`, source_streak_indices: [0] });
+    const { stateHtml } = await import('/src/highlight_card.js');
+    return { status: streak.status, box: stateHtml(streak) };
+  });
+  expect(said.status).toBe('Captured');
+  expect(said.box).toContain('changed since');
+});
+
 // Only its new take is new, and it is in the project file only once that is saved.
 test('a Captured highlight captured again tells the project so, as its clip settles and at the end when it came out short', async ({ page }) => {
   await page.addInitScript(() => {

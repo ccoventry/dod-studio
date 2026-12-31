@@ -3799,6 +3799,12 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+.highlight-changed-since {
+  color: var(--text-subtle);
+  font-size: 0.85em;
+  cursor: help;
+}
+
 .highlight-merged-badge {
   padding: 1px 4px;
   border: 1px solid var(--warn-deep);
