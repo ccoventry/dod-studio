@@ -234,7 +234,8 @@ export function keepQueuedPieceWork(result, queuedPaths) {
  * finds each of `worked` (highlights of `original`) in `candidates`, never on
  * a highlight already in `taken`, and pushes onto `result.carried` /
  * `result.uncarried`. Adds each match's target to `taken`; with `taken` null
- * any highlight will do.
+ * any highlight will do. A carried entry's `offset` is how much later the
+ * candidate has the kills, in seconds.
  */
 export function matchByKills(original, candidates, worked, taken, result) {
   const streaks = original?.streaks || [];
@@ -268,7 +269,7 @@ export function matchByKills(original, candidates, worked, taken, result) {
       return;
     }
     taken?.add(range.target);
-    result.carried.push({ from, to: range.target, piece: places[0].piece, ...range });
+    result.carried.push({ from, to: range.target, piece: places[0].piece, offset: places[0].offset, ...range });
   });
 }
 

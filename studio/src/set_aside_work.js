@@ -20,28 +20,14 @@ function rangeCounts(streak) {
 
 const everyKill = (streak) => ({ start_index: 0, end_index: Math.max((streak.kills || []).length - 1, 0) });
 
-/** How much later the kills of `from` come in the scan that has `to`, whose
- *  `start` to `end` are some or all of them; null when they don't line up. */
-function laterBy(from, { to, start_index: start, end_index: end }) {
-  const [old, now] = [from.kills || [], (to.kills || []).slice(start, end + 1)];
-  if (now.length === 0) return null;
-  for (let i = 0; i + now.length <= old.length; i += 1) {
-    if (now.every((kill, k) => kill[2] === old[i + k][2] && sameKillGap(kill[1] - now[0][1], old[i + k][1] - old[i][1]))) return now[0][1] - old[i][1];
-  }
-  return null;
-}
-
-/** Whether a kill that `entry.to` has besides `entry.from`'s was in another
- *  highlight of `original`: two highlights that are one now. Those kills
- *  weren't hidden by damage, and the other highlight's Skip can be on them. */
-function tookAnothersKills(original, entry) {
-  const { from, to } = entry;
-  const later = laterBy(from, entry);
-  if (later === null) return true;
+/** Whether a kill that `to` has besides `from`'s was in another highlight of
+ *  `original`: two highlights that are one now. Those kills weren't hidden by
+ *  damage, and the other highlight's Skip can be on them. `offset` is how much
+ *  later the new scan has the kills. */
+function tookAnothersKills(original, { from, to, start_index, end_index, offset = 0 }) {
   const others = allHighlights(original).filter((s) => s !== from && samePlayer(s, from)).flatMap((s) => s.kills || []);
-  const mine = (from.kills || []).map((kill) => kill[1]);
-  return (to.kills || []).filter((kill) => !mine.some((time) => sameKillGap(kill[1] - later, time)))
-    .some((kill) => others.some((other) => other[2] === kill[2] && sameKillGap(other[1] + later, kill[1])));
+  return (to.kills || []).filter((_, k) => k < start_index || k > end_index)
+    .some((kill) => others.some((other) => other[2] === kill[2] && sameKillGap(other[1] + offset, kill[1])));
 }
 
 /** `from` with its Kill Range in `to`'s kill numbers, for moveWork. */

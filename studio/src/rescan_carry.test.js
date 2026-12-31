@@ -76,6 +76,21 @@ describe('carrying work across a rescan', () => {
     expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 1]);
   });
 
+  it.each([
+    ['in a demo whose kill clock does not run', [0, 0, 0, 0], ['K98', 'K98', 'Garand', 'BAR'], 2, 0],
+    ['also cut in two between evenly spaced kills', [10, 13, 16, 18.5, 21], ['K98', 'K98', 'K98', 'BAR', 'BAR'], 3, 1],
+  ])('two highlights now one, %s: the Keep takes in none of the skipped kills', (_, times, weapons, kept, cut) => {
+    const kills = times.map((time, i) => [100 * (i + 1), time, weapons[i]]);
+    const previous = demo([
+      hl(kills.slice(0, kept), { curation: 'Keep', start_index: 0, end_index: kept - 1 }),
+      hl(kills.slice(kept), { curation: 'Skip', start_index: 0, end_index: kills.length - kept - 1 }),
+    ]);
+    const fresh = demo([...(cut ? [hl(kills.slice(0, cut))] : []), hl(kills.slice(cut))]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const to = fresh.streaks.at(-1);
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 1]);
+  });
+
   it('a highlight cut short and now split in two gets every kill of the part it lands on', () => {
     const kills = [[100, 10, 'Grenade'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR'], [900, 19, 'BAR']];
     const previous = demo([hl(kills.slice(0, 3), { curation: 'Keep', start_index: 0, end_index: 2 })]);

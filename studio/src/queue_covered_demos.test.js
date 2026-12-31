@@ -237,6 +237,19 @@ describe('a scan adding demos (settleAdded)', () => {
         expect(t.logs.join('\n')).toMatch(/Review: Skip/);
       });
 
+      it("keeps a mark that isn't only saved over the set-aside one, though a leaving new copy moved something there too", async () => {
+        const row = damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] });
+        const [best, between] = [demoOf('whole', [1, highlightOf(2, { curation: 'Maybe' })]), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([row, best, between], { isBroughtIn: broughtIn(between, { notes: 'saved' }) });
+        await t.copies.settleAdded([best, between]);
+        expect(best.streaks[1].curation).toBe('Maybe');
+        // Set by hand on the copy that leaves.
+        const [own, whole2, hand] = [damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] }), whole(), demoOf('hand', [1, highlightOf(2, { curation: 'Maybe' })], { playback_frames: 900 })];
+        const u = setup([own, whole2, hand]);
+        await u.copies.settleAdded([whole2, hand]);
+        expect(whole2.streaks[1].curation).toBe('Maybe');
+      });
+
       it('leaves marks an earlier scan brought in to a demo already in the project', async () => {
         const [w, row, again] = [whole(), damaged(), cut('again', [1, 2])];
         const t = setup([w, row, again], { isBroughtIn: broughtIn(w, { curation: 'Skip', notes: 'later' }) });

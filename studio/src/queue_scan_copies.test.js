@@ -202,6 +202,10 @@ describe('a scan and copies of one recording', () => {
     expect(await said(false, {}, ['a', 'b'])).toEqual([
       "Not added: a copy.dem (looks like a copy of a.dem), b copy.dem (looks like a copy of b.dem). The other files couldn't be read or have left the queue, so add these on their own.",
     ]);
+    // Two copies of one file.
+    h.outcome = { demos: [], unchanged: 0, copies: ['a', 'b'].map((n) => ({ path: `C:/new/${n}.dem`, same_as: 'C:/new/match.dem', queued: false })), cancelled: false };
+    await make([other]).scan.scanFor(['C:/new']);
+    expect(showToast.mock.lastCall[0]).toContain("The other file couldn't be read or has left the queue, so add these on their own.");
     expect(await said(true, {})).toEqual([]);
     expect(await said(false, { besides: swapped })).toEqual([]);
   });

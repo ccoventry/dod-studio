@@ -351,7 +351,8 @@ export const WORKSPACE_STRINGS = {
     copiesGoneToast: (entries) => {
       const shown = entries.slice(0, 3).map(({ name, other }) => `${name} (looks like a copy of ${other})`).join(', ');
       const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
-      return `Not added: ${shown}${more}. The other ${plural(entries.length, 'file', 'files')} couldn't be read or ${plural(entries.length, 'has', 'have')} left the queue, so add ${plural(entries.length, 'this one', 'these')} on ${plural(entries.length, 'its', 'their')} own.`;
+      const others = new Set(entries.map(({ other }) => other)).size;
+      return `Not added: ${shown}${more}. The other ${plural(others, 'file', 'files')} couldn't be read or ${plural(others, 'has', 'have')} left the queue, so add ${plural(entries.length, 'this one', 'these')} on ${plural(entries.length, 'its', 'their')} own.`;
     },
     identicalCopiesFailedToast: (count) => `Not added: ${counted(count, 'identical copy of a demo', 'identical copies of demos')} already in the queue. Studio couldn't ask about ${plural(count, 'it', 'them')}; View Logs has the reason.`,
     identicalCopiesFailedLog: (count, err) => `[copies] could not ask about ${counted(count, 'identical copy', 'identical copies')} the scan left out: ${err}`,
