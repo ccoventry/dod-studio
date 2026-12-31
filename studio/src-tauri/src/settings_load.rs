@@ -52,12 +52,14 @@ pub(crate) fn fresh_install() -> AppSettings {
 }
 
 /// What stands in for saved settings that can't be read: a fresh install's,
-/// except "Finish clips automatically" (#440) and Setup's question about what
-/// Studio is for, which only a truly fresh install starts with. The file says
-/// this install already existed, and it may have had the first off.
+/// except what only a truly fresh install starts with: "Finish clips
+/// automatically" (#440), BT.709 render colours (#2128) and Setup's question
+/// about what Studio is for. The file says this install already existed, and it
+/// may have had the first off, or clips in the old colours.
 pub(crate) fn defaults_for_existing_install() -> AppSettings {
     AppSettings {
         finish_clips_after_batch: false,
+        render_colours: crate::settings_manager::colours_before_the_choice(),
         setup_use: crate::settings_manager::setup_use_of_existing_install(),
         ..AppSettings::default()
     }

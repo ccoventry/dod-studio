@@ -12,13 +12,14 @@
 use crate::project_folders::ProjectFolders;
 use crate::render_custom_args_log::{log_custom_args_once, take_codec};
 use crate::render_export_dirs::{ExportSource, JobExportDirs, LiveExportDirs};
+use crate::render_live_colours::LiveRenderColours;
 use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
 use crate::render_log_stats::{self, BatchTotals, RenderStats};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
-use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use native::hlcr::kill_list;
 use native::hlcr::render_locate::video_in_place;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
@@ -353,6 +354,8 @@ pub struct RenderManager {
     project_folders: ProjectFolders,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
+    /// "Colours" as Settings saved it last (#2128).
+    colours: LiveRenderColours,
     ffmpeg: LiveFfmpegPath,
     /// "Max Concurrent Renders" as Settings saved it last.
     renders_at_once: LiveRendersAtOnce,
@@ -382,19 +385,21 @@ struct SchedulerHandles {
     export_dirs: LiveExportDirs,
     project_folders: ProjectFolders,
     resumable: LiveResumable,
+    colours: LiveRenderColours,
     renders_at_once: LiveRendersAtOnce,
 }
 
 /// What one job's config takes from the moment it starts rather than from
 /// the batch's: its export folders as they are now (#1430), "Resumable
-/// renders" (#1451) as Settings has it now, its share of the threads (and the live one its
-/// segments recount from, #1512), the runners its segments may use (#1512),
-/// and its clip tag.
+/// renders" (#1451) and "Colours" (#2128) as Settings has them now, its share
+/// of the threads (and the live one its segments recount from, #1512), the
+/// runners its segments may use (#1512), and its clip tag.
 struct PerJob {
     export_directories: Vec<PathBuf>,
     thread_share: usize,
     clip_tag: Option<String>,
     resumable: bool,
+    colours: RenderColours,
     live_thread_share: LiveThreadShare,
     segment_runners: SegmentRunners,
 }
@@ -412,6 +417,7 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         max_concurrent_renders: per_job.thread_share,
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
+        colours: per_job.colours,
         live_thread_share: per_job.live_thread_share,
         segment_runners: per_job.segment_runners,
         ..config.clone()
@@ -453,6 +459,7 @@ impl RenderManager {
             export_dirs: LiveExportDirs::default(),
             project_folders: ProjectFolders::default(),
             resumable: LiveResumable::default(),
+            colours: LiveRenderColours::default(),
             ffmpeg: LiveFfmpegPath::default(),
             renders_at_once: LiveRendersAtOnce::default(),
         }
@@ -496,6 +503,11 @@ impl RenderManager {
     /// and `save_settings` update: each render reads it as it starts.
     pub(crate) fn resumable(&self) -> LiveResumable {
         self.resumable.clone()
+    }
+
+    /// "Colours" as Settings has it (#2128), followed like `resumable`.
+    pub(crate) fn colours(&self) -> LiveRenderColours {
+        self.colours.clone()
     }
 
     /// FFmpeg as Settings has it (#1658), read again by Start and each render.
@@ -753,6 +765,7 @@ impl RenderManager {
             export_dirs: self.export_dirs.clone(),
             project_folders: self.project_folders.clone(),
             resumable: self.resumable.clone(),
+            colours: self.colours.clone(),
             renders_at_once: self.renders_at_once.clone(),
         }
     }
@@ -1309,6 +1322,7 @@ fn spawn_scheduler(
                                     thread_share: starting_share,
                                     clip_tag,
                                     resumable: handles.resumable.is_on(),
+                                    colours: handles.colours.now(),
                                     live_thread_share: live_thread_share.clone(),
                                     segment_runners: runner_book.link(&job_id),
                                 },
@@ -1623,6 +1637,8 @@ async fn scan_and_merge(
         fps: payload.fps.max(1),
         target_codec: RenderCodec::from_str_id(&payload.codec),
         custom_codec_args: payload.custom_codec_args.clone(),
+        // Each job takes the setting as it starts (`job_config`).
+        colours: RenderColours::Untagged,
         max_concurrent_renders: payload.max_concurrent_renders.max(1),
         clip_tag: None,
         resumable_renders: true,

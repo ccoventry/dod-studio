@@ -104,10 +104,11 @@ fn send_to_any_game(
 }
 
 /// Sends `lines` to the game DoD Studio just started once it takes commands.
-/// Gives up when `failed()` says the launch has failed (an error box, or the
-/// game gone, #1598), so the button doesn't stay disabled for the whole
-/// `wait`, or once `wait` has passed. A last send follows a failure, for a
-/// game that took commands just before its box was read.
+/// Gives up when `failed()` says the launch has failed (the game gone, or
+/// Steam's or HLAE's box, #1598), so the button doesn't stay disabled for the whole
+/// `wait`, or once `wait` has passed. An error box the game may survive is no
+/// reason to give up (#1726). A last send follows a failure, for a game that
+/// took commands just before its box was read.
 fn wait_and_send(
     lines: &[String],
     wait: Duration,

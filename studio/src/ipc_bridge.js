@@ -2034,6 +2034,15 @@ export async function hookDllOverrideAllowed() {
   });
 }
 
+/** Whether this build has the Demo Auditor (auditor_build.rs): one made on
+ *  this PC. Best-effort: false on error, which only keeps the page shut. */
+export async function demoAuditorAllowed() {
+  return invoke("demo_auditor_allowed").catch((err) => {
+    console.error("IPC Execution Error (demo_auditor_allowed):", err);
+    return false;
+  });
+}
+
 /** The test hook DLLs in the checkout's `local\` folder (hook_dll_list.rs):
  *  `{ folder, checkout_build, dlls: [{ label, path, modified_unix_secs }] }`.
  *  Best-effort: an empty list on error. */
