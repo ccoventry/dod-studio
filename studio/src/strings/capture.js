@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { FINISH_NEEDS_STRINGS } from './finish_needs.js';
 
 /** The no-map leave-out names at most this many demos, then counts the rest. */
 const NO_MAP_NAMES_MAX = 5;
@@ -146,6 +147,13 @@ export const CAPTURE_STRINGS = {
       + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
     // Its direct-to-video clips with no video (#2082), not marked Captured.
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
+    // Its takes with video that stops early (#1105), not marked Captured.
+    stoppedEarly: (n) => ` ${n} not marked Captured: ${plural(n, 'its', 'their')} video stops early (partial ${plural(n, 'take', 'takes')}).`,
+    // Its clips a batch would have rendered with Studio open (catch_up_renders.js),
+    // or for `copy` only copied: OBS clips kept as captured already are videos.
+    toRender: (n, copy) => (copy
+      ? ` ${counted(n, "clip isn't", "clips aren't")} copied to an export folder yet: ${FINISH_NEEDS_STRINGS.FINISH_NEEDS.COPY_BY_HAND}.`
+      : ` ${counted(n, 'clip still needs', 'clips still need')} rendering: ${FINISH_NEEDS_STRINGS.FINISH_NEEDS.RENDER_BY_HAND}.`),
     // Its clips of another picture size than asked for, not marked Captured.
     wrongSize: (n) => ` ${n} not marked Captured: the game captured another picture size than Width and Height ask for.`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.

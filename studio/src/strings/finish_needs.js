@@ -18,13 +18,17 @@ export const FINISH_NEEDS_STRINGS = {
   // videos and only miss the folder to be copied to. `failedRows`: each clip
   // is a failed row in the Render tab already, which a scan leaves failed.
   FINISH_NEEDS: {
+    // Rendering by hand what Studio didn't, for BATCH_CATCH_UP.toRender too, and
+    // the same for clips kept as captured, which a render would encode again.
+    RENDER_BY_HAND: 'press Scan for Takes and Start Render Batch in the Render tab',
+    COPY_BY_HAND: 'press Scan for Takes in the Render tab, tick Skip on each new row to keep it as recorded, and press Start Render Batch',
     stripPart: (needs) => `Finish: needs ${missingText(needs)}`,
     status: (needs) => `Clips not ${needs.copy ? 'copied' : 'finished'} yet: Studio needs ${missingText(needs)}. Set it up, then use the Render tab.`,
     toast: (needs, clips) => {
       const captured = `${counted(clips, 'clip was', 'clips were')} captured, but not`;
       const what = needs.copy ? 'copied to an export folder' : `made into ${plural(clips, 'a finished video', 'finished videos')}`;
-      let render = 'press Scan for Takes and Start Render Batch in the Render tab';
-      if (needs.copy) render = 'press Scan for Takes in the Render tab, tick Skip on each new row to keep it as recorded, and press Start Render Batch';
+      const { RENDER_BY_HAND, COPY_BY_HAND } = FINISH_NEEDS_STRINGS.FINISH_NEEDS;
+      let render = needs.copy ? COPY_BY_HAND : RENDER_BY_HAND;
       if (needs.failedRows) render = 'tick the failed rows in the Render tab, press Retry, and press Start Render Batch';
       return `${captured} ${what} yet: Studio needs ${missingText(needs)}. ${setUpText(needs)} Then ${render}. From the next batch on, Studio does this by itself.`;
     },
