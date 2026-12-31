@@ -373,6 +373,61 @@ fn an_autoexec_cfg_a_valve_rc_runs_is_read_once() {
     assert_eq!(scan.files_read, 2);
 }
 
+/// #2273: a `valve.rc` of the folder's own replaces the stock one, so an
+/// `autoexec.cfg` it doesn't exec isn't run, and isn't read as if it were.
+#[test]
+fn an_autoexec_cfg_a_valve_rc_leaves_out_is_not_run() {
+    let dir = scratch("valve_rc_without_autoexec");
+    std::fs::write(dir.join("valve.rc"), "stuffcmds\n").unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "r_decals \"0\"\n").unwrap();
+    let found = scan(&dir);
+    assert_eq!(found.effective("r_decals"), None);
+    assert_eq!(found.unreferenced, [dir.join("autoexec.cfg")]);
+
+    // One the scan can't read says nothing of it, so the file still counts.
+    std::fs::write(dir.join("valve.rc"), b"// caf\xE9\nexec autoexec.cfg\n").unwrap();
+    assert_eq!(scan(&dir).effective("r_decals").unwrap().value, "0");
+    std::fs::remove_file(dir.join("valve.rc")).unwrap();
+    assert_eq!(scan(&dir).effective("r_decals").unwrap().value, "0");
+}
+
+/// #2273: the start-up configs themselves are found the same way.
+#[test]
+fn a_start_up_config_in_the_addon_folder_runs() {
+    let root = scratch("startup_config_addon");
+    let (dod, addon) = (root.join("dod"), root.join("dod_addon"));
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::create_dir_all(&addon).unwrap();
+    std::fs::write(addon.join("autoexec.cfg"), "r_decals 0\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals").unwrap().value, "0");
+    std::fs::write(dod.join("autoexec.cfg"), "r_decals 300\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals").unwrap().value, "300");
+    std::fs::write(addon.join("valve.rc"), "stuffcmds\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals"), None);
+}
+
+/// #2273: the game looks for an `exec`'s file in `dod`, then `dod_addon`,
+/// then `dod_downloads`, for a start-up config's as for an Initial Command's.
+#[test]
+fn a_start_up_exec_finds_its_file_in_the_addon_folder() {
+    let root = scratch("startup_exec_addon");
+    let (dod, addon) = (root.join("dod"), root.join("dod_addon"));
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::create_dir_all(&addon).unwrap();
+    std::fs::write(dod.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(addon.join("movie.cfg"), "mirv_fov 100\n").unwrap();
+    let found = scan(&dod);
+    let setting = found.effective("mirv_fov").unwrap();
+    assert_eq!(
+        (setting.value.as_str(), setting.file_name().as_str()),
+        ("100", "movie.cfg")
+    );
+
+    // The game folder's own copy wins.
+    std::fs::write(dod.join("movie.cfg"), "mirv_fov 90\n").unwrap();
+    assert_eq!(scan(&dod).effective("mirv_fov").unwrap().value, "90");
+}
+
 /// `config.cfg` runs again once the command line is done
 /// (`ForceReloadProfile`), even when a `valve.rc` exec'd it first.
 #[test]
