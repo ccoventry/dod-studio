@@ -151,6 +151,16 @@ describe('scans in line', () => {
     expect(offerIdenticalCopies).toHaveBeenCalledTimes(1);
   });
 
+  it('a copies question that fails is logged, and the scan it follows still counts', async () => {
+    h.log = vi.fn();
+    h.scan = vi.fn().mockResolvedValueOnce({ demos: [], unchanged: 0, copies: [{ path: 'x2.dem', same_as: 'x.dem', queued: true }] });
+    const err = new Error('no question');
+    const { scan } = make([{ path: 'x.dem' }], { offerIdenticalCopies: vi.fn(async () => { throw err; }) });
+    expect(await scan.triggerAutoScan(['x2.dem'], { pickedFiles: true })).toBe(true);
+    expect(h.log).toHaveBeenCalledWith(STRINGS.MAIN.identicalCopiesFailedLog(1, err));
+    expect(scan.isScanning()).toBe(false);
+  });
+
   it('empty paths while a scan runs resolve false at once and start nothing', async () => {
     let finishFirst;
     h.scan = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }));

@@ -276,7 +276,11 @@ export function createQueueCoveredDemos({
       hasOwnMark: ({ to, keeper }, demo) => !!to.curation && !(!!added && added.has(keeper) && !added.has(demo) && isBroughtIn(to)),
       counts: ({ from }, demo) => !(added?.has(demo) && isBroughtIn(from)),
     });
-    const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed, differing) }));
+    // The work of demos already in the project first: marks a demo just added
+    // brought in from the saved ones must not reach the staying copy ahead of it.
+    const inOrder = [...plans].sort((a, b) => Number(!!added?.has(a.demo)) - Number(!!added?.has(b.demo)));
+    const moved = new Map(inOrder.map((plan) => [plan, movePlan(plan, added, claimed, differing)]));
+    const done = plans.map((plan) => ({ ...plan, ...moved.get(plan) }));
     const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
     const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
     const leaving = new Set(plans.map((p) => p.demo));

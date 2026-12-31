@@ -218,6 +218,16 @@ describe('a scan adding demos (settleAdded)', () => {
         expect(w.streaks[1].notes).toMatch(/new[^]*old/);
       });
 
+      it("puts the project's own mark on the copy that stays, though another new copy with a saved one ranks before it", async () => {
+        const mine = demoOf('mine', [1, highlightOf(2, { curation: 'Keep' })], { playback_frames: 800 });
+        const [best, between] = [whole(), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([mine, best, between], { isBroughtIn: broughtIn(between, { curation: 'Skip' }) });
+        const { leftOut, replaced } = await t.copies.settleAdded([best, between]);
+        expect(t.names()).toEqual(['whole.dem']);
+        expect([leftOut[0].demo, replaced[0].demo]).toEqual([between, mine]);
+        expect(best.streaks[1].curation).toBe('Keep');
+      });
+
       it('leaves marks an earlier scan brought in to a demo already in the project', async () => {
         const [w, row, again] = [whole(), damaged(), cut('again', [1, 2])];
         const t = setup([w, row, again], { isBroughtIn: broughtIn(w, { curation: 'Skip', notes: 'later' }) });

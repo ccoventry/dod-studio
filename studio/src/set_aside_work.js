@@ -31,8 +31,8 @@ function inKillsOf(to, { from, start_index, end_index }) {
  * give way to the first work that meets them. `originalWins`: on a piece that
  * was in the queue already (`queued`, keepQueuedPieceWork), the original's work
  * wins over the piece's own (queue_marks_question.js). Each of `result.joined`
- * gets moveWork's `behind`, `overruled` and `gaveWay` (and moveWorkWinning's
- * `own`, with `originalWins` set), for the activity log. Callers redraw both
+ * gets moveWork's `behind`, `overruled`, `clip`, `clipDiffers` and `gaveWay` (and
+ * moveWorkWinning's `own`, with `originalWins` set), for the activity log. Callers redraw both
  * lists' highlights.
  */
 export function applyMatchedWork(original, result, { isSaved = () => false, originalWins = false } = {}) {
@@ -43,17 +43,19 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
     carryPick(entry.from, entry.to);
     takesPlace(entry);
   });
-  // Newer work on a highlight the damaged scan had cut short: its "every
-  // kill" is fewer than there are now, and must not keep the older range out.
+  // Work on a highlight the damaged scan had cut short: its "every kill" is
+  // fewer than there are now, and must leave none of them out, nor keep an older
+  // range out. Not one now split over two highlights (`narrowed`), which has only
+  // some of its kills here, unless older work joins it.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
-  result.carried.filter((c) => joinedOnto.has(c.to) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
+  result.carried.filter((c) => (joinedOnto.has(c.to) || !c.narrowed) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
   const met = new Set(result.carried.map((c) => c.to));
   result.joined.forEach((entry) => {
     const wins = originalWins && entry.queued === true;
     const move = wins ? moveWorkWinning : !met.has(entry.to) && isSaved(entry.to) ? moveWorkOverSaved : moveWork;
     met.add(entry.to);
-    const { behind, overruled, gaveWay = null, own = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
-    Object.assign(entry, { behind, overruled, gaveWay, originalWins: wins, own });
+    const { behind, overruled, clip = null, clipDiffers = false, gaveWay = null, own = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
+    Object.assign(entry, { behind, overruled, clip, clipDiffers, gaveWay, originalWins: wins, own });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
   });
   return renames;

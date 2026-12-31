@@ -49,6 +49,19 @@ describe('carrying work across a rescan', () => {
     expect(resolveTake(takeIndex, 'sess/chain_01_b0')).toEqual([streakUid(PATH, triple)]);
   });
 
+  it('a highlight a damaged file had cut short comes back with every kill, unless its Kill Range says otherwise', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
+    const rangeAfter = (work) => {
+      const [previous, fresh] = [demo([hl(kills.slice(0, 2), { start_index: 0, end_index: 1, ...work })]), demo([hl(kills)])];
+      applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+      const [to] = fresh.streaks;
+      return [to.start_index, to.end_index];
+    };
+    expect(rangeAfter({ curation: 'Keep' })).toEqual([0, 3]);
+    expect(rangeAfter({ curation: 'Keep', start_index: 1 })).toEqual([1, 1]);
+    expect(rangeAfter({ status: 'Captured' })).toEqual([0, 1]);
+  });
+
   it('a whole-life range over the split lands on the bigger part and is logged as narrowed', () => {
     const kills = [[100, 10, 'Grenade'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
     const from = hl(kills, { notes: 'x' });

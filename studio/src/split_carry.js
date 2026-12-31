@@ -351,7 +351,7 @@ export function carryReport(original, result, piecePaths) {
 /** The activity log lines for work set aside earlier, or the original's work
  *  onto a piece already in the queue (`queued`), that met other work on its
  *  highlight: what it left alone, and what it replaced. */
-function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false, originalWins = false, own = null }, time, player, repaired) {
+function joinedLines({ from, to, piece, behind = [], overruled = null, clip = null, clipDiffers = false, gaveWay = null, queued = false, originalWins = false, own = null }, time, player, repaired) {
   const S = STRINGS.COVERED_DEMOS;
   if (queued) {
     const pieceName = fileNameOf(piece.path);
@@ -364,6 +364,7 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay =
     return [
       behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from), repaired),
       overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+      clipDiffers && S.queuedPieceClipRangeLog(time, player, pieceName, clip, repaired),
     ].filter(Boolean);
   }
   return [

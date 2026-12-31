@@ -176,6 +176,21 @@ describe('a scan and copies of one recording', () => {
     expect(copiesGone).toEqual([{ demo: { path: 'C:/new/a.dem', name: 'a.dem' }, sameAs: { path: 'C:/demos/gone.dem', name: 'gone.dem' } }]);
   });
 
+  it("says a file was left out as a copy of one that couldn't be read, but not after a cancel or in a swap", async () => {
+    const [other, swapped] = [demoOf('other', [8]), demoOf('swapped', [1])];
+    const said = async (cancelled, options) => {
+      showToast.mockClear();
+      h.outcome = { demos: [], unchanged: 0, copies: [{ path: 'C:/new/match copy.dem', same_as: 'C:/new/match.dem', queued: false }], cancelled };
+      await make([other, swapped]).scan.scanFor(['C:/new'], options);
+      return showToast.mock.calls.map(([text]) => text).filter((text) => text.startsWith('Not added'));
+    };
+    expect(await said(false, {})).toEqual([
+      "Not added: match copy.dem (looks like a copy of match.dem). The other file couldn't be read or has left the queue, so add this one on its own.",
+    ]);
+    expect(await said(true, {})).toEqual([]);
+    expect(await said(false, { besides: swapped })).toEqual([]);
+  });
+
   // A repaired connection stall (#2297) has its original's size, start and
   // end, and the original's row waits in the queue for it (#1735).
   it('never takes a demo scanned in a row\'s place for an identical copy of that row', async () => {

@@ -346,6 +346,14 @@ export const WORKSPACE_STRINGS = {
       const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
       return `Not added: the protocol-47 original${entries.length === 1 ? '' : 's'} Studio kept when it converted ${entries.length === 1 ? 'a demo' : 'demos'} in place: ${shown}${more}. The converted demo is the same recording and plays in the game.`;
     },
+    // Files left out as copies of one that isn't in the queue after all: it
+    // couldn't be read, or its row left while the scan ran.
+    copiesGoneToast: (entries) => {
+      const shown = entries.slice(0, 3).map(({ name, other }) => `${name} (looks like a copy of ${other})`).join(', ');
+      const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
+      return `Not added: ${shown}${more}. The other file couldn't be read or has left the queue, so add ${plural(entries.length, 'this one', 'these')} on ${plural(entries.length, 'its', 'their')} own.`;
+    },
+    identicalCopiesFailedLog: (count, err) => `[copies] could not ask about ${counted(count, 'identical copy', 'identical copies')} the scan left out: ${err}`,
     IDENTICAL_COPIES_TITLE: 'Already in the queue',
     IDENTICAL_COPIES_MESSAGE: "These files are identical copies of demos already in the queue, under another name. They weren't added as new rows, which would capture every highlight twice.",
     IDENTICAL_COPIES_QUESTION: 'Point those rows at these files instead? They keep their highlights, statuses and notes.',

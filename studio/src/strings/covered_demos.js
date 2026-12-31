@@ -110,6 +110,7 @@ export const COVERED_DEMOS_STRINGS = {
     // A split's piece already in the queue, whose own work kept the split demo's out (#2368), or, `repaired`,
     // a repaired demo that Add its repair found there (#1735).
     queuedPieceBehindLog: (time, player, piece, parts, work, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: ${piece} was already in the queue and kept its own ${ownPartNames(parts)}. The ${repaired ? 'damaged' : 'split'} demo had: ${work}`,
+    queuedPieceClipRangeLog: (time, player, piece, clip, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: the clip captured on the ${repaired ? 'damaged' : 'split'} demo has ${killsText(clip)}, not the Kill Range ${piece} kept`,
     queuedPieceStatusLog: (time, player, piece, { status, byHand, now }, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: its status in ${piece} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the ${repaired ? 'damaged' : 'split'} demo`,
     queuedPieceNote: (n, repaired = false) => (n > 0
       ? ` On ${counted(n, 'highlight', 'highlights')} ${repaired ? 'the repaired demo' : 'a piece'} already in the queue kept its own work over the ${repaired ? 'damaged' : 'split'} demo's; View Logs says what was left behind.`

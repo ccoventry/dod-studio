@@ -18,7 +18,7 @@ import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_c
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
-import { fileNameOf, samePath } from './path_display.js';
+import { fileNameOf, namesApart, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
 import { forgetRepairTry } from './repair_status.js';
@@ -215,10 +215,20 @@ export function createQueueScan({
     // scan's turn, not inside it: the next scan need not wait for an answer.
     return run
       .then(async (r) => {
-        if (r.copies.length > 0) await offerIdenticalCopies(r.copies, r.pickedFiles);
+        if (r.copies.length > 0) await askAboutCopies(r);
         return r;
       })
       .finally(() => { scansInFlight -= 1; });
+  }
+
+  // The scan has ended and its demos are in: a question that fails is logged,
+  // never the scan's own error.
+  async function askAboutCopies({ copies, pickedFiles }) {
+    try {
+      await offerIdenticalCopies(copies, pickedFiles);
+    } catch (err) {
+      logFrontendEvent(STRINGS.MAIN.identicalCopiesFailedLog(copies.length, err));
+    }
   }
 
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
@@ -311,7 +321,7 @@ export function createQueueScan({
         const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
         const demo = { path: c.path, name: fileNameOf(c.path) };
         if (sameAs) copies.push({ demo, sameAs });
-        else copiesGone.push({ demo, sameAs: { path: c.same_as, name: fileNameOf(c.same_as) } });
+        else copiesGone.push({ demo, sameAs: { path: c.same_as, name: fileNameOf(c.same_as) } }); // `sameAs` couldn't be read, or its row is gone
       });
       copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
@@ -439,6 +449,8 @@ export function createQueueScan({
           name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
         }))), 'info', 12000);
       }
+      // A swap (`besides`) says itself which of its files stay out (queue_swap.js).
+      if (!besides && !cancelled && copiesGone.length > 0) showToast(STRINGS.MAIN.copiesGoneToast(copiesGone.map(copyNames)), 'warning', 12000);
       const { offered, orphaned } = splitByQueuedOriginal(copies);
       if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
       return { ok: true, cancelled, addedNothingCancelled, copies: offered, copiesGone: [...copiesGone, ...orphaned], pickedFiles, added: addedPaths() };
@@ -459,6 +471,12 @@ export function createQueueScan({
       if (active === mine) active = null;
       progress.end(job, endLine);
     }
+  }
+
+  // A left-out file and the one it was taken for a copy of, by names that tell them apart.
+  function copyNames({ demo, sameAs }) {
+    const [name, other] = namesApart([demo.path, sameAs.path]);
+    return { name, other };
   }
 
   // The scan's demos are in the queue whatever happens here: a failure
