@@ -4,7 +4,8 @@
 // (set_aside.js) that finds a highlight with newer work on it, which only
 // fills in what that lacks, as between two copies (covered_demo_work.js).
 
-import { applyCarriedWork } from './split_carry.js';
+import { applyCarriedWork, samePlayer, sameKillGap } from './split_carry.js';
+import { allHighlights } from './set_aside.js';
 import { carryPick } from './capture_pick.js';
 import { takesPlace } from './batch_highlights.js';
 import { WORK, isVerified, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
@@ -18,6 +19,30 @@ function rangeCounts(streak) {
 }
 
 const everyKill = (streak) => ({ start_index: 0, end_index: Math.max((streak.kills || []).length - 1, 0) });
+
+/** How much later the kills of `from` come in the scan that has `to`, whose
+ *  `start` to `end` are some or all of them; null when they don't line up. */
+function laterBy(from, { to, start_index: start, end_index: end }) {
+  const [old, now] = [from.kills || [], (to.kills || []).slice(start, end + 1)];
+  if (now.length === 0) return null;
+  for (let i = 0; i + now.length <= old.length; i += 1) {
+    if (now.every((kill, k) => kill[2] === old[i + k][2] && sameKillGap(kill[1] - now[0][1], old[i + k][1] - old[i][1]))) return now[0][1] - old[i][1];
+  }
+  return null;
+}
+
+/** Whether a kill that `entry.to` has besides `entry.from`'s was in another
+ *  highlight of `original`: two highlights that are one now. Those kills
+ *  weren't hidden by damage, and the other highlight's Skip can be on them. */
+function tookAnothersKills(original, entry) {
+  const { from, to } = entry;
+  const later = laterBy(from, entry);
+  if (later === null) return true;
+  const others = allHighlights(original).filter((s) => s !== from && samePlayer(s, from)).flatMap((s) => s.kills || []);
+  const mine = (from.kills || []).map((kill) => kill[1]);
+  return (to.kills || []).filter((kill) => !mine.some((time) => sameKillGap(kill[1] - later, time)))
+    .some((kill) => others.some((other) => other[2] === kill[2] && sameKillGap(other[1] + later, kill[1])));
+}
 
 /** `from` with its Kill Range in `to`'s kill numbers, for moveWork. */
 function inKillsOf(to, { from, start_index, end_index }) {
@@ -45,10 +70,9 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
   });
   // Work on a highlight the damaged scan had cut short: its "every kill" is
   // fewer than there are now, and must leave none of them out, nor keep an older
-  // range out. Not one now split over two highlights (`narrowed`), which has only
-  // some of its kills here, unless older work joins it.
+  // range out. Not kills that another highlight had, unless older work joins it.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
-  result.carried.filter((c) => (joinedOnto.has(c.to) || !c.narrowed) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
+  result.carried.filter((c) => !rangeCounts(c.from) && (joinedOnto.has(c.to) || !tookAnothersKills(original, c))).forEach((c) => Object.assign(c.to, everyKill(c.to)));
   const met = new Set(result.carried.map((c) => c.to));
   result.joined.forEach((entry) => {
     const wins = originalWins && entry.queued === true;

@@ -199,7 +199,7 @@ export function createQueueScan({
   // added anything (e.g. while it was still listing a whole drive's
   // folders, #843), `copies`, the files it left out as identical copies of a
   // row in the queue (`{ demo, sameAs }`, #21), `copiesGone`, those whose row
-  // left the queue while it ran, and `added` (runScan).
+  // left the queue while it ran or whose other file couldn't be read, and `added` (runScan).
   function scanFor(pathsToScan, options = {}) {
     if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false, added: [] });
     const within = options?.within ?? null;
@@ -221,13 +221,14 @@ export function createQueueScan({
       .finally(() => { scansInFlight -= 1; });
   }
 
-  // The scan has ended and its demos are in: a question that fails is logged,
+  // The scan has ended and its demos are in: a question that fails is said and logged,
   // never the scan's own error.
   async function askAboutCopies({ copies, pickedFiles }) {
     try {
       await offerIdenticalCopies(copies, pickedFiles);
     } catch (err) {
       logFrontendEvent(STRINGS.MAIN.identicalCopiesFailedLog(copies.length, err));
+      showToast(STRINGS.MAIN.identicalCopiesFailedToast(copies.length), 'warning', 12000);
     }
   }
 
@@ -318,7 +319,9 @@ export function createQueueScan({
       identical.forEach((c) => {
         // `queued`: a row whose file is unchanged. A changed one counts only by
         // its new scan, which a cancel or a failed read leaves out.
-        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
+        // One left out itself, as a row's copy, stands for that row.
+        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as))
+          ?? copies.find((other) => samePath(other.demo.path, c.same_as))?.sameAs;
         const demo = { path: c.path, name: fileNameOf(c.path) };
         if (sameAs) copies.push({ demo, sameAs });
         else copiesGone.push({ demo, sameAs: { path: c.same_as, name: fileNameOf(c.same_as) } }); // `sameAs` couldn't be read, or its row is gone
@@ -449,7 +452,7 @@ export function createQueueScan({
           name: fileNameOf(c.path), partner: fileNameOf(c.same_as), queued: Boolean(c.queued),
         }))), 'info', 12000);
       }
-      // A swap (`besides`) says itself which of its files stay out (queue_swap.js).
+      // A swap (`besides`) says itself which of its files stay out (queue_swap.js, copy_switch.js).
       if (!besides && !cancelled && copiesGone.length > 0) showToast(STRINGS.MAIN.copiesGoneToast(copiesGone.map(copyNames)), 'warning', 12000);
       const { offered, orphaned } = splitByQueuedOriginal(copies);
       if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));

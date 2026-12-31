@@ -176,16 +176,31 @@ describe('a scan and copies of one recording', () => {
     expect(copiesGone).toEqual([{ demo: { path: 'C:/new/a.dem', name: 'a.dem' }, sameAs: { path: 'C:/demos/gone.dem', name: 'gone.dem' } }]);
   });
 
+  // A row with no end saved is left for the page to compare.
+  it('offers a copy of a picked file that is itself a copy of a row for that row', async () => {
+    const row = demoOf('match', [1], { file_key: '200-same' });
+    const first = demoOf('match copy', [1], { file_key: '200-same', file_tail: 'end' });
+    const second = 'C:/new/match copy (2).dem';
+    h.outcome = { demos: [first], unchanged: 0, copies: [{ path: second, same_as: first.path, queued: false }], cancelled: false };
+    const { copies, copiesGone } = await make([row]).scan.scanFor([first.path, second], { pickedFiles: true });
+    expect(copies.map((c) => [c.demo.path, c.sameAs, c.queued])).toEqual([[first.path, row, true], [second, row, true]]);
+    expect(copiesGone).toEqual([]);
+    expect(showToast.mock.calls.flat().join()).not.toContain('Not added');
+  });
+
   it("says a file was left out as a copy of one that couldn't be read, but not after a cancel or in a swap", async () => {
     const [other, swapped] = [demoOf('other', [8]), demoOf('swapped', [1])];
-    const said = async (cancelled, options) => {
+    const said = async (cancelled, options, names = ['match']) => {
       showToast.mockClear();
-      h.outcome = { demos: [], unchanged: 0, copies: [{ path: 'C:/new/match copy.dem', same_as: 'C:/new/match.dem', queued: false }], cancelled };
+      h.outcome = { demos: [], unchanged: 0, copies: names.map((name) => ({ path: `C:/new/${name} copy.dem`, same_as: `C:/new/${name}.dem`, queued: false })), cancelled };
       await make([other, swapped]).scan.scanFor(['C:/new'], options);
       return showToast.mock.calls.map(([text]) => text).filter((text) => text.startsWith('Not added'));
     };
     expect(await said(false, {})).toEqual([
       "Not added: match copy.dem (looks like a copy of match.dem). The other file couldn't be read or has left the queue, so add this one on its own.",
+    ]);
+    expect(await said(false, {}, ['a', 'b'])).toEqual([
+      "Not added: a copy.dem (looks like a copy of a.dem), b copy.dem (looks like a copy of b.dem). The other files couldn't be read or have left the queue, so add these on their own.",
     ]);
     expect(await said(true, {})).toEqual([]);
     expect(await said(false, { besides: swapped })).toEqual([]);

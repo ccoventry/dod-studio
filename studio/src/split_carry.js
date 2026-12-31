@@ -35,6 +35,7 @@ import { wasSent } from './batch_highlights.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
+export const sameKillGap = (a, b) => Math.abs(a - b) <= KILL_GAP_TOLERANCE;
 /** Seconds a candidate's time offset may differ from the piece's. */
 const OFFSET_TOLERANCE = 1.0;
 
@@ -95,7 +96,7 @@ function placesFor(original, piece) {
       if (f.weapon !== kill[2]) return false;
       const victim = original.victims?.[i];
       if (victim && f.victim && victim !== f.victim) return false;
-      return Math.abs((f.time - flat[j].time) - (kill[1] - kills[0][1])) <= KILL_GAP_TOLERANCE;
+      return sameKillGap(f.time - flat[j].time, kill[1] - kills[0][1]);
     });
     if (fits) places.push({ piece, flat, at: j, offset: flat[j].time - kills[0][1] });
   }
@@ -359,6 +360,7 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, clip = nu
       return [
         behind.length > 0 && S.queuedPieceReplacedLog(time, player, pieceName, behind, workText(own), repaired),
         overruled && S.queuedPieceClipLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+        clipDiffers && S.queuedPieceOwnClipRangeLog(time, player, pieceName, clip, repaired),
       ].filter(Boolean);
     }
     return [
@@ -370,6 +372,7 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, clip = nu
   return [
     behind.length > 0 && S.setAsideBehindLog(time, player, behind, workText(from)),
     overruled && S.setAsideStatusLog(time, player, { ...overruled, now: to.status }),
+    clipDiffers && S.setAsideClipRangeLog(time, player, clip),
     gaveWay && S.savedGaveWayLog(time, player, fileNameOf(piece.path), gaveWay.parts, workText(gaveWay.saved)),
   ].filter(Boolean);
 }

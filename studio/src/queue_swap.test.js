@@ -146,11 +146,13 @@ describe('swapInScanned', () => {
       await swapInScanned({ ...q, getDemos: q.getDemos, onMissing }, original, paths);
       return onMissing.mock.calls;
     };
-    filesExist.mockResolvedValueOnce([false, true]);
+    filesExist.mockResolvedValueOnce([true, false, true]);
     expect(await missedBy(failed())).toEqual([[['two_maps_1_dod_anzio.dem'], []]]);
     filesExist.mockResolvedValueOnce(null);
     expect(await missedBy(failed())).toEqual([]);
-    expect(await missedBy(queueWith([original], { result: { ok: false, cancelled: true } }))).toEqual([]);
+    // The original is away too, as on a drive that was unplugged.
+    filesExist.mockResolvedValueOnce([false, false, false]);
+    expect(await missedBy(failed())).toEqual([]);
   });
 
   it('keeps the original when the scan throws, and rejects', async () => {
@@ -362,7 +364,7 @@ describe('Split Maps from the queue', () => {
   it('Add its maps names the maps, not the button they would be added with, when all were deleted since', async () => {
     const q = queueWith([original], { result: { ok: false, cancelled: false } });
     const pieces = ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'];
-    filesExist.mockResolvedValueOnce([false, false]);
+    filesExist.mockResolvedValueOnce([true, false, false]);
     expect(await split(q).addSplitPieces(original, pieces)).toBe(false);
     expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('two_maps.dem', 'Add its maps', pieces), 'warning', 10000);
   });
@@ -420,6 +422,16 @@ describe('Repair and Repair & Split from the queue', () => {
     expect(await repair(q, copies).repairAndSplitQueuedDemo(original)).toBe(false);
     expect(q.demos).toEqual([original]);
     expect(copies.last(original.path)).toBe(second);
+  });
+
+  it('Add its repair names the repaired demo and forgets it when it was deleted since', async () => {
+    const q = queueWith([original], { result: { ok: false, cancelled: false } });
+    const copies = { remember: vi.fn() };
+    filesExist.mockResolvedValueOnce([true, false]);
+    await repair(q, copies).addQueuedRepair(original, 'C:/demos/two_maps_repaired.dem');
+    expect(showToast.mock.lastCall[0]).toContain('two_maps_repaired.dem');
+    expect(showToast.mock.lastCall[0]).toContain('no longer');
+    expect(copies.remember).not.toHaveBeenCalled();
   });
 
   it('a Repair & Split kept because a piece was deleted remembers nothing', async () => {

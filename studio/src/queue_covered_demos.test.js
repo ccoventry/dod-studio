@@ -228,6 +228,15 @@ describe('a scan adding demos (settleAdded)', () => {
         expect(best.streaks[1].curation).toBe('Keep');
       });
 
+      it('puts a set-aside mark on the copy that stays over one a leaving new copy had saved', async () => {
+        const [row, best, between] = [damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] }), whole(), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([row, best, between], { isBroughtIn: broughtIn(between, { curation: 'Skip' }) });
+        await t.copies.settleAdded([best, between]);
+        expect(t.names()).toEqual(['whole.dem']);
+        expect(best.streaks[1].curation).toBe('Keep');
+        expect(t.logs.join('\n')).toMatch(/Review: Skip/);
+      });
+
       it('leaves marks an earlier scan brought in to a demo already in the project', async () => {
         const [w, row, again] = [whole(), damaged(), cut('again', [1, 2])];
         const t = setup([w, row, again], { isBroughtIn: broughtIn(w, { curation: 'Skip', notes: 'later' }) });

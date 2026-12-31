@@ -25,6 +25,7 @@ vi.mock('./repair_status.js', () => ({ forgetRepairTry: vi.fn() }));
 
 import { createQueueScan } from './queue_scan.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 
 const PLACEHOLDER = STRINGS.MAIN.SCANNING_PLEASE_WAIT_ROW;
 
@@ -158,6 +159,7 @@ describe('scans in line', () => {
     const { scan } = make([{ path: 'x.dem' }], { offerIdenticalCopies: vi.fn(async () => { throw err; }) });
     expect(await scan.triggerAutoScan(['x2.dem'], { pickedFiles: true })).toBe(true);
     expect(h.log).toHaveBeenCalledWith(STRINGS.MAIN.identicalCopiesFailedLog(1, err));
+    expect(showToast.mock.lastCall[0]).toBe("Not added: 1 identical copy of a demo already in the queue. Studio couldn't ask about it; View Logs has the reason.");
     expect(scan.isScanning()).toBe(false);
   });
 

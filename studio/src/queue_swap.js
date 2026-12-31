@@ -145,10 +145,10 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     }
     if (!finished) {
       takeBack();
-      if (!result?.ok) splitStatus.forget(original.path);
-      if (!result?.ok && !result?.cancelled) {
+      if (!result?.ok) {
+        splitStatus.forget(original.path);
         // A scan of files that are all gone fails as a whole, so none was missed one by one.
-        const gone = await goneFrom(paths);
+        const gone = await goneFrom(paths, original);
         if (gone.length > 0) {
           logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, gone));
           app.onMissing?.(gone, []);
@@ -183,10 +183,11 @@ export async function swapInScanned(app, original, paths, opts = {}) {
 }
 
 /** The names of `paths`' files that aren't there any more; none when that
- *  can't be told. */
-async function goneFrom(paths) {
-  const there = paths.length > 0 ? await filesExist(paths) : null;
-  return there ? paths.filter((_, i) => !there[i]).map(fileNameOf) : [];
+ *  can't be told, as when `original`'s file isn't there either: the drive may
+ *  only be away. */
+async function goneFrom(paths, original) {
+  const [originalThere, ...there] = await filesExist([original.path, ...paths]) ?? [];
+  return originalThere ? paths.filter((_, i) => !there[i]).map(fileNameOf) : [];
 }
 
 /** `opts.beforeGrouping`'s step for a demo in a demo group (#2081, #2263): the
