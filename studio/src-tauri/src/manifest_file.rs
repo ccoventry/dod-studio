@@ -21,9 +21,11 @@
 // closed (`batch_catch_up`), which rewrites the file as `"unwatched"`, and
 // offers to capture the clips it never got to (`batch_resume.js`, #20). A
 // batch with clips on a drive that isn't there stays `"planned"` with those
-// clips alone (`Waiting`, `catch_up_drives`). Its project's file is kept
-// current while the batch runs (`batch_project`). The Studio that has a batch in hand holds the
-// `.lock` file beside its manifest (`batch_owner`).
+// clips alone (`Waiting`, `catch_up_drives`), until a start finds the drive or
+// the user has Studio forget them (`"forgotten"`, `catch_up_forget`). Its
+// project's file is kept current while the batch runs (`batch_project`). The
+// Studio that has a batch in hand holds the `.lock` file beside its manifest
+// (`batch_owner`).
 //
 // Best-effort throughout: a failed write is logged and never fails a batch.
 
@@ -57,7 +59,8 @@ static WRITING: Mutex<()> = Mutex::new(());
 #[derive(Serialize)]
 struct ManifestFile<'a> {
     session_id: &'a str,
-    /// "planned", "complete", "cancelled", "stopped", "error" or "unwatched".
+    /// "planned", "complete", "cancelled", "stopped", "error", "unwatched" or
+    /// "forgotten".
     outcome: &'a str,
     /// Seconds since the Unix epoch.
     written_at_unix: u64,
@@ -182,6 +185,30 @@ pub(crate) fn rewrite_planned_in(dir: &Path, manifest: &CaptureManifest) -> bool
     planned && write_locked(dir, manifest, "planned", None, None).is_some()
 }
 
+/// Gives the batch `session_id` an outcome if it has none yet, and leaves the
+/// rest of its file as it is. Returns how many clips were still to be looked
+/// at: 0 when the batch has an outcome by now, or no file.
+pub(crate) fn end_planned_in(
+    dir: &Path,
+    session_id: &str,
+    outcome: &str,
+) -> std::io::Result<usize> {
+    let _one_write = lock_or_recover(&WRITING);
+    let file = match std::fs::read(path_in(dir, session_id)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        read => read?,
+    };
+    let mut record: serde_json::Value = serde_json::from_slice(&file)?;
+    if record["outcome"] != "planned" {
+        return Ok(0);
+    }
+    let clips = record["blocks"].as_array().map_or(0, Vec::len);
+    record["outcome"] = outcome.into();
+    record["written_at_unix"] = unix_now().into();
+    replace(dir, session_id, &record)?;
+    Ok(clips)
+}
+
 /// [`write_in`], for a caller that holds [`WRITING`].
 fn write_locked(
     dir: &Path,
@@ -206,29 +233,27 @@ fn write_locked(
         verified,
         waiting,
     };
-    let result = (|| -> std::io::Result<PathBuf> {
-        std::fs::create_dir_all(dir)?;
-        let path = path_in(dir, &manifest.session_id);
-        let tmp = path.with_extension("json.tmp");
-        let json = serde_json::to_vec_pretty(&body).map_err(std::io::Error::other)?;
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &path)?;
-        Ok(path)
-    })();
-    match result {
-        Ok(path) => {
-            prune(dir, KEEP_MANIFESTS);
-            crate::batch_owner::sweep(dir);
-            Some(path)
-        }
-        Err(e) => {
+    replace(dir, &manifest.session_id, &body)
+        .inspect_err(|e| {
             native::log_markdown(&crate::messages::batch::manifest_not_written(
                 dir.display(),
                 e,
             ));
-            None
-        }
-    }
+        })
+        .ok()
+}
+
+/// Puts `body` in place of the batch `session_id`'s file, whole or not at all,
+/// and clears away what the folder no longer needs.
+fn replace(dir: &Path, session_id: &str, body: &impl Serialize) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = path_in(dir, session_id);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(body)?)?;
+    std::fs::rename(&tmp, &path)?;
+    prune(dir, KEEP_MANIFESTS);
+    crate::batch_owner::sweep(dir);
+    Ok(path)
 }
 
 /// A manifest file read back: its outcome and the batch it planned.

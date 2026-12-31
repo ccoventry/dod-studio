@@ -12,7 +12,8 @@ use std::time::Instant;
 
 use analysis::repair::{Hole, RepairHooks, RepairProgress, RepairReport};
 use hl_demo_auditor::repair::{
-    DamagedDemo, FileRepair, find_damaged_demos, lost_directory_in, missing_end_in, repair_file,
+    DamagedDemo, FileRepair, UnreadDemo, find_damaged_demos, lost_directory_in, missing_end_in,
+    repair_file,
 };
 use native::utils::duration_text::duration_text;
 use tauri::{AppHandle, Emitter};
@@ -150,6 +151,19 @@ pub struct DamagedRow {
     pub maps: Vec<String>,
 }
 
+/// What Find Damaged Demos lists.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DamagedList {
+    pub demos: Vec<DamagedRow>,
+    /// Files with no demo in them, those whose start isn't a demo's, and
+    /// those that couldn't be read
+    /// ([`DamagedSearch`](hl_demo_auditor::repair::DamagedSearch)): the line
+    /// that ends the search names them, so it never calls them fine.
+    pub empty: Vec<PathBuf>,
+    pub bad_start: Vec<PathBuf>,
+    pub unread: Vec<UnreadDemo>,
+}
+
 /// The maps of the demo at `path`, by a byte scan; none when unreadable.
 fn maps_of(path: &Path) -> Vec<String> {
     std::fs::read(path)
@@ -215,13 +229,14 @@ pub async fn find_damaged_demos_cmd(
     state: tauri::State<'_, DemoRepairManager>,
     folder: String,
     recursive: bool,
-) -> Result<Vec<DamagedRow>, String> {
+) -> Result<DamagedList, String> {
     let cancel = Arc::clone(&state.scan_cancel);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let folder = PathBuf::from(&folder);
-        if !folder.is_dir() {
-            return Err(crate::messages::not_a_folder(folder.display()));
+        let folder = crate::auditor_folder::as_typed(&folder);
+        if let Err(why) = crate::auditor_folder::check(&folder) {
+            native::log_markdown(&crate::messages::repair::damaged_scan_failed(&why));
+            return Err(why);
         }
         let started = Instant::now();
         native::log_markdown(&crate::messages::repair::damaged_scan_started(
@@ -246,24 +261,36 @@ pub async fn find_damaged_demos_cmd(
                 }),
             );
         };
-        let found: Vec<DamagedRow> = without_kept_originals(find_damaged_demos(
-            &folder,
-            recursive,
-            &cancel,
-            &mut progress,
-        ))
-        .into_iter()
-        .map(|demo| DamagedRow {
-            maps: maps_of(&demo.path),
-            demo,
-        })
-        .collect();
+        let search = find_damaged_demos(&folder, recursive, &cancel, &mut progress);
+        let demos: Vec<DamagedRow> = without_kept_originals(search.damaged)
+            .into_iter()
+            .map(|demo| DamagedRow {
+                maps: maps_of(&demo.path),
+                demo,
+            })
+            .collect();
+        for demo in &search.unread {
+            native::log_markdown(&crate::messages::repair::damaged_scan_unread(
+                demo.path.display(),
+                &demo.error,
+            ));
+        }
         native::log_markdown(&crate::messages::repair::damaged_scan_ended(
-            found.len(),
+            &crate::messages::repair::ScanCounts {
+                damaged: demos.len(),
+                empty: search.empty.len(),
+                bad_start: search.bad_start.len(),
+                unread: search.unread.len(),
+            },
             &duration_text(started.elapsed().as_secs_f64()),
             cancel.load(Ordering::Relaxed),
         ));
-        Ok(found)
+        Ok(DamagedList {
+            demos,
+            empty: search.empty,
+            bad_start: search.bad_start,
+            unread: search.unread,
+        })
     }))
     .await
 }
@@ -460,6 +487,7 @@ fn repair_with_events(
             path: written,
             report,
         }) => {
+            native::forget_analysis(&written);
             native::log_markdown(&crate::messages::repair::repair_done(
                 &shown,
                 &written.display().to_string(),
@@ -522,6 +550,8 @@ mod tests {
                 bytes_unread: 0,
                 no_directory: false,
                 cut_at_hole: false,
+                all_there: false,
+                wrong_address: false,
                 missing_end: false,
             },
             repaired: None,

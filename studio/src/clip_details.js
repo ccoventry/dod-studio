@@ -26,7 +26,7 @@ const everyPlayer = () => true;
 /** What the details were drawn from. A note or a name being typed is not in it: its box
  *  shows it already, and a redraw would take the caret. */
 const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
-  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, keys,
+  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, streak.capturedRange, keys,
   keys.map((key) => rendersOf(takeIndex, key).length),
 ]);
 

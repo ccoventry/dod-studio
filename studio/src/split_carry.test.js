@@ -241,6 +241,22 @@ describe('a piece already in the queue keeps its own work (#2368)', () => {
       .toContainEqual(expect.stringMatching(/the clip captured in p\.dem has kills 1-2, not the Kill Range of the split demo it has now/));
   });
 
+  it('says that a Kill Range over two of its highlights went on with one, unless that one kept its own (part of #2273)', () => {
+    const over = [...kills, ...later];
+    const logOf = (own) => {
+      const original = demo('a.dem', [hl(over, { start_index: 1, end_index: 2, notes: 'n' })]);
+      const queued = piece('p.dem', [hl(kills, { notes: 'mine', ...own }), hl(later)]);
+      const result = keepQueuedPieceWork(matchSplitHighlights(original, [queued]), ['p.dem']);
+      applyMatchedWork(original, result);
+      expect(result.joined).toHaveLength(1);
+      return carryReport(original, result, [queued.path]).log.join('\n');
+    };
+    expect(logOf({})).toContain('its Kill Range spans two highlights in p.dem');
+    const kept = logOf({ start_index: 0, end_index: 0 });
+    expect(kept).toContain('kept its own Kill Range');
+    expect(kept).not.toContain('spans two highlights');
+  });
+
   // The original's own work is newer than what a rescan set aside with it, so
   // it fills in first, as on a piece that wasn't queued.
   it("fills in from the original's own work before the work set aside earlier", () => {

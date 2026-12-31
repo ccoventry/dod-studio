@@ -11,7 +11,7 @@ import { STRINGS } from './strings.js';
  * The chip rows in order, by what each placeholder holds. `both` are in
  * both templates with the same meaning; `clip` and `demo` only in that one.
  * `{kills}` is in both but means different things (the highlight's kills,
- * the player's kills in the whole demo), so each template lists it where it
+ * the player's kills on the scoreboard), so each template lists it where it
  * belongs.
  */
 const ROWS = [

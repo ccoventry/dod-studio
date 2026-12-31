@@ -6,8 +6,7 @@
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { gbOrMbText } from './byte_size.js';
-import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
-import { isDialogOpenBesides } from './themed_confirm.js';
+import { closeOnEscapeWhileOpen, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 
 /** What the question can be answered with. */
 export const ANSWER = Object.freeze({ COPY: 'copy', PLAY: 'play', CANCEL: 'cancel' });
@@ -170,18 +169,13 @@ export function askLocalCopies({ demos, folder, roomOf, pickFolder }) {
   return new Promise((resolve) => {
     const finish = (answer) => {
       look += 1;
-      window.removeEventListener('keydown', onKey, true);
+      stopEscape();
       view.close();
       resolve({ answer, folder: current });
     };
-    function onKey(e) {
-      // Esc is for the dialog on top. A held Esc's repeats are not: the first
-      // press closed a box above this one.
-      if (e.key === 'Escape' && !e.repeat && !picking && !isDialogOpenBesides(view.modal)) {
-        finish(ANSWER.CANCEL);
-      }
-    }
-    window.addEventListener('keydown', onKey, true);
+    const stopEscape = closeOnEscapeWhileOpen(view.modal, () => {
+      if (!picking) finish(ANSWER.CANCEL);
+    });
     copy.addEventListener('click', () => finish(ANSWER.COPY));
     play.addEventListener('click', () => finish(ANSWER.PLAY));
     cancel.addEventListener('click', () => finish(ANSWER.CANCEL));

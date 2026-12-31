@@ -1122,6 +1122,14 @@ test.describe('take pictures (#1069)', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#take-sheet-modal')).toBeHidden();
     await expect(before).toBeFocused();
+
+    // The picture itself opens it by key, and has the keyboard again after.
+    const picture = page.getByRole('button', { name: 'Take pictures: other' });
+    await picture.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#take-sheet-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picture).toBeFocused();
   });
 
   test('a take FFmpeg can\'t read shows a dash that says why', async ({ page }) => {

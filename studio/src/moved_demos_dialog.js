@@ -10,10 +10,9 @@
 // must not open on top of it. It stays under every other dialog (styles.css),
 // so one that opens by itself meanwhile is answered first.
 
-import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import { closeOnEscapeWhileOpen, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { isDialogOpenBesides } from './themed_confirm.js';
 
 let closeOpen = null;
 
@@ -119,20 +118,14 @@ export function askMovedDemos(entries, {
   return new Promise((resolve) => {
     const close = (answer) => {
       closeOpen = null;
-      window.removeEventListener('keydown', onKey, true);
+      stopEscape();
       modal.style.display = 'none';
       returnDialogFocus(modal);
       modal.remove();
       resolve(answer);
     };
-    function onKey(e) {
-      // Esc is for the dialog on top. A held Esc's repeats are not: the first
-      // press closed a box above this one.
-      if (e.key === 'Escape' && !e.repeat && !isDialogOpenBesides(modal)) close([]);
-    }
     closeOpen = close;
-    // Capturing, so it runs before a dialog above closes itself on this key.
-    window.addEventListener('keydown', onKey, true);
+    const stopEscape = closeOnEscapeWhileOpen(modal, () => close([]));
     use.addEventListener('click', () => close(ticked()));
     cancel.addEventListener('click', () => close([]));
   });

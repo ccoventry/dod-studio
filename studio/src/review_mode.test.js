@@ -193,6 +193,15 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     expect(sent.map((h) => h.demo).sort()).toEqual(['C:/demos/b.dem', 'C:/demos/moved/a.dem']);
   });
 
+  it('reviews the rest when a demo leaves the queue before the review is sent', async () => {
+    const { sent, result } = await review((list) => async () => {
+      list.splice(0, 1);
+      return { ok: true, touched: false, dropped: new Set() };
+    });
+    expect(result).toBeNull();
+    expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+  });
+
   it('says nothing is left when the only demo was skipped', async () => {
     const { sent, result } = await review((list) => async () => ({ ok: true, touched: true, dropped: new Set(list) }));
     expect(sent).toBeUndefined();
@@ -455,7 +464,7 @@ describe('isReviewing (#1963)', () => {
     });
     expect(mode.isReviewing()).toBe(false);
     const done = mode.startReview(['a.dem'], { covers: 'all', ...options });
-    return { mode, done, sent: () => sent?.(), isSent: () => !!sent, onEvent: listen.mock.calls.find(([name]) => name === 'review_event')[1] };
+    return { mode, list, done, sent: () => sent?.(), isSent: () => !!sent, onEvent: listen.mock.calls.find(([name]) => name === 'review_event')[1] };
   }
 
   it('is true from the click, through the game\'s start, until the review ends', async () => {
@@ -502,6 +511,39 @@ describe('isReviewing (#1963)', () => {
     expect(action.label).toBe(STRINGS.REVIEW.STOP);
     t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
     expect(t.mode.refusePreview()).toBe(false);
+  });
+
+  it('sends a demo pointed at another file during the first checks under its new path', async () => {
+    const { checkRunningGame, startHighlightReview } = await import('./ipc_bridge.js');
+    let answer;
+    checkRunningGame.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ state: 'none' }); }));
+    const asked = [];
+    const t = await start(async (demos) => {
+      asked.push(...demos.map((d) => d.path));
+      return { ok: true, touched: false, dropped: new Set() };
+    });
+    t.list[0].path = 'moved/a.dem';
+    answer();
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    expect(asked).toEqual(['moved/a.dem']);
+    const [highlights] = startHighlightReview.mock.calls[0];
+    expect(highlights.map((h) => h.demo)).toEqual(['moved/a.dem']);
+    expect(t.mode.isReviewOf('moved/a.dem')).toBe(true);
+    t.sent();
+    await t.done;
+  });
+
+  it('asks about and sends nothing when its only demo leaves the queue during the first checks', async () => {
+    const { checkRunningGame } = await import('./ipc_bridge.js');
+    let answer;
+    checkRunningGame.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ state: 'none' }); }));
+    const settle = vi.fn(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    const t = await start(settle);
+    t.list.splice(0, 1);
+    answer();
+    expect(await t.done).toBe(STRINGS.REVIEW.NOTHING_LEFT_IN_QUEUE);
+    expect(settle.mock.calls[0][0]).toEqual([]);
+    expect(t.isSent()).toBe(false);
   });
 
   it('isReviewOf names the demos of a review the game asked for from its start (#1993)', async () => {

@@ -14,6 +14,9 @@ describe('breaksAtCell', () => {
     expect(cut.title).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
     const short = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true, missing_end: true }, size);
     expect(short.title).toBe(STRINGS.REPAIR.cutOffTitle('6:50', true));
+    const list = breaksAtCell({ after_secs: 308.7, bytes_unread: 0, no_directory: true, cut_at_hole: true, all_there: true }, size);
+    expect(list.text).toBe('No gap, the list of its parts');
+    expect(list.title).toContain('The recording is all there');
     const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);
     expect(gap.text).toBe('0:39 (300 B unread)');
     expect(gap.title).toBe(STRINGS.REPAIR.breaksTitle());
@@ -83,6 +86,11 @@ describe('repairResultText', () => {
   it('lists no gap for damage that runs to the end, only where the repair ends', () => {
     const text = repairResultText({ ...repaired, holes: [], seconds_lost: 0, percent_kept: 98.2, ends_at_last_hole: true });
     expect(text).toBe('Repaired: the recording breaks and the rest could not be read, so the repair ends at the break (98.2% kept). Saved as match_repaired.dem.');
+  });
+  it('says so when only the directory was damaged, and rounds the share kept down', () => {
+    const whole = { ...repaired, holes: [], seconds_lost: 0, percent_kept: 100 };
+    expect(repairResultText(whole)).toMatch(/nothing of the recording was lost/);
+    expect(repairResultText({ ...repaired, percent_kept: 99.98 })).toMatch(/99\.9% kept/);
   });
   it('says nothing was saved for a demo with no damage, a failed check or a cancel', () => {
     expect(repairResultText({ verdict: 'not_damaged' })).toMatch(/nothing saved/);
