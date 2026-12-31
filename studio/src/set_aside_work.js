@@ -4,7 +4,8 @@
 // (set_aside.js) that finds a highlight with newer work on it, which only
 // fills in what that lacks, as between two copies (covered_demo_work.js).
 
-import { applyCarriedWork } from './split_carry.js';
+import { applyCarriedWork, samePlayer, sameKillGap } from './split_carry.js';
+import { allHighlights } from './set_aside.js';
 import { carryPick } from './capture_pick.js';
 import { takesPlace } from './batch_highlights.js';
 import { WORK, isVerified, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
@@ -19,6 +20,16 @@ function rangeCounts(streak) {
 
 const everyKill = (streak) => ({ start_index: 0, end_index: Math.max((streak.kills || []).length - 1, 0) });
 
+/** Whether a kill that `to` has besides `from`'s was in another highlight of
+ *  `original`: two highlights that are one now. Those kills weren't hidden by
+ *  damage, and the other highlight's Skip can be on them. `offset` is how much
+ *  later the new scan has the kills. */
+function tookAnothersKills(original, { from, to, start_index, end_index, offset = 0 }) {
+  const others = allHighlights(original).filter((s) => s !== from && samePlayer(s, from)).flatMap((s) => s.kills || []);
+  return (to.kills || []).filter((_, k) => k < start_index || k > end_index)
+    .some((kill) => others.some((other) => other[2] === kill[2] && sameKillGap(other[1] + offset, kill[1])));
+}
+
 /** `from` with its Kill Range in `to`'s kill numbers, for moveWork. */
 function inKillsOf(to, { from, start_index, end_index }) {
   return { ...from, kills: to.kills || [], ...(rangeCounts(from) ? { start_index, end_index } : everyKill(to)) };
@@ -31,8 +42,8 @@ function inKillsOf(to, { from, start_index, end_index }) {
  * give way to the first work that meets them. `originalWins`: on a piece that
  * was in the queue already (`queued`, keepQueuedPieceWork), the original's work
  * wins over the piece's own (queue_marks_question.js). Each of `result.joined`
- * gets moveWork's `behind`, `overruled` and `gaveWay` (and moveWorkWinning's
- * `own`, with `originalWins` set), for the activity log. Callers redraw both
+ * gets moveWork's `behind`, `overruled`, `clip`, `clipDiffers` and `gaveWay` (and
+ * moveWorkWinning's `own`, with `originalWins` set), for the activity log. Callers redraw both
  * lists' highlights.
  */
 export function applyMatchedWork(original, result, { isSaved = () => false, originalWins = false } = {}) {
@@ -43,17 +54,18 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
     carryPick(entry.from, entry.to);
     takesPlace(entry);
   });
-  // Newer work on a highlight the damaged scan had cut short: its "every
-  // kill" is fewer than there are now, and must not keep the older range out.
+  // Work on a highlight the damaged scan had cut short: its "every kill" is
+  // fewer than there are now, and must leave none of them out, nor keep an older
+  // range out. Not kills that another highlight had, unless older work joins it.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
-  result.carried.filter((c) => joinedOnto.has(c.to) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
+  result.carried.filter((c) => !rangeCounts(c.from) && (joinedOnto.has(c.to) || !tookAnothersKills(original, c))).forEach((c) => Object.assign(c.to, everyKill(c.to)));
   const met = new Set(result.carried.map((c) => c.to));
   result.joined.forEach((entry) => {
     const wins = originalWins && entry.queued === true;
     const move = wins ? moveWorkWinning : !met.has(entry.to) && isSaved(entry.to) ? moveWorkOverSaved : moveWork;
     met.add(entry.to);
-    const { behind, overruled, gaveWay = null, own = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
-    Object.assign(entry, { behind, overruled, gaveWay, originalWins: wins, own });
+    const { behind, overruled, clip = null, clipDiffers = false, gaveWay = null, own = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
+    Object.assign(entry, { behind, overruled, clip, clipDiffers, gaveWay, originalWins: wins, own });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
   });
   return renames;
