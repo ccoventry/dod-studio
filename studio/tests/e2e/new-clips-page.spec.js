@@ -834,7 +834,7 @@ test('a clip that a filter took away while it was open looks for its takes again
     window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: folder.endsWith('take0007'), renders: [] }));
   });
   await toPage('demos');
-  const line = page.locator('#detail-streaks-list .highlights-item').filter({ hasText: 'Through the window' });
+  const line = page.locator('#detail-streaks-list .highlights-item').filter({ hasText: '13:02' });
   await line.locator('.highlights-arrow').click();
   await line.getByRole('button', { name: 'Open in Clips' }).click();
   await expect(page.locator('.clip-is-open')).toBeVisible();

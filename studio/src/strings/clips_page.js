@@ -154,7 +154,7 @@ export const CLIPS_PAGE_STRINGS = {
     renderingStay: (n) => `${moreTakes(n)} ${plural(n, 'stays, as it is', 'stay, as they are')} rendering.`,
     blenderStay: (n) => `${moreTakes(n)} ${plural(n, 'stays, as it was', 'stay, as they were')} made for Blender, which Studio doesn't delete.`,
     unlistedStay: (n) => `${moreTakes(n)} on the disk ${plural(n, "stays, as it isn't", "stay, as they aren't")} in the render list. Scan for Takes, under ⋯ at the top, may find ${plural(n, 'it', 'them')}.`,
-    BLENDER_NOT_DELETED: "Made for Blender, which Studio doesn't delete. Open take folder shows where it is.",
+    BLENDER_NOT_DELETED: "Made for Blender, which Studio doesn't delete. Open take folder on a take shows where it is.",
     // Under an open clip
     REVIEW: 'Review',
     STATUS: 'Status',
