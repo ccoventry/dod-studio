@@ -8,7 +8,7 @@
 
 use super::autosave::{
     autosave_path, is_stub_clip, settle_unwanted_in_autosave_to, stub_needs_scan,
-    sync_idle_autosave_to, write_autosave_to,
+    sync_idle_autosave_to, write_autosave_to, write_running_autosave_to,
 };
 use super::{RenderJobRuntime, RenderManager, is_terminal, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
@@ -435,7 +435,10 @@ impl RenderManager {
     /// status before. While a batch runs, the recovery file follows in the
     /// same jobs lock: a row it holds as Completed would otherwise come back
     /// finished after a crash, and the scheduler's end-of-batch check cannot
-    /// slip in between, as it takes the same lock. With no batch running, a
+    /// slip in between, as it takes the same lock. A Start still checking
+    /// FFmpeg is no batch yet: one that goes on writes every row itself
+    /// ([`Self::write_start_autosave`]), and one refused would leave the file
+    /// behind (#2273). With no batch running, a
     /// held file that has rows left to render follows too, or an Error row put
     /// back here would come back from it as Error (#1730). One with none left
     /// (a scan into a recovered batch whose takes were all rendered before) is
@@ -469,10 +472,12 @@ impl RenderManager {
         if previous.is_empty() {
             return Ok(previous);
         }
-        if self.is_rendering.load(Ordering::SeqCst) {
+        let runs_batch =
+            self.is_rendering.load(Ordering::SeqCst) && !self.starting.load(Ordering::SeqCst);
+        if runs_batch {
             let config = lock_or_recover(&self.last_config).clone();
             if let Some(config) = &config {
-                write_autosave_to(autosave, &self.render_session, &jobs, config);
+                write_running_autosave_to(autosave, &self.render_session, &jobs, config);
             }
             return Ok(previous);
         }
@@ -480,7 +485,7 @@ impl RenderManager {
             .as_ref()
             .is_some_and(|s| s.jobs.iter().any(|rj| rj.is_left_to_render()));
         if offered {
-            self.sync_autosave_of(autosave, &jobs);
+            sync_idle_autosave_to(autosave, &self.render_session, &jobs);
         }
         if scan_first.is_some() {
             *lock_or_recover(&self.recovery_gap) = scan_first;
@@ -492,12 +497,16 @@ impl RenderManager {
     /// which is what a reset may start over. A second click can come after
     /// the scheduler started the row the first one reset: put back too, its
     /// FFmpeg would run on with nothing able to cancel it, beside a new one.
+    /// A row whose render has yet to be recorded as ended is left alone too:
+    /// that record would close the new render's attempt instead (#2273).
     pub(super) fn reset_ended_rows(
         &self,
         autosave: &Path,
         wanted: impl Fn(&RenderJobRuntime) -> bool,
     ) -> Result<Vec<String>, String> {
-        self.requeue_rows(autosave, |j| wanted(j) && is_terminal(j))
+        self.requeue_rows(autosave, |j| {
+            wanted(j) && is_terminal(j) && !j.render_in_progress()
+        })
     }
 
     /// After rows were cancelled or removed: with no batch running, the file

@@ -54,6 +54,36 @@ pub fn recover_gap(gap: impl Display) -> String {
     format!("[render] recover_render_batch: {gap}")
 }
 
+/// A Recover that went through, from the status of each row it brought back:
+/// how many came back in which one, left out at 0.
+pub fn batch_recovered<'a>(statuses: impl Iterator<Item = &'a str>) -> String {
+    const IN_WORDS: [(&str, &str); 4] = [
+        ("Queued", "queued to render"),
+        ("Finished", "finished"),
+        ("Cancelled", "cancelled"),
+        ("Error", "failed"),
+    ];
+    let mut counts = [0usize; IN_WORDS.len()];
+    let mut rows = 0;
+    for status in statuses {
+        rows += 1;
+        if let Some(at) = IN_WORDS.iter().position(|(known, _)| *known == status) {
+            counts[at] += 1;
+        }
+    }
+    let by_state: Vec<String> = IN_WORDS
+        .iter()
+        .zip(counts)
+        .filter(|(_, count)| *count > 0)
+        .map(|((_, words), count)| format!("{count} {words}"))
+        .collect();
+    format!(
+        "[render] recover_render_batch: {} recovered ({})",
+        counted(rows, "row", "rows"),
+        by_state.join(", ")
+    )
+}
+
 pub fn history_end_not_recorded(take_folder: impl Display, error: impl Display) -> String {
     format!("[render-history] couldn't record how a render of {take_folder} ended: {error}")
 }
@@ -545,6 +575,18 @@ pub const HANDOFF_WAITS_FOR_START: &str = "[render] start_queued_render: another
 mod tests {
     use super::*;
     use native::hlcr::take_meta::RenderOutcome;
+
+    #[test]
+    fn a_recover_says_how_many_rows_came_back_in_which_state() {
+        assert_eq!(
+            batch_recovered(["Finished", "Queued", "Queued", "Error"].into_iter()),
+            "[render] recover_render_batch: 4 rows recovered (2 queued to render, 1 finished, 1 failed)"
+        );
+        assert_eq!(
+            batch_recovered(["Queued"].into_iter()),
+            "[render] recover_render_batch: 1 row recovered (1 queued to render)"
+        );
+    }
 
     #[test]
     fn render_lines_keep_their_wording() {

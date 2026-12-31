@@ -32,15 +32,18 @@ pub(super) enum ClearOutcome {
 
 impl RenderManager {
     /// Clear Queue's decision and its first step, in one jobs lock: with no
-    /// batch, empties the list; with one, marks it to be cleared. Either way
+    /// batch, empties the list; with one, marks it to be cleared and
+    /// cancels its rows here rather than in the scheduler's next pass, which a
+    /// Start still getting ready doesn't have yet (#2273). Either way
     /// the recovery file at `autosave` goes in that lock (see
     /// [`Self::drop_recovery_file`]); a removal that fails is logged once the
-    /// lock is released. Sends no event; for `Cleared` the command resets the
-    /// batch state and sends the list.
+    /// lock is released. Sends no event: the command sends the list, and for
+    /// `Cleared` resets the batch state.
     pub(super) fn clear_or_defer(&self, autosave: &Path) -> ClearOutcome {
         let mut jobs = lock_or_recover(&self.jobs);
         let outcome = if self.is_rendering.load(Ordering::SeqCst) {
             self.clearing.store(true, Ordering::SeqCst);
+            cancel_rows_to_clear(&mut jobs);
             ClearOutcome::Deferred
         } else {
             let count = jobs.len();
@@ -77,12 +80,12 @@ impl RenderManager {
     /// Every row is cleared, a Rendering one too, so nothing is worth
     /// offering. With the session gone, a render finishing meanwhile has no
     /// entry to mark (`mark_finished_in_autosave_to`) nor a codec change one
-    /// to rewrite (`set_job_codec`); the Start's own write skips while
-    /// clearing (`write_start_autosave_to`), and a scan, a hand-off, Retry and
-    /// Reset are refused then, so nothing writes the file back. Every writer
-    /// of the file takes the jobs lock. A file that was already gone is not
-    /// an error; any other failure (the file held open by another program)
-    /// is returned for the caller to log.
+    /// to rewrite (`set_job_codec`, which takes no cancelled row either); the
+    /// Start's own write skips while clearing (`write_start_autosave_to`), and
+    /// a scan, a hand-off, Retry and Reset are refused then, so nothing writes
+    /// the file back. Every writer of the file takes the jobs lock. A file
+    /// that was already gone is not an error; any other failure (the file held
+    /// open by another program) is returned for the caller to log.
     pub(super) fn drop_recovery_file(&self, autosave: &Path) -> std::io::Result<()> {
         *lock_or_recover(&self.render_session) = None;
         native::hlcr::autosave_lock::remove(autosave)
@@ -108,30 +111,37 @@ impl RenderManager {
     }
 }
 
+/// Tells every Rendering row's FFmpeg to stop and makes every Queued row
+/// Cancelled, for a Clear Queue that waits on the batch. Returns whether a row
+/// became Cancelled.
+fn cancel_rows_to_clear(jobs: &mut [RenderJobRuntime]) -> bool {
+    let mut cancelled_any = false;
+    for job in jobs {
+        if job.status == "Rendering" || job.status == "Queued" {
+            job.cancel_flag.store(true, Ordering::Relaxed);
+            if job.status == "Queued" {
+                job.status = "Cancelled".to_string();
+                cancelled_any = true;
+            }
+        }
+    }
+    cancelled_any
+}
+
 impl SchedulerHandles {
-    /// The scheduler's pass while Clear Queue stops the batch: every
-    /// Rendering row's FFmpeg is told to stop and every Queued row becomes
-    /// Cancelled. Does nothing when no Clear Queue is pending. Returns whether
-    /// a row became Cancelled, so the pass sends the page the list then: a
-    /// render slow to stop sends no update of its own until it has stopped
-    /// (#2317).
+    /// The scheduler's pass while Clear Queue stops the batch, a safety net:
+    /// `clear_or_defer` has cancelled the rows already, and this cancels any it
+    /// missed, so the batch can't wait on one. Does nothing when no Clear
+    /// Queue is pending. Returns whether a row became Cancelled, so the pass
+    /// sends the page the list then: a render slow to stop sends no update of
+    /// its own until it has stopped (#2317).
     #[must_use = "the page is sent the list only when a row changed"]
     pub(super) fn cancel_rows_if_clearing(&self) -> bool {
         let mut jobs = lock_or_recover(&self.jobs);
         if !self.clearing.load(Ordering::SeqCst) {
             return false;
         }
-        let mut cancelled_any = false;
-        for job in jobs.iter_mut() {
-            if job.status == "Rendering" || job.status == "Queued" {
-                job.cancel_flag.store(true, Ordering::Relaxed);
-                if job.status == "Queued" {
-                    job.status = "Cancelled".to_string();
-                    cancelled_any = true;
-                }
-            }
-        }
-        cancelled_any
+        cancel_rows_to_clear(&mut jobs)
     }
 
     /// Whether the scheduler's pass may start rows: room under the cap
