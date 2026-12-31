@@ -33,6 +33,9 @@ describe('capture status line (#534)', () => {
     setStatusLine(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
     vi.stubGlobal('document', { documentElement: { classList: { contains: () => true } } });
     expect(isSaying(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING)).toBe(true);
+    // Said in the look that shows, the line has the renamed places in it.
+    setStatusLine(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
+    expect(isSaying(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING)).toBe(true);
     el.textContent = 'Something new';
     expect(isSaying(el, STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING)).toBe(false);
     vi.unstubAllGlobals();

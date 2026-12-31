@@ -30,9 +30,9 @@ export function createDispatches() {
 }
 
 /**
- * Whether the check at a batch's end left something new in the project to show
- * and save: a highlight's status, or a new take. A clip that was Captured
- * before and is captured again only gets the take, and one of ours always has
+ * Whether the check at a batch's end, or of one clip as it settles (Render
+ * While Capturing), left something new in the project to show and save: a
+ * highlight's status, or a new take. A clip that was Captured before and is captured again only gets the take, and one of ours always has
  * one (`dispatch` is null for a batch this window didn't send).
  */
 export function checkChangedProject({ advanced, markCleared, captured }, dispatch) {
