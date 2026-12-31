@@ -236,6 +236,8 @@ export const HIGHLIGHTS_STRINGS = {
     MISSING_SKIP: 'Skip and keep reviewing',
     MISSING_CANCEL: 'Cancel review',
     nothingLeftAfterSkip: (skipped) => `Nothing is left to review without the skipped ${plural(skipped, 'demo', 'demos')}.`,
+    // Its demos left the queue, or their marks changed, during the first checks.
+    NOTHING_LEFT_IN_QUEUE: 'Nothing is left to review: the queue changed while the review was starting.',
     // #1142: the in-game Review tab asked for a review of the demo it has loaded.
     FROM_GAME_SCANNING: 'Scanning the demo in DoD Studio...',
     FROM_GAME_STARTING: 'Starting the review...',
