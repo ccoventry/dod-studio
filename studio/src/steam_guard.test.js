@@ -54,6 +54,14 @@ describe('ensureSteamReady', () => {
     expect(toasts()).toContain(STRINGS.STEAM.CLOSED_BEFORE_SIGN_IN);
   });
 
+  it('gives a Steam it only just started longer than that to show up', async () => {
+    steam.states = [...Array(31).fill('not_running'), 'signed_out', 'ready'];
+    const launch = ensureSteamReady();
+    await vi.advanceTimersByTimeAsync(32000);
+    expect(await launch).toBe(true);
+    expect(toasts()).toEqual([STRINGS.STEAM.WAITING_FOR_SIGN_IN]);
+  });
+
   it('carries the launch on once Steam has signed in', async () => {
     steam.states = ['not_running', 'not_running', 'signed_out', 'not_running', 'signed_out', 'ready'];
     const launch = ensureSteamReady();
