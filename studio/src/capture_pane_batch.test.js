@@ -44,12 +44,12 @@ globalThis.document = {
 globalThis.window = { addEventListener() {} };
 
 const { initCaptureUI, isCaptureBusy, isCaptureCancelled, isCaptureRunning, markClipCaptured } = await import('./capture_pane.js');
-const { confirmCutOffDemos, cutOffStopLine } = await import('./cut_off_demos.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { createQueueScan } = await import('./queue_scan.js');
 const { createProjectDemos } = await import('./project_demos.js');
 const { streakUid } = await import('./take_index.js');
+const { confirmCutOffDemos, cutOffStopLine } = await import('./cut_off_demos.js');
 
 const send = async (name, payload) => { for (const handler of ipc.handlers[name] || []) await handler({ payload }); };
 const highlight = (more = {}) => ({
