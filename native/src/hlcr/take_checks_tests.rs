@@ -160,6 +160,63 @@ fn a_takes_findings_are_made_with_its_saved_game_freeze() {
     assert_eq!(cause(), (Cause::Capture, Some(20_000)));
 }
 
+/// A keyframe a little into the freeze cuts its still picture in two; both
+/// parts are the one freeze's, and a still picture elsewhere is not.
+#[test]
+fn a_freeze_cut_in_two_by_a_keyframe_is_one_still_picture() {
+    let dir = Scratch::new("take_checks_split_freeze");
+    let run = |start, secs| Run { start, secs };
+    let report = Report {
+        frozen: vec![run(2.0, 2.5), run(6.1, 2.2), run(8.3, 22.8), run(40.0, 3.0)],
+        ..Report::default()
+    };
+    let stills = || -> Vec<(f64, f64, Cause)> {
+        let (found, _) = findings_for(dir.path(), &report);
+        let still = found.iter().filter(|f| f.check == Check::Frozen);
+        still
+            .map(|f| (f.at_secs.unwrap(), f.secs.unwrap().round(), f.cause))
+            .collect()
+    };
+    assert_eq!(stills().len(), 4, "no freeze is known: each as it was read");
+    crate::obs::take_state::note_frozen(dir.path(), Duration::from_millis(24_799));
+    assert_eq!(
+        stills(),
+        [
+            (2.0, 3.0, Cause::Demo),
+            (6.1, 25.0, Cause::Capture),
+            (40.0, 3.0, Cause::Demo)
+        ]
+    );
+}
+
+/// Slow drift reads as short runs that touch. They stay as they are, in a take
+/// with a freeze too, and a black stretch isn't made part of a still one.
+#[test]
+fn only_a_freezes_two_halves_are_put_together() {
+    let run = |start, secs| Run { start, secs };
+    let joined_at = |frozen_ms, frozen: Vec<Run>, black: Vec<Run>| {
+        let mut report = Report {
+            frozen,
+            black,
+            ..Report::default()
+        };
+        join_split_freeze(&mut report, frozen_ms);
+        report.frozen
+    };
+    let joined = |frozen, black| joined_at(24_799, frozen, black);
+    let drift: Vec<Run> = (0..12).map(|n| run(f64::from(n) * 1.97, 1.97)).collect();
+    assert_eq!(joined(drift.clone(), vec![]), drift);
+    assert_eq!(
+        joined_at(5_600, drift.clone(), vec![]),
+        drift,
+        "a short freeze"
+    );
+    let long = vec![run(0.0, 20.0), run(20.0, 40.0)];
+    assert_eq!(joined(long.clone(), vec![]), long, "far longer together");
+    let dark = vec![run(0.0, 3.0), run(3.0, 22.8)];
+    assert_eq!(joined(dark.clone(), vec![run(0.0, 3.0)]), dark);
+}
+
 #[test]
 fn sound_missing_silent_or_clipping_is_a_warning() {
     let none = findings(&parse_report("", Some(5.0)));

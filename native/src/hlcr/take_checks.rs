@@ -376,6 +376,46 @@ const GAME_FREEZE_MIN_SECS: f64 = 20.0;
 /// measures a freeze up to about a second over.
 const GAME_FREEZE_SLACK_SECS: f64 = 2.0;
 
+/// How long a still picture may be to be the longest game freeze's, or a
+/// shorter one's of the same take ([`blame_game_freeze`]).
+fn freeze_lengths(frozen_ms: u64) -> std::ops::RangeInclusive<f64> {
+    let freeze = frozen_ms as f64 / 1000.0;
+    freeze.min(GAME_FREEZE_MIN_SECS) - GAME_FREEZE_SLACK_SECS..=freeze * 2.0
+}
+
+/// Puts the two halves of a game freeze's still picture together. A
+/// recording's next keyframe draws a still picture a little differently, so
+/// one freeze reads as two runs, the second starting where the first ends
+/// (2.2 s and 22.8 s of a 25 s freeze, #2623). Only two runs that are
+/// together as long as a freeze are joined: a picture that drifts slowly
+/// also reads as runs that touch, and those are the demo's. A freeze under
+/// [`GAME_FREEZE_MIN_SECS`] (the watchdog set shorter) is no longer than such
+/// a drift, so its halves stay apart.
+fn join_split_freeze(report: &mut Report, frozen_ms: u64) {
+    if (frozen_ms as f64) < GAME_FREEZE_MIN_SECS * 1000.0 {
+        return;
+    }
+    let lengths = freeze_lengths(frozen_ms);
+    let black = &report.black;
+    let runs = &mut report.frozen;
+    runs.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut at = 1;
+    while at < runs.len() {
+        let (first, second) = (runs[at - 1], runs[at]);
+        let secs = second.start + second.secs - first.start;
+        let touch = second.start - (first.start + first.secs) < HOLD_MIN_SECS;
+        if touch
+            && lengths.contains(&secs)
+            && !mostly_black(&first, black)
+            && !mostly_black(&second, black)
+        {
+            runs[at - 1].secs = secs;
+            runs.remove(at);
+        }
+        at += 1;
+    }
+}
+
 /// Puts a still picture down to a game freeze an OBS take was recorded across,
 /// not to the demo: capturing again gives one without it. `frozen_ms` is the
 /// longest freeze, so a run as long as the shortest the game reports may be
@@ -386,8 +426,7 @@ fn blame_game_freeze(found: &mut [Finding], frozen_ms: Option<u64>) {
     let Some(frozen_ms) = frozen_ms else {
         return;
     };
-    let freeze = frozen_ms as f64 / 1000.0;
-    let blamed = freeze.min(GAME_FREEZE_MIN_SECS) - GAME_FREEZE_SLACK_SECS..=freeze * 2.0;
+    let blamed = freeze_lengths(frozen_ms);
     for finding in found {
         if finding.check == Check::Frozen && finding.secs.is_some_and(|s| blamed.contains(&s)) {
             finding.cause = Cause::Capture;
@@ -585,7 +624,11 @@ fn recorded_freeze_ms(take_folder: &Path) -> Option<u64> {
 /// freeze they were made with.
 fn findings_for(take_folder: &Path, report: &Report) -> (Vec<Finding>, Option<u64>) {
     let frozen_ms = recorded_freeze_ms(take_folder);
-    let mut found = findings(report);
+    let mut report = report.clone();
+    if let Some(frozen_ms) = frozen_ms {
+        join_split_freeze(&mut report, frozen_ms);
+    }
+    let mut found = findings(&report);
     blame_game_freeze(&mut found, frozen_ms);
     (found, frozen_ms)
 }
