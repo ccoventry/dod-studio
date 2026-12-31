@@ -3489,7 +3489,9 @@ fn the_previous_batchs_cfg_files_are_removed_and_nothing_else() {
         "dodstudio_chain_07.cfg",
     ];
     for name in stale {
-        std::fs::write(dod.join(name), "x").unwrap();
+        // What an older Studio wrote into dod_quit.cfg; the others go
+        // whatever they hold.
+        std::fs::write(dod.join(name), "quit\n").unwrap();
     }
     std::fs::write(dod.join("dodstudio_chain_notes.txt"), "keep").unwrap();
     build_batch_queue(
@@ -3503,6 +3505,28 @@ fn the_previous_batchs_cfg_files_are_removed_and_nothing_else() {
     }
     assert!(dod.join("dodstudio_chain_notes.txt").exists());
     assert!(dod.join("dodstudio_helper.cfg").exists());
+}
+
+/// #2273: each batch wrote over a player's own `dod_quit.cfg`, then deleted
+/// it.
+#[test]
+fn a_players_own_quit_cfg_is_left_alone() {
+    let config = mock_config();
+    let quit_cfg = config
+        .primary_media_dir
+        .clone()
+        .unwrap()
+        .join("dod")
+        .join("dod_quit.cfg");
+    let own = "echo bye\nquit\n";
+    std::fs::write(&quit_cfg, own).unwrap();
+    build_batch_queue(
+        vec![streak_with_kills(1000, 1200, &[1000, 1200])],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&quit_cfg).unwrap(), own);
 }
 
 #[test]

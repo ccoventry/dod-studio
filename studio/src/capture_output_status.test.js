@@ -11,7 +11,7 @@ describe('rowStatusFor', () => {
     expect(rowStatusFor({ status: 'not_found', usable: true })).toMatchObject({ tone: 'note', text: 'Will be created' });
     expect(rowStatusFor({ status: 'not_found', usable: false })).toMatchObject({ tone: 'bad', text: 'Drive not found' });
     expect(rowStatusFor({ status: 'not_absolute', usable: false }).tone).toBe('bad');
-    expect(rowStatusFor({ status: 'not_a_directory', usable: false }).text).toBe('That is a file');
+    expect(rowStatusFor({ status: 'not_a_directory', usable: false }).text).toBe('Not a folder');
     expect(rowStatusFor({ status: 'malformed', usable: false }).text).toBe('Not a valid path');
     expect(rowStatusFor({ status: 'not_found', usable: false }).detail).toContain('drive');
     expect(rowStatusFor({ status: 'ok', usable: true }).detail).toBeUndefined();

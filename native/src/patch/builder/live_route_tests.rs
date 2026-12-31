@@ -340,6 +340,31 @@ fn the_take_links_guard_removes_the_links_of_a_batch_that_never_started() {
     assert!(take_entries(&game).is_empty());
 }
 
+/// #2273: a batch that ended before its game started left the capture links
+/// it was built with beside `hl.exe`. They go with its guard; another batch's
+/// stays.
+#[test]
+fn the_take_links_guard_removes_the_capture_links_of_a_batch_that_never_started() {
+    let mut config = None;
+    let (_, _, game) = build_with("live_guard_capture", |c, game| {
+        c.render_while_capturing = false;
+        let another = game.join("drive_a").join("another_session");
+        std::fs::create_dir_all(&another).unwrap();
+        crate::sys::junction::create(&game.join("_dodstudio_capture_link_7"), &another).unwrap();
+        config = Some(c.clone());
+    });
+    let config = config.unwrap();
+    assert!(!batch_capture_links(&config, &game).is_empty());
+    let takes = game.join("drive_a").join("session_live");
+    assert!(takes.is_dir());
+    drop(TakeLinksGuard::new(&config));
+    assert!(batch_capture_links(&config, &game).is_empty());
+    let another = game.join("_dodstudio_capture_link_7");
+    assert!(crate::sys::junction::is_junction(&another));
+    assert!(takes.is_dir());
+    crate::sys::junction::remove(&another).unwrap();
+}
+
 /// The workspace's guard removes the batch's links when the game is done.
 #[test]
 fn the_workspace_guard_removes_the_batchs_links() {
