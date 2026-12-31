@@ -133,10 +133,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
+    // Raised from 1250: the call that holds a settled take of another picture
+    // size back, its logic in wrong_size_takes.rs.
     // Raised to 1260: a take that never settles is told to the page. And to
     // 1262: it says when a clip has settled, before its render is queued, as a
     // scan leaves out the takes still being captured (takes_recording.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
+    ("studio/src-tauri/src/capture_room_manager.rs", 1274),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in

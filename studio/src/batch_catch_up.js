@@ -180,14 +180,17 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const captured = (batch?.blocks || []).filter((b) => b.captured).length;
   // Direct-to-video takes whose FFmpeg never started (#2082).
   const noVideo = (batch?.blocks || []).filter((b) => b.no_video && !b.captured).length;
+  // Clips of another picture size than asked for (wrong_size_takes.rs).
+  const wrongSize = (batch?.blocks || []).filter((b) => b.wrong_size && !b.captured).length;
   // OBS takes salvaged after OBS's stop failed (#2066).
   const obsSalvaged = (batch?.blocks || []).filter((b) => b.obs_salvaged && !b.captured).length;
-  return { captured, total, marked, markedRendered, noVideo, obsSalvaged, changed: changed || marked > 0 };
+  return { captured, total, marked, markedRendered, noVideo, wrongSize, obsSalvaged, changed: changed || marked > 0 };
 }
 
-/** A take with no video is a set-up fault to fix (#2082): an error. */
+/** A take with no video (#2082) or of the wrong size is a set-up fault to fix:
+ *  an error. */
 function toastKind(batch, result) {
-  if (result.noVideo > 0 || result.obsSalvaged > 0) return 'error';
+  if (result.noVideo > 0 || result.wrongSize > 0 || result.obsSalvaged > 0) return 'error';
   return result.captured < result.total || batch.unchecked > 0 ? 'info' : 'success';
 }
 
@@ -198,6 +201,7 @@ function caughtUpText(batch, result) {
   if (unchecked > 0 && result.total === 0) return S.noneChecked(unchecked, folders) + (othersChecked ? S.OTHERS_CHECKED : '');
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
+    + (result.wrongSize > 0 ? S.wrongSize(result.wrongSize) : '')
     + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
     + (othersChecked ? S.OTHERS_CHECKED : '')
     + (unchecked > 0 ? S.someNotChecked(unchecked, folders) : '');

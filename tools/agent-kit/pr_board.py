@@ -4,8 +4,8 @@ r"""Open PRs, oldest first, as one table: what each is waiting on.
 
 Per PR: number, age, draft, CI (pass / FAIL / running / none / quick only: a draft
 that still owes its full tests, docs/pr_rules.md), whether it is behind
-dev or has conflicts, a stacked base (any base other than dev or main: no CI runs
-on it), whether a test DLL folder `local\test-<n>*\` with a .dll exists in the main
+dev or has conflicts, a stacked base (any base other than dev, main or a release
+branch: no CI runs on it), whether a test DLL folder `local\test-<n>*\` with a .dll exists in the main
 checkout (for the PR's own number or any issue its title or closing references
 name, or its body closes with a closing keyword), and the PR body's "Test done" first
 line plus any line that says the user is needed. Needs `gh`, signed in. Only reads.
@@ -20,11 +20,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import closing_keywords  # noqa: E402
+import gh_util  # noqa: E402
 import kit_paths  # noqa: E402
 
 FIELDS = ("number,title,createdAt,isDraft,baseRefName,headRefName,mergeStateStatus,mergeable,"
           "statusCheckRollup,closingIssuesReferences,body")
-TRUNK = {"dev", "main"}
 NEEDS_USER = re.compile(r"needs? the user|for the user|user to (test|run|check|decide)|not tested|untested", re.I)
 ISSUE_REF = re.compile(r"#(\d+)")
 PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -97,7 +97,7 @@ def merge_flags(pr):
         flags.append("behind")
     if pr.get("mergeable") == "CONFLICTING" or pr.get("mergeStateStatus") == "DIRTY":
         flags.append("conflicts")
-    if pr.get("baseRefName") not in TRUNK:
+    if not gh_util.is_trunk(pr.get("baseRefName")):
         flags.append(f"stacked on {pr.get('baseRefName')}")
     return flags
 

@@ -1,4 +1,4 @@
-//! Seek Between Clips (#434, step 3), the Studio half: when a batch can run
+//! The Studio half of a batch that seeks (#434, step 3): when a batch can run
 //! from the hook DLL on the original demos, writes the hook's batch file in
 //! place of patching each demo. `native::patch::runtime_batch` builds the
 //! file; goldsrc-hooks `batch.rs` runs it. Before the file: highlights with
@@ -102,9 +102,12 @@ fn prepare_as(
     path: PathBuf,
     shape: impl FnOnce(String) -> String,
 ) -> Result<RuntimeBatch, String> {
-    let Some(dll) = config.goldsrc_hooks_dll() else {
-        return Err(crate::messages::preview::HOOK_DLL_NOT_INSTALLED_FOR_BATCH.into());
-    };
+    if let Some(why) = native::patch::seek_route::cannot_seek(config) {
+        return Err(why.to_string());
+    }
+    let dll = config
+        .goldsrc_hooks_dll()
+        .ok_or_else(|| native::patch::seek_route::CannotSeek::NoHookDll.to_string())?;
     let other_drives = native::preview_in_place::hook_plays_other_drives(&dll);
     let dod_dir = dod_dir(config)?;
     // What the game opens for each demo: its trimmed copy, or itself.
