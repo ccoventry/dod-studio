@@ -205,6 +205,7 @@ export const SHELL_STRINGS = {
   },
   // ── About modal (issue #122) ─────────────────────────────────────────────
   ABOUT_MODAL: {
+    DIALOG_LABEL: 'About DoD Studio',
     BLURB: 'A capture, patching, and analytics pipeline for Day of Defeat 1.3 demos — batch-records highlight clips through HLAE and parses matches for scoreboards, kills, chat, and rounds.',
     CREDIT: 'Built by ccoventry',
     GITHUB_LINK: 'github.com/ccoventry/dod-studio',

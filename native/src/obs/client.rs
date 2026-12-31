@@ -238,11 +238,14 @@ pub struct ObsPreflight {
     /// Non-fatal problems worth showing the user — a canvas that does not match
     /// the game, a low frame rate, no audio source in the scene.
     pub warnings: Vec<String>,
+    /// The one of `warnings` that a batch shows in the window too: some of
+    /// the user's own sound isn't muted (`obs::own_sound`).
+    pub own_sound_heard: Option<String>,
 }
 
 /// Requests the capture path issues. Checked up front so a batch fails before
 /// it spawns the game rather than half way through.
-pub(super) const REQUIRED_REQUESTS: &[&str] = &[
+pub(crate) const REQUIRED_REQUESTS: &[&str] = &[
     "StartRecord",
     "StopRecord",
     "GetRecordStatus",
@@ -448,6 +451,7 @@ impl ObsClient {
             current_profile,
             scene_collection,
             warnings,
+            own_sound_heard: None,
         })
     }
 
@@ -888,10 +892,7 @@ impl ObsClient {
         Ok(reply["inputMuted"].as_bool().unwrap_or(false))
     }
 
-    /// Mutes or unmutes an input by name. Best-effort by design at the call
-    /// site: a renamed or removed default "Desktop Audio"/"Mic/Aux" input is
-    /// a real possibility on someone else's OBS install and not worth failing
-    /// provisioning over.
+    /// Mutes or unmutes an input by name. Refused when there is no such input.
     pub fn set_input_mute(&mut self, name: &str, muted: bool) -> Result<(), ObsError> {
         self.request(
             "SetInputMute",
@@ -1218,7 +1219,7 @@ impl ObsClient {
         None
     }
 
-    fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
+    pub(super) fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
         self.next_id += 1;
         let id = format!("dodstudio-{}", self.next_id);
         self.send(json!({

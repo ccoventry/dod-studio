@@ -14,7 +14,10 @@
 //! commands on the demo player's clock. Where the patched demo would fast-forward to the next clip,
 //! the batch seeks there (`demo_seek::seek_for_batch`, a stepped seek, #601).
 //! At the demo's `next` time it moves on to the next demo, and after the last
-//! one it runs the `end` commands.
+//! one it runs the `end` commands. A demo that runs out with only the end of its
+//! last clip still waiting runs those lines then ([`demo_end`]); one that ends
+//! with a clip still to come, or stops before its end with one not whole, is
+//! skipped.
 //!
 //! The game then runs the batch on its own: Studio only watches the markers
 //! the commands `echo` and can end the game. Two waits are the exceptions:
@@ -63,9 +66,13 @@
 //!
 //! Commands and [`poll`] run on the game's main thread.
 
+mod demo_end;
+mod finish;
 mod late_load;
+mod load_failed;
 mod recorded_frames;
 
+use finish::{end_without_studio, finish, says_batch_complete};
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,8 +81,9 @@ use std::time::{Duration, Instant};
 use crate::demo_check::{self, DemoStamp};
 use crate::names::console_name;
 // The same waits as the review's (#1994): a demo that hasn't loaded in
-// `LOAD_TIMEOUT` has its load stopped and is skipped.
-use crate::review_load::{LOAD_TIMEOUT, SETTLE_FRAMES, UNSEEN_LOAD_FRAMES};
+// `LOAD_TIMEOUT` has its load stopped and is skipped, and one whose load
+// stopped by itself is skipped at once.
+use crate::review_load::{LoadNow, load_now};
 
 pub const NAME: &str = console_name!("capture_batch");
 
@@ -85,16 +93,6 @@ pub(crate) const HEADER: &str = "dodstudio-batch 1";
 const USAGE: &str =
     "start \"<batch file>\" | away | hold | go | recording | stop (bare: where it is)";
 
-/// Why a demo is skipped at [`LOAD_TIMEOUT`], and what helps (#1993).
-const LOAD_TIMEOUT_SKIP: &str = "the demo did not load in three minutes, so its load was stopped (a demo on a cloud drive loads slowly in the game; copy it to a local disk)";
-/// [`LOAD_TIMEOUT_SKIP`] while `ds_demo_fast_load` is 0, the likely cause.
-/// The batch still stops and skips: unlike a review, nobody is watching,
-/// and a longer wait would run into Studio's own watchdogs, which end the
-/// whole batch (`FIRST_MARKER_DEADLINE` for the first demo, OBS mode's
-/// stall check for any, in `native::capture_engine::stall`).
-const LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF: &str = "the demo did not load in three minutes, so its load was stopped (ds_demo_fast_load is 0, which loads at the engine's own pace; set it to 1 to load fast)";
-/// [`LOAD_TIMEOUT_SKIP`] when fast loading did not fit this game's build.
-const LOAD_TIMEOUT_SKIP_NOT_PATCHED: &str = "the demo did not load in three minutes, so its load was stopped (fast loading isn't available on this game build, so demos load at the engine's own pace)";
 /// A seek shorter than this just plays on.
 const MIN_SEEK_SECONDS: f64 = 0.5;
 /// How often the log hears where the batch is.
@@ -339,14 +337,23 @@ impl Cursor {
     /// in order, and what comes after them: the demo's end, a `back` (which
     /// ends the pass, so nothing after it is looked at: every line of the next
     /// pass is due by the clock it leaves behind), or the furthest seek that
-    /// is still ahead. The cursor only moves on, so a clock that goes back
-    /// any other way (a seek by hand) re-runs nothing.
+    /// is still ahead. [`WAIT_FOR_RECORDING_LINE`] is the last command
+    /// returned: those after it, due or not, are for once OBS records (with
+    /// Pre-roll 0 the clip's start is due with the wait). The cursor only
+    /// moves on, so a clock that goes back any other way (a seek by hand)
+    /// re-runs nothing.
     pub fn due(&mut self, entries: &[Entry], now: f64) -> (Vec<String>, Then) {
         let mut run = Vec::new();
         let mut then = Then::Play;
         while self.next < entries.len() && entries[self.next].at <= now {
             match &entries[self.next].action {
-                Action::Run(line) => run.push(line.clone()),
+                Action::Run(line) => {
+                    run.push(line.clone());
+                    if line == WAIT_FOR_RECORDING_LINE {
+                        self.next += 1;
+                        break;
+                    }
+                }
                 Action::Seek(to) => {
                     if *to > now + MIN_SEEK_SECONDS {
                         then = match then {
@@ -493,6 +500,10 @@ struct Batch {
     started: Instant,
     /// Demos skipped, with why.
     skipped: Vec<String>,
+    /// The plan's `BATCH_COMPLETE` echo has run.
+    said_complete: bool,
+    /// When the demo reaches its end, as of the last look at it playing.
+    runs_out_at: Option<Instant>,
 }
 
 static BATCH: Mutex<Option<Batch>> = Mutex::new(None);
@@ -552,6 +563,7 @@ fn go_to(guard: &mut Option<Batch>, at: usize) {
         return;
     }
     batch.at = at;
+    batch.runs_out_at = None;
     let demo = batch.plan.demos[at].demo.clone();
     if demo_check::changed(&demo, batch.plan.demos[at].handed) {
         skip(guard, demo_check::CHANGED.into());
@@ -588,7 +600,7 @@ fn skip(guard: &mut Option<Batch>, why: String) {
     crate::events::send(&format!("BATCH_PROBLEM\t{line}"));
     batch.skipped.push(line);
     // Whatever this demo was recording is not a clip.
-    run("mirv_recordmovie_stop");
+    stop_recording();
     // A skip inside a fast-forwarded gap (#831) would leave the speed up.
     // An error means no demo player is running, so nothing is sped up.
     let _ = crate::demo_seek::set_time_scale(1.0);
@@ -596,62 +608,114 @@ fn skip(guard: &mut Option<Batch>, why: String) {
     go_to(guard, next);
 }
 
-/// Ends a held or waiting batch whose Studio has gone, which echoes no
-/// `BATCH_COMPLETE`: unpauses the demo, sums up a clip still recording
-/// (#1221; with nobody on the pipe the summary lands in the hook's log),
-/// and lets the game quit as after a batch Studio stopped watching.
-fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
-    let _ = crate::demo_seek::set_paused(false);
-    notice(why);
-    crate::clip_log::batch_stopped();
-    finish(guard);
-    crate::batch_end::batch_ended();
+/// Stops whatever records now. The helper cfg's own stop too: in AGR mode it
+/// ends the `.agr` and gives back the `host_framerate` it was recorded at.
+fn stop_recording() {
+    run("mirv_recordmovie_stop");
+    run(demo_end::RECORD_STOP_LINE);
 }
 
-fn finish(guard: &mut Option<Batch>) {
-    let Some(batch) = guard.take() else { return };
-    notice(&format!(
-        "done: {} demo(s) in {:.0} s{}{}",
-        batch.plan.demos.len(),
-        batch.started.elapsed().as_secs_f64(),
-        if batch.skipped.is_empty() {
-            String::new()
+/// The batch's step for a frame while its demo plays, with the demo player's
+/// `clock` this frame: runs the lines due, and does what the schedule asks
+/// for after them.
+fn step_playing(guard: &mut Option<Batch>, clock: Option<crate::demo_seek::Clock>) {
+    let Some(batch) = guard.as_mut() else { return };
+    let Phase::Playing { mut cursor, beat } = batch.phase.clone() else {
+        return;
+    };
+    let Some(c) = clock.filter(|c| c.active && !c.loading) else {
+        demo_end::gone(guard, cursor);
+        return;
+    };
+    batch.runs_out_at = demo_end::runs_out_at(&c);
+    let entries = &batch.plan.demos[batch.at].entries;
+    let until = demo_end::due_until(entries, cursor.next, &c);
+    if until > c.now {
+        trace(&format!(
+            "demo {}: at its end (clock {:.3} of {:.3}), running its last {} timed line(s)",
+            batch.at + 1,
+            c.now,
+            c.end,
+            entries.len() - cursor.next
+        ));
+    }
+    let (lines, then) = cursor.due(entries, until);
+    let left = entries.len() - cursor.next;
+    let mut wait_for_recording = false;
+    for line in &lines {
+        if line == WAIT_FOR_RECORDING_LINE {
+            wait_for_recording = true;
         } else {
-            format!(", {} skipped", batch.skipped.len())
-        },
-        // Where the last demo is as the `end` lines run: a Watch in Game
-        // pauses here (#2113).
-        crate::demo_seek::clock()
-            .filter(|c| c.active)
-            .map(|c| format!(", clock {:.3}", c.now))
-            .unwrap_or_default()
-    ));
-    for line in &batch.plan.end {
-        run(line);
+            batch.said_complete |= says_batch_complete(line);
+            run(line);
+        }
     }
-}
-
-/// A demo out of [`LOAD_TIMEOUT`]: why it is skipped, and whether its load
-/// is stopped first. One never seen loading has no load to stop: `viewdemo`
-/// didn't open it, or the hook can't read the demo player (`player_read`).
-/// A stopped load names the engine's own load pace as the cause when the
-/// load ran at it (`pace`).
-fn timed_out(
-    seen_loading: bool,
-    player_read: bool,
-    pace: crate::fast_load::Pace,
-) -> (&'static str, bool) {
-    use crate::fast_load::Pace;
-    if seen_loading {
-        let why = match pace {
-            Pace::Fast => LOAD_TIMEOUT_SKIP,
-            Pace::SettingOff => LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF,
-            Pace::NotPatched => LOAD_TIMEOUT_SKIP_NOT_PATCHED,
-        };
-        (why, true)
+    let beat = if beat.elapsed() >= HEARTBEAT {
+        trace(&format!(
+            "demo {}: clock {:.1}, {left} timed line(s) left",
+            batch.at + 1,
+            c.now
+        ));
+        Instant::now()
     } else {
-        (crate::review_load::never_started(player_read), false)
+        beat
+    };
+    // The last entry passed with no `next`: the demo is done, which is
+    // a boundary like `next`.
+    let then = if then == Then::Play
+        && left == 0
+        && entries.last().is_some_and(|e| e.action != Action::Next)
+    {
+        Then::Next
+    } else {
+        then
+    };
+    if holds_at(&then, &lines, HOLD.load(Ordering::Relaxed)) {
+        let _ = crate::demo_seek::set_paused(true);
+        notice(&format!(
+            "held before {} (demo {}, clock {:.1})",
+            if then == Then::Next {
+                "the next demo"
+            } else {
+                "the next clip"
+            },
+            batch.at + 1,
+            c.now
+        ));
+        crate::events::send("BATCH_HELD");
+        batch.phase = Phase::Held {
+            cursor,
+            then,
+            beat: Instant::now(),
+            gone_since: None,
+        };
+        return;
     }
+    // Without the events pipe (`GOLDSRC_HOOKS_EVENTS=0`, or its name
+    // taken, #2265) Studio can't hear the wait, so it never answers:
+    // the lead-in plays on as before, and Studio's late-start check
+    // stays the net.
+    if wait_for_recording && crate::events::pipe_in_use() {
+        // Paused in the same frame the clip's AUDIO_SYNC echo was
+        // queued, so Studio can't have answered this wait yet: a
+        // go-ahead left from an earlier clip doesn't count.
+        RECORDING.store(false, Ordering::Relaxed);
+        let _ = crate::demo_seek::set_paused(true);
+        trace(&format!(
+            "demo {}: waiting at clock {:.3} for OBS to record",
+            batch.at + 1,
+            c.now
+        ));
+        crate::events::send("BATCH_WAITING_FOR_RECORDING");
+        batch.phase = Phase::WaitingForRecording {
+            cursor,
+            then,
+            since: Instant::now(),
+            gone_since: None,
+        };
+        return;
+    }
+    act(guard, cursor, beat, then, &c, left);
 }
 
 /// Runs every frame.
@@ -670,9 +734,10 @@ pub fn poll() {
             let frames = frames + 1;
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
-            if since.elapsed() > LOAD_TIMEOUT {
-                let (why, stop) =
-                    timed_out(seen_loading, clock.is_some(), crate::fast_load::pace());
+            let now = load_now(frames, seen_loading, since.elapsed(), clock.as_ref());
+            if let Some((why, stop)) =
+                load_failed::why_skipped(now, clock.is_some(), crate::fast_load::pace())
+            {
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).
                 if stop {
@@ -681,12 +746,9 @@ pub fn poll() {
                 skip(&mut guard, why.into());
                 return;
             }
-            let ready = frames >= SETTLE_FRAMES
-                && (seen_loading || frames >= UNSEEN_LOAD_FRAMES)
-                && clock.is_some_and(|c| c.active && !c.loading);
-            // `ready` already needs a clock; the match only names it.
+            // `Read` already needs a clock; the match only names it.
             let c = match clock {
-                Some(c) if ready => c,
+                Some(c) if now == LoadNow::Read => c,
                 _ => {
                     batch.phase = Phase::Loading {
                         since,
@@ -735,91 +797,10 @@ pub fn poll() {
                 beat: Instant::now(),
             };
         }
-        Phase::Playing { mut cursor, beat } => {
-            if crate::demo_seek::seeking() {
-                return;
+        Phase::Playing { .. } => {
+            if !crate::demo_seek::seeking() {
+                step_playing(&mut guard, crate::demo_seek::clock());
             }
-            let Some(c) = crate::demo_seek::clock().filter(|c| c.active && !c.loading) else {
-                skip(&mut guard, "the demo stopped playing".into());
-                return;
-            };
-            let entries = &batch.plan.demos[batch.at].entries;
-            let (lines, then) = cursor.due(entries, c.now);
-            let left = entries.len() - cursor.next;
-            let mut wait_for_recording = false;
-            for line in &lines {
-                if line == WAIT_FOR_RECORDING_LINE {
-                    wait_for_recording = true;
-                } else {
-                    run(line);
-                }
-            }
-            let beat = if beat.elapsed() >= HEARTBEAT {
-                trace(&format!(
-                    "demo {}: clock {:.1}, {left} timed line(s) left",
-                    batch.at + 1,
-                    c.now
-                ));
-                Instant::now()
-            } else {
-                beat
-            };
-            // The last entry passed with no `next`: the demo is done, which is
-            // a boundary like `next`.
-            let then = if then == Then::Play
-                && left == 0
-                && entries.last().is_some_and(|e| e.action != Action::Next)
-            {
-                Then::Next
-            } else {
-                then
-            };
-            if holds_at(&then, &lines, HOLD.load(Ordering::Relaxed)) {
-                let _ = crate::demo_seek::set_paused(true);
-                notice(&format!(
-                    "held before {} (demo {}, clock {:.1})",
-                    if then == Then::Next {
-                        "the next demo"
-                    } else {
-                        "the next clip"
-                    },
-                    batch.at + 1,
-                    c.now
-                ));
-                crate::events::send("BATCH_HELD");
-                batch.phase = Phase::Held {
-                    cursor,
-                    then,
-                    beat: Instant::now(),
-                    gone_since: None,
-                };
-                return;
-            }
-            // Without the events pipe (`GOLDSRC_HOOKS_EVENTS=0`, or its name
-            // taken, #2265) Studio can't hear the wait, so it never answers:
-            // the lead-in plays on as before, and Studio's late-start check
-            // stays the net.
-            if wait_for_recording && crate::events::pipe_in_use() {
-                // Paused in the same frame the clip's AUDIO_SYNC echo was
-                // queued, so Studio can't have answered this wait yet: a
-                // go-ahead left from an earlier clip doesn't count.
-                RECORDING.store(false, Ordering::Relaxed);
-                let _ = crate::demo_seek::set_paused(true);
-                trace(&format!(
-                    "demo {}: waiting at clock {:.3} for OBS to record",
-                    batch.at + 1,
-                    c.now
-                ));
-                crate::events::send("BATCH_WAITING_FOR_RECORDING");
-                batch.phase = Phase::WaitingForRecording {
-                    cursor,
-                    then,
-                    since: Instant::now(),
-                    gone_since: None,
-                };
-                return;
-            }
-            act(&mut guard, cursor, beat, then, &c, left);
         }
         Phase::WaitingForRecording {
             cursor,
@@ -995,7 +976,7 @@ fn act(
             batch.phase = Phase::Playing { cursor, beat };
         }
         Then::Play => {
-            if c.now >= c.end - 0.05 && left > 0 {
+            if demo_end::reached(c) && left > 0 {
                 skip(
                     guard,
                     format!(
@@ -1052,6 +1033,8 @@ fn start(path: &str) {
         },
         started: Instant::now(),
         skipped: Vec::new(),
+        said_complete: false,
+        runs_out_at: None,
     });
     go_to(&mut guard, 0);
 }
@@ -1117,7 +1100,7 @@ pub unsafe extern "C" fn command() {
             // patched-demo batches' too, which have no batch here.
             crate::clip_log::batch_stopped();
             if lock().take().is_some() {
-                run("mirv_recordmovie_stop");
+                stop_recording();
                 // A batch stopped inside a fast-forwarded gap (#831) would
                 // leave the demo playing sped up, and one stopped while held
                 // (#861) or waiting for OBS (#1109) would leave it paused.

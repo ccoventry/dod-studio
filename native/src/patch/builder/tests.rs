@@ -857,6 +857,33 @@ fn agr_mode_sends_the_picture_to_ffmpegs_null_muxer_and_keeps_the_sound() {
     assert!(!frames.contains("enabled 1"), "{frames}");
 }
 
+/// The hook tells a capture's lines from a Watch in Game's, and what is left
+/// of a clip as its demo ends, by these aliases' names.
+#[test]
+fn the_aliases_the_hook_reads_a_clip_by_are_the_helper_cfgs() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../goldsrc-hooks/src/batch/demo_end.rs"),
+    )
+    .expect("the hook's demo_end.rs");
+    let names: Vec<&str> = source
+        .lines()
+        .filter_map(|l| l.split_once("_LINE: &str = \"")?.1.strip_suffix("\";"))
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    let dir = Scratch::absent("test_hook_alias_names");
+    use crate::patch::CaptureMode::*;
+    for mode in [FrameSequence, DirectToVideo, Obs, Agr] {
+        let cfg = helper_cfg_preamble(&config_in_mode(mode), &dir);
+        for name in &names {
+            assert!(
+                cfg.contains(&format!("\nalias {name} \"")),
+                "{mode:?}: {name}"
+            );
+        }
+    }
+}
+
 /// A batch in a game already open (#725) inherits the batch before it's
 /// `mirv_movie_ffmpeg`: after AGR's null muxer, a frame-sequence batch
 /// would write no frame. Every mode says what it wants, last.

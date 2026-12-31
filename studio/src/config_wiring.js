@@ -13,7 +13,7 @@ import {
 import { refreshInitCommandWarnings, refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
-import { runObsConnectionTest, startObsSetupWarnings } from './obs_connection_ui.js';
+import { runObsConnectionTest, startObsWarnings } from './obs_connection_ui.js';
 import { isNewUiShown } from './new_ui_switch.js';
 import { themedConfirm } from './themed_confirm.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
@@ -453,7 +453,7 @@ export function initConfigWiring({ persistAppSettings }) {
   applyCaptureModeUI();
 
   document.querySelector('#obs-test-btn')?.addEventListener('click', () => runObsConnectionTest());
-  startObsSetupWarnings();
+  startObsWarnings();
 
   const obsBrowseBtn = document.querySelector('#obs-browse-btn');
   if (obsBrowseBtn) {

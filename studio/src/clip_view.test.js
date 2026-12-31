@@ -10,9 +10,9 @@ const S = STRINGS.CLIPS_PAGE;
 const AT = new Date(2026, 11, 3, 14, 5).getTime();
 
 /** The row of one captured clip, with `streak`'s fields and the render list's `jobs`. */
-function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015', spot = null, trouble = null } = {}) {
+function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', at = AT, folder = 'D:/take0015', spot = null, trouble = null } = {}) {
   const takeIndex = {};
-  if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: AT, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
+  if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: at, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
   const clip = {
     demo: { path: 'd', name: 'd.dem' }, keys: take ? keys : [], name: 'flash_4k', player: 'Ace', mapName: 'dod_flash', time: '3:20',
     streak: { kill_count: 4, status: 'Captured', ...streak },
@@ -72,6 +72,8 @@ describe("a clip's row", () => {
 
   it('says what its render is doing, else which take it has', () => {
     expect(view().line).toEqual({ text: 'take0015 · 2026-12-03', title: formatWhen(AT) });
+    // No date recorded: its session folder's name has one.
+    expect(view({}, [], { at: undefined, folder: 'D:/session_20261203_140500/take0015' }).line).toEqual({ text: 'take0015 · 2026-12-03', title: formatWhen(AT) });
     expect(view({}, [{ status: 'Rendering', progress: 45 }]).line).toEqual({ text: 'Rendering, 45%', live: true });
     expect(view({}, [{ status: 'Queued' }]).line).toEqual({ text: S.WAITING });
     expect(view({}, [{ status: 'Error' }]).line).toEqual({ text: S.RENDER_FAILED, problem: true });
