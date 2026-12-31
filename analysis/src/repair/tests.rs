@@ -1007,12 +1007,14 @@ fn a_demo_stamped_below_zero_and_cut_on_a_frame_edge_repairs() {
     assert_eq!(find_first_hole(&bytes), None);
 }
 
-/// Every demo in `DOD_ANALYSIS_DEMOS` (or the PRE install's `dod` folder)
-/// with only its directory taken away, as a copy cut off right at the end
-/// leaves it: each is a hole with no directory, and a repair either writes a
-/// demo whose directory reads or fails with an error, never a demo that
-/// still has no directory. Prints how many repaired, and why each of the
-/// others didn't.
+/// The first 40 demos by name in `DOD_ANALYSIS_DEMOS` (or the PRE install's
+/// `dod` folder), so that two runs test the same ones, each with only its
+/// directory taken away, as a copy cut off right at the end leaves it: each is
+/// a hole with no directory, and a repair either writes a demo whose directory
+/// reads or fails with an error, never a demo that still has no directory.
+/// Prints how many repaired, why each of the others didn't, and which were
+/// left out: the ones that can't be read or have no directory to take away.
+/// Fails when that is all of them.
 #[test]
 #[ignore = "needs a folder of demos (DOD_ANALYSIS_DEMOS or the PRE install)"]
 fn every_demo_without_its_directory_repairs_or_says_why_not() {
@@ -1024,22 +1026,31 @@ fn every_demo_without_its_directory_repairs_or_says_why_not() {
                 r"\Half-Life - PRE-Anniversary for Movies\dod"
             ))
         });
-    let demos: Vec<_> = std::fs::read_dir(&folder)
+    let mut demos: Vec<_> = std::fs::read_dir(&folder)
         .unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dem")))
-        .take(40)
         .collect();
+    demos.sort();
+    demos.truncate(40);
     assert!(!demos.is_empty(), "no demo in {}", folder.display());
-    let (mut repaired, mut failed) = (0, Vec::new());
+    let (mut repaired, mut failed, mut left_out) = (0, Vec::new(), 0);
     for path in &demos {
-        let Ok(whole) = std::fs::read(path) else {
-            continue;
+        // Named at once, so that a demo that fails the test doesn't hide them.
+        let whole = match std::fs::read(path) {
+            Ok(whole) if !lost_directory(&whole) => whole,
+            Ok(_) => {
+                eprintln!("left out, already cut off: {}", path.display());
+                left_out += 1;
+                continue;
+            }
+            Err(err) => {
+                eprintln!("left out, can't be read: {}: {err}", path.display());
+                left_out += 1;
+                continue;
+            }
         };
-        if lost_directory(&whole) {
-            continue;
-        }
         let cut = &whole[..frame_walk::frames_end(&whole)];
         assert!(lost_directory(cut), "{}", path.display());
         match repair(cut) {
@@ -1054,10 +1065,14 @@ fn every_demo_without_its_directory_repairs_or_says_why_not() {
             Err(err) => failed.push(format!("{}: {err}", path.display())),
         }
     }
-    eprintln!("{repaired} repaired, {} failed:", failed.len());
+    eprintln!(
+        "{repaired} repaired, {left_out} left out, {} failed:",
+        failed.len()
+    );
     for line in &failed {
         eprintln!("  {line}");
     }
+    assert!(left_out < demos.len(), "every demo was left out");
 }
 
 /// #2008: three demos whose recorder's connection lagged, so some of their

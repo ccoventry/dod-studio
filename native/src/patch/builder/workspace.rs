@@ -286,8 +286,9 @@ impl Drop for TakeLinksGuard {
 }
 
 // ── Channel-based worker spawner ──────────────────────────────────────────────
-// Retained for the cancellation test and any callers that still reference it.
-// The primary patch path now uses the inline patch_worker in capture/select.rs.
+// Kept for the cancellation test in `patch/engine_tests.rs`, its only caller:
+// a batch that patches its demos does it in `studio/src-tauri`'s
+// `capture_manager.rs`.
 
 pub fn spawn_patch_batch(
     jobs: Vec<PatchJob>,

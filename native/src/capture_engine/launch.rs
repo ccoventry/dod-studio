@@ -86,13 +86,15 @@ impl LaunchPlan {
             }
         };
         // A batch in the game that is already open (#725): it stops what
-        // that game was doing and loads the helper cfg a launch gets from
-        // `+exec`, ahead of the usual early lines.
+        // that game was doing, loads the helper cfg a launch gets from
+        // `+exec` and has the HUD streams as a launch would, ahead of the
+        // usual early lines.
         let reuse_game = runtime_batch.and_then(|b| b.reuse_game);
         let early_lines = if reuse_game.is_some() {
             crate::patch::batch_reuse::REUSE_LINES
                 .iter()
                 .map(|l| l.to_string())
+                .chain([crate::game_config::separate_hud::at_launch_line(config)])
                 .chain(early_lines)
                 .collect()
         } else {
@@ -187,6 +189,9 @@ pub(super) fn start_game(batch: &super::Batch, export_dir: &Path) -> Option<Laun
 
     if reuse_game.is_some() {
         crate::tool_versions::log_reused_game(config);
+        log_markdown(&crate::messages::open_game_hud_streams(
+            crate::game_config::separate_hud::at_launch_line(config),
+        ));
     } else {
         crate::tool_versions::log_hlae_launch(config);
         crate::problem_report::console_log::note_launch(Path::new(&config.game_path));
@@ -412,7 +417,11 @@ mod tests {
         );
         assert_eq!(
             plan.early_lines[reset..],
-            lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"])[..]
+            lines(&[
+                "mirv_movie_separate_hud 0",
+                "ds_capture_run_in_background 1",
+                "ds_capture_stay_behind 0"
+            ])[..]
         );
     }
 
