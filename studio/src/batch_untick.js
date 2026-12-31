@@ -7,7 +7,7 @@
 // (batch_catch_up.js). A clip the game reported short (#1410) stays ticked so
 // the next batch records it again; a clip that failed or was never reached has
 // no take, so it was never unticked. Only highlights in the open queue are
-// touched.
+// touched, and those a Split or Repair is still moving to their new rows.
 
 import { streakUid } from './take_index.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -53,9 +53,9 @@ export function untickUids(demos, uids) {
 }
 
 /**
- * @param {object} app  getDemos() the open queue; onSelectionChange() redraws
- *   the tables and marks the project unsaved. `log` swaps the activity log
- *   out in tests.
+ * @param {object} app  getDemos() the open queue, or rows of the batch's own
+ *   highlights; onSelectionChange() redraws the tables and marks the project
+ *   unsaved. `log` swaps the activity log out in tests.
  */
 export function createBatchUntick({ getDemos, onSelectionChange, log = logFrontendEvent }) {
   /**
