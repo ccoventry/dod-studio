@@ -12,11 +12,18 @@
 // A batch started from a project file is marked in that file, unless it is
 // the project open right now: then it is marked in the open queue and saved
 // with it, unless the project already had unsaved edits, which stay the
-// user's to save (#1344). A batch with no project is
+// user's to save (#1344). A project being opened meanwhile is waited for, and
+// one opened while its file was being marked is marked too: its copy may be
+// the file as it was before. A batch with no project is
 // marked in the open queue, which matches only if those demos are loaded.
 //
-// A batch that is caught up on in the open queue also has its captured
-// highlights unticked there (batch_untick.js), as at the end of a watched one.
+// A batch with clips on a drive that isn't there, its own or the project's,
+// comes back at the next start with those clips alone (`unchecked`,
+// catch_up_drives.rs): the others are dealt with now, once, and nothing is
+// said of the rest but why.
+//
+// Where its captured highlights are marked, in the open queue or in the file,
+// they are also unticked (batch_untick.js), as at the end of a watched one.
 //
 // The new look shows the wait for the game and what came of the batch as it does a
 // watched one's: onGameWait() for its Clips page, batch_results.js for its Last Batch.
@@ -34,7 +41,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
-import { createBatchUntick } from './batch_untick.js';
+import { createBatchUntick, untickCaptured } from './batch_untick.js';
 import { batchCaughtUp } from './batch_results.js';
 import { allHighlights } from './set_aside.js';
 
@@ -43,6 +50,9 @@ const CATCH_UP_EVENT = 'batch_catch_up';
 
 /** How long the "still running in the game" toast stays up. */
 const WAITING_TOAST_MS = 10000;
+
+/** How often the wait for a project being read looks again. */
+const LOADING_POLL_MS = 50;
 
 // Set while the backend waits for a running game to close before checking a
 // batch from before Studio closed. Module state: capture_pane.js reads it.
@@ -126,7 +136,8 @@ export function capturedTakes(batch) {
  * Marks `batch`'s captured highlights in `demos` and records its takes in
  * `takeIndex`, both in place. Status only moves forward, with the same rule
  * as a watched batch: a hand-set Rendered is overruled, a verified one is
- * kept. Returns `{ captured, total, marked, markedRendered, changed }`.
+ * kept. Returns `{ captured, total, marked, markedRendered, changed }`;
+ * `total` leaves out the clips left for a later start.
  */
 export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const takes = capturedTakes(batch);
@@ -177,23 +188,31 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const captured = (batch?.blocks || []).filter((b) => b.captured).length;
   // Direct-to-video takes whose FFmpeg never started (#2082).
   const noVideo = (batch?.blocks || []).filter((b) => b.no_video && !b.captured).length;
+  // Clips of another picture size than asked for (wrong_size_takes.rs).
+  const wrongSize = (batch?.blocks || []).filter((b) => b.wrong_size && !b.captured).length;
   // OBS takes salvaged after OBS's stop failed (#2066).
   const obsSalvaged = (batch?.blocks || []).filter((b) => b.obs_salvaged && !b.captured).length;
-  return { captured, total, marked, markedRendered, noVideo, obsSalvaged, changed: changed || marked > 0 };
+  return { captured, total, marked, markedRendered, noVideo, wrongSize, obsSalvaged, changed: changed || marked > 0 };
 }
 
-/** A take with no video is a set-up fault to fix (#2082): an error. */
-function toastKind(result) {
-  if (result.noVideo > 0 || result.obsSalvaged > 0) return 'error';
-  return result.captured < result.total ? 'info' : 'success';
+/** A take with no video (#2082) or of the wrong size is a set-up fault to fix:
+ *  an error. */
+function toastKind(batch, result) {
+  if (result.noVideo > 0 || result.wrongSize > 0 || result.obsSalvaged > 0) return 'error';
+  return result.captured < result.total || batch.unchecked > 0 ? 'info' : 'success';
 }
 
-/** The catch-up toast's text for `result`, before its note. */
-function caughtUpText(result) {
+/** The catch-up toast's text for `batch` and its `result`, before its note. */
+function caughtUpText(batch, result) {
   const S = STRINGS.BATCH_CATCH_UP;
+  const { unchecked = 0, missing_folders: folders = [], others_checked: othersChecked } = batch;
+  if (unchecked > 0 && result.total === 0) return S.noneChecked(unchecked, folders) + (othersChecked ? S.OTHERS_CHECKED : '');
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
-    + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '');
+    + (result.wrongSize > 0 ? S.wrongSize(result.wrongSize) : '')
+    + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
+    + (othersChecked ? S.OTHERS_CHECKED : '')
+    + (unchecked > 0 ? S.someNotChecked(unchecked, folders) : '');
 }
 
 const defaultIo = {
@@ -205,14 +224,16 @@ const defaultIo = {
   toast: showToast,
   log: logFrontendEvent,
   showResult: batchCaughtUp,
+  wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
 };
 
 /**
  * @param {object} app  What this needs from main.js: getDemos() the queue,
  *   getTakeIndex(), getSessionPath() the open project file or null,
+ *   isLoading() whether a project being opened is not the queue yet,
  *   onStatusChange() to re-render and mark the project unsaved, and for the
- *   offer to capture the rest (batch_resume.js) openProject(path) and
- *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
+ *   offer to capture the rest (batch_resume.js) openProject(path),
+ *   startCapture() and isCaptureBusy(). saveIfOnlyChange(change) from project_session.js saves
  *   the open project when the marks are its only change. `io` swaps the IPC,
  *   the toasts, the activity log (`io.log`) and Last Batch (`io.showResult`) out in
  *   tests, `resume` the offer.
@@ -221,13 +242,14 @@ const defaultIo = {
  *   (#1984).
  */
 export function createBatchCatchUp({
-  getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, io = defaultIo,
+  getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, isCaptureBusy, io = defaultIo,
+  isLoading = () => false,
   saveIfOnlyChange = async (change) => ({ result: await change(), saved: false }),
   // applyBatch marks the project once for the marks and the unticks together:
   // saveIfOnlyChange saves only when it was marked exactly once (#1984).
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resumeIo, // the offer's dialog and toasts, for tests
-  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
+  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), isCaptureBusy, io: resumeIo }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
@@ -237,12 +259,16 @@ export function createBatchCatchUp({
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
+      // One captured alone was not taken for its tick.
+      const ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
+      if (ticks?.unticked > 0) result.changed = true;
       if (!result.changed) {
-        return { result, note: result.captured > 0 ? ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` : '' };
+        return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
         { read: io.readProject, write: io.writeProject, exists: io.exists });
+      if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
       const summary = await updateSummary(data.demos, data.takeIndex);
@@ -256,15 +282,44 @@ export function createBatchCatchUp({
     }
   }
 
+  function logLine(line) {
+    Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
+  }
+
+  /** Resolves once no project is being read: until then getSessionPath()
+   *  doesn't say yet which one is open. */
+  async function projectLoaded() {
+    while (isLoading()) await io.wait(LOADING_POLL_MS);
+  }
+
+  /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
+  function reportFile(batch, { result, note, failed }) {
+    io.toast(`${caughtUpText(batch, result)}${note}`,
+      failed ? 'error' : toastKind(batch, result));
+    return failed ? null : result;
+  }
+
   /** Marks `batch` and toasts what it found. Resolves its counts, or null
    *  when its project file could not be updated. */
   async function applyBatch(batch) {
+    // Last Batch and the offer to capture the rest go by the open queue too.
+    await projectLoaded();
+    // Nothing to mark: the project's file, if it can be read at all, and the
+    // open queue stay as they are.
+    if (!(batch.blocks || []).some((block) => block.captured)) {
+      const result = applyCaughtUpBatch(batch, [], {});
+      logLine(STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG);
+      io.toast(caughtUpText(batch, result), toastKind(batch, result));
+      return result;
+    }
     const project = batch.project_path;
+    let inFile = null;
     if (project && project !== getSessionPath()) {
-      const { result, note, failed } = await applyToProjectFile(batch, project);
-      io.toast(`${caughtUpText(result)}${note}`,
-        failed ? 'error' : toastKind(result));
-      return failed ? null : result;
+      inFile = await applyToProjectFile(batch, project);
+      await projectLoaded();
+      if (project !== getSessionPath()) return reportFile(batch, inFile);
+      // Opened while its file was being marked, perhaps read before the
+      // marks were in it: without them its next save would wipe them.
     }
     const { result, saved } = await saveIfOnlyChange(() => {
       const marks = applyCaughtUpBatch(batch, getDemos(), getTakeIndex());
@@ -274,17 +329,18 @@ export function createBatchCatchUp({
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });
+    if (inFile && !result.changed) return reportFile(batch, inFile);
     let note = '';
     if (saved) note = ` ${STRINGS.BATCH_CATCH_UP.SAVED_OPEN_PROJECT}`;
-    else if (!result.changed && result.captured > 0) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
+    else if (!result.changed) note = ` ${STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK}`;
     const open = getSessionPath();
     let line;
-    if (!result.changed) line = result.captured > 0 ? STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG : STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG;
+    if (!result.changed) line = STRINGS.BATCH_CATCH_UP.NOTHING_TO_MARK_LOG;
     else if (saved) line = STRINGS.BATCH_CATCH_UP.savedLog(fileNameOf(open) || open);
     else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
     else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
-    Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
-    io.toast(`${caughtUpText(result)}${note}`, toastKind(result));
+    logLine(line);
+    io.toast(`${caughtUpText(batch, result)}${note}`, toastKind(batch, result));
     return result;
   }
 
@@ -296,6 +352,9 @@ export function createBatchCatchUp({
       let unfinished = null;
       for (const batch of batches || []) {
         const result = await applyBatch(batch);
+        // All its clips wait for their drive: neither missing (Last Batch)
+        // nor to be captured again.
+        if (!batch.blocks?.length) continue;
         io.showResult?.(batch, getDemos());
         if (result && result.captured < result.total) unfinished = { batch, result };
       }

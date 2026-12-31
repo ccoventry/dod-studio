@@ -54,6 +54,43 @@ class LogTests(unittest.TestCase):
         self.assertIsNone(st.merge_pr_number("Merge branch 'dev' into feat/x"))
 
 
+class LandingTests(unittest.TestCase):
+    """Made-up histories as `path_to_dev` lists them: (commit, parents, subject), newest first."""
+
+    def test_a_pr_merged_inside_another_is_named_not_the_outer_one(self):
+        path = [("later", ["outer", "x"], "Merge pull request #2600 from o/other"),
+                ("outer", ["dev0", "inner"], "Merge pull request #2597 from o/batch/2593-2594"),
+                ("inner", ["dev0", "fix"], "Merge pull request #2593 from o/fix-a")]
+        self.assertEqual(st.landing_merge("fix", path), (2593, "inner"))
+
+    def test_a_pr_merged_into_the_commits_own_branch_did_not_bring_it_in(self):
+        path = [("outer", ["dev0", "stacked"], "Merge pull request #10 from o/feature"),
+                ("stacked", ["mine", "theirs"], "Merge pull request #11 from o/on-top-of-feature")]
+        self.assertEqual(st.landing_merge("mine", path), (10, "outer"))
+
+    def test_a_branch_taking_dev_in_is_passed_over(self):
+        path = [("outer", ["dev0", "sync"], "Merge pull request #10 from o/feature"),
+                ("sync", ["feature", "fix"], "Merge branch 'dev' into feature")]
+        self.assertEqual(st.landing_merge("fix", path), (10, "outer"))
+
+    def test_a_commit_straight_on_dev_has_no_pr(self):
+        path = [("next", ["straight", "x"], "Merge pull request #12 from o/next")]
+        self.assertEqual(st.landing_merge("straight", path), (None, None))
+
+    def test_a_release_pr_from_dev_did_not_bring_a_straight_commit_in(self):
+        for branch in ("dev", "main", "release/0.3.0"):
+            with self.subTest(branch=branch):
+                # The release, then main merged back into dev through a branch off dev.
+                path = [("back", ["straight", "sync"], "Merge pull request #1800 from o/chore/sync-main-into-dev"),
+                        ("sync", ["straight", "release"], "Merge main into dev after the release"),
+                        ("release", ["main0", "straight"], f"Merge pull request #1582 from o/{branch}")]
+                self.assertEqual(st.landing_merge("straight", path), (None, None))
+
+    def test_a_branch_whose_name_only_ends_like_a_trunk_is_named(self):
+        path = [("merge", ["dev0", "fix"], "Merge pull request #13 from o/docs/main")]
+        self.assertEqual(st.landing_merge("fix", path), (13, "merge"))
+
+
 class RecordTests(unittest.TestCase):
     def record(self, prs, merge_of, open_files=None, the_issue=None):
         commits = st.parse_log(f"aaa{US}Kill-feed icons: wire guards{US}Part of #900.{RS}")

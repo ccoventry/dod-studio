@@ -5,6 +5,7 @@
 
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
+import { withCommas } from './number_text.js';
 
 const { GROUPS, PAGES, SETUP_NOTE } = STRINGS.NEW_UI;
 
@@ -113,6 +114,9 @@ export const coversToday = (page) => !!page?.own || (page?.opens?.nav === 'works
 
 /** Whether a Configuration tab is one of Settings' own. */
 export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;
+
+/** The count beside a page's name: nothing for none. */
+export const countText = (n) => (n > 0 ? withCommas(n) : '');
 
 /** The project card for new_ui_switch.js's `projectSummary`: the file's name
  *  without its ending, what the project holds (or that a newer build saved it),

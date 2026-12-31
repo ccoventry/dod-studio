@@ -71,19 +71,17 @@ export function rampSavedSeconds(killSeconds, killGaps) {
  * `bytesPerSecond` the take is billed by its length instead (OBS, #1096).
  *
  * With `killGaps` (`{ overSeconds, speed }`, Fast-forward gaps between kills
- * on a Seek Between Clips batch, #831), each take is billed less the
+ * in a batch that seeks, #831), each take is billed less the
  * stretches its long gaps record sped up ([`rampSavedSeconds`]).
  *
- * Does not account for `mirv_movie_separate_hud 1` typed into Initial
- * Commands — that triples the real cost (HUD pass recorded as its own
- * stream), but there is no longer a dedicated setting to read it from, and
- * this does not parse Initial Commands text to find it.
+ * `streamsFactor` multiplies a take for the HUD streams written beside its
+ * picture ([`separateHudFactor`]).
  */
 export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
   const {
     preRollSeconds, postRollSeconds,
     recordStartLead, recordStopTrail,
-    captureFps, resWidth, resHeight, bytesPerFrame, bytesPerSecond, killGaps,
+    captureFps, resWidth, resHeight, bytesPerFrame, bytesPerSecond, killGaps, streamsFactor = 1,
   } = opts;
   let totalSeconds = 0;
 
@@ -101,7 +99,7 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
     // Two different windows are at play, and mixing them up is what this used
     // to get wrong:
     //  - whether two highlights collapse into ONE take is decided by
-    //    pre/post-roll (native/src/patch/builder.rs's blocks_merge), and
+    //    pre/post-roll (native/src/patch/builder/timing.rs's blocks_merge), and
     //  - how many frames actually get written is start-lead -> stop-trail
     //    (PatcherConfig::calculate_total_capture_duration).
     // So merge on the roll window, then bill the lead/trail window.
@@ -136,7 +134,7 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
   // backend bills each block.
   if (bytesPerSecond != null) return Math.ceil(bytesPerSecond * Math.ceil(Math.max(0, totalSeconds)));
   const frames = Math.ceil(Math.max(0, totalSeconds) * captureFps);
-  return frames * (bytesPerFrame ?? resWidth * resHeight * 3);
+  return frames * (bytesPerFrame ?? resWidth * resHeight * 3) * streamsFactor;
 }
 
 /** What one recorded AGR frame costs on disk — see `sys::disk::AGR_BYTES_PER_FRAME`. */
@@ -155,6 +153,22 @@ export function bytesPerFrameFor(mode, codec, width, height) {
   if (mode === 'agr') return AGR_BYTES_PER_FRAME;
   if (mode === 'direct_to_video' && codec !== 'rawvideo') return width * height * LOSSLESS_VIDEO_BYTES_PER_PIXEL;
   return undefined;
+}
+
+/** Three raw streams, or a lossless video with both HUD streams at half of it.
+ *  Mirror `sys::disk`'s constants of these names (a test checks they agree). */
+export const RAW_SEPARATE_HUD_FACTOR = 3;
+export const LOSSLESS_SEPARATE_HUD_FACTOR = 1.5;
+
+/**
+ * How many times its picture a take is billed at when HLAE writes the HUD as
+ * two streams of its own (`mirv_movie_separate_hud`, the config report's
+ * `separateHud`). OBS captures one picture and AGR keeps none, so neither
+ * grows. As `block_byte_estimate` has it.
+ */
+export function separateHudFactor(mode, codec, separateHud) {
+  if (!separateHud || mode === 'obs' || mode === 'agr') return 1;
+  return mode === 'direct_to_video' && codec !== 'rawvideo' ? LOSSLESS_SEPARATE_HUD_FACTOR : RAW_SEPARATE_HUD_FACTOR;
 }
 
 /**

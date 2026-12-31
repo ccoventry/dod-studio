@@ -17,7 +17,7 @@ import { sidebarItem } from './sidebar_item.js';
 import { startSidebarWidth } from './sidebar_width.js';
 import { MENU_OPEN_EVENT, PAGE_MENU } from './app_menu.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
-import { shellPages, pageAt, coversToday, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
+import { shellPages, pageAt, coversToday, configTabFor, isSettingsTab, ownPage, projectCard, countText } from './page_shell_logic.js';
 
 const GAME_ICON = 'M7 7h10a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5v0a5 5 0 0 1 5-5zM7 10v4M5 12h4M15.5 11h.01M18 13h.01';
 const CHEVRON_ICON = 'M7 10l5-5 5 5M7 14l5 5 5-5';
@@ -128,7 +128,7 @@ export function createPageShell({ getProject }) {
         if (isOpen) line.setAttribute('aria-current', 'page');
         else line.removeAttribute('aria-current');
       }),
-      count: (project) => counts.forEach(([key, node]) => { node.textContent = project[key] || ''; }),
+      count: (project) => counts.forEach(([key, node]) => { node.textContent = countText(project[key]); }),
     };
   }
 

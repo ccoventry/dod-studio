@@ -105,7 +105,7 @@ Clippy is pinned the same way; your default toolchain misses lints CI catches:
 
 ### GitHub Issues & PRs
 The full rules, with their reasons and examples, are in [`docs/pr_rules.md`](docs/pr_rules.md): read it before opening a PR or an issue, before writing a findings comment, and before merging. The ones that matter most:
-- **Every PR targets `dev`** (`gh pr create -B dev`); the only PR into `main` is a `dev` → `main` release, and `main` is synced back into `dev` with a merge commit, never squash.
+- **Every PR targets `dev`** (`gh pr create -B dev`), except a fix for a release being tested, which goes into its `release/X.Y.Z` branch and from there back into `dev`. The only PR into `main` is a release, from that branch (`docs/versioning_and_releases.md`, "Release branches"), and `main` is synced back into `dev` with a merge commit, never squash.
 - **Every PR body starts with a `Release note:` line** for players (`none` for internal work); a PR that changes what an unreleased PR added also carries `Supersedes release note: #NN`.
 - **Names:** branch `<type>/<short-slug>-<issue>` (`feat`, `fix`, `chore`, `docs`, `ci`, `test`, `rnd`); PR title one plain line saying what changes for a user, ending `(#NN)` or `(part of #NN)`, no `feat:` prefixes, R&D PRs start `R&D: `; issue title in plain words, its kind set as GitHub's issue type (Bug, Feature, Task; research keeps an `[R&D]` prefix), priority in the Priority field, area as an `area:` label: every `gh issue create` passes one (`--label area:<area>`: `capture`, `render`, `docs`, `hd`, `analyzer`, `hooks`, `ui` or `infra`); `area_label_nudge.yml` comments on an issue opened without one (#2039).
 - **Link a PR to the issue it finishes** with the GraphQL call in `docs/pr_rules.md` as well as `Closes #NN`; partial work writes "Part of #NN". Issues close when the PR merges into `dev`.
@@ -119,7 +119,7 @@ The full rules, with their reasons and examples, are in [`docs/pr_rules.md`](doc
 - **When the owner corrects a mistake,** the lesson goes to its home in the same session (CLAUDE.md, a `docs/` file or `docs/housekeeping.md` section 12), and the reply names where it went.
 
 ### Changing CI (`.github/workflows/`, rulesets)
-Read [`docs/ci_rules.md`](docs/ci_rules.md) before changing a workflow or ruleset. In short: a new check is its own parallel job, every cargo command takes `--locked`, the Rust cache is saved only from dev, no `paths-ignore` on a workflow with required checks, areas are skipped per job through `.github/scripts/ci_changes.py`, and a new required check joins both rulesets only after its workflow is on dev.
+Read [`docs/ci_rules.md`](docs/ci_rules.md) before changing a workflow or ruleset. In short: a new check is its own parallel job, every cargo command takes `--locked`, the Rust cache is saved only from dev, no `paths-ignore` on a workflow with required checks, areas are skipped per job through `.github/scripts/ci_changes.py`, and a new required check joins `dev`'s ruleset only after its workflow is on dev, and the release and main ones once the release being tested has it too.
 
 ---
 

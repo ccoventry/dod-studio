@@ -81,6 +81,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use crate::engine::{self};
 use crate::hw_call_site::{Build, CALL_LEN, CallSite, call_bytes};
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_plugin_text");
@@ -291,8 +292,9 @@ pub fn status_line() -> Option<String> {
         ""
     };
     Some(format!(
-        "{NAME} = {}{state} -- {hidden} plugin HUD message(s) hidden this session",
-        u8::from(wanted)
+        "{NAME} = {}{state} -- {hidden} plugin HUD {} hidden this session",
+        u8::from(wanted),
+        plural(hidden, "message", "messages")
     ))
 }
 

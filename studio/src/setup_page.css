@@ -211,7 +211,6 @@ html.new-ui .setup-page .setup-modal-content :is(button, select):focus-visible {
   height: 18px;
   margin: 1px 0 0;
   accent-color: var(--accent);
-  color-scheme: dark;
   outline: none;
 }
 

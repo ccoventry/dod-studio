@@ -170,7 +170,7 @@ export const HIGHLIGHTS_STRINGS = {
     PICK_NO_TEAMS: 'No teams',
     pickTeamOption: (name, count) => `${name} (${count} player${count === 1 ? '' : 's'})`,
     PICK_NONE: 'Nobody picked yet',
-    PICK_REMOVE: 'Take this player out',
+    pickRemove: (name) => `Take ${name} out`,
     PICK_NOT_IN_QUEUE_TITLE: 'No highlights in the queue\'s HLTV demos. Kept in the pick for when their demo is back.',
     ORDER_TITLE: 'The order an HLTV demo\'s highlights play in when they belong to several players. Chronological: as the match went, the camera switching player between highlights (two starting at the same moment go A to Z). By player: every highlight of one player, then the next player\'s from the start, players A to Z. The game seeks back as easily as forward.',
     ORDER_TIME: 'Chronological',

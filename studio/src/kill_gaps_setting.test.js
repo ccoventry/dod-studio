@@ -35,7 +35,7 @@ describe('killGapsFrom', () => {
 });
 
 describe('estimateKillGaps', () => {
-  it('bills sped-up gaps only for Fast-forward on a Seek Between Clips batch', () => {
+  it('bills sped-up gaps only for Fast-forward in a batch that seeks', () => {
     const ff = { mode: 'fast_forward', over_seconds: 10, speed: 4 };
     expect(estimateKillGaps(ff, true)).toEqual({ overSeconds: 10, speed: 4 });
     expect(estimateKillGaps(ff, false)).toBeNull();

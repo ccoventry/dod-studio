@@ -91,6 +91,17 @@ class E2eShardTests(unittest.TestCase):
         of = int(re.search(r'e2e_shard\.py \S+ "?\$\{\{ matrix\.shard \}\}/(\d+)', job).group(1))
         self.assertEqual(shards, list(range(1, of + 1)))
 
+    def test_ci_keeps_the_pictures_of_failed_tests(self):
+        config = (CI.parents[2] / "studio" / "playwright.config.js").read_text(encoding="utf-8")
+        self.assertIn("screenshot: 'only-on-failure'", config)
+        # Playwright's own folder for them, which the config leaves as it is.
+        self.assertNotIn("outputDir", config)
+        job = CI.read_text(encoding="utf-8").split("\n  frontend-tests-shard:\n", 1)[1].split("\n  frontend-tests:\n", 1)[0]
+        run, keep = job.index("npx playwright test --test-list"), job.index("uses: actions/upload-artifact@")
+        self.assertLess(run, keep)
+        self.assertRegex(job[run:], r"if: failure\(\)\n +uses: actions/upload-artifact@")
+        self.assertIn("path: studio/test-results/\n", job[keep:])
+
 
 if __name__ == "__main__":
     unittest.main()

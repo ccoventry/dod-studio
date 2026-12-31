@@ -41,7 +41,7 @@ export function createPopUps() {
     write(partsOf('.modal'), STRINGS.POP_UPS);
     writeNames(namedPartsOf('.modal'), STRINGS.POP_UPS);
     // The window about an open game is worded for a preview or for a batch as it
-    // opens, key and text both (detail_pane.js).
+    // opens, key and text both (guarded_launch.js).
     observer = new MutationObserver((changes) => write(changes.map((change) => change.target), STRINGS.POP_UPS));
     partsOf('#process-detector-modal').forEach((part) => observer.observe(part, { attributeFilter: ['data-str'] }));
   }

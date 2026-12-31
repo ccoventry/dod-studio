@@ -26,7 +26,7 @@ Studio writes where each kill is in the video beside the clip's ID (#1442), for 
   - a take captured before this;
   - a take more than a quarter second off its planned length, or one Last Batch calls short (the log then says the take has none saved, or came up short): it may have started late, and then every kill sits that much too late in it. An OBS video's own length isn't checked, the game's side of the recording is;
   - an OBS take whose recording started a quarter second or more earlier or later than planned (the game's wait for OBS timed out or its go-ahead came late, an older hook DLL doesn't wait, or the highlight is in the demo's first seconds), or may have, because OBS took more than about 0.15 s to say it was recording;
-  - an OBS take from a patched batch. Only the hook's batch (Seek Between Clips) holds the game until OBS records (#1109);
+  - an OBS take from a patched batch. Only the hook's batch (one that seeks) holds the game until OBS records (#1109);
   - one whose Initial or Scheduled Commands change `sys_timescale` or `dem_speed`, in an alias too. A config they `exec` isn't read for it;
   - a render with a Custom codec whose arguments cut or retime the video (`-ss`, `setpts` and the like);
   - a Rough Cut join: it is several clips in one file.

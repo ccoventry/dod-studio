@@ -50,6 +50,7 @@ use crate::engine::{ClEntityS, EngineStudioApiPartial, EntityStateS};
 
 use super::DrawPlayerFn;
 use super::gl::{self, Fog};
+use crate::plural::plural;
 
 /// GoldSrc's player slots: no pass draws more players than this.
 const MAX_HELD: usize = 32;
@@ -420,9 +421,11 @@ pub fn forget() {
     let dropped = PASS.forget();
     if dropped > 0 {
         let note = format!(
-            "x-ray: {dropped} x-rayed player(s) held back from the solid entities were never \
+            "x-ray: {dropped} x-rayed {} held back from the solid entities {} never \
              drawn (HUD_DrawNormalTriangles didn't follow the pass); from now on players are \
-             drawn in place, and only walls and earlier entities show them"
+             drawn in place, and only walls and earlier entities show them",
+            plural(dropped, "player", "players"),
+            plural(dropped, "was", "were")
         );
         unsafe { crate::debug::report(&note) };
     }

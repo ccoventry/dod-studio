@@ -72,6 +72,7 @@ use crate::console_tokens::rejoin_colons;
 use crate::detour;
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::scan;
 use crate::steam_id;
 
@@ -1367,8 +1368,8 @@ pub(crate) fn status() -> String {
         Err(_) => "unknown".to_string(),
     };
     format!(
-        "{COMMAND}: max = {} line(s), offset = {offset}, {}, {}, {}, {}, {}, blocking {block}, replacing {}, {}\n",
-        if max == 0 { STOCK_MAX } else { max },
+        "{COMMAND}: max = {}, offset = {offset}, {}, {}, {}, {}, {}, blocking {block}, replacing {}, {}\n",
+        counted(if max == 0 { STOCK_MAX } else { max }, "line", "lines"),
         font::describe(),
         scale::describe(),
         even::describe(),
@@ -1379,7 +1380,7 @@ pub(crate) fn status() -> String {
             1 => "1 kill line (replace list)".to_string(),
             n => format!("{n} kill lines (replace list)"),
         },
-        clear::describe(),
+        clear::describe()
     )
 }
 
@@ -1426,7 +1427,7 @@ fn dispatch(argv: &[String]) -> String {
             };
             match value.parse::<i32>() {
                 Ok(n) => match apply_max(n) {
-                    Ok(()) => format!("{COMMAND}: max = {n} line(s)\n"),
+                    Ok(()) => format!("{COMMAND}: max = {}\n", counted(n, "line", "lines")),
                     Err(why) => format!("{COMMAND} max: {why}\n"),
                 },
                 Err(_) => format!("{COMMAND} max: expected a number, got {value:?}\n"),

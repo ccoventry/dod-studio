@@ -181,19 +181,19 @@ const WORK_FIELDS = ['curation', 'notes', 'start_index', 'end_index', 'clipName'
  * what `from` lacks: the same rules, the other way round (the notes are
  * joined, and a status a capture or render set on `to` still stands over one
  * set by hand). `behind` are then the parts of `to`'s own that gave way,
- * `overruled` is `from`'s status when `to`'s stood, and `own` is `to` as it
- * was.
+ * `overruled` is `from`'s status when `to`'s stood, `clip` and `clipDiffers`
+ * are of `to`'s own clip, and `own` is `to` as it was.
  */
 export function moveWorkWinning(from, to, at) {
   const own = { ...to };
   const { start, end } = rangeIn(from, at);
   const both = { ...from, kills: to.kills, start_index: start, end_index: end };
-  const { behind, overruled } = moveWork(own, both, 0);
+  const { behind, overruled, clip, clipDiffers } = moveWork(own, both, 0);
   WORK_FIELDS.forEach((field) => {
     if (both[field] === undefined) delete to[field];
     else to[field] = both[field];
   });
-  return { behind, overruled, own };
+  return { behind, overruled, clip, clipDiffers, own };
 }
 
 /**
