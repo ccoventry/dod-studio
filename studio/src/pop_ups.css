@@ -231,7 +231,6 @@ html.new-ui .modal .modal-content :is(input[type="text"], input[type="number"], 
   border-color: var(--line);
   border-radius: 9px;
   background-color: var(--bg-input);
-  color-scheme: dark;
   font-size: 13px;
 }
 

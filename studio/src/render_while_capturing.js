@@ -21,7 +21,7 @@ import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { batchSeeks } from './cfg_warnings.js';
-import { getTakeCleanupSetting } from './take_cleanup.js';
+import { getTakeCleanupSetting, onTakeCleanupDrawn } from './take_cleanup.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
 import { handOver, queueWhenFree } from './render_queue.js';
@@ -213,7 +213,9 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     rendersAtOnce = rendersAtOnceFrom(e.target.value);
     onSettingsChange?.();
   });
-  document.querySelector('#config-take-after-finish')?.addEventListener('change', paint);
+  // Not on the list's own change: "delete" is asked about first, and Cancel
+  // puts the old choice back.
+  onTakeCleanupDrawn(paint);
   // Each option's CPU share follows the Render tab's own number.
   document.querySelector('#render-max-concurrent-input')?.addEventListener('input', paint);
 

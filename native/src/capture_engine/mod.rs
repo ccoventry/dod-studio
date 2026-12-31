@@ -99,9 +99,10 @@ pub enum EngineEvent {
     /// whatever its folder holds. Sent at the clip's trigger, before its
     /// `ClipStarted`.
     ObsNotRecorded(std::path::PathBuf),
-    /// OBS mode: the user's own OBS setup could not be put back when the
-    /// batch ended (`obs::borrowed`), with the warning to show.
-    ObsSetupWaits(String),
+    /// OBS mode, a warning to show: as the batch starts, that some of the
+    /// user's own sound isn't muted (`obs::own_sound`), and as it ends, that
+    /// their OBS setup could not be put back yet (`obs::borrowed`).
+    ObsWarning(String),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.
@@ -217,10 +218,18 @@ pub fn spawn_capture_engine(
         map_demos,
     };
     let tx = batch.tx.clone();
+    // Before the thread, so one that can't start leaves no demos either.
+    let leftovers = batch
+        .hl_path
+        .parent()
+        .map(|root| {
+            leftovers::Leftovers::with_demos_in(&crate::shared::paths::mod_dir(root), &batch.jobs)
+        })
+        .unwrap_or_default();
     start_engine_thread(
         std::thread::Builder::new().name("capture_engine".into()),
         &tx,
-        move || run_batch(batch),
+        move || run_batch(batch, leftovers),
     );
 }
 
@@ -239,7 +248,10 @@ fn start_engine_thread(
 
 /// The batch's stages in order; each returns at the first failure, which it
 /// has already reported.
-fn run_batch(batch: Batch) {
+///
+/// `leftovers` outlives every local here, so each return before the launch
+/// takes the copies, links and readers made so far with it (#1212).
+fn run_batch(batch: Batch, mut leftovers: leftovers::Leftovers) {
     let tx = &batch.tx;
     if tx.send(EngineEvent::Starting(batch.jobs.len())).is_err() {
         return;
@@ -250,9 +262,6 @@ fn run_batch(batch: Batch) {
     };
     let dod_dir = crate::shared::paths::mod_dir(hl_exe_parent);
 
-    // Declared first so it drops last: every return before the launch
-    // takes the copies, links and readers made so far with it (#1212).
-    let mut leftovers = leftovers::Leftovers::default();
     let Some(mut workspace) = workspace::Workspace::prepare(
         &batch.config,
         batch.runtime_batch.as_ref(),
