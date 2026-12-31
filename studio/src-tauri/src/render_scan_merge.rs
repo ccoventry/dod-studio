@@ -8,10 +8,10 @@
 // done before it, off the jobs lock, and handed in; `merge_into_list` applies
 // it to the list.
 
-use super::autosave::write_autosave_to;
+use super::autosave::{write_autosave_to, write_running_autosave_to};
 use super::{
     HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
-    last_finished_output, requeue,
+    last_finished_output, newest_video, requeue,
 };
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
@@ -139,8 +139,9 @@ pub struct ScanMergeSummary {
     pub added: usize,
     /// Finished, failed or cancelled rows re-read from their take.
     pub refreshed: usize,
-    /// Rows left exactly as they were: Queued or Rendering, or not found by
-    /// this scan while their folder is still there.
+    /// Rows left as they were: Queued or Rendering (a render whose end has yet
+    /// to be recorded included), or not found by this scan while their folder
+    /// is still there.
     pub kept: usize,
     /// Rows dropped because their take folder is gone.
     pub gone: usize,
@@ -189,8 +190,7 @@ fn is_stub(clip: &ClipData) -> bool {
 /// that went with the old take's folder, as the row's own copy of it and the
 /// found take's files do. A video that was only moved leaves the row Finished.
 fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
-    // A render that is only just ending has yet to be noted in the row.
-    if take.finished_output.is_some() || job.current_attempt.is_some() {
+    if take.finished_output.is_some() {
         return false;
     }
     // A row whose video's name went to another render has no video of its own
@@ -216,8 +216,41 @@ fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
     )
 }
 
+/// The scan's reading of a take's history, `scanned`, with the renders that
+/// ended after it was read as the row's own history, `own`, tells them: the
+/// scan reads each take's file before the merge, and would show such a render
+/// as interrupted, without how it ended or where its video stops (#2273). Only
+/// the end is taken over; whether it is this take's render stays as the files
+/// told the scan. A render that also started after the read is not in
+/// `scanned` and is not added: that looks the same as a history that went with
+/// a replaced take (#2365), and the next scan reads it.
+fn with_ends_known(mut scanned: Vec<HistoryEntry>, own: &[HistoryEntry]) -> Vec<HistoryEntry> {
+    for read in &mut scanned {
+        if read.attempt.outcome != RenderOutcome::Started {
+            continue;
+        }
+        let ended = own.iter().find(|o| {
+            o.attempt.started_unix_ms == read.attempt.started_unix_ms
+                && o.attempt.stream == read.attempt.stream
+                && o.attempt.outcome != RenderOutcome::Started
+        });
+        if let Some(ended) = ended {
+            let end = ended.attempt.clone();
+            read.attempt.outcome = end.outcome;
+            read.attempt.output_path = end.output_path;
+            read.attempt.output_size_bytes = end.output_size_bytes;
+            read.attempt.stops_short = end.stops_short;
+            read.attempt.error = end.error;
+            read.output_exists = ended.output_exists;
+        }
+    }
+    scanned
+}
+
 /// Merges a scan into the job list (#772):
-/// - Rendering rows stay exactly as they are. A Queued row keeps its place,
+/// - Rendering rows stay exactly as they are, and so does one whose render has
+///   ended but has yet to be recorded: its history holds what the disk doesn't
+///   yet, such as that the video stops short (#2273). A Queued row keeps its place,
 ///   codec, fps and name, and takes the scan's reading of its take (the
 ///   frames there are now, and the capture rate once it's known): the row
 ///   can be from before the take was whole. A Queued recovered stub gets its
@@ -228,7 +261,8 @@ fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
 ///   (`finished_another_take`) goes back to Queued.
 /// - Takes the list didn't have are added at the end with fresh ids, staged
 ///   the way a scan stages them: Finished when rendered before, else Queued.
-/// - Rows whose take folder is gone are dropped, unless Rendering.
+/// - Rows whose take folder is gone are dropped, unless Rendering or their
+///   render's end has yet to be recorded.
 /// - A take `leaves_out` names (being deleted now, or deleted since the walk
 ///   started: its rows have left the list) gets no new row (#2022).
 ///
@@ -286,7 +320,7 @@ pub(super) fn merge_scan(
         if (job.status == "Rendering" || job.status == "Queued") && found.is_some() {
             summary.pending += 1;
         }
-        if job.status == "Rendering" {
+        if job.render_in_progress() {
             summary.kept += 1;
             merged.push(job);
         } else if job.status == "Queued" {
@@ -298,7 +332,7 @@ pub(super) fn merge_scan(
             if let Some(take) = found {
                 // Of the take as it is now, like the clip below (#2365): a row
                 // queued again may stand for one that was replaced since.
-                job.history = take.history;
+                job.history = with_ends_known(take.history, &job.history);
                 let clip_name = job.clip.clip_name.take().or(take.clip.clip_name.clone());
                 job.clip = ClipData {
                     clip_name,
@@ -309,18 +343,27 @@ pub(super) fn merge_scan(
             summary.kept += 1;
             merged.push(job);
         } else if let Some(take) = found {
-            if job.status == "Finished" {
-                if finished_another_take(&job, &take) {
-                    requeue(&mut job);
-                    job.output_path = String::new();
-                    summary.pending += 1;
-                } else if let Some((path, size)) = take.finished_output {
+            let replaced = job.status == "Finished" && finished_another_take(&job, &take);
+            job.history = with_ends_known(take.history, &job.history);
+            if replaced {
+                requeue(&mut job);
+                job.output_path = String::new();
+                summary.pending += 1;
+            } else if job.status == "Finished"
+                && let Some((path, size)) = take.finished_output
+            {
+                // The row's own video stays when its render ended after the
+                // scan read the file, which tells of the one before (#2273).
+                let stream = attempt_stream(&take.clip);
+                let rendered_since = path != job.output_path
+                    && newest_video(&job.history, &stream)
+                        .is_some_and(|h| h.attempt.output_path == job.output_path);
+                if !rendered_since {
                     job.output_path = path;
                     job.output_size_bytes = size;
                 }
             }
             job.clip = take.clip;
-            job.history = take.history;
             job.take_fps = take.take_fps.or(job.take_fps);
             summary.refreshed += 1;
             merged.push(job);
@@ -437,7 +480,11 @@ impl RenderManager {
         let runs_batch =
             self.is_rendering.load(Ordering::SeqCst) && !self.starting.load(Ordering::SeqCst);
         let holds_recoverable_batch = runs_batch || lock_or_recover(&self.render_session).is_some();
-        if !guard.is_empty() && holds_recoverable_batch {
+        if guard.is_empty() || !holds_recoverable_batch {
+            // Nothing a recovery could offer.
+        } else if runs_batch {
+            write_running_autosave_to(autosave, &self.render_session, &guard, config);
+        } else {
             write_autosave_to(autosave, &self.render_session, &guard, config);
         }
         let empty = guard.is_empty();
@@ -605,6 +652,111 @@ mod tests {
             output_exists: true,
             may_be_its_render,
         }
+    }
+
+    /// A render sends Finished a moment before the update that records its
+    /// end. A scan in between read the take's history from the disk, where this
+    /// render doesn't stop short yet, so the video was saved as whole and "After
+    /// a clip is finished" could delete its take (#2273).
+    #[test]
+    fn a_row_whose_render_is_still_ending_keeps_what_its_history_says() {
+        let short = native::hlcr::take_meta::StopsShort {
+            frames: 100,
+            of: 300,
+        };
+        let mut ending = row("3", "T:/a", "Finished");
+        ending.current_attempt = Some(5_000);
+        ending.history = vec![finished_render(5_000, "", true)];
+        ending.history[0].attempt.stops_short = Some(short);
+        let mut take = scanned("T:/a", 300);
+        take.history = vec![finished_render(5_000, "", true)];
+
+        let (rows, summary) = merge(vec![ending], vec![take], &[]);
+
+        assert_eq!(rows[0].history[0].attempt.stops_short, Some(short));
+        assert_eq!(rows[0].status, "Finished");
+        assert_eq!((summary.kept, summary.refreshed), (1, 0));
+    }
+
+    /// The same, with the render's end recorded after the scan read the
+    /// take's file and before the merge: the row knows how it ended, and the
+    /// file as it was read says only that it started (#2273). A render the row
+    /// has no end for stays as the file has it.
+    #[test]
+    fn a_render_that_ended_during_the_scan_keeps_how_it_ended() {
+        let short = native::hlcr::take_meta::StopsShort {
+            frames: 100,
+            of: 300,
+        };
+        let started = |at| {
+            let mut entry = finished_render(at, "", true);
+            entry.attempt.outcome = RenderOutcome::Started;
+            entry
+        };
+        let mut ended = row("3", "T:/a", "Finished");
+        ended.history = vec![finished_render(5_000, "V:/a.mov", true)];
+        ended.history[0].attempt.stops_short = Some(short);
+        let mut take = scanned("T:/a", 300);
+        take.history = vec![started(1_000), started(5_000)];
+
+        let (rows, _) = merge(vec![ended], vec![take], &[]);
+
+        let told: Vec<_> = rows[0]
+            .history
+            .iter()
+            .map(|h| (h.attempt.outcome, h.attempt.stops_short))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (RenderOutcome::Started, None),
+                (RenderOutcome::Finished, Some(short))
+            ]
+        );
+    }
+
+    /// The row's video stays too, when the file as it was read tells only of
+    /// the one before (#2273).
+    #[test]
+    fn a_render_that_ended_during_the_scan_keeps_its_video() {
+        let read = || {
+            let mut take = scanned("T:/a", 300);
+            let mut started = finished_render(5_000, "", false);
+            started.attempt.outcome = RenderOutcome::Started;
+            take.history = vec![finished_render(1_000, "V:/a.mov", true), started];
+            take.finished_output = Some(("V:/a.mov".to_string(), Some(4)));
+            take
+        };
+        let scan_of = |status: &str, take: ScannedTake| {
+            let mut ended = row("3", "T:/a", status);
+            ended.output_path = "V:/a_2.mov".to_string();
+            ended.output_size_bytes = Some(7);
+            ended.history = vec![
+                finished_render(1_000, "V:/a.mov", true),
+                finished_render(5_000, "V:/a_2.mov", true),
+            ];
+            let (mut rows, _) = merge(vec![ended], vec![take], &[]);
+            rows.remove(0)
+        };
+        let mut take = read();
+        take.history[1].may_be_its_render = true;
+        let kept = scan_of("Finished", take);
+        assert_eq!(kept.output_path, "V:/a_2.mov");
+        assert_eq!(kept.output_size_bytes, Some(7));
+
+        // Its own video read again: a size the row lacked is filled in.
+        let mut take = read();
+        take.finished_output = Some(("V:/a_2.mov".to_string(), Some(9)));
+        assert_eq!(scan_of("Finished", take).output_size_bytes, Some(9));
+
+        // The files tell that it was another take's render: that stands.
+        let turned_down = scan_of("Finished", read());
+        assert_eq!(turned_down.output_path, "V:/a.mov");
+        assert!(!turned_down.history[1].may_be_its_render);
+
+        // Queued again meanwhile: how the last render ended is still told.
+        let queued = scan_of("Queued", read());
+        assert_eq!(queued.history[1].attempt.outcome, RenderOutcome::Finished);
     }
 
     /// #2365: a take rendered in this session, deleted outside Studio and

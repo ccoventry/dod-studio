@@ -52,6 +52,31 @@ pub(super) fn write_autosave_to(
     *held = Some(session);
 }
 
+/// [`write_autosave_to`] while a batch runs, for a scan, a Retry or a Reset
+/// that changed its rows: the batch keeps the settings it started with, which
+/// the held session has. `config` can be a later scan's (its folder, codec and
+/// rate), and stands in only when no session is held.
+pub(super) fn write_running_autosave_to(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    jobs: &[RenderJobRuntime],
+    config: &RenderConfig,
+) {
+    let mut held = lock_or_recover(render_session);
+    let Some(started) = held.as_ref() else {
+        drop(held);
+        write_autosave_to(path, render_session, jobs, config);
+        return;
+    };
+    let head = RenderSessionData {
+        jobs: Vec::new(),
+        ..started.clone()
+    };
+    let session = session_of_rows(head, jobs, held.as_ref());
+    save_autosave_to(path, &session);
+    *held = Some(session);
+}
+
 /// `head` (the batch's own settings) with the rows as its jobs. A recovery
 /// queues what was left to render and brings the other rows back as they
 /// were (#1730): see `ended_row`. `held` is the session the rows were last

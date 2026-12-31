@@ -628,6 +628,32 @@ fn a_batch_waits_for_the_last_renders_end_to_be_recorded() {
     assert!(manager.handles().end_batch_if_idle(&path));
 }
 
+/// In that same moment a row can't be taken out: with no row left, the update
+/// that records its video finds nothing to record (#2273).
+#[test]
+fn a_row_whose_render_is_still_ending_is_not_taken_out() {
+    let (manager, _dir, path) = recovered_manager("rm_end_not_removed");
+    set_status(&manager, 'a', "Finished");
+    set_status(&manager, 'b', "Finished");
+    lock_or_recover(&manager.jobs)[1].begin_attempt(5_000);
+    let (a, b) = (id_of(&manager, 'a'), id_of(&manager, 'b'));
+    let take = lock_or_recover(&manager.jobs)[1].clip.take_folder.clone();
+
+    assert_eq!(
+        manager.remove_ended_row(&b),
+        Err(crate::messages::job_still_rendering(&b))
+    );
+    assert_eq!(manager.remove_ended_rows(&[a, b.clone()]), 1);
+    assert_eq!(row_count(&manager), 1);
+    assert_eq!(manager.take_statuses(&take), ["Rendering"]);
+    assert_eq!(manager.reset_ended_rows(&path, |_| true), Ok(vec![]));
+
+    lock_or_recover(&manager.jobs)[0].current_attempt = None;
+    assert_eq!(manager.take_statuses(&take), ["Finished"]);
+    assert_eq!(manager.remove_ended_row(&b), Ok(()));
+    assert_eq!(row_count(&manager), 0);
+}
+
 /// The NVENC session error says to lower Max Concurrent Renders and retry:
 /// the Start after it runs the number Settings has now, not the last scan's.
 #[test]
@@ -1317,6 +1343,23 @@ fn a_clear_queue_while_a_start_checks_ffmpeg_empties_the_list_when_that_start_is
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
 }
 
+/// No scheduler pass runs until the Start has committed and made room, so
+/// nothing else would take the rows off Queued before that (#2273).
+#[test]
+fn a_clear_queue_while_a_start_gets_ready_cancels_its_queued_rows_at_once() {
+    // Before the commit, and after it while the make-room cleanup runs.
+    for (tag, committed) in [("checking", false), ("making_room", true)] {
+        let (manager, _dir, path) = recovered_manager(&format!("rm_clear_at_once_{tag}"));
+        manager.claim_start(false).expect("claims");
+        if committed {
+            assert_eq!(manager.commit_start(), None);
+        }
+        assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+        let statuses: Vec<String> = manager.views().into_iter().map(|row| row.status).collect();
+        assert_eq!(statuses, ["Finished", "Cancelled"], "{tag}");
+    }
+}
+
 #[test]
 fn a_start_refused_with_no_clear_pending_keeps_the_list() {
     let (manager, _dir, _path) = recovered_manager("rm_1885_refused_keeps");
@@ -1453,9 +1496,11 @@ fn the_cancel_pass_leaves_rows_alone_without_a_clear() {
 fn the_cancel_pass_says_when_queued_rows_became_cancelled() {
     // #2317: the pass that cancels the Queued rows sends the page the list,
     // so they don't show as Queued while a slow render stops.
+    // Clear Queue has cancelled its rows itself by then (#2273), so the mark
+    // is set here without it.
     let (manager, _dir, path) = recovered_manager("rm_2317_cancel_sends");
     start(&manager, &path).expect("starts");
-    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    manager.clearing.store(true, Ordering::SeqCst);
     assert!(
         manager.handles().cancel_rows_if_clearing(),
         "a Queued row became Cancelled: the list is sent"
@@ -1700,6 +1745,79 @@ fn a_row_removed_after_a_scan_with_no_batch_makes_no_recovery_file() {
     lock_or_recover(&manager.jobs).retain(|j| !j.clip.take_folder.ends_with('d'));
     manager.sync_idle_autosave_to(&path);
     assert!(!path.exists(), "a Queued row left by a scan is no batch");
+}
+
+/// A Reset while a Start checks FFmpeg wrote a recovery file that a Start
+/// refused after it left behind (#2273).
+#[test]
+fn a_reset_during_a_start_that_is_refused_leaves_no_recovery_file() {
+    let (manager, _dir, path) = fresh_manager("rm_reset_while_starting");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-d");
+    set_status(&manager, 'c', "Error");
+    manager.claim_start(false).expect("claims");
+    let reset = manager.reset_ended_rows(&path, |_| true);
+    assert_eq!(reset, Ok(vec!["Error".to_string()]));
+    assert_eq!(manager.release_start(), None);
+    assert!(!path.exists(), "no batch ran");
+}
+
+/// A batch a recovery brought back keeps its file through a refused Start, so
+/// the row put back meanwhile is Queued in it (#1730).
+#[test]
+fn a_reset_during_a_refused_start_reaches_a_recovered_batchs_file() {
+    let (manager, _dir, path) = recovered_manager("rm_reset_while_starting_recovered");
+    let of_batch =
+        |session: RenderSessionData| (session.source_folder, session.fps, session.target_codec);
+    let recovered = of_batch(saved(&path));
+    *lock_or_recover(&manager.last_config) = Some(RenderConfig::default());
+    manager.claim_start(false).expect("claims");
+    let reset = manager.reset_ended_rows(&path, |_| true);
+    assert_eq!(reset, Ok(vec!["Finished".to_string()]));
+    assert_eq!(manager.release_start(), None);
+    let on_disk = saved(&path);
+    assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Pending);
+    assert_eq!(of_batch(on_disk), recovered, "its own settings stay");
+}
+
+/// The batch's own settings in the recovery file stay the ones it started
+/// with, whatever a scan or a Reset during it goes by (#2273).
+#[test]
+fn a_scan_or_reset_during_a_batch_keeps_its_settings_in_the_recovery_file() {
+    let (manager, _dir, path) = recovered_manager("rm_batch_settings_kept");
+    start(&manager, &path).expect("starts");
+    let of_batch =
+        |session: RenderSessionData| (session.source_folder, session.fps, session.target_codec);
+    let started = of_batch(saved(&path));
+
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let after_scan = saved(&path);
+    assert_eq!(after_scan.jobs.len(), 3);
+    assert_eq!(of_batch(after_scan), started);
+
+    manager
+        .reset_ended_rows(&path, |j| j.clip.take_folder.ends_with('a'))
+        .expect("requeued");
+    let after_reset = saved(&path);
+    assert_eq!(status_of(&after_reset, "a"), AutosaveJobStatus::Pending);
+    assert_eq!(of_batch(after_reset), started);
+}
+
+/// A scan between a Start's commit and its own write of the file, while it
+/// makes room, finds no session to keep the settings of: every row still goes
+/// in (#2273).
+#[test]
+fn a_scan_while_a_start_makes_room_puts_every_row_in_the_recovery_file() {
+    let (manager, _dir, path) = fresh_manager("rm_scan_while_making_room");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    manager.claim_start(false).expect("claims");
+    assert_eq!(manager.commit_start(), None);
+    assert!(lock_or_recover(&manager.render_session).is_none());
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    let on_disk = saved(&path);
+    for take in ["new-take-c", "new-take-d"] {
+        assert_eq!(status_of(&on_disk, take), AutosaveJobStatus::Pending);
+    }
 }
 
 #[test]
@@ -2449,15 +2567,12 @@ fn a_codec_change_while_clear_queue_stops_the_batch_does_not_write_the_file_back
     let (manager, _dir, path) = three_row_manager("rm_1904_codec_mid_clear");
     start(&manager, &path).expect("starts");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    // Before the scheduler's next pass cancels it, `c` still reads Queued.
-    manager
-        .set_job_codec(
-            &path,
-            &id_of(&manager, 'c'),
-            RenderCodec::H264Software,
-            String::new(),
-        )
-        .expect("a Queued row takes a codec");
+    // `c` was cancelled with the rest, and a cancelled row takes no codec.
+    let c = id_of(&manager, 'c');
+    assert_eq!(
+        manager.set_job_codec(&path, &c, RenderCodec::H264Software, String::new()),
+        Err(crate::messages::job_not_queued(&c, "Cancelled"))
+    );
     assert!(
         !path.exists(),
         "the codec change wrote the cleared batch back"
