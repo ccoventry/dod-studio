@@ -40,7 +40,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
-import { createBatchUntick } from './batch_untick.js';
+import { createBatchUntick, untickCaptured } from './batch_untick.js';
 import { batchCaughtUp } from './batch_results.js';
 import { allHighlights } from './set_aside.js';
 
@@ -239,12 +239,6 @@ export function createBatchCatchUp({
   resumeIo, // the offer's dialog and toasts, for tests
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
 }) {
-  /** Unticks `batch`'s captured highlights with `untickThem`, and counts it as
-   *  a change in `marks`. One captured alone was not taken for its tick. */
-  function untickCaptured(marks, untickThem, batch) {
-    if (!batch.one_alone && untickThem() > 0) marks.changed = true;
-  }
-
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
     try {
@@ -253,13 +247,16 @@ export function createBatchCatchUp({
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
-      untickCaptured(result, () => untick.applyTo(data.demos, batch), batch);
+      // One captured alone was not taken for its tick.
+      const ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
+      if (ticks?.unticked > 0) result.changed = true;
       if (!result.changed) {
         return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
         { read: io.readProject, write: io.writeProject, exists: io.exists });
+      if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
       const summary = await updateSummary(data.demos, data.takeIndex);
@@ -315,7 +312,8 @@ export function createBatchCatchUp({
     const { result, saved } = await saveIfOnlyChange(() => {
       const marks = applyCaughtUpBatch(batch, getDemos(), getTakeIndex());
       // Its captured highlights are done: untick them when they are in the open queue.
-      untickCaptured(marks, () => untick.apply(batch), batch);
+      // One captured alone was not taken for its tick.
+      if (!batch.one_alone && untick.apply(batch) > 0) marks.changed = true;
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });

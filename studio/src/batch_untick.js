@@ -10,6 +10,7 @@
 // touched, and those in the project file such a caught-up batch came from.
 
 import { streakUid } from './take_index.js';
+import { allHighlights } from './set_aside.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
@@ -38,18 +39,30 @@ export function capturedUids(batch) {
 }
 
 /**
- * Unticks the highlights in `demos` whose ids are in `uids`, in place.
+ * Unticks the highlights in `demos` whose ids are in `uids`, in place, those
+ * set aside with their demo too.
  * Returns how many were ticked and are now not.
  */
 export function untickUids(demos, uids) {
   const wanted = new Set(uids);
   let unticked = 0;
-  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => {
+  (demos || []).forEach((demo) => allHighlights(demo).forEach((streak) => {
     if (!streak.selected || !wanted.has(streakUid(demo.path, streak))) return;
     streak.selected = false;
     unticked += 1;
   }));
   return unticked;
+}
+
+/**
+ * Unticks `batch`'s captured highlights in `demos`, which can be those of a
+ * project file that isn't open. `batch` is `{ streak_uids, blocks }`. Returns
+ * `{ done, unticked, shortLeft }`: how many were captured whole, how many of
+ * them it unticked, and how many short ones it left ticked.
+ */
+export function untickCaptured(demos, batch) {
+  const { done, short } = capturedUids(batch);
+  return { done: done.length, unticked: untickUids(demos, done), shortLeft: short.length };
 }
 
 /**
@@ -59,24 +72,16 @@ export function untickUids(demos, uids) {
  */
 export function createBatchUntick({ getDemos, onSelectionChange, log = logFrontendEvent }) {
   /**
-   * Unticks `batch`'s captured highlights in `demos`, which can be those of a
-   * project file that isn't open, and logs the counts. `batch` is
-   * `{ streak_uids, blocks }`. Returns how many it unticked.
+   * Unticks `batch`'s captured highlights in the open queue, redraws when any
+   * changed and logs the counts. Returns how many it unticked.
    */
-  function applyTo(demos, batch) {
-    const { done, short } = capturedUids(batch);
-    if (done.length === 0) return 0;
-    const unticked = untickUids(demos, done);
-    Promise.resolve(log(STRINGS.BATCH_UNTICK.logLine(unticked, short.length))).catch(() => {}); // best-effort: a lost log line is not worth a message
-    return unticked;
-  }
-
-  /** applyTo() the open queue, redrawn when any changed. */
   function apply(batch) {
-    const unticked = applyTo(getDemos(), batch);
+    const { done, unticked, shortLeft } = untickCaptured(getDemos(), batch);
+    if (done === 0) return 0;
     if (unticked > 0) onSelectionChange();
+    Promise.resolve(log(STRINGS.BATCH_UNTICK.logLine(unticked, shortLeft))).catch(() => {}); // best-effort: a lost log line is not worth a message
     return unticked;
   }
 
-  return { apply, applyTo };
+  return { apply };
 }

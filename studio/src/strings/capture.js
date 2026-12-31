@@ -185,6 +185,8 @@ export const CAPTURE_STRINGS = {
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {
     logLine: (unticked, shortLeft) => `Capture batch ended: unticked ${unticked} captured ${plural(unticked, 'highlight', 'highlights')}, left ${shortLeft} short ${plural(shortLeft, 'one', 'ones')} ticked.`,
+    // For a batch that ended while Studio was closed, in its project's file.
+    fileLogLine: (name, unticked, shortLeft) => `Batch catch-up: unticked ${unticked} captured ${plural(unticked, 'highlight', 'highlights')} in the project file ${name}, left ${shortLeft} short ${plural(shortLeft, 'one', 'ones')} ticked.`,
   },
   // #443: the capture summary strip above Start Capture Batch.
   CAPTURE_SUMMARY: {
