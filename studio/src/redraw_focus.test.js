@@ -120,10 +120,13 @@ describe('a list drawn again (#2273)', () => {
   });
 
   it.each([
-    ['types on behind a number typed over the same one', ['input'], false],
-    ['selects a number that was selected after the typing', ['input', 'select'], true],
-  ])('%s (#2646)', (_, kinds, selected) => {
-    const [box, drawn] = [numberBox('1'), numberBox('1')];
+    ['types on behind a number typed over the same one', '1', ['input'], '', false],
+    ['types on when the word of a selection comes after the digit that took its place', '1', ['input', 'select'], '', false],
+    ['selects a number that was selected after the typing', '1', ['input', 'select'], '1', true],
+    ['selects it too when it was not entered yet', '7', ['input', 'select'], '1', true],
+  ])('%s (#2646)', (_, before, kinds, selection, selected) => {
+    document.getSelection = () => selection;
+    const [box, drawn] = [numberBox('1', before), numberBox('1')];
     kinds.forEach((kind) => box.fire(kind));
     change([[box]], box, [[drawn]]);
     expect(drawn.selected).toBe(selected);

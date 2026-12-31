@@ -20,21 +20,22 @@ function selectorOf(el) {
   return el.classList[0] ? `.${el.classList[0]}` : null;
 }
 
-// The number boxes being typed in: a number box's caret can be neither read nor set.
-const typedIn = new WeakSet();
+// Whether a number box is being typed in, by box: its caret can be neither read nor set.
+const typedIn = new WeakMap();
 
 /** Notes the typing in a number box, for a redraw of its card. It goes on until the box
  *  is left or its number is selected. When only the window loses the focus, the box stays
  *  the active one. */
 export function followNumberTyping(box) {
-  box.addEventListener('input', () => typedIn.add(box));
-  box.addEventListener('select', () => typedIn.delete(box));
+  box.addEventListener('input', () => typedIn.set(box, true));
+  // It can come after the first digit took the selection's place.
+  box.addEventListener('select', () => { if (String(document.getSelection())) typedIn.set(box, false); });
   box.addEventListener('blur', () => { if (document.activeElement !== box) typedIn.delete(box); });
 }
 
 /** Whether what is typed next goes on behind the number in `box`. The entered number
  *  counts too: Enter, an arrow key or the window losing the focus enters what was typed. */
-export const isTypedOn = (box) => typedIn.has(box) || box.value !== box.defaultValue;
+export const isTypedOn = (box) => typedIn.get(box) ?? box.value !== box.defaultValue;
 
 /** Where the focus is in `container`, whose cards are `cardSelector`'s; null
  *  with the focus elsewhere. */
@@ -65,7 +66,7 @@ export function settleNumberCaret(box, typed) {
   const number = box.value;
   box.value = '';
   box.value = number;
-  typedIn.add(box);
+  typedIn.set(box, true);
 }
 
 function focusSpot(container, cardSelector, spot) {
