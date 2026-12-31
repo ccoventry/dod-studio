@@ -257,6 +257,8 @@ for (const [what, text] of [
       const byKeys = await state(box);
 
       await start();
+      // The box scrolls back to its start, and a menu open by the time the page hears of that closes.
+      await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
       await box.dispatchEvent('contextmenu', { button: 0, bubbles: true, cancelable: true });
       await item(page, 'Paste').click();
       await expect(box).not.toHaveValue(value);

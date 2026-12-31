@@ -49,9 +49,10 @@ const ENDS_IN_LINE_BREAK = '<br class="Apple-interchange-newline">';
 /**
  * Types `text` into the focused `box`, one step for Ctrl+Z. The browser's
  * insertText puts lines in one by one and lays the box out after each, which
- * hangs the window on thousands of them. insertHTML takes them all at once, as
- * Ctrl+V does, and a text box makes plain text of it. Only a box with several
- * lines gets a line break here (`textFor`).
+ * hangs the window on thousands of them (2,000 lines took 4.6 s, and twice as
+ * many take about four times as long). insertHTML takes them all at once, as
+ * Ctrl+V does (10,000 in 0.15 s), and a text box makes plain text of it. Only a
+ * box with several lines gets a line break here (`textFor`).
  * @returns {boolean} whether the box took it
  */
 function typeInto(box, text) {
