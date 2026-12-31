@@ -20,8 +20,21 @@ function selectorOf(el) {
   return el.classList[0] ? `.${el.classList[0]}` : null;
 }
 
-// The number boxes whose caret stands behind the number, where typing goes on.
-const caretBehind = new WeakSet();
+// The number boxes being typed in: a number box's caret can be neither read nor set.
+const typedIn = new WeakSet();
+
+/** Notes the typing in a number box, for a redraw of its card. It goes on until the box
+ *  is left or its number is selected. When only the window loses the focus, the box stays
+ *  the active one. */
+export function followNumberTyping(box) {
+  box.addEventListener('input', () => typedIn.add(box));
+  box.addEventListener('select', () => typedIn.delete(box));
+  box.addEventListener('blur', () => { if (document.activeElement !== box) typedIn.delete(box); });
+}
+
+/** Whether what is typed next goes on behind the number in `box`. The entered number
+ *  counts too: Enter, an arrow key or the window losing the focus enters what was typed. */
+export const isTypedOn = (box) => typedIn.has(box) || box.value !== box.defaultValue;
 
 /** Where the focus is in `container`, whose cards are `cardSelector`'s; null
  *  with the focus elsewhere. */
@@ -36,17 +49,15 @@ function spotIn(container, cardSelector) {
     selector,
     at: [...(card ?? container).querySelectorAll(selector)].indexOf(active),
     value: active.value,
-    typed: active.value !== active.defaultValue || caretBehind.has(active),
+    typed: isTypedOn(active),
     caret: caretOf(active),
   };
 }
 
-/** The caret of a number box, which can be neither read nor set: a Tab into it
- *  selects the number, so the next digit takes its place; after Enter or an
- *  arrow key (`typed`) typing goes on behind it, also when the list is drawn
- *  once more, until the box is left. The window losing the focus isn't leaving
- *  it: the box is still the active one then. */
-function settleNumberCaret(box, typed) {
+/** Puts the caret of a number box drawn again where it was: behind the number when the
+ *  one before was `typed` in (isTypedOn). Else the number is selected, as a Tab into the
+ *  box leaves it, so the next digit takes its place. */
+export function settleNumberCaret(box, typed) {
   if (!typed) {
     box.select();
     return;
@@ -54,8 +65,7 @@ function settleNumberCaret(box, typed) {
   const number = box.value;
   box.value = '';
   box.value = number;
-  caretBehind.add(box);
-  box.addEventListener('blur', () => { if (document.activeElement !== box) caretBehind.delete(box); });
+  typedIn.add(box);
 }
 
 function focusSpot(container, cardSelector, spot) {

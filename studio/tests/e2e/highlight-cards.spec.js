@@ -97,6 +97,26 @@ test('Enter in a Kill Range box takes the number, and typing goes on behind it (
   await expect(last).toHaveValue('50');
 });
 
+test('takes that land leave the typing in a Kill Range box where it is (#2646)', async ({ page }) => {
+  const last = cards(page).nth(3).locator('.kr-end-input');
+  const takeLands = () => page.evaluate(() => window.__show(0));
+  await last.fill('5');
+  await last.press('Enter');
+  await expect(cards(page).nth(3).locator('.streak-kills')).toHaveText('5K');
+  await takeLands();
+  await takeLands();
+  await expect(last).toBeFocused();
+  await page.keyboard.type('0');
+  await expect(last).toHaveValue('50');
+  // A number selected since it was typed is replaced.
+  await last.press('Enter');
+  await expect(last).toHaveValue('7');
+  await last.press('ControlOrMeta+a');
+  await takeLands();
+  await page.keyboard.type('3');
+  await expect(last).toHaveValue('3');
+});
+
 test('Select All and the Player filter keep the keyboard as they draw the cards again (part of #2273)', async ({ page }) => {
   await page.evaluate(() => window.__show(1));
   const all = page.getByRole('checkbox', { name: 'Select All' });

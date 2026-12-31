@@ -12,6 +12,7 @@ import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { updateStreakVisuals } from './streak_visuals.js';
+import { followNumberTyping } from './redraw_focus.js';
 
 const lastKillOf = (streak) => Math.max((streak.kills || []).length - 1, 0);
 
@@ -32,6 +33,7 @@ export function wireKillRange(card, streak, onChange) {
   };
   const startInput = card.querySelector('.kr-start-input');
   const endInput = card.querySelector('.kr-end-input');
+  [startInput, endInput].forEach(followNumberTyping);
   startInput.addEventListener('change', () => {
     const v = Math.min(Math.max(parseInt(startInput.value, 10) - 1, 0), streak.end_index);
     setRange(Number.isNaN(v) ? 0 : v, streak.end_index);

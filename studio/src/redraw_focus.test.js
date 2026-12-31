@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ignoreHeldPress } from './dialog_focus.js';
 import { wireClipName } from './highlight_fields.js';
-import { redrawKeepingFocus, waitsForTyping } from './redraw_focus.js';
+import { followNumberTyping, redrawKeepingFocus, waitsForTyping } from './redraw_focus.js';
 
 vi.mock('./dialog_focus.js', () => ({ ignoreHeldPress: vi.fn() }));
 
@@ -15,9 +15,12 @@ function fakeBox(className, { value: text = '', defaultValue = text, type = 'tex
   const heard = [];
   const box = {
     id, type, defaultValue, classList: [className], set: [],
-    addEventListener: (kind, fn) => { if (kind === 'blur') heard.push(fn); },
-    /** The box or its window loses the focus; `next` is the active one after that. */
-    blurTo: (next) => { document.activeElement = next; heard.forEach((fn) => fn()); },
+    addEventListener: (kind, fn) => heard.push([kind, fn]),
+    /** An event on the box; `next` is the active element by then. */
+    fire: (kind, next = document.activeElement) => {
+      document.activeElement = next;
+      heard.filter(([of]) => of === kind).forEach(([, fn]) => fn());
+    },
     get value() { return value; },
     set value(to) { value = to; box.set.push(to); }, selectionStart: caret, selectionEnd: caret,
     selected: false,
@@ -25,6 +28,13 @@ function fakeBox(className, { value: text = '', defaultValue = text, type = 'tex
     select: () => { box.selected = true; },
     setSelectionRange: (start, end) => { Object.assign(box, { selectionStart: start, selectionEnd: end }); },
   };
+  return box;
+}
+
+/** A Kill Range box, whose typing is followed. */
+function numberBox(value, defaultValue = value) {
+  const box = fakeBox('kr-end-input', { type: 'number', value, defaultValue });
+  followNumberTyping(box);
   return box;
 }
 
@@ -94,18 +104,29 @@ describe('a list drawn again (#2273)', () => {
     expect(drawnTyped.set).toEqual(['', '5']);
   });
 
-  it('types on behind an entered number through every redraw, until the box is left (#2646)', () => {
-    const [typed, entered, landed, left] = [['1', '12'], ['1'], ['1'], ['1']]
-      .map(([value, defaultValue = value]) => fakeBox('kr-end-input', { type: 'number', value, defaultValue }));
-    // The window loses the focus, which enters the 1 and draws the list; then takes land.
+  it('types on behind an entered number through each take that lands, until the box is left (#2646)', () => {
+    const [typed, entered, landed, again, left] = [['1', '12'], ['1'], ['1'], ['1'], ['1']]
+      .map(([value, defaultValue = value]) => numberBox(value, defaultValue));
+    // The window loses the focus, which enters the 1; then takes land behind it.
     change([[typed]], typed, [[entered]]);
-    entered.blurTo(entered);
     change([[entered]], entered, [[landed]]);
-    expect([landed.selected, landed.set]).toEqual([false, ['', '1']]);
-    // Left and come back to with Tab: the number is selected again.
-    landed.blurTo(document.body);
-    change([[landed]], landed, [[left]]);
+    landed.fire('blur', landed);
+    change([[landed]], landed, [[again]]);
+    expect([landed, again].map((box) => [box.selected, box.set])).toEqual([[false, ['', '1']], [false, ['', '1']]]);
+    // Left, and come back to with Tab: the number is selected again.
+    again.fire('blur', document.body);
+    change([[again]], again, [[left]]);
     expect(left.selected).toBe(true);
+  });
+
+  it.each([
+    ['types on behind a number typed over the same one', ['input'], false],
+    ['selects a number that was selected after the typing', ['input', 'select'], true],
+  ])('%s (#2646)', (_, kinds, selected) => {
+    const [box, drawn] = [numberBox('1'), numberBox('1')];
+    kinds.forEach((kind) => box.fire(kind));
+    change([[box]], box, [[drawn]]);
+    expect(drawn.selected).toBe(selected);
   });
 
   it.each([
