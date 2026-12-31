@@ -37,8 +37,8 @@ const TAB = `(${Object.keys(PLACES).join('|')})`;
 const NAMED = [
   // "on Configuration → Paths", "(Configuration > Players", "Configuration's Paths tab".
   new RegExp(`(\\b[io]n )?\\bConfiguration(?:'s| →| >) ${TAB}(?: tab)?`, 'g'),
-  // "in the Pipeline tab", "(Pipeline tab)".
-  new RegExp(`(\\b(?:in|from) )?(?:\\bthe |(?<=\\())${TAB} tab\\b`, 'g'),
+  // "in the Pipeline tab".
+  new RegExp(`(\\b(?:in|from) )?\\bthe ${TAB} tab\\b`, 'g'),
 ];
 /** "Pipeline → Flush Decals Between Clips": the setting is named too. */
 const SETTING = /^(Output Format|Pipeline) → /;

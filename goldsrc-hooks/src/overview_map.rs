@@ -503,7 +503,7 @@ pub(crate) unsafe extern "C" fn command() {
     if first.eq_ignore_ascii_case("default") {
         release();
         console_print(&format!(
-            "{NAME}: released; the next resolution change or level load recomputes them\n"
+            "{NAME}: released; the next map load places them again\n"
         ));
         unsafe { crate::debug::report(&format!("commands: {NAME} default")) };
         return;

@@ -28,6 +28,13 @@ describe("the new look's words", () => {
     }
   });
 
+  // Both lists are in the catalog at once: the second to go on would keep the first's text as today's.
+  it('and the Demos page\'s stand in for no text of each other\'s (part of #2273)', () => {
+    const demos = Object.entries(STRINGS.DEMOS_PAGE.INSTEAD).flatMap(([area, keys]) => Object.keys(keys).map((key) => `${area}.${key}`));
+    expect(demos.length).toBeGreaterThan(0);
+    expect(swapped.map(([area, key]) => `${area}.${key}`).filter((name) => demos.includes(name))).toEqual([]);
+  });
+
   it('write a big number with commas, and a count of one as one', () => {
     const S = STRINGS.HIGHLIGHTS_SIDE;
     expect(S.clipsFromHere(1200, false)).toContain('1,200 from this demo are there.');

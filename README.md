@@ -63,7 +63,7 @@ download, and refuses one without it.
   movie configs, models and sounds away from the game you play online. Setup's
   **Make a movie copy...** button makes one for you; copying the whole
   Half-Life folder by hand works too.
-- **[HLAE](https://www.advancedfx.org/)**, which records the game. Required.
+- **[HLAE](https://www.advancedfx.org/)**, which captures the game. Required.
 - **[FFmpeg](https://ffmpeg.org/)** for video capture and for rendering clips.
   Optional, but you'll want it.
 

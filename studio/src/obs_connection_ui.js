@@ -115,12 +115,14 @@ function renderObsReport(report, setUp) {
   status.textContent = lines.join('\n');
 }
 
-/** Shows a batch's warning that OBS is not back on the user's own setup yet,
- *  until they close it: their next stream could go out muted. */
-export function startObsSetupWarnings({ listenTo = listen, toast = showToast } = {}) {
+/** Shows a batch's warnings about the user's OBS until they close them: at its
+ *  start, that a microphone of theirs isn't muted, so it is in the clips; at
+ *  its end, that OBS is not back on their own setup yet, so their next stream
+ *  could go out muted. */
+export function startObsWarnings({ listenTo = listen, toast = showToast } = {}) {
   Promise.resolve(
-    listenTo('obs_setup_waits', (event) => toast(event.payload, 'warning', 0, { sticky: true }))
-  ).catch((err) => console.error('Failed to listen for obs_setup_waits:', err));
+    listenTo('obs_warning', (event) => toast(event.payload, 'warning', 0, { sticky: true }))
+  ).catch((err) => console.error('Failed to listen for obs_warning:', err));
 }
 
 // obs-websocket does not start accepting connections the instant OBS's

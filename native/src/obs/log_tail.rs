@@ -119,6 +119,7 @@ pub struct LogTailer {
     path: PathBuf,
     offset: u64,
     pending: String,
+    engine_ends: bool,
 }
 
 impl LogTailer {
@@ -136,7 +137,15 @@ impl LogTailer {
             path: path.to_path_buf(),
             offset,
             pending: String::new(),
+            engine_ends: false,
         }
+    }
+
+    /// Also sends the engine's own line that what it played ended
+    /// ([`is_engine_end`]), when `wanted`.
+    pub fn reading_engine_ends(mut self, wanted: bool) -> Self {
+        self.engine_ends = wanted;
+        self
     }
 
     /// Reads whatever has been appended since the last call.
@@ -185,7 +194,13 @@ impl LogTailer {
         // Last element is either empty (clean boundary) or a partial line.
         self.pending = lines.pop().unwrap_or_default();
 
-        lines.iter().filter_map(|l| parse_marker(l)).collect()
+        let engine_ends = self.engine_ends;
+        lines
+            .iter()
+            .filter_map(|l| {
+                parse_marker(l).or_else(|| engine_ends.then(|| engine_end_marker(l)).flatten())
+            })
+            .collect()
     }
 
     /// Polls until `cancel` is raised, sending every marker to `tx`.
@@ -198,7 +213,8 @@ impl LogTailer {
     pub fn run(mut self, tx: Sender<Marker>, cancel: Arc<AtomicBool>, gate: Arc<MarkerGate>) {
         while !cancel.load(Ordering::Relaxed) {
             for marker in self.poll() {
-                if !gate.admit_from_log(&marker.label) {
+                // The pipe never carries the engine's own lines.
+                if !is_engine_end(&marker.label) && !gate.admit_from_log(&marker.label) {
                     continue;
                 }
                 if tx.send(marker).is_err() {
@@ -208,6 +224,29 @@ impl LogTailer {
             std::thread::sleep(POLL);
         }
     }
+}
+
+/// What the engine's console lines start with as it gives up on the demo it
+/// plays, or reaches its end (`docs/goldsrc_hw_dll_survey.md` 14.2).
+const ENGINE_ENDS: [&str; 2] = ["Host_EndGame:", "Host_Error:"];
+
+/// Whether `line` is the engine's own word that what it played ended.
+pub(crate) fn is_engine_end(line: &str) -> bool {
+    ENGINE_ENDS.iter().any(|head| line.starts_with(head))
+}
+
+/// The engine's own end line as a marker, its label the whole line.
+fn engine_end_marker(line: &str) -> Option<Marker> {
+    let line = line.trim_end();
+    is_engine_end(line).then(|| Marker {
+        kind: MarkerKind::Other,
+        tick: None,
+        demo_progress: None,
+        next_clip_progress: None,
+        label: line.to_string(),
+        via_pipe: false,
+        at: std::time::Instant::now(),
+    })
 }
 
 /// One console line as a marker, or `None` when it carries no `[dod-studio]`
@@ -282,6 +321,49 @@ mod tests {
         let dir = Scratch::new(format_args!("logtail_{name}"));
         let file = dir.join("obs.log");
         (dir, file)
+    }
+
+    /// The engine's own line that a demo ended comes through for the batch
+    /// that asks, also once the pipe has the stream, and only when the line
+    /// starts with it: a player can type it in chat.
+    #[test]
+    fn the_engines_own_end_line_is_a_marker_when_asked_for() {
+        let text = "Host_EndGame: Bad demo length.\r\n\
+            some player: Host_EndGame: hi\n\
+            [dod-studio] BREADCRUMB - Tick 1\n\
+            Host_Error: CL_ParseServerMessage: Bad server message\n";
+        for (wanted, expected) in [
+            (false, vec!["BREADCRUMB - Tick 1"]),
+            (
+                true,
+                vec![
+                    "Host_EndGame: Bad demo length.",
+                    "BREADCRUMB - Tick 1",
+                    "Host_Error: CL_ParseServerMessage: Bad server message",
+                ],
+            ),
+        ] {
+            let (_dir, p) = temp("engine_ends");
+            let mut t = LogTailer::at_end(&p).reading_engine_ends(wanted);
+            std::fs::write(&p, text).unwrap();
+            let labels: Vec<String> = t.poll().into_iter().map(|m| m.label).collect();
+            assert_eq!(labels, expected);
+        }
+
+        let (_dir, p) = temp("engine_ends_piped");
+        let tailer = LogTailer::at_end(&p).reading_engine_ends(true);
+        std::fs::write(&p, text).unwrap();
+        let gate = Arc::new(MarkerGate::default());
+        gate.switch_to_pipe();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        let reader = std::thread::spawn(move || tailer.run(tx, stop, gate));
+        let heard = [(); 2].map(|()| rx.recv_timeout(Duration::from_secs(10)).unwrap().label);
+        cancel.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        assert!(heard[0].starts_with("Host_EndGame:"));
+        assert!(heard[1].starts_with("Host_Error:"), "{heard:?}");
     }
 
     #[test]

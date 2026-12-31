@@ -89,6 +89,59 @@ test("Help > What's New shows this build's notes, folded PR list, and the other 
   expect(await historyCalls(page)).toEqual([false]);
 });
 
+test('Tab stays in the window, and Esc closes it (part of #2273)', async ({ page }) => {
+  await boot(page);
+  await openFromHelp(page);
+  const modal = page.getByRole('dialog', { name: "What's New" });
+  await expect(page.locator('#whats-new-others .whats-new-version')).toHaveCount(2);
+  const isInside = () => modal.evaluate((el) => el.contains(document.activeElement));
+  expect(await isInside()).toBe(true);
+  await page.locator('#whats-new-close-btn').focus();
+  await page.keyboard.press('Tab');
+  await expect(modal.locator('summary').first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#whats-new-close-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  const before = page.locator('#add-folder-btn');
+  await before.focus();
+  await page.evaluate(() => document.querySelector('#whats-new-menu-btn').click());
+  await expect(modal).toBeVisible();
+  await page.locator('#whats-new-close-btn').click();
+  await expect(before).toBeFocused();
+});
+
+test("About's button opens it, and closing it gives the focus back to where it was before About (part of #2273)", async ({ page }) => {
+  await boot(page);
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const before = page.locator('#add-folder-btn');
+  await before.focus();
+  await page.evaluate(() => document.querySelector('#about-menu-btn').click());
+  const about = page.getByRole('dialog', { name: 'About DoD Studio' });
+  await expect(about).toBeVisible();
+  await page.locator('#about-whats-new-btn').focus();
+  await page.keyboard.press('Enter');
+  await expect(about).toBeHidden();
+  await expect(page.locator('#whats-new-modal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#whats-new-modal')).toBeHidden();
+  await expect(before).toBeFocused();
+});
+
+test('Esc closes the window that lies over another, and only that one (part of #2273)', async ({ page }) => {
+  await boot(page);
+  await openFromHelp(page);
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  const [report, whatsNew] = [page.locator('#report-modal'), page.locator('#whats-new-modal')];
+  await expect(report).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(report).toBeHidden();
+  await expect(whatsNew).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(whatsNew).toBeHidden();
+});
+
 test('with update checks off it shows the saved copy, and reads GitHub only on the button', async ({ page }) => {
   await boot(page, { autoCheck: false, bundled: null });
   await openFromHelp(page);
