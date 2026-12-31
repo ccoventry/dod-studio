@@ -391,10 +391,8 @@ fn the_line_for_a_config_reads_its_scheduled_commands_too() {
 /// Command Precedence), so its 0 is what the game ends on, and Studio must
 /// send that 0, never autoexec's 1. Studio sends the config's value again
 /// every batch, so the order of `cfg_scan`'s entry list decides what the
-/// game gets. Draft #2308 puts that list in run order; until it lands this
-/// branch still reads `config.cfg` first.
+/// game gets.
 #[test]
-#[ignore = "passes once #2308 (start-up configs in run order) is merged; remove this line then"]
 fn a_config_cfg_0_after_an_autoexec_cfg_1_is_never_overridden() {
     let (root, exe) = fake_game(
         "sound_autoexec_then_config",

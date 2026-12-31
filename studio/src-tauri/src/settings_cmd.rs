@@ -50,11 +50,17 @@ pub fn take_hints_follow_ah_notice(
 }
 
 /// The settings values this build couldn't read, as paths into the settings
-/// file, the first time it is asked after the load; empty after that (#1623).
-/// They show their defaults and are kept in the file until changed.
+/// file (#1623). They show their defaults and are kept in the file until
+/// changed; the window remembers which it has told the player about (#1706).
 #[tauri::command(async)]
-pub fn take_unread_settings_notice(state: tauri::State<'_, SettingsManager>) -> Vec<String> {
-    lock_or_recover(&state.inner).kept.take_unread_notice()
+pub fn unread_settings_paths(state: tauri::State<'_, SettingsManager>) -> Vec<String> {
+    let settings = lock_or_recover(&state.inner);
+    settings
+        .kept
+        .unread_paths()
+        .into_iter()
+        .map(String::from)
+        .collect()
 }
 
 /// True the first time it is asked when the settings file couldn't be read
@@ -75,11 +81,14 @@ pub async fn save_settings(
     // starts next (#1430). Handed over under the settings lock, so two saves
     // close together can't leave it the older list.
     let export_dirs = render.export_dirs();
-    // "Resumable renders" reaches a running batch's next renders the same way
-    // (#1451).
+    // "Resumable renders" (#1451) and "Colours" (#2128) reach a running
+    // batch's next renders the same way.
     let resumable = render.resumable();
+    let colours = render.colours();
     // The FFmpeg path reaches the batch's retries and next renders (#1658).
     let ffmpeg = render.ffmpeg();
+    // So does "Max Concurrent Renders", which a running batch follows.
+    let renders_at_once = render.renders_at_once();
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut settings = settings;
         let mut guard = lock_or_recover(&inner_arc);
@@ -92,6 +101,9 @@ pub async fn save_settings(
             native::log_markdown(&messages::render::ffmpeg_setting_changed(
                 settings.ffmpeg_path.as_deref(),
             ));
+        }
+        if let Some(now) = renders_at_once.saved(settings.render_max_concurrent) {
+            native::log_markdown(&messages::render::renders_at_once_changed(now));
         }
         // Refused before anything is written: a game folder that is a path
         // would put the launch and every file Studio writes somewhere other
@@ -115,9 +127,12 @@ pub async fn save_settings(
                 settings.render_resumable,
             ));
         }
+        if let Some(now) = colours.saved(&settings.render_colours) {
+            native::log_markdown(&messages::render::colours_changed(now));
+        }
         players_tab::mirror_table(&settings);
         *guard = settings;
-        native::log_markdown("[settings] saved");
+        native::log_markdown(messages::settings::SAVED);
         Ok(())
     }))
     .await

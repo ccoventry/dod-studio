@@ -103,6 +103,10 @@ const ALLOWED = {
     reason: 'a step key from the fixed checklist and a whole-number percent',
     exprs: ['step.key', 'pct'],
   },
+  'setup_question.js': {
+    reason: "radio()'s group and value, both fixed names, and the lines it is handed, built and escaped in the same file",
+    exprs: ['group', 'value', 'more'],
+  },
   'setup_window.js': {
     reason: "a status class ('ok', 'bad') and a fixed button id, step indexes and a class from fixed names, and pathHtml(), which escapes the path before adding line breaks",
     exprs: ['kind', 'buttonId', 'cls', 'i'],

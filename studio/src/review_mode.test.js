@@ -22,21 +22,22 @@ const { initReviewMode } = await import('./review_mode.js');
 const { streakUid } = await import('./take_index.js');
 
 /** Wires review mode against a page with only its button, and returns the
- *  `review_event` handler it registered. */
-function wire({ demos = [], onChanged = vi.fn() } = {}) {
+ *  `review_event` handler it registered, with its startReview. */
+function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
   const button = { addEventListener: vi.fn(), disabled: false };
   globalThis.document = {
     querySelector: (selector) => (selector === '#review-highlights-btn' ? button : null),
   };
-  initReviewMode({
+  const { setAnswersLook, startReview } = initReviewMode({
     getDemos: () => demos,
     getCheckedPaths: () => [],
     getShownPaths: () => [],
     onChanged,
     getGamePath: () => '',
   });
+  setAnswersLook(answersLook);
   const call = listen.mock.calls.find(([name]) => name === 'review_event');
-  return call[1];
+  return Object.assign(call[1], { startReview });
 }
 
 describe('review_event toasts', () => {
@@ -78,6 +79,33 @@ describe('review_event toasts', () => {
     expect(streak).toMatchObject({ start_index: 1, end_index: 2, notes: 'flick', curation: 'Keep' });
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("in the new look ticks each Yes, and its end counts the Keeps the review left", async () => {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockResolvedValue({ count: 3, launched: false });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const streaks = [10, 20, 30, 40].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']], viewdemo_times: [tick] }));
+    const action = { label: 'Open Clips', onClick: vi.fn() };
+    const onEvent = wire({ demos: [{ path: 'a.dem', streaks }], answersLook: { ended: ({ keeps, maybes }) => ({ more: ` ${keeps} and ${maybes}.`, action }) } });
+    const answer = (streak, verdict) => onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict, from: 1, to: 1 } });
+    await onEvent.startReview(['a.dem'], { covers: 'all' });
+    answer(streaks[0], 'yes');
+    answer(streaks[1], 'yes');
+    answer(streaks[1], 'skip');
+    answer(streaks[2], 'yes');
+    answer(streaks[3], 'maybe');
+    expect(streaks.map((s) => s.selected === true)).toEqual([true, false, true, false]);
+    onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    const [text, , , options] = showToast.mock.calls.at(-1);
+    expect(text).toBe(`${STRINGS.REVIEW.endedToast('stopped', 5)} 2 and 1.`);
+    expect(options.action).toBe(action);
+    // One that ends on a demo that doesn't load says it too.
+    await onEvent.startReview(['a.dem'], { covers: 'all' });
+    answer(streaks[1], 'yes');
+    onEvent({ payload: { kind: 'ended', reason: 'load_timeout', demo: 'a.dem' } });
+    expect(showToast.mock.calls.at(-1)[0]).toMatch(/ 1 and 0\.$/);
+    expect(showToast.mock.calls.at(-1)[3].action).toBe(action);
   });
 
   it('shows nothing for an end this Studio did not start', () => {
@@ -314,6 +342,67 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
     const { sent, result } = await review(async () => new Set(['C:/demos/a.dem', 'C:/demos/b.dem']));
     expect(sent).toBeUndefined();
     expect(result).toBe(STRINGS.REVIEW.nothingLeftAfterSkip(2));
+  });
+});
+
+describe('countNow', () => {
+  const streak = (at, curation, player) => ({ player_index: 1, kills: [[at, at, 'K98']], viewdemo_times: [at], curation, target_player: player });
+  const list = [
+    { path: 'a.dem', is_pov: true, streaks: [streak(1, 'Keep'), streak(2, 'Keep'), streak(3, 'Skip')] },
+    { path: 'h.dem', is_pov: false, streaks: [streak(4, 'Keep', 'm00cat'), streak(5, 'Keep', 'stealth')] },
+  ];
+  const recorders = [{ id: '1', names: ['m00cat'], label: 'm00cat' }];
+
+  /** The count, and how many highlights a click then sends. */
+  async function both({ covers = 'all', ticked = [], choice = 'missing', picked = [], box = null, sameHighlights }) {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockReset();
+    startHighlightReview.mockResolvedValue({ count: 1, launched: true });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const button = { addEventListener: vi.fn(), disabled: false };
+    const select = box && { addEventListener: vi.fn(), appendChild: vi.fn() };
+    let picker = box ?? choice;
+    globalThis.document = {
+      querySelector: (s) => ({ '#review-highlights-btn': button, '#review-covers-select': { value: covers }, '#review-hltv-select': select })[s] ?? null,
+      createElement: () => ({}),
+    };
+    const { countNow } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => ticked, getShownPaths: () => ['a.dem', 'h.dem'], onChanged: vi.fn(), getGamePath: () => '',
+      getRecorders: () => recorders, recorderOf: () => null, leaveOutMissingWads: async () => new Set(), sameHighlights,
+      hltvPick: { choice: () => picker, players: () => picked, refresh: vi.fn() },
+    });
+    picker = choice;
+    const count = countNow();
+    button.addEventListener.mock.calls.find(([type]) => type === 'click')[1]();
+    if (count) await vi.waitFor(() => expect(startHighlightReview).toHaveBeenCalled());
+    return [count, startHighlightReview.mock.calls[0]?.[0].length ?? 0];
+  }
+
+  it('is what a click sends: the marks, the ticked demos and the HLTV players', async () => {
+    expect(await both({})).toEqual([4, 4]);
+    expect(await both({ covers: 'keep' })).toEqual([3, 3]);
+    expect(await both({ covers: 'keep', ticked: ['h.dem'] })).toEqual([1, 1]);
+    expect(await both({ covers: 'keep', choice: 'all' })).toEqual([4, 4]);
+    expect(await both({ choice: 'picked', ticked: ['h.dem'], picked: [{ id: '2', names: ['stealth'] }] })).toEqual([1, 1]);
+    expect(await both({ covers: 'maybe' })).toEqual([0, 0]);
+  });
+
+  it('takes the default players when the one picked has left the queue', async () => {
+    expect(await both({ choice: 'gone', ticked: ['h.dem'] })).toEqual([1, 1]);
+  });
+
+  it('goes by what the HLTV box shows once a project picks a player it doesn\'t list', async () => {
+    expect(await both({ box: 'all', choice: 'gone', ticked: ['h.dem'] })).toEqual([2, 2]);
+  });
+
+  it('leaves a copy out, and reads the marks of a highlight\'s other copies', async () => {
+    const [first, second] = list[0].streaks;
+    const sameHighlights = {
+      markOf: (s) => (s === second ? 'Skip' : s.curation),
+      reviewSkips: () => new Map([[streakUid('h.dem', list[1].streaks[0]), streakUid('a.dem', first)]]),
+    };
+    expect(await both({ covers: 'keep', choice: 'all' })).toEqual([4, 4]);
+    expect(await both({ covers: 'keep', choice: 'all', sameHighlights })).toEqual([2, 2]);
   });
 });
 

@@ -1,5 +1,6 @@
 use crate::capture_manager::CustomCommandPayload;
 use crate::settings_migrations::MIGRATIONS;
+use native::hlcr::config::RenderColours;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -241,6 +242,12 @@ pub struct AppSettings {
     /// settings file from before it, as `resumable_renders_setting.js`.
     #[serde(default = "default_true")]
     pub render_resumable: bool,
+    /// Configuration > Render's "Colours" (#2128), a `RenderColours` id, read
+    /// as each render starts. A fresh install starts on BT.709. A settings
+    /// file from before it keeps the old output, so a project in progress
+    /// stays matched until the user switches.
+    #[serde(default = "colours_before_the_choice")]
+    pub render_colours: String,
     /// Named render setups (#108), applied from Configuration > Render
     /// Output. Each carries a codec, its custom args, source FPS and
     /// concurrency; the frontend owns the shape (`render_presets.js`).
@@ -271,11 +278,17 @@ pub struct AppSettings {
     #[serde(default = "default_notify_updates")]
     pub notify_updates: bool,
     /// Which release channel `check_for_update` polls: `"stable"` (built from
-    /// `main`) or `"experimental"` (built from `dev`, on-demand). See issue #133.
+    /// `main`) or `"experimental"` (`dev` or a release branch, on demand). See #133.
     #[serde(default = "default_update_channel")]
     pub update_channel: String,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    /// Whether Studio looks once a day for a newer HLAE (#1492). `None` in a
+    /// file from before the setting: the Setup page then goes by
+    /// `auto_check_updates`, so someone who turned Studio's own checks off
+    /// isn't given a new one.
+    #[serde(default)]
+    pub auto_check_hlae: Option<bool>,
     /// "When a batch finishes" (#440): `true` queues and starts a Render
     /// Studio job for every take the batch verified, so each clip ends up as
     /// one video with audio in the export folder without a Render tab visit.
@@ -354,6 +367,17 @@ pub struct AppSettings {
     /// goes missing later opens the window again.
     #[serde(default)]
     pub setup_dismissed: bool,
+    /// What Studio is used for, Setup's first question in the new look
+    /// (`studio/src/setup_use.js`): "" until it is answered, which only a
+    /// fresh install is. A file from before it reads as "capture": someone
+    /// who already uses Studio is never asked. A string because Rust never
+    /// reads it, and an answer a newer build adds still loads.
+    #[serde(default = "setup_use_of_existing_install")]
+    pub setup_use: String,
+    /// Setup was finished, skipped or left in the new look, which then never
+    /// opens it by itself again. `setup_dismissed` stays today's look's.
+    #[serde(default)]
+    pub setup_closed: bool,
     /// The one-time look at the pinned folders ran (#533): older builds
     /// pinned every folder + Add Folder scanned, and Studio lists them once
     /// so the user can unpin the ones they never chose.
@@ -387,6 +411,15 @@ pub struct AppSettings {
     pub review_fast_forward: bool,
     #[serde(default = "default_review_fast_forward_gap")]
     pub review_fast_forward_gap: i32,
+    /// What Likely Keeps plays (`studio/src/likely_keeps.js`): the kinds
+    /// ticked by id, the fewest kills the first of them takes, and the weapon
+    /// the last one is for.
+    #[serde(default = "default_review_likely_kinds")]
+    pub review_likely_kinds: Vec<String>,
+    #[serde(default = "default_review_likely_min_kills")]
+    pub review_likely_min_kills: u32,
+    #[serde(default = "default_review_likely_weapon")]
+    pub review_likely_weapon: String,
     /// This PC's full-read rate in bytes per second, learned from its own
     /// scans (`studio/src/rescan_estimate.js`, #937); 0 until a scan has read
     /// a demo in full, and the rescan prompt then assumes 3 s per demo.
@@ -407,6 +440,10 @@ pub struct AppSettings {
     /// plus the highlight detection version. Empty until it has run once.
     #[serde(default)]
     pub rescan_offered_for: String,
+    /// The unfinished new look (`studio/src/new_ui_switch.js`). Only a debug
+    /// build or one made on this PC draws it; any other keeps the value.
+    #[serde(default)]
+    pub new_ui: bool,
     /// The file as loaded, so a save keeps what this build can't read: a
     /// newer build's fields and values (#1580, `settings_keep.rs`). Never
     /// sent to the frontend; `save_settings` carries the loaded one over.
@@ -426,6 +463,17 @@ fn default_review_order() -> String {
 /// Keep in step with `index.html`'s `#review-fast-forward-gap`.
 fn default_review_fast_forward_gap() -> i32 {
     8
+}
+
+/// The next three keep in step with `studio/src/likely_keeps.js`'s `DEFAULT_LIKELY`.
+fn default_review_likely_kinds() -> Vec<String> {
+    ["kills", "melee", "noscope"].map(String::from).to_vec()
+}
+fn default_review_likely_min_kills() -> u32 {
+    3
+}
+fn default_review_likely_weapon() -> String {
+    "BAR".to_string()
 }
 
 fn default_game_folder() -> String {
@@ -550,6 +598,9 @@ fn default_scan_include_subfolders() -> bool {
 pub(crate) fn default_keep_game_behind() -> bool {
     true
 }
+pub(crate) fn colours_before_the_choice() -> String {
+    RenderColours::Untagged.to_str_id().to_string()
+}
 /// An OBS take already is a finished file with its audio in it, so the
 /// default finish is a plain copy (`RenderCodec::SourceCopy`).
 fn default_finish_codec_obs() -> String {
@@ -567,6 +618,10 @@ fn default_renders_while_capturing() -> usize {
 fn default_windows_drive_keep_free_gb() -> u64 {
     native::sys::windows_drive::DEFAULT_KEEP_FREE_GB
 }
+pub(crate) fn setup_use_of_existing_install() -> String {
+    "capture".to_string()
+}
+
 fn default_dem_open_target() -> String {
     "analyzer".to_string()
 }
@@ -642,6 +697,8 @@ impl Default for AppSettings {
             render_fps: default_render_fps(),
             render_max_concurrent: default_render_max_concurrent(),
             render_resumable: true,
+            // On a fresh install only: see the field.
+            render_colours: RenderColours::Bt709.to_str_id().to_string(),
             render_presets: Vec::new(),
             scan_workers: default_scan_workers(),
             render_export_dirs: Vec::new(),
@@ -654,6 +711,7 @@ impl Default for AppSettings {
             notify_updates: default_notify_updates(),
             update_channel: default_update_channel(),
             auto_check_updates: default_auto_check_updates(),
+            auto_check_hlae: None,
             // On for a fresh install only: see the field.
             finish_clips_after_batch: true,
             finish_codec_obs: default_finish_codec_obs(),
@@ -671,6 +729,8 @@ impl Default for AppSettings {
             demo_rename_lowercase: false,
             audit_look_in_zips: false,
             setup_dismissed: false,
+            setup_use: String::new(),
+            setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
             players: native::player_overrides::PlayerTable::default(),
@@ -680,10 +740,14 @@ impl Default for AppSettings {
             review_tick_yes: true,
             review_fast_forward: true,
             review_fast_forward_gap: default_review_fast_forward_gap(),
+            review_likely_kinds: default_review_likely_kinds(),
+            review_likely_min_kills: default_review_likely_min_kills(),
+            review_likely_weapon: default_review_likely_weapon(),
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
             local_copy_folder: String::new(),
             rescan_offered_for: String::new(),
+            new_ui: false,
             kept: crate::settings_keep::KeptFields::default(),
         }
     }

@@ -1,6 +1,9 @@
-//! Errors of splitting a demo into one file per map (`demo_split.rs`).
+//! Errors of splitting a demo into one file per map (`demo_split.rs`,
+//! `demo_split_run.rs`).
 
 use std::fmt::Display;
+
+use crate::utils::plural::counted;
 
 /// The demo path has no parent folder to write the parts into.
 pub fn demo_has_no_folder() -> String {
@@ -44,9 +47,19 @@ pub fn piece_name_taken(file: impl Display) -> String {
     )
 }
 
-/// The written part read back as other than exactly its one map.
+/// The written part read back as other than exactly its one map, so it is not
+/// saved.
 pub fn map_read_back_as_other_maps(part: usize, map: &str, maps: usize) -> String {
-    format!("map {part} ({map}) read back as {maps} map(s); nothing more was written")
+    format!(
+        "map {part} ({map}) read back as {}; it was not saved",
+        counted(maps, "map", "maps")
+    )
+}
+
+/// Added to a split's error when some maps failed and others were written:
+/// `files` are the names of those, which sit next to the demo.
+pub fn still_written(files: &[String]) -> String {
+    format!(" (still written: {})", files.join(", "))
 }
 
 #[cfg(test)]

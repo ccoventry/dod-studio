@@ -34,9 +34,10 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, FileTags, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, FileTags, audio_codec_args, hud_graph, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
 /// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
 /// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
@@ -208,6 +209,8 @@ pub(super) struct SegmentArgs<'a> {
     pub(super) clip: &'a ClipData,
     pub(super) plan: &'a SegmentPlan,
     pub(super) segment: Segment,
+    /// As `FfmpegArgs::picture_filter`.
+    pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
     pub(super) out_file: &'a Path,
@@ -270,7 +273,7 @@ impl SegmentArgs<'_> {
             .map(
                 |folder| match (self.plan.pictures, clip.video_file.as_deref()) {
                     (Pictures::Video, Some(video)) => format!("{folder}/{video}"),
-                    _ => format!("{folder}/%05d.bmp"),
+                    _ => sequence_pattern(folder, 5, "bmp"),
                 },
             )
             .collect()
@@ -308,9 +311,9 @@ impl SegmentArgs<'_> {
     fn graph(&self, pictures: usize) -> String {
         let segment = self.segment;
         let picture = if pictures == 2 {
-            HUD_ALPHA_MERGE
+            hud_graph(self.picture_filter)
         } else {
-            "[0:v]null"
+            format!("[0:v]{}", self.picture_filter.unwrap_or("null"))
         };
         let start = self.plan.rate.seconds_at(segment.start_frame as f64);
         let end = self
@@ -397,6 +400,8 @@ impl SegmentKey {
 
 /// What a segment's content depends on, beyond the take and stream.
 pub(super) struct KeySettings<'a> {
+    /// As `FfmpegArgs::picture_filter`.
+    pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) plan: &'a SegmentPlan,
     pub(super) ffmpeg_path: &'a str,
@@ -407,7 +412,7 @@ pub(super) struct KeySettings<'a> {
 
 /// Bumped when a segment's command line changes in a way the key's parts
 /// don't show, so segments of an older build are thrown away.
-const KEY_FORMAT: &str = "1";
+const KEY_FORMAT: &str = "2";
 
 /// The key of `clip`'s segments under `settings`. FFmpeg's thread count is
 /// left out: it doesn't change what an intra-frame encoder writes, and it
@@ -415,20 +420,28 @@ const KEY_FORMAT: &str = "1";
 /// the resume.
 pub(super) fn segment_key(clip: &ClipData, settings: &KeySettings) -> SegmentKey {
     let plan = settings.plan;
-    let settings = hex(&[
+    let frame_count = clip.frame_count.to_string();
+    let video_args = settings.encode.video_args.join(" ");
+    let pictures = format!("{:?}", plan.pictures);
+    let rate = plan.rate.to_arg();
+    let segment_frames = plan.segment_frames.to_string();
+    let mut parts = vec![
         KEY_FORMAT,
-        &clip.frame_count.to_string(),
+        &frame_count,
         settings.source_stamp,
-        &settings.encode.video_args.join(" "),
+        &video_args,
         settings.encode.file_ext,
-        &format!("{:?}", plan.pictures),
-        &plan.rate.to_arg(),
-        &plan.segment_frames.to_string(),
+        &pictures,
+        &rate,
+        &segment_frames,
         settings.ffmpeg_path,
-    ]);
+    ];
+    // Only when there is one: a render without it keeps the key it had, so
+    // what an older Studio left of it is still resumed.
+    parts.extend(settings.picture_filter);
     SegmentKey {
         take: take_key(clip),
-        settings,
+        settings: hex(&parts),
     }
 }
 
@@ -489,7 +502,7 @@ pub(super) fn peak_bytes(clip_bytes: u64, plan: &SegmentPlan, frames_on_disk: us
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hlcr::config::RenderConfig;
+    use crate::hlcr::config::{RenderColours, RenderConfig};
     use crate::hlcr::renderer::ffmpeg_args::encode_settings;
     use std::path::PathBuf;
 
@@ -656,11 +669,13 @@ mod tests {
             fps: 300,
             target_codec: codec,
             custom_codec_args: String::new(),
+            colours: RenderColours::Untagged,
             max_concurrent_renders: 1,
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
+            stall_limit: Default::default(),
         }
     }
 
@@ -674,6 +689,15 @@ mod tests {
     }
 
     fn args_line(clip: &ClipData, pictures: Pictures, index: usize) -> String {
+        filtered_args_line(clip, pictures, index, None)
+    }
+
+    fn filtered_args_line(
+        clip: &ClipData,
+        pictures: Pictures,
+        index: usize,
+        picture_filter: Option<&str>,
+    ) -> String {
         let config = config(RenderCodec::ProRes422);
         let encode = encode_settings(clip.clip_type == ClipType::HudOnly, &config).unwrap();
         let plan = plan_of(pictures);
@@ -682,6 +706,7 @@ mod tests {
             clip,
             plan: &plan,
             segment: plan.segments()[index],
+            picture_filter,
             encode: &encode,
             threads: 4,
             out_file: &out,
@@ -722,6 +747,18 @@ mod tests {
         );
     }
 
+    /// The filter a one-piece render has as its `-vf` heads the segment's
+    /// graph (#1680).
+    #[test]
+    fn a_segment_filters_the_picture_before_the_cut() {
+        let take = clip(Some("video.avi"), false);
+        let line = filtered_args_line(&take, Pictures::Video, 1, Some("hflip"));
+        assert!(
+            line.contains("-filter_complex [0:v]hflip,trim=end_frame=300[v];"),
+            "{line}"
+        );
+    }
+
     #[test]
     fn a_hud_segment_starts_both_streams_and_merges_the_alpha_before_the_cut() {
         let line = args_line(&clip(Some("video.avi"), true), Pictures::Video, 1);
@@ -732,11 +769,21 @@ mod tests {
             "{line}"
         );
         assert!(
-            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
+            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1,trim=end_frame=300[v];[2:a]atrim="),
             "{line}"
         );
         assert!(
             line.contains("-profile:v 4444 -pix_fmt yuva444p10le"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_hud_segments_filter_goes_between_the_merge_and_the_cut() {
+        let take = clip(Some("video.avi"), true);
+        let line = filtered_args_line(&take, Pictures::Video, 1, Some("hflip"));
+        assert!(
+            line.contains(";[0:v][alpha]alphamerge=shortest=1,hflip,trim=end_frame=300[v];"),
             "{line}"
         );
     }
@@ -774,6 +821,7 @@ mod tests {
             clip: &clip,
             plan: &plan,
             segment: plan.segments()[0],
+            picture_filter: None,
             encode: &encode,
             threads: 1,
             out_file: &out,
@@ -789,6 +837,7 @@ mod tests {
         let tags = FileTags {
             clip: Some("v1/s/t/1/all"),
             kills: Some("v1/9.000/4.510,,"),
+            colours: None,
         };
         let args = join_args(&list, &out, ".mov", tags);
         assert_eq!(
@@ -806,12 +855,22 @@ mod tests {
     }
 
     fn key_for(clip: &ClipData, codec: RenderCodec, source_stamp: &str) -> SegmentKey {
+        filtered_key_for(clip, codec, source_stamp, None)
+    }
+
+    fn filtered_key_for(
+        clip: &ClipData,
+        codec: RenderCodec,
+        source_stamp: &str,
+        picture_filter: Option<&str>,
+    ) -> SegmentKey {
         let config = config(codec);
         let encode = encode_settings(false, &config).unwrap();
         let plan = plan_of(Pictures::Sequence);
         segment_key(
             clip,
             &KeySettings {
+                picture_filter,
                 encode: &encode,
                 plan: &plan,
                 ffmpeg_path: "ffmpeg",
@@ -832,6 +891,9 @@ mod tests {
         assert!(!base.is_other_settings(&base.folder_name()));
         let rewritten = key_for(&clip, RenderCodec::ProRes422, "11");
         assert_ne!(rewritten.settings, base.settings);
+        // #1680: segments rendered with a filter and ones without never join.
+        let filtered = filtered_key_for(&clip, RenderCodec::ProRes422, "10", Some("hflip"));
+        assert_ne!(filtered.settings, base.settings);
     }
 
     #[test]

@@ -12,7 +12,7 @@
 // and `cut_at_hole` when that cut is its first hole, not a gap ahead of it,
 // #1983), since the console's playdemo refuses such a file until it is
 // repaired, though viewdemo plays it up to the cut. Offered is not
-// promised: the repair can still fail (#2008, #2059), so no text says it
+// promised: the repair can still fail or be refused (#2297), so no text says it
 // will work.
 //
 // The same read lists every map the demo recorded, by the byte scan the
@@ -88,7 +88,7 @@ export function repairMaps(own, scanned) {
  *   ask(path) resolves native's `{ repairable, maps }`; now() the clock in
  *   ms (tests); log(line) where a damaged demo found unrepairable, or with
  *   maps past its damage, is said, once per path each.
- * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastMissingEnd(path), lastTry(path), rememberTry(path, tried), forgetTry(path) }}
+ * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastMissingEnd(path), lastTry(path), rememberTry(path, tried), forgetTry(path), onTried(listener) }}
  *   `last`/`check`/`remember` as cached_check.js's, the answer a boolean
  *   (null while unknown); `lastMaps`/`checkMaps` the scan's map list (null
  *   while unknown) from the same call; `lastCutOff` whether the same call
@@ -97,10 +97,13 @@ export function repairMaps(own, scanned) {
  *   the list turns `own`'s one map into several, since that adds Repair &
  *   Split. `lastTry` is what the last repair of `path` came to ([repairTry]),
  *   or null when none was tried; `rememberTry` stores it, `forgetTry`
- *   drops it.
+ *   drops it. `onTried` calls `listener()` whenever a repair, started from
+ *   anywhere, left something new in `last` or `lastTry`.
  */
 export function createRepairableCheck({ ask, now, log = () => {} }) {
   const tries = new Map();
+  const listeners = new Set();
+  const tellTried = () => listeners.forEach((listener) => listener());
   const logged = new Set();
   const logOnce = (key, line) => {
     if (logged.has(key)) return;
@@ -128,12 +131,15 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
     check: (path) => inner.check(path).then(repairableOf),
     // A repair's own verdict keeps the maps the scan found; one that found
     // nothing to repair means the file has its directory after all.
-    remember: (path, repairable) => inner.remember(path, {
-      repairable,
-      maps: inner.last(path)?.maps ?? [],
-      cutOff: repairable !== false && inner.last(path)?.cutOff === true,
-      missingEnd: repairable !== false && inner.last(path)?.missingEnd === true,
-    }),
+    remember: (path, repairable) => {
+      inner.remember(path, {
+        repairable,
+        maps: inner.last(path)?.maps ?? [],
+        cutOff: repairable !== false && inner.last(path)?.cutOff === true,
+        missingEnd: repairable !== false && inner.last(path)?.missingEnd === true,
+      });
+      tellTried();
+    },
     lastMaps: (path) => inner.last(path)?.maps ?? null,
     // Cut off before its end, with no directory (#1983): the console's
     // playdemo refuses it until it is repaired. False while unknown.
@@ -142,8 +148,12 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
     // the demo can bring back. False while unknown.
     lastMissingEnd: (path) => inner.last(path)?.missingEnd === true,
     lastTry: (path) => tries.get(pathKey(path)) ?? null,
-    rememberTry: (path, tried) => { tries.set(pathKey(path), tried); },
+    rememberTry: (path, tried) => {
+      tries.set(pathKey(path), tried);
+      tellTried();
+    },
     forgetTry: (path) => { tries.delete(pathKey(path)); },
+    onTried: (listener) => { listeners.add(listener); },
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;
       const mine = Array.isArray(own) ? own : [];

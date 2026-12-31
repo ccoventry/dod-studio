@@ -55,6 +55,12 @@ pub fn game_not_the_launchs(pid: u32, parent: Option<u32>, launcher_pid: u32) ->
     )
 }
 
+/// The launch's game closed, so whoever waits on the launch stops waiting
+/// (#1726).
+pub fn launchs_game_closed(pid: u32) -> String {
+    format!("[launch] The game (PID {pid}) this launch started has closed")
+}
+
 /// A launch's error-box watcher stopped: its launcher and game are gone.
 pub fn error_box_watch_ended(launcher_pid: u32, game_pid: Option<u32>) -> String {
     match game_pid {
@@ -69,7 +75,10 @@ pub fn error_box_watch_ended(launcher_pid: u32, game_pid: Option<u32>) -> String
 
 /// A running game that was started with other settings than Studio has now.
 /// `hook_note` is one of the `hook_*` notes below, or empty.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one line that sets the running game beside the settings, one argument for each value"
+)]
 pub fn launch_game_other_settings(
     pid: u32,
     differs: impl Debug,

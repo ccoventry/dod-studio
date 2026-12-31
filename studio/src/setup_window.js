@@ -1,14 +1,18 @@
 // setup_window.js
-// The Setup window (#599): six steps, one at a time, each with a status and a
-// way past it. It draws from the snapshot setup_wiring.js keeps and calls back
-// for every action (pickers, the FFmpeg link, the demo scan), so it does no
-// IPC of its own. Step 1 explains how to make a movie copy of the dod folder,
-// and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
+// The Setup window (#599): its steps, one at a time, each with a status and a
+// way past it. The new look shows it as a page (setup_page.js), with a
+// question first that decides the steps (setup_question.js). It draws from the
+// snapshot setup_wiring.js keeps and calls back for every action (pickers, the
+// FFmpeg link, the demo scan), so it does no IPC of its own. Step 1 explains
+// how to make a movie copy of the dod folder, and its Make a movie copy…
+// button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
+import { doneSummary } from './setup_card.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
+import { newerHlaeHtml } from './hlae_update.js';
+import { questionHtml, wireQuestion, SUGGESTED_USE } from './setup_question.js';
 import {
-  SETUP_STEPS,
   defaultDemoFolder,
   folderDrive,
   formatBytes,
@@ -16,8 +20,11 @@ import {
   usesPlayFolder,
   sameDriveFolders,
   setupChecklist,
+  stepIndex,
   wrongExeName,
 } from './setup_checklist.js';
+
+const answerNote = (use) => STRINGS.SETUP_PAGE.ANSWERS[use] ?? STRINGS.SETUP_PAGE.USE_NOT_ANSWERED;
 
 /**
  * The Studio-FFmpeg row's dot and text. A problem comes first, so a picked
@@ -30,10 +37,23 @@ export function ffmpegAppRow(snap, S) {
   return { kind: 'ok', text: S.FFMPEG_APP_FOUND };
 }
 
+/** Sent to #setup-modal by the new look when another page takes Setup's place. */
+export const SETUP_LEFT = 'setup-left';
+
+/** What is wrong with an executable's `path`, given its state from
+ *  diagnose_executable_paths, or ''. */
+export function exeProblem(path, state, expected) {
+  if (state === 'not_found') return STRINGS.SETUP.PATH_NOT_FOUND;
+  if (state === 'not_a_file') return STRINGS.SETUP.PATH_IS_A_FOLDER;
+  const wrong = wrongExeName(path, expected);
+  return wrong ? STRINGS.SETUP.wrongExe(wrong, expected) : '';
+}
+
 /**
  * @param {object} deps
  *   getSnapshot(): the current state (setup_wiring.js's snapshot).
  *   pickHl(), pickHlae(), linkFfmpeg(), openHlaePage(): step actions.
+ *   openNewerHlaePage(): the page of the newer HLAE the note names (#1492).
  *   pickFfmpeg(), useHlaeFfmpeg(), openFfmpegPage(): the FFmpeg step's own.
  *   setGameFolder(name): the Half-Life step's game folder pick.
  *   showLanguageFile(): opens Explorer on the language file a dod copy
@@ -41,6 +61,8 @@ export function ffmpegAppRow(snap, S) {
  *   openMovieCopy(): opens Make a movie copy (#939).
  *   addFolder(kind), removeFolder(kind, path): kind is 'captures' | 'renders'.
  *   pickDemoFolder(): resolves to a folder or null.
+ *   answer(use, { forClips }): the new look's question was answered.
+ *   onLeave(): another page took Setup's place, in the new look.
  *   onSkip(): "Skip setup for now". onFinish(demoFolder): the last step's
  *   Finish, with the folder to scan ('' for none).
  */
@@ -59,6 +81,9 @@ export function createSetupWindow(deps) {
   let drawnIndex = null;
   // The demo folder Finish scans. Starts as the movie copy's dod folder.
   let demoFolder = null;
+  // Whether that one was picked rather than suggested: a picked one waits for Finish,
+  // through a visit to another page of the new look too (setup_page.js).
+  let folderPicked = false;
 
   function isOpen() {
     return !!modal && modal.style.display !== 'none';
@@ -66,15 +91,33 @@ export function createSetupWindow(deps) {
 
   function open(step = 0) {
     if (!modal) return;
-    index = typeof step === 'number' ? step : Math.max(0, SETUP_STEPS.indexOf(step));
-    demoFolder = null;
+    index = typeof step === 'number' ? step : stepIndex(stepsNow(), step);
+    if (!folderPicked) demoFolder = null;
     drawnIndex = null;
     modal.style.display = 'flex';
     render();
   }
 
   function close() {
+    demoFolder = null;
+    folderPicked = false;
     if (modal) modal.style.display = 'none';
+  }
+
+  modal?.addEventListener(SETUP_LEFT, () => {
+    modal.style.display = 'none';
+    deps.onLeave();
+  });
+
+  const stepsNow = () => setupChecklist(deps.getSnapshot()).steps;
+
+  /** Goes to another step. Leaving the question takes the answer that is ticked, which
+   *  draws the steps again. */
+  function goTo(next) {
+    const leavesQuestion = stepsNow()[index].key === 'use' && next !== index;
+    index = next;
+    if (leavesQuestion && deps.getSnapshot().use === '') deps.answer(SUGGESTED_USE, { forClips: false });
+    else render();
   }
 
   function status(kind, text) {
@@ -96,10 +139,8 @@ export function createSetupWindow(deps) {
 
   function exeStatus(path, state, foundText, expected) {
     if (!path) return '';
-    if (state === 'not_found') return status('bad', S.PATH_NOT_FOUND);
-    if (state === 'not_a_file') return status('bad', S.PATH_IS_A_FOLDER);
-    const wrong = wrongExeName(path, expected);
-    if (wrong) return status('bad', S.wrongExe(wrong, expected));
+    const problem = exeProblem(path, state, expected);
+    if (problem) return status('bad', problem);
     return status('ok', foundText);
   }
 
@@ -159,7 +200,7 @@ export function createSetupWindow(deps) {
       <div class="setup-field">
         <div class="setup-field-label">${escapeHtml(S.HLAE_FIELD)} ${exeStatus(snap.hlaePath, snap.hlaeState, S.HLAE_FOUND, EXE_NAMES.hlae)}</div>
         ${pathRow(snap.hlaePath, 'setup-hlae-browse', S.BROWSE)}
-      </div>`;
+      </div>${newerHlaeHtml(snap.newerHlae)}`;
   }
 
   function ffmpegStep(snap) {
@@ -235,7 +276,16 @@ export function createSetupWindow(deps) {
       ${demoFolder ? `<p class="setup-muted">${escapeHtml(S.DEMOS_FINISH_NOTE)}</p>` : ''}`;
   }
 
+  /** The question, drawn again at a pick: the keyboard stays on the radio it was on. */
+  function drawQuestion(use) {
+    const on = contentEl.contains(document.activeElement) && document.activeElement.id;
+    contentEl.innerHTML = questionHtml(use);
+    wireQuestion(contentEl, deps.answer);
+    if (on) contentEl.querySelector(`#${on}`)?.focus();
+  }
+
   const STEP_TITLES = {
+    use: STRINGS.SETUP_PAGE.USE_TITLE,
     hl: S.HL_TITLE, hlae: S.HLAE_TITLE, ffmpeg: S.FFMPEG_TITLE,
     captures: S.CAPTURES_TITLE, renders: S.RENDERS_TITLE, demos: S.DEMOS_TITLE,
   };
@@ -244,19 +294,23 @@ export function createSetupWindow(deps) {
     if (!isOpen()) return;
     const snap = deps.getSnapshot();
     const checklist = setupChecklist(snap);
-    const key = SETUP_STEPS[index];
+    const { key } = checklist.steps[index];
 
+    // `data-name` and `data-note`: a step's name and the line under it on the new
+    // look's page (setup_page.js).
     stepsEl.innerHTML = checklist.steps.map((s, i) => {
       const cls = [s.done ? 'done' : '', i === index ? 'now' : ''].filter(Boolean).join(' ');
       const tick = s.done ? '✓ ' : '';
-      return `<li class="${cls}" data-index="${i}" title="${escapeHtml(s.required ? S.REQUIRED : S.OPTIONAL)}">${tick}${escapeHtml(S.STEP_TABS[s.key])}</li>`;
+      const note = s.key === 'use' ? answerNote(snap.use) : s.done ? doneSummary(s.key, snap) : S.CARD_TODO[s.key];
+      return `<li class="${cls}" data-index="${i}" data-name="${escapeHtml(S.STEP_TABS[s.key])}" data-note="${escapeHtml(note)}" title="${escapeHtml(s.required ? S.REQUIRED : S.OPTIONAL)}">${tick}${escapeHtml(S.STEP_TABS[s.key])}</li>`;
     }).join('');
     stepsEl.querySelectorAll('li').forEach((li) => {
-      li.addEventListener('click', () => { index = Number(li.dataset.index); render(); });
+      li.addEventListener('click', () => goTo(Number(li.dataset.index)));
     });
 
     titleEl.textContent = `${index + 1}. ${STEP_TITLES[key]}`;
-    if (key === 'hl') contentEl.innerHTML = hlStep(snap);
+    if (key === 'use') drawQuestion(snap.use);
+    else if (key === 'hl') contentEl.innerHTML = hlStep(snap);
     else if (key === 'hlae') contentEl.innerHTML = hlaeStep(snap);
     else if (key === 'ffmpeg') contentEl.innerHTML = ffmpegStep(snap);
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
@@ -276,6 +330,7 @@ export function createSetupWindow(deps) {
     on('setup-hl-movie-copy', () => deps.openMovieCopy());
     on('setup-hlae-browse', () => deps.pickHlae());
     on('setup-hlae-get', () => deps.openHlaePage());
+    on('setup-hlae-newer-open', () => deps.openNewerHlaePage());
     on('setup-ffmpeg-get', () => deps.openFfmpegPage());
     on('setup-ffmpeg-browse', () => deps.pickFfmpeg());
     on('setup-ffmpeg-use-hlae', () => deps.useHlaeFfmpeg());
@@ -289,21 +344,25 @@ export function createSetupWindow(deps) {
     });
     on('setup-demos-browse', async () => {
       const picked = await deps.pickDemoFolder();
-      if (picked) { demoFolder = picked; render(); }
+      if (picked) { demoFolder = picked; folderPicked = true; render(); }
     });
 
-    const last = index === SETUP_STEPS.length - 1;
+    const last = index === checklist.steps.length - 1;
     backBtn.disabled = index === 0;
-    nextBtn.textContent = last ? S.FINISH : (checklist.steps[index].done ? S.NEXT : S.SKIP_STEP);
+    // The question always has an answer ticked, so there is nothing to skip.
+    nextBtn.textContent = last ? S.FINISH : (key === 'use' || checklist.steps[index].done ? S.NEXT : S.SKIP_STEP);
   }
 
   backBtn?.addEventListener('click', () => {
-    if (index > 0) { index -= 1; render(); }
+    if (index > 0) goTo(index - 1);
   });
   nextBtn?.addEventListener('click', () => {
-    if (index < SETUP_STEPS.length - 1) { index += 1; render(); return; }
+    const steps = stepsNow();
+    if (index < steps.length - 1) { goTo(index + 1); return; }
+    // An answer without the Demos step scans nothing, whatever was suggested before it.
+    const folder = (steps[index].key === 'demos' && demoFolder) || '';
     close();
-    deps.onFinish(demoFolder || '');
+    deps.onFinish(folder);
   });
   skipBtn?.addEventListener('click', () => {
     close();

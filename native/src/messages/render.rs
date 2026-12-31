@@ -5,7 +5,10 @@
 
 use std::fmt::{Debug, Display};
 
+use crate::hlcr::config::RenderColours;
 use crate::hlcr::kill_times::NoKillTimes;
+use crate::hlcr::take_meta::StopsShort;
+use crate::utils::plural::{counted, plural};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -117,6 +120,41 @@ pub fn rendering_with_silent_track(job_id: impl Display, take_folder: impl Displ
     )
 }
 
+/// The colours the job's video is written in, as Configuration > Render's
+/// "Colours" had them when it started (#2128).
+pub fn render_colours(job_id: impl Display, colours: RenderColours) -> String {
+    format!("[render] job {job_id}: colours {}", colours_name(colours))
+}
+
+/// A "Colours" choice (#2128) as the activity log names it.
+pub fn colours_name(colours: RenderColours) -> &'static str {
+    match colours {
+        RenderColours::Bt709 => "BT.709",
+        RenderColours::Untagged => "as in older versions (BT.601, no tags)",
+    }
+}
+
+/// FFmpeg couldn't be asked whether it can take the chroma location tag off
+/// the take's frames, so the render runs without that step (#1680).
+pub fn chroma_tag_not_checked(job_id: impl Display, why: impl Display) -> String {
+    format!(
+        "[render] job {job_id}: couldn't ask FFmpeg about its setparams filter ({why}). On FFmpeg 9.1 an x264 take's colours may come out slightly different"
+    )
+}
+
+/// A Custom render of a video take has a filter of its own, so Studio adds
+/// none and the chroma location tag stays on the take's frames (#1680).
+pub fn chroma_tag_left_to_own_filter(job_id: impl Display) -> String {
+    format!(
+        "[render] job {job_id}: the custom FFmpeg arguments have a filter of their own, so Studio adds none. On FFmpeg 9.1 an x264 take's colours may come out slightly different; there, starting the picture's own filter with setparams=chroma_location=unspecified keeps them the same"
+    )
+}
+
+/// Why asking FFmpeg something was given up.
+pub fn ffmpeg_did_not_answer(limit: std::time::Duration) -> String {
+    format!("no answer in {} s", limit.as_secs())
+}
+
 /// Why a render is refused when no export folder has room for it: `needed`
 /// is the job's estimate plus the usual safety margin; `note` is added after
 /// (the Windows-drive note, #1430, or nothing).
@@ -129,9 +167,11 @@ pub fn no_export_folder_with_room(folders: usize, needed: u64, note: impl Displa
 
 pub const FPS_FROM_TAKE: &str = "the rate the take was captured at";
 
-pub fn fps_from_render_settings(take_folder: impl Display) -> String {
+/// The rate the job was queued with, for a take whose own file has none: its
+/// batch's capture rate where Studio knows it (#2010), else the setting's.
+pub fn fps_from_row(take_folder: impl Display) -> String {
     format!(
-        "Render Settings' Source FPS (the take doesn't say what it was captured at; {take_folder})"
+        "the rate its row shows: its batch's capture rate if known, else Render Settings' Source FPS (the take's own file doesn't say what it was captured at; {take_folder})"
     )
 }
 
@@ -172,7 +212,10 @@ pub fn exit_renders_stopped(
     took: std::time::Duration,
 ) -> String {
     format!(
-        "[exit] DoD Studio is closing: stopped {renders} running render(s) and {combines} combine(s) and removed {removed} unfinished file(s) in {} ms",
+        "[exit] DoD Studio is closing: stopped {renders} running {} and {} and removed {} in {} ms",
+        plural(renders, "render", "renders"),
+        counted(combines, "combine", "combines"),
+        counted(removed, "unfinished file", "unfinished files"),
         took.as_millis()
     )
 }
@@ -208,7 +251,8 @@ pub fn segments_started(
 /// The segments a stopped render finished, which this one keeps.
 pub fn segments_reused(ranges: &str, count: usize, total: usize) -> String {
     format!(
-        "; reusing segment(s) {ranges} ({count} of {total}) finished by a render that was stopped"
+        "; reusing {} {ranges} ({count} of {total}) finished by a render that was stopped",
+        plural(count, "segment", "segments")
     )
 }
 
@@ -239,9 +283,41 @@ pub fn segment_short(
     )
 }
 
+/// How many of FFmpeg's last lines [`stops_short`] quotes: it prints its
+/// reason last, and a damaged take can print one a frame.
+const STOPS_SHORT_LOG_LINES: usize = 3;
+
+/// A finished video stops before its take does: the take could not be read
+/// further. `ffmpeg_log` is what FFmpeg printed, `None` when it said nothing
+/// (an empty frame file).
+pub fn stops_short(
+    job_id: impl Display,
+    take_folder: impl Display,
+    short: StopsShort,
+    ffmpeg_log: Option<&str>,
+) -> String {
+    let lines: Vec<&str> = ffmpeg_log
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let said = match &lines[lines.len().saturating_sub(STOPS_SHORT_LOG_LINES)..] {
+        [] => "FFmpeg gave no reason".to_string(),
+        last => format!("FFmpeg said: {}", last.join(" / ")),
+    };
+    format!(
+        "[render] job {job_id}: the video stops at frame {} of {}: the take can't be read further. The video is kept, and take cleanup leaves the take alone ({take_folder}). {said}",
+        short.frames, short.of
+    )
+}
+
 /// A segmented render that ended without its clip removed its segments.
 pub fn segments_removed(job_id: impl Display, removed: usize, why: &str) -> String {
-    format!("[render] job {job_id}: removed {removed} finished segment(s): {why}")
+    format!(
+        "[render] job {job_id}: removed {}: {why}",
+        counted(removed, "finished segment", "finished segments")
+    )
 }
 
 /// Whose segments a sweep removed, for [`leftover_segments_removed`].
@@ -317,8 +393,9 @@ pub fn segments_at_once_speed(fps: f64, speed: f64, count: usize) -> String {
     let fps = format!("{fps:.1}");
     let fps = fps.strip_suffix(".0").unwrap_or(&fps);
     format!(
-        "{fps} fps ({}x), {count} segments at once",
-        three_significant(speed)
+        "{fps} fps ({}x), {count} {} at once",
+        three_significant(speed),
+        plural(count, "segment", "segments")
     )
 }
 
@@ -336,7 +413,10 @@ pub fn segments_at_once(job_id: impl Display, count: usize, left: usize) -> Stri
 /// (#1698); they are rendered again later.
 pub fn segments_given_back(job_id: impl Display, count: usize) -> String {
     format!(
-        "[render] job {job_id}: stopped {count} extra segment(s) to give their runners back (a render queued, a lower cap or a capture recording); they render again later"
+        "[render] job {job_id}: stopped {} to give {} back (a render queued, a lower cap or a capture recording); {} again later",
+        counted(count, "extra segment", "extra segments"),
+        plural(count, "its runner", "their runners"),
+        plural(count, "it renders", "they render")
     )
 }
 
@@ -554,8 +634,8 @@ mod tests {
             "[render-fps] job j1 — reading the frames at 60 fps, the rate the take was captured at"
         );
         assert_eq!(
-            fps_from_render_settings("D:/t"),
-            "Render Settings' Source FPS (the take doesn't say what it was captured at; D:/t)"
+            fps_from_row("D:/t"),
+            "the rate its row shows: its batch's capture rate if known, else Render Settings' Source FPS (the take's own file doesn't say what it was captured at; D:/t)"
         );
     }
 
@@ -587,6 +667,30 @@ mod tests {
             kill_times("j1", &Err(NoKillTimes::LengthOff)),
             "[render] job j1: the video gets no kill times: the take is not as long as planned"
         );
+    }
+
+    #[test]
+    fn a_video_that_stops_short_says_where_and_why() {
+        let short = StopsShort {
+            frames: 70,
+            of: 120,
+        };
+        let line = stops_short(
+            "7",
+            "D:/t/take0000",
+            short,
+            Some("a\nb\n\nc\nd: I/O error\n"),
+        );
+        assert!(
+            line.contains("the video stops at frame 70 of 120: the take can't be read further"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with("FFmpeg said: b / c / d: I/O error"),
+            "{line}"
+        );
+        let line = stops_short("7", "D:/t/take0000", short, None);
+        assert!(line.ends_with("FFmpeg gave no reason"), "{line}");
     }
 
     #[test]

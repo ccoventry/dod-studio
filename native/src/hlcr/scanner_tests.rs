@@ -52,6 +52,14 @@ fn test_missing_take_folder_is_not_renderable() {
     assert!(!is_renderable_take(&missing));
 }
 
+/// A take is rendered with its `sound.wav`, in any case, over a wav sorted
+/// before it (#2316's review).
+#[test]
+fn the_chosen_wav_is_sound_wav_over_an_earlier_wav() {
+    let wavs = ["a.wav".to_string(), "Sound.WAV".to_string()];
+    assert_eq!(chosen_wav(&wavs), Some("sound.wav".to_string()));
+}
+
 /// A minimal but structurally real AVI header: RIFF/hdrl/avih plus an
 /// optional strl/strh video stream header. Only the two frame-count fields
 /// carry meaningful values; the rest is zero padding of the right width.
@@ -273,6 +281,18 @@ fn an_mkv_with_an_audio_track_has_audio_whatever_its_extension() {
     }
 }
 
+/// One whose track list can be read goes by it, whatever its picture holds.
+#[test]
+fn a_silent_mkv_with_the_audio_mark_in_its_picture_has_no_audio() {
+    let mut mkv = vec![0x1A, 0x45, 0xDF, 0xA3, 0x80]; // an empty EBML header
+    mkv.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x92]); // Segment, 18 bytes
+    mkv.extend_from_slice(&[0x16, 0x54, 0xAE, 0x6B, 0x85]); // Tracks, 5 bytes
+    mkv.extend_from_slice(&[0xAE, 0x83, 0x83, 0x81, 0x01]); // a video TrackEntry
+    mkv.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0x83]); // Cluster, 3 bytes
+    mkv.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mkv_mark", "mkv", &mkv));
+}
+
 #[test]
 fn an_mkv_with_only_a_video_track_has_no_audio() {
     assert!(!reads_as_having_audio(
@@ -293,6 +313,35 @@ fn test_stream_header_length_wins_over_avih_total_frames() {
     let path = dir.join(VIDEO_FILE);
     std::fs::write(&path, &avi).unwrap();
     assert_eq!(avi_frame_count(&path), Some(1218));
+}
+
+/// FFmpeg fills in an AVI's frame counts at every 1 GiB and goes on in
+/// another `RIFF`, so a count doesn't say the file is finished; its `RIFF`s
+/// reaching the end does.
+#[test]
+fn an_avi_is_whole_once_its_last_riff_is_closed() {
+    let dir = scratch_dir("avi_whole");
+    let whole = |bytes: &[u8]| {
+        let path = dir.join("video.avi");
+        std::fs::write(&path, bytes).unwrap();
+        avi_is_whole(&path)
+    };
+    let first = build_avi(1067, Some(1067));
+    let second = |size: u32| {
+        let mut riff = b"RIFF".to_vec();
+        riff.extend_from_slice(&size.to_le_bytes());
+        riff.extend_from_slice(b"AVIX");
+        riff.resize(8 + 40, 0);
+        riff
+    };
+    assert!(whole(&first));
+    assert!(whole(&[first.clone(), second(40)].concat()));
+    for still_open in [0, u32::MAX] {
+        assert!(!whole(&[first.clone(), second(still_open)].concat()));
+    }
+    assert!(!whole(&first[..first.len() - 4]), "cut off");
+    assert!(!whole(b""), "just made");
+    assert!(!avi_is_whole(&dir.join("missing.avi")));
 }
 
 /// `build_avi`'s file with the video `strh`'s scale, rate and start set.

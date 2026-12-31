@@ -275,12 +275,9 @@ pub(crate) fn apply_obs_take_states(
             v.cut_by = Some(CutBy::StudioClosed);
         }
         let why = match state.started_late_ms {
-            Some(ms) if !state.recording => format!(
-                "OBS started recording {ms} ms after the clip's first frame, so the take is missing its opening"
-            ),
-            _ => format!(
-                "{}, so nobody stopped the recording at the clip's end",
-                CutBy::StudioClosed.log_text()
+            Some(ms) if !state.recording => crate::messages::catch_up::recording_started_late(ms),
+            _ => crate::messages::catch_up::nobody_stopped_the_recording(
+                CutBy::StudioClosed.log_text(),
             ),
         };
         log_markdown(&crate::messages::catch_up::cut_short_because(
@@ -329,6 +326,7 @@ mod tests {
                 .iter()
                 .map(|b| format!("u{}", b.block_index))
                 .collect(),
+            one_alone: false,
             streak_sources: blocks.iter().map(|_| "a.dem".to_string()).collect(),
             project_path: None,
             settings: None,
@@ -515,6 +513,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         take_state::save(
@@ -526,6 +525,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         let mut blocks = verified(&m);

@@ -15,6 +15,8 @@ export const SHELL_STRINGS = {
   TOAST_DISMISS: 'Dismiss',
   // After an error toast's log line while Studio closes, when it isn't shown (toast.js, #2012).
   TOAST_NOT_SHOWN_CLOSING: '(not shown: Studio was closing)',
+  // Sticky warning: a file opened from Explorer opened in a second window, as the first did not take it (opened_beside.js, #2080).
+  OPENED_BESIDE: "Your other DoD Studio window couldn't take this file (it may be closing, not responding or running as administrator), so it opened in a new window.",
   // The window's destroy call failed and Studio is still open well after it (close_guard.js, #2012).
   CLOSE_FAILED: (message) => `DoD Studio could not close (${message}). Details are in the activity log (Help → View Logs).`,
   // The settings save failed as Studio closed, so it stayed open; the text
@@ -56,10 +58,17 @@ export const SHELL_STRINGS = {
     },
     STUDIO_TAB: 'Studio',
     DEMO_AUDITOR_TAB: 'Demo Auditor',
+    // A page this version has switched off (page_off.js): the small word in its
+    // tab, and why, on hover, on keyboard focus and to a screen reader.
+    PAGE_OFF_WORD: 'disabled',
+    PAGE_OFF_REASON: "Temporarily disabled while it's being tested",
+    // The new look's sidebar can be only icons, so its line names the page too.
+    pageOffReason: (page) => `${page}: temporarily disabled while it's being tested`,
     DEMO_ANALYZER_TAB: 'Demo Analyzer',
     HD_TEXTURES_TAB: 'HD Textures',
     BLENDER_TAB: 'Blender',
     OVERVIEWS_TAB: 'Overviews',
+    COMMANDS_TAB: 'Commands',
     NO_SESSION_LOADED: 'No session loaded',
     FILE_MENU: 'File',
     NEW_SESSION_BUTTON: 'New Session',
@@ -136,7 +145,6 @@ export const SHELL_STRINGS = {
     hdPreviewFailed: (err) => `Comparison failed: ${err}`,
     scanError: (err) => `Scan error: ${err}`,
     dropError: (err) => `Could not read what was dropped: ${err}`,
-    validationError: (err) => `Validation error: ${err}`,
     analysisError: (err) => `Analysis error: ${err}`,
     previewFailed: (err) => `Preview failed: ${err}`,
     reviewFailed: (err) => `Could not start the review: ${err}`,
@@ -162,6 +170,7 @@ export const SHELL_STRINGS = {
     matchGroupsFailed: (err) => `Grouping the demos by match failed: ${err}`,
     deletionFailed: (err) => `Deletion failed: ${err}`,
     cancelAuditError: (err) => `Cancel audit error: ${err}`,
+    videoPlayFailed: (err) => `Could not play the video: ${err}`,
     folderOpenFailed: (err) => `Could not open folder: ${err}`,
     logFileOpenFailed: (err) => `Could not open the log file: ${err}`,
     updateCheckFailed: (err) => `Update check failed: ${err}`,
@@ -235,6 +244,8 @@ export const SHELL_STRINGS = {
     CHANNEL_STABLE: 'Stable (from main)',
     CHANNEL_EXPERIMENTAL: 'Experimental (from dev, on-demand builds)',
     AUTO_CHECK_LABEL: 'Automatically Check on Startup',
+    HLAE_CHECK_LABEL: 'Look for a Newer HLAE',
+    HLAE_CHECK_TITLE: 'Once a day at most, DoD Studio asks GitHub which HLAE is the newest. If yours is older, the HLAE step in Setup says so. DoD Studio never downloads or updates HLAE.',
     NOTIFY_LABEL: 'OS Notification on Found',
     NOTIFY_TITLE: 'Fires an OS toast when a background or manual check finds a newer version.',
     CHECK_NOW_BUTTON: 'Check for Updates Now',

@@ -16,12 +16,14 @@
 // Everything above the page wiring is DOM-free so it can be unit tested
 // (render_while_capturing.test.js).
 import { listen } from '@tauri-apps/api/event';
-import { queueRenderBatch, startQueuedRender } from './ipc_bridge.js';
+import { queueRenderBatch } from './ipc_bridge.js';
 import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
+import { getTakeCleanupSetting } from './take_cleanup.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
+import { handOver, queueWhenFree } from './render_queue.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -39,11 +41,6 @@ export function settingHint(enabled, takeChoice) {
  */
 export function holdsForRoom({ enabled, captureMode, hookRunsBatch, takeChoice }) {
   return !!enabled && captureMode !== 'agr' && !!hookRunsBatch && takeChoice === 'delete';
-}
-
-/** Whether an error from `queue_render_batch` means another scan holds it. */
-export function scanBusy(err) {
-  return /scan for takes is already running/i.test(String(err?.message || err || ''));
 }
 
 /**
@@ -89,18 +86,11 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
       return;
     }
     let queued;
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        queued = await queue(built.payload);
-        break;
-      } catch (err) {
-        if (scanBusy(err) && attempt < retries) {
-          await wait(500);
-          continue;
-        }
-        onError?.(err);
-        return;
-      }
+    try {
+      queued = await queueWhenFree(built.payload, { queue, wait, retries });
+    } catch (err) {
+      onError?.(err);
+      return;
     }
     try {
       await start(queued);
@@ -160,13 +150,14 @@ function paint() {
   if (hint) hint.textContent = settingHint(enabled, choice);
 }
 
-/** `holdsForRoom` for the settings on the page. */
+/** `holdsForRoom` for the settings as they are: the box for what is done with a take
+ *  shows "delete" already while that is still being asked about. */
 export function rendersMakeRoom() {
   return holdsForRoom({
     enabled,
     captureMode: document.querySelector('#config-capture-mode')?.value,
     hookRunsBatch: document.querySelector('#config-hook-runs-batch')?.checked ?? true,
-    takeChoice: document.querySelector('#config-take-after-finish')?.value,
+    takeChoice: getTakeCleanupSetting().take_after_finish,
   });
 }
 
@@ -227,13 +218,8 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: (queued) => startQueuedRender({
-      handoff: true,
-      clearsSeen: queued?.clears,
-      endsSeen: queued?.batches_ended,
-      cancelsSeen: queued?.cancels,
-    }),
-    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
+    start: (queued) => handOver(queued),
+    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode, { sessionId: clip.session_id }),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(
       reason === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR,
@@ -251,6 +237,14 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     markClipCaptured(event.payload);
     renders.clipReady(event.payload || {});
   }).catch((err) => console.error('Failed to register capture_clip_ready listener:', err));
+
+  // A take still changing two minutes after its clip stopped: nothing renders
+  // it. Its batch can have ended by then, and the next one have its own clip
+  // of that number.
+  listen('capture_clip_unsettled', (event) => {
+    const { clip, batch_ended: batchEnded } = event.payload ?? {};
+    showToast(STRINGS.RENDER_WHILE_CAPTURING.clipLeft(clip, batchEnded), 'warning', 12000);
+  }).catch((err) => console.error('Failed to register capture_clip_unsettled listener:', err));
 
   listen('capture_room_status', (event) => {
     // Through the footer's own line, which redraws every second: written

@@ -14,7 +14,8 @@ pub fn leftovers_removed(
     took: std::time::Duration,
 ) -> String {
     format!(
-        "[update] removed {removed} folder(s) earlier updates left in {} ({failed} could not be removed) in {} ms",
+        "[update] removed {} earlier updates left in {} ({failed} could not be removed) in {} ms",
+        native::utils::plural::counted(removed, "folder", "folders"),
         temp.display(),
         took.as_millis()
     )
@@ -67,6 +68,12 @@ pub const UPDATE_DOWNLOADED_INSTALLING: &str = "[update] downloaded, installing"
 /// The install failed.
 pub fn update_install_failed(err: impl Display) -> String {
     format!("[update] install failed: {err}")
+}
+
+/// The install failed after Studio's window was hidden for it, and the window
+/// could not be shown again (#2080).
+pub fn window_not_shown_again(err: impl Display) -> String {
+    format!("[update] could not show Studio's window again: {err}")
 }
 
 #[cfg(test)]

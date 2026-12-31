@@ -1,8 +1,11 @@
 //! The folder links a capture batch makes beside `hl.exe`
-//! (`_dodstudio_capture_link_N`, `dod_pool_N`): a name left as it is and
-//! the next one used (#2350), a drive that gets no link, a link's folder
-//! that can't be made, and a link that can't be removed at the batch's end.
-//! `patch/builder/route_links.rs`, `patch/builder/workspace.rs`.
+//! (`_dodstudio_capture_link_N`, `dod_pool_N`, `dodstudio_session`): a name
+//! left as it is and the next one used (#2350), a drive that gets no link, a
+//! link's folder that can't be made, a link name that isn't Studio's (#2273),
+//! and a link that can't be removed at the batch's end; and the signal
+//! folders the batch clears (`DOD_STUDIO_EXIT_TRIGGER`, `DOD_BATCH_DONE`).
+//! `patch/builder/route_links.rs`, `patch/builder/workspace.rs`,
+//! `capture_engine/workspace.rs`, `capture_engine/launch.rs`.
 
 use std::fmt::Display;
 
@@ -66,6 +69,24 @@ pub fn session_folder_not_made(path: impl Display, e: impl Display) -> String {
     format!("Could not make the capture folder {path} that this batch's takes go into: {e}")
 }
 
+/// A batch was refused while it was planned, so the empty session folders it
+/// had made went again: `gone` of them, and `left` that couldn't be removed.
+pub fn refused_session_folders(gone: usize, left: usize) -> String {
+    let folders = |count: usize| match count {
+        1 => "1 empty session folder".to_owned(),
+        _ => format!("{count} empty session folders"),
+    };
+    let mut line = format!(
+        "[capture] The batch was refused, so {} it had made {} removed again",
+        folders(gone),
+        if gone == 1 { "was" } else { "were" },
+    );
+    if left > 0 {
+        line.push_str(&format!("; {} could not be removed", folders(left)));
+    }
+    line
+}
+
 /// One of a batch's folder links beside the game could not be read or
 /// unlinked.
 pub fn cleanup_link_failed(path: impl Display, e: impl Display) -> String {
@@ -79,5 +100,42 @@ pub fn cleanup_link_failed(path: impl Display, e: impl Display) -> String {
 pub fn cleanup_left_real_folder(path: impl Display) -> String {
     format!(
         "[cleanup] Left {path} in place: it is not a folder link Studio made (a real folder, a file or another kind of link), and takes the game wrote there may be in it"
+    )
+}
+
+/// One of the fixed link names a batch needs beside the game
+/// (`dodstudio_session`, `dod_pool_N`) is not a folder link Studio made, so
+/// it is left as it is and the batch stops before the game starts (#2273).
+pub fn batch_link_name_taken(path: impl Display) -> String {
+    format!(
+        "Could not link {path} beside the game: it is not a folder link Studio made (a real folder, a file or another kind of link), and takes the game wrote there may be in it, so Studio leaves it as it is. Move it out of the game's folder and start the batch again"
+    )
+}
+
+/// A folder, file or link has the name of a signal folder Studio watches to
+/// tell that a batch is done, and holds more than the game writes there, so
+/// it is left as it is and the batch stops before the game starts: Studio
+/// would read it as the batch already done (#2273).
+pub fn signal_folder_in_the_way(path: impl Display) -> String {
+    format!(
+        "Could not start the batch: {path} has the name of the folder Studio watches to tell that a batch is done, and it holds more than the game writes there, so Studio leaves it as it is. Move it out of the way and start the batch again"
+    )
+}
+
+/// A signal folder Studio watches to tell that a batch is done could not be
+/// read or deleted before the batch (access denied, a file in it still
+/// open), so the batch stops before the game starts: Studio would read it
+/// as the batch already done (#2273).
+pub fn signal_folder_not_cleared(path: impl Display, e: impl Display) -> String {
+    format!(
+        "Could not start the batch: could not clear {path}, the folder Studio watches to tell that a batch is done: {e}. Close whatever has a file in it open and start the batch again"
+    )
+}
+
+/// A signal folder's name holds more than the game writes there when Studio
+/// clears it, so it is left as it is (#2273).
+pub fn signal_folder_left(path: impl Display) -> String {
+    format!(
+        "[cleanup] Left {path} in place: it has the name of a folder Studio uses to tell that a batch is done, but it holds more than the game writes there (or is a file or a link)"
     )
 }

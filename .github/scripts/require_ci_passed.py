@@ -9,9 +9,10 @@ run of each one, by its exact name and app, on the commit being built.
 
 The commit being built often has no CI of its own:
 
-- stable builds main's `dev` -> `main` merge commit, and CI never runs on a
-  push to main;
-- experimental builds dev's head, whose push CI may still be running.
+- stable builds main's merge commit of the release branch, and CI never runs
+  on a push to main;
+- experimental builds dev's head, whose push CI may still be running, or a
+  release branch's, whose fixes CI ran on in their PRs only.
 
 So the check runs of any commit with the *same tree* count too: the commit's
 parents and the heads of the PRs it came from. The rulesets require a branch

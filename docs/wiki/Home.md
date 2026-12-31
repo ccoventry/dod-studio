@@ -1,7 +1,7 @@
 # DoD Studio
 
 Tooling for **Day of Defeat 1.3** (GoldSrc) demo files: match analytics from
-demos, and batch-recording highlight clips by driving the game with
+demos, and batch-capturing highlight clips by driving the game with
 [HLAE](https://www.advancedfx.org/).
 
 This wiki is built from reviewed files in the
@@ -11,8 +11,15 @@ directly are overwritten by the next sync.
 
 ## Pages
 
+- **[Guide](Guide)** — from a folder of demos to a finished clip, and what each
+  page of DoD Studio is for.
 - **[Commands](Commands)** — every `ds_*` console variable and command
   the DoD Studio hook DLL adds to the game, with defaults and what each does.
+  Each has its own page, in sections like HUD, spectating and demo playback.
+- **[Commands A to Z](Commands-A-to-Z)** — all of them on one page, to look one
+  up by name.
+- **[Hide parts of the HUD](Hide-parts-of-the-HUD)** — chat, icons, messages and
+  the rest, with the game's own settings and DoD Studio's.
 
 ## Before you start
 
@@ -35,7 +42,7 @@ holds, is under
   every way the game gets started, and what keeps each one away from
   VAC-secured servers.
 - [Console commands](https://github.com/ccoventry/dod-studio/blob/main/docs/dodstudio_commands.md) —
-  the source of the Commands page here.
+  how each command works inside the game, for developers.
 - [The hook DLL](https://github.com/ccoventry/dod-studio/blob/main/goldsrc-hooks/README.md) —
   what each in-game module does, and how to build and test it.
 - [Docs index](https://github.com/ccoventry/dod-studio/blob/main/docs/README.md) —

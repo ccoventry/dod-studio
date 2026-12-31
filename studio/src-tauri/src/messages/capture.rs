@@ -1,10 +1,12 @@
 // messages/capture.rs
 // Activity-log lines and status texts of the capture batch's Tauri layer
-// (`capture_manager.rs`, `capture_room_manager.rs`): the take check after a
+// (`capture_manager.rs`, `capture_batch_cmd.rs`, `capture_guards.rs`,
+// `capture_room_manager.rs`): the take check after a
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
 use native::hlcr::take_length::{MeasuredAgainst, ShortTake};
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -16,6 +18,31 @@ pub fn take_verify_settings_not_recorded(folder: impl Display, err: impl Display
     )
 }
 
+/// How many of a batch's commands the activity log names.
+const COMMANDS_NAMED: usize = 20;
+
+/// "2 Initial Commands (`cl_showfps 1`, `mirv_fov 90`)", the value of any
+/// password hidden (#1955), one in a comment or after `echo` too.
+fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let count = commands.len();
+    let mut named: Vec<String> = commands
+        .take(COMMANDS_NAMED)
+        .map(|c| native::game_config::command_mask::masked(c))
+        .map(|c| native::problem_report::console_secrets::hide_console_passwords(&c))
+        .map(|c| format!("`{c}`"))
+        .collect();
+    if count > COMMANDS_NAMED {
+        named.push(format!("and {} more", count - COMMANDS_NAMED));
+    }
+    let list = if named.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", named.join(", "))
+    };
+    let word = plural(count, "Command", "Commands");
+    format!("{count} {kind} {word}{list}")
+}
+
 /// The settings a batch records beside each of its takes (part of #1085).
 pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) -> String {
     let hook = if s.hook.is_empty() {
@@ -24,15 +51,15 @@ pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) 
         s.hook.as_str()
     };
     format!(
-        "[capture] Each take records the settings it was captured with: {mode} {width}x{height} at {fps} fps, FOV {fov}, {install}, hook DLL {hook}, {lines} Initial Commands, {commands} Scheduled Commands, {before} s before and {after} s after. Hash {hash}.",
+        "[capture] Each take records the settings it was captured with: {mode} {width}x{height} at {fps} fps, FOV {fov}, {install}, hook DLL {hook}, {lines}, {commands}, {before} s before and {after} s after. Hash {hash}.",
         mode = s.mode,
         width = s.width,
         height = s.height,
         fps = s.fps,
         fov = s.fov,
         install = s.install,
-        lines = s.lines.len(),
-        commands = s.commands.len(),
+        lines = commands_named("Initial", s.lines.iter().map(String::as_str)),
+        commands = commands_named("Scheduled", s.commands.iter().map(|c| c.command.as_str())),
         before = s.before,
         after = s.after,
         hash = s.hash,
@@ -79,14 +106,17 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
 /// The clips a batch that ended early never got to (#1434): not missing.
 pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) -> String {
     format!(
-        "[take-verify] {count} of {total} clip(s) not reached ({why}): no take expected, not counted as missing."
+        "[take-verify] {count} of {} not reached ({why}): no take expected, not counted as missing.",
+        counted(total, "clip", "clips")
     )
 }
 
 /// The clips of a demo the game's batch skipped, and why (#2025).
 pub fn take_verify_demo_skipped(count: usize, demo: &str, why: &str) -> String {
     format!(
-        "[take-verify] {count} clip(s) of {demo} have no take: the game skipped the demo ({why})."
+        "[take-verify] {} of {demo} {} no take: the game skipped the demo ({why}).",
+        counted(count, "clip", "clips"),
+        plural(count, "has", "have")
     )
 }
 
@@ -166,7 +196,8 @@ pub fn take_verify_session_summary(
     renderable: usize,
 ) -> String {
     format!(
-        "[take-verify] session {session_id}: {captured}/{total} takes on disk or rendered while capturing, {renderable} renderable or rendered"
+        "[take-verify] session {session_id}: {captured}/{total} {} on disk or rendered while capturing, {renderable} renderable or rendered",
+        plural(total, "take", "takes")
     )
 }
 
@@ -180,7 +211,17 @@ pub fn take_verify_block_line(
     format!("[take-verify] {take_key} captured={captured} renderable={renderable} at {folder}")
 }
 
-// ── capture_manager.rs: batch start-up ───────────────────────────────────
+// ── capture_batch_cmd.rs, capture_guards.rs, capture_manager.rs: start-up ─
+
+/// The user pressed Cancel on a capture batch.
+pub fn cancel_requested(is_running: bool) -> String {
+    format!("[capture] Cancel requested (is_running={is_running})")
+}
+
+/// A batch refused before it started, with the error the user is shown.
+pub fn batch_refused(why: &str) -> String {
+    format!("**Capture batch refused:** {why}")
+}
 
 /// A `[capture]` line carrying an error that stopped the batch.
 pub fn capture_error_line(err: impl Display) -> String {
@@ -204,6 +245,41 @@ pub const STATUS_CANCELLED: &str = "Cancelled";
 pub fn batch_not_started_line(status: impl Display) -> String {
     format!("⚠️ **Batch not started** — {status}")
 }
+
+/// Every capture batch needs DoD Studio's hook DLL, and none was found
+/// (`capture_guards::require_hook_dll`). `file` and `folder` name where it
+/// was looked for. `dev_build` (a build made from the source tree, which
+/// uses Configuration's override) picks the fix: build the DLL there,
+/// reinstall otherwise.
+pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    hook_dll_missing_for(
+        "DoD Studio doesn't capture without it: clips would miss its fixes to the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
+
+/// A missing hook DLL's text for any feature that needs it: where it was
+/// looked for, `needs` (what goes without it) and the fix for the kind of
+/// build, so Start Capture Batch, Watch in Game and Launch Preview say the
+/// same thing about the same file.
+pub fn hook_dll_missing_for(
+    needs: impl Display,
+    file: impl Display,
+    folder: impl Display,
+    dev_build: bool,
+) -> String {
+    let fix = if dev_build {
+        "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+    } else {
+        "Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it from your antivirus's quarantine."
+    };
+    format!("DoD Studio's hook DLL, {file}, isn't in {folder}, and {needs}. {fix}")
+}
+
+/// The folder `hook_dll_missing` names when Studio can't tell its own.
+pub const HOOK_DLL_FOLDER_UNKNOWN: &str = "DoD Studio's install folder";
 
 /// A seeking batch fell back to patching the demos.
 pub fn batch_patched_instead_of_seeking(why: impl Display) -> String {
@@ -245,7 +321,8 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
         format!("up to {renders} renders at a time")
     };
     format!(
-        "[render-while-capturing] on for {clips} clip(s): each take renders once recorded, {at_once}{tail}"
+        "[render-while-capturing] on for {}: each take renders once recorded, {at_once}{tail}",
+        counted(clips, "clip", "clips")
     )
 }
 
@@ -357,7 +434,8 @@ pub fn room_clip_no_drive(
 /// all recorded to other drives, #1489) were removed.
 pub fn room_unused_session_folders(count: usize) -> String {
     format!(
-        "[render-while-capturing] Removed {count} empty session folder(s) the batch left on its capture drives."
+        "[render-while-capturing] Removed {count} empty session {} the batch left on its capture drives.",
+        plural(count, "folder", "folders")
     )
 }
 
@@ -428,7 +506,7 @@ pub fn room_hold_short_before_kept(short: impl Display) -> String {
 /// A clip never settled into a take.
 pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; left for after the batch"
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; any take there is left for the Render tab"
     )
 }
 
@@ -458,6 +536,18 @@ pub fn room_clip_stopped_early(clip: usize, folder: impl Display, short: &ShortT
 pub fn room_clip_recorded(clip: usize, size: impl Display) -> String {
     format!("[render-while-capturing] Clip {clip} recorded ({size}); queueing its render")
 }
+
+/// "Stop after this clip" was pressed. `running`: a batch was there to stop;
+/// `held`: it holds between two clips, so it ends without another one.
+pub fn stop_after_clip_asked(running: bool, held: bool) -> String {
+    format!("[capture] Stop after this clip requested (is_running={running}, held={held})")
+}
+
+pub const STOP_AFTER_CLIP_HELD: &str =
+    "[capture] The game is holding between two clips; ending the batch here, as asked";
+
+pub const STOP_AFTER_CLIP_WAS_LAST: &str =
+    "[capture] That was the batch's last clip, so nothing is left to stop; going on to its end";
 
 pub const ROOM_BATCH_HOLDING: &str = "[render-while-capturing] The batch is holding between clips";
 
@@ -627,6 +717,14 @@ pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     )
 }
 
+/// What a hold that gives up adds about the partial takes on its drive.
+pub fn room_partial_takes_note(size: impl Display, count: usize) -> String {
+    format!(
+        " ({size} of the drive is {} kept for you to check, which Studio never deletes)",
+        counted(count, "partial take", "partial takes")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,6 +736,37 @@ mod tests {
         assert_eq!(
             take_verify_recorded_across_freeze("k", 80.2),
             "⚠️ [take-verify] k was recorded across a freeze of about 80 s: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it."
+        );
+    }
+
+    #[test]
+    fn a_batch_names_the_commands_it_ran_without_a_password() {
+        let mut settings = native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["cl_showfps 1".into(), "rcon_password hunter2".into()],
+            ..Default::default()
+        };
+        let line = take_settings_recorded(&settings);
+        assert!(
+            line.contains(
+                ", 2 Initial Commands (`cl_showfps 1`, `rcon_password <hidden>`), 0 Scheduled Commands, "
+            ),
+            "{line}"
+        );
+        settings.lines = vec![
+            "cl_showfps 1 // rcon_password hunter2".into(),
+            "echo rcon_password hunter2".into(),
+        ];
+        let line = take_settings_recorded(&settings);
+        assert!(!line.contains("hunter2"), "{line}");
+        settings.lines = (0..22).map(|i| format!("echo {i}")).collect();
+        let line = take_settings_recorded(&settings);
+        assert!(line.contains("22 Initial Commands (`echo 0`, "), "{line}");
+        assert!(line.contains("`echo 19`, and 2 more), "), "{line}");
+        settings.lines = vec!["cl_showfps 1".into()];
+        let line = take_settings_recorded(&settings);
+        assert!(
+            line.contains(", 1 Initial Command (`cl_showfps 1`), "),
+            "{line}"
         );
     }
 
@@ -667,7 +796,7 @@ mod tests {
         );
         assert_eq!(
             take_verify_not_reached(165, 340, "the batch was cancelled"),
-            "[take-verify] 165 of 340 clip(s) not reached (the batch was cancelled): no take expected, not counted as missing."
+            "[take-verify] 165 of 340 clips not reached (the batch was cancelled): no take expected, not counted as missing."
         );
         use native::capture_engine::clip_verdict::{ClipFailure, ShortClip};
         assert_eq!(
@@ -770,5 +899,49 @@ mod tests {
                 .starts_with("None of the batch's 4 clips has a planned size, so")
         );
         assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
+    }
+
+    /// A batch without the hook DLL names the file, the folder and the fix
+    /// for the kind of build.
+    #[test]
+    fn the_missing_hook_dll_refusal_names_the_file_the_folder_and_the_fix() {
+        let installed = hook_dll_missing(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert_eq!(
+            installed,
+            "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and DoD Studio doesn't capture without it: clips would miss its fixes to the game. Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it from your antivirus's quarantine."
+        );
+        let dev = hook_dll_missing("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(dev.contains("isn't in D:/repo/target"));
+        assert!(dev.ends_with(
+            "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+        ));
+    }
+
+    #[test]
+    fn cancel_and_refusal_lines_keep_their_wording() {
+        assert_eq!(
+            cancel_requested(true),
+            "[capture] Cancel requested (is_running=true)"
+        );
+        assert_eq!(
+            batch_refused("no room"),
+            "**Capture batch refused:** no room"
+        );
+    }
+
+    #[test]
+    fn the_partial_takes_note_counts_them() {
+        assert_eq!(
+            room_partial_takes_note("3.0 GB", 1),
+            " (3.0 GB of the drive is 1 partial take kept for you to check, which Studio never deletes)"
+        );
+        assert_eq!(
+            room_partial_takes_note("3.0 GB", 2),
+            " (3.0 GB of the drive is 2 partial takes kept for you to check, which Studio never deletes)"
+        );
     }
 }

@@ -1,0 +1,635 @@
+/* pop_ups.css: the new look's windows: the questions (themed_confirm.js), the app's
+   own windows (`.modal`), the messages in the corner (toast.js) and the small menus and
+   hints. The elements are today's, so every rule is under `html.new-ui` and none applies
+   while the look is off (new_ui_css.test.js). Its colours are tokens.css's.
+   `!important` beats an inline style in index.html or a module, and stands only where
+   there is one. */
+
+/* ── The box ──────────────────────────────────────────────────────────────── */
+
+html.new-ui .modal {
+  scrollbar-color: var(--text-dim) transparent;
+}
+
+html.new-ui .modal > .modal-content {
+  scroll-padding-block: 24px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 24px 60px var(--shade-50);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+html.new-ui .modal > .modal-content[style] {
+  padding: 24px !important;
+}
+
+html.new-ui :is(#analyzer-choice-modal .analyzer-choice-content, #moved-demos-modal .moved-demos-content) {
+  padding: 24px;
+}
+
+/* In a window too low for all of it, the box scrolls behind its last buttons, which
+   stay on screen; its room at the bottom is theirs, so nothing shows below them. */
+html.new-ui .modal > .find-by-player[style] {
+  padding-bottom: 0 !important;
+  overflow: hidden auto;
+  scroll-padding-block: 24px 76px;
+}
+
+@media (max-height: 760px) {
+  html.new-ui .modal > .find-by-player > :is(.find-by-player-grid, .find-by-player-kinds, .find-by-player-actions) {
+    margin-block: 4px;
+  }
+
+  /* What was found comes before the line that explains its bands, and a few rows of it
+     show at a time. */
+  html.new-ui .modal > .find-by-player > .find-by-player-table-wrap {
+    order: 1;
+    min-height: 180px;
+  }
+
+  html.new-ui .modal > .find-by-player > .find-by-player-match-legend {
+    order: 2;
+  }
+
+  html.new-ui .modal > .find-by-player > .find-by-player-footer {
+    order: 3;
+  }
+}
+
+html.new-ui .modal > .find-by-player > .find-by-player-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 -4px;
+  padding: 12px 4px 24px;
+  background: var(--panel);
+}
+
+html.new-ui .modal > .modal-content h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+/* A section's name inside a window. */
+html.new-ui .modal > .modal-content h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+/* What a window asks or says, right under its name. */
+html.new-ui .modal > .modal-content > p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* The values are the running game's: said in green, as today. */
+html.new-ui .modal > .modal-content > .setting-values-live {
+  color: var(--on);
+}
+
+/* The lines that only explain, beside what the window is for. */
+html.new-ui .modal > .modal-content :is(.status-text, .combine-hint, .combine-plan, .rescan-recent-total, .rescan-recent-step, .setup-muted, .analyzer-choice-note, .setting-values-notes) {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ── Buttons, boxes to type in and ticks ──────────────────────────────────── */
+
+html.new-ui .modal .modal-content button {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* One filled button a window: the answer it is for. The others are outlines, red for
+   one that throws work away. */
+html.new-ui .modal .modal-content button:not(.primary-btn) {
+  background: transparent;
+}
+
+html.new-ui .modal .modal-content button:not(.primary-btn):hover:not(:disabled) {
+  background: var(--panel-raised);
+}
+
+/* A report that is ready has Send now for its answer, so the button that got it
+   ready is an outline while it is there. */
+html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text);
+}
+
+html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn:disabled {
+  color: var(--text-faint);
+}
+
+/* The update window's answer, which today's look has as a plain button: Download & Install,
+   or Restart once that shows. A check after a download can bring both. */
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn) {
+  border-color: var(--button);
+  background: var(--button);
+  color: var(--button-ink);
+}
+
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):hover:not(:disabled) {
+  border-color: var(--button-line);
+  background: var(--button-hover);
+}
+
+html.new-ui #update-modal :is(#download-install-update-btn:not(:has(+ #restart-to-apply-btn:not([style*="none"]))), #restart-to-apply-btn):disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+html.new-ui .modal .info-icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A cell that says more to the keyboard and the mouse (Find by Player's Type). */
+html.new-ui .modal .modal-content td[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The Update window's notes scroll, and would cut a ring drawn around their "more". */
+html.new-ui .modal .modal-content .update-modal-notes summary:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A part that scrolls cuts what is drawn past its edge: room for that ring on every
+   side, the sides' taken from the box's own. The scroll padding keeps as much when the
+   keyboard scrolls to a control, and more under a table's header, which stays put. */
+html.new-ui .modal .modal-content :is(.queue-attention-body, .find-by-player-folders) {
+  margin-inline: -4px;
+  padding: 4px;
+  scroll-padding-block: 4px;
+}
+
+html.new-ui .modal .modal-content .find-by-player-folders {
+  margin-block: 0;
+  max-height: 92px;
+}
+
+@media (max-height: 760px) {
+  html.new-ui .modal .modal-content .find-by-player-folders {
+    max-height: 64px;
+  }
+}
+
+html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
+  margin-left: -4px;
+  padding: 4px 6px 4px 4px;
+  scroll-padding-block: 4px;
+}
+
+html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list) {
+  scroll-padding-block: 9px;
+}
+
+html.new-ui .modal .modal-content :is(.table-wrapper, .queue-attention-table-wrap) {
+  scroll-padding-block: 48px 9px;
+}
+
+/* Its files, and what is in a ready report, can have long names. */
+html.new-ui .report-scroll {
+  overflow-wrap: break-word;
+}
+
+/* The small ones inside a list's row. */
+html.new-ui .modal .modal-content :is(.combine-row, .rescan-recent-row, .find-by-player-folders, .teams-also, .report-file, .report-waiting-list, td) button {
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+html.new-ui .modal .modal-content :is(input[type="text"], input[type="number"], input[type="search"], select) {
+  height: 34px;
+  padding-left: 10px;
+  border-color: var(--line);
+  border-radius: 9px;
+  background-color: var(--bg-input);
+  color-scheme: dark;
+  font-size: 13px;
+}
+
+html.new-ui .modal .modal-content td :is(input[type="text"], select) {
+  height: 30px;
+  border-radius: 7px;
+}
+
+html.new-ui .modal .modal-content textarea {
+  padding: 8px 10px;
+  border-color: var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+/* Level with the words beside it. */
+html.new-ui .modal .modal-content :is(input[type="checkbox"], input[type="radio"]) {
+  flex: none;
+  vertical-align: -2px;
+}
+
+html.new-ui .moved-demos-row > input[type="checkbox"] {
+  margin-top: 3px;
+}
+
+/* ── Lists and tables ─────────────────────────────────────────────────────── */
+
+/* A window's list: one quiet panel, a line between its rows. */
+html.new-ui :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list, .report-files) {
+  gap: 0 !important;
+  margin: 12px 0 !important;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-input);
+}
+
+html.new-ui :is(.rescan-recent-list, .combine-list, .report-files):empty {
+  display: none;
+}
+
+html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file) {
+  padding: 9px 12px;
+  border-bottom: 0;
+}
+
+html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file) + * {
+  border-top: 1px solid var(--line);
+}
+
+/* All of them: over the list, level with its rows' ticks. */
+html.new-ui .moved-demos-all {
+  margin: 12px 0 -4px;
+  padding: 0 13px;
+}
+
+/* The order is the point of this list, so its rows are numbered. */
+html.new-ui .combine-list {
+  padding: 0;
+  counter-reset: clip;
+}
+
+html.new-ui .combine-row::before {
+  counter-increment: clip;
+  content: counter(clip);
+  min-width: 18px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+html.new-ui .combine-empty {
+  padding: 14px 12px;
+  font-style: normal;
+}
+
+html.new-ui .modal .modal-content :is(.table-wrapper, .setting-values-table-wrap) {
+  border-color: var(--line);
+  border-radius: 10px;
+  background: var(--bg-input);
+}
+
+html.new-ui .modal .modal-content table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+/* The id only so the rule wins over that table's own (styles.css). */
+html.new-ui .modal .modal-content :is(th, #find-by-player-table th) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-input);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+html.new-ui .modal .modal-content :is(th, td):not(.table-empty, .queue-attention-x) {
+  text-align: left;
+}
+
+html.new-ui .modal .modal-content :is(td, #find-by-player-table td) {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-faint);
+  font-size: 13px;
+}
+
+html.new-ui .modal .modal-content :is(tr, #find-by-player-table tr):last-child > td {
+  border-bottom: 0;
+}
+
+/* Its columns have set widths (styles.css): a tick, and a length over an hour, need
+   this much of them. */
+html.new-ui .modal .modal-content #find-by-player-table :is(th, td) {
+  padding-inline: 8px;
+}
+
+html.new-ui .modal .modal-content #find-by-player-table :is(th, td):first-child {
+  padding-inline: 6px;
+  text-overflow: clip;
+}
+
+html.new-ui #find-by-player-table th:nth-child(4) {
+  width: 72px;
+}
+
+/* A small window: the file's name needs the room more than the map's and the player's. */
+@media (max-width: 900px) {
+  html.new-ui #find-by-player-table th:nth-child(3) {
+    width: 112px;
+  }
+
+  html.new-ui #find-by-player-table th:nth-child(4) {
+    width: 66px;
+  }
+
+  html.new-ui #find-by-player-table th:nth-child(5) {
+    width: 92px;
+  }
+}
+
+/* ── One window at a time ─────────────────────────────────────────────────── */
+
+/* A question's other answers: each on a line of its own, easy to tell apart. */
+html.new-ui #themed-confirm-choices {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+html.new-ui .modal #themed-confirm-choices button {
+  min-height: 38px;
+  text-align: left;
+}
+
+/* The game is already open: a question, not an alarm. */
+html.new-ui #process-modal-body {
+  color: var(--text-secondary) !important;
+  font-weight: 400 !important;
+}
+
+html.new-ui .modal .modal-content .analyzer-choice-demo {
+  flex: none;
+  padding: 9px 12px;
+  border-color: var(--line);
+}
+
+/* As wide as its list, which scrolls and would cut a ring drawn around it. */
+html.new-ui .modal .modal-content .analyzer-choice-demo:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Both mean to be this wide; today `.modal-content` comes later and wins. */
+html.new-ui .modal > :is(.rescan-recent-content, .local-copies-content) {
+  max-width: 560px;
+}
+
+html.new-ui :is(.analyzer-choice-name, .moved-demos-name, .rescan-recent-name, .whats-new-version-name) {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+html.new-ui :is(.analyzer-choice-folder, .moved-demos-folder, .local-copies-size, .rescan-recent-detail, .report-file-what) {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+html.new-ui .movie-copy-content > .setup-footer {
+  padding-top: 8px;
+  border-top: 0;
+}
+
+html.new-ui .modal .setup-note {
+  border-radius: 9px;
+  background: var(--bg-input);
+  font-size: 13px;
+}
+
+/* Needs attention: the window is the warning, so the maps part is one more section. */
+html.new-ui .queue-attention-window #map-warning-banner {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+}
+
+html.new-ui .queue-attention-window #map-warning-banner strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+html.new-ui .take-sheet-grid img {
+  border-color: var(--line);
+  border-radius: 8px;
+}
+
+html.new-ui #render-error-log-body {
+  border-color: var(--line) !important;
+  border-radius: 10px !important;
+  background: var(--bg-input) !important;
+  padding: 12px !important;
+  font-size: 12px;
+}
+
+html.new-ui .setting-values-source {
+  font-weight: 600;
+}
+
+html.new-ui .report-choice legend,
+html.new-ui .report-label {
+  margin: 8px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+html.new-ui .report-privacy {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-input);
+  font-size: 13px;
+}
+
+html.new-ui .report-ready {
+  border-color: var(--line);
+  border-radius: 10px;
+}
+
+html.new-ui .whats-new-version > summary {
+  padding: 9px 0;
+  border-color: var(--line);
+}
+
+html.new-ui :is(#about-modal, #whats-new-modal, #update-modal) a {
+  color: var(--text-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ── Messages in the corner ───────────────────────────────────────────────── */
+
+/* A dark card with a dot for what kind it is, in place of a filled block of colour;
+   toast.js sets its look inline. */
+html.new-ui .toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 40px));
+  padding: 11px 14px !important;
+  border: 1px solid var(--line);
+  border-radius: 12px !important;
+  background: var(--panel-raised) !important;
+  box-shadow: 0 10px 30px var(--shade-50) !important;
+  color: var(--text-strong) !important;
+  font-family: inherit !important;
+  font-size: 13.5px !important;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+html.new-ui .toast::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-rendered);
+}
+
+html.new-ui .toast-success::before {
+  background: var(--on);
+}
+
+html.new-ui .toast-warning::before {
+  background: var(--status-pending);
+}
+
+html.new-ui .toast-error::before {
+  background: var(--danger-hot);
+}
+
+/* Something failed: its edge says so too. */
+html.new-ui .toast-error {
+  border-color: var(--danger-hot);
+}
+
+html.new-ui .toast button {
+  flex: none;
+  min-height: 28px;
+  margin-left: 0 !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--border-accent) !important;
+  border-radius: 8px !important;
+  font-size: 13px !important;
+  font-weight: 600;
+}
+
+/* The buttons stand at the card's right-hand end, the first one after a gap. */
+html.new-ui .toast button:first-of-type {
+  margin-left: auto !important;
+}
+
+html.new-ui .toast .toast-close {
+  padding: 0 6px !important;
+  border-color: transparent !important;
+  color: var(--muted) !important;
+  font-size: 16px !important;
+}
+
+html.new-ui .toast button:hover {
+  background: var(--surface-hover) !important;
+}
+
+html.new-ui .toast button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A map file's download, bottom left (missing_wads.js): the same card. */
+html.new-ui #wad-download-status {
+  padding: 11px 14px !important;
+  border-color: var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--panel-raised) !important;
+  box-shadow: 0 10px 30px var(--shade-50);
+  color: var(--text-strong) !important;
+  font-size: 13.5px !important;
+}
+
+html.new-ui #wad-download-status button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-accent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+html.new-ui #wad-download-status button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+html.new-ui #wad-download-status button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ── Small menus and hints ────────────────────────────────────────────────── */
+
+html.new-ui :is(.context-menu, .menu-submenu-panel, .search-select-panel, .command-suggest, #file-dialog-notice) {
+  border-color: var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px var(--shade-50);
+}
+
+html.new-ui .context-menu-item {
+  padding: 7px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+html.new-ui :is(.context-menu-item:hover, .context-menu-item.active, .search-select-option.active) {
+  background: var(--panel-raised);
+}
+
+html.new-ui .context-menu-item.dimmed:hover {
+  background: transparent;
+}
+
+html.new-ui .info-tooltip {
+  padding: 8px 11px;
+  border-color: var(--border-accent);
+  border-radius: 9px;
+  background: var(--panel-raised);
+  font-size: 12.5px;
+}

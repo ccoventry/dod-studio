@@ -105,6 +105,7 @@ mod tests {
             capture_mode: mode.into(),
             agr_fps: 0,
             streak_uids: vec![],
+            one_alone: false,
             streak_sources: vec![],
             project_path: None,
             settings: None,
@@ -132,6 +133,7 @@ mod tests {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         })
     }
 

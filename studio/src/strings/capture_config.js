@@ -134,7 +134,7 @@ export const CAPTURE_CONFIG_STRINGS = {
         `Connected — OBS ${obsVersion} (obs-websocket ${websocketVersion})`,
     // Read-only — DoD Studio always targets its own fixed profile/scene, there
     // is nothing here for the user to change.
-    obsUsingSummary: (profile, scene) => `Using OBS profile "${profile}", scene "${scene}"`,
+    obsUsingSummary: (profile, scene) => `Records with OBS profile "${profile}", scene "${scene}"`,
     obsCanvasSummary: (canvas, output, fps) => `Canvas ${canvas}, output ${output} @ ${Math.round(fps)} fps`,
     obsRecordingToSummary: (directory) => `Recording to ${directory}`,
     obsMissingRequests: (requests) => `This OBS is missing: ${requests.join(', ')} — capture cannot run.`,
@@ -157,7 +157,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OBS_ENABLE_HINT:
         'OBS 28+: enable this under Tools → WebSocket Server Settings (the checkbox, not the Connect Info panel).',
     OBS_PROVISION_HINT:
-        'DoD Studio manages its own OBS profile/scene ([DoD-Studio]) — your own setup is never touched.',
+        'DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.',
     // ── Orphaned recording left by a previous run ───────────────────────────
     OBS_ORPHAN_TITLE: 'OBS is still recording',
     obsOrphanPrompt: (directory) =>
@@ -648,9 +648,10 @@ export const CAPTURE_CONFIG_STRINGS = {
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
     // #555: the hook's console names went from dodstudio_ to ds_; #1819
-    // renamed ds_hud_hide_hints and #1847 ds_view_use_cl_bob. The ds_ ones
-    // still work but are deprecated (#1877), except the MEANING_CHANGED rows
-    // of goldsrc-hooks/src/old_names.rs, which this text names (a test checks).
+    // renamed ds_hud_hide_hints, #1847 ds_view_use_cl_bob and #2511
+    // ds_hud_hide_voice_menus. The ds_ ones still work but are deprecated
+    // (#1877), except the MEANING_CHANGED rows of goldsrc-hooks/src/old_names.rs,
+    // which this text names (a test checks).
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
     RENAMED_ADVICE:
       "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The dodstudio_ names do nothing in the game any more. The ds_ names renamed since still work for now but are deprecated: they set the new name and say so in the console. The exception is ds_hud_hide_hints, which sets nothing, because its new name only hides the MG reload prompt. Change these lines to the new name. DoD Studio never changes your config files.",

@@ -3,6 +3,7 @@
 //! ones as their reasons say), and skip otherwise.
 
 use super::*;
+use crate::hlcr::config::RenderColours;
 use std::path::PathBuf;
 
 fn config(codec: RenderCodec, custom: &str) -> RenderConfig {
@@ -13,11 +14,13 @@ fn config(codec: RenderCodec, custom: &str) -> RenderConfig {
         fps: 300,
         target_codec: codec,
         custom_codec_args: custom.to_string(),
+        colours: RenderColours::Untagged,
         max_concurrent_renders: 1,
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     }
 }
 
@@ -130,7 +133,10 @@ fn each_codec_has_its_encoder_and_container() {
         ),
         (HuffYuv, "-c:v huffyuv -pix_fmt yuv422p .avi"),
         (Uncompressed, "-c:v rawvideo -pix_fmt yuyv422 .avi"),
-        (UncompressedRgb, "-c:v rawvideo -pix_fmt bgr24 .avi"),
+        (
+            UncompressedRgb,
+            "-c:v rawvideo -pix_fmt bgr24 -flipped_raw_rgb 1 .avi",
+        ),
     ];
     for (codec, expected) in cases {
         assert_eq!(encode_line(false, codec, ""), expected, "{codec:?}");
@@ -306,11 +312,16 @@ fn threads_are_shared_between_concurrent_renders() {
 #[test]
 fn each_take_shape_has_its_inputs() {
     let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
-    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1[hud] -map [hud] -map 2:a";
     let cases = [
         (
             clip(ClipType::Single, "all", Some("sound.wav"), None, None),
             format!("{bmp_in} all/%05d.bmp -i sound.wav"),
+        ),
+        // FFmpeg reads a lone `%` as part of the number.
+        (
+            clip(ClipType::Single, "100% hud", Some("sound.wav"), None, None),
+            format!("{bmp_in} 100%% hud/%05d.bmp -i sound.wav"),
         ),
         (
             clip(
@@ -353,7 +364,7 @@ fn each_take_shape_has_its_inputs() {
         ),
     ];
     for (clip, expected) in cases {
-        assert_eq!(input_args(&clip, 30).join(" "), expected, "{clip:?}");
+        assert_eq!(input_args(&clip, 30, None).join(" "), expected, "{clip:?}");
     }
 }
 
@@ -388,7 +399,7 @@ fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
     let track = "-f lavfi -i anullsrc=r=22050:cl=stereo";
     let seq_track = format!("-t 1.333 {track}");
     let video_track = format!("-t 1.167 {track}");
-    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1[hud] -map [hud] -map 2:a";
     let cases = [
         (
             no_sound(clip(ClipType::Single, "all", None, None, None)),
@@ -438,7 +449,7 @@ fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
         ),
     ];
     for (clip, expected) in cases {
-        assert_eq!(input_args(&clip, 30).join(" "), expected, "{clip:?}");
+        assert_eq!(input_args(&clip, 30, None).join(" "), expected, "{clip:?}");
     }
 }
 
@@ -525,6 +536,7 @@ fn a_take_with_no_sound_renders_with_a_silent_track_in_a_real_ffmpeg() {
         let args = FfmpegArgs {
             clip,
             fps: 30,
+            picture_filter: None,
             encode: &encode,
             threads: 2,
             out_file: &out_file,
@@ -574,6 +586,7 @@ fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
     let args = FfmpegArgs {
         clip: &clip,
         fps: 30,
+        picture_filter: None,
         encode: &encode,
         threads: 8,
         out_file: &out_file,
@@ -588,6 +601,69 @@ fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
     assert_eq!(args, expected);
 }
 
+/// The picture's filter goes in after the inputs and before the encoder, so
+/// a Custom render's own arguments still come after it (#1680).
+#[test]
+fn a_picture_filter_goes_between_the_inputs_and_the_encoder() {
+    let clip = clip(
+        ClipType::Single,
+        "all",
+        Some("sound.wav"),
+        Some("video.avi"),
+        None,
+    );
+    let config = config(RenderCodec::H264Software, "");
+    let encode = encode_settings(false, &config).unwrap();
+    let args = FfmpegArgs {
+        clip: &clip,
+        fps: 30,
+        picture_filter: Some("null"),
+        encode: &encode,
+        threads: 8,
+        out_file: Path::new("clip.mp4"),
+        tags: FileTags::default(),
+    }
+    .to_args();
+    let line = args.join(" ");
+    assert!(
+        line.contains(" -i all/video.avi -i sound.wav -vf null -c:v libx264 "),
+        "{line}"
+    );
+}
+
+/// FFmpeg refuses a `-vf` beside the HUD pair's `-filter_complex`, so the
+/// filter follows the merge there (#2128).
+#[test]
+fn a_hud_takes_filter_goes_after_the_alpha_merge() {
+    let clip = clip(
+        ClipType::HudOnly,
+        "hudcolor",
+        Some("sound.wav"),
+        Some("video.avi"),
+        Some("hudalpha"),
+    );
+    let config = config(RenderCodec::H264Software, "");
+    let encode = encode_settings(true, &config).unwrap();
+    let args = FfmpegArgs {
+        clip: &clip,
+        fps: 30,
+        picture_filter: Some("null"),
+        encode: &encode,
+        threads: 8,
+        out_file: Path::new("clip.mov"),
+        tags: FileTags::default(),
+    }
+    .to_args();
+    let line = args.join(" ");
+    assert!(
+        line.contains(
+            ";[0:v][alpha]alphamerge=shortest=1,null[hud] -map [hud] -map 2:a -c:v prores_ks"
+        ),
+        "{line}"
+    );
+    assert!(!line.contains("-vf"), "{line}");
+}
+
 #[test]
 fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
     let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
@@ -597,12 +673,14 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
     let args = FfmpegArgs {
         clip: &clip,
         fps: 30,
+        picture_filter: None,
         encode: &encode,
         threads: 8,
         out_file: &out_file,
         tags: FileTags {
             clip: Some("v1/s/t/1/all"),
             kills: Some("v1/9.000/4.510,hs,K98"),
+            colours: None,
         },
     }
     .to_args();
@@ -671,10 +749,10 @@ fn a_hud_take_renders_with_a_yuv_or_an_rgb_alpha_video() {
     // turn "before" into a copy of "now".
     const OLD_GRAPH: &str = "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]";
     let args_with = |old_graph: bool| {
-        let mut args: Vec<String> = input_args(&hud, 30)
+        let mut args: Vec<String> = input_args(&hud, 30, None)
             .into_iter()
             .map(|a| {
-                if old_graph && a == HUD_ALPHA_MERGE_TO_HUD {
+                if old_graph && a == hud_graph(None) + "[hud]" {
                     OLD_GRAPH.to_string()
                 } else {
                     a
@@ -735,10 +813,28 @@ fn only_mov_and_mp4_get_the_movflags() {
     let tags = FileTags {
         clip: Some("t"),
         kills: None,
+        colours: None,
     };
     assert_eq!(tag_args(tags, ".mp4").len(), 4);
     assert_eq!(tag_args(tags, ".mkv"), ["-metadata", "dodstudio_clip=t"]);
     assert_eq!(tag_args(tags, ".avi").len(), 2);
+}
+
+/// An AVI has no field for its colours, so a comment says them (#2128); the
+/// other containers' own tags do.
+#[test]
+fn only_an_avi_gets_its_colours_as_a_comment() {
+    let tags = FileTags {
+        colours: Some("BT.709 colours"),
+        ..FileTags::default()
+    };
+    assert_eq!(
+        tag_args(tags, ".avi"),
+        ["-metadata", "comment=BT.709 colours"]
+    );
+    for other in [".mov", ".mp4", ".mkv"] {
+        assert!(tag_args(tags, other).is_empty(), "{other}");
+    }
 }
 
 #[test]
@@ -750,9 +846,9 @@ fn a_render_with_no_tags_gets_no_metadata_options() {
 /// reader from each codec's container (#1442): ProRes and the HUD pass
 /// (MOV), H.264 (MP4).
 #[test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
-    let ffmpeg = std::env::var("DOD_FFMPEG").expect("DOD_FFMPEG must name ffmpeg.exe");
+    let ffmpeg = crate::test_support::required_test_ffmpeg();
     let dir = crate::test_support::Scratch::new("ffmpeg_clip_tag");
     for (is_hud, codec) in [
         (false, RenderCodec::ProRes),
@@ -767,6 +863,7 @@ fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
         let tags = FileTags {
             clip: Some(&tag),
             kills: Some(kills),
+            colours: None,
         };
         let status = std::process::Command::new(&ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])

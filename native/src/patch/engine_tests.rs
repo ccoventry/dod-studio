@@ -268,7 +268,7 @@ fn the_past_end_note_hides_a_password_value() {
     ];
     let note = unwritten_note(&queue, std::path::Path::new("a.dem"), 950).unwrap();
     assert!(
-        note.contains("**2 scheduled command(s)")
+        note.contains("**2 scheduled commands")
             && note.contains("frame 1000 `rcon_password <hidden>`")
             && !note.contains("hunter2"),
         "{note}"

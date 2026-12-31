@@ -245,6 +245,8 @@ the file on FFmpeg 6.1.1, 7.0.2, 7.1.1, 8.1.4 and 9.1 (H.264 NVENC and `prores_a
 by definition. VEGAS reads both sets the same way (the tables below), so the missing primaries and
 transfer tags did not change any result here; they matter to other players.
 
+"Today" in this section is the output Studio wrote until #2128, now the Colours setting's "As in older versions".
+
 **How it was measured.** Two sources, both RGB Ut Video like a capture: SMPTE HD bars
 (`smptehdbars=size=2560x1440:rate=300`, converted to `gbrp`; also at 1920x1080 60 fps, 1280x720 120 and
 300 fps, 2560x1440 120 fps and 640x480 300 fps) and 30 frames of a real game capture (a 1280x720 120 fps
@@ -267,7 +269,7 @@ error of 0.1-0.7 of 255 and the other matrix 3.8-5.1 on the bars, in both 8-bit 
 | ProRes 422 HQ and 4444 (`prores_aw`), ProRes HQ (`prores_ks`) (`.mov`; 422 and LT, the same decoder, not run) | BT.601, limited, no tags | BT.709, limited | no: neither the ProRes frame header nor the MOV `colr` atom (`-movflags +write_colr`) | studio RGB / computer RGB | colours shifted | matches |
 | ProRes 4444 with alpha (`prores_ks`, the HUD pass) | BT.601, limited, no tags | BT.709 at 1280x720, 1920x1080 and 2560x1440, BT.601 at 640x480 | yes (frame header) | computer RGB / computer RGB | colours shifted | matches |
 | Uncompressed 4:2:2 (YUY2 `.avi`) | BT.601, limited (AVI holds no tags) | BT.709, limited | - | studio RGB / computer RGB | colours shifted | matches |
-| Uncompressed RGB (`bgr24` `.avi`) | RGB | - | - | - | black frame (#2068), both modes | - |
+| Uncompressed RGB (`bgr24` `.avi`) | RGB | - | - | - | black frame, both modes; written bottom row first since #2068 | - |
 | HuffYUV (`.avi`), DNxHR HQ (`.mov`) | - | did not import (as above) | - | - | - | - |
 
 **H.264's tag depends on the stream's level, not its size or frame rate.** VEGAS opens an H.264 file of
