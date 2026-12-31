@@ -379,7 +379,7 @@ fn set_entry(mode: Mode) {
 /// with [`Mode::Front`]: the window goes on top of the others, where and as it
 /// is, since a window that moves now probably shifts the clip's first frames.
 /// It doesn't take the keyboard, which the user can be using elsewhere. One the
-/// user minimised stays out of sight, where it records right.
+/// user minimised stays out of sight, where it records right once parked.
 extern "C" fn come_forward() {
     let Some(hwnd) = window() else {
         report("a recording starts, and the game window wasn't found to bring it forward");
@@ -391,7 +391,9 @@ extern "C" fn come_forward() {
     if unsafe { IsIconic(hwnd) } != 0 && !has_foreground(hwnd) {
         hide(hwnd);
     }
-    let how = if unsafe { IsIconic(hwnd) } != 0 || HIDDEN.load(Ordering::Acquire) != SHOWN {
+    let how = if unsafe { IsIconic(hwnd) } != 0 {
+        "still minimised, so black until it is parked"
+    } else if HIDDEN.load(Ordering::Acquire) != SHOWN {
         "minimised by the user, so not brought to the front"
     } else if has_foreground(hwnd) {
         "already in front"
