@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use crate::fast_load::Pace;
 
 /// How long a demo may take to load before the review stops the load and
-/// ends (#1994). Loads from a local disk take 6-27 s, so this only catches a
-/// load that hangs or crawls (a demo on a cloud drive, #1993). Never at the
-/// engine's own load pace ([`with_fast_load`]).
+/// ends, or the batch skips the demo (#1994). Loads from a local disk take
+/// 6-27 s, so this only catches a load that hangs or crawls (a demo on a
+/// cloud drive, #1993). The review never stops one at the engine's own load
+/// pace ([`with_fast_load`]).
 pub(crate) const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a load runs before the box and the Review tab say it is slow
 /// (#1994), well before [`LOAD_TIMEOUT`] stops it.
@@ -191,20 +192,23 @@ fn viewdemo_line_with(
     Ok(format!("viewdemo \"{path}\"\n"))
 }
 
-/// Where a load the review waits for is, `frames` after it began.
+/// Where a load the review or the capture batch waits for is, `frames`
+/// after it began.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadNow {
     Waiting,
-    /// Read to its end: the highlight can play.
+    /// Read to its end: the demo can play.
     Read,
     /// Seen loading, and now neither loading nor holding a demo: the load
     /// stopped (a map that failed to load, a `disconnect`).
     Stopped,
     /// Loading, or seen loading, and not read after [`LOAD_TIMEOUT`],
-    /// however far it got: the review stops it and ends (#1994).
+    /// however far it got: the review stops it and ends (#1994), the batch
+    /// stops it and skips the demo.
     TimedOut,
     /// Never seen loading in [`LOAD_TIMEOUT`]: `viewdemo` didn't open the
-    /// demo, so there is no load to stop; only its highlight fails.
+    /// demo, so there is no load to stop; only its highlight fails, or its
+    /// demo is skipped.
     NeverStarted,
 }
 

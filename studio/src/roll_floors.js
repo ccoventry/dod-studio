@@ -15,6 +15,7 @@
 import { getRollFloors } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 import { refreshAfterTyping } from './input_refresh.js';
+import { numberField } from './number_field.js';
 import { escapeHtml } from './html.js';
 
 /// Supplies the Scheduled Commands, which capture_pane.js owns. Read at check
@@ -32,8 +33,8 @@ export async function refreshRollFloors() {
   const el = bannerEl();
   if (!el) return;
 
-  const preRoll = parseFloat(document.querySelector('#config-pre-roll')?.value) || 0;
-  const postRoll = parseFloat(document.querySelector('#config-post-roll')?.value) || 0;
+  const preRoll = numberField('#config-pre-roll', 5.0);
+  const postRoll = numberField('#config-post-roll', 1.0);
   const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? false;
   const customCommands = (getCustomCommands() || [])
     .filter((c) => c?.command?.trim())

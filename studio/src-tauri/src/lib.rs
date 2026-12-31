@@ -23,6 +23,7 @@ mod catch_up_drives;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
+mod clip_tally;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;

@@ -224,8 +224,8 @@ const defaultIo = {
  *   getTakeIndex(), getSessionPath() the open project file or null,
  *   isLoading() whether a project being opened is not the queue yet,
  *   onStatusChange() to re-render and mark the project unsaved, and for the
- *   offer to capture the rest (batch_resume.js) openProject(path) and
- *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
+ *   offer to capture the rest (batch_resume.js) openProject(path),
+ *   startCapture() and isCaptureBusy(). saveIfOnlyChange(change) from project_session.js saves
  *   the open project when the marks are its only change. `io` swaps the IPC,
  *   the toasts, the activity log (`io.log`) and Last Batch (`io.showResult`) out in
  *   tests, `resume` the offer.
@@ -234,14 +234,14 @@ const defaultIo = {
  *   (#1984).
  */
 export function createBatchCatchUp({
-  getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, io = defaultIo,
+  getDemos, getTakeIndex, getSessionPath, onStatusChange, openProject, startCapture, isCaptureBusy, io = defaultIo,
   isLoading = () => false,
   saveIfOnlyChange = async (change) => ({ result: await change(), saved: false }),
   // applyBatch marks the project once for the marks and the unticks together:
   // saveIfOnlyChange saves only when it was marked exactly once (#1984).
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resumeIo, // the offer's dialog and toasts, for tests
-  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
+  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), isCaptureBusy, io: resumeIo }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
