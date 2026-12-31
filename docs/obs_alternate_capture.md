@@ -10,7 +10,8 @@
 > **re-verified/repaired on every connect** (`native/src/obs/provision.rs`; see its doc comment), so there is no scene picker.
 > The "detect and state, never mutate" discipline narrowed to its actual point: never mutate the user's *own*
 > profiles/scenes. What a connection check or a batch does switch in their live OBS (the profile, the scene, the mute of
-> Desktop Audio and Mic/Aux) is written down and put back when it ends (`native/src/obs/borrowed.rs`).
+> OBS's own desktop sounds and microphones, which OBS lists by whatever name they have: `GetSpecialInputs`,
+> `native/src/obs/own_sound.rs`) is written down and put back when it ends (`native/src/obs/borrowed.rs`).
 > **Markers now also arrive over the game's events pipe** (`native/src/obs/pipe_tail.rs`, #434 step 1);
 > `qconsole.log` stays the source until the pipe connects and for a game without the hook. Where the text below says
 > `qconsole.log`, read "log, or pipe".
