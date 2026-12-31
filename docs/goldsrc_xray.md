@@ -291,9 +291,20 @@ Tried and dropped, with the old glow shell (before #1742):
 
 One extra `StudioDrawPlayer` call a frame for each player who shows through,
 inside which each model part is drawn once (the soft silhouette; twice with
-`2`, the outline first). The soft silhouettes' figures come first, then the
-flat ones with a dark rim they replaced, then the older glow shell (one
-shell draw a part).
+`2`, the outline first). The newest figures come first, then the soft
+silhouettes', then the flat ones with a dark rim they replaced, then the
+older glow shell (one shell draw a part).
+
+Colour set by the two texture units (#1759), measured 2026-12-31 against
+the soft silhouettes before it: `k4_ktps10w4_h2` paused at 5:02 with two
+silhouettes in view, 1280x720, no fps limit, 6 s samples. Average fps with
+`1`: PRE 511 before, 466 after; POST 538 before, 485 after. That is about
+0.2 ms more a frame, from setting both units and putting them back for each
+model part, so more silhouettes cost more. With `0`, and with `fps_max 300`,
+both ran the same. A capture waits for its frames to be encoded and written
+(about 170 a second at 2560x1440, `direct_to_video_capture.md`), so there
+0.2 ms a frame is at most 0.6 s on a 10 s clip at 300 fps; that part is
+worked out, not measured.
 
 Soft silhouettes (#1742), measured 2026-12-05 the same way as the flat ones
 below, against the flat-with-rim DLL, three rounds. The PC was in use
