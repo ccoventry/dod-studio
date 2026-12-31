@@ -27,21 +27,26 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod after_damage;
 pub mod analyzer;
 pub mod audit;
 pub mod audit_delete;
+pub mod auditor_build;
 pub mod batch;
 pub mod blender;
 pub mod capture;
+pub mod capture_size;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
 pub mod demo_rename;
+pub mod form_history;
 pub mod game_process;
 pub mod game_setup;
 pub mod hd;
 pub mod hook_batch;
 pub mod movie_copy;
+pub mod obs_connection;
 pub mod obs_test;
 pub mod open_with;
 pub mod overview;
@@ -146,6 +151,11 @@ pub fn not_a_folder(folder: impl Display) -> String {
     format!("{folder} is not a folder")
 }
 
+/// The folder a command was asked to work in is there and can't be listed.
+pub fn folder_not_listed(folder: impl Display, err: impl Display) -> String {
+    format!("{folder} could not be opened: {err}")
+}
+
 pub const HLAE_EXECUTABLE_NOT_FOUND: &str = "HLAE executable not found at the specified path.";
 pub const HL_EXECUTABLE_NOT_FOUND: &str = "Half-Life executable not found at the specified path.";
 pub const STEAM_NOT_FOUND: &str =
@@ -158,11 +168,6 @@ pub fn steam_would_not_start(err: impl Display) -> String {
 
 pub fn demo_file_not_found(demo_path: &str) -> String {
     format!("Demo file not found: {}", demo_path)
-}
-
-/// The Demo Auditor's renamer was given a folder that isn't there (#469).
-pub fn rename_folder_not_found(folder: &str) -> String {
-    format!("Folder not found: {folder}")
 }
 
 // Why a scan skipped a demo, in the user's words (#23). The scanner's own
@@ -344,7 +349,7 @@ pub fn checking_takes(done: usize, total: usize) -> String {
 }
 
 /// The batch status line while a demo whose highlights have no demo-player
-/// times is read again before a Seek Between Clips batch (#434). 1-based.
+/// times is read again before a batch that seeks (#434). 1-based.
 pub fn reading_demo_again(demo: &str, index: u32, total: u32) -> String {
     format!("Reading {demo} again for its clip times ({index} of {total})")
 }
@@ -353,11 +358,11 @@ pub fn reading_demo_again(demo: &str, index: u32, total: u32) -> String {
 /// which only a fresh game can play. `why` says why it can't seek.
 pub fn batch_needs_fresh_game(why: &str) -> String {
     format!(
-        "This batch has to be patched ({why}), and a patched batch needs a fresh game. Close Day of Defeat and start the batch again."
+        "This batch can't jump to its clips ({why}), so it plays patched copies of the demos, and that needs a fresh game. Close Day of Defeat and start the batch again."
     )
 }
 
-/// The activity-log line when a Seek Between Clips batch falls back to
+/// The activity-log line when a batch falls back to
 /// patching and some of its Initial or Scheduled Commands are ones the
 /// game's demo filter drops (#679), or `None` when there are none.
 pub fn dropped_when_patched(
@@ -411,11 +416,11 @@ pub const REVIEW_GAME_NOT_FROM_STUDIO: &str = "Day of Defeat is open, but DoD St
 /// frontend's ask first (#666).
 pub const REVIEW_GAME_LAUNCH_SETTINGS_DIFFER: &str = "Day of Defeat is open with other launch settings than DoD Studio's (another install or resolution). Close the game and press Review highlights again.";
 pub const GAME_DID_NOT_CLOSE: &str = "Day of Defeat didn't close within 10 seconds, so nothing was started. Close it yourself, then try again.";
-pub const REVIEW_GAME_DID_NOT_START: &str = "Day of Defeat didn't open within two minutes. Start it with Launch Game, then press Review highlights again.";
-/// The game Review started closed, or showed an error box, before it took the
-/// review (#1598); a box's own message, when there was one, has been shown
-/// already.
-pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of Defeat closed, or showed an error box, as it opened. If it did show one, the message about it says what went wrong. Then press Review highlights again.";
+pub const REVIEW_GAME_DID_NOT_START: &str = "Day of Defeat wasn't ready within two minutes. If it shows an error box, answer that first. Once the game is open (Launch Game starts it), press Review highlights again.";
+/// The game Review started never opened, closed, or runs without a hook DLL,
+/// so it can't take the review (#1598, #1726); an error box's own message,
+/// when there was one, has been shown already.
+pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of Defeat didn't open, closed as it opened, or opened without HLAE or DoD Studio's hook DLL. If an error box came up, the message about it says what went wrong: put that right, then press Review highlights again.";
 // ── review_library.rs (#848) ────────────────────────────────────────────────
 pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> String {
     format!(
@@ -902,8 +907,10 @@ pub fn failed_to_check_demo_sources(err: impl Display) -> String {
     failed_to("check the demos against the scan", err)
 }
 
+/// Why a batch can't jump to its clips, so it reads after a colon like
+/// `native::messages::seek_route`'s.
 pub fn failed_to_copy_demos_for_batch(err: impl Display) -> String {
-    failed_to("copy the demos for the batch", err)
+    format!("the demos couldn't be copied beside the game: {err}")
 }
 
 pub fn failed_to_read_map_for_flags(err: impl Display) -> String {

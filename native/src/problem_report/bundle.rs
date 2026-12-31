@@ -1,6 +1,7 @@
 //! Writes a problem report's `.zip` (#934): the report's text, and each
 //! picked file with the user name taken out ([`super::scrub`]), the PC name
-//! and Steam sign-ins masked ([`super::mask`]), a log's password values
+//! and Steam sign-ins masked, a dump's private values and a log's email
+//! addresses and tokens too ([`super::mask`]), a log's password values
 //! blanked ([`super::secrets`]) and a long log cut to its end. A zip that
 //! Studio sends also has its logs' folder paths cut ([`super::cut_paths`]).
 
@@ -130,14 +131,15 @@ fn read_kept(file: &ReportFile) -> std::io::Result<(Vec<u8>, u64)> {
 
 /// The report's own text as it goes in: the user name taken out and the
 /// PC name and Steam sign-ins masked, as in a crash dump (#2156). Its
-/// password-like words are left alone: the user wrote it and reads it
-/// before saving.
+/// password-like words and email addresses are left alone: the user wrote it
+/// and reads it before saving.
 pub(super) fn prepared_report_text(text: &str, identity: &Identity) -> String {
     mask::mask_text(scrub::scrub_text(text, identity), identity)
 }
 
 /// The text of a log as it goes in: the user name taken out, a password's
-/// value blanked, the PC name and Steam sign-ins masked (#2156), and a
+/// value blanked, email addresses, sign-in tokens, the PC name and Steam
+/// sign-ins masked (#2156), and a
 /// first line saying how much of the start was left out, when any was. The
 /// folder paths are cut last: what comes before finds a name by its path.
 fn prepared_log(
@@ -153,7 +155,8 @@ fn prepared_log(
     } else {
         scrub::scrub_text(&text, identity)
     };
-    let masked = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
+    let shown = mask::mask_contacts(secrets::hide_secret_values(&scrubbed));
+    let masked = mask::mask_text(shown, identity);
     let text = user_name::hide_user_name(&masked, identity, |marked| match folder_paths {
         FolderPaths::Kept => marked,
         FolderPaths::Cut => cut_paths::cut_folder_paths(&marked),
@@ -545,6 +548,42 @@ mod tests {
         assert_eq!(
             String::from_utf8(entry(&dest, "report.txt")).unwrap(),
             "Sent from \\\\xxxxxxxxxx\\share as user xxxxxxxxxxxx; password abc"
+        );
+    }
+
+    #[test]
+    fn a_log_loses_email_addresses_and_tokens_and_the_users_own_text_keeps_them() {
+        let dir = Scratch::new("report_zip_contacts");
+        let log = dir.path().join("qconsole.log");
+        let token = format!("{}{}", "ghp_", "a1B2c3D4".repeat(5));
+        std::fs::write(
+            &log,
+            format!(
+                "Jo: mail me, “jo@mail.example” or иван@почта.example, jo@mail.com.py\n\
+                 érable: {token}\nplayed jane@2.dem\n"
+            ),
+        )
+        .unwrap();
+        let files = [report_file(log, ReportFileKind::HookLog, None)];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "Answer me at jo@mail.example",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(
+            String::from_utf8(entry(&dest, "logs/qconsole.log")).unwrap(),
+            format!(
+                "Jo: mail me, “xxxxxxxxxxxxxxx” or {}, xxxxxxxxxxxxxx\n\
+                 érable: {}\nplayed jane@2.dem\n",
+                "x".repeat("иван@почта.example".len()),
+                "x".repeat(token.len())
+            )
+        );
+        assert_eq!(
+            String::from_utf8(entry(&dest, "report.txt")).unwrap(),
+            "Answer me at jo@mail.example"
         );
     }
 

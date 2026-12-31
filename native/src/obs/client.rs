@@ -14,11 +14,13 @@
 //! steers the standard recording output (though *not* Custom Output (FFmpeg),
 //! which keeps its own path — see `docs/archive/obs_alternate_capture_design.md`).
 
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+use crate::messages::obs_setup;
 
 /// How long a single request waits for its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -32,12 +34,12 @@ const RECORD_START_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the first `StartRecord` gets before it is sent again (see
 /// `ObsClient::start_record`): ample against the measured 59-85 ms, short
 /// enough that a retried start still lands inside the 1 s lead.
-const RECORD_START_FIRST_WAIT: Duration = Duration::from_millis(750);
+pub(super) const RECORD_START_FIRST_WAIT: Duration = Duration::from_millis(750);
 
 /// How soon after `StartRecord` OBS's word that it records comes at the
 /// latest, normally: the measured 59-112 ms, rounded up. One read later says
 /// little about when the recording began (`RecordStarted::earliest`).
-const RECORD_START_PROMPT: Duration = Duration::from_millis(150);
+pub(crate) const RECORD_START_PROMPT: Duration = Duration::from_millis(150);
 
 /// How long to wait for the output file to be finalised after `StopRecord`.
 ///
@@ -53,13 +55,13 @@ const RECORD_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// recording (`goldsrc-hooks` `RECORDING_WAIT_MAX`); a start that is sent
 /// again can take up to `RECORD_START_TIMEOUT` more and pass it, and then the
 /// late-start check (`ObsSession::check_start`) catches the clip.
-const RECORD_SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const RECORD_SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The game's own wait for Studio's word that OBS is recording
 /// (`goldsrc-hooks` `RECORDING_WAIT_MAX`), mirrored for the test that keeps
 /// `RECORD_SETTLE_TIMEOUT` under it.
 #[cfg(test)]
-const GAME_RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
+pub(super) const GAME_RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
 
 /// How long a batch's start gives a recording OBS is still finishing before
 /// it refuses the batch as "already recording" (`ObsClient::refuse_if_busy`):
@@ -103,7 +105,7 @@ fn earliest_start(asked: Instant, at: Instant) -> Instant {
 
 /// How a wait for OBS to stop recording ended (`ObsClient::wait_until_not_recording`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Settled {
+pub(super) enum Settled {
     /// OBS says it is not recording; `waited` is how long that took when the
     /// first ask still said "recording".
     NotRecording { waited: Option<Duration> },
@@ -125,8 +127,15 @@ pub(super) fn still_stopping(waited: Duration) -> ObsError {
 pub const START_REFUSED: &str = "OBS did not start recording. OBS's own window says why \
      (often the recording encoder or folder); fix it in OBS and run the batch again";
 
+/// How long opening the connection may take: OBS on another PC that has gone
+/// away answers nothing, and Windows' own limit is about 21 s.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// How long the websocket upgrade handshake may wait for OBS's answer.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// obs-websocket's `NotReady` status.
+const NOT_READY_CODE: i64 = 207;
 
 /// Socket read timeout. Nothing waits on a single read; the timeout only makes
 /// the read loop interruptible so an overall deadline can be enforced.
@@ -156,6 +165,14 @@ pub enum ObsError {
     Transport(String),
     /// The batch was cancelled while a request waited on OBS.
     Cancelled,
+    /// Another use of this OBS hasn't ended (`borrowed::Loan`).
+    InUse,
+    /// Setting OBS up failed, and it couldn't be put back either: the text
+    /// says both (`borrowed::Loan::give_back_after`).
+    NotGivenBack(String),
+    /// OBS came back after a dropped connection, but couldn't be set up for
+    /// the batch's next recording (`provision::set_up_again`).
+    NotSetUpAgain(String),
 }
 
 impl std::fmt::Display for ObsError {
@@ -178,6 +195,9 @@ impl std::fmt::Display for ObsError {
             Self::Request { request, detail } => write!(f, "OBS refused {request}: {detail}"),
             Self::Transport(d) => write!(f, "lost contact with OBS: {d}"),
             Self::Cancelled => f.write_str(crate::messages::OBS_START_CANCELLED),
+            Self::InUse => f.write_str(obs_setup::IN_USE),
+            Self::NotGivenBack(d) => f.write_str(d),
+            Self::NotSetUpAgain(d) => f.write_str(&obs_setup::not_set_up_again(d)),
         }
     }
 }
@@ -192,6 +212,11 @@ impl ObsError {
     /// fresh socket would just be refused again.
     pub fn is_transport(&self) -> bool {
         matches!(self, Self::Transport(_) | Self::Connect(_))
+    }
+
+    /// Whether OBS put the request off rather than refusing it.
+    pub(super) fn is_not_ready(&self) -> bool {
+        matches!(self, Self::Request { detail, .. } if detail == obs_setup::NOT_READY)
     }
 }
 
@@ -217,11 +242,14 @@ pub struct ObsPreflight {
     /// Non-fatal problems worth showing the user — a canvas that does not match
     /// the game, a low frame rate, no audio source in the scene.
     pub warnings: Vec<String>,
+    /// The one of `warnings` that a batch shows in the window too: some of
+    /// the user's own sound isn't muted (`obs::own_sound`).
+    pub own_sound_heard: Option<String>,
 }
 
 /// Requests the capture path issues. Checked up front so a batch fails before
 /// it spawns the game rather than half way through.
-const REQUIRED_REQUESTS: &[&str] = &[
+pub(crate) const REQUIRED_REQUESTS: &[&str] = &[
     "StartRecord",
     "StopRecord",
     "GetRecordStatus",
@@ -250,6 +278,8 @@ pub struct ObsClient {
     ws: tungstenite::WebSocket<TcpStream>,
     next_id: u64,
     last_close: Option<String>,
+    /// When every wait of this connection ends, whatever its own limit.
+    pub(super) give_up_at: Option<Instant>,
 }
 
 impl ObsClient {
@@ -258,14 +288,24 @@ impl ObsClient {
     /// `password` may be empty when OBS has authentication switched off; it is
     /// only used if the server's Hello asks for it.
     pub fn connect(url: &str, password: &str) -> Result<Self, ObsError> {
+        Self::connect_until(url, password, None)
+    }
+
+    /// [`Self::connect`] for a caller that can't wait on OBS past
+    /// `give_up_at`: neither the connecting nor any later request does.
+    pub(super) fn connect_until(
+        url: &str,
+        password: &str,
+        give_up_at: Option<Instant>,
+    ) -> Result<Self, ObsError> {
         let host = url.trim_start_matches("ws://");
         let stream =
-            TcpStream::connect(host).map_err(|e| ObsError::Connect(format!("{host}: {e}")))?;
+            open_socket(host, give_up_at).map_err(|e| ObsError::Connect(format!("{host}: {e}")))?;
         // The upgrade handshake is one blocking read: the short polling
         // timeout would fail it whenever OBS (or a loaded machine) takes
         // longer than that to answer.
         stream
-            .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
+            .set_read_timeout(Some(until(give_up_at, HANDSHAKE_TIMEOUT)))
             .map_err(|e| ObsError::Connect(e.to_string()))?;
         let uri = url
             .parse::<tungstenite::http::Uri>()
@@ -280,6 +320,7 @@ impl ObsClient {
             ws,
             next_id: 0,
             last_close: None,
+            give_up_at,
         };
 
         let hello = client
@@ -352,9 +393,7 @@ impl ObsClient {
         let scene = self
             .request("GetCurrentProgramScene", json!({}))
             .unwrap_or(json!({}));
-        let collection = self
-            .request("GetSceneCollectionList", json!({}))
-            .unwrap_or(json!({}));
+        let (_, scene_collection) = self.scene_collections().unwrap_or_default();
         let current_profile = self
             .profile_list()
             .map(|(_, current)| current)
@@ -414,11 +453,9 @@ impl ObsClient {
                 .unwrap_or("")
                 .to_string(),
             current_profile,
-            scene_collection: collection["currentSceneCollectionName"]
-                .as_str()
-                .unwrap_or("")
-                .to_string(),
+            scene_collection,
             warnings,
+            own_sound_heard: None,
         })
     }
 
@@ -456,7 +493,8 @@ impl ObsClient {
         self.refuse_if_busy_within(cancel, BUSY_SETTLE_TIMEOUT)
     }
 
-    fn refuse_if_busy_within(
+    /// [`Self::refuse_if_busy`], giving a recording `settle` to finish.
+    pub(super) fn refuse_if_busy_within(
         &mut self,
         cancel: &AtomicBool,
         settle: Duration,
@@ -465,7 +503,8 @@ impl ObsClient {
         else {
             return Err(ObsError::Request {
                 request: "StartRecord".into(),
-                detail: "OBS is already recording. Stop it before starting a batch.".into(),
+                detail: "OBS is already recording. Stop that recording, then start the batch."
+                    .into(),
             });
         };
         if self.is_streaming()? {
@@ -636,6 +675,26 @@ impl ObsClient {
             .unwrap_or_default()
             .to_string();
         Ok((profiles, current))
+    }
+
+    /// Scene collection names and the currently active one. Scenes and inputs
+    /// belong to a collection, so the same name in another one is not the
+    /// same scene or input.
+    pub fn scene_collections(&mut self) -> Result<(Vec<String>, String), ObsError> {
+        let list = self.request("GetSceneCollectionList", json!({}))?;
+        let names = list["sceneCollections"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let current = list["currentSceneCollectionName"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Ok((names, current))
     }
 
     /// Switches the active scene.
@@ -833,10 +892,13 @@ impl ObsClient {
         Ok(())
     }
 
-    /// Mutes or unmutes an input by name. Best-effort by design at the call
-    /// site: a renamed or removed default "Desktop Audio"/"Mic/Aux" input is
-    /// a real possibility on someone else's OBS install and not worth failing
-    /// provisioning over.
+    /// Whether an input is muted. Refused when there is no such input.
+    pub fn input_muted(&mut self, name: &str) -> Result<bool, ObsError> {
+        let reply = self.request("GetInputMute", json!({ "inputName": name }))?;
+        Ok(reply["inputMuted"].as_bool().unwrap_or(false))
+    }
+
+    /// Mutes or unmutes an input by name. Refused when there is no such input.
     pub fn set_input_mute(&mut self, name: &str, muted: bool) -> Result<(), ObsError> {
         self.request(
             "SetInputMute",
@@ -1044,7 +1106,7 @@ impl ObsClient {
     /// ask, the first included, so a cancelled batch sends nothing more.
     /// Once an ask has said "recording", a refused ask counts as still
     /// recording: OBS was recording a moment ago.
-    fn wait_until_not_recording(
+    pub(super) fn wait_until_not_recording(
         &mut self,
         cancel: &AtomicBool,
         timeout: Duration,
@@ -1126,7 +1188,7 @@ impl ObsClient {
         timeout: Duration,
         mut f: impl FnMut(&Value) -> Option<T>,
     ) -> Option<T> {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + until(self.give_up_at, timeout);
         while Instant::now() < deadline {
             let msg = match self.ws.read() {
                 Ok(m) => m,
@@ -1163,7 +1225,7 @@ impl ObsClient {
         None
     }
 
-    fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
+    pub(super) fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
         self.next_id += 1;
         let id = format!("dodstudio-{}", self.next_id);
         self.send(json!({
@@ -1171,6 +1233,7 @@ impl ObsClient {
             "d": { "requestType": request_type, "requestId": id, "requestData": data }
         }))?;
 
+        let give_up_at = Instant::now() + until(self.give_up_at, REQUEST_TIMEOUT);
         let response = self
             .read_until(REQUEST_TIMEOUT, |m| {
                 if m["op"].as_u64() != Some(7) {
@@ -1182,22 +1245,27 @@ impl ObsClient {
                 Some(m["d"].clone())
             })
             .ok_or_else(|| {
-                ObsError::Transport(format!("{request_type}: no response within 15s"))
+                // Earlier than that, the connection went.
+                let still_there = Instant::now() >= give_up_at;
+                ObsError::Transport(obs_setup::no_answer(request_type, still_there))
             })?;
 
         let status = &response["requestStatus"];
         if status["result"].as_bool() == Some(true) {
-            Ok(response["responseData"].clone())
-        } else {
-            Err(ObsError::Request {
-                request: request_type.to_string(),
-                detail: format!(
-                    "{} (code {})",
-                    status["comment"].as_str().unwrap_or("refused"),
-                    status["code"]
-                ),
-            })
+            return Ok(response["responseData"].clone());
         }
+        let detail = match status["code"].as_i64() {
+            Some(NOT_READY_CODE) => obs_setup::NOT_READY.to_string(),
+            _ => format!(
+                "{} (code {})",
+                status["comment"].as_str().unwrap_or("refused"),
+                status["code"]
+            ),
+        };
+        Err(ObsError::Request {
+            request: request_type.to_string(),
+            detail,
+        })
     }
 
     fn wait_for_record_state(&mut self, state: &str, timeout: Duration) -> Option<Value> {
@@ -1213,6 +1281,25 @@ impl ObsClient {
             (d["outputState"].as_str() == Some(want.as_str())).then(|| d.clone())
         })
     }
+}
+
+/// `wait`, cut short to end at `give_up_at`. Never zero, which a socket
+/// refuses as a timeout.
+fn until(give_up_at: Option<Instant>, wait: Duration) -> Duration {
+    let left = give_up_at.map_or(wait, |at| at.saturating_duration_since(Instant::now()));
+    wait.min(left).max(Duration::from_millis(1))
+}
+
+/// Opens `host` (`name:port`), trying each of its addresses.
+fn open_socket(host: &str, give_up_at: Option<Instant>) -> std::io::Result<TcpStream> {
+    let mut failed = std::io::ErrorKind::AddrNotAvailable.into();
+    for address in host.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, until(give_up_at, CONNECT_TIMEOUT)) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
 }
 
 /// obs-websocket v5 authentication.
@@ -1628,6 +1715,31 @@ mod tests {
             .refuse_if_busy_within(&AtomicBool::new(false), Duration::from_millis(300))
             .expect_err("still recording");
         assert!(err.to_string().contains("already recording"), "got: {err}");
+    }
+
+    /// OBS holds a request up while a question box of its own is open, which
+    /// the user may not see. An OBS that went away asks nothing.
+    #[test]
+    fn a_request_nobody_answers_points_at_a_box_in_obs() {
+        use super::super::fake_obs::{Reply, serve_all};
+
+        for closed in [false, true] {
+            let obs = serve_all(move |_, _| {
+                if !closed {
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                (!closed).then(|| Reply::ok(json!({})))
+            });
+            let give_up_at = Some(Instant::now() + Duration::from_secs(1));
+            let mut client = ObsClient::connect_until(&obs.url, "", give_up_at).expect("connects");
+            let err = client.set_profile("Mine").expect_err("no answer");
+            assert!(err.is_transport());
+            assert_eq!(
+                !closed,
+                err.to_string().contains("a box of its own"),
+                "{err}"
+            );
+        }
     }
 
     /// The wait for the last recording plus a first-try start must leave

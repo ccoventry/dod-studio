@@ -7,13 +7,16 @@
   window.__gate. Stop Trail is 3 s and Post-roll 2 s (the page's fields), so a
   capture runs 5 s past its last kill. window.__rowHint(name) adds the queue
   row's hint for a demo beside the pane's; window.__repairFirst(name) runs
-  Repair first on it, as before a batch.
+  Repair first on it, as before a batch. The look after the damage (#2299) is
+  wired as main.js wires it: unless a test answers `highlights_after_damage` it finds
+  nothing, and window.__setBatch(running) starts or ends a capture batch.
 -->
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <title>detail_damage_warning.js harness</title>
   <link rel="stylesheet" href="/src/styles.css" />
+  <link rel="stylesheet" href="/src/after_damage.css" />
 </head>
 <body>
   <input id="config-post-roll" value="2" />
@@ -24,6 +27,7 @@
 
   <script type="module">
     import { initDetailPane, renderDetailView, setDetailGroupParts } from '/src/detail_pane.js';
+    import { startAfterDamage } from '/src/after_damage_rows.js';
     import { createDetailDamageWarning, setDetailDamageWarning } from '/src/detail_damage_warning.js';
     import { damagedRepairHint } from '/src/queue_repair_hint.js';
     import { confirmCutOffDemos, setCutOffRepair } from '/src/cut_off_demos.js';
@@ -70,8 +74,12 @@
       },
       repairSplit: async (demo, update) => { window.__repaired.push(`${demo.name} (split)`); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
     };
+    window.__handlers = handlers; // a test may wire more of the row's buttons
     let current = null;
-    setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => handlers, redraw: () => { if (current) renderDetailView(demos[current], 0); } }));
+    let batch = false;
+    window.__setBatch = (running) => { batch = running; };
+    const tries = startAfterDamage({ getRepair: () => handlers.repair, getGamePath: () => 'C:/Games/Half-Life/hl.exe', isBusy: () => batch });
+    setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => handlers, redraw: () => { if (current) renderDetailView(demos[current], 0); }, tries }));
     // Builds and attaches `count` hints for a demo's path, then a pair (a, b)
     // built before either is attached: the order of events where the first-built
     // hint used to be dropped from its own job.
@@ -90,7 +98,8 @@
       demos: [demos[name]], find: async (paths) => paths.map((path) => ({ path, missing_end: false })), confirm: async () => 'repair', log: () => {},
     }).then((cut) => Object.fromEntries(cut.repaired));
     const group = { parts: [demos.half1, demos.half2], numbers: [1, 2], count: 2 };
-    setDetailGroupParts((demo) => (['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));
+    window.__grouped = true;
+    setDetailGroupParts((demo) => (window.__grouped && ['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));
     initDetailPane(() => Object.values(demos), () => {}, () => {});
     window.__show = (name) => { current = name; renderDetailView(demos[name], 0); };
     window.__harnessReady = true;

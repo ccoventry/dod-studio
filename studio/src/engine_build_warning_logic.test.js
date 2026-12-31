@@ -21,7 +21,7 @@ describe('unsupportedBuildText', () => {
   it('says which DLLs differ when hw.dll names no build', () => {
     const text = unsupportedBuildText({ ...unknownBuild, exe_build: null, differing: ['DemoPlayer.dll'], features: ['demo_seek'] });
     expect(text).toContain('(its DemoPlayer.dll differs from the supported builds)');
-    expect(text).toContain("these won't work: jumping to each clip (Seek Between Clips).");
+    expect(text).toContain("these won't work: jumping to each clip (a batch plays patched copies of your demos instead).");
   });
 
   it('leaves out a feature it has no words for', () => {

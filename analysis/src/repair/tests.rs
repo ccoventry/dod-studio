@@ -395,7 +395,10 @@ fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
             };
             assert!(report.ends_at_last_hole, "{at}: {report:?}");
             assert!(report.joins.is_empty(), "{at}: {report:?}");
-            assert!(report.percent_kept() > 99.0, "{at}: {report:?}");
+            // Of the whole recording where its header says how long it was.
+            let there = if name == "unfinished" { 100 } else { percent };
+            let off = report.percent_kept() - there as f32;
+            assert!(off.abs() < 2.0, "{at}: {report:?}");
             assert_eq!(find_first_hole(&bytes), None, "{at}");
         }
     }
@@ -1007,12 +1010,14 @@ fn a_demo_stamped_below_zero_and_cut_on_a_frame_edge_repairs() {
     assert_eq!(find_first_hole(&bytes), None);
 }
 
-/// Every demo in `DOD_ANALYSIS_DEMOS` (or the PRE install's `dod` folder)
-/// with only its directory taken away, as a copy cut off right at the end
-/// leaves it: each is a hole with no directory, and a repair either writes a
-/// demo whose directory reads or fails with an error, never a demo that
-/// still has no directory. Prints how many repaired, and why each of the
-/// others didn't.
+/// The first 40 demos by name in `DOD_ANALYSIS_DEMOS` (or the PRE install's
+/// `dod` folder), so that two runs test the same ones, each with only its
+/// directory taken away, as a copy cut off right at the end leaves it: each is
+/// a hole with no directory, and a repair either writes a demo whose directory
+/// reads or fails with an error, never a demo that still has no directory.
+/// Prints how many repaired, why each of the others didn't, and which were
+/// left out: the ones that can't be read or have no directory to take away.
+/// Fails when that is all of them.
 #[test]
 #[ignore = "needs a folder of demos (DOD_ANALYSIS_DEMOS or the PRE install)"]
 fn every_demo_without_its_directory_repairs_or_says_why_not() {
@@ -1024,22 +1029,31 @@ fn every_demo_without_its_directory_repairs_or_says_why_not() {
                 r"\Half-Life - PRE-Anniversary for Movies\dod"
             ))
         });
-    let demos: Vec<_> = std::fs::read_dir(&folder)
+    let mut demos: Vec<_> = std::fs::read_dir(&folder)
         .unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dem")))
-        .take(40)
         .collect();
+    demos.sort();
+    demos.truncate(40);
     assert!(!demos.is_empty(), "no demo in {}", folder.display());
-    let (mut repaired, mut failed) = (0, Vec::new());
+    let (mut repaired, mut failed, mut left_out) = (0, Vec::new(), 0);
     for path in &demos {
-        let Ok(whole) = std::fs::read(path) else {
-            continue;
+        // Named at once, so that a demo that fails the test doesn't hide them.
+        let whole = match std::fs::read(path) {
+            Ok(whole) if !lost_directory(&whole) => whole,
+            Ok(_) => {
+                eprintln!("left out, already cut off: {}", path.display());
+                left_out += 1;
+                continue;
+            }
+            Err(err) => {
+                eprintln!("left out, can't be read: {}: {err}", path.display());
+                left_out += 1;
+                continue;
+            }
         };
-        if lost_directory(&whole) {
-            continue;
-        }
         let cut = &whole[..frame_walk::frames_end(&whole)];
         assert!(lost_directory(cut), "{}", path.display());
         match repair(cut) {
@@ -1054,10 +1068,14 @@ fn every_demo_without_its_directory_repairs_or_says_why_not() {
             Err(err) => failed.push(format!("{}: {err}", path.display())),
         }
     }
-    eprintln!("{repaired} repaired, {} failed:", failed.len());
+    eprintln!(
+        "{repaired} repaired, {left_out} left out, {} failed:",
+        failed.len()
+    );
     for line in &failed {
         eprintln!("  {line}");
     }
+    assert!(left_out < demos.len(), "every demo was left out");
 }
 
 /// #2008: three demos whose recorder's connection lagged, so some of their
@@ -1239,4 +1257,110 @@ fn a_repair_with_no_holes_loses_zero_seconds_not_minus_zero() {
     };
     assert!(report.seconds_lost().is_sign_positive());
     assert_eq!(format!("{:.0}", report.seconds_lost()), "0");
+}
+
+/// A repaired demo's playback entry closes on its last frame's clock, as the
+/// engine closes one: a demo whose end survived keeps the engine's closing
+/// frame, and one cut off gets the repair's. Stamped 0 s, that one left the
+/// demo with no length, and its last map with one of 0 in builds whose split
+/// didn't read past it (#2368).
+#[test]
+fn a_repaired_demo_closes_on_its_last_frames_clock() {
+    let original = crate::tests_fixture::fixture();
+    let damaged = damaged_fixture(original.len() / 2, 300_000);
+    let (cut, _) = cut_fixture(20);
+    for (name, file) in [("a hole", damaged), ("cut off", cut)] {
+        let outcome = repair(&file).expect("repairs");
+        let RepairOutcome::Repaired { bytes, .. } = outcome else {
+            panic!("{name}: not repaired: {outcome:?}");
+        };
+        let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+        let frames = &demo.directory.entries[1].frames;
+        let [.., last, closing] = &frames[..] else {
+            panic!("{name}: {} playback frames", frames.len());
+        };
+        assert!(
+            matches!(closing.frame_data, FrameData::NextSection),
+            "{name}"
+        );
+        assert!(last.time > 60.0, "{name}: {}", last.time);
+        // The engine stamps its own a moment after the last frame: a demo
+        // whose end survived keeps that one.
+        assert!(
+            (0.0..1.0).contains(&(closing.time - last.time)) && closing.frame >= last.frame,
+            "{name}: closes at {} ({}) after {} ({})",
+            closing.time,
+            closing.frame,
+            last.time,
+            last.frame
+        );
+        // The length the Analyzer shows: 0, so none, after a 0 s closing frame.
+        let length = crate::DemoInfo::from(&demo).playback_time;
+        assert!(
+            (length - last.time).abs() < 1.0,
+            "{name}: {length} s long, ends at {}",
+            last.time
+        );
+    }
+}
+
+/// A cut-off file whose last whole frame is one the damage reached, stamped
+/// far ahead: the repair's closing frame takes the clock of the frames
+/// around it, not that one's, or Repair & Split would read the last map as
+/// hours long (#2368).
+#[test]
+fn a_cut_off_demo_closes_on_the_recordings_clock_not_a_damaged_last_frame() {
+    let (mut cut, k) = cut_fixture(20);
+    let end = frame_walk::frames_end(&cut);
+    let (starts, _) = frame_walk::frame_starts(&cut, frame_walk::DEMO_HEADER_SIZE, end);
+    let (damaged, before) = (starts[k - 1], starts[k - 2]);
+    let recording_ends = frame_walk::frame_time(&cut, before).expect("a time");
+    cut[damaged + 1..damaged + 5].copy_from_slice(&50_000f32.to_le_bytes());
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let closing = demo.directory.entries[1].frames.last().expect("frames");
+    assert!(matches!(closing.frame_data, FrameData::NextSection));
+    assert!(
+        (closing.time - recording_ends).abs() < 1.0,
+        "closes at {} after frames at {recording_ends}",
+        closing.time
+    );
+}
+
+/// A sparse recording (a low `fps_max`, a thin HLTV feed) has few frames a
+/// second, so the last couple of dozen span seconds: the closing frame still
+/// takes the last frame's clock, not one a second before it, or Repair &
+/// Split reads the last map short (#2368).
+#[test]
+fn a_sparse_cut_off_demo_closes_on_its_last_frames_clock() {
+    let (mut cut, _) = cut_fixture(20);
+    let end = frame_walk::frames_end(&cut);
+    let e0 = frame_walk::entry0_end(&cut, end).expect("a signon");
+    let (starts, _) = frame_walk::frame_starts(&cut, e0, end);
+    let first = frame_walk::frame_time(&cut, starts[0]).expect("a time");
+    // Ten timed frames a second, from the first playback frame on.
+    let mut last_time = first;
+    for (i, &at) in starts.iter().enumerate() {
+        if cut[at] != frame_walk::NEXT_SECTION && cut[at] != 255 {
+            last_time = first + i as f32 * 0.1;
+            cut[at + 1..at + 5].copy_from_slice(&last_time.to_le_bytes());
+        }
+    }
+    let last_whole = frame_walk::frame_time(&cut, starts[starts.len() - 1]).expect("a time");
+    assert_eq!(last_whole, last_time);
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let closing = demo.directory.entries[1].frames.last().expect("frames");
+    assert!(matches!(closing.frame_data, FrameData::NextSection));
+    assert!(
+        (closing.time - last_whole).abs() < 0.01,
+        "closes at {} after a last frame at {last_whole}",
+        closing.time
+    );
 }

@@ -35,7 +35,7 @@ export const SETUP_STRINGS = {
     OPTIONAL: 'Optional',
     CARD_TODO: {
       hl: 'Pick the hl.exe of a separate copy of Half-Life used only for movies.',
-      hlae: 'Pick HLAE.exe. HLAE records the game.',
+      hlae: 'Pick HLAE.exe. HLAE captures the game.',
       ffmpeg: 'Optional. Needed for Video capture mode, Render and Finish clips.',
       captures: 'Required. Pick a folder on a drive with room.',
       renders: 'Optional. Needed for Render and Finish clips.',
@@ -106,11 +106,17 @@ export const SETUP_STRINGS = {
 
     // Step 2: HLAE.
     HLAE_TITLE: 'Point DoD Studio at HLAE',
-    HLAE_INTRO: "HLAE (Half-Life Advanced Effects) records the game. Download it from its project page if you don't have it yet, unzip it anywhere, and pick HLAE.exe here.",
+    HLAE_INTRO: "HLAE (Half-Life Advanced Effects) captures the game. Download it from its project page if you don't have it yet, unzip it anywhere, and pick HLAE.exe here.",
     HLAE_FIELD: 'HLAE.exe',
     HLAE_FOUND: 'Found HLAE.',
     HLAE_GET: 'Get HLAE (advancedfx.org)',
     HLAE_URL: 'https://www.advancedfx.org/download/',
+    // A newer HLAE is out (hlae_update.js, #1492).
+    hlaeNewer: (latest, installed) => `HLAE ${latest} is out. You have ${installed}.`,
+    hlaeTested: (tested) => `DoD Studio was last tested with ${tested}.`,
+    hlaeUntested: (tested) => `DoD Studio was last tested with ${tested}, so if you try the new one, unzip it to a folder of its own and keep the one you have.`,
+    hlaeNewerOpen: (latest) => `See HLAE ${latest} on GitHub`,
+    hlaeNewerShort: (latest, path) => `${latest} is out · ${path}`,
 
     // Step 3: FFmpeg.
     FFMPEG_TITLE: 'FFmpeg (optional)',

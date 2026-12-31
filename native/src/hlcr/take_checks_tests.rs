@@ -165,6 +165,36 @@ fn a_sequence_input_follows_hlaes_numbering() {
     assert_eq!(sequence_input(&[], 300.0), None);
 }
 
+/// FFmpeg reads a `%` anywhere in the path as part of the number pattern.
+/// Skipped (passes) where no FFmpeg runs.
+#[test]
+fn a_sequence_in_a_folder_with_a_percent_sign_is_read() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = Scratch::new("take_checks_percent");
+    for name in ["100% frags", "100%done"] {
+        let folder = root.join(name).join("all");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(&folder)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=64x48:rate=30", "-frames:v", "5"])
+            .args(["-start_number", "0", "%05d.bmp"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let picture = sequence_input(&[folder.join("00000.bmp")], 30.0).unwrap();
+        let pass = std::process::Command::new(&ffmpeg)
+            .args(pass_args(&picture, None))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&pass.stderr);
+        assert!(pass.status.success(), "{name}: {log}");
+    }
+}
+
 #[test]
 fn the_pass_reads_hlaes_wav_or_the_videos_own_sound() {
     let video = PictureInput::Video(PathBuf::from("v.avi"));
@@ -333,6 +363,43 @@ fn a_kill_at_the_end_of_a_take_with_sped_up_gaps_is_inside_it() {
 #[test]
 fn nothing_measured_means_no_plan_findings() {
     assert!(plan_findings(Some(&plan(19.0, &[30.0])), None, None, None).is_empty());
+}
+
+/// An OBS take whose stop came 6 s late, after a dropped connection: longer
+/// than planned, with the game waiting on the next clip at its end.
+#[test]
+fn a_take_that_ran_on_past_its_clip_is_not_a_bad_one() {
+    let block = Scratch::new("take_ran_on");
+    let plan = plan(20.0, &[5.0]);
+    let still_at = |at_secs| Finding {
+        at_secs: Some(at_secs),
+        secs: Some(3.0),
+        ..Finding::new(Check::Frozen, Cause::Demo, true)
+    };
+    let left = |frames, still| {
+        let mut found = plan_findings(Some(&plan), Some(60.0), Some(frames), None);
+        found.push(still);
+        kinds(&without_ran_on(found, Some(&plan), block.path()))
+    };
+    let long = [Check::Length, Check::Frozen];
+    assert_eq!(left(26 * 60, still_at(22.0)), long, "no reason known");
+    let state = take_state::ObsTakeState {
+        ran_on_ms: Some(6000),
+        ..Default::default()
+    };
+    take_state::save(block.path(), state);
+    assert_eq!(left(26 * 60, still_at(22.0)), []);
+    assert_eq!(
+        left(26 * 60, still_at(10.0)),
+        [Check::Frozen],
+        "in the clip"
+    );
+    assert_eq!(
+        left(30 * 60, still_at(22.0)),
+        [Check::Length],
+        "longer still"
+    );
+    assert_eq!(left(15 * 60, still_at(22.0)), [Check::Length], "too short");
 }
 
 #[test]

@@ -5,8 +5,9 @@
 
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
+import { withCommas } from './number_text.js';
 
-const { GROUPS, PAGES, SETUP_NOTE, MAP_LIGHTING_NOT_BUILT } = STRINGS.NEW_UI;
+const { GROUPS, PAGES, SETUP_NOTE } = STRINGS.NEW_UI;
 
 /** Configuration's tab that is a page of its own in the new look. */
 const PLAYERS_TAB = 'tab-players';
@@ -36,9 +37,9 @@ const SETUP_PAGE = { id: 'setup', label: PAGES.SETUP, note: SETUP_NOTE, own: tru
 export const ownPage = (id) => [HELP_PAGE, SETUP_PAGE].find((page) => page.id === id);
 
 /**
- * The sidebar's groups in order. `opens` is where a page is today; a page
- * without it has none, and `reason` says so. `count` names the number beside it
- * (a key of page_shell.js's getProject()).
+ * The sidebar's groups in order: Studio holds the project's demos and clips, Tools
+ * every other page but those at the foot. `opens` is where a page is today, and
+ * `count` names the number beside it (a key of page_shell.js's getProject()).
  */
 const PAGE_GROUPS = [
   {
@@ -46,20 +47,14 @@ const PAGE_GROUPS = [
     pages: [
       { id: 'demos', label: PAGES.DEMOS, count: 'demos', opens: { nav: 'workspace', subtab: 'highlights' }, icon: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
       { id: 'clips', label: PAGES.CLIPS, count: 'clips', opens: { nav: 'workspace', subtab: 'render' }, icon: 'M4 6h16M4 12h16M4 18h10M18 16l3 2-3 2z' },
-      { id: 'blender', label: PAGES.BLENDER, opens: { nav: 'blender' }, icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5' },
-    ],
-  },
-  {
-    label: GROUPS.STUDIO_TOOLS,
-    pages: [
-      { id: 'players', label: PAGES.PLAYERS, opens: { nav: 'workspace', subtab: 'configuration', configTab: PLAYERS_TAB }, icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c0-4 4-6 8-6s8 2 8 6' },
-      { id: 'map-lighting', label: PAGES.MAP_LIGHTING, reason: MAP_LIGHTING_NOT_BUILT, icon: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3' },
-      { id: 'hd-textures', label: PAGES.HD_TEXTURES, opens: { nav: 'hd-textures' }, icon: 'M3 5h18v14H3zM7 9v6M7 12h3M10 9v6M14 9v6h2a3 3 0 0 0 0-6z' },
     ],
   },
   {
     label: GROUPS.TOOLS,
     pages: [
+      { id: 'blender', label: PAGES.BLENDER, opens: { nav: 'blender' }, icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5' },
+      { id: 'players', label: PAGES.PLAYERS, opens: { nav: 'workspace', subtab: 'configuration', configTab: PLAYERS_TAB }, icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21c0-4 4-6 8-6s8 2 8 6' },
+      { id: 'hd-textures', label: PAGES.HD_TEXTURES, opens: { nav: 'hd-textures' }, icon: 'M3 5h18v14H3zM7 9v6M7 12h3M10 9v6M14 9v6h2a3 3 0 0 0 0-6z' },
       { id: 'analyzer', label: PAGES.ANALYZER, opens: { nav: 'demo-analyzer' }, icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
       { id: 'auditor', label: PAGES.AUDITOR, opens: { nav: 'demo-auditor' }, icon: 'M8 8h12v12H8zM16 8V4H4v12h4' },
       { id: 'overviews', label: PAGES.OVERVIEWS, opens: { nav: 'overviews' }, icon: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14' },
@@ -71,7 +66,8 @@ const PAGE_GROUPS = [
 const NEW_TAB_ICON = 'M4 6h16v12H4zM8 10l3 2-3 2M13 15h4';
 
 /**
- * The sidebar for the window's top tabs, `[{ nav, label }]`: `{ groups, foot }`.
+ * The sidebar for the window's top tabs, `[{ nav, label, off }]`: `{ groups, foot }`.
+ * A page whose tab is switched off in this version is `off` too (page_off.js).
  * A tab no page opens goes at the end of Tools under its own name, so one added
  * to the bar can't go missing here.
  */
@@ -80,7 +76,12 @@ export function shellPages(tabs) {
   const extra = tabs
     .filter((tab) => !known.has(tab.nav))
     .map((tab) => ({ id: tab.nav, label: tab.label, opens: { nav: tab.nav }, icon: NEW_TAB_ICON }));
-  const groups = PAGE_GROUPS.map((g) => (g.label === GROUPS.TOOLS ? { ...g, pages: [...g.pages, ...extra] } : g));
+  const off = new Set(tabs.filter((tab) => tab.off).map((tab) => tab.nav));
+  const groups = PAGE_GROUPS.map((g) => ({
+    ...g,
+    pages: [...g.pages, ...(g.label === GROUPS.TOOLS ? extra : [])]
+      .map((page) => (off.has(page.opens.nav) ? { ...page, off: true } : page)),
+  }));
   return { groups, foot: [HELP_PAGE, SETTINGS_PAGE] };
 }
 
@@ -113,6 +114,12 @@ export const coversToday = (page) => !!page?.own || (page?.opens?.nav === 'works
 
 /** Whether a Configuration tab is one of Settings' own. */
 export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;
+
+/** The count beside a page's name: nothing for none. */
+export const countText = (n) => (n > 0 ? withCommas(n) : '');
+
+/** A page's name with that count, for a screen reader. */
+export const nameWithCount = (label, n) => [label, countText(n)].filter(Boolean).join(', ');
 
 /** The project card for new_ui_switch.js's `projectSummary`: the file's name
  *  without its ending, what the project holds (or that a newer build saved it),

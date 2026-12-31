@@ -10,13 +10,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::repair::{
     FirstHole, Refusal, RepairHooks, RepairOutcome, RepairReport, find_first_hole,
     lost_directory_with, missing_end_with, repair_demo,
 };
 
-use crate::test_demos::TestDemoFilter;
 use crate::walk::scan_dir;
 
 /// What a repair adds to the original's name.
@@ -32,9 +32,34 @@ pub struct DamagedDemo {
     pub path: PathBuf,
     pub size_bytes: u64,
     pub first_hole: FirstHole,
-    /// The newest repair written next to it before ([`repairs_beside`]) that
-    /// isn't damaged itself, if any.
+    /// The newest repair of it next to it ([`repairs_beside`], and with its
+    /// header and signon: [`recording_start`]) that this search read and
+    /// found whole, if any.
     pub repaired: Option<PathBuf>,
+}
+
+/// What [`find_damaged_demos`] made of a folder. Every `.dem` its walk listed
+/// is in one of these, is a demo with no hole or is another game's. The walk
+/// passes over a subfolder it can't list, so that one's demos are in none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DamagedSearch {
+    pub damaged: Vec<DamagedDemo>,
+    /// Named `.dem` with no demo in them: empty, only zeros, or cut inside
+    /// the header (a copy that failed). There is nothing to repair.
+    pub empty: Vec<PathBuf>,
+    /// Long enough for a demo, with something else where its header goes: the
+    /// start of a recording can be damaged while the rest is there, so these
+    /// are never called empty.
+    pub bad_start: Vec<PathBuf>,
+    /// Those that couldn't be read, so nothing is known of them.
+    pub unread: Vec<UnreadDemo>,
+}
+
+/// A demo that couldn't be read, and why.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct UnreadDemo {
+    pub path: PathBuf,
+    pub error: String,
 }
 
 /// What [`repair_file`] did.
@@ -152,7 +177,10 @@ pub fn repair_file(path: &Path, hooks: RepairHooks) -> Result<FileRepair, String
 
 /// Writes `bytes` to the first free repair name for `original`, by way of a
 /// temporary file ([`part_path`]) that takes the name once it is whole: a
-/// half-written repair would be listed as a damaged demo of its own.
+/// half-written repair would be listed as a damaged demo of its own. It is
+/// dated like the original, as a copy would be: Rename Demos' `{date}`, the
+/// matches' order and the lists sorted by date all go by the recording's
+/// ([`date_as_new`]).
 fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let Some(out) = repaired_path(original) else {
         return Err(crate::messages::no_free_name(
@@ -161,14 +189,52 @@ fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     };
     let part = part_path(&out);
     let written = fs::File::create(&part)
-        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            // A date that can't be read or set leaves today's.
+            if let Ok(recorded) = fs::metadata(original).and_then(|m| m.modified()) {
+                let _ = f.set_modified(date_as_new(recorded, SystemTime::now()));
+            }
+            f.sync_all()
+        })
         .map_err(|e| crate::messages::cannot_write(&out.display().to_string(), &e))
+        .and_then(|()| reads_back(&part, bytes, &out))
         .and_then(|()| take_free_name(original, &part));
     if written.is_err() {
         // Nothing to keep: the next repair writes it again.
         let _ = fs::remove_file(&part);
     }
     written
+}
+
+/// The modified time of a file written `now` for what was recorded at
+/// `recorded`: that second, with the fraction of `now`'s. One written again
+/// under a deleted one's name can have its size, and every memory of what a
+/// file holds goes by its size and modified time: with the same time too, it
+/// would be taken for the old file.
+pub fn date_as_new(recorded: SystemTime, now: SystemTime) -> SystemTime {
+    let since_1970 = |time: SystemTime| time.duration_since(UNIX_EPOCH).ok();
+    match (since_1970(recorded), since_1970(now)) {
+        (Some(recorded), Some(now)) => {
+            UNIX_EPOCH + Duration::new(recorded.as_secs(), now.subsec_nanos())
+        }
+        _ => recorded,
+    }
+}
+
+/// Checks that the file at `part`, to be named `out`, holds `bytes`: people
+/// delete the damaged original once its repair is saved. It sees another
+/// program's write to the same file, and a drive that fails at once; the system
+/// can answer from memory, so not every failing drive.
+fn reads_back(part: &Path, bytes: &[u8], out: &Path) -> Result<(), String> {
+    match fs::read(part) {
+        Ok(saved) if saved == bytes => Ok(()),
+        Ok(_) => Err(crate::messages::saved_wrong(&out.display().to_string())),
+        Err(e) => Err(crate::messages::cannot_write(
+            &out.display().to_string(),
+            &e,
+        )),
+    }
 }
 
 /// The temporary file a repair to be named `out` is written to. One left by a
@@ -213,13 +279,6 @@ fn take_free_name(original: &Path, part: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-/// The first hole in the demo at `path`, or `None` for one with none (or a
-/// file that cannot be read: it is not listed).
-pub fn first_hole_in(path: &Path) -> Option<FirstHole> {
-    let bytes = fs::read(path).ok()?;
-    find_first_hole(&bytes)
-}
-
 /// Whether a repair of the demo in `bytes` has a hole to cut out: its frames
 /// stop reading before the end ([`find_first_hole`], the repair's own test).
 /// A demo the analyzer flags as damaged inside a frame whose header reads has
@@ -242,7 +301,40 @@ pub fn holds_demo_header(path: &Path) -> std::io::Result<bool> {
     fs::File::open(path)?
         .take(DEMO_HEADER_BYTES as u64)
         .read_to_end(&mut header)?;
-    Ok(header.len() == DEMO_HEADER_BYTES && header.starts_with(b"HLDEMO"))
+    Ok(is_demo_header(&header))
+}
+
+/// Whether `start`, a file's first bytes, holds a demo's whole header.
+fn is_demo_header(start: &[u8]) -> bool {
+    start.len() >= DEMO_HEADER_BYTES && start.starts_with(b"HLDEMO")
+}
+
+/// Whether a file is a demo of a Source game, which this game doesn't play.
+fn is_source_demo(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"HL2DEMO") || bytes.starts_with(b"PBDEMS2")
+}
+
+/// What a demo and its repair share, byte for byte: the header but for the
+/// directory's address, which ends it, and the signon after it. `None` for a
+/// demo whose signon doesn't read, which has no repair.
+fn recording_start(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let signon_end = analysis::repair::signon_end(bytes)?;
+    Some((
+        bytes.get(..DEMO_HEADER_BYTES - 4)?,
+        bytes.get(DEMO_HEADER_BYTES..signon_end)?,
+    ))
+}
+
+/// Whether the file at `path` starts as the recording that starts with
+/// `start` ([`recording_start`]). A file that can't be read doesn't.
+fn starts_like(path: &Path, (header, signon): (&[u8], &[u8])) -> bool {
+    use std::io::Read;
+    let length = DEMO_HEADER_BYTES + signon.len();
+    let mut read = Vec::with_capacity(length);
+    let whole = fs::File::open(path)
+        .and_then(|file| file.take(length as u64).read_to_end(&mut read))
+        .is_ok_and(|n| n == length);
+    whole && read.starts_with(header) && read.ends_with(signon)
 }
 
 /// Whether the demo at `path` has lost its directory
@@ -287,16 +379,16 @@ fn checked_in(
 
 /// Every demo with a hole in `folder` (and its subfolders when `recursive`),
 /// sorted by path. A repair is read like any other demo: a whole one has no
-/// hole, and one damaged since (a copy cut off partway) is listed.
+/// hole, and one damaged since (a copy cut off partway) is listed. The files
+/// it could say nothing of are listed apart ([`DamagedSearch`]).
 /// `progress(done, total, demo)` is called before each demo is read; `cancel`
-/// stops the search, keeping what it found. Test-made demos are left out
-/// ([`crate::test_demos`]).
+/// stops the search, keeping what it found.
 pub fn find_damaged_demos(
     folder: &Path,
     recursive: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(usize, usize, &Path),
-) -> Vec<DamagedDemo> {
+) -> DamagedSearch {
     let mut demos = Vec::new();
     if recursive {
         scan_dir(folder, &mut demos, cancel, &None);
@@ -310,32 +402,53 @@ pub fn find_damaged_demos(
                 }),
         );
     }
-    // Not logged here (this crate has no activity log): Damaged Demos' Find
-    // also lists the old protocol-47 demos of the same folder, which logs it.
-    TestDemoFilter::saved(&[folder]).take_out(&mut demos);
     demos.sort();
     let total = demos.len();
-    let mut found = Vec::new();
+    let mut found = DamagedSearch::default();
+    // The demos read and found whole, and how each damaged one starts.
+    let mut whole: HashSet<PathBuf> = HashSet::new();
+    let mut starts: Vec<Option<(Vec<u8>, Vec<u8>)>> = Vec::new();
     for (done, path) in demos.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         progress(done, total, path);
-        if let Some(first_hole) = first_hole_in(path) {
-            found.push(DamagedDemo {
-                size_bytes: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                found.unread.push(UnreadDemo {
+                    path: path.clone(),
+                    error: e.to_string(),
+                });
+                continue;
+            }
+        };
+        if !is_demo_header(&bytes) {
+            if bytes.len() < DEMO_HEADER_BYTES || bytes.iter().all(|&b| b == 0) {
+                found.empty.push(path.clone());
+            } else if !is_source_demo(&bytes) {
+                found.bad_start.push(path.clone());
+            }
+        } else if let Some(first_hole) = find_first_hole(&bytes) {
+            starts.push(recording_start(&bytes).map(|(a, b)| (a.to_vec(), b.to_vec())));
+            found.damaged.push(DamagedDemo {
+                size_bytes: bytes.len() as u64,
                 repaired: None,
                 path: path.clone(),
                 first_hole,
             });
+        } else {
+            whole.insert(path.clone());
         }
     }
-    let damaged: HashSet<PathBuf> = found.iter().map(|d| d.path.clone()).collect();
-    for demo in &mut found {
+    for (demo, start) in found.damaged.iter_mut().zip(&starts) {
+        let Some((header, signon)) = start else {
+            continue;
+        };
         demo.repaired = repairs_beside(&demo.path)
             .into_iter()
             .rev()
-            .find(|repair| !damaged.contains(repair) && holds_demo_header(repair).unwrap_or(true));
+            .find(|repair| whole.contains(repair) && starts_like(repair, (header, signon)));
     }
     progress(total, total, folder);
     found
@@ -521,7 +634,7 @@ mod tests {
         fs::write(dir.join("cut.dem"), cut_on_a_frame_edge()).unwrap();
         fs::write(dir.join("fine.dem"), fixture()).unwrap();
         let cancel = AtomicBool::new(false);
-        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {}).damaged;
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].first_hole.no_directory);
         let _ = fs::remove_dir_all(&dir);
@@ -567,10 +680,59 @@ mod tests {
         fs::write(dir.join("broken.dem"), damaged_fixture()).unwrap();
         fs::write(dir.join("broken_repaired-2.dem"), fixture()).unwrap();
         let cancel = AtomicBool::new(false);
-        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {}).damaged;
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].repaired, Some(dir.join("broken_repaired-2.dem")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What is remembered of a repair is its name alone, and any demo can
+    /// have it: "Repaired before" is only said of a repair of this recording
+    /// that the search read.
+    #[test]
+    fn another_recording_with_a_repairs_name_is_no_repair() {
+        let dir = temp_dir("other_repair");
+        let demo = dir.join("m.dem");
+        fs::write(&demo, damaged_fixture()).unwrap();
+        let mut other = fixture();
+        // The map checksum its header ends with, before the directory's
+        // address.
+        other[DEMO_HEADER_BYTES - 8] ^= 0x55;
+        let beside = dir.join("m_repaired.dem");
+        fs::write(&beside, other).unwrap();
+        let cancel = AtomicBool::new(false);
+        let repaired = |cancel: &AtomicBool, stop_at: usize| {
+            let mut on_demo = |done: usize, _: usize, _: &Path| {
+                cancel.store(done >= stop_at, Ordering::Relaxed);
+            };
+            let found = find_damaged_demos(&dir, false, cancel, &mut on_demo).damaged;
+            found[0].repaired.clone()
+        };
+        assert_eq!(repaired(&cancel, 9), None);
+        fs::remove_file(&beside).unwrap();
+        let (mut progress, is_cancelled) = no_hooks();
+        let hooks = RepairHooks {
+            progress: &mut progress,
+            is_cancelled: &is_cancelled,
+        };
+        let written = repair_file(&demo, hooks).unwrap();
+        assert!(matches!(written, FileRepair::Repaired { .. }));
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(repaired(&cancel, 9), Some(beside));
+        // A search stopped before it read the repair says nothing of it.
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(repaired(&cancel, 0), None);
+    }
+
+    #[test]
+    fn a_repair_that_reads_back_wrong_is_not_kept() {
+        let dir = temp_dir("read_back");
+        let part = dir.join("m_repaired.dem.part");
+        fs::write(&part, b"what was written").unwrap();
+        let out = dir.join("m_repaired.dem");
+        assert_eq!(reads_back(&part, b"what was written", &out), Ok(()));
+        let err = reads_back(&part, b"what was meant..", &out).unwrap_err();
+        assert!(err.contains("m_repaired.dem"), "{err}");
     }
 
     #[test]
@@ -580,7 +742,7 @@ mod tests {
         fs::write(dir.join("m_repaired-2.dem"), cut_on_a_frame_edge()).unwrap();
         let cancel = AtomicBool::new(false);
         let repaired = || {
-            let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+            let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {}).damaged;
             assert_eq!(found.len(), 2, "{found:?}");
             found[0].repaired.clone()
         };
@@ -601,7 +763,7 @@ mod tests {
         fs::write(dir.join("m_repaired_split1_armory.dem"), damaged_fixture()).unwrap();
         fs::write(dir.join("n_repaired.dem"), fixture()).unwrap();
         let cancel = AtomicBool::new(false);
-        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {}).damaged;
         let paths: Vec<_> = found.iter().map(|d| d.path.clone()).collect();
         assert_eq!(
             paths,
@@ -613,15 +775,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Some recordings end their signon in two section ends, and a repair in
+    /// one: the demo never knew its own repair, and each run wrote another.
     #[test]
-    fn a_damaged_test_made_demo_is_left_out() {
-        let dir = temp_dir("find_test_made");
-        fs::write(dir.join("broken.dem"), damaged_fixture()).unwrap();
-        fs::write(dir.join("dstest_broken.dem"), damaged_fixture()).unwrap();
-        let cancel = AtomicBool::new(false);
-        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].path, dir.join("broken.dem"));
+    fn a_repair_of_a_demo_with_two_section_ends_is_known_again() {
+        let dir = temp_dir("find_two_ends");
+        let whole = fixture();
+        let e0 = analysis::repair::signon_end(&whole).unwrap();
+        let mut bytes = whole.clone();
+        bytes.splice(e0..e0, whole[e0 - 9..e0].to_vec());
+        let at = bytes.len() / 2;
+        bytes[at..at + 100_000].fill(0xEE);
+        // With no directory: the frames alone say what is in it.
+        bytes[540..544].fill(0);
+        let demo = dir.join("m.dem");
+        fs::write(&demo, &bytes).unwrap();
+        analysis::repair::no_hooks(|hooks| repair_file(&demo, hooks)).unwrap();
+        let found = find_damaged_demos(&dir, false, &AtomicBool::new(false), &mut |_, _, _| {});
+        let of_demo = found.damaged.iter().find(|d| d.path == demo).unwrap();
+        assert!(of_demo.repaired.is_some(), "{found:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -633,14 +805,105 @@ mod tests {
         fs::write(dir.join("sub").join("broken.dem"), damaged_fixture()).unwrap();
         fs::write(dir.join("sub").join("broken_repaired.dem"), fixture()).unwrap();
         let cancel = AtomicBool::new(false);
-        let found = find_damaged_demos(&dir, true, &cancel, &mut |_, _, _| {});
+        let found = find_damaged_demos(&dir, true, &cancel, &mut |_, _, _| {}).damaged;
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].path, dir.join("sub").join("broken.dem"));
         assert_eq!(
             found[0].repaired,
             Some(dir.join("sub").join("broken_repaired.dem"))
         );
-        assert!(find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {}).is_empty());
+        assert_eq!(
+            find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {}),
+            DamagedSearch::default()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A copy that failed leaves an empty file or one of zeros, and a file
+    /// can refuse to be read: none is a demo that was checked and is fine.
+    #[test]
+    fn files_that_hold_no_demo_or_cannot_be_read_are_told_apart_from_fine_ones() {
+        let dir = temp_dir("nothing_to_check");
+        fs::write(dir.join("fine.dem"), fixture()).unwrap();
+        fs::write(dir.join("empty.dem"), b"").unwrap();
+        fs::write(dir.join("header_cut.dem"), &fixture()[..300]).unwrap();
+        fs::write(dir.join("zeros.dem"), vec![0; 1_000_000]).unwrap();
+        let mut start_gone = fixture();
+        start_gone[..512].fill(0);
+        fs::write(dir.join("start_gone.dem"), start_gone).unwrap();
+        // Another game's, which has nothing to do here.
+        let mut source = b"HL2DEMO\0".to_vec();
+        source.resize(2_000, 7);
+        fs::write(dir.join("source.dem"), &source).unwrap();
+        source[..7].copy_from_slice(b"PBDEMS2");
+        fs::write(dir.join("source2.dem"), source).unwrap();
+        // A dangling link stands in for a file the system won't open.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("z.dem")).unwrap();
+        let cancel = AtomicBool::new(false);
+        let found = find_damaged_demos(&dir, true, &cancel, &mut |_, _, _| {});
+        assert!(found.damaged.is_empty(), "{found:?}");
+        assert_eq!(
+            found.empty,
+            ["empty.dem", "header_cut.dem", "zeros.dem"].map(|n| dir.join(n))
+        );
+        assert_eq!(found.bad_start, [dir.join("start_gone.dem")]);
+        #[cfg(unix)]
+        assert_eq!(found.unread[0].path, dir.join("z.dem"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// On Windows a file another program holds for itself can't be read.
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_another_program_holds_is_listed_as_unread() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("held");
+        fs::write(dir.join("held.dem"), fixture()).unwrap();
+        let _held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("held.dem"))
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let found = find_damaged_demos(&dir, true, &cancel, &mut |_, _, _| {});
+        assert!(found.damaged.is_empty(), "{found:?}");
+        assert_eq!(found.unread[0].path, dir.join("held.dem"));
+        assert!(!found.unread[0].error.is_empty());
+        drop(_held);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A repair written again keeps the recording's second and still has another
+    /// time than the one deleted before.
+    #[test]
+    fn a_file_written_again_is_told_from_the_one_before() {
+        let at = |secs, nanos| UNIX_EPOCH + Duration::new(secs, nanos);
+        let recorded = at(1_200_000_000, 900_000_000);
+        let first = date_as_new(recorded, at(1_800_000_000, 100));
+        let again = date_as_new(recorded, at(1_800_000_009, 200));
+        assert_eq!(first, at(1_200_000_000, 100));
+        assert_eq!(again, at(1_200_000_000, 200));
+    }
+
+    /// Rename Demos' `{date}` is the file's: a repair made today named a
+    /// match of years ago with today's date.
+    #[test]
+    fn a_repair_is_dated_like_the_original() {
+        let dir = temp_dir("dated");
+        let demo = dir.join("old.dem");
+        fs::write(&demo, damaged_fixture()).unwrap();
+        let recorded = UNIX_EPOCH + Duration::from_secs(1_200_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&demo)
+            .unwrap()
+            .set_modified(recorded)
+            .unwrap();
+        let out = write_new(&demo, b"x").unwrap();
+        let dated = fs::metadata(out).unwrap().modified().unwrap();
+        assert!(dated.duration_since(recorded).unwrap() < Duration::from_secs(1));
+        assert_ne!(dated, recorded);
         let _ = fs::remove_dir_all(&dir);
     }
 }

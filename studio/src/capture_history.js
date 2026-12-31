@@ -10,7 +10,7 @@
 
 import { STRINGS } from './strings.js';
 import { streakUid } from './take_index.js';
-import { capturesOf, folderList, describeCapture, videoPathList } from './capture_history_logic.js';
+import { capturesOf, folderList, describeCapture, videosToLocate } from './capture_history_logic.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 import { renderSizeText } from './byte_size.js';
@@ -83,7 +83,7 @@ function lineElement(line, reveal, videoLabel) {
 /**
  * `getTakeIndex()` is the project's take index and `getDemos()` the queue (to
  * name the highlights a take is shared with). `fetchStates(folders)` is
- * `takeCaptureStates`, `locateVideos(paths)` is `locateRenderedVideos` and
+ * `takeCaptureStates`, `locateVideos(videos)` is `locateRenderedVideos` and
  * `reveal(path)` is `revealInExplorer`. `videoLabel` is what a video's button says.
  */
 export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal, videoLabel = STRINGS.CAPTURE_HISTORY.OPEN_VIDEO }) {
@@ -109,14 +109,14 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
       lineElement(describeCapture(capture, uid, states?.[i], context), reveal, videoLabel)));
   }
 
-  /** Where each finished video of the list is now: path -> current path or
+  /** Where each finished video of the list is now: its key -> current path or
    *  null (missing). Empty when the lookup failed: the lines then fall back
    *  to what the take folders said. */
   async function locate(captures, states) {
-    const paths = videoPathList(captures, states);
-    if (paths.length === 0) return new Map();
-    const answer = await locateVideos(paths);
-    return answer ? new Map(paths.map((path, i) => [path, answer[i] ?? null])) : new Map();
+    const videos = videosToLocate(captures, states);
+    if (videos.size === 0) return new Map();
+    const answer = await locateVideos([...videos.values()]);
+    return answer ? new Map([...videos.keys()].map((key, i) => [key, answer[i] ?? null])) : new Map();
   }
 
   async function fill(list, uid, captures) {
@@ -146,8 +146,12 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
 
     const toggle = el('button', null, { title: STRINGS.CAPTURE_HISTORY.TOGGLE_TITLE, className: 'capture-history-toggle' });
     toggle.type = 'button';
+    toggle.setAttribute('aria-label', STRINGS.CAPTURE_HISTORY.TOGGLE_TITLE);
     let list = null;
-    const sync = () => { toggle.textContent = open.has(uid) ? '▾' : '▸'; };
+    const sync = () => {
+      toggle.textContent = open.has(uid) ? '▾' : '▸';
+      toggle.setAttribute('aria-expanded', String(open.has(uid)));
+    };
     const set = (wantOpen) => {
       if (wantOpen) {
         open.add(uid);

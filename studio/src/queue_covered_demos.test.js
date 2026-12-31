@@ -30,8 +30,12 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
   t.progress = { begin: vi.fn(() => 'job'), end: vi.fn() };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
-    // queue_state.js's replace clears the row ticks with the queue.
-    replaceDemos: (next) => { t.demos = next; t.checked = []; t.dirty += 1; },
+    // queue_state.js's replace keeps the ticks of the demos still queued.
+    replaceDemos: (next) => {
+      t.demos = next;
+      t.checked = t.checked.filter((path) => next.some((d) => d.path === path));
+      t.dirty += 1;
+    },
     getTakeIndex: () => t.takeIndex,
     isHeld: () => t.held,
     replaceInGroup: t.replaceInGroup,
@@ -65,6 +69,12 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(t.names()).toEqual(['m4 bad.dem', 'm4.dem']);
     expect(t.toasts).toHaveLength(1);
     expect(t.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start the same but end differently/);
+
+    const inside = [{ ...whole, file_full: 'w' }, { ...bad, file_tail: 'e1', file_full: 'b' }];
+    const middle = setup(inside);
+    await middle.copies.settleAdded([inside[0]]);
+    expect(middle.names()).toEqual(['m4.dem', 'm4 bad.dem']);
+    expect(middle.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start and end the same but differ in between/);
 
     const known = setup([whole, bad]);
     await known.copies.settleAdded([bad]);
@@ -206,6 +216,38 @@ describe('a scan adding demos (settleAdded)', () => {
         await t.copies.settleAdded([w]);
         expect(w.streaks[1].curation).toBe('Keep');
         expect(w.streaks[1].notes).toMatch(/new[^]*old/);
+      });
+
+      it("puts the project's own mark on the copy that stays, though another new copy with a saved one ranks before it", async () => {
+        const mine = demoOf('mine', [1, highlightOf(2, { curation: 'Keep' })], { playback_frames: 800 });
+        const [best, between] = [whole(), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([mine, best, between], { isBroughtIn: broughtIn(between, { curation: 'Skip' }) });
+        const { leftOut, replaced } = await t.copies.settleAdded([best, between]);
+        expect(t.names()).toEqual(['whole.dem']);
+        expect([leftOut[0].demo, replaced[0].demo]).toEqual([between, mine]);
+        expect(best.streaks[1].curation).toBe('Keep');
+      });
+
+      it('puts a set-aside mark on the copy that stays over one a leaving new copy had saved', async () => {
+        const [row, best, between] = [damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] }), whole(), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([row, best, between], { isBroughtIn: broughtIn(between, { curation: 'Skip' }) });
+        await t.copies.settleAdded([best, between]);
+        expect(t.names()).toEqual(['whole.dem']);
+        expect(best.streaks[1].curation).toBe('Keep');
+        expect(t.logs.join('\n')).toMatch(/Review: Skip/);
+      });
+
+      it("keeps a mark that isn't only saved over the set-aside one, though a leaving new copy moved something there too", async () => {
+        const row = damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] });
+        const [best, between] = [demoOf('whole', [1, highlightOf(2, { curation: 'Maybe' })]), demoOf('between', [1, 2], { playback_frames: 900 })];
+        const t = setup([row, best, between], { isBroughtIn: broughtIn(between, { notes: 'saved' }) });
+        await t.copies.settleAdded([best, between]);
+        expect(best.streaks[1].curation).toBe('Maybe');
+        // Set by hand on the copy that leaves.
+        const [own, whole2, hand] = [damaged({ playback_frames: 800, setAside: [highlightOf(2, { curation: 'Keep' })] }), whole(), demoOf('hand', [1, highlightOf(2, { curation: 'Maybe' })], { playback_frames: 900 })];
+        const u = setup([own, whole2, hand]);
+        await u.copies.settleAdded([whole2, hand]);
+        expect(whole2.streaks[1].curation).toBe('Maybe');
       });
 
       it('leaves marks an earlier scan brought in to a demo already in the project', async () => {
@@ -641,6 +683,48 @@ describe('a scan adding demos (settleAdded)', () => {
     expect((await replace({ curation: 'Keep' }, {})).toast).toMatch(/Your work moved over\.$/);
   });
 
+  describe('two copies marked differently leave for one with no mark (#1590)', () => {
+    const settle = async (own = {}) => {
+      const [a, b, full] = [cut('a', [1, 2], { playback_frames: 950 }), cut('b', [1, 2]), demoOf('full', [1, 2, 3])];
+      Object.assign(a.streaks[0], { curation: 'Keep', selected: true, notes: 'opener', status: 'Captured' });
+      Object.assign(b.streaks[0], { curation: 'Skip', notes: 'blurry' });
+      [a, b].forEach((d) => { d.streaks[1].curation = 'Maybe'; });
+      Object.assign(full.streaks[0], own);
+      const t = setup([a, b, full]);
+      await t.copies.settleAdded([full]);
+      expect(t.names()).toEqual(['full.dem']);
+      return { t, full };
+    };
+
+    it('it stays unmarked and unticked; the notes, the status and marks that agree move', async () => {
+      const { t, full } = await settle();
+      expect(full.streaks[0]).toMatchObject({ selected: false, notes: 'opener / blurry', status: 'Captured' });
+      expect(full.streaks[0].curation).toBeUndefined();
+      expect(full.streaks[1].curation).toBe('Maybe');
+      expect(t.toasts[0]).toContain('On 1 highlight the copies were marked differently, so it has no mark now and Review asks about it.');
+      expect(t.logs.filter((l) => l.includes('marked differently'))).toEqual([
+        expect.stringContaining('no mark put on full.dem, nor the tick of a marked copy, as the copies were marked differently: Keep in a.dem, Skip in b.dem'),
+      ]);
+    });
+
+    it('a tick set by hand on a third copy with no mark still moves', async () => {
+      const [a, b, c, full] = [cut('a', [1]), cut('b', [1]), cut('c', [1]), demoOf('full', [1, 2])];
+      Object.assign(a.streaks[0], { curation: 'Keep' });
+      Object.assign(b.streaks[0], { curation: 'Skip' });
+      c.streaks[0].selected = true;
+      const t = setup([a, b, c, full]);
+      await t.copies.settleAdded([full]);
+      expect(full.streaks[0].selected).toBe(true);
+      expect(full.streaks[0].curation).toBeUndefined();
+    });
+
+    it('its own mark stands, as before', async () => {
+      const { t, full } = await settle({ curation: 'Skip' });
+      expect(full.streaks[0].curation).toBe('Skip');
+      expect(t.toasts[0]).not.toContain('marked differently');
+    });
+  });
+
   it('a captured or rendered status replaces one set by hand, and the message and log say so', async () => {
     const replace = async (work, own) => {
       const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
@@ -1041,12 +1125,33 @@ describe('with the review library', () => {
 
   it('the better of two project copies wins over a saved mark, not the last one moved', async () => {
     const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+    Object.assign(a.streaks[0], { curation: 'Keep', clipName: 'better' });
+    Object.assign(b.streaks[0], { curation: 'Keep', clipName: 'worse' });
+    full.streaks[0].curation = 'Maybe';
+    const t = setup([a, b, full], { isBroughtIn: () => true });
+    await t.copies.settleAdded([full]);
+    expect(t.names()).toEqual(['full.dem']);
+    expect(full.streaks[0]).toMatchObject({ curation: 'Keep', clipName: 'better' });
+  });
+
+  it('copies marked differently leave the staying one unanswered, over a saved mark too (#1590)', async () => {
+    const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
     a.streaks[0].curation = 'Keep';
     b.streaks[0].curation = 'Skip';
     full.streaks[0].curation = 'Maybe';
     const t = setup([a, b, full], { isBroughtIn: () => true });
     await t.copies.settleAdded([full]);
-    expect(t.names()).toEqual(['full.dem']);
+    expect(full.streaks[0].curation).toBeUndefined();
+    expect(t.logs.join('\n')).toMatch(/replaced the Review mark saved earlier for full\.dem\. Saved was: Review: Maybe/);
+    expect(t.logs.join('\n')).toContain('no mark put on full.dem, nor the tick of a marked copy, as the copies were marked differently: Keep in a.dem, Skip in b.dem');
+  });
+
+  it('a mark only saved for a demo just added doesn\'t count against the project\'s', async () => {
+    const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+    a.streaks[0].curation = 'Keep';
+    b.streaks[0].curation = 'Skip';
+    const t = setup([a, b, full], { isBroughtIn: (s) => s === b.streaks[0] });
+    await t.copies.settleAdded([b, full]);
     expect(full.streaks[0].curation).toBe('Keep');
   });
 

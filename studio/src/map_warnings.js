@@ -24,6 +24,9 @@ import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
 import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
 import { fetchWads, onWadsArrived } from './missing_wads.js';
 import { downloadErrorText, isCancelledDownload } from './map_download_error.js';
+import { focusBoxWhenSpent } from './dialog_focus.js';
+import { keepBannerFocus } from './map_banner_focus.js';
+import { wrapAtUnderscores } from './wrap_file_name.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
  *  copyBeside }. */
@@ -53,6 +56,8 @@ let dismissed = false;
 /** Problem key -> the demo paths its row listed when the user hid it with ×
  *  (#2065): a demo added since brings the row back. Forgotten with the queue. */
 let dismissedKeys = new Map();
+/** The row whose × was just pressed, until the banner is drawn again. */
+let lastHidden = null;
 let onChange = () => {};
 
 /** The problems still to fix: not hidden by Dismiss or a row's ×, with the
@@ -341,6 +346,11 @@ function render() {
 function drawBanner() {
   const el = bannerEl();
   if (!el) return;
+  keepBannerFocus(el, () => drawBannerRows(el), lastHidden);
+  lastHidden = null;
+}
+
+function drawBannerRows(el) {
   const entries = visibleMapProblems();
   if (entries.length === 0) {
     el.hidden = true;
@@ -379,6 +389,7 @@ function drawBanner() {
         <tbody>${rows}</tbody>
       </table>
     </div>`;
+  el.querySelectorAll('.map-warning-demos').forEach(wrapAtUnderscores);
 }
 
 /** A problem row's Add a build… or Use <copy> click (#1547): adds the file to
@@ -400,6 +411,7 @@ async function addBuildFor(el, button, getGamePath) {
   if (!source) return;
 
   el.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  focusBoxWhenSpent(el.closest('.modal'), button);
   button.textContent = STRINGS.MAP_BUILDS.ADDING;
   const added = await mapBuilds.add({
     mapName: problem.mapName,
@@ -471,6 +483,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     }
 
     if (target.classList.contains('map-row-dismiss')) {
+      lastHidden = target.dataset.key;
       dismissedKeys.set(target.dataset.key, new Set(problems.get(target.dataset.key)?.demoPaths));
       render();
       return;

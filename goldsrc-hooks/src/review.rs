@@ -81,6 +81,7 @@ use std::time::{Duration, Instant};
 
 use crate::demo_check::{self, DemoStamp};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 use crate::review_load::{
@@ -903,10 +904,8 @@ fn step_loading(
             return;
         }
         LoadNow::NeverStarted => {
-            fail(
-                review,
-                crate::review_load::never_started(clock.is_some()).into(),
-            );
+            let read = crate::demo_seek::player_reads(clock.as_ref());
+            fail(review, crate::review_load::never_started(read).into());
             return;
         }
         LoadNow::TimedOut => {
@@ -1354,7 +1353,7 @@ fn start(path: &str) {
             first
         }
     };
-    say(&format!("{} highlight(s)", queue.len()));
+    say(&counted(queue.len(), "highlight", "highlights"));
     crate::events::send(&format!("REVIEW_START\t{}", queue.len()));
     // Held for the whole review: it only matters on an HLTV highlight, and
     // it adds to the cvar rather than changing it (see the module docs).

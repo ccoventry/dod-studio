@@ -535,6 +535,33 @@ pub fn load_sprite(path: &str) -> i32 {
     unsafe { real(name.as_ptr()) }
 }
 
+/// Points each of `hooks`' slots at its hook with `patch`, which answers what
+/// the slot held, and keeps that as the engine's own. A slot that held the
+/// hook already, from an [`install`] that couldn't do them all, keeps what it
+/// had: taken for the engine's, our own function would call itself until the
+/// game's stack is gone (#2273). Returns how many slots hold their hook.
+#[cfg(any(test, target_arch = "x86"))]
+fn hook_slots<E: std::fmt::Display>(
+    hooks: &[(usize, &AtomicPtr<c_void>, *mut c_void)],
+    mut patch: impl FnMut(usize, *mut c_void) -> Result<*mut c_void, E>,
+) -> usize {
+    let mut done = 0;
+    for &(slot, real, hook) in hooks {
+        match patch(slot, hook) {
+            Ok(was) => {
+                if was != hook {
+                    real.store(was, Ordering::Release);
+                }
+                done += 1;
+            }
+            Err(why) => unsafe {
+                crate::debug::report(&format!("hud_sprites: slot {slot} not hooked -- {why}"))
+            },
+        }
+    }
+    done
+}
+
 /// Redirects the five `SPR_*` pointers in client.dll's `gEngfuncs` copy
 /// here. Once per copy; a second call is free.
 #[cfg(target_arch = "x86")]
@@ -578,18 +605,10 @@ pub fn install() {
             hook_spr_draw_additive as *mut c_void,
         ),
     ];
-    let mut done = 0;
-    for (slot, real, hook) in hooks {
-        match unsafe { crate::engine::patch_gengfuncs_slot(gengfuncs, slot, hook) } {
-            Ok(was) => {
-                real.store(was, Ordering::Release);
-                done += 1;
-            }
-            Err(why) => unsafe {
-                crate::debug::report(&format!("hud_sprites: slot {slot} not hooked -- {why}"))
-            },
-        }
-    }
+    // Safety: the live copy.
+    let done = hook_slots(&hooks, |slot, hook| unsafe {
+        crate::engine::patch_gengfuncs_slot(gengfuncs, slot, hook)
+    });
     if done == hooks.len() {
         INSTALLED_AT.store(gengfuncs as usize, Ordering::Release);
         // Only with all five in: the guard goes by the numbers `SPR_Load`
@@ -620,6 +639,28 @@ mod tests {
         clip_garand_full  \t\t640\t\tclip_bullets   \t\t0   \t183   \t57  \t48\n\
         // a comment\n\
         broken line here\n";
+
+    /// #2273: with one slot refused, the next try hooks that one and keeps
+    /// the engine's functions the first try found in the others.
+    #[test]
+    fn a_second_try_keeps_the_engines_own_functions() {
+        let at = |address: usize| address as *mut c_void;
+        let reals = [const { AtomicPtr::new(std::ptr::null_mut()) }; 2];
+        let hooks = [(0, &reals[0], at(0x100)), (1, &reals[1], at(0x101))];
+        let mut table = [at(0x10), at(0x11)];
+        let mut refused = Some(1);
+        let mut patch = |slot: usize, hook| {
+            if refused.take_if(|refused| *refused == slot).is_some() {
+                return Err("refused");
+            }
+            Ok(std::mem::replace(&mut table[slot], hook))
+        };
+        assert_eq!(hook_slots(&hooks, &mut patch), 1);
+        assert_eq!(hook_slots(&hooks, &mut patch), 2);
+        assert_eq!(table, [at(0x100), at(0x101)]);
+        let kept = reals.each_ref().map(|real| real.load(Ordering::Acquire));
+        assert_eq!(kept, [at(0x10), at(0x11)]);
+    }
 
     #[test]
     fn hud_txt_lines_become_sheet_paths_and_rectangles() {

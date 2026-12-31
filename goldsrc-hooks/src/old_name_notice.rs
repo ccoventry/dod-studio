@@ -63,6 +63,7 @@ use std::ffi::CString;
 
 use crate::names::console_name;
 use crate::old_names::{MEANING_CHANGED, OLD_NAMES};
+use crate::plural::{counted, plural};
 
 /// The `ds_` names renamed since #555, in `old_names.rs`'s order.
 pub(crate) fn old_ds_names() -> Vec<&'static str> {
@@ -266,8 +267,9 @@ pub(crate) fn install() {
     crate::commands::add_commands(&names, command);
     unsafe {
         crate::debug::report(&format!(
-            "old_name_notice: registered {} renamed name(s), {} of them passed on to the new name",
+            "old_name_notice: registered {} renamed {}, {} of them passed on to the new name",
             names.len(),
+            plural(names.len(), "name", "names"),
             names
                 .iter()
                 .filter(|name| row(name).is_some_and(is_passed_on))
@@ -296,9 +298,9 @@ unsafe extern "C" fn command() {
     let outcome = pass_on(row, target, args);
     unsafe {
         crate::debug::report(&format!(
-            "old_name_notice: {} with {} argument(s) -> {outcome}",
+            "old_name_notice: {} with {} -> {outcome}",
             row.old,
-            args.len()
+            counted(args.len(), "argument", "arguments")
         ))
     };
 }
@@ -364,8 +366,9 @@ fn cvar_named(new: &str) -> *mut crate::engine::CvarSPartial {
 /// The text the cvar `new` holds now, or `None` when there is no such cvar.
 fn cvar_text(new: &str) -> Option<String> {
     let cvar = cvar_named(new);
-    // Safety: a non-null pointer is a cvar the engine keeps for the session;
-    // its `string` is the engine's own copy of the value.
+    // Safety: a non-null pointer is a cvar the engine keeps until the client
+    // shuts down (`HUD_Shutdown`); its `string` is the engine's own copy of
+    // the value.
     let text = (!cvar.is_null()).then(|| unsafe { (*cvar).string })?;
     (!text.is_null()).then(|| {
         unsafe { std::ffi::CStr::from_ptr(text) }

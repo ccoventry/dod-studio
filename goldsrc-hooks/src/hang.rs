@@ -106,6 +106,7 @@ use crate::minidump::{DumpKind, Dumper};
 use crate::names::console_name;
 use crate::setting::Cvar;
 
+use crate::plural::plural;
 use freeze_notice::{FreezeNotice, Hang};
 use names::Kind;
 
@@ -286,7 +287,8 @@ pub fn status_line() -> Option<String> {
     };
     Some(format!(
         "hang reporter: {when}; {hangs} reported this session, {resumed} of them came back; \
-         {slow} long load(s) that kept loading textures and came back, not reported"
+         {slow} long {} that kept loading textures and came back, not reported",
+        plural(slow, "load", "loads")
     ))
 }
 
@@ -430,7 +432,16 @@ fn watch(seconds: &AtomicU32) {
         let count = HEARTBEAT.load(Ordering::Relaxed);
         let loads = LOAD_STEPS.load(Ordering::Relaxed);
         match state.step(count, loads, epoch.elapsed(), watched_threshold(seconds)) {
-            Event::Nothing => {}
+            Event::Nothing => {
+                if state.reported
+                    && let Some(label) = notice.still_hung(
+                        epoch.elapsed().saturating_sub(state.since),
+                        crate::events::studio_connected(),
+                    )
+                {
+                    crate::events::send(&label);
+                }
+            }
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
                 // not a freeze, and dbghelp can't write two dumps at once.

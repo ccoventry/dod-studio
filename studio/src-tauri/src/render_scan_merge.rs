@@ -8,17 +8,21 @@
 // done before it, off the jobs lock, and handed in; `merge_into_list` applies
 // it to the list.
 
-use super::autosave::write_autosave_to;
+use super::autosave::{write_autosave_to, write_running_autosave_to};
 use super::{
     HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
-    last_finished_output,
+    last_finished_output, newest_video, requeue,
 };
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
+use native::hlcr::take_meta::RenderOutcome;
+use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::log_markdown;
 use native::shared::paths::take_key;
+use native::sys::cloud_file::CloudCheck;
+use native::sys::file_presence::{FilePresence, FolderLook};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -30,10 +34,15 @@ pub(super) struct ScannedTake {
     pub clip: ClipData,
     pub history: Vec<HistoryEntry>,
     /// `last_finished_output` of `history`: the newest finished render of
-    /// this stream whose file is still there.
+    /// this stream whose file is still there, a render of this take as it
+    /// is now (`take_recorded`, #2365).
     pub finished_output: Option<(String, Option<u64>)>,
     /// The rate the take records it was captured at, if it does.
     pub take_fps: Option<u32>,
+    /// When the take was recorded, as its files tell
+    /// (`take_recorded::recorded_unix_ms`). Read only for a take whose folder
+    /// is listed already, to tell whether its row's render is its own.
+    pub recorded_unix_ms: Option<u64>,
 }
 
 /// The rate a take was captured at: its own file's, else the batch's when the
@@ -43,22 +52,34 @@ pub(super) fn take_rate(recorded: Option<u32>, batch: Option<u32>) -> Option<u32
     recorded.or(batch.filter(|&fps| fps > 0))
 }
 
+/// The listed take folders that weren't there during a scan.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct MissingFolders {
+    /// Deleted or moved, so their rows go.
+    pub gone: HashSet<String>,
+    /// Can't be reached now, their drive unplugged say: those takes may well
+    /// be there, so their rows stay.
+    pub out_of_reach: HashSet<String>,
+}
+
 /// What the walk found, read off the jobs lock: each take's history and
-/// surviving output, and which listed folders (`known_folders`, the rows'
-/// take folders when the scan started) are gone. The merge then only moves
+/// surviving output, and which listed folders (`known_folders`, the rows' take
+/// folders when the scan started) weren't there. The merge then only moves
 /// rows around under the lock.
 pub(super) fn read_scanned(
     clips: Vec<ClipData>,
     known_folders: Vec<String>,
     clip_names: &HashMap<String, String>,
     batch_capture_fps: Option<u32>,
-) -> (Vec<ScannedTake>, HashSet<String>) {
+) -> (Vec<ScannedTake>, MissingFolders) {
+    let listed: HashSet<&str> = known_folders.iter().map(String::as_str).collect();
+    let mut cloud = CloudCheck::new();
     let scanned: Vec<ScannedTake> = clips
         .into_iter()
         .map(|mut clip| {
             clip.clip_name = take_key(Path::new(&clip.take_folder))
                 .and_then(|key| clip_names.get(&key).cloned());
-            let history = history_for(&clip.take_folder);
+            let history = history_for(&clip.take_folder, &mut cloud);
             // A stream rendered before, with the file still there, comes in
             // as Finished (#70): Start renders what has no render yet, and
             // Retry queues it again.
@@ -67,28 +88,42 @@ pub(super) fn read_scanned(
                 native::hlcr::take_meta::recorded_fps(Path::new(&clip.take_folder)),
                 batch_capture_fps,
             );
+            let recorded_unix_ms = listed
+                .contains(clip.take_folder.as_str())
+                .then(|| recorded_unix_ms(Path::new(&clip.take_folder)))
+                .flatten();
             ScannedTake {
                 clip,
                 history,
                 finished_output,
                 take_fps,
+                recorded_unix_ms,
             }
         })
         .collect();
-    let mut gone: HashSet<String> = known_folders
-        .iter()
-        .filter(|f| !Path::new(f).is_dir())
-        .cloned()
-        .collect();
-    let scanned = still_on_disk(scanned, &known_folders, &mut gone);
-    (scanned, gone)
+    let mut presence = FilePresence::new();
+    let mut missing = MissingFolders::default();
+    for folder in &known_folders {
+        match presence.look_at_folder(Path::new(folder)) {
+            FolderLook::There => {}
+            FolderLook::Gone => {
+                missing.gone.insert(folder.clone());
+            }
+            FolderLook::OutOfReach => {
+                missing.out_of_reach.insert(folder.clone());
+            }
+        }
+    }
+    let scanned = still_on_disk(scanned, &known_folders, &mut missing.gone);
+    (scanned, missing)
 }
 
 /// The takes whose folder is still there once the histories are read.
 /// Reading them takes a while, and a take the walk found can be deleted
 /// outside the app meanwhile; its row would point at a folder that is gone
 /// (#2022). A listed take dropped here goes into `gone` too, so the merge
-/// drops its row: one answer per folder, whichever check saw it go first. A
+/// drops its row: one answer per folder, whichever check saw it go first (not
+/// one whose drive went: its row stays as it was). A
 /// take deleted by the app is left out by the scan's [`ScanWindow`] instead,
 /// whatever is on disk.
 fn still_on_disk(
@@ -99,8 +134,11 @@ fn still_on_disk(
     let (kept, dropped): (Vec<ScannedTake>, Vec<ScannedTake>) = scanned
         .into_iter()
         .partition(|take| Path::new(&take.clip.take_folder).is_dir());
+    let mut presence = FilePresence::new();
     for take in dropped {
-        if known_folders.contains(&take.clip.take_folder) {
+        if known_folders.contains(&take.clip.take_folder)
+            && presence.look_at_folder(Path::new(&take.clip.take_folder)) == FolderLook::Gone
+        {
             gone.insert(take.clip.take_folder);
         }
     }
@@ -122,10 +160,15 @@ pub struct ScanMergeSummary {
     pub total: usize,
     /// Rows added for takes the list didn't have.
     pub added: usize,
-    /// Finished, failed or cancelled rows re-read from their take.
+    /// Finished, failed or cancelled rows re-read from their take, and the
+    /// `moved` ones.
     pub refreshed: usize,
-    /// Rows left exactly as they were: Queued or Rendering, or not found by
-    /// this scan while their folder is still there.
+    /// Rows whose take was found in another place, under another drive letter
+    /// say, and follow it there.
+    pub moved: usize,
+    /// Rows left exactly as they were: Queued or Rendering (a render whose end
+    /// has yet to be recorded included), or not found by this scan while their
+    /// folder is still there or out of reach.
     pub kept: usize,
     /// Rows dropped because their take folder is gone.
     pub gone: usize,
@@ -135,6 +178,13 @@ pub struct ScanMergeSummary {
     /// deleting them now, or a delete of them ended since the walk started
     /// (#2022); a HUD pair counts once.
     pub leaving: usize,
+    /// Takes found but left out because a capture is still writing them
+    /// (`takes_recording`); a HUD pair counts once. Set by the scan, which
+    /// takes them out before the merge.
+    pub recording: usize,
+    /// Listed takes whose drive isn't connected now, so their rows were kept;
+    /// a HUD pair counts once.
+    pub out_of_reach: usize,
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
     pub clears: usize,
@@ -157,22 +207,127 @@ fn identity(clip: &ClipData) -> (String, String) {
     (clip.take_folder.clone(), attempt_stream(clip))
 }
 
+/// What a take keeps when its drive comes back under another letter: its take
+/// key and its own folder's name, since one block folder can hold several
+/// takes. Studio's session folders carry a date and time, so two takes never
+/// share it; takes in folders someone named alike on two drives would.
+fn take_anywhere(take_folder: &str) -> Option<(String, String)> {
+    let folder = Path::new(take_folder);
+    let name = folder.file_name()?.to_string_lossy().to_lowercase();
+    Some((take_key(folder)?, name))
+}
+
+/// The found take that `job`, whose folder is out of reach, is a row of: the
+/// same take and stream in another place, with no row of its own (`listed` says
+/// which have one). A copy on a second drive stays a row beside this one while
+/// both drives are there, as only a row out of reach asks.
+fn found_elsewhere(
+    job: &RenderJobRuntime,
+    slots: &[Option<ScannedTake>],
+    listed: &dyn Fn(&ClipData) -> bool,
+) -> Option<usize> {
+    let take = take_anywhere(&job.clip.take_folder)?;
+    slots.iter().position(|slot| {
+        slot.as_ref().is_some_and(|found| {
+            (is_stub(&job.clip) || attempt_stream(&found.clip) == attempt_stream(&job.clip))
+                && !listed(&found.clip)
+                && take_anywhere(&found.clip.take_folder).as_ref() == Some(&take)
+        })
+    })
+}
+
 /// A recovered row whose autosave lacked the scanned take (#770): it has no
 /// stream yet, so it takes its folder's first stream no other row claimed.
 fn is_stub(clip: &ClipData) -> bool {
     clip.img_folder.is_empty() && clip.video_file.is_none() && clip.frame_count == 0
 }
 
+/// Whether `job`, a Finished row, was finished by the render of a take that
+/// was at its path before the one the scan found there (#2365): the row's
+/// newest render to its video can't be the found take's
+/// (`take_recorded::may_be_its_render`), as the take's history says, or, when
+/// that went with the old take's folder, as the row's own copy of it and the
+/// found take's files do. A video that was only moved leaves the row Finished.
+fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
+    if take.finished_output.is_some() {
+        return false;
+    }
+    // A row whose video's name went to another render has no video of its own
+    // left to go by (`give_video`), only its stream's newest finished render.
+    let stream = attempt_stream(&take.clip);
+    let own = job.history.iter().rev().find(|h| {
+        h.attempt.outcome == RenderOutcome::Finished
+            && if job.output_path.is_empty() {
+                h.attempt.stream == stream
+            } else {
+                h.attempt.output_path == job.output_path
+            }
+    });
+    let Some(own) = own.map(|h| &h.attempt) else {
+        return false;
+    };
+    let listed = take.history.iter().find(|h| {
+        h.attempt.started_unix_ms == own.started_unix_ms && h.attempt.stream == own.stream
+    });
+    !listed.map_or_else(
+        || may_be_its_render(own, take.recorded_unix_ms),
+        |h| h.may_be_its_render,
+    )
+}
+
+/// The scan's reading of a take's history, `scanned`, with the renders that
+/// ended after it was read as the row's own history, `own`, tells them: the
+/// scan reads each take's file before the merge, and would show such a render
+/// as interrupted, without how it ended or where its video stops (#2273). Only
+/// the end is taken over; whether it is this take's render stays as the files
+/// told the scan. A render that also started after the read is not in
+/// `scanned` and is not added: that looks the same as a history that went with
+/// a replaced take (#2365), and the next scan reads it.
+fn with_ends_known(mut scanned: Vec<HistoryEntry>, own: &[HistoryEntry]) -> Vec<HistoryEntry> {
+    for read in &mut scanned {
+        if read.attempt.outcome != RenderOutcome::Started {
+            continue;
+        }
+        let ended = own.iter().find(|o| {
+            o.attempt.started_unix_ms == read.attempt.started_unix_ms
+                && o.attempt.stream == read.attempt.stream
+                && o.attempt.outcome != RenderOutcome::Started
+        });
+        if let Some(ended) = ended {
+            let end = ended.attempt.clone();
+            read.attempt.outcome = end.outcome;
+            read.attempt.output_path = end.output_path;
+            read.attempt.output_size_bytes = end.output_size_bytes;
+            read.attempt.stops_short = end.stops_short;
+            read.attempt.error = end.error;
+            read.output_exists = ended.output_exists;
+        }
+    }
+    scanned
+}
+
 /// Merges a scan into the job list (#772):
-/// - Rendering and Queued rows stay as they are (status, progress, codec,
-///   fps, history, current attempt); a Queued recovered stub gets its
-///   scanned take filled in, which it needs to render.
+/// - Rendering rows stay exactly as they are, and so does one whose render has
+///   ended but has yet to be recorded: its history holds what the disk doesn't
+///   yet, such as that the video stops short (#2273). A Queued row keeps its
+///   place, codec, fps and name, and takes the scan's reading of its take (the
+///   frames there are now, and the capture rate once it's known): the row
+///   can be from before the take was whole. A Queued recovered stub gets its
+///   history too.
 /// - Finished, Error and Cancelled rows found again are refreshed (take,
 ///   history, output) and keep their status and id, so the Render tab keeps
-///   their tick.
+///   their tick. A Finished one whose take was replaced by another since
+///   (`finished_another_take`) goes back to Queued.
+/// - A row whose folder is out of reach (`missing`) takes over the same take
+///   found in another place, its drive back under another letter say, as if it
+///   had been found where the row has it: no second row beside it. A Rendering
+///   one stays as it is, and follows with the next scan once its end is
+///   recorded.
+///   The Render tab ticks a row that followed, as it does a new one.
 /// - Takes the list didn't have are added at the end with fresh ids, staged
 ///   the way a scan stages them: Finished when rendered before, else Queued.
-/// - Rows whose take folder is gone are dropped, unless Rendering.
+/// - Rows whose take folder is gone are dropped, unless Rendering or their
+///   render's end has yet to be recorded.
 /// - A take `leaves_out` names (being deleted now, or deleted since the walk
 ///   started: its rows have left the list) gets no new row (#2022).
 ///
@@ -182,7 +337,7 @@ fn is_stub(clip: &ClipData) -> bool {
 pub(super) fn merge_scan(
     existing: Vec<RenderJobRuntime>,
     scanned: Vec<ScannedTake>,
-    gone_folders: &HashSet<String>,
+    missing: &MissingFolders,
     leaves_out: &dyn Fn(&str) -> bool,
     settings: &NewJobSettings,
     next_id: &mut usize,
@@ -208,8 +363,22 @@ pub(super) fn merge_scan(
         }
     }
 
+    let rows: HashSet<(String, String)> = existing.iter().map(|j| identity(&j.clip)).collect();
+    let stubs: HashSet<String> = existing
+        .iter()
+        .filter(|j| is_stub(&j.clip))
+        .map(|j| j.clip.take_folder.clone())
+        .collect();
+    let listed = |clip: &ClipData| {
+        rows.contains(&identity(clip))
+            || stubs.contains(&clip.take_folder)
+            || leaves_out(&clip.take_folder)
+    };
+
     let mut merged = Vec::with_capacity(existing.len() + slots.len());
+    let mut still_out_of_reach: HashSet<String> = HashSet::new();
     for mut job in existing {
+        let out_of_reach = missing.out_of_reach.contains(&job.clip.take_folder);
         let slot = index
             .get(&identity(&job.clip))
             .copied()
@@ -223,14 +392,28 @@ pub(super) fn merge_scan(
                         })
                     })
                     .flatten()
+            })
+            .or_else(|| {
+                out_of_reach
+                    .then(|| found_elsewhere(&job, &slots, &listed))
+                    .flatten()
             });
         let found = slot.and_then(|i| slots[i].take());
-        let gone = found.is_none() && gone_folders.contains(&job.clip.take_folder);
+        let gone = found.is_none() && missing.gone.contains(&job.clip.take_folder);
+        let moved = !job.render_in_progress()
+            && found
+                .as_ref()
+                .is_some_and(|take| take.clip.take_folder != job.clip.take_folder);
+        if moved {
+            summary.moved += 1;
+        } else if out_of_reach {
+            still_out_of_reach.insert(job.clip.take_folder.clone());
+        }
 
         if (job.status == "Rendering" || job.status == "Queued") && found.is_some() {
             summary.pending += 1;
         }
-        if job.status == "Rendering" {
+        if job.render_in_progress() {
             summary.kept += 1;
             merged.push(job);
         } else if job.status == "Queued" {
@@ -239,24 +422,45 @@ pub(super) fn merge_scan(
                 summary.gone_queued += 1;
                 continue;
             }
-            if let Some(take) = found
-                && is_stub(&job.clip)
-            {
-                job.clip = take.clip;
-                job.history = take.history;
+            if let Some(take) = found {
+                // Of the take as it is now, like the clip below (#2365): a row
+                // queued again may stand for one that was replaced since.
+                job.history = with_ends_known(take.history, &job.history);
+                let clip_name = job.clip.clip_name.take().or(take.clip.clip_name.clone());
+                job.clip = ClipData {
+                    clip_name,
+                    ..take.clip
+                };
                 job.take_fps = take.take_fps.or(job.take_fps);
             }
-            summary.kept += 1;
+            if moved {
+                summary.refreshed += 1;
+            } else {
+                summary.kept += 1;
+            }
             merged.push(job);
         } else if let Some(take) = found {
-            if job.status == "Finished"
+            let replaced = job.status == "Finished" && finished_another_take(&job, &take);
+            job.history = with_ends_known(take.history, &job.history);
+            if replaced {
+                requeue(&mut job);
+                job.output_path = String::new();
+                summary.pending += 1;
+            } else if job.status == "Finished"
                 && let Some((path, size)) = take.finished_output
             {
-                job.output_path = path;
-                job.output_size_bytes = size;
+                // The row's own video stays when its render ended after the
+                // scan read the file, which tells of the one before (#2273).
+                let stream = attempt_stream(&take.clip);
+                let rendered_since = path != job.output_path
+                    && newest_video(&job.history, &stream)
+                        .is_some_and(|h| h.attempt.output_path == job.output_path);
+                if !rendered_since {
+                    job.output_path = path;
+                    job.output_size_bytes = size;
+                }
             }
             job.clip = take.clip;
-            job.history = take.history;
             job.take_fps = take.take_fps.or(job.take_fps);
             summary.refreshed += 1;
             merged.push(job);
@@ -302,6 +506,7 @@ pub(super) fn merge_scan(
         summary.added += 1;
     }
     summary.leaving = left_out.len();
+    summary.out_of_reach = still_out_of_reach.len();
 
     (merged, summary)
 }
@@ -331,7 +536,7 @@ impl RenderManager {
         &self,
         autosave: &Path,
         scanned: Vec<ScannedTake>,
-        gone_folders: &HashSet<String>,
+        missing: &MissingFolders,
         scan: &ScanWindow,
         settings: &NewJobSettings,
         config: &RenderConfig,
@@ -348,7 +553,7 @@ impl RenderManager {
         let (merged, mut summary) = merge_scan(
             guard.clone(),
             scanned,
-            gone_folders,
+            missing,
             &|folder| scan.leaves_out(folder),
             settings,
             &mut next_id,
@@ -363,7 +568,21 @@ impl RenderManager {
         summary.cancels = self.cancels.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
-        if !guard.is_empty() {
+        // The recovery file describes a batch: one running, or one a
+        // recovery put back and not yet started (#1690). A scan with neither
+        // writes none, or closing Studio after it offered an interrupted
+        // batch that never ran (#2356); Start writes it when one begins. A
+        // Start still checking FFmpeg holds the run but may yet be refused,
+        // which would leave the scan's file behind, so it isn't one yet: a
+        // Start that commits writes every row (`write_start_autosave`).
+        let runs_batch =
+            self.is_rendering.load(Ordering::SeqCst) && !self.starting.load(Ordering::SeqCst);
+        let holds_recoverable_batch = runs_batch || lock_or_recover(&self.render_session).is_some();
+        if guard.is_empty() || !holds_recoverable_batch {
+            // Nothing a recovery could offer.
+        } else if runs_batch {
+            write_running_autosave_to(autosave, &self.render_session, &guard, config);
+        } else {
             write_autosave_to(autosave, &self.render_session, &guard, config);
         }
         let empty = guard.is_empty();
@@ -373,6 +592,14 @@ impl RenderManager {
         if summary.leaving > 0 {
             log_markdown(&crate::messages::render::scan_left_out_leaving(
                 summary.leaving,
+            ));
+        }
+        if summary.moved > 0 {
+            log_markdown(&crate::messages::render::scan_followed_moved(summary.moved));
+        }
+        if summary.out_of_reach > 0 {
+            log_markdown(&crate::messages::render::scan_kept_out_of_reach(
+                summary.out_of_reach,
             ));
         }
         Ok((summary, empty))
@@ -433,6 +660,7 @@ mod tests {
             history: Vec::new(),
             finished_output: None,
             take_fps: None,
+            recorded_unix_ms: None,
         }
     }
 
@@ -449,9 +677,27 @@ mod tests {
         scan: Vec<ScannedTake>,
         gone: &[&str],
     ) -> (Vec<RenderJobRuntime>, ScanMergeSummary) {
-        let gone: HashSet<String> = gone.iter().map(|s| s.to_string()).collect();
+        let missing = MissingFolders {
+            gone: gone.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        };
+        merge_missing(existing, scan, &missing)
+    }
+
+    fn merge_missing(
+        existing: Vec<RenderJobRuntime>,
+        scan: Vec<ScannedTake>,
+        missing: &MissingFolders,
+    ) -> (Vec<RenderJobRuntime>, ScanMergeSummary) {
         let mut next_id = 0;
-        merge_scan(existing, scan, &gone, &|_| false, &defaults(), &mut next_id)
+        merge_scan(
+            existing,
+            scan,
+            missing,
+            &|_| false,
+            &defaults(),
+            &mut next_id,
+        )
     }
 
     /// #2024: `pending` counts the rows a running batch can still take: a
@@ -505,6 +751,212 @@ mod tests {
         assert_eq!(summary.added, 0);
     }
 
+    /// A finished render of `all` that started at `started_unix_ms`, as a
+    /// history lists it.
+    fn finished_render(
+        started_unix_ms: u64,
+        output_path: &str,
+        may_be_its_render: bool,
+    ) -> HistoryEntry {
+        HistoryEntry {
+            attempt: native::hlcr::take_meta::RenderAttempt {
+                started_unix_ms,
+                stream: "all".to_string(),
+                codec: "prores".to_string(),
+                custom_codec_args: String::new(),
+                fps: 300,
+                outcome: RenderOutcome::Finished,
+                output_path: output_path.to_string(),
+                output_size_bytes: Some(4),
+                stops_short: None,
+                error: None,
+                take: None,
+                take_recorded_unix_ms: None,
+            },
+            output_exists: true,
+            may_be_its_render,
+        }
+    }
+
+    /// A render sends Finished a moment before the update that records its
+    /// end. A scan in between read the take's history from the disk, where this
+    /// render doesn't stop short yet, so the video was saved as whole and "After
+    /// a clip is finished" could delete its take (#2273).
+    #[test]
+    fn a_row_whose_render_is_still_ending_keeps_what_its_history_says() {
+        let short = native::hlcr::take_meta::StopsShort {
+            frames: 100,
+            of: 300,
+        };
+        let mut ending = row("3", "T:/a", "Finished");
+        ending.current_attempt = Some(5_000);
+        ending.history = vec![finished_render(5_000, "", true)];
+        ending.history[0].attempt.stops_short = Some(short);
+        let mut take = scanned("T:/a", 300);
+        take.history = vec![finished_render(5_000, "", true)];
+
+        let (rows, summary) = merge(vec![ending], vec![take], &[]);
+
+        assert_eq!(rows[0].history[0].attempt.stops_short, Some(short));
+        assert_eq!(rows[0].status, "Finished");
+        assert_eq!((summary.kept, summary.refreshed), (1, 0));
+    }
+
+    /// The same, with the render's end recorded after the scan read the
+    /// take's file and before the merge: the row knows how it ended, and the
+    /// file as it was read says only that it started (#2273). A render the row
+    /// has no end for stays as the file has it.
+    #[test]
+    fn a_render_that_ended_during_the_scan_keeps_how_it_ended() {
+        let short = native::hlcr::take_meta::StopsShort {
+            frames: 100,
+            of: 300,
+        };
+        let started = |at| {
+            let mut entry = finished_render(at, "", true);
+            entry.attempt.outcome = RenderOutcome::Started;
+            entry
+        };
+        let mut ended = row("3", "T:/a", "Finished");
+        ended.history = vec![finished_render(5_000, "V:/a.mov", true)];
+        ended.history[0].attempt.stops_short = Some(short);
+        let mut take = scanned("T:/a", 300);
+        take.history = vec![started(1_000), started(5_000)];
+
+        let (rows, _) = merge(vec![ended], vec![take], &[]);
+
+        let told: Vec<_> = rows[0]
+            .history
+            .iter()
+            .map(|h| (h.attempt.outcome, h.attempt.stops_short))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (RenderOutcome::Started, None),
+                (RenderOutcome::Finished, Some(short))
+            ]
+        );
+    }
+
+    /// The row's video stays too, when the file as it was read tells only of
+    /// the one before (#2273).
+    #[test]
+    fn a_render_that_ended_during_the_scan_keeps_its_video() {
+        let read = || {
+            let mut take = scanned("T:/a", 300);
+            let mut started = finished_render(5_000, "", false);
+            started.attempt.outcome = RenderOutcome::Started;
+            take.history = vec![finished_render(1_000, "V:/a.mov", true), started];
+            take.finished_output = Some(("V:/a.mov".to_string(), Some(4)));
+            take
+        };
+        let scan_of = |status: &str, take: ScannedTake| {
+            let mut ended = row("3", "T:/a", status);
+            ended.output_path = "V:/a_2.mov".to_string();
+            ended.output_size_bytes = Some(7);
+            ended.history = vec![
+                finished_render(1_000, "V:/a.mov", true),
+                finished_render(5_000, "V:/a_2.mov", true),
+            ];
+            let (mut rows, _) = merge(vec![ended], vec![take], &[]);
+            rows.remove(0)
+        };
+        let mut take = read();
+        take.history[1].may_be_its_render = true;
+        let kept = scan_of("Finished", take);
+        assert_eq!(kept.output_path, "V:/a_2.mov");
+        assert_eq!(kept.output_size_bytes, Some(7));
+
+        // Its own video read again: a size the row lacked is filled in.
+        let mut take = read();
+        take.finished_output = Some(("V:/a_2.mov".to_string(), Some(9)));
+        assert_eq!(scan_of("Finished", take).output_size_bytes, Some(9));
+
+        // The files tell that it was another take's render: that stands.
+        let turned_down = scan_of("Finished", read());
+        assert_eq!(turned_down.output_path, "V:/a.mov");
+        assert!(!turned_down.history[1].may_be_its_render);
+
+        // Its take was replaced since, so it is queued again.
+        let mut take = read();
+        take.finished_output = None;
+        let replaced = scan_of("Finished", take);
+        assert_eq!(replaced.status, "Queued");
+        assert_eq!(replaced.history[1].attempt.outcome, RenderOutcome::Finished);
+        assert!(!replaced.history[1].may_be_its_render);
+
+        // Queued again meanwhile: how the last render ended is still told.
+        let queued = scan_of("Queued", read());
+        assert_eq!(queued.history[1].attempt.outcome, RenderOutcome::Finished);
+    }
+
+    /// #2365: a take rendered in this session, deleted outside Studio and
+    /// recorded again at the same path before the next scan has never been
+    /// rendered, so its row is queued again rather than left Finished. A row
+    /// whose own render is still the take's stays, its video there or not.
+    #[test]
+    fn a_finished_row_whose_take_was_replaced_is_queued_again() {
+        // The row's own render started at 5000 and wrote V:/a.mov, a path an
+        // older render of it had used too.
+        let scan_with = |history: Vec<HistoryEntry>, recorded_unix_ms: Option<u64>| {
+            let mut finished = row("7", "T:/a", "Finished");
+            finished.output_path = "V:/a.mov".to_string();
+            finished.output_size_bytes = Some(4);
+            finished.progress = 100;
+            finished.history = vec![
+                finished_render(1000, "V:/a.mov", true),
+                finished_render(5000, "V:/a.mov", true),
+            ];
+            let mut found = scanned("T:/a", 999);
+            found.history = history;
+            found.recorded_unix_ms = recorded_unix_ms;
+            let (rows, summary) = merge(vec![finished], vec![found], &[]);
+            assert_eq!((rows.len(), summary.refreshed), (1, 1));
+            assert_eq!(rows[0].id, "7");
+            assert_eq!(rows[0].clip.frame_count, 999);
+            let r = &rows[0];
+            (r.status.clone(), r.output_path.clone(), summary.pending)
+        };
+        let queued = ("Queued".to_string(), String::new(), 1);
+        let kept = ("Finished".to_string(), "V:/a.mov".to_string(), 0);
+        let older = || finished_render(1000, "V:/a.mov", false);
+
+        let replaced = vec![older(), finished_render(5000, "V:/a.mov", false)];
+        assert_eq!(scan_with(replaced, Some(9000)), queued);
+        // Its video was moved, so the scan found no finished output for it;
+        // the older render at that path was another take's.
+        let own = vec![older(), finished_render(5000, "V:/a.mov", true)];
+        assert_eq!(scan_with(own, Some(4000)), kept);
+        // The history went with the old take's folder: the files tell.
+        assert_eq!(scan_with(Vec::new(), Some(9000)), queued);
+        assert_eq!(scan_with(Vec::new(), Some(4000)), kept);
+        assert_eq!(scan_with(Vec::new(), None), kept);
+    }
+
+    /// The same for a row whose video's name another render took (#2539), so
+    /// it has no video of its own left: its stream's newest finished render
+    /// tells, not an older one or another stream's.
+    #[test]
+    fn a_finished_row_without_its_video_is_queued_when_its_take_was_replaced() {
+        let scan_with = |own_is_the_takes: bool| {
+            let mut other_stream = finished_render(6000, "V:/hud.mov", !own_is_the_takes);
+            other_stream.attempt.stream = "hud:hudcolor".to_string();
+            let mut finished = row("7", "T:/a", "Finished");
+            finished.history = vec![
+                finished_render(1000, "V:/a.mov", !own_is_the_takes),
+                finished_render(5000, "V:/b.mov", own_is_the_takes),
+                other_stream,
+            ];
+            let mut found = scanned("T:/a", 999);
+            found.history = finished.history.clone();
+            let (rows, _) = merge(vec![finished], vec![found], &[]);
+            rows[0].status.clone()
+        };
+        assert_eq!(scan_with(false), "Queued");
+        assert_eq!(scan_with(true), "Finished");
+    }
+
     #[test]
     fn a_queued_row_keeps_its_own_codec_and_id() {
         let mut queued = row("5", "T:/a", "Queued");
@@ -517,6 +969,36 @@ mod tests {
         assert_eq!(rows[0].codec, RenderCodec::SourceCopy);
         assert_eq!(rows[0].fps, 120);
         assert_eq!(summary.kept, 1);
+    }
+
+    /// A row staged from a shorter take, before its rate was known: the next
+    /// scan brings it up to the take on disk, or it renders cut short or at
+    /// Render Settings' rate.
+    #[test]
+    fn a_queued_row_takes_the_frames_and_rate_a_later_scan_reads() {
+        let mut queued = row("5", "T:/a", "Queued");
+        queued.clip.clip_name = Some("ace".to_string());
+        let mut whole = scanned("T:/a", 9000);
+        whole.take_fps = Some(120);
+        whole.clip.clip_name = Some("another name".to_string());
+        let (rows, summary) = merge(vec![queued], vec![whole], &[]);
+        assert_eq!(rows[0].clip.frame_count, 9000);
+        assert_eq!(rows[0].take_fps, Some(120));
+        assert_eq!(rows[0].clip.clip_name.as_deref(), Some("ace"));
+        assert_eq!(rows[0].codec, RenderCodec::ProRes);
+        assert_eq!((summary.kept, summary.pending), (1, 1));
+    }
+
+    /// Else, cancelled, it would read as a take whose clip was finished.
+    #[test]
+    fn a_queued_row_whose_take_was_replaced_drops_the_old_renders_mark() {
+        let mut queued = row("5", "T:/a", "Queued");
+        queued.history = vec![finished_render(5000, "V:/ace.mov", true)];
+        let mut found = scanned("T:/a", 999);
+        found.history = vec![finished_render(5000, "V:/ace.mov", false)];
+        let (rows, _) = merge(vec![queued], vec![found], &[]);
+        assert_eq!(rows[0].status, "Queued");
+        assert!(!rows[0].history[0].may_be_its_render);
     }
 
     #[test]
@@ -677,7 +1159,7 @@ mod tests {
         let (rows, _) = merge_scan(
             vec![row("3", "T:/a", "Finished")],
             vec![scanned("T:/b", 1)],
-            &HashSet::new(),
+            &MissingFolders::default(),
             &|_| false,
             &defaults(),
             &mut next_id,
@@ -695,7 +1177,7 @@ mod tests {
         let (rows, summary) = merge_scan(
             Vec::new(),
             vec![scanned("T:/going", 300), scanned("T:/kept", 300)],
-            &HashSet::new(),
+            &MissingFolders::default(),
             &|folder| folder == "T:/going",
             &defaults(),
             &mut next_id,
@@ -737,7 +1219,7 @@ mod tests {
         std::fs::create_dir_all(&kept).expect("make take");
         let kept = kept.to_string_lossy().into_owned();
         let went = dir.path().join("take0001").to_string_lossy().into_owned();
-        let (scanned, gone) = read_scanned(
+        let (scanned, missing) = read_scanned(
             vec![clip(&kept, "all"), clip(&went, "all")],
             vec![went.clone()],
             &HashMap::new(),
@@ -748,7 +1230,268 @@ mod tests {
             .map(|t| t.clip.take_folder.as_str())
             .collect();
         assert_eq!(folders, [kept.as_str()]);
-        assert_eq!(gone, [went].into_iter().collect());
+        assert_eq!(missing.gone, [went].into_iter().collect());
+        assert!(missing.out_of_reach.is_empty());
+    }
+
+    /// A scan that finds `clips`, looking for the rows' own folders as it does.
+    fn scan_disk(
+        rows: Vec<RenderJobRuntime>,
+        clips: Vec<ClipData>,
+    ) -> (Vec<RenderJobRuntime>, ScanMergeSummary) {
+        let known = rows.iter().map(|r| r.clip.take_folder.clone()).collect();
+        let (found, missing) = read_scanned(clips, known, &HashMap::new(), None);
+        merge_missing(rows, found, &missing)
+    }
+
+    /// A scan while the take's drive is unplugged keeps its row as it is; one
+    /// with the drive back fills that row in, with no second one beside it.
+    /// The drive is a junction's target, so the test can take it away.
+    #[test]
+    fn a_queued_row_outlives_its_drive_being_unplugged() {
+        let dir = crate::test_support::Scratch::new("scan_drive_unplugged");
+        let (drive, unplugged) = (dir.path().join("drive"), dir.path().join("unplugged"));
+        let captures = dir.path().join("captures");
+        std::fs::create_dir_all(drive.join("take0000")).expect("make take");
+        native::sys::junction::create(&captures, &drive).expect("make link");
+        let folder = captures.join("take0000").to_string_lossy().into_owned();
+        let mut queued = row("5", &folder, "Queued");
+        queued.codec = RenderCodec::DnxHr;
+
+        std::fs::rename(&drive, &unplugged).expect("unplug");
+        // Unplugged before the walk, then between the walk and the look.
+        let (rows, summary) = scan_disk(vec![queued], Vec::new());
+        assert_eq!(
+            (summary.kept, summary.gone, summary.out_of_reach),
+            (1, 0, 1)
+        );
+        let (rows, summary) = scan_disk(rows, vec![clip(&folder, "all")]);
+        assert_eq!((rows.len(), summary.kept, summary.gone), (1, 1, 0));
+
+        std::fs::rename(&unplugged, &drive).expect("plug back in");
+        let mut whole = clip(&folder, "all");
+        whole.frame_count = 9000;
+        let (rows, summary) = scan_disk(rows, vec![whole]);
+        assert_eq!((rows.len(), summary.added, summary.out_of_reach), (1, 0, 0));
+        assert_eq!(
+            (rows[0].id.as_str(), rows[0].status.as_str()),
+            ("5", "Queued")
+        );
+        assert_eq!(
+            (rows[0].clip.frame_count, rows[0].codec),
+            (9000, RenderCodec::DnxHr)
+        );
+    }
+
+    /// #2365: a new recording at the path of a take that was rendered reads
+    /// that render in its history, but it started before the new take was
+    /// recorded, so the scan stages the take to render (no finished output);
+    /// a render started after the take was recorded stages it Finished.
+    #[test]
+    fn a_new_take_at_a_rendered_takes_path_is_staged_to_render() {
+        use native::hlcr::take_meta::{self, RenderAttempt, SessionMeta};
+        let dir = crate::test_support::Scratch::new("read_scanned_new_take_2365");
+        let folder = dir.path().join("X");
+        let take = folder.join("take0000");
+        std::fs::create_dir_all(take.join("all")).expect("make take");
+        std::fs::write(take.join("all").join("00000.bmp"), b"frame").expect("frame");
+        std::fs::write(take.join("sound.wav"), b"sound").expect("sound");
+        let recorded = recorded_unix_ms(&take).expect("recorded");
+        let video = dir.path().join("X_take0000_all_ab12.mp4");
+        std::fs::write(&video, b"clip").expect("video");
+        let finished_at = |started_unix_ms: u64| RenderAttempt {
+            started_unix_ms,
+            stream: "all".to_string(),
+            codec: "prores".to_string(),
+            custom_codec_args: String::new(),
+            fps: 120,
+            outcome: RenderOutcome::Finished,
+            output_path: video.to_string_lossy().into_owned(),
+            output_size_bytes: Some(4),
+            stops_short: None,
+            error: None,
+            take: None,
+            take_recorded_unix_ms: None,
+        };
+        let staged = |started_unix_ms: u64| {
+            let meta = SessionMeta {
+                renders: vec![finished_at(started_unix_ms)],
+                ..SessionMeta::new(String::new(), 0)
+            };
+            take_meta::write(&folder, &meta).expect("write history");
+            let folder = take.to_string_lossy().into_owned();
+            let (scanned, _) = read_scanned(
+                vec![clip(&folder, "all")],
+                vec![folder.clone()],
+                &HashMap::new(),
+                None,
+            );
+            assert_eq!(scanned.len(), 1);
+            assert_eq!(scanned[0].recorded_unix_ms, Some(recorded), "listed");
+            assert_eq!(scanned[0].history.len(), 1, "its row still lists it");
+            // What the page's "Select finished" goes by.
+            let counts = scanned[0].history[0].may_be_its_render;
+            (counts, scanned[0].finished_output.clone())
+        };
+
+        assert_eq!(staged(recorded - 1), (false, None));
+        assert_eq!(
+            staged(recorded + 1),
+            (true, Some((video.to_string_lossy().into_owned(), Some(4))))
+        );
+    }
+
+    /// A drive that comes back under another letter (another link here) brings
+    /// its take back as the row it had, not as a second one.
+    #[test]
+    fn a_queued_row_follows_its_drive_to_another_letter() {
+        let dir = crate::test_support::Scratch::new("scan_drive_letter");
+        let at = |name: &str| dir.path().join(name);
+        let take = Path::new("session_1").join("block").join("take0000");
+        std::fs::create_dir_all(at("drive").join(&take)).expect("make take");
+        native::sys::junction::create(&at("e"), &at("drive")).expect("make link");
+        std::fs::rename(at("drive"), at("same_drive")).expect("unplug");
+        native::sys::junction::create(&at("f"), &at("same_drive")).expect("make link");
+        let was = at("e").join(&take).to_string_lossy().into_owned();
+        let is = at("f").join(&take).to_string_lossy().into_owned();
+
+        let mut queued = row("5", &was, "Queued");
+        queued.codec = RenderCodec::DnxHr;
+        let (rows, summary) = scan_disk(vec![queued], vec![clip(&is, "all")]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].clip.take_folder, is);
+        assert_eq!(
+            (rows[0].id.as_str(), rows[0].codec),
+            ("5", RenderCodec::DnxHr)
+        );
+        assert_eq!((summary.moved, summary.out_of_reach), (1, 0));
+    }
+
+    fn away(folders: &[&str]) -> MissingFolders {
+        MissingFolders {
+            out_of_reach: folders.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// The takes of a drive that went from E: to F:, one row per status: each
+    /// keeps its place, id, status and codec, and a HUD video goes to its own.
+    #[test]
+    fn rows_follow_a_moved_drive_in_place() {
+        let hud = |mut c: ClipData| {
+            c.clip_type = ClipType::HudOnly;
+            c.img_folder = "hudcolor".to_string();
+            c
+        };
+        let (one, two) = ("E:/caps/s/b0/take0000", "E:/caps/s/b1/take0000");
+        let mut named = row("4", one, "Queued");
+        named.clip.clip_name = Some("ace".to_string());
+        let mut hud_row = row("5", one, "Queued");
+        hud_row.clip = hud(hud_row.clip);
+        let mut failed = row("7", two, "Error");
+        failed.error_log = Some("boom".to_string());
+        let other = row("6", "G:/x/b9/take0000", "Finished");
+        let three = "E:/caps/s/b2/take0000";
+        let mut done = row("8", three, "Finished");
+        done.output_path = "C:/clips/b2.mov".to_string();
+
+        let mut hud_take = scanned("F:/caps/s/b0/take0000", 10);
+        hud_take.clip = hud(hud_take.clip);
+        let scan = vec![
+            scanned("F:/caps/s/b1/take0000", 30),
+            hud_take,
+            scanned("F:/caps/s/b0/take0000", 20),
+            scanned("F:/caps/s/b2/take0000", 40),
+        ];
+        let (rows, summary) = merge_missing(
+            vec![named, hud_row, other, failed, done],
+            scan,
+            &away(&[one, two, three]),
+        );
+        let got: Vec<(&str, &str, &str, usize)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.id.as_str(),
+                    r.status.as_str(),
+                    r.clip.take_folder.as_str(),
+                    r.clip.frame_count,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("4", "Queued", "F:/caps/s/b0/take0000", 20),
+                ("5", "Queued", "F:/caps/s/b0/take0000", 10),
+                ("6", "Finished", "G:/x/b9/take0000", 300),
+                ("7", "Error", "F:/caps/s/b1/take0000", 30),
+                ("8", "Finished", "F:/caps/s/b2/take0000", 40),
+            ]
+        );
+        assert!(rows.iter().all(|r| r.codec == RenderCodec::ProRes));
+        assert_eq!(rows[0].clip.clip_name.as_deref(), Some("ace"));
+        assert_eq!(rows[3].error_log.as_deref(), Some("boom"));
+        assert_eq!(
+            rows[4].output_path, "C:/clips/b2.mov",
+            "its video stays its own"
+        );
+        assert_eq!((summary.added, summary.moved, summary.refreshed), (0, 4, 4));
+        assert_eq!((summary.kept, summary.out_of_reach), (1, 0));
+        assert_eq!(summary.pending, 2, "a running batch can take both");
+    }
+
+    /// Only a row out of reach follows, and only to the same take with no row
+    /// of its own.
+    #[test]
+    fn a_row_follows_no_copy_nor_another_take() {
+        let here = "E:/caps/s/b0/take0000";
+        let copy = "F:/caps/s/b0/take0000";
+        let folders = |rows: &[RenderJobRuntime]| -> Vec<String> {
+            rows.iter().map(|r| r.clip.take_folder.clone()).collect()
+        };
+        // Both drives there: two rows, as before.
+        let (rows, summary) = merge(vec![row("0", here, "Queued")], vec![scanned(copy, 1)], &[]);
+        assert_eq!(folders(&rows), [here, copy]);
+        assert_eq!((summary.added, summary.moved), (1, 0));
+        // The copy has a row already.
+        let listed = vec![row("0", here, "Queued"), row("1", copy, "Finished")];
+        let (rows, summary) = merge_missing(listed, vec![scanned(copy, 1)], &away(&[here]));
+        assert_eq!(folders(&rows), [here, copy]);
+        assert_eq!((summary.moved, summary.out_of_reach), (0, 1));
+        // The next take of the same block folder, and a rendering row.
+        let next = "F:/caps/s/b0/take0001";
+        let (rows, _) = merge_missing(
+            vec![row("0", here, "Queued")],
+            vec![scanned(next, 1)],
+            &away(&[here]),
+        );
+        assert_eq!(folders(&rows), [here, next]);
+        let rendering = vec![row("0", here, "Rendering")];
+        let (rows, summary) = merge_missing(rendering, vec![scanned(copy, 1)], &away(&[here]));
+        assert_eq!(folders(&rows), [here], "it follows once it has ended");
+        assert_eq!((summary.moved, summary.kept), (0, 1));
+        // Its render sent Finished, with its end not recorded yet (#2273).
+        let mut ending = row("0", here, "Finished");
+        ending.current_attempt = Some(5_000);
+        let (rows, summary) = merge_missing(vec![ending], vec![scanned(copy, 1)], &away(&[here]));
+        assert_eq!(
+            folders(&rows),
+            [here],
+            "it follows once its end is recorded"
+        );
+        assert_eq!((summary.moved, summary.out_of_reach), (0, 1));
+        // One being deleted there.
+        let (rows, summary) = merge_scan(
+            vec![row("0", here, "Queued")],
+            vec![scanned(copy, 1)],
+            &away(&[here]),
+            &|folder| folder == copy,
+            &defaults(),
+            &mut 0,
+        );
+        assert_eq!(folders(&rows), [here]);
+        assert_eq!((summary.moved, summary.leaving), (0, 1));
     }
 
     /// #2022 (review 3, finding 17): a listed take whose folder goes after
@@ -773,7 +1516,10 @@ mod tests {
         let (rows, summary) = merge_scan(
             vec![row("1", &folder, "Queued")],
             left,
-            &gone,
+            &MissingFolders {
+                gone,
+                ..Default::default()
+            },
             &|_| false,
             &defaults(),
             &mut next_id,
@@ -794,7 +1540,10 @@ mod tests {
         let (rows, summary) = merge_scan(
             vec![row("1", &folder, "Finished")],
             still_on_disk(vec![scanned(&folder, 300)], &[], &mut HashSet::new()),
-            &gone,
+            &MissingFolders {
+                gone,
+                ..Default::default()
+            },
             &|_| false,
             &defaults(),
             &mut next_id,
@@ -812,7 +1561,7 @@ mod tests {
         let (rows, summary) = merge_scan(
             Vec::new(),
             vec![scanned("T:/going", 300), pair],
-            &HashSet::new(),
+            &MissingFolders::default(),
             &|_| true,
             &defaults(),
             &mut next_id,

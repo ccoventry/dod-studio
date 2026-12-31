@@ -15,7 +15,7 @@ pub(super) fn go_back(at: usize, entries: &[Entry], clock: &Clock) {
     let Some(to) = played_past(entries, from, clock.now) else {
         return;
     };
-    trace(&match demo_seek::rewind_to_seconds(to) {
+    trace(&match demo_seek::seek_for_batch(to) {
         Ok(how) => format!(
             "demo {}: played past its first clip's lines while it loaded, going back from {:.1} to {to:.1} ({how})",
             at + 1,

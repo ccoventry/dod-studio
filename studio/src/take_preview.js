@@ -10,6 +10,8 @@
 // (`stream_folder`). Delete Take pauses the pass, so FFmpeg isn't reading a
 // take that is moving to the Recycle Bin.
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
+import { createPlainWindow } from './plain_window.js';
 
 export const PREVIEW_STATE = { WAITING: 'waiting', MAKING: 'making', DONE: 'done', FAILED: 'failed' };
 
@@ -25,6 +27,12 @@ export const RECHECK_MS = 60_000;
  *  cap, so a take FFmpeg can't read isn't hammered. */
 export const RETRY_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
+
+/** How long a take whose picture or check failed `failures` times in a row
+ *  waits for another try. */
+export function retryWaitMs(failures) {
+  return Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, failures - 1));
+}
 
 /** One picture per take stream; '' for a row that has none to show. */
 export function previewKey(job) {
@@ -111,10 +119,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
     if (state.recheck || job.status === 'Rendering') return false;
     const waited = now() - (state.checkedAt ?? 0);
     if (state.status === PREVIEW_STATE.DONE) return waited >= RECHECK_MS;
-    if (state.status === PREVIEW_STATE.FAILED) {
-      return waited >= Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, state.failures - 1));
-    }
-    return false;
+    return state.status === PREVIEW_STATE.FAILED && waited >= retryWaitMs(state.failures);
   }
 
   async function run() {
@@ -178,7 +183,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
     const key = previewKey(job);
     const state = key ? states.get(key) : null;
     const status = state?.status || '';
-    const shown = `${key}|${status}|${state?.rev ?? 0}`;
+    const shown = `${key}|${status}|${state?.rev ?? 0}|${job.name}`;
     if (cell.dataset.shown === shown) return;
     cell.dataset.shown = shown;
     cell.replaceChildren();
@@ -191,6 +196,10 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
       img.alt = '';
       img.dataset.previewKey = key;
       img.title = STRINGS.RENDER.TAKE_THUMB_TITLE;
+      // A button to the keyboard and a screen reader (openOnKey).
+      img.tabIndex = 0;
+      img.setAttribute('role', 'button');
+      img.setAttribute('aria-label', STRINGS.RENDER.takeSheetTitle(job.name));
       cell.appendChild(img);
       return;
     }
@@ -198,7 +207,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
     box.className = 'rj-thumb rj-thumb-empty';
     if (status === PREVIEW_STATE.FAILED) {
       box.textContent = '—';
-      cell.title = STRINGS.RENDER.takeThumbFailed(state.error);
+      cell.title = placesNow(STRINGS.RENDER.takeThumbFailed(state.error));
     } else {
       box.textContent = '…';
       cell.title = status === PREVIEW_STATE.MAKING ? STRINGS.RENDER.TAKE_THUMB_MAKING : STRINGS.RENDER.TAKE_THUMB_WAITING;
@@ -230,10 +239,21 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
   };
 }
 
+/** Enter or Space on a take's picture opens its contact sheet, as a click does.
+ *  Not while the key is held: Enter's repeats would open it again as it closes. */
+export function openOnKey(e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const img = e.target.closest?.('img.rj-thumb');
+  if (!img) return;
+  e.preventDefault(); // Space scrolls the table.
+  if (!e.repeat) img.click();
+}
+
 /** The hover preview and the contact sheet window, on the Render table.
  *  `getJob(key)` is the row a thumbnail belongs to. */
 function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
   if (!table) return;
+  const sheetWindow = modal && createPlainWindow(modal, modal.querySelector('.take-sheet-close'));
   const hoverImg = hover?.querySelector('img');
 
   table.addEventListener('mouseover', (e) => {
@@ -260,6 +280,7 @@ function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
     hover.style.top = `${Math.max(8, y)}px`;
   }
 
+  table.addEventListener('keydown', openOnKey);
   table.addEventListener('click', async (e) => {
     const img = e.target.closest?.('img.rj-thumb');
     if (!img || !modal) return;
@@ -272,7 +293,7 @@ function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
     if (title) title.textContent = STRINGS.RENDER.takeSheetTitle(job.name);
     grid?.replaceChildren();
     if (status) status.textContent = STRINGS.RENDER.TAKE_SHEET_LOADING;
-    modal.style.display = 'flex';
+    sheetWindow.open();
     modal.dataset.key = img.dataset.previewKey;
     try {
       const result = await preview.sheetFor(job);
@@ -290,12 +311,8 @@ function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
       }
       if (status) status.textContent = '';
     } catch (err) {
-      if (status) status.textContent = sheetFailedText(err);
+      if (status) status.textContent = placesNow(sheetFailedText(err));
     }
-  });
-
-  modal?.querySelector('.take-sheet-close')?.addEventListener('click', () => {
-    modal.style.display = 'none';
   });
 }
 

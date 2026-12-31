@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use crate::plural::counted;
+
 /// Every life with a kill is listed: one kill is a highlight too.
 pub const MIN_KILLS: usize = 1;
 /// Go jumps this long before a streak's first kill.
@@ -254,8 +256,8 @@ pub fn request(path: &Path) {
             let status = match find(&path, generation) {
                 Ok((found, how)) => {
                     log(&format!(
-                        "{} streaks in {} ({how}, {:.1} s)",
-                        found.streaks.len(),
+                        "{} in {} ({how}, {:.1} s)",
+                        counted(found.streaks.len(), "streak", "streaks"),
                         path.display(),
                         started.elapsed().as_secs_f32()
                     ));

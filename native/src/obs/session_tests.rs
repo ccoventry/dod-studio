@@ -75,8 +75,7 @@ fn a_start_cancelled_while_waiting_is_not_an_obs_failure() {
     let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
     let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
     session.active = None;
-    session.next_block = 0;
-    session.take_folders = vec![root.join("chain_01_b0")];
+    session.take_folders = TakeFolders::by_demo(vec![vec![root.join("chain_01_b0")]]);
     session.client = Arc::new(Mutex::new(Some(client)));
     session.cancel = Arc::new(AtomicBool::new(true));
 
@@ -98,7 +97,7 @@ fn session_starting_against(
 ) -> (ObsSession, FakeObs) {
     let obs = super::super::fake_obs::serve(reply);
     let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-    let mut session = ObsSession::planned_for_test(vec![root.join("chain_01_b0")]);
+    let mut session = ObsSession::planned_for_test(vec![vec![root.join("chain_01_b0")]]);
     session.client = Arc::new(Mutex::new(Some(client)));
     (session, obs)
 }
@@ -150,7 +149,7 @@ fn a_block_whose_take_folder_cannot_be_made_is_reported_unrecorded() {
     std::fs::create_dir_all(&block).unwrap();
     // A file where the stream folder's parent goes.
     std::fs::write(block.join(TAKE_FOLDER), b"x").unwrap();
-    let mut session = ObsSession::planned_for_test(vec![block.clone()]);
+    let mut session = ObsSession::planned_for_test(vec![vec![block.clone()]]);
 
     session.begin_block();
 
@@ -304,6 +303,8 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         })
     );
     // The stop ends the recording and keeps the late start.
@@ -318,11 +319,14 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         })
     );
 
     // OBS started inside the lead-in: in time, but its lead is kept for
-    // the kill times (#2067).
+    // the kill times (#2067), and that OBS's word came promptly, so the
+    // lead counts from it (#1674).
     let mut session = session_recording(&dest, clip);
     let first_frame = clip + std::time::Duration::from_millis(400);
     assert_eq!(session.on_marker(&start_record_at(first_frame)), None);
@@ -332,6 +336,27 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         take_state::read(&block),
         Some(ObsTakeState {
             lead_ms: Some(400),
+            lead_prompt: true,
+            ..ObsTakeState::default()
+        })
+    );
+
+    // OBS's word came late (a retried start): the lead counts from the
+    // ask, so it is kept as not prompt.
+    let mut session = session_recording(&dest, clip);
+    session.obs_started = Some(RecordStarted {
+        at: clip + std::time::Duration::from_millis(800),
+        earliest: clip,
+        waited_for_previous: None,
+    });
+    let first_frame = clip + std::time::Duration::from_millis(1600);
+    assert_eq!(session.on_marker(&start_record_at(first_frame)), None);
+    let _obs = stops_cleanly(&mut session, &dest);
+    session.finish();
+    assert_eq!(
+        take_state::read(&block),
+        Some(ObsTakeState {
+            lead_ms: Some(1600),
             ..ObsTakeState::default()
         })
     );
@@ -350,6 +375,8 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         },
     );
     let _obs = stops_cleanly(&mut session, &dest);
@@ -372,12 +399,14 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
     let dest = block.join(TAKE_FOLDER).join(STREAM_FOLDER);
     std::fs::create_dir_all(&dest).unwrap();
     std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
-    // No client: the stop fails, as it does once OBS's recording ended.
+    // No client, and none to be had: the stop fails, as it does once OBS
+    // is gone.
     let mut session = session_recording(&dest, std::time::Instant::now());
     session.active_late_ms = Some(80);
     session.finish();
     assert_eq!(session.take_salvaged(), vec![block.clone()]);
     assert!(session.take_salvaged().is_empty(), "handed over once");
+    assert!(session.is_dead(), "with no OBS to reach, the batch ends");
     assert_eq!(session.recorded.len(), 1);
     assert!(session.recorded[0].salvaged);
     assert!(dest.join("video.mp4").is_file());
@@ -390,6 +419,8 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         })
     );
 
@@ -443,6 +474,8 @@ fn the_state_says_recording_until_the_stop_answers() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         },
     );
     let seen = Arc::new(Mutex::new(None));
@@ -473,6 +506,8 @@ fn the_state_says_recording_until_the_stop_answers() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         }),
         "once it failed"
     );
@@ -487,4 +522,27 @@ fn a_missing_recording_is_an_error_not_a_silent_pass() {
     let err = fold_into_take(&root.join("nope.mp4"), &root).unwrap_err();
     assert!(err.contains("no file is there"), "got: {err}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The game skipped the batch's first demo, whose clips send no triggers:
+/// the next demo's clip starts into its own take folder, not theirs.
+#[test]
+fn a_clip_after_a_skipped_demo_records_into_its_own_folder() {
+    let root = scratch("skipped_demo");
+    let demo = |clips: [&str; 2]| clips.map(|c| root.join(c)).to_vec();
+    let mut session = ObsSession::planned_for_test(vec![
+        demo(["chain_01_b0", "chain_01_b1"]),
+        demo(["chain_02_b0", "chain_02_b1"]),
+    ]);
+    for line in [
+        "BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing",
+        "DEMO_START 2 2 2",
+        "NEXT_CLIP 2 2 1 2",
+        "AUDIO_SYNC - Tick 800",
+    ] {
+        let line = format!("[dod-studio] {line}");
+        session.on_marker(&super::super::log_tail::parse_marker(&line).unwrap());
+    }
+    // With no OBS connection the start fails, naming the folder it chose.
+    assert_eq!(session.take_unrecorded(), [root.join("chain_02_b0")]);
 }

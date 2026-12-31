@@ -51,7 +51,11 @@ pub mod demo_cache;
 pub mod demo_maps_scan;
 /// Splitting a demo that recorded more than one map (#624).
 pub mod demo_split;
+mod demo_split_check;
 mod demo_split_pieces;
+mod demo_split_quick;
+/// Running a split: writing and checking each map, with its progress (#876).
+pub mod demo_split_run;
 /// Whether a demo's maps were already split next to it.
 pub mod demo_split_status;
 
@@ -84,6 +88,9 @@ pub mod vegas;
 /// Which HLAE and game build a launch used, for the activity log (#1492).
 pub mod tool_versions;
 
+/// The daily look for a newer HLAE, for the Setup page (#1492).
+pub mod hlae_release;
+
 /// Driving OBS Studio as an alternate capture path (#65).
 pub mod obs;
 
@@ -110,10 +117,15 @@ pub mod player_index;
 pub mod player_overrides;
 /// Find by Player: every demo a player is in, read fast (#2061).
 pub mod player_search;
+
+/// The demos Studio has opened, for telling a demo of a better copy (#1584).
+pub mod known_demos;
+/// The other demos of a demo's match on this PC, HLTV beside POV (#1584).
+pub mod match_demos;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
-/// Leaving the demos DoD Studio's own tests made out of folder scans (#2135).
-pub mod test_demos;
+/// Whether two demos are the same all through, not just at both ends (#1584).
+pub mod whole_files;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -361,6 +373,17 @@ fn store_in_analyzer_cache(
 ) {
     // Best-effort: a cache write failure must never fail the caller.
     let _ = analysis::cache::store(root, demo_path, read, analysis);
+}
+
+/// Drops the analyzer cache entry of the demo Studio just wrote at `path`. A
+/// repair or a map's piece is dated like the demo it came from, so one written
+/// again under a deleted one's name can have its size and date too, to the
+/// second this cache keeps, and it would take the old file's analysis for it.
+pub fn forget_analysis(path: &std::path::Path) {
+    if let Some(entry) = analyzer_cache_path(path) {
+        // Nearly always not there: the name is new.
+        let _ = fs::remove_file(entry);
+    }
 }
 
 /// Moves a renamed demo's analyzer cache entry from `old_cache` (the entry's

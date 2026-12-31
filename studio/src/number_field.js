@@ -2,12 +2,14 @@
 // Reads a numeric <input>, falling back only when the field is empty or not a
 // number.
 //
-// `parseFloat(value) || fallback` also threw away a typed 0, so Pre-roll,
-// Post-roll and Initial Delay could never be 0: each came back as its default
-// on save, in the capture payload and in the disk estimate.
+// `parseFloat(value) || fallback` also threw away a typed 0, so Pre-roll and
+// Post-roll could never be 0: each came back as its default on save, in the
+// capture payload and in the disk estimate.
 
 /**
- * The number in the input matching `selector`, or `fallback`.
+ * The number in the input matching `selector`, or `fallback`: for a box of
+ * Configuration its default (index.html; Width 1280, Height 720), the same
+ * wherever the box is read (empty_number_boxes.test.js).
  *
  * `integer` parses with parseInt. `positive` also falls back for 0 and below,
  * for fields where 0 is not a real value (FPS, resolution, FF Speed).

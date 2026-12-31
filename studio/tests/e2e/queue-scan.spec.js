@@ -246,13 +246,3 @@ test('an earlier scan\'s last event leaves the next scan\'s line and Cancel alon
   await expect(status).toHaveText(/^Done in \d+\.\d s/);
   await expect(status).not.toContainText('could not be read');
 });
-
-// Demos DoD Studio's own tests made (#2135) are left out by the backend; the
-// line the scan ends on says how many.
-test('a scan that left test demos out says how many', async ({ page }) => {
-  await gotoHarness(page);
-  await startAddFolder(page, 'E:/demos');
-  await page.evaluate(() => window.__finishScan({ demos: [], unchanged: 0, copies: [], cancelled: false, test_demos: 3 }));
-  await page.evaluate(() => window.__added);
-  await expect(page.locator('#scan-status')).toHaveText(/^Done in \d+\.\d s: no demos found, 3 test demos left out$/);
-});

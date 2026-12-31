@@ -45,7 +45,7 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
 }
 
 /// Render While Capturing (#861) renders a batch's takes only when the
-/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+/// setting is on, the batch is not AGR, and it is not a test's (#2113, #646).
 #[test]
 fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
     use native::patch::CaptureMode;
@@ -65,6 +65,12 @@ fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture(
         true,
         CaptureMode::DirectToVideo,
         "test_capture_20261217_100000"
+    ));
+    // The OBS capture test's clip (#646).
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::Obs,
+        "obs_test_20261217_100000_120fps"
     ));
 }
 
@@ -145,7 +151,10 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         outcome: RenderOutcome::Finished,
         output_path: "D:/clips/a.mov".into(),
         output_size_bytes: Some(10),
+        stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     };
     let meta = SessionMeta {
         renders: vec![attempt.clone()],
@@ -420,7 +429,6 @@ fn sample_payload() -> CapturePayload {
         obs_password: String::new(),
         obs_recording_quality: String::new(),
         save_local_patched_copy: false,
-        hook_runs_batch: false,
         reuse_game_pid: None,
         keep_game_behind: true,
         streaks: Vec::new(),
@@ -436,7 +444,6 @@ fn sample_payload() -> CapturePayload {
         drives: vec!["D:/capture".to_string(), "E:/capture".to_string()],
         record_start_lead: 0.0,
         record_stop_trail: 0.0,
-        initial_delay: 3.0,
         fast_forward_speed: 0.05,
         auto_clear_logs: false,
         auto_clear_temp_demos: false,
@@ -669,25 +676,6 @@ fn test_read_cfg_commands_preserves_whitespace_inside_quotes() {
     );
 }
 
-#[test]
-fn the_clip_tally_counts_recorded_clips_across_demos() {
-    let mut clips = ClipTally::default();
-    clips.demo_loading(3);
-    clips.fast_forward_to(1, 3);
-    assert_eq!((clips.done, clips.through_current_demo), (0, 3));
-    clips.fast_forward_to(3, 3);
-    assert_eq!(clips.done, 2);
-
-    // The next demo: all three of the first are recorded.
-    clips.demo_loading(2);
-    assert_eq!((clips.done, clips.through_current_demo), (3, 5));
-    clips.fast_forward_to(2, 2);
-    assert_eq!(clips.done, 4);
-
-    clips.session_finished();
-    assert_eq!(clips.done, 5);
-}
-
 fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
     CaptureManifest {
         session_id: "s".into(),
@@ -746,6 +734,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             not_reached: false,
             skipped_by_game: None,
             no_video: false,
+            wrong_size: None,
             obs_salvaged: false,
             obs_not_recorded: false,
             freeze_secs: Vec::new(),
@@ -994,6 +983,47 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
     );
     // An OBS take's length isn't read: it isn't judged.
     assert!(verified[2].captured && !verified[2].cut_short);
+}
+
+/// A clip Render While Capturing finished, whose take delete stopped partway
+/// at a file another program opened: the frames left are fewer than its sound
+/// needs, but the clip was captured whole.
+#[test]
+fn a_finished_take_whose_delete_stopped_still_counts_as_captured() {
+    use native::hlcr::take_meta::{self, RenderOutcome, SessionMeta};
+    let scratch = Scratch::new("stopped_delete_captured");
+    let finished = scratch.path().join("chain_01_b0");
+    let failed = scratch.path().join("chain_01_b1");
+    for (folder, outcome) in [
+        (&finished, RenderOutcome::Finished),
+        (&failed, RenderOutcome::Failed),
+    ] {
+        bmp_take(folder, 5, 3);
+        // Read, not built, so a field added to an attempt needs no change here.
+        let attempt = serde_json::from_value(serde_json::json!({
+            "started_unix_ms": 1,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 10,
+            "outcome": outcome,
+        }));
+        let meta = SessionMeta {
+            renders: vec![attempt.unwrap()],
+            ..SessionMeta::new(String::new(), 0)
+        };
+        take_meta::write(folder, &meta).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1)]);
+    manifest.capture_fps = 10;
+    for (block, folder) in manifest.blocks.iter_mut().zip([&finished, &failed]) {
+        block.take_folder = folder.to_path_buf();
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && !verified[0].cut_short);
+    assert_eq!(verified[0].short_take, None);
+    // A render that failed says nothing about the take: it is still judged.
+    assert!(!verified[1].captured && verified[1].cut_short);
 }
 
 /// #2300: a take HLAE wrote with the game's sound export off has no wav.
@@ -1282,6 +1312,7 @@ fn manager_after_an_obs_batch() -> CaptureManager {
     let mut config = PatcherConfig::default();
     config.capture_mode = native::patch::CaptureMode::Obs;
     *lock_or_recover(&manager.last_config) = Some(config);
+    *lock_or_recover(&manager.saved_project) = Some("D:/p/last.dodstudio".into());
     manager
         .stop_cause
         .set(native::capture_engine::StopReason::Room {
@@ -1307,6 +1338,8 @@ fn a_claimed_batch_reads_as_preparing_with_no_config_before_any_await() {
         native::game_handoff::StartState::Preparing
     );
     assert!(lock_or_recover(&manager.last_config).is_none());
+    // Else the new batch would be marked in the last one's project.
+    assert!(lock_or_recover(&manager.saved_project).is_none());
     assert!(
         !manager
             .cancel_token

@@ -18,8 +18,11 @@
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
 //! - **lead off**: OBS started well inside the clip's lead-in, or well ahead
 //!   of it, so the clip is whole but its video holds less or more ahead of
-//!   it than planned ([`lead_ms`](ObsTakeState::lead_ms)): its kill times
-//!   would be off.
+//!   it than planned, or may do ([`lead_ms`](ObsTakeState::lead_ms)): its
+//!   kill times would be off.
+//! - **ran on**: the connection to OBS dropped as the clip ended, and the
+//!   recording was stopped once it was back (`stop_retry`): the clip is
+//!   whole, and its video runs on past it.
 //! - **not recorded**: OBS's recording of the clip did not start (#2271),
 //!   so whatever its folder holds is not the clip's recording.
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
@@ -46,12 +49,20 @@ pub struct ObsTakeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
     /// The most OBS can have recorded ahead of the clip's first frame, in ms
-    /// (`client::RecordStarted::earliest`), kept only when that is clearly
-    /// not the second a clip is given ([`LEAD_IN`]). A clip near its demo's
-    /// start is planned with less, so what this means is the plan's to say
+    /// (`client::RecordStarted::earliest`), so seconds more than it did when
+    /// OBS was slow to start; kept only when that is clearly not the second a
+    /// clip is given ([`LEAD_IN`]). A clip near its demo's start is planned
+    /// with less, so what this means is the plan's to say
     /// (`hlcr::kill_times`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_ms: Option<u64>,
+    /// OBS said it records within `client::RECORD_START_PROMPT` of Studio's
+    /// ask, so [`lead_ms`](Self::lead_ms) counts from that word and not from
+    /// the ask: the file holds about that much ahead of the clip, give or
+    /// take that allowance (`hlcr::take_verdict`). Set only with `lead_ms`;
+    /// a file from before it was kept reads as not prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead_prompt: bool,
     /// The take was salvaged from what OBS left after its stop failed
     /// (#2066): a partial take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -65,6 +76,11 @@ pub struct ObsTakeState {
     /// where the batch did, not at the clip's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_by_batch_end: bool,
+    /// The most the video runs on past the clip's end, in ms, when its stop
+    /// came late (`stop_retry::StoppedClip::ran_on`). Longer than planned
+    /// for that reason, it is no worse a take (`hlcr::take_checks`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on_ms: Option<u64>,
 }
 
 /// The lead-in a clip's recording has: the second from its `AUDIO_SYNC`, on
@@ -80,7 +96,8 @@ pub const LEAD_SLACK: Duration = Duration::from_millis(250);
 /// whose first frame came at `clip_started`, when it is off [`LEAD_IN`] by
 /// more than [`LEAD_SLACK`] either way; `None` for an ordinary one. A long
 /// one is the game waiting on a go-ahead that came late: a still picture at
-/// the head of the video.
+/// the head of the video when OBS recorded meanwhile, nothing there when it
+/// was OBS that started late.
 pub(super) fn odd_lead_ms(obs_started: Instant, clip_started: Instant) -> Option<u64> {
     let lead = clip_started.saturating_duration_since(obs_started);
     (lead.abs_diff(LEAD_IN) > LEAD_SLACK).then_some(lead.as_millis() as u64)
@@ -132,9 +149,9 @@ pub fn is_salvaged(block_folder: &Path) -> bool {
     read(block_folder).is_some_and(|s| s.salvaged)
 }
 
-/// Why an OBS take is not the whole clip, for the Render tab's list and take
+/// Why a take is not the whole clip, for the Render tab's list and take
 /// cleanup (#2110), which find the take by its folder rather than through the
-/// batch that recorded it.
+/// batch that recorded it. All but the last two are an OBS take's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum PartialTake {
@@ -151,6 +168,14 @@ pub enum PartialTake {
     /// The state file is there but can't be read or parsed, so whether the
     /// take is whole can't be told: it is kept as partial.
     Unreadable,
+    /// An HLAE take whose sound file was never finished
+    /// (`hlcr::take_length::is_unfinished_take`): the game or HLAE ended
+    /// mid-clip.
+    SoundUnfinished,
+    /// A reason a newer build saved: the recovery file holds these
+    /// (`ClipData::partial`), and one it can't read would refuse it whole.
+    #[serde(other)]
+    Other,
 }
 
 impl ObsTakeState {
@@ -280,6 +305,28 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_lead_in_is_kept_and_an_older_file_reads_as_not_prompt() {
+        let block = Scratch::new("obs_take_lead_prompt");
+        let prompt = ObsTakeState {
+            lead_ms: Some(1600),
+            lead_prompt: true,
+            ..ObsTakeState::default()
+        };
+        save(block.path(), prompt);
+        assert_eq!(read(block.path()), Some(prompt));
+        // Written before `lead_prompt` was kept: the lead may count from the
+        // ask, so it is not prompt.
+        std::fs::write(block.path().join(FILE), br#"{"lead_ms":1600}"#).unwrap();
+        assert_eq!(
+            read(block.path()),
+            Some(ObsTakeState {
+                lead_ms: Some(1600),
+                ..ObsTakeState::default()
+            })
+        );
+    }
+
+    #[test]
     fn a_recording_is_kept_until_it_stops_and_a_late_start_after() {
         let block = Scratch::new("obs_take_state");
         assert_eq!(read(block.path()), None);
@@ -293,6 +340,8 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -304,6 +353,8 @@ mod tests {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
@@ -350,6 +401,8 @@ mod tests {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
+            ran_on_ms: None,
         };
         assert_eq!(state(false, None, false).partial(), None);
         assert_eq!(
@@ -505,6 +558,8 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         note_salvaged(&late);
@@ -518,6 +573,8 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
+                ran_on_ms: None,
             })
         );
     }
@@ -543,6 +600,21 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PartialTake::Unreadable).unwrap(),
             serde_json::json!({ "why": "unreadable" })
+        );
+    }
+
+    /// A reason this build doesn't know, saved in the recovery file by a newer
+    /// one, is still a partial take and never makes the file unreadable.
+    #[test]
+    fn a_reason_from_a_newer_build_reads_as_partial() {
+        for saved in [r#"{"why":"new_reason"}"#, r#"{"why":"new_reason","ms":5}"#] {
+            let read: PartialTake = serde_json::from_str(saved).unwrap();
+            assert_eq!(read, PartialTake::Other);
+        }
+        let again = serde_json::to_string(&PartialTake::Other).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PartialTake>(&again).unwrap(),
+            PartialTake::Other
         );
     }
 }

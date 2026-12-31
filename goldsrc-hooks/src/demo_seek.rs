@@ -39,9 +39,10 @@
 //! By default these commands do exactly what the engine does. Set
 //! `ds_demo_seek_skip_between 1` to make a seek land clean instead: it moves
 //! the two "last sent" marks to the landing frame, so the next frame runs that
-//! frame's own commands and nothing before it. That is what a capture batch
-//! wants -- the commands in between belong to other clips -- but it is wrong
-//! for a POV demo, whose type-3 frames are the player's own key presses: skip a
+//! frame's own commands and nothing before it. The client then misses what the
+//! passed frames told it: a player who joined in between has no name or team,
+//! so a capture batch's own seeks never skip ([`seek_for_batch`]). In a POV
+//! demo the type-3 frames are the player's own key presses: skip a
 //! `-showscores` and the scoreboard stays up. HLTV demos record none.
 //!
 //! ## Long forward seeks go in steps (#596)
@@ -162,6 +163,7 @@ use std::sync::atomic::Ordering;
 use crate::commands::console_print;
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::setting::Setting;
 
 pub(crate) mod bodies;
@@ -284,7 +286,8 @@ fn rewound(last_frame_time: f64, from: f64) -> bool {
 /// events and console commands it jumps over. Off by default, so a seek does
 /// what the engine's own Goto does until asked otherwise.
 ///
-/// Read from the cvar when a seek runs, so it needs no per-frame poll.
+/// Read from the cvar when a seek runs, so it needs no per-frame poll. A
+/// capture batch's own seeks don't read it ([`seek_for_batch`]).
 pub static SKIP_BETWEEN: Setting = Setting::new(SKIP_BETWEEN_NAME, false);
 
 fn skip_between() -> bool {
@@ -823,10 +826,10 @@ fn poll_pending() {
             let redated = crate::deathmsg::seek_restamp::land(seek.target);
             bodies::land();
             format!(
-                "{SEEK_TO_NAME}: at {:.2} s{} after {} step(s), {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
+                "{SEEK_TO_NAME}: at {:.2} s{} after {}, {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
                 seek.target,
                 chain::feed_note(seek, redated),
-                seek.steps,
+                counted(seek.steps, "step", "steps"),
                 seek.started.elapsed().as_millis(),
                 seek.dropped,
                 engine::engine_client_time().unwrap_or(-1.0)
@@ -857,8 +860,8 @@ fn gap_landing(now: f64, frame_time: f32, frame_seq: u32, sent_seq: u32) -> Opti
 }
 
 /// Jumps the clock over a gap the demo player missed (#893). Only once
-/// `Core.dll` is in: `viewdemo` loads it, and the player's world is null
-/// before.
+/// `Core.dll` is in and the player has a world: a `viewdemo` brings both, and
+/// `demo_directory_reset` can load `Core.dll` for one that then plays nothing.
 fn skip_gap() {
     #[cfg(target_arch = "x86")]
     if let Some((from, to)) = player::skip_gap() {
@@ -917,12 +920,19 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// Whether the hook can read this game's demo player, with `clock` what
+/// [`clock`] just answered: before the session's first demo the player is
+/// there and has no clock yet.
+pub(crate) fn player_reads(clock: Option<&Clock>) -> bool {
+    clock.is_some() || player_object().is_some()
+}
+
 /// The demo player and its engine build, or why none is to be trusted.
 #[cfg(target_arch = "x86")]
 pub(crate) use player::find as player_and_build;
 
 /// The demo player's clock, or `None` with no demo player (or one of a
-/// build this was not checked against).
+/// build this was not checked against), or before its first demo.
 pub fn clock() -> Option<Clock> {
     #[cfg(target_arch = "x86")]
     return player::clock();
@@ -1006,14 +1016,17 @@ pub fn seek_to_seconds_then(seconds: f64, then: Option<String>) -> Result<String
     seek_with(seconds, skip_between(), then)
 }
 
-/// A capture batch's `back` line (#1085): lands on `seconds` the way
-/// [`rewinds`](rewind::rewinds) goes back, whatever `ds_demo_seek_skip_between` says, since
-/// the take after it must look as if the demo had played up to there.
-pub fn rewind_to_seconds(seconds: f64) -> Result<String, String> {
+/// A capture batch's own seek, forward (`seek`) or back (`back`, #1085):
+/// lands on `seconds` with everything up to there run, whatever
+/// `ds_demo_seek_skip_between` says, since the take after it must look as if
+/// the demo had played up to there.
+pub fn seek_for_batch(seconds: f64) -> Result<String, String> {
     seek_with(seconds, false, None)
 }
 
 fn seek_with(seconds: f64, skip_between: bool, then: Option<String>) -> Result<String, String> {
+    #[cfg(test)]
+    tests::record_seek(seconds, skip_between);
     cancel_queued("you started another seek");
     #[cfg(target_arch = "x86")]
     return player::seek(seconds, false, skip_between, then);

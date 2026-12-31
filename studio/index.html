@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/src/icon.png" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/after_damage.css" />
     <link rel="stylesheet" href="/src/tokens.css" />
     <link rel="stylesheet" href="/src/new_ui.css" />
     <link rel="stylesheet" href="/src/demos_page.css" />
     <link rel="stylesheet" href="/src/clips_page.css" />
+    <link rel="stylesheet" href="/src/highlights_side.css" />
     <link rel="stylesheet" href="/src/page_cards.css" />
     <link rel="stylesheet" href="/src/settings_page.css" />
     <link rel="stylesheet" href="/src/setup_page.css" />
@@ -65,6 +67,9 @@
                 <button class="menu-dropdown-item" id="update-check-btn" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates"><span class="menu-label" data-str="FOOTER.CHECK_UPDATES_BUTTON">Check for Updates</span></button>
                 <!-- #1013: whats_new.js. -->
                 <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str-title="WHATS_NEW.MENU_ITEM_TITLE"><span class="menu-label" data-str="WHATS_NEW.MENU_ITEM">What's New</span></button>
+                <!-- #1014: help_links.js. -->
+                <button class="menu-dropdown-item" id="guide-menu-btn" data-str-title="HELP_LINKS.GUIDE_TITLE"><span class="menu-label" data-str="HELP_LINKS.GUIDE_ITEM">Guide (Online)</span></button>
+                <button class="menu-dropdown-item" id="commands-menu-btn" data-str-title="HELP_LINKS.COMMANDS_TITLE"><span class="menu-label" data-str="HELP_LINKS.COMMANDS_ITEM">In-Game Console Commands (Online)</span></button>
                 <button class="menu-dropdown-item" id="report-menu-btn" data-str-title="REPORT.MENU_ITEM_TITLE"><span class="menu-label" data-str="REPORT.MENU_ITEM">Report a problem / Suggest something…</span></button>
                 <button class="menu-dropdown-item" id="view-logs-btn" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer"><span class="menu-label" data-str="FOOTER.VIEW_LOGS_BUTTON">View Logs</span></button>
                 <button class="menu-dropdown-item" id="setup-menu-btn" data-str-title="SETUP.MENU_ITEM_TITLE"><span class="menu-label" data-str="SETUP.MENU_ITEM">Setup…</span></button>
@@ -77,10 +82,12 @@
         </div>
         <div class="nav-tabs">
           <button class="nav-tab-btn active" data-nav="workspace" data-str="NAV.STUDIO_TAB">Studio</button>
-          <button class="nav-tab-btn" data-nav="demo-auditor" data-str="NAV.DEMO_AUDITOR_TAB">Demo Auditor</button>
+          <!-- Opens only in a build that has it: auditor_page.js. -->
+          <button class="nav-tab-btn" data-nav="demo-auditor" aria-disabled="true" data-str="NAV.DEMO_AUDITOR_TAB">Demo Auditor</button>
           <button class="nav-tab-btn" data-nav="demo-analyzer" data-str="NAV.DEMO_ANALYZER_TAB">Demo Analyzer</button>
           <button class="nav-tab-btn" data-nav="hd-textures" data-str="NAV.HD_TEXTURES_TAB">HD Textures</button>
           <button class="nav-tab-btn" data-nav="overviews" data-str="NAV.OVERVIEWS_TAB">Overviews</button>
+          <button class="nav-tab-btn" data-nav="commands" data-str="NAV.COMMANDS_TAB">Commands</button>
           <button class="nav-tab-btn" data-nav="blender" data-str="NAV.BLENDER_TAB">Blender</button>
         </div>
         <div class="nav-actions">
@@ -205,7 +212,7 @@
                 </label>
                 <button id="clear-untracked-btn" disabled data-str="WORKSPACE.CLEAR_UNTRACKED_BUTTON" data-str-title="WORKSPACE.CLEAR_UNTRACKED_TITLE">Clear Untracked</button>
                 <button id="clear-selected-btn" disabled data-str="WORKSPACE.CLEAR_SELECTED_BUTTON" data-str-title="WORKSPACE.CLEAR_SELECTED_TITLE_DEFAULT">Clear Selected</button>
-                <button id="clear-all-btn" disabled style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="WORKSPACE.CLEAR_ALL_BUTTON" data-str-title="WORKSPACE.CLEAR_ALL_TITLE_TOOLTIP">Clear All</button>
+                <button id="clear-all-btn" disabled class="danger-btn" data-str="WORKSPACE.CLEAR_ALL_BUTTON" data-str-title="WORKSPACE.CLEAR_ALL_TITLE_TOOLTIP">Clear All</button>
                 <!-- #845: the picked players get a line of their own under the
                      toolbar, so adding one never moves the lists. -->
                 <span id="review-hltv-chips" class="review-hltv-chips review-hltv-chips-row" hidden></span>
@@ -471,9 +478,10 @@
                      Every entry is also RGB/4:4:4 because hudAlpha carries the
                      HUD matte in its red channel. Disabled unless Video is on;
                      it has no meaning for a frame sequence. -->
-                <!-- Shown only in AGR mode (#450). Empty means "the same as
-                     Capture FPS", which is hidden in this mode, so the
-                     placeholder names the number it will use. -->
+                <!-- Shown only in AGR mode (#450), where it is required: Start
+                     refuses an empty one (capture_field_errors.js), and it
+                     never follows Capture FPS, which is hidden here. The
+                     placeholder is only an example. -->
                 <div class="control-group" id="agr-fps-group" style="display: none;">
                   <label for="config-agr-fps" data-str="CAPTURE_CONFIG.AGR_FPS_LABEL" data-str-title="CAPTURE_CONFIG.AGR_FPS_TITLE">AGR FPS:</label>
                   <input type="number" id="config-agr-fps" min="1" style="width: 80px;" data-str-title="CAPTURE_CONFIG.AGR_FPS_TITLE" />
@@ -494,21 +502,25 @@
                   </p>
                 </div>
               </div>
+              <!-- A Width and Height the game doesn't have (game_size_check.js):
+                   under the row, where it has room and moves neither box. -->
+              <div id="config-game-size-note" class="field-error-line" role="status" hidden></div>
 
               <!-- Shown only in OBS mode. Testing the connection provisions
                    dod-studio' own [DoD-Studio] profile/scene (creating or
-                   repairing it as needed) and switches into it — see
-                   obs::provision. It refuses first if OBS is already
-                   recording or streaming under something else, so it can
-                   never disturb an unrelated setup, but it is not read-only
-                   any more; there is no scene/profile picker here to make
-                   that promise moot. Deliberately kept outside .inline-controls
-                   — as a flex item there it competed for a row with Width/
-                   Height/etc. instead of sitting below them as its own block. -->
+                   repairing it as needed), then puts OBS back on the user's
+                   own — see obs::provision and obs::borrowed. It refuses
+                   first if OBS is already recording or streaming under
+                   something else, so it can never disturb an unrelated
+                   setup, but it is not read-only any more; there is no
+                   scene/profile picker here to make that promise moot.
+                   Deliberately kept outside .inline-controls — as a flex
+                   item there it competed for a row with Width/Height/etc.
+                   instead of sitting below them as its own block. -->
               <div id="obs-settings-group" style="display: none;">
                 <h4 data-str="CAPTURE_CONFIG.OBS_SECTION_TITLE">OBS Connection</h4>
                 <p class="setting-hint" data-str="CAPTURE_CONFIG.OBS_PROVISION_HINT">
-                  dod-studio manages its own OBS profile/scene ([DoD-Studio]) — your own setup is never touched.
+                  DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.
                 </p>
                 <!-- Spawn-and-forget, same as the standalone "Launch Game
                      (HLAE)" button — no lifecycle tracking, since OBS is
@@ -597,20 +609,10 @@
                    audio resync, the sound flush, the decal sweep's lead or a
                    Scheduled Command's offset needs. -->
               <div id="roll-floor-banner" hidden></div>
-              <!-- Ordered to match the execution timeline below: Initial
-                   Delay happens first (once per demo), then Pre-roll, Start
-                   Lead, Stop Trail, Post-roll follow in the order they occur
-                   around a single clip. -->
+              <!-- Ordered to match the execution timeline below: Pre-roll,
+                   Start Lead, Stop Trail and Post-roll in the order they
+                   occur around a clip. -->
               <div class="grid-controls">
-                <!-- Hidden while Seek Between Clips is on: the hook waits for
-                     the demo itself (renderTimingDiagram). -->
-                <div class="control-group control-group-stacked" id="config-initial-delay-group">
-                  <div class="control-group">
-                    <label for="config-initial-delay" data-str="CAPTURE_CONFIG.INITIAL_DELAY_LABEL">Initial Delay (s):</label>
-                    <input type="number" step="0.1" id="config-initial-delay" value="3.0" style="width: 80px;" />
-                  </div>
-                  <p class="setting-hint" data-str="CAPTURE_CONFIG.INITIAL_DELAY_HINT">Time between the demo loading and the game moving to the first clip.</p>
-                </div>
                 <div class="control-group control-group-stacked">
                   <div class="control-group">
                     <label for="config-pre-roll" data-str="CAPTURE_CONFIG.PRE_ROLL_LABEL">Pre-roll (s):</label>
@@ -665,7 +667,6 @@
                    streak's duration. Kept in sync with the fields live by
                    renderTimingDiagram() in capture_pane.js. -->
               <div class="timing-diagram">
-                <p class="timing-diagram-caption" id="timing-diagram-initial-delay-note"></p>
                 <table class="timing-diagram-table">
                   <thead>
                     <tr>
@@ -690,11 +691,6 @@
                   <label for="config-decal-flush" data-str="CAPTURE_CONFIG.DECAL_FLUSH_LABEL" data-str-title="CAPTURE_CONFIG.DECAL_FLUSH_TITLE">Flush Decals Between Clips</label>
                 </div>
                 <div class="control-group">
-                  <!-- #434: the hook DLL runs the batch on the original demos. -->
-                  <input type="checkbox" id="config-hook-runs-batch" checked />
-                  <label for="config-hook-runs-batch" data-str="CAPTURE_CONFIG.HOOK_RUNS_BATCH_LABEL" data-str-title="CAPTURE_CONFIG.HOOK_RUNS_BATCH_TITLE">Seek Between Clips</label>
-                </div>
-                <div class="control-group">
                   <input type="checkbox" id="config-keep-game-behind" checked />
                   <label for="config-keep-game-behind" data-str="CAPTURE_CONFIG.KEEP_GAME_BEHIND_LABEL" data-str-title="CAPTURE_CONFIG.KEEP_GAME_BEHIND_TITLE">Keep the Game Behind Your Windows While Capturing</label>
                 </div>
@@ -709,11 +705,6 @@
                 <div class="control-group">
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
-                </div>
-                <!-- #2135: test_demos_setting.js. -->
-                <div class="control-group">
-                  <input type="checkbox" id="config-show-test-demos" />
-                  <label for="config-show-test-demos" data-str="CAPTURE_CONFIG.SHOW_TEST_DEMOS_LABEL" data-str-title="CAPTURE_CONFIG.SHOW_TEST_DEMOS_TITLE">Show Test Demos</label>
                 </div>
               </div>
               <div class="input-row">
@@ -789,8 +780,8 @@
             <div id="tab-drive-overrides" class="config-tab-content" style="display: none;">
               <p style="font-size: 12px; color: var(--text-muted); margin: 0 0 8px;" data-str="CAPTURE_CONFIG.DESTINATIONS_HELP_TEXT">Captures are written here, and Render Studio scans these same locations for takes to render.</p>
               <div class="input-row">
-                <input type="text" id="drive-path-input" data-str-placeholder="CAPTURE_CONFIG.OUTPUT_DIR_PLACEHOLDER" placeholder="Capture output directory path..." style="flex: 1;" />
-                <button id="add-drive-btn" data-str="CAPTURE_CONFIG.ADD_DIRECTORY_BUTTON">Add Directory</button>
+                <input type="text" id="drive-path-input" data-str-placeholder="CAPTURE_CONFIG.OUTPUT_DIR_PLACEHOLDER" placeholder="Capture output folder path..." style="flex: 1;" />
+                <button id="add-drive-btn" data-str="CAPTURE_CONFIG.ADD_FOLDER_BUTTON">Add Folder</button>
                 <button id="browse-drive-btn" data-str="CAPTURE_CONFIG.BROWSE_BUTTON">Browse</button>
               </div>
               <div id="target-drive-list" class="list-editor-list"></div>
@@ -836,8 +827,8 @@
             <div id="tab-render-output" class="config-tab-content" style="display: none;">
               <div class="inline-controls">
                 <div class="control-group">
-                  <label for="render-codec-select" data-str="RENDER.CODEC_LABEL">Codec:</label>
-                  <select id="render-codec-select">
+                  <label for="render-codec-select" data-str="RENDER.CODEC_LABEL" data-str-title="RENDER.CODEC_TITLE">Codec:</label>
+                  <select id="render-codec-select" data-str-title="RENDER.CODEC_TITLE">
                     <option value="prores_422" data-str="RENDER.CODEC_PRORES_422">ProRes 422 (2/3 the size of HQ)</option>
                     <option value="prores" data-str="RENDER.CODEC_PRORES">ProRes 422 HQ</option>
                     <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (about 2/5 the size of HQ)</option>
@@ -857,6 +848,15 @@
                 <div class="control-group" id="render-custom-codec-group" style="display: none;">
                   <label for="render-custom-codec-input" data-str="RENDER.CUSTOM_CODEC_LABEL">Custom FFmpeg args:</label>
                   <input type="text" id="render-custom-codec-input" data-str-placeholder="RENDER.CUSTOM_CODEC_PLACEHOLDER" placeholder="-c:v mpeg4 -q:v 3" style="width: 260px;" />
+                </div>
+                <!-- #2128: render_colours_setting.js. -->
+                <div class="control-group">
+                  <label for="render-colours-select" data-str="RENDER.COLOURS_LABEL">Colours:</label>
+                  <select id="render-colours-select">
+                    <option value="bt709" data-str="RENDER.COLOURS_BT709">BT.709 (correct)</option>
+                    <option value="untagged" data-str="RENDER.COLOURS_OLD">As in older versions</option>
+                  </select>
+                  <p class="setting-hint" data-str="RENDER.COLOURS_HINT">BT.709 shows the game's own colours in VEGAS. The older versions' colours show reds and greens a little off there, but match clips you already have. A change counts from the next render, so render a project's earlier clips again if they should match new ones. Uncompressed RGB and Custom don't use this.</p>
                 </div>
                 <div class="control-group">
                   <label for="render-fps-input" data-str="RENDER.SOURCE_FPS_LABEL" data-str-title="RENDER.SOURCE_FPS_TITLE">Source FPS:</label>
@@ -884,9 +884,9 @@
 
               <!-- JIT multi-drive export pool — first drive with 20GB+ free wins per job. -->
               <div class="input-row" style="margin-top: 6px;">
-                <input type="text" id="render-export-dir-input" data-str-placeholder="RENDER.EXPORT_DIR_PLACEHOLDER" placeholder="Add export drive/folder..." style="flex: 1;" />
-                <button id="add-render-export-dir-btn" data-str="RENDER.ADD_DRIVE_BUTTON">Add Drive</button>
-                <button id="browse-render-export-btn" data-str="RENDER.BROWSE_DRIVE_BUTTON">Browse Drive</button>
+                <input type="text" id="render-export-dir-input" data-str-placeholder="RENDER.EXPORT_DIR_PLACEHOLDER" placeholder="Add export folder..." style="flex: 1;" />
+                <button id="add-render-export-dir-btn" data-str="RENDER.ADD_FOLDER_BUTTON">Add Folder</button>
+                <button id="browse-render-export-btn" data-str="RENDER.BROWSE_BUTTON">Browse</button>
               </div>
               <div id="render-export-dir-list" class="list-editor-list"></div>
               <div id="render-export-dir-same-warning" class="path-warning" style="display: none;"></div>
@@ -1160,7 +1160,7 @@
 
             <!-- #70: the ticked rows are what the footer buttons act on. -->
             <div id="render-selection-row" class="action-row" style="margin-top: 8px; align-items: center; gap: 6px; font-size: 0.9em;">
-              <button id="render-select-unrendered-btn" disabled data-str="RENDER.SELECT_UNRENDERED_BUTTON" data-str-title="RENDER.SELECT_UNRENDERED_TITLE" title="Tick only the takes with no finished render in their history.">Select unrendered</button>
+              <button id="render-select-unrendered-btn" disabled data-str="RENDER.SELECT_UNRENDERED_BUTTON" data-str-title="RENDER.SELECT_UNRENDERED_TITLE" title="Tick only the takes with no finished render of their own.">Select unrendered</button>
               <button id="render-select-finished-btn" disabled data-str="RENDER.SELECT_FINISHED_BUTTON" data-str-title="RENDER.SELECT_FINISHED_TITLE" title="Tick only the takes whose clips are done.">Select finished</button>
               <select id="render-finished-age-select" disabled data-str-title="RENDER.FINISHED_AGE_TITLE" title="Which finished takes Select finished ticks.">
                 <option value="0" data-str="RENDER.FINISHED_AGE_ANY">of any age</option>
@@ -1299,10 +1299,10 @@
               <div class="row-inputs">
                 <button id="audit-prefer-folder-btn" disabled data-str="AUDITOR.PREFER_FOLDER_BUTTON" data-str-title="AUDITOR.PREFER_FOLDER_TITLE">Keep copies already in a folder…</button>
                 <button id="open-recycle-bin-btn" data-str="AUDITOR.OPEN_RECYCLE_BIN_BUTTON" data-str-title="AUDITOR.OPEN_RECYCLE_BIN_TITLE">Open Recycle Bin</button>
-                <button id="delete-selected-audits-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="AUDITOR.DELETE_SELECTED_BUTTON">Move to Recycle Bin</button>
+                <button id="delete-selected-audits-btn" class="danger-btn" disabled data-str="AUDITOR.DELETE_SELECTED_BUTTON">Move to Recycle Bin</button>
                 <!-- Hidden for 0.2.0, so every delete can be put back from the
                      Recycle Bin; remove `hidden` to offer it again. -->
-                <button id="delete-permanent-audits-btn" hidden style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="AUDITOR.DELETE_PERMANENT_BUTTON">Delete Permanently…</button>
+                <button id="delete-permanent-audits-btn" hidden class="danger-btn" disabled data-str="AUDITOR.DELETE_PERMANENT_BUTTON">Delete Permanently…</button>
               </div>
             </div>
             <!-- The app's table style; the list grows with the window, like the
@@ -1894,7 +1894,7 @@
                 </div>
                 <button id="ov-clear-colour-btn" data-str="OVERVIEWS.CLEAR_COLOUR_BUTTON" data-str-title="OVERVIEWS.CLEAR_COLOUR_TIP" title="Pick this, then click an area to put its own colour back">Original colour</button>
 
-                <div class="ov-subtitle" data-str="OVERVIEWS.SHOW_TITLE">Show</div>
+                <div class="ov-subtitle" data-str="OVERVIEWS.SHOW_HEADING">Show</div>
                 <div class="ov-checks" id="ov-show">
                   <label><input type="checkbox" data-show="flags"> <span data-str="OVERVIEWS.SHOW_FLAGS">Flags</span></label>
                   <label><input type="checkbox" data-show="flagLabels"> <span data-str="OVERVIEWS.SHOW_FLAG_NAMES">Flag names</span></label>
@@ -1980,6 +1980,21 @@
                 <div id="ov-save-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- The Commands page (#1325): what each command that changes a clip
+             does, with a line to copy. commands_page.js draws it. -->
+        <section id="pane-commands" class="content-pane" style="display: none;">
+          <div class="cp-layout">
+            <div class="egui-panel cp-side">
+              <div class="panel-header">
+                <h3 data-str="COMMANDS_PAGE.LIST_TITLE">Commands</h3>
+              </div>
+              <input id="commands-search" type="search" data-str-placeholder="COMMANDS_PAGE.SEARCH_PLACEHOLDER" placeholder="Search" data-str-aria-label="COMMANDS_PAGE.SEARCH_LABEL" aria-label="Search commands">
+              <div id="commands-list" class="cp-list"></div>
+            </div>
+            <div id="commands-page" class="egui-panel cp-page"></div>
           </div>
         </section>
 
@@ -2174,7 +2189,7 @@
     <!-- Half-Life Preview Detector — pre-flight guard shown when hl.exe/hlae.exe
          is already running before launching a new preview. -->
     <div id="process-detector-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="process-modal-title" aria-describedby="process-modal-body" style="max-width: 480px; padding: 20px;">
         <h2 id="process-modal-title" data-str="PROCESS_DETECTOR_MODAL.TITLE">Half-Life Preview Detector</h2>
         <p id="process-modal-body" style="color: var(--danger); font-weight: 600;" data-str="PROCESS_DETECTOR_MODAL.BODY">
           The Half-Life engine is already running (hl.exe / hlae.exe). Launching a new preview
@@ -2198,7 +2213,7 @@
         <p id="clear-all-target"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="clear-all-save-first-btn" class="primary-btn" data-str="CLEAR_ALL_MODAL.SAVE_SESSION_FIRST_BUTTON">Save Session First</button>
-          <button id="clear-all-confirm-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="CLEAR_ALL_MODAL.CLEAR_ANYWAY_DEFAULT">Clear Anyway</button>
+          <button id="clear-all-confirm-btn" class="danger-btn" data-str="CLEAR_ALL_MODAL.CLEAR_ANYWAY_DEFAULT">Clear Anyway</button>
           <button id="clear-all-cancel-btn" data-str="CLEAR_ALL_MODAL.CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
@@ -2214,7 +2229,7 @@
         <p id="unsaved-changes-target"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="unsaved-changes-save-btn" class="primary-btn" data-str="UNSAVED_CHANGES_MODAL.SAVE_BUTTON">Save & Close</button>
-          <button id="unsaved-changes-discard-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="UNSAVED_CHANGES_MODAL.DISCARD_BUTTON">Close Without Saving</button>
+          <button id="unsaved-changes-discard-btn" class="danger-btn" data-str="UNSAVED_CHANGES_MODAL.DISCARD_BUTTON">Close Without Saving</button>
           <button id="unsaved-changes-cancel-btn" data-str="UNSAVED_CHANGES_MODAL.CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
@@ -2280,8 +2295,8 @@
 
     <!-- #1069: nine frames across a take, from a click on its thumbnail. -->
     <div id="take-sheet-modal" class="modal" style="display: none;">
-      <div class="modal-content take-sheet-content">
-        <h2 class="take-sheet-title"></h2>
+      <div class="modal-content take-sheet-content" role="dialog" aria-modal="true" aria-labelledby="take-sheet-title">
+        <h2 id="take-sheet-title" class="take-sheet-title"></h2>
         <p class="take-sheet-status status-text"></p>
         <div class="take-sheet-grid"></div>
         <div class="take-sheet-checks" hidden></div>
@@ -2293,8 +2308,8 @@
 
     <!-- The setting values view (#478): setting_values.js fills it. -->
     <div id="setting-values-modal" class="modal" style="display: none;">
-      <div class="modal-content setting-values-content">
-        <h2 data-str="SETTING_VALUES.TITLE">Setting Values</h2>
+      <div class="modal-content setting-values-content" role="dialog" aria-modal="true" aria-labelledby="setting-values-title">
+        <h2 id="setting-values-title" data-str="SETTING_VALUES.TITLE">Setting Values</h2>
         <p class="setting-values-source"></p>
         <div class="setting-values-notes"></div>
         <div class="setting-values-controls">
@@ -2326,7 +2341,7 @@
     </div>
 
     <div id="render-error-log-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 640px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="render-error-log-title" style="max-width: 640px; padding: 20px;">
         <h2 id="render-error-log-title" data-str="ERROR_LOG_MODAL.TITLE_DEFAULT">FFmpeg Error Log</h2>
         <pre id="render-error-log-body" style="max-height: 360px; overflow: auto; white-space: pre-wrap; background: var(--bg-dark); padding: 10px; border-radius: 2px; border: 1px solid var(--border-soft);"></pre>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
@@ -2336,17 +2351,25 @@
     </div>
 
     <!-- Render batch crash-recovery prompt — shown on startup when
-         .render_autosave.json is found (the batch didn't finish cleanly
-         last session). Mirrors dev's own "Render Batch Interrupted" modal. -->
+         .render_autosave.json is found (Studio closed or crashed before
+         the batch was done) and no other open Studio has that batch.
+         Mirrors dev's own "Render Batch Interrupted" modal.
+         Recover or Discard has to be picked before the rest of Studio can be
+         used (render_recovery_prompt.js). -->
     <div id="render-recovery-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" style="max-width: 480px; padding: 20px;" role="dialog" aria-modal="true"
+           data-str-aria-label="RENDER_RECOVERY_MODAL.DIALOG_LABEL" aria-label="Render Batch Interrupted"
+           aria-describedby="render-recovery-body render-recovery-counts render-recovery-choose">
         <h2 data-str="RENDER_RECOVERY_MODAL.TITLE">🎬 Render Batch Interrupted</h2>
-        <p data-str="RENDER_RECOVERY_MODAL.BODY">The last render batch didn't finish cleanly (app closed or crashed mid-batch).</p>
+        <p id="render-recovery-body" data-str="RENDER_RECOVERY_MODAL.BODY">DoD Studio closed before its last render batch was done.</p>
         <p><span data-str="RENDER_RECOVERY_MODAL.SOURCE_LABEL">Source:</span> <span id="render-recovery-source"></span></p>
-        <p><span data-str="RENDER_RECOVERY_MODAL.COMPLETED_LABEL">✅ Completed:</span> <span id="render-recovery-completed"></span> &nbsp; <span data-str="RENDER_RECOVERY_MODAL.PENDING_LABEL">⏳ Pending:</span> <span id="render-recovery-pending"></span></p>
+        <p id="render-recovery-counts"><span data-str="RENDER_RECOVERY_MODAL.COMPLETED_LABEL">✅ Completed:</span> <span id="render-recovery-completed"></span> &nbsp; <span data-str="RENDER_RECOVERY_MODAL.PENDING_LABEL">⏳ Pending:</span> <span id="render-recovery-pending"></span></p>
+        <p id="render-recovery-choose" data-str="RENDER_RECOVERY_MODAL.CHOOSE">Recover the batch or discard it to go on. If you close Studio without choosing, it asks again at the next start.</p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
-          <button id="render-recovery-recover-btn" class="primary-btn" data-str="RENDER_RECOVERY_MODAL.RECOVER_BUTTON">🔄 Recover Render Batch</button>
-          <button id="render-recovery-discard-btn" data-str="RENDER_RECOVERY_MODAL.DISCARD_BUTTON">🗑 Discard</button>
+          <button id="render-recovery-recover-btn" class="primary-btn" data-str="RENDER_RECOVERY_MODAL.RECOVER_BUTTON"
+                  data-str-aria-label="RENDER_RECOVERY_MODAL.RECOVER_BUTTON_LABEL" aria-label="Recover Render Batch">🔄 Recover Render Batch</button>
+          <button id="render-recovery-discard-btn" class="danger-btn" data-str="RENDER_RECOVERY_MODAL.DISCARD_BUTTON"
+                  data-str-aria-label="RENDER_RECOVERY_MODAL.DISCARD_BUTTON_LABEL" aria-label="Discard the interrupted batch">🗑 Discard</button>
         </div>
       </div>
     </div>
@@ -2357,8 +2380,8 @@
          different build than it was recorded on, hidden when the library is
          complete. -->
     <div id="queue-attention-modal" class="modal" style="display: none;">
-      <div class="modal-content find-by-player queue-attention-window" style="max-width: 980px; padding: 20px;">
-        <h2 data-str="QUEUE_ATTENTION.TITLE">Needs attention</h2>
+      <div class="modal-content find-by-player queue-attention-window" role="dialog" aria-modal="true" aria-labelledby="queue-attention-title" style="max-width: 980px; padding: 20px;">
+        <h2 id="queue-attention-title" data-str="QUEUE_ATTENTION.TITLE">Needs attention</h2>
         <p class="status-text" data-str="QUEUE_ATTENTION.INTRO"></p>
         <div class="queue-attention-body">
           <div id="map-warning-banner" hidden></div>
@@ -2374,8 +2397,8 @@
     <!-- Find by Player (#2061): every demo a player is in, under the
          project's folders and any added; filled by find_by_player.js. -->
     <div id="find-by-player-modal" class="modal" style="display: none;">
-      <div class="modal-content find-by-player" style="max-width: 980px; padding: 20px;">
-        <h2 data-str="FIND_BY_PLAYER.TITLE">Find by Player</h2>
+      <div class="modal-content find-by-player" role="dialog" aria-modal="true" aria-labelledby="find-by-player-title" style="max-width: 980px; padding: 20px;">
+        <h2 id="find-by-player-title" data-str="FIND_BY_PLAYER.TITLE">Find by Player</h2>
         <p class="status-text" data-str="FIND_BY_PLAYER.INTRO"></p>
         <div class="find-by-player-grid">
           <label for="find-by-player-query" data-str="FIND_BY_PLAYER.QUERY_LABEL">Player</label>
@@ -2461,8 +2484,8 @@
          entirely separate GitHub Releases (see updater_manager.rs); this
          select only changes which manifest URL gets polled. -->
     <div id="update-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
-        <h2 data-str="UPDATE_MODAL.TITLE">Check for Updates</h2>
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="update-modal-title" style="max-width: 480px; padding: 20px;">
+        <h2 id="update-modal-title" data-str="UPDATE_MODAL.TITLE">Check for Updates</h2>
         <p id="update-modal-current-version" class="status-text" style="margin: -4px 0 8px;"></p>
         <div class="input-row">
           <label for="config-update-channel" data-str="UPDATE_MODAL.CHANNEL_LABEL">Update Channel:</label>
@@ -2483,6 +2506,14 @@
             <span class="setting-label"><span data-str="UPDATE_MODAL.NOTIFY_LABEL">OS Notification on Found</span><span class="info-icon" data-str-title="UPDATE_MODAL.NOTIFY_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
             <label class="setting-switch">
               <input type="checkbox" id="config-notify-updates" checked />
+              <span class="setting-switch-slider"></span>
+            </label>
+          </div>
+          <div class="setting-toggle">
+            <span class="setting-label"><span data-str="UPDATE_MODAL.HLAE_CHECK_LABEL">Look for a Newer HLAE</span><span class="info-icon" data-str-title="UPDATE_MODAL.HLAE_CHECK_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
+            <label class="setting-switch">
+              <!-- Not ticked here, unlike the two above: settings that can't be read must not turn the look on (hlae_update.js). -->
+              <input type="checkbox" id="config-auto-check-hlae" />
               <span class="setting-switch-slider"></span>
             </label>
           </div>
@@ -2508,7 +2539,7 @@
 
     <!-- About (issue #122) — reachable from the Help menu on every tab. -->
     <div id="about-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 420px; padding: 20px; text-align: center;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-label="About DoD Studio" data-str-aria-label="ABOUT_MODAL.DIALOG_LABEL" style="max-width: 420px; padding: 20px; text-align: center;">
         <img src="/src/icon.png" alt="" style="width: 64px; height: 64px; border-radius: 8px; margin-bottom: 8px;" />
         <h2 data-str="NAV.APP_TITLE">DoD Studio</h2>
         <p id="about-modal-version" class="status-text" style="margin: 4px 0 12px;"></p>
@@ -2527,8 +2558,8 @@
     <!-- What's new (#1013), whats_new.js: this version's notes from the
          build, the others from GitHub's release list. -->
     <div id="whats-new-modal" class="modal" style="display: none;">
-      <div class="modal-content whats-new-content">
-        <h2 data-str="WHATS_NEW.TITLE">What's New</h2>
+      <div class="modal-content whats-new-content" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
+        <h2 id="whats-new-title" data-str="WHATS_NEW.TITLE">What's New</h2>
         <p id="whats-new-status" class="status-text whats-new-status" hidden></p>
         <div class="whats-new-scroll">
           <h3 id="whats-new-current-title" data-str="WHATS_NEW.THIS_VERSION_UNKNOWN">This version</h3>
@@ -2546,7 +2577,7 @@
     <!-- Report a problem / Suggest something (#934), report_problem.js: the
          file and version lists are drawn by the module. -->
     <div id="report-modal" class="modal" style="display: none;">
-      <div class="modal-content report-content" role="dialog" aria-labelledby="report-title">
+      <div class="modal-content report-content" role="dialog" aria-modal="true" aria-labelledby="report-title">
         <h2 id="report-title" data-str="REPORT.TITLE">Report a problem or suggest something</h2>
         <div class="report-scroll">
           <fieldset class="report-choice">
@@ -2585,6 +2616,7 @@
               <p data-str="REPORT.PRIVACY_EXACT_FOLDERS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_STEAM_NAMES"></p>
               <p data-str="REPORT.PRIVACY_EXACT_PASSWORDS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_EMAILS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_DUMPS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_LEFT"></p>
             </details>

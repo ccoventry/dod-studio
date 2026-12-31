@@ -9,6 +9,7 @@
 
 import { listedStreaks } from './queue_filters.js';
 import { countsCell, statusCounts, reviewCounts } from './queue_counts.js';
+import { ZERO_COUNT_COLOR } from './status_colors.js';
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 
@@ -50,6 +51,7 @@ function nameCell(view, { expanded, attention, onToggle, onUngroup }) {
   toggle.className = 'demo-group-toggle';
   toggle.textContent = expanded ? '▾' : '▸';
   toggle.title = expanded ? W.HIDE_PARTS : W.SHOW_PARTS;
+  toggle.setAttribute('aria-label', toggle.title);
   toggle.setAttribute('aria-expanded', String(expanded));
   toggle.style.cssText = 'background:transparent;border:none;color:inherit;cursor:pointer;padding:0 2px;';
   toggle.addEventListener('click', (e) => {
@@ -57,7 +59,9 @@ function nameCell(view, { expanded, attention, onToggle, onUngroup }) {
     onToggle();
   });
   const name = document.createElement('span');
-  name.style.cssText = 'min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+  // All but the arrow and its gap (2em): asking for more, a long name would wrap under the
+  // arrow (styles.css), and this way the badges still drop to a line of their own.
+  name.style.cssText = 'min-width:0;max-width:calc(100% - 2em);flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
   name.textContent = groupName(view);
   name.title = W.badgeTitle(view.parts.map((d) => d.name || d.path));
   td.append(toggle, name);
@@ -114,6 +118,7 @@ export function groupRow(view, { shown, same, selected, expanded, attention = 0,
   const streaks = shown.flatMap((demo) => listedStreaks(demo));
   const tr = document.createElement('tr');
   tr.className = 'queue-group-row';
+  tr.classList.toggle('queue-group-open', expanded);
   tr.style.borderBottom = '1px solid var(--border-soft)';
   tr.style.cursor = 'pointer';
   tr.tabIndex = -1;
@@ -121,7 +126,7 @@ export function groupRow(view, { shown, same, selected, expanded, attention = 0,
 
   const selectedCount = streaks.filter((s) => s.selected === true).length;
   const tdSelected = cell(String(selectedCount));
-  tdSelected.style.color = selectedCount > 0 ? 'var(--info-light)' : 'var(--text-dim)';
+  tdSelected.style.color = selectedCount > 0 ? 'var(--info-light)' : ZERO_COUNT_COLOR;
   tr.append(
     checkCell(checked, onCheck),
     nameCell(view, { expanded, attention, onToggle, onUngroup }),

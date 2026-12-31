@@ -4,11 +4,13 @@
 // it. Rust text has a helper of its own for the same job (#2324, the Rust side
 // of #2302).
 
+import { withCommas } from './number_text.js';
+
 /** The word for `n` of a thing: `plural(1, 'take', 'takes')` is 'take', and
  *  any other count (0, 2, 1.5) gets `many`. Pass the number itself, not its
  *  formatted text: `toLocaleString()` can give separators ("1,204") or digits
  *  that aren't ASCII, which don't read back as a number. Format it for the
- *  text separately: `${n.toLocaleString()} ${plural(n, 'file', 'files')}`.
+ *  text separately: `${withCommas(n)} ${plural(n, 'file', 'files')}`.
  *  Both forms are passed in, so irregular words ("copy", "copies") need
  *  nothing more. */
 export function plural(n, one, many) {
@@ -19,4 +21,9 @@ export function plural(n, one, many) {
  *  `counted(1, 'take', 'takes')` is '1 take'. */
 export function counted(n, one, many) {
   return `${n} ${plural(n, one, many)}`;
+}
+
+/** `counted` with commas in the count: '1 demo', '43,053 demos'. */
+export function countedWithCommas(n, one, many) {
+  return `${withCommas(n)} ${plural(n, one, many)}`;
 }

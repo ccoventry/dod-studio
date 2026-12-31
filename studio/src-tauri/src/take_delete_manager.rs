@@ -70,8 +70,10 @@ pub(crate) struct DeletedTake {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_folder: Option<String>,
     pub take_key: String,
-    /// Every render of it had finished when it went: its clip is out, so the
-    /// Last Batch panel shows it "Captured and rendered".
+    /// Every render of it had finished when it went, or of another take of
+    /// its clip that went with it, for the one that names the block folder
+    /// (`mark_rendered_clips`): the clip is out, so the Last Batch panel
+    /// shows it "Captured and rendered".
     pub rendered: bool,
 }
 
@@ -103,6 +105,29 @@ fn block_is_done(plan: &TakeDeletion) -> bool {
             .is_none_or(|block| !native::hlcr::scanner::is_renderable_take(block))
 }
 
+/// `takes` with each clip that is done (its entry names a block folder)
+/// marked rendered when any take of it that went with it was: a clip whose
+/// video is out isn't shown as deleted because another take of it, never
+/// rendered, happened to go last.
+fn mark_rendered_clips(mut takes: Vec<DeletedTake>) -> Vec<DeletedTake> {
+    let rendered: Vec<PathBuf> = takes
+        .iter()
+        .filter(|take| take.rendered)
+        .filter_map(|take| {
+            native::hlcr::take_record::block_folder_of(Path::new(&take.take_folder))
+                .map(Path::to_path_buf)
+        })
+        .collect();
+    for take in &mut takes {
+        if let Some(block) = &take.block_folder {
+            take.rendered |= rendered
+                .iter()
+                .any(|r| native::hlcr::take_record::same_folder(r, Path::new(block)));
+        }
+    }
+    takes
+}
+
 /// Sends `takes_deleted` for takes Studio just deleted (Delete Take, take
 /// cleanup, Render While Capturing), so the Last Batch panel stops showing
 /// them on disk (#2272). Sends nothing for an empty list. Takes deleted
@@ -111,7 +136,7 @@ pub(crate) fn send_takes_deleted(app: &AppHandle, takes: Vec<DeletedTake>) {
     if takes.is_empty() {
         return;
     }
-    let _ = app.emit("takes_deleted", takes);
+    let _ = app.emit("takes_deleted", mark_rendered_clips(takes));
 }
 
 #[derive(Serialize)]
@@ -477,6 +502,35 @@ mod tests {
                 .unwrap()
                 .get("block_folder")
                 .is_none()
+        );
+    }
+
+    /// Two takes of one clip, only one of them rendered: the clip's video is
+    /// out whichever take goes last. A clip with no rendered take isn't.
+    #[test]
+    fn a_clip_is_rendered_when_any_take_that_went_with_it_was() {
+        let marked = |takes: Vec<DeletedTake>| -> Vec<bool> {
+            mark_rendered_clips(takes)
+                .iter()
+                .map(|t| t.rendered)
+                .collect()
+        };
+        let take = |folder: &str, rendered, last| DeletedTake::new(folder, "b", rendered, last);
+        assert_eq!(
+            marked(vec![
+                take("D:/cap/s1/b0/take0000", true, false),
+                take("D:/cap/s1/b0/take0001", false, true),
+                take("D:/cap/s1/b1/take0000", false, false),
+                take("D:/cap/s1/b1/take0001", false, true),
+            ]),
+            [true, true, false, false]
+        );
+        assert_eq!(
+            marked(vec![
+                take("D:/cap/s1/b0/take0000", false, false),
+                take("D:/cap/s1/b0/take0001", true, true),
+            ]),
+            [false, true]
         );
     }
 

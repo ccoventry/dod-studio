@@ -40,8 +40,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hlcr::take_frames::{self, SourceStamp, StreamMedia};
+use crate::hlcr::take_frames::{self, SourceStamp, StreamMedia, sequence_pattern};
+use crate::hlcr::take_length;
 use crate::hlcr::take_plan::{self, TakePlan};
+use crate::obs::take_state;
 
 /// The checks' results, beside the stream's pictures.
 pub const CHECKS_FILE: &str = "checks.json";
@@ -386,7 +388,7 @@ pub fn sequence_input(files: &[PathBuf], fps: f64) -> Option<PictureInput> {
         return None;
     }
     Some(PictureInput::Sequence {
-        pattern: first.with_file_name(format!("%0{}d.{ext}", stem.len())),
+        pattern: sequence_pattern(&first.parent()?.to_string_lossy(), stem.len(), ext).into(),
         start: stem.parse().ok()?,
         fps,
     })
@@ -508,6 +510,32 @@ pub fn plan_findings(
         }
     }
     out
+}
+
+/// `found` without what an OBS video that runs on past its clip gives rise
+/// to: its length, up to as long as it may run on
+/// (`obs::take_state::ObsTakeState::ran_on_ms`), and a black or still picture
+/// from after the clip, where the game loads or waits. The clip is all there,
+/// so capturing it again gives nothing.
+fn without_ran_on(
+    mut found: Vec<Finding>,
+    plan: Option<&TakePlan>,
+    take_folder: &Path,
+) -> Vec<Finding> {
+    let ran_on_ms = take_state::read_for_take(take_folder).and_then(|state| state.ran_on_ms);
+    let (Some(ran_on_ms), Some(plan)) = (ran_on_ms, plan) else {
+        return found;
+    };
+    let clip_end = plan.video_length_secs();
+    let latest_end = clip_end + ran_on_ms as f64 / 1000.0 + take_length::SHORT_MIN_SECONDS;
+    found.retain(|f| match f.check {
+        Check::Length => !f
+            .secs
+            .is_some_and(|end| (clip_end..=latest_end).contains(&end)),
+        Check::Black | Check::Frozen => f.at_secs.is_none_or(|at| at < clip_end),
+        _ => true,
+    });
+    found
 }
 
 /// The rate a take's frames are counted at against its plan: a sequence's
@@ -717,6 +745,7 @@ async fn run_checks(
         frames,
         total,
     ));
+    let found = without_ran_on(found, plan.as_ref(), take_folder);
     let checks = TakeChecks {
         version: CHECKS_VERSION,
         stream: stream.to_string(),

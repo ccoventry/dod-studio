@@ -100,8 +100,9 @@ pub const MIGRATIONS: &[Migration] = &[
         upgrade: v19_to_v20,
     },
     // No step to 21 (#448): how far each player walked comes from the demo's
-    // entity snapshots, which no entry keeps. The steps above stay for the day
-    // a later step chains from 25; until then a shipped build upgrades nothing.
+    // entity snapshots, which no entry keeps. No step leads from 20 to 26, so
+    // a shipped build runs none of the steps above; they stay as the record of
+    // what each version changed, and for the tests of the upgrade plumbing.
     // No step to 22 (#2297): where a connection stall stops a POV demo comes
     // from its entity updates, which no entry keeps.
     // No step to 23 or 24 (#621): the rounds and the zoom around a kill, and
@@ -109,6 +110,13 @@ pub const MIGRATIONS: &[Migration] = &[
     // kept either.
     // No step to 25 (#2364): when a player left the server alive comes from
     // the demo's user-info updates, which no entry keeps.
+    // No step to 26 (#621): where the view pointed before a shot comes from
+    // the demo's frames, which no entry keeps.
+    Migration {
+        from: 26,
+        to: 27,
+        upgrade: v26_to_v27,
+    },
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -124,10 +132,11 @@ fn steps() -> &'static [Migration] {
 }
 
 /// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
-/// itself, plus one step to the current schema that changes nothing when the
-/// real table has none (right after a bump with no step: v25, #2364), so tests
-/// of the upgrade plumbing keep a schema that upgrades. Built from the real
-/// table, never a copy of it, so a real step added later is the one tested.
+/// itself, plus a step that changes nothing over each gap after v20, the last
+/// version the older steps reach (the bumps with no step, such as v26, #621),
+/// so tests of the upgrade plumbing keep schemas that upgrade. The gap from
+/// 13 to 16 stays open, as in the real table. Built from that table, never a
+/// copy of it, so a real step added later is the one tested.
 #[cfg(test)]
 fn test_default() -> &'static [Migration] {
     static TABLE: std::sync::OnceLock<Vec<Migration>> = std::sync::OnceLock::new();
@@ -140,14 +149,17 @@ fn test_default() -> &'static [Migration] {
                 upgrade: m.upgrade,
             })
             .collect();
-        let last = table.last().map_or(0, |m| m.to);
-        if last < super::SCHEMA_VERSION {
-            table.push(Migration {
-                from: last,
-                to: super::SCHEMA_VERSION,
-                upgrade: |_| Upgrade::Done,
-            });
-        }
+        let starts = MIGRATIONS.iter().map(|m| m.from).skip(1);
+        let gaps = MIGRATIONS
+            .iter()
+            .map(|m| m.to)
+            .zip(starts.chain([super::SCHEMA_VERSION]))
+            .filter(|&(from, to)| from >= 20 && from < to);
+        table.extend(gaps.map(|(from, to)| Migration {
+            from,
+            to,
+            upgrade: |_| Upgrade::Done,
+        }));
         table
     })
 }
@@ -474,6 +486,26 @@ fn v18_to_v19(analysis: &mut Value) -> Upgrade {
     Upgrade::Done
 }
 
+const SHARED_ID: &str = "players of an old HLTV demo share one id";
+
+/// #2273: players whose `*fid` is 0 or empty no longer share the id
+/// `PLAYER_0` or `PLAYER_`, nor those with such a `*sid` the id `0` or an
+/// empty one. Which kills were whose isn't kept, so an entry
+/// with such a player is read again; every other one is what v27 writes.
+fn v26_to_v27(analysis: &mut Value) -> Upgrade {
+    let Some(players) = analysis.pointer("/state/players").and_then(Value::as_array) else {
+        return Upgrade::NeedsReparse(MALFORMED);
+    };
+    for player in players {
+        match player.get("id").and_then(Value::as_str) {
+            Some("PLAYER_0" | "PLAYER_" | "0" | "") => return Upgrade::NeedsReparse(SHARED_ID),
+            Some(_) => {}
+            None => return Upgrade::NeedsReparse(MALFORMED),
+        }
+    }
+    Upgrade::Done
+}
+
 const PROJECTILE_AT_RESPAWN: &str =
     "a kill streak holds a grenade or rocket kill landing as its player respawned";
 
@@ -636,28 +668,51 @@ mod tests {
     /// (#2297): a v21 entry has no entity updates to find a connection stall
     /// in. Nor v23 or v24 (#621): no older entry has the rounds fired or the
     /// zoom around a kill, nor the bullet holes a wallshot is told from.
-    /// Nor v25 (#2364): no entry keeps when a player left alive, so every
-    /// older entry is a miss.
+    /// Nor v25 (#2364): no entry keeps when a player left alive. Nor v26
+    /// (#621): nor where the view pointed before a shot. v27 (#2273) has a
+    /// step from v26, so every entry older than that is a miss.
     #[test]
-    fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
+    fn the_test_default_is_the_real_table_plus_the_steps_that_reach_the_current_schema() {
         let table = test_default();
-        let real = MIGRATIONS.len();
-        assert!(table.len() <= real + 1);
+        assert!(table.len() >= MIGRATIONS.len());
         for (copy, real) in table.iter().zip(MIGRATIONS) {
             assert_eq!((copy.from, copy.to), (real.from, real.to));
         }
-        assert_eq!(
-            table.last().map(|m| m.to),
-            Some(super::super::SCHEMA_VERSION)
-        );
+        for added in &table[MIGRATIONS.len()..] {
+            assert!(MIGRATIONS.iter().all(|real| real.from != added.from));
+        }
+        assert!(chain(table, 20, super::super::SCHEMA_VERSION).is_some());
     }
 
     #[test]
-    fn no_older_entry_upgrades_to_25() {
+    fn only_a_v26_entry_upgrades_to_27() {
         let current = super::super::SCHEMA_VERSION;
-        assert_eq!(current, 25);
+        assert_eq!(current, 27);
         for version in 0..current {
-            assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
+            let upgrades = chain(MIGRATIONS, version, current).is_some();
+            assert_eq!(upgrades, version == 26, "v{version}");
+        }
+    }
+
+    #[test]
+    fn a_v26_entry_whose_players_share_an_id_is_read_again() {
+        let entry = |id: Value| json!({"state": {"players": [{"id": "PLAYER_93"}, {"id": id}]}});
+        for own in ["76561197960269086", "PLAYER_10", "CONNECTION_0"] {
+            let mut kept = entry(json!(own));
+            assert_eq!(v26_to_v27(&mut kept), Upgrade::Done, "{own}");
+            assert_eq!(kept, entry(json!(own)), "nothing in it changes");
+        }
+        for shared in ["PLAYER_0", "PLAYER_", "0", ""] {
+            assert_eq!(
+                v26_to_v27(&mut entry(json!(shared))),
+                Upgrade::NeedsReparse(SHARED_ID)
+            );
+        }
+        for malformed in [json!({}), entry(json!(7))] {
+            assert_eq!(
+                v26_to_v27(&mut malformed.clone()),
+                Upgrade::NeedsReparse(MALFORMED)
+            );
         }
     }
 

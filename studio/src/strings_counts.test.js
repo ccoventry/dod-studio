@@ -4,6 +4,7 @@
 // plural_brackets_js.rs keeps "word(s)" out of the text.
 import { describe, expect, it } from 'vitest';
 import { STRINGS } from './strings.js';
+import { gapsSentence } from './hd_coverage.js';
 import * as PROJECT_LOG from './project_log.js';
 
 const names = (n) => (n === 1 ? ['a.dem'] : ['a.dem', 'b.dem']);
@@ -119,7 +120,7 @@ const CATALOG = [
   ['REPAIR.carryToast', (n) => ['m.dem', n, n], 'm.dem: kept the marks, notes, status and kill ranges of the 1 highlight with work on it.', 'm.dem: kept the marks, notes, status and kill ranges of all 2 highlights with work on them.'],
   ['REPAIR.carryToast', (n) => ['m.dem', 0, n], 'm.dem: kept the work on 0 of 1 highlight. The other 1 couldn\'t be matched in the repaired demo; its marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 0 of 2 highlights. The other 2 couldn\'t be matched in the repaired demo; their marks and notes are listed in the activity log (View Logs).'],
   ['REPAIR.carryToast', (n) => ['m.dem', 0, n, 'm_repaired.dem'], 'm.dem: kept the work on 0 of 1 highlight. The other 1 couldn\'t be matched in the repaired demo: its marks and notes stay with m_repaired.dem and come back if a later scan matches it. View Logs lists it.', 'm.dem: kept the work on 0 of 2 highlights. The other 2 couldn\'t be matched in the repaired demo: their marks and notes stay with m_repaired.dem and come back if a later scan matches them. View Logs lists them.'],
-  ['COVERED_DEMOS.eitherDamagedToast', (n) => [names(n).map((name) => ({ name, keepers: ['c.dem'] }))], 'a.dem and c.dem start the same but end differently, so one of them is a damaged copy. DoD Studio can\'t tell which, so both are in the queue: keep the one you trust.', '2 demos start the same as another in the queue but end differently, so one of each two is a damaged copy: a.dem (and c.dem), b.dem (and c.dem). DoD Studio can\'t tell which, so all are in the queue.'],
+  ['COVERED_DEMOS.eitherDamagedToast', (n) => [names(n).map((name) => ({ name, keepers: ['c.dem'] }))], 'a.dem and c.dem start the same but end differently, so one of them is a damaged copy. DoD Studio can\'t tell which, so both are in the queue: keep the one you trust.', '2 demos start the same as another in the queue but differ later on, so one of each two is a damaged copy: a.dem (and c.dem), b.dem (and c.dem). DoD Studio can\'t tell which, so all are in the queue.'],
   ['COVERED_DEMOS.setAsideMovedToast', (n) => [n, 'a.dem', 'b.dem'], 'The marks and notes on 1 highlight that the last scan of a.dem couldn\'t match are now on b.dem.', 'The marks and notes on 2 highlights that the last scan of a.dem couldn\'t match are now on b.dem.'],
   ['REPAIR.carryToast', (n) => ['m.dem', 2, n + 2], 'm.dem: kept the work on 2 of 3 highlights. The other 1 couldn\'t be matched in the repaired demo; its marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 2 of 4 highlights. The other 2 couldn\'t be matched in the repaired demo; their marks and notes are listed in the activity log (View Logs).'],
   ['REPAIR.auditorRepairStartLog', (n) => [n], '[repair] Auditor: repairing 1 checked demo', '[repair] Auditor: repairing 2 checked demos'],
@@ -164,14 +165,16 @@ describe('catalog text with a count (#2302)', () => {
   });
 });
 
-describe('a count shown with toLocaleString (#2302)', () => {
-  it('picks the word by the number, not its formatted text', () => {
-    const toLocaleString = Number.prototype.toLocaleString;
-    // ar-EG writes 1 as "١", which Number() reads as NaN.
-    Number.prototype.toLocaleString = function arabic() { return String(this).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]); };
+describe('a big number (part of #2273)', () => {
+  it('has commas whatever separators and digits the PC uses', () => {
+    const { toLocaleString } = Number.prototype;
+    Number.prototype.toLocaleString = function onGermanPc(locale) { return toLocaleString.call(this, locale ?? 'de-DE'); };
     try {
-      expect(STRINGS.HD.cellSummary(1, '2 MB')).toBe('١ file, 2 MB');
-      expect(STRINGS.HD.cellSummaryOf(0, 1, '2 MB')).toBe('٠ of ١ file, 2 MB');
+      expect(STRINGS.HD.cellSummary(5164, '2 MB')).toBe('5,164 files, 2 MB');
+      expect(STRINGS.HD.cellSummaryOf(1304, 5164, '2 MB')).toBe('1,304 of 5,164 files, 2 MB');
+      expect(STRINGS.HD.someOf(1304, 5164, 'map textures')).toBe('1,304 of 5,164 map textures');
+      expect(gapsSentence('ultrasharpv2', [{ asset_type: 'world', files: 1304, most: 5164 }])).toContain('1,304 of 5,164 map textures');
+      expect(STRINGS.OBS_TEST.readingClip(1200, 43053)).toContain('frame 1,200 of 43,053');
     } finally {
       Number.prototype.toLocaleString = toLocaleString;
     }

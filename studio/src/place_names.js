@@ -1,17 +1,23 @@
 // place_names.js
 // Today's messages say where a setting is by Configuration's tabs ("Configuration →
 // Paths", "the Pipeline tab"), which the new look doesn't have: there the same message
-// names the Settings page's section. Today's look shows it as written.
+// names the Settings page's section, and its Clips page for the Render tab. Today's look
+// shows it as written.
 // Text already on the page when the look changes is put right by renamePlaces().
 
 import { STRINGS } from './strings.js';
 
-const { SECTIONS } = STRINGS.SETTINGS_PAGE;
+const { SECTIONS, ROWS } = STRINGS.SETTINGS_PAGE;
+const { CLIPS } = STRINGS.NEW_UI.PAGES;
+const { RENDER_LIST } = STRINGS.CLIPS_PAGE;
+/** Paths' row for the hook DLL, as the messages name it. */
+const HOOKS_DLL = 'GoldSrc Hooks DLL';
 
 /** Each tab as the messages name it, and the section (or page) its setting is in now.
- *  Two tabs' settings went to more than one section, so the message itself tells which. */
+ *  Three tabs' settings went to more than one section, so the message itself tells which. */
 const PLACES = {
-  Paths: () => SECTIONS.game.title,
+  // The hook DLL's row is in Advanced; the others that the messages name are in Game.
+  Paths: (text) => (text.includes(HOOKS_DLL) ? SECTIONS.advanced : SECTIONS.game).title,
   Destinations: () => SECTIONS.files.title,
   Pipeline: () => SECTIONS.advanced.title,
   Commands: () => SECTIONS.commands.title,
@@ -31,8 +37,8 @@ const TAB = `(${Object.keys(PLACES).join('|')})`;
 const NAMED = [
   // "on Configuration → Paths", "(Configuration > Players", "Configuration's Paths tab".
   new RegExp(`(\\b[io]n )?\\bConfiguration(?:'s| →| >) ${TAB}(?: tab)?`, 'g'),
-  // "in the Pipeline tab", "(Pipeline tab)".
-  new RegExp(`(\\b(?:in|from) )?(?:\\bthe |(?<=\\())${TAB} tab\\b`, 'g'),
+  // "in the Pipeline tab".
+  new RegExp(`(\\b(?:in|from) )?\\bthe ${TAB} tab\\b`, 'g'),
 ];
 /** "Pipeline → Flush Decals Between Clips": the setting is named too. */
 const SETTING = /^(Output Format|Pipeline) → /;
@@ -93,5 +99,10 @@ function inNewLook(text) {
     .replace(SETTING, (_, tab) => `Settings, ${PLACES[tab](text)} → `)
     .replace(/\bon the Configuration page\b|\bin Configuration\b/g, 'in Settings')
     .replace('(Configuration)', '(Settings)')
-    .replace("Output Format's own", `${SECTIONS.picture.title}'s own`);
+    .replace(`> ${HOOKS_DLL}`, `> ${ROWS.hookDll.label}`)
+    .replace("Output Format's own", `${SECTIONS.picture.title}'s own`)
+    .replace(/\bin Render tab\b/g, `in ${CLIPS}`)
+    // What is in it (its rows, Retry, Start Render Batch) is behind that page's own link.
+    .replace(/\bin the Render tab(?:'s list)?\b/g, `in the ${CLIPS} page's ${RENDER_LIST}`)
+    .replace(/\bthe Render tab\b/g, `the ${CLIPS} page`);
 }

@@ -1,4 +1,5 @@
-//! Errors of splitting a demo into one file per map (`demo_split.rs`).
+//! Errors of splitting a demo into one file per map (`demo_split.rs`,
+//! `demo_split_run.rs`).
 
 use std::fmt::Display;
 
@@ -46,12 +47,37 @@ pub fn piece_name_taken(file: impl Display) -> String {
     )
 }
 
-/// The written part read back as other than exactly its one map.
+/// The written part read back as other than exactly its one map, so it is not
+/// saved.
 pub fn map_read_back_as_other_maps(part: usize, map: &str, maps: usize) -> String {
     format!(
-        "map {part} ({map}) read back as {}; nothing more was written",
+        "map {part} ({map}) read back as {}; it was not saved",
         counted(maps, "map", "maps")
     )
+}
+
+/// The written part has fewer frames than the demo has of that map, or others:
+/// a demo joined from several recordings can hold a map in more than one part.
+pub fn map_is_incomplete(part: usize, map: &str, has: usize, of: usize) -> String {
+    format!(
+        "map {part} ({map}) could not be cut out whole ({has} of its {of} frames), so it was not saved; the demo itself is unchanged"
+    )
+}
+
+/// A demo whose size or date the drive doesn't tell.
+pub fn no_file_details() -> String {
+    "its size and date could not be read".to_string()
+}
+
+/// Activity log: a piece keeps today's date.
+pub fn piece_not_dated(file: impl Display, err: impl Display) -> String {
+    format!("[split] {file} could not be dated like its recording: {err}")
+}
+
+/// Added to a split's error when some maps failed and others were written:
+/// `files` are the names of those, which sit next to the demo.
+pub fn still_written(files: &[String]) -> String {
+    format!(" (still written: {})", files.join(", "))
 }
 
 #[cfg(test)]

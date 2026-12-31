@@ -31,6 +31,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 const DIRECTORY_OFFSET_POS: u64 = 540;
+/// Where the frames start: straight after the header.
+const HEADER_BYTES: u64 = 544;
 const ENTRY_SIZE: usize = 92;
 const TRACK_TIME_AT: usize = 76;
 const OFFSET_AT: usize = 84;
@@ -71,10 +73,7 @@ pub fn length(path: &Path) -> Option<DemoLength> {
 /// Leaves `reader` just after them. `None` when the file isn't a demo or its
 /// directory doesn't read (a demo whose recording never finished has none).
 pub(crate) fn read_directory<R: Read + Seek>(reader: &mut R) -> Option<Vec<u8>> {
-    reader.seek(SeekFrom::Start(0)).ok()?;
-    let mut magic = [0u8; 8];
-    reader.read_exact(&mut magic).ok()?;
-    if &magic[..6] != b"HLDEMO" {
+    if !is_demo(reader) {
         return None;
     }
     reader.seek(SeekFrom::Start(DIRECTORY_OFFSET_POS)).ok()?;
@@ -104,6 +103,45 @@ pub(crate) fn segments(entries: &[u8]) -> impl Iterator<Item = (u64, u64)> + '_ 
                 u64::try_from(field_i32(entry, LENGTH_AT)).ok()?,
             ))
         })
+}
+
+/// Whether the file opens as a demo does.
+fn is_demo<R: Read + Seek>(reader: &mut R) -> bool {
+    let mut magic = [0u8; 8];
+    reader.seek(SeekFrom::Start(0)).is_ok()
+        && reader.read_exact(&mut magic).is_ok()
+        && magic.starts_with(b"HLDEMO")
+}
+
+/// Where one section of a demo's frames (LOADING, then playback) starts. A
+/// `NextSection` frame ends one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    /// At this offset in the file.
+    At(u64),
+    /// Right after the section before it.
+    Next,
+}
+
+/// Where the demo's frames are, section by section: its directory's word, or
+/// for a demo cut off before its directory, LOADING right after the header and
+/// the rest right behind one another, as many as `viewdemo` reads in one
+/// (`crate::demo_directory_reset`): some demos have two `NextSection` frames
+/// in a row between LOADING and playback (#2273). `None` when the file isn't a
+/// demo.
+pub(crate) fn sections<R: Read + Seek>(reader: &mut R) -> Option<Vec<Section>> {
+    if let Some(directory) = read_directory(reader) {
+        return Some(
+            segments(&directory)
+                .map(|(offset, _)| Section::At(offset))
+                .collect(),
+        );
+    }
+    is_demo(reader).then(|| {
+        let mut sections = vec![Section::Next; MAX_ENTRIES as usize];
+        sections[0] = Section::At(HEADER_BYTES);
+        sections
+    })
 }
 
 /// The first LOADING entry's bytes.

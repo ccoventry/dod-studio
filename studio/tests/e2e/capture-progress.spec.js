@@ -52,6 +52,16 @@ test('one bar for the whole batch: it never goes backwards across the steps', as
   await expect(slide(page)).toHaveCount(0);
 });
 
+// Whatever the patching notification's own setting, the page says why a batch
+// runs on patched copies.
+test('a batch that can\'t jump to its clips says why as it starts patching', async ({ page }) => {
+  await loadHarness(page);
+  const patching = (why) => page.evaluate((w) => window.__mockEmit('capture_patching_started', { total: 2, why: w }), why);
+  await patching("this game's DemoPlayer.dll is missing or not a build DoD Studio knows");
+  await expect(page.locator('.toast-warning')).toHaveCount(1);
+  await expect(page.locator('.toast-warning')).toContainText("can't jump to its clips: this game's DemoPlayer.dll is missing or not a build DoD Studio knows.");
+});
+
 test('a step it can\'t measure keeps the fill and slides a block over it', async ({ page }) => {
   await loadHarness(page);
   await emit(page, { running: true, stage: 'capturing', index: 1, total: 4, status: 'Capturing clip 2 of 4 (anzio.dem)' });

@@ -8,6 +8,7 @@
 import { button, el } from './shell_nodes.js';
 import { fieldsHtml, reviewSelectHtml, stateHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
+import { afterMove } from './press_wait.js';
 import { clipStatus } from './clips_page_logic.js';
 import { highlightTagsHtml } from './highlight_tags.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
@@ -24,7 +25,7 @@ const everyPlayer = () => true;
 /** What the details were drawn from. A note or a name being typed is not in it: its box
  *  shows it already, and a redraw would take the caret. */
 const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
-  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, keys,
+  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, streak.capturedRange, keys,
   keys.map((key) => rendersOf(takeIndex, key).length),
 ]);
 
@@ -35,19 +36,13 @@ export const caretOf = (box) => (box.selectionStart == null ? null : [box.select
  *  goes on. "Use on both" goes with its line, and the whole range has no reset. */
 const NEXT_BOX = { 'same-highlight-use-btn': 'streak-notes-input', 'kr-reset-btn': 'streak-clip-name-input' };
 
-/** Runs `redraw` once the key or press that left a box is over: a redraw in the middle
- *  takes away the box a Tab goes to, or the button before its click. */
-function afterMove(redraw) {
-  if (!document.querySelector(':active')) {
-    setTimeout(redraw);
-    return;
-  }
-  const ends = ['pointerup', 'pointercancel', 'click'];
-  const over = () => {
-    ends.forEach((kind) => document.removeEventListener(kind, over, true));
-    setTimeout(redraw);
-  };
-  ends.forEach((kind) => document.addEventListener(kind, over, true));
+/** Puts a new button in `old`'s place, which does nothing yet; the focus stays on it. */
+function renewButton(old) {
+  if (!old) return;
+  const had = document.activeElement === old;
+  const fresh = old.cloneNode(true);
+  old.replaceWith(fresh);
+  if (had) fresh.focus({ preventScroll: true });
 }
 
 /**
@@ -93,15 +88,23 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     wireStatus(node, streak, edited);
     wireKillRange(node, streak, () => afterMove(edited));
     wireClipName(node, { demo, streak, projectTeams: getProjectTeams(), onChange: edited });
-    const wireSame = () => wireUseOnBoth(node, {
-      streak, demo, conflict: same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: answered,
-    });
+    // The other copy that "Use on both" writes to.
+    let other = null;
+    const wireSame = () => {
+      const conflict = same.conflictOf(streak);
+      other = conflict?.other;
+      wireUseOnBoth(node, { streak, demo, conflict, stillInQueue: (s) => same.holds(s), onChanged: answered });
+    };
     const note = sameHighlightNote(streak, same, everyPlayer);
     node.querySelector('.same-highlight-slot').innerHTML = note;
     rememberSameNote(node, note);
     wireSame();
     const updateSame = () => {
-      if (redrawSameRow(node, { streak, same, isShown: everyPlayer, skipped: isSkipped(streak) })) wireSame();
+      const redrawn = redrawSameRow(node, { streak, same, isShown: everyPlayer, skipped: isSkipped(streak) });
+      if (!redrawn && same.conflictOf(streak)?.other === other) return;
+      // The same words can be of another copy: a rescan of its demo makes a new one.
+      if (!redrawn) renewButton(node.querySelector('.same-highlight-use-btn'));
+      wireSame();
     };
     wireNote(node, streak, () => {
       updateSame();

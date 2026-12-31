@@ -28,6 +28,7 @@ import {
   cancelTakeChecks,
 } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { createPlainWindow } from './plain_window.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
 import { allHighlights } from './set_aside.js';
@@ -59,6 +60,7 @@ import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
 import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
+import { askRenderRecovery, RECOVERY_ANSWER } from './render_recovery_prompt.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
 import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
@@ -67,6 +69,7 @@ import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
 import { appendNoSoundMark } from './no_sound_take.js';
+import { appendStopsShortMark } from './stops_short.js';
 import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
@@ -276,12 +279,11 @@ function wireActionsCell(cell) {
   cell.querySelectorAll('.render-job-view-log-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const job = jobs.find((j) => j.id === btn.dataset.jobId);
-      const modal = document.querySelector('#render-error-log-modal');
       const title = document.querySelector('#render-error-log-title');
       const body = document.querySelector('#render-error-log-body');
       if (title) title.textContent = job ? STRINGS.RENDER.errorLogTitleForJob(job.name) : STRINGS.RENDER.ERROR_LOG_TITLE_DEFAULT;
       if (body) body.textContent = placesNow((job && job.error_log) || '');
-      if (modal) modal.style.display = 'flex';
+      errorLogWindow?.open();
     });
   });
 }
@@ -385,6 +387,7 @@ function updateJobRow(row, j, rowState = {}) {
 
   fillNameCell(row.querySelector('.rj-name'), j);
   appendNoSoundMark(row.querySelector('.rj-name'), j);
+  appendStopsShortMark(row.querySelector('.rj-name'), j);
   row.querySelector('.rj-stream').textContent = j.stream;
   row.querySelector('.rj-frames').textContent = j.frames;
   row.querySelector('.rj-date').textContent = j.date;
@@ -445,6 +448,7 @@ function renderHistoryCell(row, history, currentAttempt) {
   toggle.type = 'button';
   toggle.className = 'rj-history-toggle';
   toggle.title = STRINGS.RENDER.HISTORY_TOGGLE_TITLE;
+  toggle.setAttribute('aria-label', toggle.title);
   toggle.style.cssText = 'background: transparent; border: none; color: inherit; cursor: pointer; padding: 0 4px 0 0;';
   const list = document.createElement('div');
   list.className = 'rj-history-list';
@@ -457,6 +461,7 @@ function renderHistoryCell(row, history, currentAttempt) {
   const sync = () => {
     const open = row.dataset.historyOpen === '1';
     toggle.textContent = open ? '▾' : '▸';
+    toggle.setAttribute('aria-expanded', String(open));
     list.style.display = open ? '' : 'none';
   };
   toggle.addEventListener('click', () => {
@@ -601,10 +606,12 @@ function showTakeDeleteProgress(progress) {
   if (label) label.textContent = progressLine(progress.step, progress.done, progress.total);
 }
 
+/** The FFmpeg error log's window, once wired. */
+let errorLogWindow = null;
+
 function initErrorLogModal() {
   const modal = document.querySelector('#render-error-log-modal');
-  const closeBtn = document.querySelector('#render-error-log-close-btn');
-  closeBtn?.addEventListener('click', () => { if (modal) modal.style.display = 'none'; });
+  if (modal) errorLogWindow = createPlainWindow(modal, document.querySelector('#render-error-log-close-btn'));
 }
 
 // ── JIT multi-drive export pool ──────────────────────────────────────────────
@@ -650,51 +657,51 @@ async function refreshExportPoolFree(getExportDirs) {
 // ── Startup crash-recovery prompt ────────────────────────────────────────────
 
 /** `showRenderTab` runs on the Recover click, so the status line it sets is
- *  on screen while the batch comes back. */
+ *  on screen while the batch comes back. The dialog has to be answered
+ *  before the rest of Studio can be used (render_recovery_prompt.js). */
 export async function checkRenderRecoveryOnStartup(showRenderTab) {
   const summary = await checkRenderAutosave();
   if (!summary) return;
-
-  const modal = document.querySelector('#render-recovery-modal');
-  if (!modal) return;
   // One start-up prompt at a time: a dialog already on screen is answered
   // first, or this one opens on top of it.
   while (isAnyDialogOpen()) await new Promise((resolve) => { setTimeout(resolve, STARTUP_PROMPT_POLL_MS); });
-  document.querySelector('#render-recovery-source').textContent = summary.source_folder || STRINGS.RENDER.UNKNOWN_SOURCE_FOLDER;
-  document.querySelector('#render-recovery-completed').textContent = String(summary.completed_count);
-  document.querySelector('#render-recovery-pending').textContent = String(summary.pending_count);
-  modal.style.display = 'flex';
+  const answer = await askRenderRecovery(summary);
+  if (answer === RECOVERY_ANSWER.RECOVER) await recoverInterruptedBatch(summary, showRenderTab);
+  else if (answer === RECOVERY_ANSWER.DISCARD) await discardInterruptedBatch();
+}
 
-  // Both buttons close the dialog on the click: the reply can take seconds
-  // at start-up (#853), and the status line shows the recovery meanwhile.
-  document.querySelector('#render-recovery-recover-btn').addEventListener('click', async () => {
-    modal.style.display = 'none';
-    const statusEl = document.querySelector('#render-status');
-    setRenderStatus(statusEl, STRINGS.RENDER.STATUS_RECOVERING);
-    if (showRenderTab) showRenderTab();
-    // A scan started meanwhile owns the status line; leave its text alone.
-    const stillRecovering = () => statusEl?.textContent === STRINGS.RENDER.STATUS_RECOVERING;
-    try {
-      jobs = await recoverRenderBatch();
-      renderJobsTable();
-      if (stillRecovering()) {
-        const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
-        setRenderStatus(statusEl, STRINGS.RENDER.recoveredStatus(queued));
-      }
-      showToast(STRINGS.RENDER.recoveredJobsToast(summary.completed_count, summary.pending_count), 'info');
-    } catch (err) {
-      console.error('Error recovering render batch:', err);
-      if (stillRecovering()) setRenderStatus(statusEl, STRINGS.RENDER.STATUS_WAITING);
-      showToast(STRINGS.RENDER.recoverFailed(err), 'error');
+// The dialog closes on the click: the reply can take seconds at start-up
+// (#853), and the status line shows the recovery meanwhile.
+async function recoverInterruptedBatch(summary, showRenderTab) {
+  const statusEl = document.querySelector('#render-status');
+  setRenderStatus(statusEl, STRINGS.RENDER.STATUS_RECOVERING);
+  if (showRenderTab) showRenderTab();
+  // A scan started meanwhile owns the status line; leave its text alone.
+  const stillRecovering = () => statusEl?.textContent === STRINGS.RENDER.STATUS_RECOVERING;
+  try {
+    jobs = await recoverRenderBatch();
+    renderJobsTable();
+    if (stillRecovering()) {
+      const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
+      setRenderStatus(statusEl, STRINGS.RENDER.recoveredStatus(queued));
     }
-  }, { once: true });
+    showToast(STRINGS.RENDER.recoveredJobsToast(summary.completed_count, summary.pending_count), 'info');
+  } catch (err) {
+    console.error('Error recovering render batch:', err);
+    if (stillRecovering()) setRenderStatus(statusEl, STRINGS.RENDER.STATUS_WAITING);
+    showToast(STRINGS.RENDER.recoverFailed(err), 'error');
+  }
+}
 
-  document.querySelector('#render-recovery-discard-btn').addEventListener('click', () => {
-    modal.style.display = 'none';
-    discardRenderAutosave().catch((err) => {
-      console.error('Error discarding render autosave:', err);
-    });
-  }, { once: true });
+// Discard removes the recovery file and nothing else. Studio goes on either
+// way; a file it couldn't remove is offered again at the next start.
+async function discardInterruptedBatch() {
+  try {
+    await discardRenderAutosave();
+  } catch (err) {
+    console.error('Error discarding render autosave:', err);
+    showToast(STRINGS.RENDER.discardFailed(err), 'error', 10000);
+  }
 }
 
 /** The output files of this session's finished render jobs, in table order,
@@ -1165,13 +1172,14 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     });
   }
 
-  // Codec/FPS/max-concurrent aren't read until Start Render Batch is
-  // clicked, but they're still persisted settings — nothing previously
-  // wired their edits to a save.
+  // Codec and FPS are read by the next Scan for Takes, and Start and a
+  // running batch take Max Concurrent Renders from the saved settings, so
+  // every edit saves them.
   const codecEl = document.querySelector('#render-codec-select');
   const maxConcurrentEl = document.querySelector('#render-max-concurrent-input');
   if (onSettingsChange) {
     if (codecEl) codecEl.addEventListener('change', () => onSettingsChange());
+    document.querySelector('#render-custom-codec-input')?.addEventListener('input', () => onSettingsChange());
     const fpsEl = document.querySelector('#render-fps-input');
     if (fpsEl) fpsEl.addEventListener('input', () => onSettingsChange());
     if (maxConcurrentEl) maxConcurrentEl.addEventListener('input', () => onSettingsChange());

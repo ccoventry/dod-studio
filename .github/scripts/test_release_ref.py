@@ -2,7 +2,8 @@
 
 The stable workflow's `ref` input once took any branch, tag or commit, and the
 experimental one had the same input: either could publish other code as the
-newest release, tagged at the commit the run was dispatched from. These run
+newest release, tagged at the commit the run was dispatched from. (The
+experimental one's `branch` input is in test_release_branches.py.) These run
 the stable workflow's guard step as written in a scratch git repo, and check
 the workflows' inputs and tauri-action settings.
 
@@ -132,11 +133,10 @@ class WorkflowTests(unittest.TestCase):
     def text(self, name):
         return (WORKFLOWS / name).read_text(encoding="utf-8")
 
-    def test_the_experimental_release_builds_dev_only(self):
+    def test_the_experimental_release_takes_no_ref(self):
         text = self.text("release_experimental.yml")
         inputs = text[text.index("workflow_dispatch:"):text.index("permissions:")]
         self.assertNotIn("ref:", inputs)
-        self.assertIn("          ref: dev\n", text)
 
     def test_no_release_step_lets_git_bash_rewrite_a_commits_path(self):
         # The release jobs run in Git Bash on Windows; this suite runs on ubuntu.
