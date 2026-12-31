@@ -251,6 +251,14 @@ test('the group row adds up its parts: highlights and ticked ones', async ({ pag
   // Parts 1-3 hold 1, 2 and 3 highlights; parts 2 and 3 have one ticked each.
   expect(cells[2]).toBe('6');
   expect(cells[3]).toBe('2');
+  // None ticked is a grey that can be read, as a demo's own row has (part of #2273).
+  await page.evaluate(() => {
+    window.__demos.forEach((demo) => demo.streaks.forEach((streak) => { streak.selected = false; }));
+    window.__render();
+  });
+  const selected = groupRows(page).locator('td').nth(3);
+  await expect(selected).toHaveText('0');
+  await expect(selected).toHaveAttribute('style', /color: var\(--text-muted\)/);
 });
 
 test('the arrow keys step through an open group and past it (review B1)', async ({ page }) => {

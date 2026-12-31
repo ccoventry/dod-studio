@@ -133,7 +133,7 @@ test('a warning that a pick brings is scrolled into view, and one already there 
     window.__win.render();
   });
   expect(await inBox('#setup-hl-folder-missing')).toBe(true);
-  // Two at once, Steam's own hl.exe with no dod: both in view, the first of them for sure.
+  // Two at once, Steam's own hl.exe with no dod: both in view.
   await page.evaluate(() => {
     document.querySelector('#setup-step-content').style.height = '140px';
     window.__snapshot.gameFolders = ['dod', 'dod_movies'];
@@ -147,6 +147,19 @@ test('a warning that a pick brings is scrolled into view, and one already there 
   });
   expect(await inBox('#setup-hl-folder-missing')).toBe(true);
   expect(await inBox('#setup-hl-play-warning')).toBe(true);
+  // In a box too low for both, the first is the one in view.
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod_movies', gameFolders: ['dod', 'dod_movies'] });
+    window.__win.render();
+    document.querySelector('#setup-step-content').style.height = '40px';
+    document.querySelector('#setup-step-content').scrollTop = 0;
+    Object.assign(window.__snapshot, { gameFolder: 'dod', gameFolders: ['valve'] });
+    window.__win.render();
+  });
+  const [top, noteTop] = await page.locator('#setup-hl-folder-missing')
+    .evaluate((note) => [note.closest('#setup-step-content'), note].map((el) => el.getBoundingClientRect().top));
+  expect(noteTop).toBeGreaterThanOrEqual(top - 1);
+  expect(await inBox('#setup-hl-folder-missing')).toBe(true);
   // Scrolled back up, a redraw that brings nothing new leaves the step where it is.
   await content.evaluate((el) => { el.scrollTop = 0; });
   await page.evaluate(() => window.__win.render());
