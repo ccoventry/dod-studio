@@ -135,11 +135,6 @@ impl CompleteMarkers {
     }
 }
 
-/// The reason a batch ended by an error box fails with. Every box the game
-/// shows is modal: its frame loop stops until someone answers it, and the
-/// known ones (Sys_Error's "Fatal Error", a CRT assert) end the process once
-/// answered. So even a game the player had open (#725) is closed, unlike on
-/// Cancel, and the message says so: they didn't close it (#1231).
 /// The activity log's line for a batch the cancel flag ended: the user's
 /// Cancel, or the app's own stop (#1685).
 fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
@@ -151,6 +146,11 @@ fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) 
     }
 }
 
+/// The reason a batch ended by an error box fails with. Every box the game
+/// shows is modal: its frame loop stops until someone answers it, and the
+/// known ones (Sys_Error's "Fatal Error", a CRT assert) end the process once
+/// answered. So even a game the player had open (#725) is closed, unlike on
+/// Cancel, and the message says so: they didn't close it (#1231).
 fn dialog_failure_reason(summary: &str, borrowed_game: bool) -> String {
     if borrowed_game {
         messages::error_box_closed_borrowed_game(summary)

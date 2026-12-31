@@ -13,7 +13,7 @@
 //!
 //! Every word of it lives in this file's constants, so a change of wording
 //! is a change here only. Plain ASCII: the pre-Anniversary console font the
-//! box draws with has nothing else (`·` would not show).
+//! box draws with may lack another character (`·`, say).
 
 use std::collections::HashMap;
 
