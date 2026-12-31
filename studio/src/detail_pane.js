@@ -141,7 +141,7 @@ function selectAllVisibleStreaks() {
       changed.push(s);
     }
   }));
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   return changed;
 }
 
@@ -175,7 +175,7 @@ function deselectAllStreaks() {
       changed += 1;
     }
   }));
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   return changed;
 }
 
@@ -379,9 +379,14 @@ function tell() {
   if (currentOnDirty) currentOnDirty();
 }
 
+/** Draws the open demo's list again; the keyboard keeps its place in it. */
+function redraw() {
+  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', () => renderDetailView(currentDemo, currentDemoIdx));
+}
+
 /** For a change to what the list shows: drawn again, then heard of. */
 function redrawAndTell() {
-  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', () => renderDetailView(currentDemo, currentDemoIdx));
+  redraw();
   tell();
 }
 
@@ -627,7 +632,7 @@ function playerFilter(demo) {
   select.value = players.some((p) => p.name === detailPlayer) ? detailPlayer : '';
   select.addEventListener('change', (e) => {
     detailPlayer = e.target.value || '';
-    renderDetailView(currentDemo, currentDemoIdx);
+    redraw();
   });
   return [label, select];
 }

@@ -2,13 +2,19 @@
 // were in a list of cards that is drawn again.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { ignoreHeldPress } from './dialog_focus.js';
 import { redrawKeepingFocus } from './redraw_focus.js';
 
+vi.mock('./dialog_focus.js', () => ({ ignoreHeldPress: vi.fn() }));
+
 /** A box of a card, as far as the focus is concerned. */
-function fakeBox(className, { value = '', defaultValue = value, type = 'text', id = '' } = {}) {
+function fakeBox(className, { value: text = '', defaultValue = text, type = 'text', id = '' } = {}) {
+  let value = text;
   const caret = type === 'number' ? null : value.length;
   const box = {
-    id, type, value, defaultValue, classList: [className], selectionStart: caret, selectionEnd: caret,
+    id, type, defaultValue, classList: [className], set: [],
+    get value() { return value; },
+    set value(to) { value = to; box.set.push(to); }, selectionStart: caret, selectionEnd: caret,
     selected: false,
     focus: () => { document.activeElement = box; },
     select: () => { box.selected = true; },
@@ -79,12 +85,35 @@ describe('a list drawn again (#2273)', () => {
     expect(change([[typed]], typed, [[drawnTyped]])).toBe(drawnTyped);
     expect(drawnTyped.selected).toBe(false);
     expect(drawnTyped.value).toBe('5');
+    // Set again: that puts the caret behind it.
+    expect(drawnTyped.set).toEqual(['', '5']);
   });
 
-  it('goes on to the clip name when Reset has gone', () => {
-    const reset = fakeBox('kr-reset-btn');
-    const clipName = fakeBox('streak-clip-name-input');
-    expect(change([[reset]], reset, [[clipName]])).toBe(clipName);
+  it.each([
+    ['the clip name when Reset has gone', 'kr-reset-btn', 'streak-clip-name-input'],
+    ['the note when "Use on both" has gone', 'same-highlight-use-btn', 'streak-notes-input'],
+  ])('goes on to %s, where a held Enter does nothing', (_, gone, next) => {
+    ignoreHeldPress.mockClear();
+    const [button, again, box] = [fakeBox(gone), fakeBox(gone), fakeBox(next)];
+    expect(change([[button]], button, [[again, box]])).toBe(again);
+    expect(ignoreHeldPress).not.toHaveBeenCalled();
+    expect(change([[button]], button, [[box]])).toBe(box);
+    expect(ignoreHeldPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the caret of a box whose text changed', () => {
+    const [note, again] = [fakeBox('note', { value: 'Over the bridge' }), fakeBox('note', { value: 'Rush' })];
+    note.setSelectionRange(9, 12);
+    expect(change([[note]], note, [[again]])).toBe(again);
+    expect(again.selectionStart).toBe(4);
+  });
+
+  it('leaves the focus where the redraw itself put it', () => {
+    const [button, note, again] = [fakeBox('use'), fakeBox('note'), fakeBox('use')];
+    list.draw([[button, note]]);
+    button.focus();
+    redrawKeepingFocus(list, '.card', () => { list.draw([[again, note]]); note.focus(); });
+    expect(document.activeElement).toBe(note);
   });
 
   it('finds what is over the cards by its id', () => {

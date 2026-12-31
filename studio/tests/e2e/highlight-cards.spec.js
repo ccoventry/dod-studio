@@ -74,7 +74,7 @@ test('Tab goes on, and a box keeps the keyboard, though a change draws the cards
   await expect(card.locator('.streak-select-cb')).toBeDisabled();
 });
 
-test('a press on a button right after typing a Kill Range still counts (part of #2273)', async ({ page }) => {
+test('a press on another box or a button right after typing a Kill Range still counts (part of #2273)', async ({ page }) => {
   const card = cards(page).nth(3);
   await card.locator('.kr-start-input').fill('4');
   await card.locator('.streak-notes-input').click();
@@ -82,6 +82,35 @@ test('a press on a button right after typing a Kill Range still counts (part of 
   await expect(card.locator('.streak-kills')).toHaveText('4K');
   await expect(card.locator('.streak-notes-input')).toHaveValue('Over the bridge');
   await expect(card.locator('.streak-notes-input')).toBeFocused();
+  await card.locator('.kr-start-input').fill('5');
+  await card.locator('.kr-reset-btn').click();
+  await expect(card.locator('.streak-kills')).toHaveText('7K');
+});
+
+test('Enter in a Kill Range box takes the number, and typing goes on behind it (part of #2273)', async ({ page }) => {
+  const last = cards(page).nth(3).locator('.kr-end-input');
+  await last.fill('5');
+  await last.press('Enter');
+  await expect(cards(page).nth(3).locator('.streak-kills')).toHaveText('5K');
+  await expect(last).toBeFocused();
+  await page.keyboard.type('0');
+  await expect(last).toHaveValue('50');
+});
+
+test('Select All and the Player filter keep the keyboard as they draw the cards again (part of #2273)', async ({ page }) => {
+  await page.evaluate(() => window.__show(1));
+  const all = page.getByRole('checkbox', { name: 'Select All' });
+  await all.focus();
+  for (const ticked of [true, false]) {
+    await page.keyboard.press('Space');
+    await expect(all).toBeChecked({ checked: ticked });
+    await expect(all).toBeFocused();
+  }
+  const player = page.locator('#detail-player-filter');
+  await player.focus();
+  await player.selectOption('stealth');
+  await expect(cards(page)).toHaveCount(1);
+  await expect(player).toBeFocused();
 });
 
 test('a card has every control the table row had, each with a name', async ({ page }) => {

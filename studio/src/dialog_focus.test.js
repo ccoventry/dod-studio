@@ -571,6 +571,17 @@ describe('a window that opens beneath another (#2273)', () => {
     expect(beneath.contains(document.activeElement)).toBe(true);
     returnDialogFocus(beneath);
   });
+
+  it('still gives the focus back to its own button once both have closed', () => {
+    const start = fakeElement();
+    const gone = Object.assign(fakeElement(), { isConnected: false });
+    document.activeElement = gone;
+    takeDialogFocus(over, over.field);
+    takeDialogFocus(beneath, null, { returnTo: () => start });
+    returnDialogFocus(over);
+    returnDialogFocus(beneath);
+    expect(document.activeElement).toBe(start);
+  });
 });
 
 describe('Tab with a dialog drawn over these that keeps its own', () => {

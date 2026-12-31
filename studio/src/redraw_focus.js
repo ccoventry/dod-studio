@@ -4,6 +4,7 @@
 // place in the list and its own class.
 
 import { caretOf } from './clip_details.js';
+import { ignoreHeldPress } from './dialog_focus.js';
 
 /** Where the work goes on when a redraw takes away the button that had the
  *  focus: Reset goes with the narrowed Kill Range, "Use on both" with its line. */
@@ -49,8 +50,11 @@ function settleNumberCaret(box, typed) {
 function focusSpot(container, cardSelector, spot) {
   const place = spot.cardAt === null ? container : container.querySelectorAll(cardSelector)[spot.cardAt];
   const next = NEXT_BOX[spot.selector];
-  const box = place?.querySelectorAll(spot.selector)[spot.at] ?? (next && place?.querySelector(next));
+  const same = place?.querySelectorAll(spot.selector)[spot.at];
+  const box = same ?? (next && place?.querySelector(next));
   if (!box) return;
+  // An Enter still held on the button would write empty lines into the note.
+  if (!same) ignoreHeldPress();
   box.focus({ preventScroll: true });
   if (box.type === 'number') settleNumberCaret(box, spot.typed);
   else if (spot.caret && box.value === spot.value) box.setSelectionRange(...spot.caret);

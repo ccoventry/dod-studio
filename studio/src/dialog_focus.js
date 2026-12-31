@@ -122,7 +122,9 @@ export function returnDialogFocus(modal) {
   for (const dialog of openDialogs) {
     if (!modal.contains(dialog.opener)) continue;
     dialog.opener = opener;
-    dialog.returnTo = returnTo;
+    // Its own way back stays, after that one's.
+    const own = dialog.returnTo;
+    dialog.returnTo = () => [returnTo?.(), own?.()].flat();
   }
   ignoreHeldPress();
   const active = document.activeElement;
