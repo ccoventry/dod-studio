@@ -483,7 +483,7 @@ fn cap_breaks_on_real_demos() {
             Ok(analysis) => analysis,
             Err(e) => {
                 let line = format!("{}: {e}", path.display());
-                // Now too: a demo that fails the checks below ends the loop.
+                // Printed here as well as at the end: a demo that fails the checks below ends the loop.
                 println!("left out: {line}");
                 skipped.push(line);
                 continue;

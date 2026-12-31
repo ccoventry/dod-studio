@@ -78,7 +78,7 @@ class LandingTests(unittest.TestCase):
         self.assertEqual(st.landing_merge("straight", path), (None, None))
 
     def test_a_release_pr_from_dev_did_not_bring_a_straight_commit_in(self):
-        for branch in ("dev", "release/0.3.0"):
+        for branch in ("dev", "main", "release/0.3.0"):
             with self.subTest(branch=branch):
                 # The release, then main merged back into dev through a branch off dev.
                 path = [("back", ["straight", "sync"], "Merge pull request #1800 from o/chore/sync-main-into-dev"),

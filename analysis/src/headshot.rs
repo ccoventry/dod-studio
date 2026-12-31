@@ -490,6 +490,9 @@ mod tests {
             let analysis = match crate::Analysis::try_from_bytes(&bytes) {
                 Ok(analysis) => analysis,
                 Err(e) => {
+                    // Printed here as well as at the end: a kill that can't be
+                    // found below ends the loop.
+                    println!("left out: {}: {e}", path.display());
                     skipped.push(format!("{}: {e}", path.display()));
                     continue;
                 }
