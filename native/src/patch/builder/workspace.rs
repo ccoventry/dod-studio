@@ -43,8 +43,13 @@ impl Drop for WorkspaceGuard {
 /// Anything that is not a junction (a real folder or a file) is left and
 /// logged: the game makes a real folder of a link's name when it records
 /// through a link that is missing, so takes may be in it, and Studio never
-/// removes a user's folder (#2350).
+/// removes a user's folder (#2350). One link at a time: the engine's guard
+/// ([`WorkspaceGuard`]) and the batch's ([`TakeLinksGuard`]) can end together
+/// on their own threads, and a link gone between the check and the removal
+/// would read as such a real folder.
 pub fn unlink_batch_link(path: &std::path::Path) {
+    static UNLINKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = lock_recover::lock_or_recover(&UNLINKING);
     match std::fs::symlink_metadata(path) {
         Ok(_) if crate::sys::junction::is_junction(path) => {
             if let Err(e) = crate::sys::junction::remove(path) {
@@ -254,23 +259,29 @@ pub fn remove_take_links(game_root: &std::path::Path) {
     }
 }
 
-/// Removes a batch's clip links ([`remove_take_links`]) when dropped: from
-/// the moment the batch is built, so a batch that ends before its game
-/// starts (a copy fails, the user cancels) leaves none beside `hl.exe`. The
-/// workspace's own guard removes them too once the game has run; the second
-/// removal finds nothing.
-pub struct TakeLinksGuard(std::path::PathBuf);
+/// Removes a batch's links beside `hl.exe` when dropped: its clip links
+/// ([`remove_take_links`]) and its capture links ([`batch_capture_links`]),
+/// from the moment the batch is built, so a batch that ends before its game
+/// starts (a copy fails, a link's name is taken, the user cancels) leaves
+/// none (#2273). The workspace's own guard removes them too once the game has
+/// run; the capture links are looked up at the drop, by the session they
+/// point at, so the second removal finds nothing, and never another batch's.
+pub struct TakeLinksGuard(PatcherConfig);
 
 impl TakeLinksGuard {
     /// Guards the links of a batch built from `config`.
     pub fn new(config: &PatcherConfig) -> Self {
-        Self(super::game_root(config))
+        Self(config.clone())
     }
 }
 
 impl Drop for TakeLinksGuard {
     fn drop(&mut self) {
-        remove_take_links(&self.0);
+        let game_root = super::game_root(&self.0);
+        remove_take_links(&game_root);
+        for link in batch_capture_links(&self.0, &game_root) {
+            unlink_batch_link(&link);
+        }
     }
 }
 

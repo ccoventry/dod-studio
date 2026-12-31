@@ -927,22 +927,22 @@ fn reserve_export_dir(
 struct OutputNaming {
     stream_type: &'static str,
     wav_part: String,
-    hash_str: String,
+    /// Of the take's folder: tells apart takes whose demo and take folders are
+    /// named alike, and gives a render started again the same name (#2273).
+    take_hash: String,
     take_name: String,
     demo_name: String,
 }
 
 impl OutputNaming {
     fn new(job: &RenderJob) -> Self {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            // Only seeds a file-name hash; a clock before 1970 gives 0.
-            .map_or(0, |d| d.as_micros());
         let take_folder = &job.take_folder;
+        let folder_key = super::take_cleanup::folder_key(&take_folder.to_string_lossy());
+        let hash = analysis::fnv1a::fnv1a32(&[folder_key.as_bytes()]);
         Self {
             stream_type: if job.is_hud { "hud" } else { "all" },
             wav_part: wav_part(job.clip.wav_file.as_deref()),
-            hash_str: format!("{:04x}", timestamp % 0x10000),
+            take_hash: format!("{:04x}", hash % 0x10000),
             take_name: take_folder
                 .file_name()
                 .unwrap_or_default()
@@ -981,7 +981,7 @@ impl OutputNaming {
             clip_file_stem(&job.clip, &self.wav_part, job.is_hud, room).unwrap_or_else(|| {
                 format!(
                     "{}_{}{}_{}_{}",
-                    self.demo_name, self.take_name, self.wav_part, self.stream_type, self.hash_str
+                    self.demo_name, self.take_name, self.wav_part, self.stream_type, self.take_hash
                 )
             });
         partial_output::in_flight().reserve(output_folder, &stem, file_ext)

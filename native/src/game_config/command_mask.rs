@@ -20,8 +20,9 @@
 //!   (an `alias` or `bind` body, or a quoted name such as
 //!   `"rcon_password x"`) and is masked by the same rule;
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
-//!   which the engine joins into one, quotes removed) and the line `cmd`
-//!   forwards (from the second);
+//!   which the engine joins into one, quotes removed), the line `cmd`
+//!   forwards and the text `echo` prints (from the second), which is read
+//!   as a comment when it is no password command itself;
 //! - a `//` comment loses what follows the first name in it that is like a
 //!   password (`// rcon_password x`, `// password: x`), and is otherwise
 //!   masked as a command (`// connect 1.2.3.4 x`): a line switched off still
@@ -36,8 +37,8 @@ use std::borrow::Cow;
 /// What stands in for the hidden arguments.
 pub const HIDDEN: &str = "<hidden>";
 
-/// `line` with the arguments of every password command hidden; unchanged
-/// (borrowed) when it sets none.
+/// `line` with the arguments of every password command hidden; borrowed when
+/// it sets none, and the same text when they are hidden already.
 pub fn masked(line: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let mut changed = false;
@@ -128,14 +129,15 @@ fn secret_name_at(command: &str, args: &[Arg]) -> Option<usize> {
 
 /// The argument the command line inside `command` starts at, for a command
 /// whose arguments the engine joins into one: an `alias` or `bind` body
-/// (from the third argument), or the line `cmd` forwards (from the second).
-/// None when there is none, or when it is one quoted argument, which
-/// [`masked_quoted`] reads.
+/// (from the third argument), the line `cmd` forwards or what `echo` prints
+/// (from the second), which can be a command typed after it (#2273). None when
+/// there is none, or when it is one quoted argument, which [`masked_quoted`]
+/// reads.
 fn joined_line_from(command: &str, args: &[Arg]) -> Option<usize> {
     let name = &command[args.first()?.inner.clone()];
     let first = if name.eq_ignore_ascii_case("alias") || name.eq_ignore_ascii_case("bind") {
         2
-    } else if name.eq_ignore_ascii_case("cmd") {
+    } else if name.eq_ignore_ascii_case("cmd") || name.eq_ignore_ascii_case("echo") {
         1
     } else {
         return None;
@@ -209,6 +211,36 @@ fn masked_comment(comment: &str) -> Option<String> {
     None
 }
 
+/// An `echo` whose text names a password further in (`echo my password x`),
+/// read as a comment's: `echo` itself, then the text with the rest hidden.
+/// None when that changes nothing, or a real comment follows, which is read
+/// as one already.
+fn masked_echo(command: &str) -> Option<String> {
+    let args = args_of(command);
+    let name = args.first()?;
+    if !command[name.inner.clone()].eq_ignore_ascii_case("echo")
+        || comment_at(command, &args).is_some()
+    {
+        return None;
+    }
+    let (shown, text) = command.split_at(name.end);
+    let hidden = masked_comment(text)?;
+    (hidden != text).then(|| format!("{shown}{hidden}"))
+}
+
+/// Appends `command` (one, no `;`) masked to `out`; says whether it hid
+/// anything.
+fn push_masked(out: &mut String, command: &str) -> bool {
+    let from = out.len();
+    let changed = push_masked_command(out, command);
+    let Some(hidden) = masked_echo(&out[from..]) else {
+        return changed;
+    };
+    out.truncate(from);
+    out.push_str(&hidden);
+    true
+}
+
 /// Appends `command`, whose `//` comment starts at `start`, masked to `out`:
 /// the command before it as if it stood alone, then the comment, all of it
 /// hidden when that command set a password. Says whether it hid anything.
@@ -232,9 +264,8 @@ fn push_masked_comment(out: &mut String, command: &str, start: usize) -> bool {
     push_masked(out, text)
 }
 
-/// Appends `command` (one, no `;`) masked to `out`; says whether it hid
-/// anything.
-fn push_masked(out: &mut String, command: &str) -> bool {
+/// [`push_masked`] but for what an `echo` names further in.
+fn push_masked_command(out: &mut String, command: &str) -> bool {
     let args = args_of(command);
     let comment = comment_at(command, &args);
     // `//password=x` is a comment, not a command with a password-like name.
@@ -245,9 +276,11 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         };
         let hidden = masked_address(command, &args).or_else(|| masked_quoted(command, last));
         let more = args.len() > at + 1;
-        if hidden.is_none() && !more {
+        // A line masked before stays as it is, its spaces too.
+        let masked_before = command[last.end..].trim() == HIDDEN;
+        if hidden.is_none() && (!more || masked_before) {
             out.push_str(command);
-            return false;
+            return masked_before;
         }
         match hidden {
             Some(hidden) => {
@@ -280,15 +313,28 @@ fn push_masked(out: &mut String, command: &str) -> bool {
             })
             .collect();
         if let Cow::Owned(joined) = masked(&body.join(" ")) {
+            let typed: Vec<&str> = args[first..]
+                .iter()
+                .map(|arg| &command[arg.inner.clone()])
+                .collect();
+            if joined == typed.join(" ") {
+                out.push_str(command);
+                return true;
+            }
             out.push_str(&command[..start]);
             out.push(' ');
             out.push_str(&joined);
             return true;
         }
-        let rest = masked(&command[start..]);
-        out.push_str(&command[..start]);
-        out.push_str(&rest);
-        return matches!(rest, Cow::Owned(_));
+        // Without a quote that is the same line again. Reading it once more
+        // would double the work at each of a run of `echo`s.
+        if args[first..].iter().any(|arg| arg.quoted)
+            && let Cow::Owned(rest) = masked(&command[start..])
+        {
+            out.push_str(&command[..start]);
+            out.push_str(&rest);
+            return true;
+        }
     }
     let mut changed = false;
     let mut copied = 0;
@@ -330,6 +376,12 @@ mod tests {
     #[test]
     fn a_long_run_of_slashes_is_left_as_it_is() {
         let line = "/".repeat(100_000);
+        assert_eq!(masked(&line), line);
+    }
+
+    #[test]
+    fn a_long_run_of_echoes_is_left_as_it_is() {
+        let line = "echo ".repeat(200) + "hi";
         assert_eq!(masked(&line), line);
     }
 
