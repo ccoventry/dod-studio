@@ -903,10 +903,13 @@ impl CaptureRoom {
                 // written is never rendered (and so never deleted) from here.
                 // Nothing after the batch renders it either (the finish step
                 // leaves this setting's batches out), so the user is told of
-                // one there is to render. A clip moved after the clip before
-                // stopped, or whose drive went before or while it recorded, is
-                // named so (#2014).
-                if settle::take_renderable(&block.folder) {
+                // one there is to render: not of one whose drive went while it
+                // was written, which is most likely cut off, and which the
+                // take check after the batch names. A clip moved after the
+                // clip before stopped, or whose drive is gone, is named so in
+                // the log (#2014).
+                let drive_went = room.lock().drive_went.contains(&index);
+                if !drive_went && settle::take_renderable(&block.folder) {
                     let _ = room.app.emit(
                         "capture_clip_unsettled",
                         serde_json::json!({

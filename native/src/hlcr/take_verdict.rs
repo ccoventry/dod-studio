@@ -302,6 +302,17 @@ pub enum Note {
     ShortLeadIn { lead_ms: u64 },
 }
 
+/// A video that stops well before it should, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShortTake {
+    pub video_secs: f64,
+    /// How long the video should run: its audio's length, or the plan's for
+    /// a take with no sound (#2300).
+    pub expected_secs: f64,
+    /// Which of the two `expected_secs` is.
+    pub against: MeasuredAgainst,
+}
+
 /// Why a take is not Captured: one reason per take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refusal {
@@ -690,17 +701,6 @@ fn check_movie(
         )?;
     }
     Ok(())
-}
-
-/// A video that stops well before it should, in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
-pub struct ShortTake {
-    pub video_secs: f64,
-    /// How long the video should run: its audio's length, or the plan's for
-    /// a take with no sound (#2300).
-    pub expected_secs: f64,
-    /// Which of the two `expected_secs` is.
-    pub against: MeasuredAgainst,
 }
 
 /// With nothing from the game to measure by: the video against its own

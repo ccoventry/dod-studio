@@ -165,7 +165,7 @@ impl TakeFiles {
         }
     }
 
-    /// Its video's length at `capture_fps`; `None` when its frames weren't
+    /// Its shortest stream's length at `capture_fps`; `None` when its frames weren't
     /// counted or the rate is unknown.
     fn video_secs(&self, capture_fps: i32) -> Option<f64> {
         let frames = self.frames?;
@@ -204,7 +204,8 @@ fn read_takes(block_folder: &Path) -> Vec<TakeFiles> {
         .collect()
 }
 
-/// `cause` with the longest video and audio any of `takes` reads.
+/// `cause` with the longest video and audio any of `takes` reads, a take's
+/// video being as long as its shortest stream.
 fn partial_of(cause: PartialCause, takes: &[TakeFiles], capture_fps: i32) -> PartialTake {
     let longest =
         |secs: &dyn Fn(&TakeFiles) -> Option<f64>| takes.iter().filter_map(secs).reduce(f64::max);
@@ -250,8 +251,8 @@ pub fn partial_take(
 /// The take under `block_folder` (or the take folder itself) checked
 /// against its own audio, or against `plan` (the batch's plan for the
 /// block) when it has no wav (#2300), its video counted at `capture_fps`
-/// frames a second. A take whose frames were counted and came to none is
-/// partial whatever its audio says ([`PartialCause::NoFrames`]): a drive
+/// frames a second and as long as its shortest stream. A take none of whose
+/// counted streams holds a frame is partial whatever its audio says ([`PartialCause::NoFrames`]): a drive
 /// pulled a second into the clip left an AVI never finalised beside a wav
 /// with no sound in it yet, and both lengths read 0 (#2014, the owner's
 /// step 20b). `None` when it's whole or its video length is unknown: an OBS

@@ -116,8 +116,9 @@ fn the_batch_and_clean_up_ask_and_tell_the_watch() {
     assert!(settled.contains("takes_recording::clip_settled(&block.folder)"));
 
     // Or the scan for its render leaves out what was just handed over.
-    let settle = part(room, "fn settle(", "\n}");
-    assert!(settle.contains("take_writing::is_settled(folder, steady)"));
+    let settle = include_str!("capture_room_settle.rs");
+    let settle = part(settle, "fn settle(", "\n}");
+    assert!(settle.contains("is_settled(folder, steady)"));
 
     let cleanup = include_str!("take_cleanup_manager.rs");
     let finished = part(cleanup, "fn remove_finished(", "take_out_of_list(");
