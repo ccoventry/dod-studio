@@ -28,6 +28,8 @@ describe('a take', () => {
     expect(takeOf(lineOf(TAKE, { exists: true, renders: [video()] }))).toMatchObject({
       name: 'take0003', date: 'Dec 18, 18:00', madeWith: 'OBS, 120 fps', status: 'Rendered', gone: false, folder: 'D:/caps/s1/take0003', notes: [],
     });
+    // No date recorded: its session folder's name has one.
+    expect(takeOf(lineOf({ take_folder: 'D:/session_20261218_180000/take0003' }, undefined)).date).toBe('Dec 18, 18:00');
     expect(takeOf(lineOf(TAKE, { exists: true, renders: [] })).status).toBe('Not rendered');
     // Only a finished render of the picture makes it one.
     expect(takeOf(lineOf(TAKE, { exists: true, renders: [video({ stream: 'hud:hudcolor' })] })).status).toBe('Not rendered');

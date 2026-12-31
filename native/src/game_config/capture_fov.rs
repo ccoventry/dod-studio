@@ -16,7 +16,7 @@ pub fn capture_fov(config: &PatcherConfig) -> f32 {
 }
 
 /// The FOV `config`'s Initial Commands state, if they state one at all: the
-/// lines typed there and, in a Seek Between Clips batch, a config they `exec`,
+/// lines typed there and, in a seeking batch, a config they `exec`,
 /// in the order they run (#1975; `init_stated`), read by [`fov_from`].
 ///
 /// Separate from `capture_fov` because "stated" and "defaulted" can carry the

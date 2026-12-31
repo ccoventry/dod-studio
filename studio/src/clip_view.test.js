@@ -10,9 +10,9 @@ const S = STRINGS.CLIPS_PAGE;
 const AT = new Date(2026, 11, 3, 14, 5).getTime();
 
 /** The row of one captured clip, with `streak`'s fields and the render list's `jobs`. */
-function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015', spot = null, trouble = null } = {}) {
+function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', at = AT, folder = 'D:/take0015', spot = null, trouble = null } = {}) {
   const takeIndex = {};
-  if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: AT, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
+  if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: at, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
   const clip = {
     demo: { path: 'd', name: 'd.dem' }, keys: take ? keys : [], name: 'flash_4k', player: 'Ace', mapName: 'dod_flash', time: '3:20',
     streak: { kill_count: 4, status: 'Captured', ...streak },
@@ -75,6 +75,8 @@ describe("a clip's row", () => {
     // No year on one of this year's, so the test's own date gives the words.
     const day = new Date(AT).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(new Date().getFullYear() === 2026 ? {} : { year: 'numeric' }) });
     expect(view().day).toEqual({ text: day, title: S.capturedAt('take0015', formatWhen(AT)) });
+    // No date recorded: its session folder's name has one.
+    expect(view({}, [], { at: undefined, folder: 'D:/session_20261203_140500/take0015' }).day).toEqual({ text: day, title: S.capturedAt('take0015', formatWhen(AT)) });
     expect(view({}, [], { take: false }).day).toBe(null);
   });
 
@@ -92,6 +94,14 @@ describe("a clip's row", () => {
     expect(staged.renderable).toBe(true);
     expect(staged.line).toBe(null);
     expect(view({}, [{ status: 'Queued' }]).renderable).toBe(false);
+  });
+
+  it('says a Kill Range its take does not have, as a note, and not while a batch has it', () => {
+    const streak = { kills: [[1, 1, 'K98'], [2, 2, 'K98']], start_index: 0, end_index: 0, capturedRange: { start: 0, end: 1 } };
+    expect(view(streak).problems).toEqual([{ label: 'changed since', title: STRINGS.HIGHLIGHTS.changedSinceTitle(1, 2), muted: true }]);
+    expect(view(streak).status).toBe('Captured');
+    expect(view(streak, [], { spot: { kind: SPOT.NOW } }).problems).toEqual([]);
+    expect(view({ ...streak, end_index: 1 }).problems).toEqual([]);
   });
 
   it('has its button off while its render starts', () => {

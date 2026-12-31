@@ -4,6 +4,7 @@
 // every kill, which of them to clip, the note, and the way to its clip. What happens to a
 // clip after that (its name, its status, its takes, its capture) is on the Clips page.
 
+import { changedSinceCapture } from './captured_range.js';
 import { button, DOWN_ICON, el, icon, onRowPress } from './shell_nodes.js';
 import { clipWord, cutText, tickOffer, weaponsText } from './highlight_line_logic.js';
 import { bringIntoSight, buildNote, buildRange, buildSameLine, drawKills, keepInSight } from './highlight_open_parts.js';
@@ -157,15 +158,20 @@ export function createHighlightLines({ clipOf, openInClips, onOpen = () => {}, o
     };
   }
 
-  /** The highlight's word for being on the Clips page, which opens its clip there. */
+  /** The highlight's word for being on the Clips page, which opens its clip there, and
+   *  that its Kill Range isn't its take's any more. */
   function buildState({ part, streak }) {
     const node = el('div', 'highlights-state');
     const word = button('highlights-state-word', '', { title: S.OPEN_IN_CLIPS_TITLE, onClick: () => openInClips(streak) });
-    node.append(word);
+    const changed = el('span', 'highlights-changed-since');
+    node.append(word, changed);
     return {
       node,
       refresh() {
         const said = clipWord(streak, clipOf(part, streak));
+        const since = said?.status ? changedSinceCapture(streak) : null;
+        say(changed, since?.label ?? '');
+        changed.title = since?.title ?? '';
         say(word, said?.word ?? '');
         word.classList.toggle('highlights-has-take', !!said?.status);
         word.style.setProperty('--clip-status', said?.status ? statusColor(said.status) : '');

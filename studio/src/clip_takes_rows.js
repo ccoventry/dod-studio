@@ -54,7 +54,8 @@ function takeStatus(line) {
 
 /** The row of one take; `folder` is null when there is none to open. */
 export function takeRow(line, now) {
-  const { capture_mode: mode, capture_fps: fps, captured_at: at } = line.record;
+  const { capture_mode: mode, capture_fps: fps } = line.record;
+  const { capturedAt: at } = line;
   return {
     name: line.takeName,
     notes: line.shared.length ? [{ text: H.sharedWith(line.shared), title: H.SHARED_TITLE }] : [],

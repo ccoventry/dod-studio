@@ -4,12 +4,10 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { withCommas } from '../number_text.js';
-import { plural } from '../plural.js';
+import { countedWithCommas as counted, plural } from '../plural.js';
 import { CAPTURE_STRINGS } from './capture.js';
 import { HIGHLIGHTS_STRINGS } from './highlights.js';
 
-/** "1 highlight", "1,204 highlights". */
-const counted = (n, one, many) => `${withCommas(n)} ${plural(n, one, many)}`;
 const LAST_BATCH = 'Last Batch';
 const takesOnClips = (text) => text.replace(LAST_BATCH, 'Takes on the Clips page');
 const { batchFinishedWithFailures } = CAPTURE_STRINGS.CAPTURE;

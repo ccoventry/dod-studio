@@ -11,7 +11,7 @@ import { button, el, find, retext } from './shell_nodes.js';
 import { collectClips } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
 import { lengthSecs, recorderText } from './demos_page_logic.js';
-import { wrapAtUnderscores } from './demo_card.js';
+import { wrapAtUnderscores } from './wrap_file_name.js';
 import { setDetailLook, tickShownForCapture, untickAgain } from './detail_pane.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { createBetterCopyNotice } from './better_copy_notice.js';

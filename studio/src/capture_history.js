@@ -152,8 +152,12 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
 
     const toggle = el('button', null, { title: STRINGS.CAPTURE_HISTORY.TOGGLE_TITLE, className: 'capture-history-toggle' });
     toggle.type = 'button';
+    toggle.setAttribute('aria-label', STRINGS.CAPTURE_HISTORY.TOGGLE_TITLE);
     let list = null;
-    const sync = () => { toggle.textContent = open.has(uid) ? '▾' : '▸'; };
+    const sync = () => {
+      toggle.textContent = open.has(uid) ? '▾' : '▸';
+      toggle.setAttribute('aria-expanded', String(open.has(uid)));
+    };
     const set = (wantOpen) => {
       if (wantOpen) {
         open.add(uid);

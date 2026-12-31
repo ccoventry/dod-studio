@@ -11,6 +11,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
+import { reviewHookDllRefusal } from './hook_dll_check.js';
 import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
@@ -20,6 +21,7 @@ import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
+import { leaveOutOfReviewNoMap } from './no_map_demos.js';
 import { fileNameOf } from './path_display.js';
 import { CURATION } from './take_index.js';
 
@@ -237,25 +239,39 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       return why;
     }
     btn.disabled = true;
+    const reviewed = new Set(highlights.map((h) => h.demo));
+    const byPath = new Map(getDemos().map((d) => [d.path, d]));
+    const asked = paths.map((p) => byPath.get(p)).filter(Boolean);
+    const pathsThen = new Map(asked.map((d) => [d, d.path]));
     const named = { paths: highlights.map((h) => h.demo) };
     // The game's own review is never asked about, so its list stands already.
     if (fromGame) onTheWay.add(named);
     try {
+      // Before anything is asked or closed: a game started without the hook
+      // DLL can't run a review (#2273). Only an open game the review goes to
+      // as it is needs no start.
+      const needsStart = !fromGame && (await checkRunningGame())?.state !== 'match';
+      const noHookDll = needsStart && (await reviewHookDllRefusal());
+      if (noHookDll) {
+        showToast(noHookDll, 'error');
+        return noHookDll;
+      }
       // Only the demos with a highlight in this review: one whose file is
       // gone is asked about, and the queue is built again without a skipped
-      // one, or with a located one's new path.
-      const reviewed = new Set(highlights.map((h) => h.demo));
-      const byPath = new Map(getDemos().map((d) => [d.path, d]));
-      const asked = paths.map((p) => byPath.get(p)).filter(Boolean);
-      const settled = await settleMissingDemos(asked.filter((d) => reviewed.has(d.path)), { fromGame });
+      // one, or with a located one's new path. A row can also be pointed at
+      // another file, or leave the queue, while the checks above and the
+      // questions run.
+      const queued = getDemos();
+      const settled = await settleMissingDemos(asked.filter((d) => queued.includes(d) && reviewed.has(pathsThen.get(d))), { fromGame });
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
       let keptPaths = paths;
-      if (settled.touched) {
-        const now = getDemos();
+      const now = getDemos();
+      if (settled.touched || asked.some((d) => !now.includes(d) || d.path !== pathsThen.get(d))) {
         keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
         ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
-          const nothingLeft = STRINGS.REVIEW.nothingLeftAfterSkip(settled.dropped.size);
+          const skips = settled.dropped.size;
+          const nothingLeft = skips > 0 ? STRINGS.REVIEW.nothingLeftAfterSkip(skips) : STRINGS.REVIEW.NOTHING_LEFT_IN_QUEUE;
           showToast(nothingLeft, 'info');
           return nothingLeft;
         }
@@ -263,13 +279,16 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       named.paths = highlights.map((h) => h.demo);
       onTheWay.add(named);
       // A demo whose map is missing a WAD file stops the game as it loads
-      // (#1592): left out, with a line saying which, before the game is sent
-      // anything.
-      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))], getGamePath());
-      if (noWads.size > 0) {
-        keptPaths = keptPaths.filter((p) => !noWads.has(p));
+      // (#1592), and one damaged before its map starts never loads (#2025):
+      // left out, with a line saying which, before the game is sent anything.
+      const inReview = [...new Set(highlights.map((h) => h.demo))];
+      const noMap = leaveOutOfReviewNoMap(getDemos().filter((d) => inReview.includes(d.path)));
+      const noWads = await leaveOutMissingWads(inReview.filter((p) => !noMap.has(p)), getGamePath());
+      const left = new Set([...noMap, ...noWads]);
+      if (left.size > 0) {
+        keptPaths = keptPaths.filter((p) => !left.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
-        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(noWads.size);
+        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(left.size);
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).

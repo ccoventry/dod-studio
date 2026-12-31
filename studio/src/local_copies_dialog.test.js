@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
-vi.mock('./dialog_focus.js', () => ({ takeDialogFocus: vi.fn(), returnDialogFocus: vi.fn() }));
-vi.mock('./themed_confirm.js', () => ({ isDialogOpenBesides: vi.fn(() => false) }));
+vi.mock('./dialog_focus.js', async (original) => ({ ...(await original()), takeDialogFocus: vi.fn(), returnDialogFocus: vi.fn() }));
 
 const { roomLine, progressText, askLocalCopies, ANSWER } = await import('./local_copies_dialog.js');
 const { STRINGS } = await import('./strings.js');
@@ -72,13 +71,18 @@ describe('Esc on the question', () => {
       setAttribute() {},
       addEventListener() {},
       focus() {},
+      isConnected: true,
+      getClientRects: () => [{}],
+      compareDocumentPosition: () => 2, // the other window comes before it in the page
     };
     return el;
   }
   let keys;
+  let windows; // the app's `.modal` windows
   beforeEach(() => {
     keys = [];
-    vi.stubGlobal('document', { createElement: fakeElement, body: fakeElement('body') });
+    windows = [];
+    vi.stubGlobal('document', { createElement: fakeElement, body: fakeElement('body'), querySelectorAll: () => windows });
     vi.stubGlobal('window', {
       addEventListener: (t, fn) => keys.push(fn),
       removeEventListener: (t, fn) => { keys = keys.filter((f) => f !== fn); },
@@ -86,6 +90,7 @@ describe('Esc on the question', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  const esc = () => ({ key: 'Escape', stopImmediatePropagation: vi.fn() });
   const ask = () => askLocalCopies({
     demos: [{ path: 'G:\\My Drive\\a.dem', bytes: MB }],
     folder: 'C:\\Games\\dod',
@@ -101,8 +106,17 @@ describe('Esc on the question', () => {
     await Promise.resolve();
     expect(answered).toBe(false);
     expect(document.body.children[0].removed).toBe(false);
-    keys[0]({ key: 'Escape' });
+    keys[0](esc());
     expect(await q).toEqual({ answer: ANSWER.CANCEL, folder: 'C:\\Games\\dod' });
     expect(keys).toHaveLength(0);
+  });
+
+  it('answers Cancel with another window open beneath it, which keeps no key of it (part of #2273)', async () => {
+    const q = ask();
+    windows = [{ isConnected: true, getClientRects: () => [{}], compareDocumentPosition: () => 4 }];
+    const press = esc();
+    keys[0](press);
+    expect((await q).answer).toBe(ANSWER.CANCEL);
+    expect(press.stopImmediatePropagation).toHaveBeenCalled();
   });
 });

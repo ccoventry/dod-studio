@@ -112,6 +112,9 @@ export const HIGHLIGHTS_STRINGS = {
     // capture or render (#105).
     STATUS_BY_HAND_MARK: '✎',
     STATUS_BY_HAND_TITLE: 'Set by hand. The next capture or render that DoD Studio checks on disk replaces this mark.',
+    // A clip whose Kill Range is another one than its take was captured with.
+    CHANGED_SINCE: 'changed since',
+    changedSinceTitle: (first, last) => `The Kill Range was changed since the capture: the newest take still has the earlier one, ${first === last ? `kill ${first}` : `kills ${first}–${last}`}. Capture it again for the new range, or put the range back.`,
     statusSetToast: (status) => `Status set to ${status}.`,
     UNDO: 'Undo',
     mergedTakeBadge: (takeName) => `merged → ${takeName}`,
@@ -167,7 +170,7 @@ export const HIGHLIGHTS_STRINGS = {
     PICK_NO_TEAMS: 'No teams',
     pickTeamOption: (name, count) => `${name} (${count} player${count === 1 ? '' : 's'})`,
     PICK_NONE: 'Nobody picked yet',
-    PICK_REMOVE: 'Take this player out',
+    pickRemove: (name) => `Take ${name} out`,
     PICK_NOT_IN_QUEUE_TITLE: 'No highlights in the queue\'s HLTV demos. Kept in the pick for when their demo is back.',
     ORDER_TITLE: 'The order an HLTV demo\'s highlights play in when they belong to several players. Chronological: as the match went, the camera switching player between highlights (two starting at the same moment go A to Z). By player: every highlight of one player, then the next player\'s from the start, players A to Z. The game seeks back as easily as forward.',
     ORDER_TIME: 'Chronological',
@@ -236,6 +239,8 @@ export const HIGHLIGHTS_STRINGS = {
     MISSING_SKIP: 'Skip and keep reviewing',
     MISSING_CANCEL: 'Cancel review',
     nothingLeftAfterSkip: (skipped) => `Nothing is left to review without the skipped ${plural(skipped, 'demo', 'demos')}.`,
+    // Its demos left the queue, or their marks changed, during the first checks.
+    NOTHING_LEFT_IN_QUEUE: 'Nothing is left to review: the queue changed while the review was starting.',
     // #1142: the in-game Review tab asked for a review of the demo it has loaded.
     FROM_GAME_SCANNING: 'Scanning the demo in DoD Studio...',
     FROM_GAME_STARTING: 'Starting the review...',
@@ -301,7 +306,7 @@ export const HIGHLIGHTS_STRINGS = {
       full_name: "The highlight player's name as it is, tag included, or their Use as name from Players",
       faction: 'Their side: Allies, British, Axis',
       enemy_faction: 'The side of the players they killed',
-      kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills in the whole demo instead)",
+      kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills on the scoreboard instead)",
       headshots: 'Headshots in the chosen Kill Range, from the helmet that flies off in the demo. A kill the demo cannot tell (a British victim, whose helmet may not pop, or in an HLTV demo, which loses about half of them, a kill with no helmet seen) is not counted; with none known it gives unknown',
       weapons: 'Each weapon used, joined with -',
       first_weapon: 'The weapon of the first kill',

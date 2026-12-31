@@ -61,6 +61,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::commands::console_print;
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::setting::Setting;
 
 pub const NAME: &str = console_name!("map_apply_lighting");
@@ -271,12 +272,12 @@ fn apply(level: &Level) -> State {
         return untouched;
     };
     report(&format!(
-        "{NAME}: {map}: {} box(es) and {} light(s) from {}: {} luxels on {} surfaces changed in {} ms ({} engine){}",
-        applied.boxes,
-        applied.lights,
+        "{NAME}: {map}: {} and {} from {}: {} on {} changed in {} ms ({} engine){}",
+        counted(applied.boxes, "box", "boxes"),
+        counted(applied.lights, "light", "lights"),
         path.display(),
-        applied.luxels,
-        applied.changed.len(),
+        counted(applied.luxels, "luxel", "luxels"),
+        counted(applied.changed.len(), "surface", "surfaces"),
         started.elapsed().as_millis(),
         build.name,
         r_dynamic_note()
@@ -402,9 +403,9 @@ fn relight(
 fn restore(applied: &Applied) {
     put_back(applied);
     report(&format!(
-        "{NAME}: {}: off, {} surfaces' light put back",
+        "{NAME}: {}: off, the light of {} put back",
         applied.map,
-        applied.changed.len()
+        counted(applied.changed.len(), "surface", "surfaces")
     ));
 }
 
@@ -444,12 +445,12 @@ fn reload_off_line() -> String {
 fn reload_result(state: &State) -> String {
     match state {
         State::Applied(applied) => format!(
-            "{RELOAD_NAME}: {}: {} box(es) and {} light(s), {} luxels on {} surfaces changed",
+            "{RELOAD_NAME}: {}: {} and {}, {} on {} changed",
             applied.map,
-            applied.boxes,
-            applied.lights,
-            applied.luxels,
-            applied.changed.len()
+            counted(applied.boxes, "box", "boxes"),
+            counted(applied.lights, "light", "lights"),
+            counted(applied.luxels, "luxel", "luxels"),
+            counted(applied.changed.len(), "surface", "surfaces")
         ),
         _ => format!(
             "{RELOAD_NAME}: nothing changed: this map has no dodstudio_maps <map>{FILE_SUFFIX}, or nothing in it reached a surface (the hook log lists any lines it skipped)"
@@ -473,8 +474,8 @@ fn report_problems(map: &str, path: &Path, problems: &[file::Problem]) {
         String::new()
     };
     report(&format!(
-        "{NAME}: {map}: skipped {} line(s) of {}: {}{tail}",
-        problems.len(),
+        "{NAME}: {map}: skipped {} of {}: {}{tail}",
+        counted(problems.len(), "line", "lines"),
         path.display(),
         listed.join("; ")
     ));
@@ -500,12 +501,12 @@ fn r_dynamic_note() -> &'static str {
 pub fn status_line() -> String {
     let what = match STATE.try_read().as_deref() {
         Ok(State::Applied(applied)) => format!(
-            "{}: {} box(es) and {} light(s), {} luxels on {} surfaces changed",
+            "{}: {} and {}, {} on {} changed",
             applied.map,
-            applied.boxes,
-            applied.lights,
-            applied.luxels,
-            applied.changed.len()
+            counted(applied.boxes, "box", "boxes"),
+            counted(applied.lights, "light", "lights"),
+            counted(applied.luxels, "luxel", "luxels"),
+            counted(applied.changed.len(), "surface", "surfaces")
         ),
         Ok(State::Untouched { .. }) => "this map has no light file, or it changed nothing".into(),
         Ok(State::Idle) => "nothing applied".into(),
@@ -537,7 +538,7 @@ mod tests {
         });
         assert_eq!(
             reload_result(&applied),
-            "ds_map_reload_lighting: dod_railroad2_test: 1 box(es) and 0 light(s), 11960 luxels on 0 surfaces changed"
+            "ds_map_reload_lighting: dod_railroad2_test: 1 box and 0 lights, 11960 luxels on 0 surfaces changed"
         );
         let untouched = State::Untouched { level: 1, model: 2 };
         assert!(reload_result(&untouched).contains("nothing changed"));

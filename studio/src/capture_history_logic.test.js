@@ -28,6 +28,16 @@ describe('capturesOf', () => {
     expect(capturesOf(index, ME).at(-1)).toMatchObject({ uids: [ME], record: {} });
   });
 
+  it("a take with no date recorded goes by its session folder's name, as one from a batch that ended while Studio was closed", () => {
+    const [key, dated] = ['session_20261228_193005/chain_00_b0', 'a/chain_00_b0'];
+    const caught = { [dated]: [ME], [key]: [ME] };
+    recordCapture(caught, dated, { captured_at: new Date(2026, 11, 20).getTime() });
+    recordCapture(caught, key, { take_folder: `D:/caps/${key}` });
+    const captures = capturesOf(caught, ME);
+    expect(captures.map((c) => c.takeKey)).toEqual([key, dated]);
+    expect(describeCapture(captures[0], ME, undefined, context).when).toBe('2026-12-28 19:30');
+  });
+
   it('nothing for a highlight never captured, or no index', () => {
     expect(capturesOf(index, 'x#9#9#9')).toEqual([]);
     expect(capturesOf(undefined, ME)).toEqual([]);

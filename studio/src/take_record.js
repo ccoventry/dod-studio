@@ -42,9 +42,10 @@ export function captureOf(takeIndex, takeKey) {
 }
 
 /**
- * When the session folder's name says its take was captured: HLAE names it
- * `session_YYYYMMDD_HHMMSS` in local time. Epoch milliseconds, or undefined
- * when the text holds no such name or the date is not a real one.
+ * When the session folder's name says its take was captured: Studio names it
+ * `session_YYYYMMDD_HHMMSS` in local time (capture_pane.js). Epoch
+ * milliseconds, or undefined when the text holds no such name or the date is
+ * not a real one.
  */
 export function sessionFolderTime(text) {
   const m = /session_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(String(text || ''));

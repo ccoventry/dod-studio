@@ -51,7 +51,9 @@ pub mod demo_cache;
 pub mod demo_maps_scan;
 /// Splitting a demo that recorded more than one map (#624).
 pub mod demo_split;
+mod demo_split_check;
 mod demo_split_pieces;
+mod demo_split_quick;
 /// Running a split: writing and checking each map, with its progress (#876).
 pub mod demo_split_run;
 /// Whether a demo's maps were already split next to it.
@@ -371,6 +373,17 @@ fn store_in_analyzer_cache(
 ) {
     // Best-effort: a cache write failure must never fail the caller.
     let _ = analysis::cache::store(root, demo_path, read, analysis);
+}
+
+/// Drops the analyzer cache entry of the demo Studio just wrote at `path`. A
+/// repair or a map's piece is dated like the demo it came from, so one written
+/// again under a deleted one's name can have its size and date too, to the
+/// second this cache keeps, and it would take the old file's analysis for it.
+pub fn forget_analysis(path: &std::path::Path) {
+    if let Some(entry) = analyzer_cache_path(path) {
+        // Nearly always not there: the name is new.
+        let _ = fs::remove_file(entry);
+    }
 }
 
 /// Moves a renamed demo's analyzer cache entry from `old_cache` (the entry's

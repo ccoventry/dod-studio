@@ -34,7 +34,7 @@ const RECORD_START_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the first `StartRecord` gets before it is sent again (see
 /// `ObsClient::start_record`): ample against the measured 59-85 ms, short
 /// enough that a retried start still lands inside the 1 s lead.
-const RECORD_START_FIRST_WAIT: Duration = Duration::from_millis(750);
+pub(super) const RECORD_START_FIRST_WAIT: Duration = Duration::from_millis(750);
 
 /// How soon after `StartRecord` OBS's word that it records comes at the
 /// latest, normally: the measured 59-112 ms, rounded up. One read later says
@@ -55,13 +55,13 @@ const RECORD_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// recording (`goldsrc-hooks` `RECORDING_WAIT_MAX`); a start that is sent
 /// again can take up to `RECORD_START_TIMEOUT` more and pass it, and then the
 /// late-start check (`ObsSession::check_start`) catches the clip.
-const RECORD_SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const RECORD_SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The game's own wait for Studio's word that OBS is recording
 /// (`goldsrc-hooks` `RECORDING_WAIT_MAX`), mirrored for the test that keeps
 /// `RECORD_SETTLE_TIMEOUT` under it.
 #[cfg(test)]
-const GAME_RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
+pub(super) const GAME_RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
 
 /// How long a batch's start gives a recording OBS is still finishing before
 /// it refuses the batch as "already recording" (`ObsClient::refuse_if_busy`):
@@ -105,7 +105,7 @@ fn earliest_start(asked: Instant, at: Instant) -> Instant {
 
 /// How a wait for OBS to stop recording ended (`ObsClient::wait_until_not_recording`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Settled {
+pub(super) enum Settled {
     /// OBS says it is not recording; `waited` is how long that took when the
     /// first ask still said "recording".
     NotRecording { waited: Option<Duration> },
@@ -170,6 +170,9 @@ pub enum ObsError {
     /// Setting OBS up failed, and it couldn't be put back either: the text
     /// says both (`borrowed::Loan::give_back_after`).
     NotGivenBack(String),
+    /// OBS came back after a dropped connection, but couldn't be set up for
+    /// the batch's next recording (`provision::set_up_again`).
+    NotSetUpAgain(String),
 }
 
 impl std::fmt::Display for ObsError {
@@ -194,6 +197,7 @@ impl std::fmt::Display for ObsError {
             Self::Cancelled => f.write_str(crate::messages::OBS_START_CANCELLED),
             Self::InUse => f.write_str(obs_setup::IN_USE),
             Self::NotGivenBack(d) => f.write_str(d),
+            Self::NotSetUpAgain(d) => f.write_str(&obs_setup::not_set_up_again(d)),
         }
     }
 }
@@ -238,11 +242,14 @@ pub struct ObsPreflight {
     /// Non-fatal problems worth showing the user — a canvas that does not match
     /// the game, a low frame rate, no audio source in the scene.
     pub warnings: Vec<String>,
+    /// The one of `warnings` that a batch shows in the window too: some of
+    /// the user's own sound isn't muted (`obs::own_sound`).
+    pub own_sound_heard: Option<String>,
 }
 
 /// Requests the capture path issues. Checked up front so a batch fails before
 /// it spawns the game rather than half way through.
-pub(super) const REQUIRED_REQUESTS: &[&str] = &[
+pub(crate) const REQUIRED_REQUESTS: &[&str] = &[
     "StartRecord",
     "StopRecord",
     "GetRecordStatus",
@@ -272,7 +279,7 @@ pub struct ObsClient {
     next_id: u64,
     last_close: Option<String>,
     /// When every wait of this connection ends, whatever its own limit.
-    give_up_at: Option<Instant>,
+    pub(super) give_up_at: Option<Instant>,
 }
 
 impl ObsClient {
@@ -448,6 +455,7 @@ impl ObsClient {
             current_profile,
             scene_collection,
             warnings,
+            own_sound_heard: None,
         })
     }
 
@@ -485,7 +493,8 @@ impl ObsClient {
         self.refuse_if_busy_within(cancel, BUSY_SETTLE_TIMEOUT)
     }
 
-    fn refuse_if_busy_within(
+    /// [`Self::refuse_if_busy`], giving a recording `settle` to finish.
+    pub(super) fn refuse_if_busy_within(
         &mut self,
         cancel: &AtomicBool,
         settle: Duration,
@@ -494,7 +503,8 @@ impl ObsClient {
         else {
             return Err(ObsError::Request {
                 request: "StartRecord".into(),
-                detail: "OBS is already recording. Stop it before starting a batch.".into(),
+                detail: "OBS is already recording. Stop that recording, then start the batch."
+                    .into(),
             });
         };
         if self.is_streaming()? {
@@ -888,10 +898,7 @@ impl ObsClient {
         Ok(reply["inputMuted"].as_bool().unwrap_or(false))
     }
 
-    /// Mutes or unmutes an input by name. Best-effort by design at the call
-    /// site: a renamed or removed default "Desktop Audio"/"Mic/Aux" input is
-    /// a real possibility on someone else's OBS install and not worth failing
-    /// provisioning over.
+    /// Mutes or unmutes an input by name. Refused when there is no such input.
     pub fn set_input_mute(&mut self, name: &str, muted: bool) -> Result<(), ObsError> {
         self.request(
             "SetInputMute",
@@ -1099,7 +1106,7 @@ impl ObsClient {
     /// ask, the first included, so a cancelled batch sends nothing more.
     /// Once an ask has said "recording", a refused ask counts as still
     /// recording: OBS was recording a moment ago.
-    fn wait_until_not_recording(
+    pub(super) fn wait_until_not_recording(
         &mut self,
         cancel: &AtomicBool,
         timeout: Duration,
@@ -1218,7 +1225,7 @@ impl ObsClient {
         None
     }
 
-    fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
+    pub(super) fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
         self.next_id += 1;
         let id = format!("dodstudio-{}", self.next_id);
         self.send(json!({

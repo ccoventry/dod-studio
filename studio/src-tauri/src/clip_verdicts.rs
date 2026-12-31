@@ -244,6 +244,7 @@ fn mark_verdicts(
             || block.started_late_ms.is_some()
             || block.obs_salvaged
             || block.obs_not_recorded
+            || block.wrong_size.is_some()
         {
             continue;
         }
@@ -339,9 +340,17 @@ pub(crate) fn mark_cut_short(
     records: Records,
     cut_by: CutBy,
 ) {
-    let Some(block) = recording_block(manifest, records).and_then(|i| verified.get_mut(i)) else {
-        return;
-    };
+    if let Some(block) = recording_block(manifest, records).and_then(|i| verified.get_mut(i)) {
+        mark_one_cut_short(manifest, block, cut_by);
+    }
+}
+
+/// [`mark_cut_short`] for the clip already known to be the one cut.
+pub(crate) fn mark_one_cut_short(
+    manifest: &CaptureManifest,
+    block: &mut VerifiedBlock,
+    cut_by: CutBy,
+) {
     // A cut clip's take is short too: the batch's end is the reason it gives,
     // also for a take with no video yet (#2082) or one salvaged after OBS's
     // stop failed (#2066): the end is why.
@@ -484,6 +493,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                wrong_size: None,
                 obs_salvaged: false,
                 obs_not_recorded: false,
                 freeze_secs: Vec::new(),

@@ -110,6 +110,21 @@ packets as a batch's second demo and 58,552 (680 s, up to the cut) as the
 first. `goldsrc-hooks/src/demo_directory_reset.rs` zeroes the count before the
 read on both builds, so the cut file loads as it does first in a session.
 
+On that path `Core.dll` counts two sections (PRE `+0x770a`, 25th Anniversary
+`+0x4ab9`: `mov dword ptr [esi], 2`), and each `NextSection` frame read adds
+one: below the count it reads straight on, at it the demo ends. Some demos have
+two `NextSection` frames in a row between the loading part and playback, where
+the whole demo's directory points past both. Cut off, such a demo ended there:
+the first 80% of `ktps8w8-dyelife_ih_saints_h1_p1` loaded 58 packets and none of
+its playback, with the hook and without it, while two demos with one such frame
+played up to their cut (PRE, 2026-12-29, #2273). How many demos have two hasn't
+been counted. `demo_directory_reset` makes that count 1,024, the most a
+directory may have, so a cut-off demo ends where its frames do. That number is
+written while the demo loads, in the same command that loads `Core.dll`, so the
+hook loads it a moment before the first `viewdemo` runs and patches it then. A
+`+viewdemo` typed on the game's launch line runs before the hook has wrapped the
+command, so its demo still plays as in the stock game.
+
 The patcher (`native/src/patch/engine.rs`) shifts each later entry's offset by
 the bytes injected before it, grows each entry's length by what it injected,
 and moves the header's directory offset by the total. A frame walk of nine
@@ -337,9 +352,11 @@ A jump past the end is undone with `ds_demo_seek_to`.
 (`goldsrc-hooks/src/demo_seek.rs`) jump without pausing and refuse while the
 demo is still loading. With `ds_demo_seek_skip_between 1` they also move the
 two "last sent" marks (`this+0x3c0`, `this+0x3d8`) to the landing frame, so
-the next frame runs that frame's commands and nothing before it. That suits a
-batch, whose skipped commands belong to other clips; it does not suit a POV
-demo, whose type-3 frames are the player's own key presses.
+the next frame runs that frame's commands and nothing before it. The client
+then never hears of a player who joined on the way, so a capture batch's own
+seeks (and Watch in Game's, which plays a batch file) run what they pass
+whatever the setting says; nor does it suit a POV demo, whose type-3 frames
+are the player's own key presses.
 
 ### One message per jump, and what overflows it (#596)
 
@@ -463,8 +480,8 @@ named (`AddSearchPath` takes a path with a drive letter as it is and
 appends it last; its own path ID keeps the engine's `GAME` lookups out of
 it) and opens `folder/demo.dem` under it, before the original `Open` and
 its assert. `tools/verify_demo_other_drives.py` checks the slots and the
-assert on both installs. Studio uses it (#779): a Seek Between Clips
-batch, Review highlights and Launch Preview play a demo on another drive
+assert on both installs. Studio uses it (#779): a capture batch
+that seeks, Review highlights and Launch Preview play a demo on another drive
 by its full path (the hook's `review_load::viewdemo_line`, Studio's
 `native::preview_in_place`), with `ds_demo_other_drives 1` sent first.
 Studio knows a DLL can by the marker `demo_other_drives::FULL_PATH_MARKER`

@@ -165,8 +165,9 @@
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
 //! - `demo_directory_reset`: a demo cut off before its end loads after another
 //!   demo, not only as the session's first: `Core.dll`'s directory count read
-//!   starts from 0, not the last demo's count (#1983). Every engine build,
-//!   7561 included. On by default;
+//!   starts from 0, not the last demo's count (#1983). And one with two
+//!   section marks in a row plays past them, up to the cut (#2273). Every
+//!   engine build, 7561 included. On by default;
 //!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
 //! - `demo_old_updates`: `viewdemo` plays through a long stall in a recorder's
 //!   connection, where the server named a packet it no longer had and
@@ -270,14 +271,19 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `map_model_guard`: leave out a map model that isn't loaded, which crashes
+//!   the game in `client.dll` where DoD draws the map's models (issue #1495).
+//! - `map_name_guard`: answer the spectator panel's question for the map's
+//!   name with no map loaded, which crashes the game in `client.dll` when a
+//!   demo ends by itself (issue #1965).
 //! - `hud_sprite_guard`: skip a HUD sprite the game has already unloaded,
 //!   which crashes it when a demo loads while an objective icon shows (issue
 //!   #2480).
 //! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
 //!   the engine would come back in the same process without this DLL and HLAE,
 //!   or crash (issues #2353, #2354).
-//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
-//!   crashes the game in `client.dll` (issue #1965).
+//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, where there
+//!   is nothing to look at (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
 //!   Anniversary engine draw the world through `platform/gl_shaders` during
 //!   demo playback, which its `sv_allow_shaders` gate otherwise forbids.
@@ -435,6 +441,8 @@ mod lookahead;
 mod map_cfgs;
 mod map_file_leak;
 mod map_light;
+mod map_model_guard;
+mod map_name_guard;
 mod map_old_build;
 mod map_sounds;
 mod map_text;
@@ -474,6 +482,7 @@ mod player_names;
 mod player_overrides;
 mod player_table;
 mod plugin_text;
+mod plural;
 mod pmove_guard;
 mod position;
 mod pov_crosshair_gap;
@@ -679,6 +688,16 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         Ordering::Relaxed,
     );
     // A crash fix, so on unless asked not to.
+    map_model_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_MAP_MODEL_GUARD", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix, so on unless asked not to.
+    map_name_guard::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_MAP_NAME_GUARD", true),
+        Ordering::Relaxed,
+    );
+    // A crash fix, so on unless asked not to.
     pmove_guard::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_PMOVE_GUARD", true),
         Ordering::Relaxed,
@@ -814,6 +833,12 @@ fn install_fixes() {
     hltv_print_fix::install();
     // hw.dll, once; before the first demo, which is the one it may catch.
     demo_damage::install();
+    // Before any map loads; looks at the code itself, so a reloaded
+    // client.dll gets it again.
+    map_model_guard::install();
+    // Before any map loads; asks the entry itself, so a reloaded client.dll
+    // gets it again.
+    map_name_guard::install();
     // Before any map loads, so before the first demo's InitHUD.
     pmove_guard::install();
     // Before any map loads, so before the first HUD sprite is uploaded.

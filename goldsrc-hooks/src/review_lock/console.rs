@@ -134,7 +134,8 @@ fn cvar(i: usize) -> *mut CvarSPartial {
     let Ok(c_name) = std::ffi::CString::new(GUARDED_CVARS[i]) else {
         return std::ptr::null_mut();
     };
-    // Safety: the engine's own lookup; cvars live for the session.
+    // Safety: the engine's own lookup; cvars live until the client shuts down
+    // (`HUD_Shutdown`).
     let found = unsafe { (engfuncs.pfn_get_cvar_pointer)(c_name.as_ptr()) };
     CVARS[i].store(found as usize, Ordering::Relaxed);
     found

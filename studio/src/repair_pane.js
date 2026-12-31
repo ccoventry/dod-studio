@@ -23,7 +23,8 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
-import { demoJobOf } from './queue_demo_jobs.js';
+import { beginOutsideRepair, demoJobOf, isRepairedOutside } from './queue_demo_jobs.js';
+import { badStartSentence, emptySentence, unreadSentence, withSentences } from './unchecked_files.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -52,6 +53,9 @@ export function createRepairPane() {
   // The demos a Repair & Split is running on (its bar is fed by repair_split.js).
   const splitting = new Set();
   let repairedCount = 0;
+  // Set by Cancel during Repair Checked: the demo being repaired stops, and
+  // none after it starts.
+  let stopChecked = false;
 
   const updateFooter = () => setAuditorFooter('repair', R.footer(shown.length, repairedCount));
   updateFooter();
@@ -102,11 +106,13 @@ export function createRepairPane() {
     showProgress(0, R.scanning(0, 0, ''));
     let cancelled = false;
     try {
-      const demos = await findDamagedDemos(folder, !!recursive?.checked);
+      const { demos, empty, bad_start: badStart, unread } = await findDamagedDemos(folder, !!recursive?.checked);
       cancelled = cancelBtn.dataset.cancelled === '1';
       shown = demos;
       demos.forEach(addRow);
-      status.textContent = cancelled ? R.cancelledFound(demos.length) : R.found(demos.length);
+      const found = demos.length === 0 && unread.length > 0 ? R.NONE_AMONG_READ : R.found(demos.length);
+      status.textContent = withSentences(cancelled ? R.cancelledFound(demos.length) : found,
+        emptySentence(empty), badStartSentence(badStart), unreadSentence(unread));
     } catch (err) {
       status.textContent = R.scanFailed(err);
     } finally {
@@ -127,7 +133,8 @@ export function createRepairPane() {
       try { await cancelDamagedScan(); } catch { /* logged by ipc_bridge */ }
       return;
     }
-    // A repair run: stop each one that is going.
+    // A repair run: stop each one that is going, and Repair Checked's rest.
+    stopChecked = true;
     for (const path of [...bars.keys(), ...splitting]) {
       try { await cancelDemoRepair(path); } catch { /* logged by ipc_bridge */ }
     }
@@ -146,18 +153,21 @@ export function createRepairPane() {
     const started = Date.now();
     logFrontendEvent(R.auditorRepairStartLog(picked.length));
     let done = 0;
+    stopChecked = false;
     cancelBtn.disabled = false;
     for (const [i, d] of picked.entries()) {
+      if (stopChecked) break;
       status.textContent = R.repairingN(i + 1, picked.length, fileNameOf(d.path));
       if (await repairRow(d)) done += 1;
     }
     cancelBtn.disabled = true;
-    status.textContent = R.repairedN(done, picked.length);
-    logFrontendEvent(R.auditorRepairDoneLog(done, picked.length, durationTextMs(Date.now() - started)));
+    status.textContent = stopChecked ? R.repairedNCancelled(done, picked.length) : R.repairedN(done, picked.length);
+    logFrontendEvent(R.auditorRepairDoneLog(done, picked.length, durationTextMs(Date.now() - started), stopChecked));
   });
 
-  /// Adds `d`'s row: tick, name (with a chip when a repair was saved
-  /// before), where it breaks, size, and its Repair button.
+  /// Adds `d`'s row: tick (off when a repair was saved before, as Split Maps
+  /// starts a split map), name (with a chip for that repair), where it
+  /// breaks, size, and its Repair button.
   function addRow(d) {
     const tr = document.createElement('tr');
     const name = fileNameOf(d.path);
@@ -169,7 +179,7 @@ export function createRepairPane() {
       : '';
     const breaks = breaksAtCell(d.first_hole, sizeText);
     tr.innerHTML = `
-      <td><input type="checkbox" class="repair-tick" checked /></td>
+      <td><input type="checkbox" class="repair-tick"${d.repaired ? '' : ' checked'} /></td>
       <td><span class="repair-name" title="${escapeHtml(d.path)}">${escapeHtml(name)}</span> ${maps}${before}</td>
       <td title="${escapeHtml(breaks.title)}">${escapeHtml(breaks.text)}</td>
       <td>${escapeHtml(sizeText(d.size_bytes))}</td>
@@ -216,6 +226,8 @@ export function createRepairPane() {
       noteRepairResult(d.path, result);
       showResult(row, result);
       if (result.verdict === 'repaired') {
+        // So Repair Checked, pressed again after a Cancel, repairs the rest.
+        row.tick.checked = false;
         repairedCount += 1;
         updateFooter();
         return true;
@@ -248,11 +260,13 @@ export function createRepairPane() {
     const bar = repairProgressBar();
     row.cell.appendChild(bar.el);
     splitting.add(d.path);
+    const endRepair = beginOutsideRepair(d.path);
     try {
       const { result, written, already, cutShort, leftOut } = await repairThenSplit(d.path, bar.update);
       showResult(row, result);
       if (written) {
         row.result.textContent = repairSplitDoneText(result, written, leftOut, already, cutShort);
+        row.tick.checked = false;
         repairedCount += 1;
         updateFooter();
       }
@@ -261,6 +275,7 @@ export function createRepairPane() {
       row.result.textContent = repairFailedText(err, R.repairSplitFailed);
       return false;
     } finally {
+      endRepair();
       bar.el.remove();
       splitting.delete(d.path);
       row.button.disabled = false;
@@ -276,11 +291,12 @@ export function createRepairPane() {
   }
 
   /** Whether the queue repairs or splits the demo at `path`, the scan of what
-   *  that saved included; its row then says so. Another repair would write a
-   *  second copy of it (#1735). */
+   *  that saved included, or the Demo Analyzer does; its row then says so.
+   *  Another repair would write a second copy of it (#1735). */
   function queueBusy(path, row) {
-    if (demoJobOf({ path }) === null) return false;
-    row.result.textContent = R.QUEUE_BUSY;
+    if (demoJobOf({ path }) !== null) row.result.textContent = R.QUEUE_BUSY;
+    else if (isRepairedOutside({ path })) row.result.textContent = R.ALREADY_RUNNING;
+    else return false;
     return true;
   }
 

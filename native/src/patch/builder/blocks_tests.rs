@@ -1,6 +1,6 @@
 //! `cut_blocks` and `group_highlights`: where a merged take starts and stops
 //! when one highlight sits inside another (#1395), and that close clips stay
-//! apart on the clock a Seek Between Clips batch runs on.
+//! apart on the clock a seeking batch runs on.
 
 use super::blocks::{Blocks, cut_blocks, group_highlights};
 use super::golden_tests::{FPS, build_golden_batch, config, highlight};

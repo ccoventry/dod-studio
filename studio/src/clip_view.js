@@ -7,8 +7,9 @@ import {
   canRender, clipStatus, isBlenderTake, isDimmed, killsLine, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
+import { changedSinceCapture } from './captured_range.js';
 import { CURATION } from './take_index.js';
-import { captureOf } from './take_record.js';
+import { capturedAtOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
@@ -47,7 +48,7 @@ function stateLine(state) {
  *  in the tooltip, or null. A take from before that was kept has only its name to say. */
 function captureDay(keys, takeIndex) {
   if (!keys.length) return null;
-  const at = captureOf(takeIndex, keys[0])?.captured_at;
+  const at = capturedAtOf(takeIndex, keys[0]);
   const name = keys[0].split('/').pop();
   return at ? { text: dayText(at, new Date()), title: S.capturedAt(name, formatWhen(at)) } : { text: name, title: '' };
 }
@@ -78,6 +79,12 @@ function placeInBatch(spot, status) {
 function batchProblem(trouble, status) {
   if (!trouble || (!trouble.captured && status !== HIGHLIGHT_STATUS.PENDING && trouble.muted)) return [];
   return [{ label: status === HIGHLIGHT_STATUS.PENDING ? B.underPending(trouble.text) : trouble.text, title: trouble.title, muted: trouble.muted }];
+}
+
+/** A Kill Range that its take doesn't have, muted: a note on the clip, nothing gone wrong. */
+function changedSince(streak) {
+  const since = changedSinceCapture(streak);
+  return since ? [{ ...since, muted: true }] : [];
 }
 
 /** Why its take can't be rendered or opened here, or ''. */
@@ -123,7 +130,7 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     day: place ? null : captureDay(keys, takeIndex),
     problems: [
       ...(demo.missing ? [{ label: S.DEMO_MISSING, title: demo.path }] : []),
-      ...(place ? [] : [...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)]),
+      ...(place ? [] : [...changedSince(streak), ...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)]),
     ],
     // A clip in the batch has nothing to do but wait for it.
     action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status, renderTitle }),

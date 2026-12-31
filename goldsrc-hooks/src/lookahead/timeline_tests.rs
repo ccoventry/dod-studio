@@ -146,6 +146,12 @@ fn the_summary_counts_crouched_and_prone_ends_alike() {
         summary.contains("2 small-hull pitch-0 run ends"),
         "{summary}"
     );
+    t.pitch_resumes[1].clear();
+    let summary = t.summary();
+    assert!(
+        summary.contains("1 small-hull pitch-0 run end and"),
+        "{summary}"
+    );
 }
 
 #[test]
@@ -471,6 +477,27 @@ fn a_demo_cut_off_before_its_directory_reads_up_to_the_cut() {
         "{}",
         t.summary()
     );
+}
+
+/// Some demos have two `NextSection` frames in a row between the loading part
+/// and playback (#2273). Their directory points past both; without one they
+/// are read straight on, as `viewdemo` does with `demo_directory_reset`.
+#[test]
+fn a_cut_off_demo_with_two_section_marks_in_a_row_reads_up_to_the_cut() {
+    const MARK: usize = 9;
+    let mut file = fixture();
+    let directory = crate::demo_file::read_directory(&mut file).unwrap();
+    let playback = crate::demo_file::segments(&directory).nth(1).unwrap().0 as usize;
+    let mut one = std::fs::read(FIXTURE).unwrap();
+    one.truncate(one.len() * 3 / 5);
+    let mark = one[playback - MARK..playback].to_vec();
+    assert_eq!(mark[0], 5, "a NextSection frame ends the loading part");
+    let mut two = one.clone();
+    two.splice(playback..playback, mark);
+    let one = read(std::io::Cursor::new(one), &|| false).unwrap();
+    let two = read(std::io::Cursor::new(two), &|| false).unwrap();
+    assert!(one.frames > 100, "{}", one.summary());
+    assert!(two == one, "{}, not {}", two.summary(), one.summary());
 }
 
 /// The fixture with its frames from `cut` on replaced by `tail`, and its

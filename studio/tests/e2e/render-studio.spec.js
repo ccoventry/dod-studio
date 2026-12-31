@@ -1106,6 +1106,27 @@ test.describe('take pictures (#1069)', () => {
     await expect(page.locator('#take-sheet-modal figcaption').nth(4)).toHaveText('9.0 s · frame 2700');
     await page.locator('#take-sheet-modal .take-sheet-close').click();
     await expect(page.locator('#take-sheet-modal')).toBeHidden();
+
+    // Tab goes no further than the window's one button, and Esc closes it (part of #2273).
+    const before = page.locator('tr[data-job-id="2"] button').first();
+    await before.focus();
+    await page.locator('tr[data-job-id="2"] img.rj-thumb').dispatchEvent('click');
+    const close = page.getByRole('dialog', { name: 'Take pictures: other' }).getByRole('button');
+    for (let i = 0; i < 2; i += 1) {
+      await page.keyboard.press('Tab');
+      await expect(close).toBeFocused();
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#take-sheet-modal')).toBeHidden();
+    await expect(before).toBeFocused();
+
+    // The picture itself opens it by key, and has the keyboard again after.
+    const picture = page.getByRole('button', { name: 'Take pictures: other' });
+    await picture.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#take-sheet-modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picture).toBeFocused();
   });
 
   test('a take FFmpeg can\'t read shows a dash that says why', async ({ page }) => {

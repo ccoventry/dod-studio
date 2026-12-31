@@ -1,7 +1,7 @@
 //! What DoD Studio changes in the user's own OBS, and putting it back.
 //!
 //! Recording needs OBS on DoD Studio's profile and scene, with the desktop
-//! sound and the microphone muted (`provision`). All three are the user's
+//! sound and the microphones muted (`provision`, `own_sound`). All three are the user's
 //! live setup: left that way, their next stream has no sound and the wrong
 //! picture. So whoever sets OBS up holds a [`Loan`] while OBS is in use, Test
 //! Connection for a moment and a batch until it ends. What is changed is
@@ -70,6 +70,9 @@ pub struct Loan {
     password: String,
     /// What OBS gets back. The file holds it too, for the next loan.
     owed: Owed,
+    /// What an earlier loan left owed has been looked at
+    /// ([`Self::check_leftovers`]): the rest is this loan's own doing.
+    checked: bool,
     /// The lock that keeps OBS to this loan. `None` when the file can't be
     /// made, which only costs that.
     lock: Option<File>,
@@ -90,6 +93,7 @@ impl Loan {
             address: address.to_string(),
             password: password.to_string(),
             owed: read_owed(address),
+            checked: false,
             lock,
         })
     }
@@ -121,6 +125,12 @@ impl Loan {
         save_owed(&self.address, &self.owed);
     }
 
+    /// OBS refused to mute `input`, so there is nothing to put back.
+    pub(super) fn not_muted(&mut self, collection: &str, input: &str) {
+        self.owed_in(collection).muted.remove(input);
+        save_owed(&self.address, &self.owed);
+    }
+
     fn owed_in(&mut self, collection: &str) -> &mut OwedCollection {
         self.owed
             .collections
@@ -131,13 +141,19 @@ impl Loan {
     /// To be asked before OBS is set up or given a leftover back: the scene
     /// collection it is on, with the mutes the user has taken back dropped.
     /// On an error it isn't known whose the mutes are now, so what an earlier
-    /// loan left owed all waits, in the file.
+    /// loan left owed all waits, in the file. A loan that sets OBS up again
+    /// has no leftovers any more, only its own changes: an OBS that came back
+    /// on the user's scene may still have the mutes.
     pub(super) fn check_leftovers(&mut self, client: &mut ObsClient) -> Result<String, ObsError> {
+        if self.checked {
+            return Ok(client.scene_collections()?.1);
+        }
         let checked = client.scene_collections().and_then(|(_, collection)| {
             self.drop_mutes_taken_back(client, &collection)?;
             Ok(collection)
         });
-        if checked.is_err() {
+        self.checked = checked.is_ok();
+        if !self.checked {
             self.owed = Owed::default();
         }
         checked

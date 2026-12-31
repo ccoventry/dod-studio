@@ -8,6 +8,7 @@
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { escapeHtml } from './html.js';
+import { changedSinceCapture } from './captured_range.js';
 import { CURATION, isRangeModified } from './take_index.js';
 import { REVIEW_COLORS, statusColor } from './status_colors.js';
 import { highlightTagsHtml } from './highlight_tags.js';
@@ -48,8 +49,9 @@ function headHtml({ streak, timeText, durationText, showPlayer, partChip }) {
     </div>`;
 }
 
-/** The Status box, with the mark of one set by hand (#105) and of a take
- *  shared with other highlights, so two that turn Captured together say why. */
+/** The Status box, with the mark of one set by hand (#105), of a Kill Range
+ *  changed since its capture (captured_range.js) and of a take shared with
+ *  other highlights, so two that turn Captured together say why. */
 export function stateHtml(streak) {
   const H = STRINGS.HIGHLIGHTS;
   const status = streak.status || H.STATUS_UNSET_DEFAULT;
@@ -62,8 +64,12 @@ export function stateHtml(streak) {
   const merged = streak.mergedTakeKey
     ? `<span class="highlight-merged-badge" title="${escapeHtml(H.mergedBadgeTitle(streak.mergedCount))}">${escapeHtml(H.mergedTakeBadge(streak.mergedTakeKey.split('/').pop()))}</span>`
     : '';
+  const since = changedSinceCapture(streak);
+  const changed = since
+    ? `<span class="highlight-changed-since" title="${escapeHtml(since.title)}">${escapeHtml(since.label)}</span>`
+    : '';
   return `<div class="highlight-state">
-      <select class="streak-status-select" aria-label="${H.STATUS_LABEL}" style="color: ${escapeHtml(statusColor(status))};">${options}</select>${byHand}${merged}
+      <select class="streak-status-select" aria-label="${H.STATUS_LABEL}" style="color: ${escapeHtml(statusColor(status))};">${options}</select>${byHand}${changed}${merged}
     </div>`;
 }
 

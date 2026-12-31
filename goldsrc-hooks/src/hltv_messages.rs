@@ -40,6 +40,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("spec_hide_hltv_messages");
@@ -107,8 +108,9 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     Some(format!(
-        "{NAME} = {} -- hid {dropped} HLTV text message(s) this session",
-        if on { "1" } else { "0" }
+        "{NAME} = {} -- hid {dropped} HLTV text {} this session",
+        if on { "1" } else { "0" },
+        plural(dropped, "message", "messages")
     ))
 }
 

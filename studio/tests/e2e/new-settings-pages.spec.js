@@ -187,6 +187,22 @@ test('the Commands section checks the game\'s config files again when Settings o
   await expect.poll(checks).toBeGreaterThan(before);
 });
 
+test('another hook DLL checks again whether a batch can jump to its clips, once it is saved', async ({ page }) => {
+  await openSettings(page);
+  // The checks read the DLL from the saved settings: one counts only after the save that holds it.
+  const checkedSince = () => page.evaluate(() => {
+    const calls = window.__mockInvocations;
+    const saved = calls.findIndex((c) => c.cmd === 'save_settings' && JSON.stringify(c.args).includes('test-9/dodstudio_goldsrc_hooks.dll'));
+    return saved >= 0 && calls.slice(saved).some((c) => c.cmd === 'scan_game_configs');
+  });
+  await page.evaluate(() => {
+    const input = document.querySelector('#goldsrc-hooks-dll-path-input');
+    input.value = 'C:/test-9/dodstudio_goldsrc_hooks.dll';
+    input.dispatchEvent(new Event('change'));
+  });
+  await expect.poll(checkedSince).toBe(true);
+});
+
 test('keys on Settings, Help and Setup stay off the page beneath', async ({ page }) => {
   await bootNewLook(page, { demos: 3 });
   const picked = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));

@@ -23,7 +23,7 @@
 // watched batch does.
 
 use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
-use crate::clip_verdicts::mark_cut_short;
+use crate::clip_verdicts::{mark_cut_short, mark_one_cut_short, recording_block};
 use native::capture_engine::clip_verdict::demo_ordinals;
 use native::log_markdown;
 use native::obs::{Marker, MarkerKind};
@@ -200,6 +200,32 @@ pub(crate) fn apply_console_log(
     marked
 }
 
+/// The take key of the clip the game was recording when it closed, whether or
+/// not its take can be reached.
+pub(crate) fn recording_at_close(manifest: &CaptureManifest, log: Option<&str>) -> Option<String> {
+    let recording = recording_block(manifest, records_in(manifest, log?)?)?;
+    Some(manifest.blocks[recording].take_key.clone())
+}
+
+/// [`apply_console_log`] for the clip an earlier start read from that log
+/// ([`recording_at_close`]): the log can be gone by now.
+pub(crate) fn apply_recording_at_close(
+    manifest: &CaptureManifest,
+    blocks: &mut [VerifiedBlock],
+    take_key: &str,
+) {
+    if let Some(v) = blocks
+        .iter_mut()
+        .find(|v| v.take_key == take_key && v.captured)
+    {
+        mark_one_cut_short(manifest, v, CutBy::GameClosed);
+        log_markdown(&crate::messages::catch_up::recording_when_game_closed(
+            &v.take_key,
+            &v.take_folder,
+        ));
+    }
+}
+
 /// Marks each take HLAE never finished as cut short when the game closed. A
 /// watched batch knows this from its markers (#1124); a batch nobody watched
 /// end has only the take itself. Returns how many it marked.
@@ -366,6 +392,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                wrong_size: None,
                 obs_salvaged: false,
                 obs_not_recorded: false,
                 freeze_secs: Vec::new(),
@@ -398,6 +425,21 @@ mod tests {
         assert_eq!(captured, vec![true, false, true]);
         assert!(blocks[1].cut_short);
         assert_eq!(blocks[1].cut_by, Some(CutBy::GameClosed));
+    }
+
+    /// The take is out of reach when the log is read, and the log is gone
+    /// once it isn't.
+    #[test]
+    fn the_clip_the_log_named_is_marked_without_the_log() {
+        let m = two_demos(Path::new("D:/takes"));
+        let text = log(&["DEMO_START 1 2 2", "START_RECORD - Tick 900"]);
+        let cut = recording_at_close(&m, Some(&text)).expect("the first clip");
+        assert_eq!(recording_at_close(&m, None), None);
+        let mut blocks = verified(&m);
+        apply_recording_at_close(&m, &mut blocks, &cut);
+        let captured: Vec<bool> = blocks.iter().map(|b| b.captured).collect();
+        assert_eq!(captured, vec![false, true, true]);
+        assert_eq!(blocks[0].cut_by, Some(CutBy::GameClosed));
     }
 
     #[test]
@@ -514,6 +556,7 @@ mod tests {
                 cut_by_batch_end: false,
                 lead_ms: None,
                 lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         take_state::save(
@@ -526,6 +569,7 @@ mod tests {
                 cut_by_batch_end: false,
                 lead_ms: None,
                 lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         let mut blocks = verified(&m);

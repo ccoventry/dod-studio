@@ -4,7 +4,12 @@
 //! (#876). What the maps are and how one is cut out is `demo_split.rs`; the
 //! files next to the demo are `demo_split_pieces.rs`.
 
+use std::time::SystemTime;
+
 use crate::demo_split::{MapSegment, extract, read_error, segments, split_name_at};
+use crate::demo_split_check::{
+    Content, content_of_map, date_piece, map_ended, piece_seconds, refuse_damage_taken_for_the_end,
+};
 pub use crate::demo_split_pieces::{CutShort, sweep_left_parts};
 use crate::demo_split_pieces::{InTheWay, Pieces, already_split, to_recycle_bin, write_piece};
 
@@ -23,8 +28,8 @@ pub struct Written {
 }
 
 /// Writes maps `keep` of the demo at `path` as demos of their own, next to
-/// it, and checks each one reads back as a demo with exactly that one map.
-/// The original is never changed. A map's BSP checksum, for a header that
+/// it, and checks each one reads back as a demo with exactly that one map and
+/// every frame of it. The original is never changed. A map's BSP checksum, for a header that
 /// needs one, is looked up in the demo's own `maps` folder and then in
 /// `map_dirs`.
 pub fn split_file(
@@ -282,6 +287,10 @@ struct CutMap<'a> {
     map: &'a str,
     /// The whole demo file it will be.
     bytes: Vec<u8>,
+    /// What the demo holds of the map, which the file must hold too.
+    content: Option<Content>,
+    /// When the map was recorded, to date the file by.
+    ended: Option<SystemTime>,
     /// Where it is saved, and under what name (without the `.dem`).
     dir: &'a std::path::Path,
     name: String,
@@ -289,7 +298,8 @@ struct CutMap<'a> {
     there: Option<&'a InTheWay>,
 }
 
-/// Reads `cut` back and, when it is a demo of exactly its one map, saves it.
+/// Reads `cut` back and, when it is a demo of exactly its one map with every
+/// frame of it, saves it.
 /// `report` hears the map's own share of the split, from 0.5 (the write was
 /// the first half) to 1.0. `cancel` is asked once more just before the save.
 /// `recycle` takes a cut-short file under its name ([`write_piece`]).
@@ -320,20 +330,33 @@ fn check_and_save(
             back_segs.len(),
         ));
     }
+    let content = content_of_map(&back, &cut.bytes, 0);
+    if content != cut.content {
+        return MapOutcome::Failed(crate::messages::demo_split::map_is_incomplete(
+            cut.index + 1,
+            cut.map,
+            content.map_or(0, |c| c.frames),
+            cut.content.map_or(0, |c| c.frames),
+        ));
+    }
     if cancel() {
         return MapOutcome::Cancelled;
     }
     match write_piece(cut.dir, &cut.name, &cut.bytes, cut.there, recycle) {
-        Ok((target, cut_short)) => MapOutcome::Written(
-            Written {
-                index: cut.index,
-                path: target.to_string_lossy().to_string(),
-                map: cut.map.to_string(),
-                seconds: back_segs[0].seconds(),
-                size_bytes: cut.bytes.len() as u64,
-            },
-            cut_short,
-        ),
+        Ok((target, cut_short)) => {
+            date_piece(&target, cut.ended);
+            crate::forget_analysis(&target);
+            MapOutcome::Written(
+                Written {
+                    index: cut.index,
+                    path: target.to_string_lossy().to_string(),
+                    map: cut.map.to_string(),
+                    seconds: back_segs[0].seconds(),
+                    size_bytes: cut.bytes.len() as u64,
+                },
+                cut_short,
+            )
+        }
         Err(e) => MapOutcome::Failed(e),
     }
 }
@@ -417,15 +440,16 @@ pub fn split_file_cancellable(
 /// Writes maps `keep` of the demo at `path` as demos of their own, reading
 /// the demo once (#876). The maps are cut out and written one at a time on
 /// this thread (the parsed demo stays on it), and each is checked, read
-/// back as a demo with exactly that one map, and saved on a thread of its
-/// own while the next is written: up to `MAX_CHECKS_AT_ONCE` maps and
+/// back as a demo with exactly that one map and every frame of it, and saved
+/// on a thread of its own while the next is written: up to `MAX_CHECKS_AT_ONCE` maps and
 /// `MAX_CHECKED_BYTES_AT_ONCE` at once.
 ///
 /// One map failing doesn't stop the others. `cancel` stops it after the
 /// demo is read, before a map starts, while one is written, and before one
 /// is saved; a map already saved stays. Every map asked for ends with a
 /// "finished", "failed" or "cancelled" `progress` call. `Err` only when the
-/// demo can't be read at all.
+/// demo can't be read, or is damaged and has to be repaired first; no map
+/// then has a `progress` call of its own.
 ///
 /// With [`Keep::AtLeast`], a kept map whose piece is already next to the
 /// demo isn't written again: it is in [`SplitDone::already`], so a second
@@ -474,6 +498,7 @@ pub(crate) fn split_file_recycling(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
+    refuse_damage_taken_for_the_end(&demo, &bytes)?;
     let segs = segments(&demo);
     let auto = matches!(keep, Keep::AtLeast(_));
     let mut keep: Vec<usize> = match keep {
@@ -495,6 +520,7 @@ pub(crate) fn split_file_recycling(
         let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
         already_split(
             &segs,
+            &|i| piece_seconds(&demo, i),
             keep,
             &crate::demo_maps_scan::split_files(path, &maps),
             dir,
@@ -509,6 +535,7 @@ pub(crate) fn split_file_recycling(
     };
     let keep = pieces.missing;
     let in_the_way = pieces.in_the_way;
+    let recorded = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let mut dirs = vec![dir.join("maps")];
     dirs.extend(map_dirs.iter().cloned());
     let find_bsp = |map: &str| {
@@ -560,12 +587,14 @@ pub(crate) fn split_file_recycling(
             );
         };
         match part.write_to_bytes_reusing_source_cancellable(&bytes, cancel) {
-            Ok(Some(bytes)) => Job::Check(
+            Ok(Some(out)) => Job::Check(
                 k,
                 CutMap {
                     index: i,
                     map: &seg.map,
-                    bytes,
+                    bytes: out,
+                    content: content_of_map(&demo, &bytes, i),
+                    ended: recorded.and_then(|at| map_ended(at, &segs, i)),
                     dir,
                     name: split_name_at(&stem, &map_names, i),
                     there: in_the_way.iter().find(|f| f.index == i),

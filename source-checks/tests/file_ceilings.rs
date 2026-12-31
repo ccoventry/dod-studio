@@ -67,8 +67,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
-    // and `through` fields a highlight carries to the page.
-    ("studio/src-tauri/src/capture_manager.rs", 2341),
+    // and `through` fields a highlight carries to the page. Raised to 2349
+    // for a batch in hand of one Studio window at a time and marked in the
+    // file its project was last saved in: the claim, the saved path's field
+    // and reset, and their way to the manifest (the logic is in
+    // batch_owner.rs and batch_project.rs). Raised to 2354 for the two together:
+    // each grew within the 2341 it shared with the other.
+    ("studio/src-tauri/src/capture_manager.rs", 2354),
     // The batch's poll loop and nothing else. Lowered from 1048 to its size
     // plus 3% once the stall check moved to stall.rs.
     ("native/src/capture_engine/watch.rs", 998),
@@ -128,10 +133,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
+    // Raised from 1250: the call that holds a settled take of another picture
+    // size back, its logic in wrong_size_takes.rs.
     // Raised to 1260: a take that never settles is told to the page. And to
     // 1262: it says when a clip has settled, before its render is queued, as a
     // scan leaves out the takes still being captured (takes_recording.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
+    ("studio/src-tauri/src/capture_room_manager.rs", 1274),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
@@ -143,7 +150,11 @@ const CEILINGS: &[(&str, usize)] = &[
     ("studio/src-tauri/src/open_files.rs", 1117),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
-    ("goldsrc-hooks/src/texture_hires.rs", 4050),
+    // Raised from 4050 to 4070 by #2302: `on_purpose_part` and
+    // `renamed_part`, the status line's "(on purpose)" / "(n of them on
+    // purpose)" and "(renamed by the engine)" / "(n of them renamed ...)"
+    // picked by the count.
+    ("goldsrc-hooks/src/texture_hires.rs", 4070),
     // Lowered from 1750 to 1667 by #2172, its size (1618) plus 3%.
     ("goldsrc-hooks/src/deathmsg.rs", 1667),
     // Added by #2172, each at its size plus 3%: the kill feed's own font, its
@@ -166,7 +177,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1114 to 1137 by #1765: a phase between a demo's load and
     // its schedule, for its recorded frames; the wait itself is in
     // batch/recorded_frames.rs.
-    ("goldsrc-hooks/src/batch.rs", 1137),
+    // Raised to 1144 by #2302: the arguments that pick a word by its count.
+    ("goldsrc-hooks/src/batch.rs", 1144),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
@@ -174,8 +186,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
     // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
     // queue file's parsing to review_queue_file.rs. Raised to 1418 by #2297:
-    // its notice helper beside `say`.
-    ("goldsrc-hooks/src/review.rs", 1418),
+    // its notice helper beside `say`, and to 1419 by #2302: the import that
+    // picks a word by its count.
+    ("goldsrc-hooks/src/review.rs", 1419),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
@@ -195,8 +208,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // that file is followed through an `exec`, not run at start, and why the
     // list is in run order; `read_config` stops loops per `exec` chain, so a
     // config exec'd twice is read at both places, and its `Walk` keeps one
-    // copy of each line read twice and bounds files and reads apart.
-    ("native/src/game_config/cfg_scan.rs", 1411),
+    // copy of each line read twice and bounds files and reads apart. Raised to
+    // 1456 (1414 plus 3%): the scan's doc comments say which folders it looks
+    // in, and why autoexec.cfg is read only where no valve.rc is.
+    ("native/src/game_config/cfg_scan.rs", 1456),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
@@ -212,7 +227,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/decals/decal_probe.rs", 1957),
     // Raised to 1318, its size (1280) plus 3%, for two more requests: the
     // scene collections and an input's mute, which `obs/borrowed.rs` puts back.
-    ("native/src/obs/client.rs", 1318),
+    // Raised to 1325 for one more `ObsError`: an OBS that came back after a
+    // dropped connection and couldn't be set up again (`provision.rs`).
+    ("native/src/obs/client.rs", 1325),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs

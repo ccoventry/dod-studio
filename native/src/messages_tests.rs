@@ -540,6 +540,13 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
         "could not copy a to b: e"
     );
     assert_eq!(
+        [1, 3].map(source_copies::unplayed_demos_removed),
+        [
+            "🧹 **Batch ended before the game started** — removed 1 demo it had written into the game folder",
+            "🧹 **Batch ended before the game started** — removed 3 demos it had written into the game folder"
+        ]
+    );
+    assert_eq!(
         release_history::list_unreadable("e"),
         "GitHub's release list could not be read: e"
     );
@@ -565,7 +572,7 @@ fn copy_release_and_analysis_text_keeps_its_wording() {
     );
     assert_eq!(
         viewdemo_clock::no_demo_player_times("d"),
-        "d has no demo-player times for its kills (scan it again)"
+        "the highlights of d have no clip times yet (scan it again)"
     );
     assert_eq!(
         render::source_copy_reached_codec_path(),
@@ -721,4 +728,13 @@ fn a_stop_says_how_many_held_lines_it_dropped() {
          which had not come when the batch stopped"
     );
     assert!(open_game_held_lines_dropped_at_stop(3).starts_with("[HLAE] Dropped 3 lines "));
+}
+
+/// With no decals to draw, walls stay clean: nothing is lost (#2273).
+#[test]
+fn a_decal_flush_with_no_ring_says_nothing_needs_cleaning() {
+    assert!(DECAL_FLUSH_SKIPPED_NO_RING.ends_with(
+        "The game draws no decals at that value, so there is nothing to clean between clips. \
+         Capture continues."
+    ));
 }

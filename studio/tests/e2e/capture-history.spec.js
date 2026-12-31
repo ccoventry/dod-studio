@@ -42,6 +42,16 @@ test.describe('Highlight Details capture history', () => {
     await expect(old).toContainText('folder not saved');
   });
 
+  test('the arrow tells a screen reader whether the list is open (part of #2273)', async ({ page }) => {
+    await gotoHarness(page);
+    const arrow = toggles(page).first();
+    await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+    await arrow.click();
+    await expect(arrow).toHaveAttribute('aria-expanded', 'true');
+    await arrow.click();
+    await expect(arrow).toHaveAttribute('aria-expanded', 'false');
+  });
+
   test('a Skip highlight dims its card but not its open history', async ({ page }) => {
     await gotoHarness(page);
     await toggles(page).first().click();

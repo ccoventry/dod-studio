@@ -391,10 +391,22 @@ html.new-ui :is(#detail-pane, .clip-details) .highlight-tag:not(:last-child)::af
   margin: 0 6px;
 }
 
-/* Its status on the Clips page: a word in its colour with a dot. */
+/* Its status on the Clips page: a word in its colour with a dot, and under it, or beside
+   it in a list where it has the room, that its kills were changed since. */
 .highlights-state {
   grid-area: state;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
   min-width: 0;
+}
+
+.highlights-changed-since {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: help;
 }
 
 html.new-ui #detail-pane .highlights-state-word {
