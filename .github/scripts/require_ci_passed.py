@@ -21,7 +21,12 @@ head's, and CI's pull_request run (which tests the PR merged into its base)
 tested exactly that tree. A commit whose tree no CI run tested fails.
 
 A check passes on `success`, `neutral` or `skipped`, as the rulesets count
-them. When a check has no pass yet but a run of it is still going, this waits
+them, but not while its latest run on any of these commits is red. dev's push
+CI runs everything; the PR's skips what the PR didn't touch, and the two checks
+that only add up other jobs count such a skip as `success`. So a pass on the PR
+can't clear a red run on dev; re-running the red one does.
+
+When a check has no pass yet but a run of it is still going, this waits
 (polling every `--poll` seconds, up to `--timeout` minutes).
 
 Usage (CI, from the repo root):
@@ -92,7 +97,8 @@ def evaluate(required: list[Required], runs: list[Run]) -> list[Verdict]:
     """One verdict per required check, over the runs of every same-tree commit.
 
     Per commit, only the latest run of a check counts (a re-run replaces the
-    run before it). The check passes when any commit's latest run passed.
+    run before it). The check fails when any commit's latest run failed, and
+    otherwise passes when any commit's passed.
     """
     verdicts = []
     for req in required:
@@ -108,18 +114,18 @@ def evaluate(required: list[Required], runs: list[Run]) -> list[Verdict]:
         if not latest:
             verdicts.append(Verdict(req.name, "missing", "no run on any same-tree commit"))
             continue
+        failed = [r for r in latest.values() if r.status == "completed" and r.conclusion not in PASSING]
+        if failed:
+            r = max(failed, key=lambda x: x.run_id)
+            verdicts.append(Verdict(req.name, "fail", f"{r.conclusion} on {r.sha[:10]} {r.url}"))
+            continue
         passed = [r for r in latest.values() if r.status == "completed" and r.conclusion in PASSING]
         if passed:
             r = passed[0]
             verdicts.append(Verdict(req.name, "pass", f"{r.conclusion} on {r.sha[:10]} {r.url}"))
             continue
-        pending = [r for r in latest.values() if r.status != "completed"]
-        if pending:
-            r = pending[0]
-            verdicts.append(Verdict(req.name, "pending", f"{r.status} on {r.sha[:10]} {r.url}"))
-            continue
-        r = max(latest.values(), key=lambda x: x.run_id)
-        verdicts.append(Verdict(req.name, "fail", f"{r.conclusion} on {r.sha[:10]} {r.url}"))
+        r = next(iter(latest.values()))  # neither failed nor passed: every one is still going
+        verdicts.append(Verdict(req.name, "pending", f"{r.status} on {r.sha[:10]} {r.url}"))
     return verdicts
 
 

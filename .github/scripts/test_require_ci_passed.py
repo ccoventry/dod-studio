@@ -98,6 +98,28 @@ class Evaluate(unittest.TestCase):
         ]
         self.assertEqual(outcome(evaluate(self.req, runs)), "pass")
 
+    def test_a_red_run_is_not_outweighed_by_another_commits_pass(self):
+        # `success` too: `Rust workspace tests` reports it when the PR skipped every Rust job.
+        for conclusion in ("skipped", "neutral", "success"):
+            with self.subTest(conclusion=conclusion):
+                runs = [
+                    run("Clippy"),
+                    run("Rust workspace tests", sha=HEAD, run_id=2, conclusion=conclusion),
+                    run("Rust workspace tests", sha=MERGE, run_id=5, conclusion="failure"),
+                ]
+                verdicts = evaluate(self.req, runs)
+                self.assertEqual(states(verdicts)["Rust workspace tests"], "fail")
+                self.assertIn("https://x/5", verdicts[1].detail)
+
+    def test_rerunning_the_red_run_clears_it(self):
+        runs = [
+            run("Clippy"),
+            run("Rust workspace tests", sha=HEAD, run_id=2, conclusion="skipped"),
+            run("Rust workspace tests", sha=MERGE, run_id=5, conclusion="failure"),
+            run("Rust workspace tests", sha=MERGE, run_id=6),
+        ]
+        self.assertEqual(outcome(evaluate(self.req, runs)), "pass")
+
     def test_running_check_waits(self):
         runs = [run("Clippy"), run("Rust workspace tests", run_id=2, status="queued", conclusion=None)]
         self.assertEqual(outcome(evaluate(self.req, runs)), "wait")

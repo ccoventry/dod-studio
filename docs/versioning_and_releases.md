@@ -95,6 +95,7 @@ Neither release workflow runs the tests. Every commit on `dev`, `main` and a rel
 
 - **On the commit itself, or on a commit with the same tree.** A stable release builds main's merge commit of the release branch, and CI never runs on main, so its CI is on the merge's second parent: the release branch's tip, where the PR into `main` ran it. That counts because the rulesets require an up-to-date branch: the merge commit's tree equals the PR head's, and CI's pull_request run tested exactly that tree. A commit no CI run tested (an admin push, say) fails.
 - **The latest run per commit counts**, so a re-run replaces a failure. `success`, `neutral` and `skipped` pass, as in the rulesets.
+- **A red run on any of those commits fails the release,** also when the check is green or skipped on another. dev's push CI runs everything, while a PR's skips what the PR didn't touch, and `Rust workspace tests` and `Frontend e2e tests` are green there with nothing tested. If the red one was a one-off, re-run it on its own commit, then start the release again.
 - **It waits** (up to 25 minutes, the workflows' `--timeout`) while a run is still going, e.g. dev's push CI right after a merge.
 
 Locally: `python .github/scripts/require_ci_passed.py --sha <commit> --branch main`.
