@@ -61,14 +61,17 @@ fn taken_loads_and_ends() -> Vec<String> {
         .collect()
 }
 
-/// A demo saved over while the batch ran is another recording: it is never
-/// opened, and the batch goes on, or ends as after any last demo.
+/// A demo saved over while the batch ran is another recording, and one that
+/// is gone can only be waited for: neither is opened, and the batch goes on,
+/// or ends as after any last demo.
 #[test]
-fn a_batch_skips_a_changed_demo_and_goes_on() {
-    // A file that is there, with a stamp it can't have.
+fn a_batch_skips_changed_and_gone_demos_at_once_and_goes_on() {
+    // Files that are there: one with a stamp it can't have, and one beside
+    // the game's folder, which `viewdemo` reaches wherever the tests build.
     let there = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-    let dod = crate::texture_hires::game_dir();
-    let in_dod = |name: &str| dod.join(name).to_string_lossy().into_owned();
+    let good = std::env::current_exe().unwrap();
+    let good_name = good.file_name().unwrap().to_string_lossy().into_owned();
+    let beside_it = |name: &str| good.with_file_name(name).to_string_lossy().into_owned();
     let demo = |demo: String, handed: Option<&str>| DemoPlan {
         demo,
         handed: handed.and_then(DemoStamp::parse),
@@ -89,33 +92,67 @@ fn a_batch_skips_a_changed_demo_and_goes_on() {
             skipped: Vec::new(),
             said_complete: false,
             runs_out_at: None,
+            fast_forwarding: false,
         })
     };
 
     let mut guard = batch(vec![
-        demo(in_dod("a.dem"), None),
+        demo(beside_it("a.dem"), None),
         demo(there.to_string(), Some("1:1")),
-        demo(in_dod("c.dem"), Some("1:1")),
+        demo(beside_it("c.dem"), Some("1:1")),
+        demo(beside_it("d.dem"), None),
+        demo(good.to_string_lossy().into_owned(), None),
     ]);
     go_to(&mut guard, 1);
     let running = guard.as_ref().expect("the batch goes on");
-    assert_eq!(running.at, 2);
+    assert_eq!(running.at, 4);
     assert_eq!(
         running.skipped,
-        [format!("demo 2 of 3 skipped: {}", demo_check::CHANGED)]
+        [
+            format!("demo 2 of 5 skipped: {}", demo_check::CHANGED),
+            format!("demo 3 of 5 skipped: {}", demo_check::GONE),
+            format!("demo 4 of 5 skipped: {}", demo_check::GONE),
+        ]
     );
-    let ran = taken_loads_and_ends();
+    // One line in all, however many were skipped.
+    let ran = taken();
     assert_eq!(ran.len(), 1, "{ran:?}");
-    assert!(ran[0].contains("c.dem"), "{ran:?}");
+    assert!(
+        ran[0].starts_with("viewdemo") && ran[0].contains(&good_name),
+        "{ran:?}"
+    );
 
     // The last demo changed: the batch ends as after any other.
     let mut guard = batch(vec![
-        demo(in_dod("a.dem"), None),
+        demo(beside_it("a.dem"), None),
         demo(there.to_string(), Some("1:1")),
     ]);
     go_to(&mut guard, 1);
     assert!(guard.is_none());
     assert_eq!(taken_loads_and_ends(), ["the end"]);
+}
+
+/// A drive that is away as its demo's turn comes may be back for the next
+/// one: this one is loaded and waited for, not the whole drive's skipped.
+#[test]
+fn a_demo_whose_folder_is_away_is_loaded_not_skipped() {
+    let away = std::env::current_exe()
+        .unwrap()
+        .with_file_name("no such folder");
+    let mut guard = batch_in_its_last_demo(&[&[]]);
+    let batch = guard.as_mut().unwrap();
+    batch.plan.demos = ["a.dem", "b.dem"]
+        .map(|name| DemoPlan {
+            demo: away.join(name).to_string_lossy().into_owned(),
+            ..DemoPlan::default()
+        })
+        .into();
+    go_to(&mut guard, 0);
+    let batch = guard.expect("the batch goes on");
+    assert!(matches!(batch.phase, Phase::Loading { .. }));
+    assert_eq!((batch.at, batch.skipped.len()), (0, 0));
+    let ran = taken();
+    assert!(ran.len() == 1 && ran[0].contains("a.dem"), "{ran:?}");
 }
 
 /// A batch playing the last of `texts`' demos, each its timed lines, with
@@ -143,6 +180,7 @@ fn batch_in_its_last_demo(texts: &[&[&str]]) -> Option<Batch> {
         skipped: Vec::new(),
         said_complete: false,
         runs_out_at: None,
+        fast_forwarding: false,
     })
 }
 
@@ -206,6 +244,79 @@ fn a_skip_stops_an_agr_recording_too() {
     skip(&mut guard, "the demo stopped playing".into());
     let ran = taken();
     assert_eq!(ran[..2], ["mirv_recordmovie_stop", "sys_record_stop"]);
+}
+
+/// The rest of the batch may have no pre-roll to end the fast-forward: the
+/// game would go on drawing nothing.
+#[test]
+fn a_batch_that_leaves_a_fast_forwarded_gap_ends_the_fast_forward() {
+    let gap: &[&str] = &[
+        "at\t60\tsys_fast_forward",
+        "at\t95\tsys_normal_speed",
+        "next\t108",
+    ];
+    let leaves: [fn(&mut Option<Batch>); 2] = [
+        |guard| skip(guard, "the demo stopped playing".into()),
+        // Studio gone while the batch is held in the gap.
+        |guard| end_without_studio(guard, "Studio is gone"),
+    ];
+    for leave in leaves {
+        // In the gap: put back once, before the `end` lines.
+        let mut guard = batch_in_its_last_demo(&[gap]);
+        step_playing(&mut guard, Some(playing_at(70.0, 110.0)));
+        taken();
+        leave(&mut guard);
+        assert!(guard.is_none());
+        let ran = taken();
+        assert_eq!(ran[ran.len() - 2..], ["sys_normal_speed", "the end"]);
+        assert_eq!(ran.iter().filter(|l| *l == "sys_normal_speed").count(), 1);
+
+        // Before it and after it: the user's settings are left alone.
+        for now in [50.0, 100.0] {
+            let mut guard = batch_in_its_last_demo(&[gap]);
+            step_playing(&mut guard, Some(playing_at(now, 110.0)));
+            taken();
+            leave(&mut guard);
+            let ran = taken();
+            assert!(!ran.iter().any(|l| l == "sys_normal_speed"), "{ran:?}");
+        }
+    }
+}
+
+/// The next demo loads at normal speed, not in the last one's fast-forward.
+#[test]
+fn a_demo_skipped_in_a_fast_forwarded_gap_hands_over_at_normal_speed() {
+    let gap: &[&str] = &["at\t60\tsys_fast_forward", "next\t108"];
+    let mut guard = batch_in_its_last_demo(&[gap]);
+    let good = std::env::current_exe().unwrap();
+    guard.as_mut().unwrap().plan.demos.push(DemoPlan {
+        demo: good.to_string_lossy().into_owned(),
+        ..DemoPlan::default()
+    });
+    step_playing(&mut guard, Some(playing_at(70.0, 110.0)));
+    skip(&mut guard, "the demo stopped playing".into());
+    assert!(guard.is_some());
+    let ran = taken();
+    let [.., back, load] = ran.as_slice() else {
+        panic!("{ran:?}");
+    };
+    assert_eq!(back, "sys_normal_speed");
+    assert!(load.starts_with("viewdemo"), "{ran:?}");
+}
+
+/// A demo that is gone after its last clip runs its last lines, and those can
+/// start a fast-forward too.
+#[test]
+fn a_fast_forward_among_a_gone_demos_last_lines_is_ended() {
+    let mut guard = batch_in_its_last_demo(&[&[
+        "at\t100\tsys_record_start",
+        "at\t105\tsys_record_stop",
+        "at\t106\tsys_fast_forward",
+        "next\t108",
+    ]]);
+    demo_end::gone(&mut guard, Cursor { next: 2 });
+    assert!(guard.is_none());
+    assert_eq!(taken(), ["sys_fast_forward", "sys_normal_speed", "the end"]);
 }
 
 fn playing_at(now: f64, end: f64) -> crate::demo_seek::Clock {
@@ -766,6 +877,40 @@ fn the_lines_after_a_clips_wait_wait_for_obs_too() {
     assert_eq!(cursor.due(&e, 9.0).0, ["sys_record_stop"]);
 }
 
+/// A hitch as long as the gap's run-up makes the hold's boundary and the next
+/// clip's wait due in one frame: the clip still waits for OBS after the hold.
+#[test]
+fn a_clip_whose_wait_came_due_with_a_hold_waits_after_it() {
+    let wait = format!("at\t95\t{WAIT_FOR_RECORDING_LINE}");
+    let lines: &[&str] = &[
+        "at\t60\tsys_fast_forward",
+        "at\t94\tsys_normal_speed",
+        wait.as_str(),
+        "at\t96\tsys_record_start",
+        "next\t108",
+    ];
+    let clock = Some(playing_at(97.0, 110.0));
+    let after_the_hold = |now: f64, pipe_in_use: bool| {
+        let mut guard = batch_in_its_last_demo(&[lines]);
+        let mut cursor = Cursor { next: 0 };
+        let (ran, then) = cursor.due(&entries(lines), now);
+        assert!(holds_at(&then, &ran, true), "{ran:?}");
+        go_on_from_hold(&mut guard, cursor, then, clock, pipe_in_use);
+        guard.expect("the batch goes on").phase
+    };
+    match after_the_hold(97.0, true) {
+        Phase::WaitingForRecording { cursor, then, .. } => {
+            assert_eq!((cursor.next, then), (3, Then::Play));
+        }
+        other => panic!("{other:?}"),
+    }
+    // A hold on its own, and a game whose Studio can't answer.
+    for (now, pipe_in_use) in [(60.0, true), (97.0, false)] {
+        let phase = after_the_hold(now, pipe_in_use);
+        assert!(matches!(phase, Phase::Playing { .. }), "{phase:?}");
+    }
+}
+
 /// A Watch in Game batch (#2113, `native::patch::watch_batch`): its `next`
 /// is the clip's last recorded frame, so the clip's own lines at that time
 /// run first, the batch is done on that frame, and its `end` lines, the
@@ -841,6 +986,7 @@ fn a_batchs_own_seeks_never_skip_what_lies_between() {
                 skipped: Vec::new(),
                 said_complete: false,
                 runs_out_at: None,
+                fast_forwarding: false,
             });
             act(&mut guard, cursor, beat, then, &clock, 1);
         }

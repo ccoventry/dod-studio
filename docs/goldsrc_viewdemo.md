@@ -340,7 +340,7 @@ two "last sent" marks (`this+0x3c0`, `this+0x3d8`) to the landing frame, so
 the next frame runs that frame's commands and nothing before it. The client
 then never hears of a player who joined on the way, so a capture batch's own
 seeks (and Watch in Game's, which plays a batch file) run what they pass
-whatever the setting says; nor does it suit a POV demo, whose type-3 frames
+whatever the setting says, as does `ds_demo_forcehltv_now`'s seek back; nor does it suit a POV demo, whose type-3 frames
 are the player's own key presses.
 
 ### One message per jump, and what overflows it (#596)

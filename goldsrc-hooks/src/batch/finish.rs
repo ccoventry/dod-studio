@@ -1,6 +1,6 @@
 //! How a batch ends: its last echo and its `end` commands.
 
-use super::{Action, Batch, Plan, notice, run};
+use super::{Action, Batch, Plan, fast_forward, notice, run};
 use crate::plural::counted;
 
 /// Whether a timed line echoes the `BATCH_COMPLETE` marker.
@@ -33,7 +33,9 @@ pub(super) fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 /// a clip cut short is summed up on it (`clip_log`), and the game quits on
 /// it when Studio has gone (`batch_end`).
 pub(super) fn finish(guard: &mut Option<Batch>) {
-    let Some(batch) = guard.take() else { return };
+    let Some(mut batch) = guard.take() else {
+        return;
+    };
     notice(&format!(
         "done: {} in {:.0} s{}{}",
         counted(batch.plan.demos.len(), "demo", "demos"),
@@ -50,6 +52,7 @@ pub(super) fn finish(guard: &mut Option<Batch>) {
             .map(|c| format!(", clock {:.3}", c.now))
             .unwrap_or_default()
     ));
+    fast_forward::undo(&mut batch);
     if !batch.said_complete
         && let Some(line) = complete_line(&batch.plan)
     {
