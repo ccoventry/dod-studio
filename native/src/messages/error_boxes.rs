@@ -23,6 +23,11 @@ pub fn hlae_error(text: &str) -> String {
     )
 }
 
+/// A box of the HLAE launcher or its injector that nothing here knows, quoted.
+pub fn hlae_unknown(title: &str, text: &str) -> String {
+    hlae_error(&format!("\"{title}\": {text}"))
+}
+
 /// HLAE's "Image injection problem. Continue waiting?".
 pub const INJECTION_QUESTION: &str = "HLAE had trouble attaching to the game and asked whether to go on waiting (\"Image injection problem\"). A slow start, or antivirus checking HLAE, can cause this.";
 
@@ -41,7 +46,7 @@ pub fn assertion_failed(expression: &str) -> String {
     )
 }
 
-/// A box nothing here knows, quoted.
+/// A box of the game's that nothing here knows, quoted.
 pub fn unknown(title: &str, text: &str) -> String {
     format!("The game showed an error box, \"{title}\": {text}")
 }

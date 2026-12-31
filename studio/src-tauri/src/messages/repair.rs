@@ -12,12 +12,50 @@ pub fn damaged_scan_started(folder: &str, recursive: bool) -> String {
     format!("[repair] looking for damaged demos in {folder}{sub}")
 }
 
-pub fn damaged_scan_ended(found: usize, took: &str, cancelled: bool) -> String {
+/// A damaged-demo search could not start.
+pub fn damaged_scan_failed(why: &str) -> String {
+    format!("[repair] damaged-demo search failed: {why}")
+}
+
+/// What a damaged-demo search came to, for its end line.
+pub struct ScanCounts {
+    pub damaged: usize,
+    /// Files with no demo in them.
+    pub empty: usize,
+    /// Files that don't start as a demo does.
+    pub bad_start: usize,
+    /// Files that couldn't be read.
+    pub unread: usize,
+}
+
+pub fn damaged_scan_ended(counts: &ScanCounts, took: &str, cancelled: bool) -> String {
     let how = if cancelled { "cancelled" } else { "done" };
-    format!(
-        "[repair] damaged-demo search {how} in {took}: {found} damaged {} found",
-        plural(found, "demo", "demos")
-    )
+    let mut line = format!(
+        "[repair] damaged-demo search {how} in {took}: {} found",
+        counted(counts.damaged, "damaged demo", "damaged demos")
+    );
+    if counts.empty > 0 {
+        line.push_str(&format!(
+            ", {} with no demo in {}",
+            counted(counts.empty, "file", "files"),
+            plural(counts.empty, "it", "them")
+        ));
+    }
+    if counts.bad_start > 0 {
+        line.push_str(&format!(
+            ", {} whose start is not a demo's",
+            counted(counts.bad_start, "file", "files")
+        ));
+    }
+    if counts.unread > 0 {
+        line.push_str(&format!(", {} not read", counts.unread));
+    }
+    line
+}
+
+/// A demo a damaged-demo search couldn't read, so it says nothing of it.
+pub fn damaged_scan_unread(path: impl std::fmt::Display, err: &str) -> String {
+    format!("[repair] {path} could not be read, so it was not checked: {err}")
 }
 
 /// The check for demos cut off before their end (#1983), once it has read

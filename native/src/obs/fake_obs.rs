@@ -3,6 +3,7 @@
 //! sends (and what it does with OBS's answers) can be checked without OBS.
 
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -89,16 +90,54 @@ pub fn serve(mut handler: impl FnMut(&str, &Value) -> Reply + Send + 'static) ->
 /// `None`, OBS is closed: the connection that asked, and any made meanwhile,
 /// drops.
 pub fn serve_all(handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static) -> FakeObs {
+    serve_while(|| true, handler)
+}
+
+/// [`serve_all`] with a WebSocket server that can be switched off: a
+/// connection made while `on` says no drops before OBS says anything.
+pub fn serve_while(
+    on: impl Fn() -> bool + Send + 'static,
+    handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static,
+) -> FakeObs {
+    serve_sessions(on, None, handler)
+}
+
+/// OBS's own way to switch its WebSocket server off, at the request `handler`
+/// gives `None` for: it says it closes, and lets nobody in until the client
+/// has closed that connection too.
+pub fn serve_stopping(
+    handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static,
+) -> FakeObs {
+    let stopping = Arc::new(AtomicBool::new(false));
+    let off = Arc::clone(&stopping);
+    serve_sessions(move || !off.load(SeqCst), Some(stopping), handler)
+}
+
+fn serve_sessions(
+    on: impl Fn() -> bool + Send + 'static,
+    stopping: Option<Arc<AtomicBool>>,
+    handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static,
+) -> FakeObs {
     let (listener, fake) = listen();
     let log = Arc::clone(&fake.requests);
     let handler = Arc::new(Mutex::new(handler));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if !on() {
+                continue;
+            }
             let (log, handler) = (Arc::clone(&log), Arc::clone(&handler));
+            let stopping = stopping.clone();
             std::thread::spawn(move || {
-                answer(stream, &log, |kind, data| {
+                let dropped = answer(stream, &log, |kind, data| {
                     (handler.lock().unwrap())(kind, data)
                 });
+                if let (Some(mut ws), Some(stopping)) = (dropped, stopping) {
+                    stopping.store(true, SeqCst);
+                    let _ = ws.close(None);
+                    while ws.read().is_ok() {}
+                    stopping.store(false, SeqCst);
+                }
             });
         }
     });
@@ -112,21 +151,21 @@ fn listen() -> (TcpListener, FakeObs) {
     (listener, FakeObs { url, requests })
 }
 
-/// Answers one client's requests, noting each in `log`, until it hangs up or
-/// `handler` gives `None`.
+/// Answers one client's requests, noting each in `log`, until it hangs up, or
+/// `handler` gives `None`: then that connection, still open.
 fn answer(
     stream: TcpStream,
     log: &Mutex<Vec<String>>,
     mut handler: impl FnMut(&str, &Value) -> Option<Reply>,
-) {
+) -> Option<tungstenite::WebSocket<TcpStream>> {
     let Ok(mut ws) = tungstenite::accept(stream) else {
-        return;
+        return None;
     };
     let send = |ws: &mut tungstenite::WebSocket<_>, v: Value| {
         ws.send(Message::Text(v.to_string().into())).is_ok()
     };
     if !send(&mut ws, json!({ "op": 0, "d": { "rpcVersion": 1 } })) {
-        return;
+        return None;
     }
     while let Ok(msg) = ws.read() {
         let Message::Text(text) = msg else {
@@ -147,7 +186,7 @@ fn answer(
                 let kind = d["requestType"].as_str().unwrap_or_default().to_string();
                 log.lock().unwrap().push(kind.clone());
                 let Some(reply) = handler(&kind, &d["requestData"]) else {
-                    return;
+                    return Some(ws);
                 };
                 send(
                     &mut ws,
@@ -169,4 +208,5 @@ fn answer(
             _ => {}
         }
     }
+    None
 }

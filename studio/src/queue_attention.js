@@ -16,7 +16,7 @@
 
 import { logFrontendEvent } from './ipc_bridge.js';
 import {
-  focusableFromCode, focusBox, focusBoxWhenSpent, ignoreHeldPress, isOnDialogBox, returnDialogFocus, takeDialogFocus,
+  closeOnEscape, focusableFromCode, focusBox, focusBoxWhenSpent, ignoreHeldPress, isOnDialogBox, returnDialogFocus, takeDialogFocus,
 } from './dialog_focus.js';
 import { getRowActionHandlers, removeQueuedDemo, removeQueuedDemoAsking, setQueueAttentionView } from './master_pane.js';
 import { JOB, multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
@@ -29,6 +29,7 @@ import { isDemoTracked } from './take_index.js';
 import { DEMO_JOB, beginDemoJobRun, refuseBusyDemos } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
+import { wrapAtUnderscores } from './wrap_file_name.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { DECISION } from './demo_groups_logic.js';
 import { attentionItems, barCounts, countByKind, KIND, sectionsOf, signature } from './queue_attention_logic.js';
@@ -308,6 +309,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     row.dataset.item = item.id;
     const name = cell('queue-attention-demo');
     name.textContent = item.demos.map(nameOf).join(', ');
+    wrapAtUnderscores(name);
     name.title = item.demos.map(nameOf).join('\n');
     const problem = cell('queue-attention-text');
     problem.textContent = problemOf(item);
@@ -461,10 +463,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     const pressed = e.target.closest?.('button');
     if (pressed) setTimeout(() => { if (isOpen()) focusBoxWhenSpent(modal, pressed); });
   }, true);
-  // Esc is for the dialog on top.
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isOpen() && !isDialogOpenBesides(modal)) close();
-  });
+  if (modal) closeOnEscape(modal, close);
   // A map row fixed or hidden changes the bar's count.
   onMapProblemsChange(() => draw(getDemos()));
 

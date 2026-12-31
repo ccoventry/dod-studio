@@ -19,6 +19,13 @@ pub fn cannot_write(path: &str, err: impl Display) -> String {
     format!("cannot write {path}: {err}")
 }
 
+/// The saved repair doesn't hold what was written to it.
+pub fn saved_wrong(path: &str) -> String {
+    format!(
+        "{path} was not kept: it did not read back as it was written, so the drive may be failing"
+    )
+}
+
 pub fn no_free_name(original: &str) -> String {
     format!("{original}: every name for its repair is taken")
 }
@@ -94,6 +101,9 @@ pub fn refusal(reason: &Refusal) -> String {
         }
         Refusal::CountsDisagree { count } => {
             format!("{count} entity counts disagree with what the game holds")
+        }
+        Refusal::SeveralRecordings => {
+            "its clock starts over partway, as in a demo joined from two recordings, and a repair can't keep both".to_string()
         }
         Refusal::StillStalls { at_secs } => {
             format!(

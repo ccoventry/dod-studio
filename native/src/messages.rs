@@ -62,6 +62,7 @@ pub mod player_search;
 pub mod problem_report;
 pub mod protocol47;
 pub mod release_history;
+pub mod rename_undo;
 pub mod render;
 pub mod repair;
 pub mod runtime_batch;
@@ -733,16 +734,6 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
         "[Rename Demos] {} could not be undone for now and {} tried again on the next Undo (log {log})",
         counted(count, "rename", "renames"),
         plural(count, "is", "are")
-    )
-}
-
-/// A second Undo put none of the waiting renames back, so they were given
-/// up and the next Undo reaches the batch before.
-pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
-    format!(
-        "[Rename Demos] {} still could not be undone and {} given up; the next Undo reaches the batch before (log {log})",
-        counted(count, "rename", "renames"),
-        plural(count, "was", "were")
     )
 }
 
@@ -1679,7 +1670,14 @@ pub fn obs_frames_dropped(
     )
 }
 
-pub const OBS_RECONNECTED: &str = "🔌 **OBS** — the connection dropped and was re-established.";
+/// A clip whose stop only counted once the connection was back
+/// (`obs::stop_retry`).
+pub fn obs_clip_runs_on(take: impl Display, secs: f64) -> String {
+    format!(
+        "**OBS** — `{take}` is whole, but its video runs on about {secs:.1} s past the clip's \
+         end: the connection to OBS dropped as the clip ended, so OBS was stopped late."
+    )
+}
 
 pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> String {
     format!(

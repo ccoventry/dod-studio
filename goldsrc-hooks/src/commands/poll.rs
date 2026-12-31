@@ -435,6 +435,8 @@ pub fn poll() {
     // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
     crate::sprite_blend::poll();
     crate::tempent_fix::poll();
+    // A few atomic loads unless a map model was left out of the last frame.
+    crate::map_model_guard::poll();
     crate::hull_trace_guard::poll();
     // One atomic load unless a demo just stopped on a damaged frame.
     crate::demo_damage::poll();

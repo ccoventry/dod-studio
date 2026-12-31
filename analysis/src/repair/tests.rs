@@ -395,7 +395,10 @@ fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
             };
             assert!(report.ends_at_last_hole, "{at}: {report:?}");
             assert!(report.joins.is_empty(), "{at}: {report:?}");
-            assert!(report.percent_kept() > 99.0, "{at}: {report:?}");
+            // Of the whole recording where its header says how long it was.
+            let there = if name == "unfinished" { 100 } else { percent };
+            let off = report.percent_kept() - there as f32;
+            assert!(off.abs() < 2.0, "{at}: {report:?}");
             assert_eq!(find_first_hole(&bytes), None, "{at}");
         }
     }

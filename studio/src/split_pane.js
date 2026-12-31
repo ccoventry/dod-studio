@@ -21,6 +21,7 @@ import { STRINGS } from './strings.js';
 import { clockLong } from './time_format.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
+import { unreadSentence, withSentences } from './unchecked_files.js';
 
 /** A map shorter than this is ticked off by default: almost always the next
  *  map loading as the recording stopped. */
@@ -74,6 +75,11 @@ export function initSplitPane() {
   // and no other starts.
   let stopReading = false;
   let reading = false;
+  // How far finding the demos got, and whether Cancel stopped it there: the
+  // list then says nothing of the rest of the folder.
+  let checked = { done: 0, total: 0 };
+  let stoppedFinding = false;
+  let stoppedAt = checked;
 
   // Find redraws the list, so it waits while a split runs: a new list
   // would drop that split's progress bar and the files it wrote.
@@ -91,6 +97,7 @@ export function initSplitPane() {
   listen('split_scan_progress', (event) => {
     if (!scanning || reading) return;
     const { done, total, demo } = event.payload || {};
+    checked = { done, total };
     showProgress(total ? (done / total) * 50 : 0, STRINGS.SPLIT.scanning(done, total, demo));
   }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
@@ -103,6 +110,8 @@ export function initSplitPane() {
     scanning = true;
     reading = false;
     stopReading = false;
+    checked = { done: 0, total: 0 };
+    stoppedFinding = false;
     refresh();
     cancelBtn.disabled = false;
     list.innerHTML = '';
@@ -110,12 +119,14 @@ export function initSplitPane() {
     updateFooter();
     showProgress(0, STRINGS.SPLIT.scanning(0, 0, ''));
     try {
-      const demos = await findMultiMapDemos(folder, !!recursive?.checked);
+      const { demos, unread } = await findMultiMapDemos(folder, !!recursive?.checked);
       reading = true;
       const listed = await readAndList(demos);
-      status.textContent = listed < demos.length
-        ? STRINGS.SPLIT.cancelledListed(listed, demos.length)
-        : STRINGS.SPLIT.found(demos.length);
+      const found = demos.length === 0 && unread.length > 0 ? STRINGS.SPLIT.NONE_AMONG_READ : STRINGS.SPLIT.found(demos.length, stoppedFinding);
+      const line = listed < demos.length ? STRINGS.SPLIT.cancelledListed(listed, demos.length) : found;
+      // The search's last event says it read them all, stopped or not.
+      const stopped = stoppedFinding ? STRINGS.SPLIT.cancelledFinding(stoppedAt.done, stoppedAt.total) : '';
+      status.textContent = withSentences(stopped, line, unreadSentence(unread));
     } catch (err) {
       status.textContent = STRINGS.SPLIT.scanFailed(err);
     } finally {
@@ -134,6 +145,8 @@ export function initSplitPane() {
       stopReading = true;
       return;
     }
+    stoppedFinding = true;
+    stoppedAt = checked;
     try { await cancelMultiMapScan(); } catch { /* logged by ipc_bridge */ }
   });
 
@@ -146,12 +159,16 @@ export function initSplitPane() {
         STRINGS.SPLIT.readingLengths(i + 1, demos.length, fileNameOf(demos[i].path)));
       let segs = null;
       let failed = null;
+      let demo = demos[i];
       try {
-        segs = await demoMapSegments(demos[i].path);
+        const read = await demoMapSegments(demo.path);
+        segs = read.segments;
+        // Told by their lengths now, where the search had only their names.
+        demo = { ...demo, split_files: read.split_files };
       } catch (err) {
         failed = err;
       }
-      addCard(demos[i], i, segs, failed);
+      addCard(demo, i, segs, failed);
     }
     return demos.length;
   }
