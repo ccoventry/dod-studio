@@ -24,9 +24,10 @@ A check passes on `success`, `neutral` or `skipped`, as the rulesets count
 them, but not while its latest run on any of these commits is red. dev's push
 CI runs everything; the PR's skips what the PR didn't touch, and the two checks
 that only add up other jobs count such a skip as `success`. So a pass on the PR
-can't clear a red run on dev; re-running the red one does.
+can't clear a red run on dev; re-running the red one does, once it is green.
 
-When a check has no pass yet but a run of it is still going, this waits
+One red check fails the release at once. Otherwise, while a check has no pass
+yet, or its red run is being re-run, this waits for the run that is going
 (polling every `--poll` seconds, up to `--timeout` minutes).
 
 Usage (CI, from the repo root):
@@ -97,27 +98,34 @@ def evaluate(required: list[Required], runs: list[Run]) -> list[Verdict]:
     """One verdict per required check, over the runs of every same-tree commit.
 
     Per commit, only the latest run of a check counts (a re-run replaces the
-    run before it). The check fails when any commit's latest run failed, and
-    otherwise passes when any commit's passed.
+    run before it). The check fails when any commit's latest run failed. It is
+    pending while a failed run is being re-run, since another commit's pass
+    can't clear it. Otherwise it passes when any commit's latest run passed.
     """
     verdicts = []
     for req in required:
         latest: dict[str, Run] = {}
-        for run in runs:
+        finished: dict[str, Run] = {}
+        for run in sorted(runs, key=lambda r: r.run_id):
             if run.name != req.name:
                 continue
             if req.app_id is not None and run.app_id != req.app_id:
                 continue
-            prev = latest.get(run.sha)
-            if prev is None or run.run_id > prev.run_id:
-                latest[run.sha] = run
+            latest[run.sha] = run
+            if run.status == "completed":
+                finished[run.sha] = run
         if not latest:
             verdicts.append(Verdict(req.name, "missing", "no run on any same-tree commit"))
             continue
-        failed = [r for r in latest.values() if r.status == "completed" and r.conclusion not in PASSING]
+        red = [r for r in finished.values() if r.conclusion not in PASSING]
+        failed = [r for r in red if latest[r.sha] is r]
         if failed:
             r = max(failed, key=lambda x: x.run_id)
             verdicts.append(Verdict(req.name, "fail", f"{r.conclusion} on {r.sha[:10]} {r.url}"))
+            continue
+        if red:
+            r = latest[red[0].sha]
+            verdicts.append(Verdict(req.name, "pending", f"{r.status} after a red run on {r.sha[:10]} {r.url}"))
             continue
         passed = [r for r in latest.values() if r.status == "completed" and r.conclusion in PASSING]
         if passed:
@@ -130,10 +138,13 @@ def evaluate(required: list[Required], runs: list[Run]) -> list[Verdict]:
 
 
 def outcome(verdicts: list[Verdict]) -> str:
-    """`pass` when all pass, `wait` while a run is still going, else `fail`."""
+    """`pass` when all pass, `fail` as soon as one failed, else `wait` while a run is still
+    going (it may start a check that is missing), else `fail`."""
     states = {v.state for v in verdicts}
     if states <= {"pass"}:
         return "pass"
+    if "fail" in states:
+        return "fail"
     if "pending" in states:
         return "wait"
     return "fail"
@@ -179,10 +190,12 @@ def same_tree_commits(repo: str, sha: str) -> list[str]:
 
 
 def check_runs(repo: str, sha: str) -> list[Run]:
+    """Every check run on `sha`. `filter=all`, as GitHub otherwise leaves out the run
+    that a re-run replaces, and `evaluate` has to know that it was red."""
     runs: list[Run] = []
     page = 1
     while True:
-        data = gh_api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}")
+        data = gh_api(f"repos/{repo}/commits/{sha}/check-runs?filter=all&per_page=100&page={page}")
         batch = data.get("check_runs", [])
         for cr in batch:
             runs.append(
