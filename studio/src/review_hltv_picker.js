@@ -89,8 +89,8 @@ export function createHltvPicker({ getDemos, getProjectTeams, onChange = () => {
       remove.type = 'button';
       remove.className = 'review-hltv-chip-x';
       remove.textContent = '×';
-      remove.title = STRINGS.REVIEW.PICK_REMOVE;
-      remove.setAttribute('aria-label', STRINGS.REVIEW.PICK_REMOVE);
+      remove.title = STRINGS.REVIEW.pickRemove(p.label);
+      remove.setAttribute('aria-label', remove.title);
       remove.addEventListener('click', () => {
         pick.players = removePickedPlayer(pick.players, p.id);
         changed();

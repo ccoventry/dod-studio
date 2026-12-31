@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { precheckLine, createCapturePrecheck } from './capture_precheck.js';
+import { STRINGS } from './strings.js';
 
 // Just enough of an element for the factory: no DOM in these tests.
 function fakeEl(display = 'none') {
@@ -70,6 +71,23 @@ describe('capture_precheck (#953)', () => {
     p.begin();
     p.stop();
     expect(statusEl.textContent).toBe('Not started.');
+  });
+
+  it('takes a reason that no longer holds back, and nothing else the line says since', () => {
+    const statusEl = fakeEl();
+    const p = createCapturePrecheck({ startBtn: fakeEl(), statusEl, progressContainer: fakeEl() });
+    const reason = STRINGS.BATCH_CATCH_UP.STILL_RUNNING_NOT_STARTED;
+    p.begin();
+    p.stop(reason);
+    p.takeBack(reason);
+    expect(statusEl.textContent).toBe(STRINGS.CAPTURE_CONFIG.STATUS_WAITING);
+
+    p.begin();
+    p.takeBack(reason);
+    expect(statusEl.textContent).toBe(precheckLine('start'));
+    p.stop('Something else.');
+    p.takeBack(reason);
+    expect(statusEl.textContent).toBe('Something else.');
   });
 
   it('hands over to the batch with the bar still shown and Start still greyed out', () => {

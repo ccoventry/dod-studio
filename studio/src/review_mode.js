@@ -21,6 +21,7 @@ import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
+import { leaveOutOfReviewNoMap } from './no_map_demos.js';
 import { fileNameOf } from './path_display.js';
 import { CURATION } from './take_index.js';
 
@@ -273,13 +274,16 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       named.paths = highlights.map((h) => h.demo);
       onTheWay.add(named);
       // A demo whose map is missing a WAD file stops the game as it loads
-      // (#1592): left out, with a line saying which, before the game is sent
-      // anything.
-      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))], getGamePath());
-      if (noWads.size > 0) {
-        keptPaths = keptPaths.filter((p) => !noWads.has(p));
+      // (#1592), and one damaged before its map starts never loads (#2025):
+      // left out, with a line saying which, before the game is sent anything.
+      const inReview = [...new Set(highlights.map((h) => h.demo))];
+      const noMap = leaveOutOfReviewNoMap(getDemos().filter((d) => inReview.includes(d.path)));
+      const noWads = await leaveOutMissingWads(inReview.filter((p) => !noMap.has(p)), getGamePath());
+      const left = new Set([...noMap, ...noWads]);
+      if (left.size > 0) {
+        keptPaths = keptPaths.filter((p) => !left.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
-        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(noWads.size);
+        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(left.size);
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).

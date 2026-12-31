@@ -1,6 +1,7 @@
 use crate::time::GameTime;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dod::{RoundState, Team, UserMessage};
+use std::time::Duration;
 
 /// One round of a match.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -24,6 +25,51 @@ pub enum Round {
         /// The winning team and its kills, or none when no team won.
         winner_stats: Option<(Team, u32)>,
     },
+}
+
+impl AnalyzerState {
+    /// Where on the server's clock (`viewdemo_offset`) the recording began:
+    /// zero when the frames carry no time to tell it by.
+    ///
+    /// Each time kept has both clocks, and the server's less the recording's
+    /// own (`real_offset`) is that moment. In a POV demo a pause stops the
+    /// server's clock while the recording runs on, and a round replayed from
+    /// before the recording has the clock of that earlier moment: both only
+    /// come out lower, so the highest is right. A time recorded in the first
+    /// second tells nothing: the frame that closes an older Studio's repair is
+    /// at 0 s with the server's clock of the end. `recordingBegan` in Studio's
+    /// `analyzer_report_logic.js` is the same rule.
+    pub fn recording_began(&self) -> Duration {
+        /// No real demo plays under a second: its frames carry no time.
+        const MIN_PLAYBACK: Duration = Duration::from_secs(1);
+
+        let rounds = self.rounds.iter().flat_map(|round| match round {
+            Round::Active { start_time, .. } => [Some(start_time), None],
+            Round::Completed {
+                start_time,
+                end_time,
+                ..
+            } => [Some(start_time), Some(end_time)],
+        });
+        std::iter::once(&self.current_time)
+            .chain(self.chat_messages.iter().map(|m| &m.time))
+            .chain(self.team_scores.iter().map(|(time, _, _)| time))
+            .chain(rounds.flatten())
+            .filter(|t| t.real_offset >= MIN_PLAYBACK)
+            .map(|t| t.viewdemo_offset.saturating_sub(t.real_offset))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+/// Where the stretch from `start` to `end` starts on the server's clock, and
+/// how long it is. What came before `began` ([`AnalyzerState::recording_began`])
+/// isn't in the recording and doesn't count: the first round's own start is 0,
+/// or the moment the recorder joined.
+pub fn clock_span(start: &GameTime, end: &GameTime, began: Duration) -> (Duration, Duration) {
+    let end = end.viewdemo_offset;
+    let start = start.viewdemo_offset.max(began).min(end);
+    (start, end - start)
 }
 
 pub fn use_rounds_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {

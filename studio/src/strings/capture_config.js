@@ -319,7 +319,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_ROW_NOT_A_FOLDER_DETAIL: 'This is a file, not a folder. Pick the folder to write captures into.',
     OUTPUT_ROW_OK_TITLE: 'This folder exists.',
     OUTPUT_ROW_CHECKING_TITLE: 'Checking this folder.',
-    ADD_DIRECTORY_BUTTON: 'Add Directory',
+    ADD_FOLDER_BUTTON: 'Add Folder',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
