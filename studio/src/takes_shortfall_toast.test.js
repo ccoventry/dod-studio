@@ -71,6 +71,14 @@ describe('takesShortfallToast (#1434)', () => {
     expect(takesShortfallToast(payload([...taken(1), cut('stopped'), ...unreached(1)], 'stopped'), 1, 3).type).toBe('error');
   });
 
+  it('is an error that says why for a take of another picture size, not counted missing', () => {
+    const p = payload([{ captured: false, wrong_size: { asked: [854, 480], got: [640, 480] } }, ...unreached(1)], 'stopped');
+    expect(takeShortfall(p, 0, 2)).toMatchObject({ wrongSize: 1, notReached: 1, missing: 0 });
+    const toast = takesShortfallToast(p, 0, 2);
+    expect(toast.type).toBe('error');
+    expect(toast.text).toContain('1 at another picture size than asked for (not captured)');
+  });
+
   it("is an error that says why for a direct-to-video take whose FFmpeg never started, not counted missing (#2082)", () => {
     const p = payload([...taken(1), { captured: false, no_video: true }], null);
     expect(takeShortfall(p, 1, 2)).toMatchObject({ noVideo: 1, missing: 0 });

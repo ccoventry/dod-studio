@@ -128,6 +128,14 @@ class DraftTests(unittest.TestCase):
         got = decide("pull_request", "dev", self.MIXED, draft=True)
         self.assertEqual({n for n, on_ in got.items() if on_}, {"web_python", "rust_waits", "frontend_waits"})
 
+    def test_a_release_branch_is_treated_as_dev(self):
+        # It takes one fix at a time; the PR into main then runs everything.
+        for paths in (["docs/a.md"], ["Cargo.lock"], self.MIXED):
+            for draft in (False, True):
+                with self.subTest(paths=paths, draft=draft):
+                    self.assertEqual(decide("pull_request", "release/0.3.0", paths, draft=draft),
+                                     decide("pull_request", "dev", paths, draft=draft))
+
     def test_a_drafts_build_input_change_waits_too(self):
         got = decide("pull_request", "dev", ["Cargo.lock"], draft=True)
         self.assertEqual({n for n, on_ in got.items() if on_},

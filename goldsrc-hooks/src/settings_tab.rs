@@ -477,7 +477,7 @@ pub const AREAS: &[Area] = &[
             check(
                 console_name!("demo_seek_skip_between"),
                 "Seeking skips what it jumps over",
-                "a jump skips the events and commands it passes over.",
+                "your own jumps skip what they pass over; a capture's never do.",
             ),
             check(
                 console_name!("demo_other_drives"),

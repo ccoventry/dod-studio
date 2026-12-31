@@ -278,7 +278,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
           goldsrc_hooks_dll_path: payload.goldsrc_hooks_dll_path,
           resolution_width: payload.resolution_width,
           resolution_height: payload.resolution_height,
-        }, payload.capture_mode, payload.hook_runs_batch);
+        }, payload.capture_mode);
         if (!reusePid) {
           const text = payload.capture_mode === 'obs' ? STRINGS.WATCH_IN_GAME.TEST_OBS_GAME_OPEN : STRINGS.WATCH_IN_GAME.TEST_GAME_OPEN;
           endLine(text);

@@ -1,6 +1,6 @@
 //! The demos a batch writes into the game's folder before its game starts:
 //! the patched ones (`dodstudio_chain_NN.dem`, the primer) and the plain
-//! copies a Seek Between Clips batch plays from (`source_copies`). The capture
+//! copies a batch that seeks plays from (`source_copies`). The capture
 //! engine's own clean-up only knows them once the engine runs, so until then
 //! this holds them: a batch cancelled or failed while it gets its demos ready
 //! leaves none of them behind.
