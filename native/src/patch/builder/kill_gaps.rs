@@ -10,7 +10,7 @@
 //! builds: the take holds the gap at exactly the speed, every frame after the
 //! ramp matches a 1x take of the same moment, and the sound stays in step.
 //!
-//! Only the hook's batch (Seek Between Clips) can do it: `dem_speed` scales
+//! Only the hook's batch (a seeking one) can do it: `dem_speed` scales
 //! the demo player's clock, and a patched demo played with `playdemo` has
 //! none. A batch that ends up patched keeps its gaps ([`keep_gaps`]).
 

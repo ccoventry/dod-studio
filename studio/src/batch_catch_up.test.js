@@ -84,7 +84,7 @@ describe('applyCaughtUpBatch', () => {
     const d = demos();
     const takeIndex = {};
     const result = applyCaughtUpBatch(batch(d), d, takeIndex);
-    expect(result).toEqual({ captured: 1, total: 2, marked: 2, markedRendered: 0, noVideo: 0, obsSalvaged: 0, obsStateUnreadable: 0, changed: true });
+    expect(result).toEqual({ captured: 1, total: 2, marked: 2, markedRendered: 0, noVideo: 0, wrongSize: 0, obsSalvaged: 0, obsStateUnreadable: 0, changed: true });
     expect(d[0].streaks.map((s) => s.status)).toEqual([HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.CAPTURED, undefined]);
     expect(d[1].streaks[0].status).toBeUndefined();
     expect(Object.keys(takeIndex)).toEqual(['session_x/chain_01_b0']);
@@ -165,6 +165,17 @@ describe('createBatchCatchUp', () => {
     expect(onStatusChange).toHaveBeenCalledTimes(1);
     expect(io.toast).toHaveBeenCalledWith(expect.stringContaining('1 of 2 clips'), 'info');
     expect(io.listen).toHaveBeenCalledWith('batch_catch_up', expect.any(Function));
+  });
+
+  it('says why for a clip of another picture size, as an error, and leaves its highlight unmarked', async () => {
+    const d = demos();
+    const caught = batch(d);
+    caught.blocks[1] = { ...caught.blocks[1], wrong_size: { asked: [854, 480], got: [640, 480] } };
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [caught], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[1].streaks[0].status).not.toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 not marked Captured: the game captured another picture size/), 'error');
   });
 
   it("says why for a take whose FFmpeg never started, as an error, and leaves its highlight unmarked (#2082)", async () => {

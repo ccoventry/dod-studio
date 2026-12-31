@@ -95,7 +95,7 @@ these are on #1863. The whole path today is a capture of about 4-5x the footage 
 - **Game:** one launch per install with the hook DLL built from dev (4ed76f5b), behind the user's
   windows (`-dodstudio_start_behind`, `ds_capture_stay_behind 1`, `ds_capture_run_in_background 1`), the
   owner's in-game settings as saved (Match POV on, HD textures on). The takes were recorded by the hook's
-  own batch runner (`ds_capture_batch`, Studio's Seek Between Clips path) from a batch file that played
+  own batch runner (`ds_capture_batch`, Studio's path for a batch that seeks) from a batch file that played
   each moment several times with `back` lines: Ut Video, HEVC NVENC p6, Ut Video again, then the 60 s
   clip in Ut Video and in NVENC. `mirv_movie_ffmpeg all options` was switched between passes; each pass
   had 5 s of normal-speed play before its recording, and `stopsound` as Studio's own record start sends.

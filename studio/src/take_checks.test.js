@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { findingLine, findingLines, checkChip, checksProgress, createTakeChecks, CHECK_STATE } from './take_checks.js';
 import { RECHECK_MS, RETRY_MS } from './take_preview.js';
+import { STRINGS } from './strings.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -54,6 +55,21 @@ describe('take checks (#1084)', () => {
     expect(chip.label).toBe('OK');
     expect(chip.title).toBe("The clip's length and kills weren't checked: this take has no plan recorded (captured before Studio kept one, or from a demo scanned before then).");
     expect(findingLine({ check: 'no_plan', cause: 'unknown', warn: false }).cause).toBe('');
+  });
+
+  it("says nothing about the picture of a take's HUD stream, which is mostly black and still", () => {
+    const FROZEN = { check: 'frozen', cause: 'capture', warn: true, at_secs: 0, secs: 6 };
+    const NO_SOUND = { check: 'no_sound', cause: 'capture', warn: true };
+    const chip = (stream, findings) => checkChip({ status: CHECK_STATE.DONE, result: { stream, findings } });
+    for (const stream of ['hudcolor', 'hudColor']) {
+      expect(findingLines({ stream, findings: [BLACK, FROZEN, HOLDS] })).toEqual([]);
+      for (const findings of [[BLACK], []]) {
+        expect(chip(stream, findings)).toMatchObject({ label: 'OK', title: STRINGS.RENDER.TAKE_CHECK_HUD_GOOD });
+      }
+      expect(findingLines({ stream, findings: [BLACK, NO_SOUND] })).toEqual([findingLine(NO_SOUND)]);
+    }
+    expect(chip('all', [BLACK, FROZEN]).label).toBe('⚠ 2');
+    expect(chip('all', []).title).toBe(STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
   });
 
   it('lists warnings before notes', () => {

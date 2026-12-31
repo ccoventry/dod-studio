@@ -51,11 +51,27 @@ export function findingLine(f) {
   return { text, cause, warn: !!f.warn };
 }
 
+// What the pass looks for in a game picture. A Separate HUD take's `hudcolor`
+// stream is the HUD alone on black, which stands still whenever nothing on it
+// changes, so there these say nothing about the capture.
+const PICTURE_CHECKS = new Set(['black', 'frozen', 'holds']);
+
+/** Whether `stream` is a take's HUD on its own; HLAE writes the name as
+ *  `hudcolor` or `hudColor`, by the capture mode. */
+const isHudStream = (stream) => String(stream ?? '').toLowerCase() === 'hudcolor';
+
 /** Every finding as a line, warnings first. */
 export function findingLines(result) {
-  const lines = (result?.findings || []).map(findingLine).filter(Boolean);
+  const hudOnly = isHudStream(result?.stream);
+  const lines = (result?.findings || [])
+    .filter((f) => !(hudOnly && PICTURE_CHECKS.has(f?.check)))
+    .map(findingLine)
+    .filter(Boolean);
   return [...lines.filter((l) => l.warn), ...lines.filter((l) => !l.warn)];
 }
+
+/** What a take with no finding is said to have: what was looked at. */
+const allGood = (result) => (isHudStream(result?.stream) ? STRINGS.RENDER.TAKE_CHECK_HUD_GOOD : STRINGS.RENDER.TAKE_CHECK_ALL_GOOD);
 
 /** What a take's chip says: `null` when there is nothing to show. */
 export function checkChip(state) {
@@ -70,7 +86,7 @@ export function checkChip(state) {
   const warnings = lines.filter((l) => l.warn).length;
   const title = lines.length
     ? lines.map((l) => `${l.warn ? '⚠ ' : ''}${l.text}${l.cause ? ` (${l.cause})` : ''}`).join('\n')
-    : R.TAKE_CHECK_ALL_GOOD;
+    : allGood(state.result);
   return warnings
     ? { label: R.takeCheckWarnings(warnings), cls: 'rj-check-warn', title }
     : { label: R.TAKE_CHECK_OK, cls: 'rj-check-ok', title };
@@ -276,7 +292,7 @@ function wireSheetChecks({ table, checks, modal }) {
     const lines = findingLines(state.result);
     if (!lines.length) {
       const li = document.createElement('li');
-      li.textContent = STRINGS.RENDER.TAKE_CHECK_ALL_GOOD;
+      li.textContent = allGood(state.result);
       ul.appendChild(li);
     }
     for (const l of lines) {

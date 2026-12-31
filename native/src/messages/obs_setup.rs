@@ -3,6 +3,8 @@
 
 use std::fmt::Display;
 
+use crate::utils::plural::plural;
+
 /// Why OBS can't be put back while an output runs.
 pub const BUSY: &str = "OBS is recording or streaming";
 
@@ -45,6 +47,38 @@ pub fn scene_created(scene: &str) -> String {
 
 pub fn scene_switched(scene: &str) -> String {
     format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
+}
+
+/// OBS's own desktop sounds and microphones, muted while it is used.
+pub fn own_sound_muted(inputs: impl Display) -> String {
+    format!(
+        "🎬 **OBS** — muted your own sound so it isn't in the clips: {inputs} (restored afterwards)."
+    )
+}
+
+pub const NO_OWN_SOUND: &str =
+    "🎬 **OBS** — has no desktop sound or microphone of its own switched on, so none was muted.";
+
+pub fn own_sound_not_listed(why: impl Display) -> String {
+    format!("⚠️ **OBS** — didn't say which desktop sounds and microphones it has: {why}")
+}
+
+pub fn own_sound_not_muted(input: &str, why: impl Display) -> String {
+    format!("⚠️ **OBS** — couldn't mute `{input}`: {why}")
+}
+
+/// The window's warning, before a batch's first clip or at Test Connection.
+pub const OWN_SOUND_UNKNOWN: &str = "DoD Studio couldn't find out which microphones and desktop \
+     sounds OBS has, so they can be heard in your clips. To keep them out, mute them in OBS's \
+     Audio Mixer.";
+
+/// As [`OWN_SOUND_UNKNOWN`], for the inputs that OBS did name.
+pub fn own_sound_heard(inputs: &[String]) -> String {
+    let (names, it) = (inputs.join("\", \""), plural(inputs.len(), "it", "them"));
+    format!(
+        "DoD Studio couldn't mute \"{names}\" in OBS, so you can hear {it} in your clips. To keep \
+         {it} out, mute {it} in OBS's Audio Mixer."
+    )
 }
 
 pub fn given_back(what: impl Display) -> String {

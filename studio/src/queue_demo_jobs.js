@@ -64,6 +64,26 @@ export function beginDemoJob(path, kind) {
   };
 }
 
+/** The files a Repair & Split outside the queue works on, as pathKeys: the
+ *  Demo Analyzer's and the Damaged Demos tab's. What it writes goes into no
+ *  project, so the demo's row and the project may go meanwhile: it is no job in
+ *  `running`, and only keeps the queue's own repair off the same file. */
+let outsideRepairs = [];
+
+/** Notes that a Repair & Split outside the queue works on the file at `path`.
+ *  Returns the function that notes its end; call it once, in a `finally`. */
+export function beginOutsideRepair(path) {
+  const repair = { key: pathKey(path) };
+  outsideRepairs.push(repair);
+  return () => { outsideRepairs = outsideRepairs.filter((r) => r !== repair); };
+}
+
+/** Whether a Repair & Split outside the queue works on `demo`'s file. */
+export function isRepairedOutside(demo) {
+  const key = pathKey(demo?.path || '');
+  return outsideRepairs.some((r) => r.key === key);
+}
+
 /**
  * Notes that a Split all (`kind` DEMO_JOB.SPLIT) or Repair all
  * (DEMO_JOB.REPAIR) run is under way, so the project stays open for the

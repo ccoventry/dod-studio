@@ -230,6 +230,23 @@ test('a refused batch shows only its error, in plain words, once', async ({ page
   expect(toasts.filter((a) => a.includes('[toast error]'))).toHaveLength(1);
 });
 
+test('the space a batch needs counts the HUD streams once the config check finds them on', async ({ page }) => {
+  await loadHarness(page);
+  const needed = (separateHud) => page.evaluate(async (on) => {
+    window.__mockInvokeHandlers.scan_game_configs = () => ({ separateHud: on });
+    const m = await import('/src/capture_pane.js');
+    await m.refreshInitCommandWarnings();
+    const guard = await m.refreshLaunchGuard({
+      targetDrives: ['D:/captures'],
+      currentScannedDemos: [{ streaks: [{ selected: true, kills: [[0, 10, 'x'], [0, 14, 'y']] }] }],
+    });
+    return guard.requiredBytes;
+  }, separateHud);
+  const picture = await needed(false);
+  expect(picture).toBeGreaterThan(0);
+  expect(await needed(true)).toBe(3 * picture);
+});
+
 // #2409's review: without the hook DLL the batch is refused before the slow
 // steps (the demo check and its Google Drive copy, Repair first, a running
 // game's Force Relaunch), with the backend's own text on the line.
@@ -246,4 +263,28 @@ test('a missing hook DLL stops it before any other check', async ({ page }) => {
   for (const later of ['demos_without_directory', 'running_game_for_batch', 'validate_paths', 'start_capture_batch']) {
     expect(calls).not.toContain(later);
   }
+});
+
+test('the line under Start blames OBS only when nothing else greys Start out', async ({ page }) => {
+  await loadHarness(page);
+  const guardWith = (selected) => page.evaluate(async (ticked) => {
+    if (!document.querySelector('#config-capture-mode')) {
+      document.body.insertAdjacentHTML('beforeend',
+        '<select id="config-capture-mode"><option value="obs"></option></select><div id="disk-space-warning-banner"></div>');
+    }
+    const { setObsConnected } = await import('/src/obs_status.js');
+    const { refreshLaunchGuard } = await import('/src/capture_pane.js');
+    setObsConnected(false);
+    window.__state.currentScannedDemos[0].streaks[0].selected = ticked;
+    await refreshLaunchGuard();
+  }, selected);
+  const line = page.locator('#disk-space-warning-banner');
+
+  await guardWith(false);
+  await expect(line).toContainText('No highlights selected');
+  await expect(page.locator('#start-capture-btn')).toBeDisabled();
+
+  await guardWith(true);
+  await expect(line).toContainText('Not connected to OBS');
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
 });

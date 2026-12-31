@@ -12,6 +12,7 @@ ds_demo_seek_skip_between 1
 ## Good to know
 
 - Leave it off unless you need it. With it on, names, scores and flags can be wrong after a jump, and a POV demo's scoreboard can stay up.
+- It doesn't change DoD Studio's own jumps between clips: a capture and Watch in Game always run what they pass over, so names and teams are right in your videos.
 
 ## Related
 

@@ -747,3 +747,55 @@ fn distance_walked_follows_the_recorders_team_and_what_the_recorder_saw() {
         }
     }
 }
+
+/// The recorder joined at 43.7 s of the server's clock and recorded from
+/// about 303.5 s, so the replayed first round's own start isn't in the demo.
+#[test]
+fn rounds_start_no_earlier_than_the_recording() {
+    let ends_at_zero = Analysis::try_from_bytes(&with_closing_frame_at_zero(fixture())).unwrap();
+    assert_eq!(
+        ends_at_zero.state.current_time.real_offset.as_secs(),
+        0,
+        "the closing frame is the last time read"
+    );
+    for state in [&analysis().state, &ends_at_zero.state] {
+        check_round_spans(state);
+    }
+}
+
+/// `bytes` with its last frame stamped 0 s, as repairs from before #2368 end.
+fn with_closing_frame_at_zero(mut bytes: Vec<u8>) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let closing = i32_at(playback + 84) + i32_at(playback + 88) - 9;
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[closing + 1..closing + 5].copy_from_slice(&0f32.to_le_bytes());
+    bytes
+}
+
+fn check_round_spans(state: &AnalyzerState) {
+    let began = state.recording_began();
+    let spans: Vec<[f64; 2]> = state
+        .rounds
+        .iter()
+        .filter_map(|round| match round {
+            Round::Completed {
+                start_time,
+                end_time,
+                ..
+            } => {
+                let (start, length) = clock_span(start_time, end_time, began);
+                Some([start.as_secs_f64(), length.as_secs_f64()])
+            }
+            _ => None,
+        })
+        .collect();
+    let expected = [[303.5, 295.5], [604.0, 8.2]];
+    assert_eq!(spans.len(), expected.len(), "{spans:?}");
+    for (span, expected) in spans.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((span - expected).abs() < 0.1, "{spans:?}");
+    }
+}

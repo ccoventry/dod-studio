@@ -258,6 +258,7 @@ fn mark_verdicts(
             || block.started_late_ms.is_some()
             || block.obs_salvaged
             || block.obs_not_recorded
+            || block.wrong_size.is_some()
         {
             continue;
         }
@@ -389,8 +390,9 @@ fn holds_still_pictures(manifest: &CaptureManifest) -> bool {
 
 /// Puts each freeze on the OBS take recording when it began (#2388). Only a
 /// captured take is marked: one that isn't already says why (cut short,
-/// started late, salvaged, failed), and a take gets one reason. A clip held still by two freezes keeps both lengths. The take's own
-/// state on disk says it either way, for the Render tab's take checks.
+/// started late, salvaged, failed), and a take gets one reason. A clip held
+/// still by two freezes keeps both lengths. The take's own state on disk says
+/// it either way, for the Render tab's take checks.
 fn mark_frozen(manifest: &CaptureManifest, verified: &mut [VerifiedBlock], freezes: &[ClipFreeze]) {
     if !holds_still_pictures(manifest) {
         return;
@@ -499,6 +501,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                wrong_size: None,
                 obs_salvaged: false,
                 obs_not_recorded: false,
                 obs_state_unreadable: false,

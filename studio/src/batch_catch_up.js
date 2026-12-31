@@ -169,16 +169,19 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const captured = (batch?.blocks || []).filter((b) => b.captured).length;
   // Direct-to-video takes whose FFmpeg never started (#2082).
   const noVideo = (batch?.blocks || []).filter((b) => b.no_video && !b.captured).length;
+  // Clips of another picture size than asked for (wrong_size_takes.rs).
+  const wrongSize = (batch?.blocks || []).filter((b) => b.wrong_size && !b.captured).length;
   // OBS takes salvaged after OBS's stop failed (#2066).
   const obsSalvaged = (batch?.blocks || []).filter((b) => b.obs_salvaged && !b.captured).length;
   // OBS takes whose note can't be read.
   const obsStateUnreadable = (batch?.blocks || []).filter((b) => b.obs_state_unreadable && !b.captured).length;
-  return { captured, total, marked, markedRendered, noVideo, obsSalvaged, obsStateUnreadable, changed: changed || marked > 0 };
+  return { captured, total, marked, markedRendered, noVideo, wrongSize, obsSalvaged, obsStateUnreadable, changed: changed || marked > 0 };
 }
 
-/** A take with no video is a set-up fault to fix (#2082): an error. */
+/** A take with no video (#2082) or of the wrong size is a set-up fault to fix:
+ *  an error. */
 function toastKind(result) {
-  if (result.noVideo > 0 || result.obsSalvaged > 0 || result.obsStateUnreadable > 0) return 'error';
+  if (result.noVideo > 0 || result.wrongSize > 0 || result.obsSalvaged > 0 || result.obsStateUnreadable > 0) return 'error';
   return result.captured < result.total ? 'info' : 'success';
 }
 
@@ -187,6 +190,7 @@ function caughtUpText(result) {
   const S = STRINGS.BATCH_CATCH_UP;
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
+    + (result.wrongSize > 0 ? S.wrongSize(result.wrongSize) : '')
     + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
     + (result.obsStateUnreadable > 0 ? S.obsStateUnreadable(result.obsStateUnreadable) : '');
 }

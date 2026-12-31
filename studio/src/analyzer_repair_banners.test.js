@@ -13,7 +13,7 @@ const { createRepairBanners } = await import('./analyzer_repair_banners.js');
 const { renderDamageBanner } = await import('./analyzer_damage.js');
 const { repairAnalyzedDemo, repairSplitAnalyzedDemo } = await import('./analyzer_repair.js');
 const { repairableStatus } = await import('./repair_status.js');
-const { DEMO_JOB, beginDemoJob } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, beginOutsideRepair } = await import('./queue_demo_jobs.js');
 const { STRINGS } = await import('./strings.js');
 
 const PATH = 'C:/demos/bad.dem';
@@ -60,6 +60,15 @@ describe("the Demo Analyzer's repair notices", () => {
     expect(repairSplitAnalyzedDemo).not.toHaveBeenCalled();
     end();
     expect(await repair(vi.fn())).toBe('Repaired');
+  });
+
+  it('start no repair pressed while the Damaged Demos tab repairs and splits it, and say why', async () => {
+    banners.show(PATH, damaged);
+    const end = beginOutsideRepair(PATH);
+    expect(await lastDraw().repair(vi.fn())).toBe(STRINGS.REPAIR.ALREADY_RUNNING);
+    expect(repairAnalyzedDemo).not.toHaveBeenCalled();
+    end();
+    expect(await lastDraw().repair(vi.fn())).toBe('Repaired');
   });
 
   it('keep the bar of a repair started here when a job of the queue begins', async () => {

@@ -138,7 +138,11 @@ test.describe('master_pane Status and Review counts', () => {
     await gotoHarness(page);
     const numbers = cells(page).nth(0).locator('span:not(.count-slash)');
     await expect(numbers.nth(0)).toHaveAttribute('style', /color: var\(--status-pending\)/);
-    await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-dim\)/);
+    await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-muted\)/);
+    // None ticked: the Selected column's zero is the same grey.
+    const selected = row(page, 'here.dem').locator('td').nth(3);
+    await expect(selected).toHaveText('0');
+    await expect(selected).toHaveAttribute('style', /color: var\(--text-muted\)/);
   });
 
   test('the headers carry the matching legend letters', async ({ page }) => {
@@ -146,6 +150,18 @@ test.describe('master_pane Status and Review counts', () => {
     await expect(page.locator('#status-count-legend')).toHaveText('P / C / R');
     await expect(page.locator('#review-count-legend')).toHaveText('– / K / M / S');
   });
+});
+
+test('searching keeps the open demo\'s row marked (part of #2273)', async ({ page }) => {
+  await gotoHarness(page);
+  await row(page, 'moved.dem').locator('.queue-name-cell span').first().click();
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await page.locator('#demo-search-input').fill('moved');
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(1);
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await page.locator('#demo-search-input').fill('');
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await expect(page.locator('#master-demo-table-body .table-row-selected')).toHaveCount(1);
 });
 
 test.describe('master_pane search clear button (#529)', () => {

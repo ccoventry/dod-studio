@@ -186,7 +186,9 @@ impl ObsSession {
             }));
         }
 
-        for warning in &preflight.warnings {
+        // The window's own warning is logged with its toast.
+        let shown = preflight.own_sound_heard.as_ref();
+        for warning in preflight.warnings.iter().filter(|w| Some(*w) != shown) {
             log_markdown(&crate::messages::obs_preflight_warning(warning));
         }
 

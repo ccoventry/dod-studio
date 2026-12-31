@@ -7,7 +7,7 @@ use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::types::PatcherConfig;
 
 /// `r_decals` as `config`'s Initial Commands state it, if they state it at
-/// all: the lines typed there and, in a Seek Between Clips batch, a config
+/// all: the lines typed there and, in a seeking batch, a config
 /// they `exec`, in the order they run (#1975; `init_stated`).
 ///
 /// The last one wins, matching the console. Clamped to the engine's own
@@ -36,7 +36,7 @@ fn ring_value(value: &str) -> Option<u32> {
 ///
 /// This is one number, and `r_decals` is where the engine reads it. A separate
 /// setting could only ever agree with the cvar or silently disagree with it, so
-/// Initial Commands (with a config they `exec` in a Seek Between Clips batch)
+/// Initial Commands (with a config they `exec` in a seeking batch)
 /// are the authority when they state it, an executed config is next, and the
 /// configured default fills in when neither states it.
 /// Same precedence as `capture_fov_resolved` — genuinely the same rule now,
@@ -200,7 +200,7 @@ mod tests {
             game_path: exe.to_string_lossy().to_string(),
             decal_ring_limit: 128,
             decal_flush: true,
-            // Seek Between Clips, where the `exec` runs.
+            // A seeking batch, where the `exec` runs.
             hook_runs_batch: true,
             init_commands: vec!["exec dice.cfg".to_string()],
             ..PatcherConfig::default()

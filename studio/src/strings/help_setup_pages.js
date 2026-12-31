@@ -60,7 +60,7 @@ export const HELP_SETUP_PAGES_STRINGS = {
     USES: {
       capture: {
         label: 'Capture and render clips for me',
-        hint: 'Studio records the kills you pick and turns them into videos.',
+        hint: 'Studio captures the kills you pick and turns them into videos.',
         needs: 'Every step on the left',
       },
       commands: {

@@ -4,8 +4,8 @@ How `ds_map_clear_decals` works, and why the pipeline's existing decal
 hygiene had to be so much more elaborate. Answers the R&D question in #290.
 
 > **Status 2026-10:** shipped in PR #297 (`goldsrc-hooks/src/decals.rs`).
-> Both engine builds since PR #398. #290 is closed. The Seek Between Clips
-> batch calls it (`native/src/patch/runtime_batch.rs`, `CLEAR_DECALS`) when
+> Both engine builds since PR #398. #290 is closed. A capture batch
+> that seeks calls it (`native/src/patch/runtime_batch.rs`, `CLEAR_DECALS`) when
 > Flush Decals is on, so §6 is the state when the command first shipped; a
 > patched batch still uses the injected flush.
 
