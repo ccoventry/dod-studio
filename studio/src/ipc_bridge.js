@@ -1681,6 +1681,16 @@ export async function revealInExplorer(path) {
     });
 }
 
+/** The clipboard's text, or null when it holds none. Read by the backend: the
+ *  page's own `clipboard.readText` makes WebView2 ask for permission. */
+export async function clipboardText() {
+  return invoke("clipboard_text")
+    .catch((err) => {
+      console.error("IPC Execution Error (clipboard_text):", err);
+      throw err;
+    });
+}
+
 /** Opens a finished video in the PC's own player. */
 export async function playVideo(path) {
   return invoke("play_video", { path })

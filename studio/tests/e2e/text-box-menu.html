@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<!--
+  Harness for the text boxes' right-click menu (#1111): text_box_menu.js as
+  app_shortcuts.js opens it, over plain boxes, a searchable_select.js box and
+  a themed confirm with a box in it. #changes counts #plain's change events.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>text box menu test harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div style="padding: 20px; display: flex; flex-direction: column; gap: 12px; width: 420px;">
+    <input id="plain" type="text" value="dod_anzio" />
+    <input id="empty" type="text" />
+    <input id="fixed" type="text" value="D:/demos" readonly />
+    <input id="secret" type="password" value="hunter2" />
+    <input id="off" type="text" value="off" disabled />
+    <textarea id="lines" rows="3">one</textarea>
+    <input id="count" type="number" value="300" />
+    <input id="tick" type="checkbox" />
+    <p id="words">Just words</p>
+    <input id="picker" type="text" />
+  </div>
+  <div id="changes">0</div>
+
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <div class="modal-content" style="max-width: 420px; padding: 20px;">
+      <h2 id="themed-confirm-title">Confirm</h2>
+      <p id="themed-confirm-message"></p>
+      <input id="asked" type="text" value="flash" />
+      <button id="themed-confirm-ok-btn">Confirm</button>
+      <button id="themed-confirm-cancel-btn">Cancel</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { startAppShortcuts } from '/src/app_shortcuts.js';
+    import { createSearchableSelect } from '/src/searchable_select.js';
+    import { initThemedConfirm, themedConfirm } from '/src/themed_confirm.js';
+
+    const $ = (sel) => document.querySelector(sel);
+    startAppShortcuts();
+    initThemedConfirm();
+    window.__ask = () => { themedConfirm('A name?'); };
+    $('#plain').addEventListener('change', () => { $('#changes').textContent = Number($('#changes').textContent) + 1; });
+
+    window.__picks = [];
+    const picker = createSearchableSelect($('#picker'), { noMatch: 'None', onPick: (value) => window.__picks.push(value) });
+    picker.setOptions([{ value: 'a', text: 'Anzio' }, { value: 'b', text: 'Avalanche' }]);
+    picker.setValue('a');
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

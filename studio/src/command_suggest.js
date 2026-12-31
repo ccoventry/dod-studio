@@ -189,7 +189,7 @@ export function attachCommandSuggest(input, { scheduled = false, seeks = () => t
       // mousedown, so the input keeps focus (a blur would close the list).
       li.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        take(entry);
+        if (e.button === 0) take(entry);
       });
       return li;
     }));

@@ -37,6 +37,7 @@ pub mod blender;
 pub mod capture;
 pub mod catch_up;
 pub mod clip_relink;
+pub mod clipboard;
 pub mod combine;
 pub mod demo_rename;
 pub mod form_history;

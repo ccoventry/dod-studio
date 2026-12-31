@@ -21,6 +21,7 @@ mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
 mod clip_verdicts;
+mod clipboard_text;
 mod combine_manager;
 mod config_checks_cmd;
 mod copy_progress;
@@ -489,6 +490,7 @@ pub fn run() {
             dir_browser::browse_directory,
             dir_browser::read_demo_heads,
             dir_browser::default_browse_dir,
+            clipboard_text::clipboard_text,
             pick_paths::pick_path_states,
             pick_paths::pick_user_folders,
             pick_paths::file_dialog_shown,

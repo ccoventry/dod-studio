@@ -157,6 +157,13 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
   );
 }
 
+/** Whether a right click or menu key on `target` is in the open menu, `panel`, or in
+ *  a right-click menu (context_menu.js) over one of its lines. Windows raises a Menu
+ *  key's own event as the key comes up, on the item that its key down focused. */
+export function isInOpenMenu(target, panel) {
+  return !!panel?.contains(target) || !!target?.closest?.('.context-menu');
+}
+
 /** Whether `el` is a menu's own button or inside a menu's panel. */
 function isInMenu(el) {
   return !!el?.closest?.('.menu-dropdown');
@@ -386,6 +393,17 @@ export function initAppMenu() {
   }
 
   document.addEventListener('click', () => closeAll());
+  // A right click elsewhere sends no click, and may open a menu of its own. So
+  // may the Menu key and Shift+F10, whose own `contextmenu` event comes as the
+  // key is let go: a row's menu has the focus by then, and the check here
+  // would leave File open under it.
+  const closeFromElsewhere = (e) => {
+    if (!isInOpenMenu(e.target, openPanel())) closeAll();
+  };
+  document.addEventListener('contextmenu', closeFromElsewhere, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) closeFromElsewhere(e);
+  }, true);
   startOpenMenuKeys({
     win: window,
     doc: document,

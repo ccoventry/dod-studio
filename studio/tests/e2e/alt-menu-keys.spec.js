@@ -188,3 +188,47 @@ test('a dialog that comes up over an open menu takes Esc, and the menu closes', 
   await expect(help).not.toHaveClass(/open/);
   expect(await page.evaluate(() => window.__escSeen)).toBe(1);
 });
+
+test('a right click on a text box closes an open File menu, so the keys belong to the box menu (#1111)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.keyboard.press('Alt+f');
+  await expect(file).toHaveClass(/open/);
+  const search = page.locator('#demo-search-input');
+  await search.click({ button: 'right' });
+  await expect(file).not.toHaveClass(/open/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.context-menu-item.active')).toHaveText('Paste');
+  await expect(search).toBeFocused();
+});
+
+test('a right-click menu over a line of the open File menu leaves File open as the Menu key comes up (#1111)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.keyboard.press('Alt+f');
+  await expect(file).toHaveClass(/open/);
+  // The menu that a line's own key down opens, by the app's one way to make one.
+  await page.evaluate(async () => {
+    const { createContextMenu } = await import('/src/context_menu.js');
+    createContextMenu().open({ at: { x: 200, y: 200 }, items: [{ label: 'Copy Path' }], focusFirst: true });
+  });
+  const item = page.locator('.context-menu-item');
+  await expect(item).toBeFocused();
+  // Then Windows' own event for the key, on what has the focus.
+  await item.evaluate((el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0 })));
+  await expect(item).toBeFocused();
+  await expect(file).toHaveClass(/open/);
+  // Anywhere else closes both.
+  await page.evaluate(() => document.querySelector('#master-demo-table').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  await expect(item).toHaveCount(0);
+  await expect(file).not.toHaveClass(/open/);
+});
+
+test('Shift+F10 on a demo closes an open File menu, so the keys belong to the demo\'s menu (#1111)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.locator('#file-menu-btn').click();
+  await expect(file).toHaveClass(/open/);
+  await page.locator('#master-demo-table-body tr', { hasText: 'first.dem' }).focus();
+  await expect(file).toHaveClass(/open/);
+  await page.keyboard.press('Shift+F10');
+  await expect(page.locator('.context-menu')).toBeVisible();
+  await expect(file).not.toHaveClass(/open/);
+});

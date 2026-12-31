@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusAfterPick, letGoOfMenuButton, setMenuItemLabel, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
+import { focusAfterPick, isInOpenMenu, letGoOfMenuButton, setMenuItemLabel, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
 
 /** A key event as the page gets it: Node has Event but no KeyboardEvent. */
 function key(type, init) {
@@ -477,5 +477,19 @@ describe('setMenuItemLabel (#2060)', () => {
   it('an item with no label span throws, rather than losing its key unseen', () => {
     const item = { id: 'update-check-btn', querySelector: () => null };
     expect(() => setMenuItemLabel(item, 'Update Available')).toThrow(/update-check-btn/);
+  });
+});
+
+describe('isInOpenMenu', () => {
+  const line = { closest: () => null };
+  const elsewhere = { closest: () => null };
+  const panel = { contains: (el) => el === line };
+  it('is so for a line of the open menu, and for a right-click menu over it', () => {
+    expect(isInOpenMenu(line, panel)).toBe(true);
+    expect(isInOpenMenu({ closest: (sel) => (sel === '.context-menu' ? {} : null) }, panel)).toBe(true);
+  });
+  it('is not so elsewhere, or with no menu open', () => {
+    expect(isInOpenMenu(elsewhere, panel)).toBe(false);
+    expect(isInOpenMenu(line, null)).toBe(false);
   });
 });

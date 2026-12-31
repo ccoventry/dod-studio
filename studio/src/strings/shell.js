@@ -117,6 +117,22 @@ export const SHELL_STRINGS = {
     copyFailedLog: (what, err) => `Right-click menu: could not copy ${what.toLowerCase()}: ${err}`,
     openFolderLog: (path) => `Right-click menu: opened the folder of ${path} in Explorer.`,
   },
+  // The right-click menu of every text box (text_box_menu.js, #1111).
+  TEXT_BOX_MENU: {
+    LABEL: 'Text',
+    CUT: 'Cut',
+    COPY: 'Copy',
+    PASTE: 'Paste',
+    SELECT_ALL: 'Select all',
+    NOTHING_SELECTED: 'No text is selected.',
+    EMPTY: 'The box is empty.',
+    READ_ONLY: "This text can't be changed.",
+    SECRET: "A password can't be copied.",
+    COPY_FAILED: 'Failed to copy to the clipboard.',
+    NO_TEXT: 'There is no text on the clipboard to paste.',
+    readFailed: (err) => `Could not read the clipboard: ${err}`,
+    PASTE_FAILED: 'Nothing was pasted: the text box was not ready for it.',
+  },
   // ── Draggable splits between panels (#47) ────────────────────────────────
   LAYOUT: {
     SPLIT_HANDLE_TITLE: 'Drag to resize, double-click to reset',
