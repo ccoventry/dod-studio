@@ -54,6 +54,9 @@ pub(super) fn start(
                 preflight.fps,
                 preflight.current_scene,
             ));
+            if let Some(warning) = preflight.own_sound_heard {
+                let _ = tx.send(EngineEvent::ObsWarning(warning));
+            }
             // Hand the connection to the guard first, so that from
             // this point on every exit path stops the recorder.
             cleanup.obs = Some(session.stop_handle());
@@ -125,7 +128,7 @@ pub(super) fn finish(
         let _ = tx.send(EngineEvent::ObsSalvaged(folder));
     }
     if let Some(warning) = setup_waits {
-        let _ = tx.send(EngineEvent::ObsSetupWaits(warning));
+        let _ = tx.send(EngineEvent::ObsWarning(warning));
     }
     // Before the batch reports it ended, so the last clip's
     // totals reach the Last Batch panel.

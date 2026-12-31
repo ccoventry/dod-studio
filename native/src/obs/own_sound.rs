@@ -17,44 +17,62 @@ use crate::messages::obs_setup;
 /// switched off.
 const PLACES: [&str; 6] = ["desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4"];
 
-/// What an English OBS calls the two a new scene collection starts with: the
-/// guess when it can't say which they are.
-const USUAL_NAMES: [&str; 2] = ["Desktop Audio", "Mic/Aux"];
-
 /// Mutes every sound input of OBS's own that is heard, written down in `loan`
-/// first. One the user has muted stays theirs. Best effort: a clip with too
-/// much sound still beats no clip, so what couldn't be muted is only logged.
-pub(super) fn mute(client: &mut ObsClient, loan: &mut Loan, collection: &str) {
-    let (inputs, known) = match names(client) {
-        Ok(inputs) => (inputs, true),
-        Err(e) => {
-            log_markdown(&obs_setup::own_sound_not_listed(e, &USUAL_NAMES.join(", ")));
-            (USUAL_NAMES.map(String::from).to_vec(), false)
+/// first. One the user has muted stays theirs.
+///
+/// Gives the warning for the user when OBS refuses: a clip with too much
+/// sound still beats no clip, but they have to know. An error means that OBS
+/// is gone or not ready, so nothing can be recorded either.
+pub(super) fn mute(
+    client: &mut ObsClient,
+    loan: &mut Loan,
+    collection: &str,
+) -> Result<Option<String>, ObsError> {
+    let inputs = match names(client) {
+        Err(e) if refused(&e) => {
+            log_markdown(&obs_setup::own_sound_not_listed(e));
+            return Ok(Some(obs_setup::OWN_SOUND_UNKNOWN.to_string()));
         }
+        inputs => inputs?,
     };
     if inputs.is_empty() {
-        return log_markdown(obs_setup::NO_OWN_SOUND);
+        log_markdown(obs_setup::NO_OWN_SOUND);
     }
-    let mut muted = Vec::new();
+    let (mut muted, mut heard) = (Vec::new(), Vec::new());
     for input in inputs {
-        let done = client.input_muted(&input).and_then(|already| {
-            if !already {
-                loan.muting(collection, &input);
-                client.set_input_mute(&input, true)?;
-                muted.push(input.clone());
+        match mute_one(client, loan, collection, &input) {
+            Ok(true) => muted.push(input),
+            Ok(false) => {}
+            Err(e) if refused(&e) => {
+                log_markdown(&obs_setup::own_sound_not_muted(&input, e));
+                heard.push(input);
             }
-            Ok(())
-        });
-        // A guessed name that is refused most likely isn't there.
-        if let Err(e) = done
-            && (known || e.is_transport())
-        {
-            log_markdown(&obs_setup::own_sound_not_muted(&input, e));
+            Err(e) => return Err(e),
         }
     }
     if !muted.is_empty() {
         log_markdown(&obs_setup::own_sound_muted(muted.join(", ")));
     }
+    Ok((!heard.is_empty()).then(|| obs_setup::own_sound_heard(&heard)))
+}
+
+/// Whether it did: `false` for an input that is muted already.
+fn mute_one(
+    client: &mut ObsClient,
+    loan: &mut Loan,
+    collection: &str,
+    input: &str,
+) -> Result<bool, ObsError> {
+    if client.input_muted(input)? {
+        return Ok(false);
+    }
+    loan.muting(collection, input);
+    let done = client.set_input_mute(input, true);
+    if done.as_ref().is_err_and(refused) {
+        // A mute from here on is the user's own.
+        loan.not_muted(collection, input);
+    }
+    done.map(|()| true)
 }
 
 /// The names OBS has for its own sound inputs, empty with all of them
@@ -63,4 +81,9 @@ fn names(client: &mut ObsClient) -> Result<Vec<String>, ObsError> {
     let inputs = client.request("GetSpecialInputs", json!({}))?;
     let named = |place: &&str| inputs[*place].as_str().map(str::to_string);
     Ok(PLACES.iter().filter_map(named).collect())
+}
+
+/// OBS is there and said no.
+fn refused(e: &ObsError) -> bool {
+    !e.is_transport() && !e.is_not_ready()
 }

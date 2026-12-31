@@ -11,7 +11,7 @@
 //! names itself sidesteps the whole problem: nothing it writes here can ever
 //! touch a setting or source the user actually built for something else.
 //! What it does change of theirs is live state: which profile and scene OBS
-//! is on, and the mute of the two sound inputs OBS makes for itself. That is
+//! is on, and the mute of OBS's own sound inputs (`own_sound`). That is
 //! written down and put back (`borrowed`).
 //!
 //! **Re-verified and repaired on every connect, not created once.** Nothing
@@ -111,8 +111,14 @@ pub(super) fn set_up(
     let mut loan = Loan::take(address, password).ok_or(ObsError::InUse)?;
     // A profile bundles the video settings, so switching it changes what the
     // check is about to look at.
-    let found = ensure_dod_studio_setup(client, &mut loan, width, height, fps, quality)
-        .and_then(|()| client.preflight(width, height));
+    let found = ensure_dod_studio_setup(client, &mut loan, width, height, fps, quality).and_then(
+        |own_sound_heard| {
+            let mut found = client.preflight(width, height)?;
+            found.warnings.extend(own_sound_heard.clone());
+            found.own_sound_heard = own_sound_heard;
+            Ok(found)
+        },
+    );
     match found {
         Ok(found) => Ok((loan, found)),
         Err(e) => Err(loan.give_back_after(e)),
@@ -122,7 +128,8 @@ pub(super) fn set_up(
 /// Ensures the dod-studio-owned profile, scene, sources, video settings and
 /// mute state all exist and are correct — creating anything missing,
 /// repairing anything drifted — then switches into the profile and scene.
-/// What it changes of the user's is put back when `loan` ends.
+/// What it changes of the user's is put back when `loan` ends. Gives
+/// `own_sound::mute`'s warning.
 ///
 /// `width`/`height`/`fps` are the game's own capture
 /// resolution and the OBS-mode output rate (the same "Capture FPS" field
@@ -140,7 +147,7 @@ fn ensure_dod_studio_setup(
     height: i32,
     fps: i32,
     quality: ObsRecordingQuality,
-) -> Result<(), ObsError> {
+) -> Result<Option<String>, ObsError> {
     let roots = encoder::config_roots();
     setup_with_config_roots(client, loan, width, height, fps, quality, &roots)
 }
@@ -155,7 +162,7 @@ fn setup_with_config_roots(
     fps: i32,
     quality: ObsRecordingQuality,
     roots: &[PathBuf],
-) -> Result<(), ObsError> {
+) -> Result<Option<String>, ObsError> {
     // First, while nothing has changed: without the collection's name, its
     // scene and mutes could not be put back.
     let collection = loan.check_leftovers(client)?;
@@ -176,8 +183,7 @@ fn setup_with_config_roots(
     }
     client.set_video_settings(width, height, fps, 1)?;
     ensure_scene_and_sources(client, loan, &collection, width, height)?;
-    super::own_sound::mute(client, loan, &collection);
-    Ok(())
+    super::own_sound::mute(client, loan, &collection)
 }
 
 /// Puts OBS on our profile, made first if it isn't there, and gives the one
@@ -554,7 +560,7 @@ mod tests {
         let done = setup_with_config_roots(&mut client, &mut loan, 2560, 1440, 120, quality, roots);
         let previous_profile = loan.owed_profile_of_test();
         borrowed::remove_files(&obs.url);
-        done.map(|()| previous_profile)
+        done.map(|_| previous_profile)
     }
 
     /// Provisions at 1440p120 Standard, finding no profile folder.
