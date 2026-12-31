@@ -141,6 +141,20 @@ impl AsRef<Path> for Scratch {
     }
 }
 
+/// A `sound.wav` HLAE finished, 100 bytes long: a 44-byte header and the 56
+/// bytes of silence its `data` size says. Anything shorter than a header reads
+/// as a recording that was cut off (`hlcr::take_length`).
+pub(crate) fn whole_sound() -> Vec<u8> {
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    for field in [16u32, 1 | (1 << 16), 1000, 1000, 1 | (8 << 16)] {
+        wav.extend_from_slice(&field.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&56u32.to_le_bytes());
+    wav.resize(100, 0);
+    wav
+}
+
 /// A game folder laid out as the engine expects: `hl.exe` with `dod/`
 /// beside it. Returns the path to the exe, and the guard the caller must
 /// hold -- dropping it here would delete the folder before it was read.
