@@ -975,8 +975,8 @@ pub fn demo_filtered_commands(commands: &[String]) -> Vec<DemoFiltered> {
 /// Commands that do nothing specifically in Initial Commands (or a config
 /// the engine executes) — not because the engine drops them, but because the
 /// pipeline itself always overwrites the value before anything downstream
-/// could read it. Scheduling one instead is a different, genuinely dangerous
-/// story — see `SCHEDULED_BANNED_COMMANDS`.
+/// could read it, or never reads it (`SEEK_SKIP_CVAR`). Scheduling one instead
+/// is a different, genuinely dangerous story — see `SCHEDULED_BANNED_COMMANDS`.
 /// `ds_capture_run_in_background` and `ds_capture_stay_behind` are set by every
 /// batch after the user's own commands, the second from
 /// `PatcherConfig::keep_game_behind`.
@@ -984,7 +984,13 @@ pub const NOOP_IN_INIT_COMMANDS: &[&str] = &[
     "mirv_movie_filename",
     "ds_capture_run_in_background",
     "ds_capture_stay_behind",
+    "ds_demo_seek_skip_between",
 ];
+
+/// A batch's own seeks ignore it (`goldsrc-hooks` `demo_seek::seek_for_batch`):
+/// it is for the ones the user types. So in a config it does what it is there
+/// for, and only in Initial Commands is it reported.
+pub const SEEK_SKIP_CVAR: &str = "ds_demo_seek_skip_between";
 
 /// `NOOP_IN_INIT_COMMANDS` checked against Initial Commands. What the demo
 /// filter drops is reported separately, by `demo_filtered_commands`.

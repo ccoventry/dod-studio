@@ -592,7 +592,8 @@ fn banned_scheduled_rows(command_texts: &[String]) -> Vec<BannedCommandRow> {
 
 /// Commands that do nothing wherever found (see `NOOP_IN_INIT_COMMANDS`'s
 /// doc comment for why): Initial Commands first, then the value a config
-/// the engine executes leaves in effect.
+/// the engine executes leaves in effect, where it means nothing either
+/// (`SEEK_SKIP_CVAR` does).
 fn noop_rows(
     scan: &crate::game_config::cfg_scan::CfgScan,
     init_commands: &[String],
@@ -607,6 +608,9 @@ fn noop_rows(
             })
             .collect();
     for &cvar in crate::game_config::cfg_scan::NOOP_IN_INIT_COMMANDS {
+        if cvar == crate::game_config::cfg_scan::SEEK_SKIP_CVAR {
+            continue;
+        }
         if let Some(setting) = scan.effective(cvar) {
             rows.push(NoopCommandRow {
                 cvar: cvar.to_string(),

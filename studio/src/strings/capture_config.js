@@ -637,9 +637,12 @@ export const CAPTURE_CONFIG_STRINGS = {
       'To keep your own values, make config.cfg read-only (right-click it, Properties, tick Read-only). The trade-off: settings you change inside the game, like binds and options, stop being saved too. DoD Studio never changes this file.',
     NOOP_TITLE: 'These commands have no effect:',
     NOOP_ADVICE:
-      'The pipeline (or the engine itself) always overrides or drops these before they could ever apply — not wrong, just wasted keystrokes.',
+      'The pipeline (or the engine itself) always overrides, drops or ignores these, so they never change a capture — not wrong, just wasted keystrokes.',
     NOOP_REASONS: {
       mirv_movie_filename: 'the pipeline sets this itself before every clip is captured',
+      ds_capture_run_in_background: 'every batch turns this on itself',
+      ds_capture_stay_behind: 'every batch sets this from Keep the Game Behind Your Windows While Capturing',
+      ds_demo_seek_skip_between: "a capture's own jumps never skip; only jumps you type in the game do",
     },
     noopRow: (command, reason, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
@@ -743,6 +746,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     SCHEDULED_BANNED: "Initial Commands only: it's refused as a Scheduled Command.",
     droppedFromDemo: (pattern) => `Does nothing while Seek Between Clips is off: the game drops any command from a demo with '${pattern}' in it.`,
     NOOP_IN_INIT: 'Does nothing here: DoD Studio sets it before anything reads it.',
+    NOOP_OWN_TEXT: {
+      ds_demo_seek_skip_between: "Does nothing in a capture: its own jumps never skip. It's for jumps you type in the game.",
+    },
     HAS_A_SETTING: 'DoD Studio has a setting for this; typing it here is flagged.',
     FAST_FORWARD_RESTORED: "Lasts until the next clip: the fast-forward between clips sets this, and every clip's pre-roll puts your Initial Commands value back.",
     describe: (source, kind, builds) => {
