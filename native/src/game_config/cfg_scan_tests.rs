@@ -1292,17 +1292,21 @@ fn scheduled_banned_commands_ignores_everything_else() {
 }
 
 #[test]
-fn noop_commands_in_init_covers_only_mirv_movie_filename() {
+fn noop_commands_in_init_covers_only_what_a_batch_sets_or_ignores() {
     // exec and quit are the demo filter's now (demo_filtered_commands).
     let hits = noop_commands_in_init(&[
         "sensitivity 3".to_string(),
         "mirv_movie_filename foo".to_string(),
+        "ds_demo_seek_skip_between 1".to_string(),
         "exec somefile.cfg".to_string(),
         "quit".to_string(),
     ]);
 
     let flagged: Vec<&str> = hits.iter().map(|(cvar, _)| cvar.as_str()).collect();
-    assert_eq!(flagged, vec!["mirv_movie_filename"]);
+    assert_eq!(
+        flagged,
+        ["mirv_movie_filename", "ds_demo_seek_skip_between"]
+    );
 }
 
 #[test]

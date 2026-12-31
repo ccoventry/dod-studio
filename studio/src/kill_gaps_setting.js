@@ -32,8 +32,8 @@ export function killGapsFrom(raw) {
 }
 
 /** What the disk estimate takes (`computeRequiredCaptureBytes`' killGaps):
- *  `{ overSeconds, speed }` when gaps fast-forward on a Seek Between Clips
- *  batch (`seeks`), else null. A patched batch keeps its gaps. */
+ *  `{ overSeconds, speed }` when gaps fast-forward in a batch that seeks
+ *  (`seeks`), else null. A patched batch keeps its gaps. */
 export function estimateKillGaps(killGaps, seeks) {
   const k = killGapsFrom(killGaps);
   return k.mode === 'fast_forward' && seeks ? { overSeconds: k.over_seconds, speed: k.speed } : null;

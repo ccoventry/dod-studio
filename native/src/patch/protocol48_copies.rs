@@ -5,7 +5,7 @@
 //! returned protocol version 47, not 48"), so a protocol-47 demo loads
 //! nothing there; `playdemo` plays one with a warning
 //! (`docs/goldsrc_protocol_47.md`). Every Studio path that starts a demo with
-//! `viewdemo` (an in-place Launch Preview, a Seek Between Clips batch, a
+//! `viewdemo` (an in-place Launch Preview, a seeking batch, a
 //! review, and the in-game Load Demo window through Studio's game pipe)
 //! therefore plays a copy converted by `protocol47::convert_in_place`
 //! instead, and never the original.

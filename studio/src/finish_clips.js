@@ -10,8 +10,8 @@
 // `render_take_finished` -> Rendered status flip, and `.render_autosave.json`
 // crash recovery all behave exactly as they do for a hand-started batch.
 //
-// Everything above `initFinishClips` is DOM-free so it can be unit tested
-// (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
+// Down to `createFinishController` this is DOM-free, for finish_clips.test.js;
+// what follows it reads the page, and `initFinishClips` is the thin wiring.
 
 import { listen } from '@tauri-apps/api/event';
 import { getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
