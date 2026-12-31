@@ -7,7 +7,8 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 const batchPrompt = vi.hoisted(() => ({ confirmCloseDuringBatch: vi.fn(async () => true) }));
 vi.mock('./batch_close_prompt.js', () => batchPrompt);
-vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
+const isCaptureCancelled = vi.hoisted(() => () => false);
+vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false, isCaptureCancelled }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
@@ -121,6 +122,12 @@ describe('close guard (#1747)', () => {
     expect(batchId()).toBe(batchSerial());
     bumpBatchSerial();
     expect(batchId()).toBe(batchSerial());
+  });
+
+  it('tells the batch prompt whether Cancel Batch was pressed', async () => {
+    guard();
+    await closeHandler({ preventDefault: () => {} });
+    expect(batchPrompt.confirmCloseDuringBatch.mock.calls.at(-1)[0].isCancelled).toBe(isCaptureCancelled);
   });
 
   it('marks Studio as closing before the shutdown work, so a teardown rejection shows no toast (#2012)', async () => {

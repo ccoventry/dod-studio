@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { takesPlace, wasSent } from './batch_highlights.js';
 import { markBlockCaptured } from './take_index.js';
-import { batchMarkedText, checkChangedProject, createDispatches } from './capture_pane_logic.js';
+import { batchMarkedText, checkChangedProject, createDispatches, pointAtQueue } from './capture_pane_logic.js';
 
 describe('createDispatches', () => {
   it('reads a report against the batch it is about, past the starts that came to nothing since', () => {
@@ -10,6 +11,67 @@ describe('createDispatches', () => {
     expect(sent.map(({ sessionId }) => dispatches.of(sessionId))).toEqual(sent);
     expect(dispatches.of('another window')).toBeNull();
     expect(dispatches.of(undefined)).toBeNull();
+  });
+});
+
+describe('pointAtQueue', () => {
+  const highlight = (tick) => ({ player_index: 1, start_tick: tick, end_tick: tick + 1 });
+  const sentFrom = (demo, dispatches = createDispatches()) => {
+    const dispatch = { sessionId: 's', streaks: [...demo.streaks], demoPaths: demo.streaks.map(() => demo.path) };
+    dispatches.add(dispatch);
+    return { dispatches, dispatch };
+  };
+
+  it('finds one taken out and added again, and follows it through a split after that', () => {
+    const [first, again, piece] = ['a.dem', 'a.dem', 'a_map1.dem'].map((path) => ({ path, streaks: [highlight(5)] }));
+    const { dispatches, dispatch } = sentFrom(first);
+    pointAtQueue(dispatch, [again]);
+    expect(dispatch.streaks[0]).toBe(again.streaks[0]);
+    expect(wasSent(again.streaks[0])).toBe(true);
+    takesPlace({ from: again.streaks[0], to: piece.streaks[0], piece, start_index: 0, end_index: 0 });
+    pointAtQueue(dispatches.of('s'), [piece]);
+    expect(dispatch.streaks[0]).toBe(piece.streaks[0]);
+    expect(dispatch.demoPaths).toEqual(['a_map1.dem']);
+  });
+
+  // A demo taken out and added again mid-batch, its highlight's take marked: `[start_index, end_index]` then.
+  const markedAfterAdding = (sent, again) => {
+    const kills = (n) => Array.from({ length: n }, (_, i) => [i === n - 1 ? 99 : 5 + i, 1, 'K98']);
+    const [was, now] = [sent, again].map(({ count, ...range }) => ({ ...highlight(5), kills: kills(count), ...range }));
+    const { dispatch } = sentFrom({ path: 'a.dem', streaks: [was] });
+    pointAtQueue(dispatch, [{ path: 'a.dem', streaks: [now] }]);
+    markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0] }, dispatch);
+    expect(now.status).toBe('Captured');
+    return [now.start_index ?? 0, now.end_index ?? now.kills.length - 1];
+  };
+
+  it('takes the Kill Range it was sent with to one added again', () => {
+    expect(markedAfterAdding({ count: 3, start_index: 1, end_index: 1 }, { count: 3 })).toEqual([1, 1]);
+    expect(markedAfterAdding({ count: 3 }, { count: 3, start_index: 1, end_index: 2 })).toEqual([1, 2]);
+  });
+
+  it('keeps every kill of one added again whose scan has more of them', () => {
+    expect(markedAfterAdding({ count: 3 }, { count: 4 })).toEqual([0, 3]);
+  });
+
+  it('finds one a rescan set aside with its demo', () => {
+    const demo = { path: 'a.dem', streaks: [highlight(5)] };
+    const { dispatch } = sentFrom(demo);
+    const aside = highlight(5);
+    pointAtQueue(dispatch, [{ path: 'a.dem', streaks: [], setAside: [aside] }]);
+    expect(dispatch.streaks[0]).toBe(aside);
+  });
+
+  it('leaves highlights still in the queue, and those gone from it, as they are, and says where a demo is now', () => {
+    const demo = { path: 'a.dem', streaks: [highlight(5), highlight(9)] };
+    const { dispatch } = sentFrom(demo);
+    const [kept, gone] = demo.streaks;
+    // Pointed at a file that moved: the same highlight, under another path.
+    pointAtQueue(dispatch, [{ path: 'moved/a.dem', streaks: [kept] }]);
+    expect(dispatch.streaks).toEqual([kept, gone]);
+    expect(dispatch.streaks[0]).toBe(kept);
+    expect(dispatch.demoPaths).toEqual(['moved/a.dem', 'a.dem']);
+    expect(() => pointAtQueue(null, [demo])).not.toThrow();
   });
 });
 

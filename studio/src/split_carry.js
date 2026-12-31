@@ -57,6 +57,12 @@ export function hasWork(streak) {
   return isRangeModified(streak);
 }
 
+/** Of `streaks`, those with no work on them that a batch still follows: the clip it is
+ *  being checked for alone, and what one that was sent captures. */
+export function followedWithoutWork(streaks) {
+  return (streaks || []).filter((s) => !hasWork(s) && (isPicked(s) || wasSent(s)));
+}
+
 /** Same player: SteamID when both have one, else name, else slot. */
 export function samePlayer(a, b) {
   if (a.steam_id && b.steam_id) return a.steam_id === b.steam_id;
@@ -175,13 +181,11 @@ export function firstMapPieceIn(written, demos) {
  * addSetAside's lists, and the piece to keep `setAside` with, the one that
  * holds the original's highlights. With no such piece (`holder` null) every
  * worked-on highlight is `uncarried` and nothing is set aside. `pick` is where the
- * clip being captured alone, or one a running batch was sent with, went when it has
- * no work on it, so no count names it.
+ * highlights a batch follows went that have no work on them, so no count names them.
  */
 export function matchSplitHighlights(original, pieces) {
   const own = (original?.streaks || []).filter(hasWork);
-  // A clip a batch is being checked for alone, or was sent with, may have no work on it.
-  const pick = (original?.streaks || []).filter((s) => (isPicked(s) || wasSent(s)) && !hasWork(s));
+  const pick = followedWithoutWork(original?.streaks);
   const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {
