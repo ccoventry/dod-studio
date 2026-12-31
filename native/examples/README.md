@@ -138,7 +138,6 @@ handshake tests live — don't treat the copy here as authoritative.
 
 | Probe | Question it answers |
 | --- | --- |
-| `combine_exit_probe` | Does a combine's FFmpeg end when the process that started it is killed (`taskkill /F`)? Runs one combine, as Studio's Combine does (#1496) |
 
 ### Performance
 

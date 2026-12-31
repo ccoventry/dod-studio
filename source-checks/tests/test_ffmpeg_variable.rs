@@ -65,8 +65,8 @@ fn ffmpeg_tests_read_their_variable_only_through_test_support() {
 
 #[test]
 fn direct_reads_and_the_old_name_are_found() {
-    let combine = "    let ffmpeg =\n        PathBuf::from(std::env::var(\"DODSTUDIO_TEST_FFMPEG\").expect(\"DODSTUDIO_TEST_FFMPEG\"));\n";
-    assert_eq!(direct_reads(combine), vec![2]);
+    let split_call = "    let ffmpeg =\n        PathBuf::from(std::env::var(\"DODSTUDIO_TEST_FFMPEG\").expect(\"DODSTUDIO_TEST_FFMPEG\"));\n";
+    assert_eq!(direct_reads(split_call), vec![2]);
     assert_eq!(
         direct_reads("let f = env::var_os(\n    \"DODSTUDIO_TEST_FFMPEG\",\n);"),
         vec![2]

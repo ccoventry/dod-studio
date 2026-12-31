@@ -12,7 +12,7 @@ import { createDetailDamageWarning, setDetailDamageWarning } from './detail_dama
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureBusy, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
 import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
-import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
+import { initRenderUI, checkRenderRecoveryOnStartup } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
 import { createWatchInGame } from './watch_in_game.js';
@@ -21,7 +21,6 @@ import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { startAuditorPage } from './auditor_page.js';
 import { createQueueRepair } from './queue_repair.js';
-import { initCombineClips } from './combine_clips.js';
 import { initThemedConfirm } from './themed_confirm.js';
 import { startOpenFromExplorer } from './open_from_explorer.js';
 import { initHdPane } from './hd_pane.js';
@@ -467,10 +466,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Initialize Render Studio UI. First arg doubles as Render's scan-input
   // locations (folder_pools.js).
   initRenderPresets({ onChange: persistAppSettings });
-  initCombineClips({
-    finishedRenders: () => finishedRenderOutputs(),
-    ffmpegPath: () => document.querySelector('#ffmpeg-override-path-input')?.value?.trim() || null,
-  });
   initRenderUI(folderPools.targetDrives, folderPools.renderExportDirs, persistAppSettings, {
     getTakeIndex: () => takeIndex,
     getAllDemos: queue.getDemos,

@@ -728,7 +728,7 @@ async fn run_checks(
         }
     })?;
     if !run.success {
-        return Err(crate::messages::combine_failed(
+        return Err(crate::messages::ffmpeg_failed(
             run.stderr.lines().last().unwrap_or("").trim(),
         ));
     }

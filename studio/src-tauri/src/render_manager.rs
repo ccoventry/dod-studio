@@ -859,8 +859,8 @@ fn unix_now_ms() -> u64 {
 /// The row `id` just rendered its video to `path`, `size` bytes long. A render
 /// only gets a free name, so an earlier video of that name was moved or
 /// deleted before: no earlier attempt has it any more, and another row that
-/// had it keeps its status but no video, or Export VEGAS EDL and Combine Clips
-/// would put the new one in twice. The attempt in progress has no path in its
+/// had it keeps its status but no video, or Export VEGAS EDL would put
+/// the new one in twice. The attempt in progress has no path in its
 /// row's history yet.
 fn give_video(jobs: &mut [RenderJobRuntime], id: &str, path: String, size: Option<u64>) {
     let name = folder_key(&path);

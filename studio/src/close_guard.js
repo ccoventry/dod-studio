@@ -1,16 +1,15 @@
 // close_guard.js
 // What stands between the user and losing work when the window closes or the
-// page reloads: a running batch (#545), running renders (#1439) or a combine
-// (#1496), a protocol-47 convert (#1553), an unsaved project, review marks that
-// can't be saved (#2439), and a settings edit still in a focused field. Kept out of main.js,
-// which only wires (#683).
+// page reloads: a running batch (#545), running renders (#1439), a
+// protocol-47 convert (#1553), an unsaved project, review marks that can't be
+// saved (#2439), and a settings edit still in a focused field. Kept out of
+// main.js, which only wires (#683).
 
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirmCloseDuringBatch } from './batch_close_prompt.js';
 import { batchSerial } from './batch_serial.js';
 import { isCaptureCancelled, isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
-import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
 import { drainFrontendLog, logFrontendEvent, stopTakingOpenFiles, takeOpenFilesAgain } from './ipc_bridge.js';
@@ -53,9 +52,8 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
     if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, isCancelled: isCaptureCancelled, batchId: batchSerial }))) return;
-    // Renders and a combine can't go on without Studio: closing stops them
-    // (#1439, #1496).
-    if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return;
+    // Renders can't go on without Studio: closing stops them (#1439).
+    if (!(await confirmCloseDuringRenders())) return;
     // A protocol-47 Convert or Undo renames the user's demos: it stops after
     // the demo it is on (#1553).
     if (!(await confirmCloseDuringP47())) return;

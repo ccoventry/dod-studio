@@ -34,7 +34,7 @@ pub(crate) const SHIM_WAIT_SECS: u64 = 12;
 /// every later run does. An empty list works.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Runs<'a> {
-    /// Renders, segments, and Combine Clips' join.
+    /// Renders and segments.
     pub(crate) writes: &'a [Does],
     /// The join of a render's segments.
     pub(crate) segment_joins: &'a [Does],
@@ -98,17 +98,13 @@ impl StandIn {
             .count()
     }
 
-    /// How many renders, segments and combines were started.
+    /// How many renders and segments were started.
     pub(crate) fn writes(&self) -> usize {
         self.count("write")
     }
 
     pub(crate) fn segment_joins(&self) -> usize {
         self.count("join")
-    }
-
-    pub(crate) fn probes(&self) -> usize {
-        self.count("probe")
     }
 }
 
@@ -135,7 +131,6 @@ mod script {
             "@echo off",
             "set kind=write",
             "if exist join.txt set kind=join",
-            "if \"%~1\"==\"-hide_banner\" set kind=read",
             "if \"%~1\"==\"-hide_banner\" if \"%~2\"==\"-i\" set kind=probe",
             // The last argument.
             ":args",
@@ -160,7 +155,6 @@ mod script {
             ("write", runs.writes),
             ("join", runs.segment_joins),
             ("probe", runs.probes),
-            ("read", &[]),
         ] {
             let last = or_works(does).len() - 1;
             lines.push(format!(
@@ -172,7 +166,6 @@ mod script {
             ("write", runs.writes),
             ("join", runs.segment_joins),
             ("probe", runs.probes),
-            ("read", &[]),
         ] {
             for (n, does) in or_works(does).iter().enumerate() {
                 lines.push(format!(":{kind}{n}"));
@@ -210,16 +203,14 @@ mod script {
                 out.push("exit /b 1".to_string());
                 out
             }
-            Does::Works => {
-                let mut out = Vec::new();
-                if kind != "read" {
-                    out.push(">\"%out%\" echo whole".to_string());
-                }
-                out.extend(
-                    ["echo frame=100", "echo out_time_us=4000000", "exit /b 0"].map(String::from),
-                );
-                out
-            }
+            Does::Works => [
+                ">\"%out%\" echo whole",
+                "echo frame=100",
+                "echo out_time_us=4000000",
+                "exit /b 0",
+            ]
+            .map(String::from)
+            .to_vec(),
             Does::PrintsNothing => again("rem"),
             Does::RepeatsAFrame => again("echo frame=5"),
             Does::StopsUnfinished => {
@@ -253,7 +244,6 @@ mod script {
             "#!/bin/sh",
             "kind=write",
             "[ -e join.txt ] && kind=join",
-            "[ \"$1\" = -hide_banner ] && kind=read",
             "[ \"$1$2\" = -hide_banner-i ] && kind=probe",
             "for out in \"$@\"; do :; done",
             "n=0",
@@ -269,7 +259,6 @@ mod script {
             ("write", runs.writes),
             ("join", runs.segment_joins),
             ("probe", runs.probes),
-            ("read", &[]),
         ] {
             let does = or_works(does);
             for (n, one) in does.iter().enumerate() {
@@ -302,7 +291,6 @@ mod script {
                 out.push("exit 1".to_string());
                 return out;
             }
-            Does::Works if kind == "read" => &["echo frame=100; echo out_time_us=4000000"],
             Does::Works => &["echo whole > \"$out\"; echo frame=100; echo out_time_us=4000000"],
             Does::PrintsNothing => &["exec sleep 600"],
             Does::RepeatsAFrame => &["while :; do echo frame=5; sleep 0.2; done"],

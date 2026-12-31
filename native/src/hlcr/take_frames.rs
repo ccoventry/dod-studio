@@ -386,7 +386,7 @@ pub async fn probe_video(
     ];
     // `ffmpeg -i` with no output exits 1 after printing the report.
     let run = run_ffmpeg(ffmpeg, &args, cancel, FFMPEG_TIMEOUT).await?;
-    let info = crate::hlcr::combine::parse_report(&video.to_string_lossy(), &run.stderr)
+    let info = crate::hlcr::clip_probe::parse_report(&run.stderr)
         .filter(|i| i.duration_secs > 0.0)
         .ok_or_else(|| crate::messages::take_frames_no_length(video.display()))?;
     Ok((info.duration_secs, parse_rate(&info.fps)))
@@ -469,7 +469,7 @@ pub async fn extract_frame(
     )
     .await?;
     if !run.success {
-        return Err(crate::messages::combine_failed(run.stderr.trim()));
+        return Err(crate::messages::ffmpeg_failed(run.stderr.trim()));
     }
     if !out.is_file() {
         let (at, source) = match input {

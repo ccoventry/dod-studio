@@ -27,7 +27,6 @@ mod changed_demos;
 mod clip_relink_manager;
 mod clip_tally;
 mod clip_verdicts;
-mod combine_manager;
 mod config_checks_cmd;
 mod copy_progress;
 mod crash_maps_manager;
@@ -235,7 +234,6 @@ pub fn run() {
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(local_copies_manager::LocalCopiesManager::default())
-        .manage(combine_manager::CombineManager::default())
         .manage(obs_test_manager::ObsTestManager::default())
         .manage(demo_rename_manager::DemoRenameManager::default())
         .manage(match_group_cmd::MatchGroupManager::default())
@@ -488,9 +486,6 @@ pub fn run() {
             menu_scale_manager::set_menu_scale,
             installs_manager::find_installs,
             installs_manager::check_engine_build,
-            combine_manager::combine_plan,
-            combine_manager::combine_clips,
-            combine_manager::combine_cancel,
             demo_rename_manager::demo_rename_list,
             demo_rename_manager::demo_rename_cancel,
             demo_rename_manager::demo_rename_apply,
@@ -547,6 +542,7 @@ pub fn run() {
             blender_manager::blender_run,
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
+            vegas_manager::vegas_clip_length,
             updater_manager::check_for_update,
             hlae_release_cmd::look_for_newer_hlae,
             hlae_release_cmd::newer_hlae,
@@ -581,10 +577,10 @@ pub fn run() {
         }
     };
     app.run(|_app, event| {
-        // Every FFmpeg Studio starts (renders, combines, take checks, the
+        // Every FFmpeg Studio starts (renders, take checks, the
         // OBS benchmark) ends with Studio's process anyway (their job
         // object, #1496); this ends them first and removes the unfinished
-        // renders and combines they were writing (#1439).
+        // renders they were writing (#1439).
         if let tauri::RunEvent::Exit = event {
             native::hlcr::renderer::stop_renders_for_exit();
             // Map builds in place for a game that has closed come out now;

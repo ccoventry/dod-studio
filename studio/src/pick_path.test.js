@@ -114,8 +114,8 @@ describe('createPickPath', () => {
 
   it('a missing value starts in the folder this field last picked from', async () => {
     const { p, open } = harness({ dirs: ['D:\\Clips', 'C:\\Users\\me\\Videos'] });
-    p.setFolders({ 'combine.add_files': 'D:\\Clips', 'queue.add_files': 'E:\\Elsewhere' });
-    await p.pick({ field: 'combine.add_files', current: '', multiple: true });
+    p.setFolders({ 'render.find_moved_videos': 'D:\\Clips', 'queue.add_files': 'E:\\Elsewhere' });
+    await p.pick({ field: 'render.find_moved_videos', current: '', directory: true });
     expect(open.mock.calls[0][0].defaultPath).toBe('D:\\Clips');
   });
 

@@ -10,7 +10,6 @@ vi.mock('./batch_close_prompt.js', () => batchPrompt);
 const isCaptureCancelled = vi.hoisted(() => () => false);
 vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false, isCaptureCancelled }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
-vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
 // Counts setClosing(true) calls the way toast.js does, so the still-open
 // timer's generation check runs as it would for real (#2012).

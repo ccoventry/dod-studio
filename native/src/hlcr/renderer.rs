@@ -12,13 +12,11 @@ use lock_recover::lock_or_recover;
 mod bottom_up_rows;
 mod chroma_siting;
 mod clip_frames;
-// Also a combine's, for clips of both colours (#2128).
-pub(crate) mod colour_matrix;
+mod colour_matrix;
 mod ffmpeg_args;
 mod ffmpeg_failure;
 mod ffmpeg_run;
-// Also a combine's (#1496).
-pub(crate) mod partial_output;
+mod partial_output;
 mod picture_filter;
 #[cfg(test)]
 mod real_render_tests;
@@ -1127,8 +1125,8 @@ pub fn is_exiting() -> bool {
 }
 
 /// Studio's way out (#1439): ends every FFmpeg in Studio's job at once
-/// (renders, combines, take checks, the OBS benchmark: #1496) and removes
-/// the unfinished files the renders and combines were writing, so none
+/// (renders, take checks, the OBS benchmark: #1496) and removes the
+/// unfinished files the renders were writing, so none
 /// outlives Studio or stays in an export folder. Marks Studio as exiting
 /// first, so a stopped render isn't recorded as failed and nothing new
 /// starts. Blocks for up to about 2 s while Windows lets go of the files.
@@ -1145,12 +1143,11 @@ pub fn stop_renders_for_exit() {
         Err(e) => crate::log_markdown(&crate::messages::render::exit_stop_failed(e)),
     }
     let removed = partial_output::in_flight().remove_all();
-    if removed.in_flight == 0 && removed.combines == 0 {
+    if removed.in_flight == 0 {
         return;
     }
     crate::log_markdown(&crate::messages::render::exit_renders_stopped(
         removed.in_flight,
-        removed.combines,
         removed.removed,
         began.elapsed(),
     ));

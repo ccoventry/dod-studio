@@ -583,60 +583,16 @@ export const RENDER_STRINGS = {
     DISCARD_BUTTON: '🗑 Discard',
     DISCARD_BUTTON_LABEL: 'Discard the interrupted batch',
   },
-  // ── Closing while renders or a combine run (render_close_prompt.js, #1439, #1496) ──
+  // ── Closing while renders run (render_close_prompt.js, #1439) ──
   RENDER_CLOSE_MODAL: {
-    title: (running, combining) => (running === 0 && combining ? 'Combine running' : 'Renders running'),
-    message: (running, combining = false) => {
-      if (running === 0) {
-        return 'A combine is running. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.';
-      }
-      const renders = `${running === 1 ? 'A render is' : `${running} renders are`} running`;
-      if (combining) {
-        return `${renders}, and a combine. Closing DoD Studio stops them and removes the unfinished files.`;
-      }
-      return `${renders}. Closing DoD Studio stops ${running === 1 ? 'it' : 'them'} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
+    TITLE: 'Renders running',
+    message: (running) => {
+      const one = running === 1;
+      return `${one ? 'A render is' : `${running} renders are`} running. Closing DoD Studio stops ${one ? 'it' : 'them'} and removes the unfinished clip${one ? '' : 's'}.`;
     },
-    closeButton: (running, combining) => {
-      if (running === 0) return 'Stop combine and close';
-      return combining ? 'Stop all and close' : 'Stop renders and close';
-    },
+    CLOSE_BUTTON: 'Stop renders and close',
     KEEP_OPEN_BUTTON: 'Keep Studio open',
-    logLine: (running, closed, combining = false) =>
-      `Close asked while ${counted(running, 'render', 'renders')}${combining ? ' and a combine' : ''} ran: ${closed ? `closed, stopping ${plural(running + (combining ? 1 : 0), 'it', 'them')}` : 'kept Studio open'}`,
-  },
-  // ── combine_clips.js: Render Studio's Combine Clips (#107) ──────────────
-  COMBINE: {
-    OPEN_BUTTON: 'Combine Clips…',
-    OPEN_TITLE: 'Join rendered clips into one video',
-    TITLE: 'Combine Clips',
-    HINT: 'Join rendered clips into one video, in the order listed. Clips that all match are joined as they are, in seconds; mixed ones are fitted to the first clip and re-encoded.',
-    ADD_FINISHED_BUTTON: 'Add finished renders',
-    ADD_FILES_BUTTON: 'Add files…',
-    ADD_FILES_TITLE: 'Choose clips to combine',
-    CLEAR_BUTTON: 'Clear',
-    VIDEO_FILTER: 'Video',
-    MOVE_UP: 'Move up',
-    MOVE_DOWN: 'Move down',
-    REMOVE: 'Remove from the list',
-    EMPTY: 'No clips yet. Add finished renders, or add files.',
-    NO_FINISHED: 'No finished renders in this session yet.',
-    NEED_TWO: 'Add at least two clips.',
-    CHECKING: 'Checking the clips…',
-    planCopy: (length) => `They match, so they're joined as they are: a few seconds, no quality lost. ${length} in all.`,
-    planEncode: (length, width, height, fps) => `They differ in size, frame rate, format or colours, so the video is re-encoded to MP4 at ${width}×${height}, ${fps} fps (the first clip's): this takes a while. ${length} in all.`,
-    planFailed: (err) => `Can't combine these: ${err}`,
-    START_BUTTON: 'Combine…',
-    SAVE_TITLE: 'Save the combined video as',
-    CANCEL_BUTTON: 'Cancel',
-    CLOSE_BUTTON: 'Close',
-    saved: (name) => `Saved ${name}.`,
-    SHOW_FILE: 'Show',
-    // combine_progress.js: the step line under the bar (#955).
-    CHECKING_STEP: 'Checking the clips…',
-    checkingLine: (n, total) => `Checking the clips (${n} of ${total})…`,
-    joiningLine: (done, total) => `Joining clips: ${done} of ${total}`,
-    savedIn: (elapsed) => `Saved in ${elapsed}.`,
-    STOPPED: 'Cancelled. Nothing was saved.',
-    FAILED: 'Stopped with an error (see the message).',
+    logLine: (running, closed) =>
+      `Close asked while ${counted(running, 'render', 'renders')} ran: ${closed ? `closed, stopping ${plural(running, 'it', 'them')}` : 'kept Studio open'}`,
   },
 };

@@ -12,13 +12,12 @@ use crate::hlcr::scanner::{ClipData, ClipType, clip_is_skip_eligible};
 /// The conversion and its four tags. `scale` does the conversion itself, into
 /// the encoder's pixel format, where FFmpeg would otherwise add one of its
 /// own. `setparams` tags the frames: given as output options,
-/// `-color_primaries` and `-color_trc` don't reach the file. A combine that has
-/// a BT.709 clip takes it too.
-pub(crate) const BT709: &str = "scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
+/// `-color_primaries` and `-color_trc` don't reach the file.
+pub(super) const BT709: &str = "scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv";
 
 /// The comment that says a render's AVI is BT.709. An AVI has no field for
-/// colours, so Combine Clips would take it for one in the old colours.
-pub(crate) const AVI_MARK: &str = "BT.709 colours";
+/// colours, so this is the one place in it that says so.
+pub(super) const AVI_MARK: &str = "BT.709 colours";
 
 /// The filter that gives a render of `config` its colours: the last step on
 /// its picture before the encoder, after the HUD pass's merge too. `None` for
