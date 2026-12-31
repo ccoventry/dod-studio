@@ -1983,7 +1983,10 @@ pub fn game_damage_not_handed_on(why: &str) -> String {
 
 pub const GAME_DAMAGE_STUDIO_STARTING: &str = "DoD Studio is still starting";
 
-// ── patch/engine.rs: activity log (#237) ──────────────────────────────────
+// ── patch/engine.rs (#237) ────────────────────────────────────────────────
+
+/// Why a demo's working copy wasn't written: the batch was cancelled.
+pub const PATCH_CANCELLED: &str = "Cancelled by user";
 
 pub fn demo_buffer_eof(
     label: impl std::fmt::Display,

@@ -21,13 +21,18 @@ use crate::hlcr::take_meta::StopsShort;
 const SLACK_FRAMES: usize = 1;
 
 /// Logs, with what FFmpeg printed (`log`), and sends that `job`'s finished
-/// render `video` stops before its take does. A whole one only has what FFmpeg
-/// printed logged ([`log_complaints`]).
+/// render `video` stops before its take does, and returns where. A whole one
+/// only has what FFmpeg printed logged ([`log_complaints`]).
 /// `last_frame` is FFmpeg's own count, for a container that can't be read.
-pub(super) fn report(job: &RenderJob, video: &Path, last_frame: Option<usize>, log: Option<&str>) {
+pub(super) fn report(
+    job: &RenderJob,
+    video: &Path,
+    last_frame: Option<usize>,
+    log: Option<&str>,
+) -> Option<StopsShort> {
     let Some(short) = check(job, video, last_frame) else {
         log_complaints(job, None, log);
-        return;
+        return None;
     };
     crate::log_markdown(&crate::messages::render::stops_short(
         &job.job_id,
@@ -36,6 +41,7 @@ pub(super) fn report(job: &RenderJob, video: &Path, last_frame: Option<usize>, l
         log,
     ));
     job.send(RenderUpdate::StopsShort(job.job_id.clone(), short));
+    Some(short)
 }
 
 /// Logs what FFmpeg printed (`log`) while it wrote a video, or the `segment` of
@@ -57,9 +63,8 @@ pub(super) fn log_complaints(job: &RenderJob, segment: Option<Segment>, log: Opt
     }
 }
 
-/// Where `video` stops, or `None` for a whole one and for one with nothing to
-/// count against ([`expected_frames`]).
-fn check(job: &RenderJob, video: &Path, last_frame: Option<usize>) -> Option<StopsShort> {
+/// The frames `job`'s video holds when it is whole ([`expected_frames`]).
+pub(super) fn frames_when_whole(job: &RenderJob) -> Option<usize> {
     let clip = &job.clip;
     let mut facts = take_facts(clip, job.config.target_codec, job.fps_used);
     // A wav cut off by the same drive ends the video early (`-shortest`), so
@@ -68,7 +73,14 @@ fn check(job: &RenderJob, video: &Path, last_frame: Option<usize>) -> Option<Sto
         .wav_file
         .as_deref()
         .and_then(|wav| wav_promised_seconds(&job.take_folder.join(wav)));
-    let of = expected_frames(&facts, clip.has_no_sound)?;
+    expected_frames(&facts, clip.has_no_sound)
+}
+
+/// Where `video` stops, or `None` for a whole one and for one with nothing to
+/// count against ([`expected_frames`]).
+fn check(job: &RenderJob, video: &Path, last_frame: Option<usize>) -> Option<StopsShort> {
+    let clip = &job.clip;
+    let of = frames_when_whole(job)?;
     // Custom arguments may cut the video or change its rate, so the frames
     // FFmpeg could read are counted in its place. The HUD never uses them.
     let frames = if job.config.custom_args().is_some() && !job.is_hud {

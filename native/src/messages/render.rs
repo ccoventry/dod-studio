@@ -340,21 +340,14 @@ pub fn stops_short(
     )
 }
 
-/// How many of FFmpeg's lines [`ffmpeg_complained`] quotes: they say what is
+/// How many of FFmpeg's lines [`quoted_complaints`] keeps: they say what is
 /// wrong with a frame, not which one, and a damaged take prints some for each.
 const COMPLAINT_LINES: usize = 3;
 
-/// A video that has all its frames, though FFmpeg printed `ffmpeg_log` on the
-/// way; `segment` is the segment's number and first frame when it was making
-/// one, which is the only place in the take there is. The log can be the end
-/// of a longer one, so what isn't quoted isn't counted. `None` when it holds
-/// no words.
-pub fn ffmpeg_complained(
-    job_id: impl Display,
-    take_folder: impl Display,
-    segment: Option<(usize, usize)>,
-    ffmpeg_log: &str,
-) -> Option<String> {
+/// The first lines of `ffmpeg_log` on one line, for a render that went well all
+/// the same. The log can be the end of a longer one, so what isn't quoted isn't
+/// counted. `None` when it holds no words.
+fn quoted_complaints(ffmpeg_log: &str) -> Option<String> {
     let lines: Vec<&str> = ffmpeg_log
         .lines()
         .map(str::trim)
@@ -369,12 +362,38 @@ pub fn ffmpeg_complained(
     } else {
         ""
     };
+    Some(format!("{}{more}", quoted.join(" / ")))
+}
+
+/// A video that has all its frames, though FFmpeg printed `ffmpeg_log` on the
+/// way; `segment` is the segment's number and first frame when it was making
+/// one, which is the only place in the take there is. `None` when the log holds
+/// no words.
+pub fn ffmpeg_complained(
+    job_id: impl Display,
+    take_folder: impl Display,
+    segment: Option<(usize, usize)>,
+    ffmpeg_log: &str,
+) -> Option<String> {
+    let said = quoted_complaints(ffmpeg_log)?;
     let place = segment.map_or(String::new(), |(index, first_frame)| {
         format!(" in segment {index}, which starts at frame {first_frame}")
     });
     Some(format!(
-        "[render] job {job_id}: FFmpeg went on to the end but reported errors{place}. Where it couldn't read a frame of the take, the video shows the frame before it, or leaves out one at the very start or end ({take_folder}). FFmpeg said: {}{more}",
-        quoted.join(" / ")
+        "[render] job {job_id}: FFmpeg went on to the end but reported errors{place}. Where it couldn't read a frame of the take, the video shows the frame before it, or leaves out one at the very start or end ({take_folder}). FFmpeg said: {said}"
+    ))
+}
+
+/// The segments' join went through, though FFmpeg printed `ffmpeg_log` on the
+/// way. `None` when the log holds no words.
+pub fn join_complained(
+    job_id: impl Display,
+    take_folder: impl Display,
+    ffmpeg_log: &str,
+) -> Option<String> {
+    let said = quoted_complaints(ffmpeg_log)?;
+    Some(format!(
+        "[render] job {job_id}: FFmpeg joined the segments but reported errors on the way ({take_folder}). FFmpeg said: {said}"
     ))
 }
 
@@ -448,8 +467,14 @@ pub fn whole_render_speed(fps: f64, speed: f64) -> String {
 }
 
 /// The Render tab row's speed cell while one FFmpeg renders it: FFmpeg's
-/// own `fps=` and `speed=` as it printed them.
+/// own `fps=` and `speed=` as it printed them. FFmpeg says 0 frames a second
+/// for its first second, whatever it did in it, so once it gives a speed that 0
+/// is left out: a shorter render ends on it.
 pub fn ffmpeg_speed(fps: &str, speed: &str) -> String {
+    let is_above_zero = |text: &str| text.trim().parse::<f64>().is_ok_and(|n| n > 0.0);
+    if !is_above_zero(fps) && is_above_zero(speed.trim_end_matches('x')) {
+        return speed.to_string();
+    }
     format!("{fps} fps ({speed})")
 }
 
@@ -459,8 +484,8 @@ pub fn segments_at_once_speed(fps: f64, speed: f64, count: usize) -> String {
     let fps = format!("{fps:.1}");
     let fps = fps.strip_suffix(".0").unwrap_or(&fps);
     format!(
-        "{fps} fps ({}x), {count} {} at once",
-        three_significant(speed),
+        "{}, {count} {} at once",
+        ffmpeg_speed(fps, &format!("{}x", three_significant(speed))),
         plural(count, "segment", "segments")
     )
 }
@@ -791,6 +816,33 @@ mod tests {
         assert!(
             four.contains("in segment 3, which starts at frame 9000"),
             "{four}"
+        );
+    }
+
+    #[test]
+    fn a_join_quotes_what_ffmpeg_printed_and_says_nothing_of_the_takes_frames() {
+        let said = |log| join_complained("7", "D:/t/take0000", log);
+        assert_eq!(said(" \n"), None);
+        assert_eq!(
+            said("bad dts\n").unwrap(),
+            "[render] job 7: FFmpeg joined the segments but reported errors on the way (D:/t/take0000). FFmpeg said: bad dts"
+        );
+        assert!(
+            said("a\nb\nc\nd")
+                .unwrap()
+                .ends_with("a / b / c / and more")
+        );
+    }
+
+    /// FFmpeg's last figures for a render of under a second.
+    #[test]
+    fn a_speed_without_a_frame_rate_leaves_the_rate_out() {
+        assert_eq!(ffmpeg_speed("0.00", "3.7x"), "3.7x");
+        assert_eq!(ffmpeg_speed("90.5", "0.3x"), "90.5 fps (0.3x)");
+        assert_eq!(ffmpeg_speed("0", "0x"), "0 fps (0x)");
+        assert_eq!(
+            segments_at_once_speed(0.0, 3.2, 2),
+            "3.2x, 2 segments at once"
         );
     }
 

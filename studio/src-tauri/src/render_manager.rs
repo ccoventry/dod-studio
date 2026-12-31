@@ -361,6 +361,7 @@ pub(crate) struct TakeRender {
     pub status: String,
     pub output_path: String,
     pub output_size_bytes: Option<u64>,
+    pub video_stops_short: bool,
 }
 
 struct SchedulerHandles {
@@ -525,9 +526,11 @@ impl RenderManager {
                 job == key || job.starts_with(&format!("{key}\\"))
             })
             .map(|j| TakeRender {
-                status: j.status.clone(),
+                status: j.settled_status().to_string(),
                 output_path: j.output_path.clone(),
                 output_size_bytes: j.output_size_bytes,
+                video_stops_short: newest_video(&j.history, &attempt_stream(&j.clip))
+                    .is_some_and(|h| h.attempt.stops_short.is_some()),
             })
             .collect()
     }
@@ -536,7 +539,7 @@ impl RenderManager {
     pub(crate) fn has_pending_renders(&self) -> bool {
         lock_or_recover(&self.jobs)
             .iter()
-            .any(|j| j.status == "Queued" || j.status == "Rendering")
+            .any(|j| j.status == "Queued" || j.render_in_progress())
     }
 
     /// The statuses of the jobs rendering from `take_folder`: two for a take
@@ -546,7 +549,7 @@ impl RenderManager {
         lock_or_recover(&self.jobs)
             .iter()
             .filter(|j| j.clip.take_folder == take_folder)
-            .map(|j| j.status_for_removal().to_string())
+            .map(|j| j.settled_status().to_string())
             .collect()
     }
 
@@ -563,7 +566,7 @@ impl RenderManager {
             let statuses: Vec<&str> = jobs
                 .iter()
                 .filter(|j| j.clip.take_folder == take_folder)
-                .map(RenderJobRuntime::status_for_removal)
+                .map(RenderJobRuntime::settled_status)
                 .collect();
             if let Some(refusal) = crate::take_cleanup_manager::busy_refusal(take_folder, &statuses)
             {
@@ -581,7 +584,7 @@ impl RenderManager {
     pub(crate) fn busy_take_keys(&self) -> std::collections::HashSet<String> {
         lock_or_recover(&self.jobs)
             .iter()
-            .filter(|j| j.status == "Queued" || j.status == "Rendering")
+            .filter(|j| j.status == "Queued" || j.render_in_progress())
             .map(|j| native::hlcr::take_cleanup::folder_key(&j.clip.take_folder))
             .collect()
     }
@@ -627,7 +630,7 @@ impl RenderManager {
                 let statuses: Vec<&str> = jobs
                     .iter()
                     .filter(|j| &j.clip.take_folder == folder)
-                    .map(RenderJobRuntime::status_for_removal)
+                    .map(RenderJobRuntime::settled_status)
                     .collect();
                 if let Some(refusal) = crate::take_delete_manager::refusal(folder, &statuses) {
                     return Err(refusal);
@@ -819,9 +822,10 @@ impl RenderJobRuntime {
         self.status == "Rendering" || self.current_attempt.is_some()
     }
 
-    /// Its status for a check of whether its take may go: Rendering until its
-    /// render's end is recorded.
-    fn status_for_removal(&self) -> &str {
+    /// Its status for a caller outside the list, such as a check of whether its
+    /// take may go: Rendering until its render's end is recorded, as its video
+    /// and that video's size are only known then.
+    fn settled_status(&self) -> &str {
         if self.render_in_progress() {
             "Rendering"
         } else {
@@ -2147,7 +2151,9 @@ pub fn recover_render_batch(
     settings: tauri::State<'_, crate::settings_manager::SettingsManager>,
 ) -> Result<Vec<RenderJobView>, String> {
     let recovery_settings = RecoverySettings::from(&*lock_or_recover(&settings.inner));
-    let rows = state.recover_from(&autosave_path(), &recovery_settings)?;
+    let rows = state
+        .recover_from(&autosave_path(), &recovery_settings)
+        .inspect_err(|why| log_markdown(&crate::messages::render::batch_not_recovered(why)))?;
     log_markdown(&crate::messages::render::batch_recovered(
         rows.iter().map(|row| row.status.as_str()),
     ));
