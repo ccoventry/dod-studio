@@ -179,7 +179,7 @@ mod tests {
         (config.obs.host, config.obs.port) = (host.into(), port.parse().unwrap());
         let folders = crate::obs::TakeFolders::by_demo(vec![vec!["unused".into()]]);
         let (tx, rx) = std::sync::mpsc::channel();
-        let nowhere = std::env::temp_dir().join("dod_studio_test_no_such_folder");
+        let nowhere = crate::test_support::Scratch::new(format!("obs_start_{muted}"));
         let scratch = crate::shared::paths::ScratchClear::default();
         let mut cleanup = CaptureCleanupGuard::new(nowhere.join("a"), nowhere.join("b"), scratch);
         let cancel = Arc::new(AtomicBool::new(false));

@@ -45,7 +45,7 @@ pub(super) fn mute(
             Ok(false) => {}
             Err(e) if refused(&e) => {
                 log_markdown(&obs_setup::own_sound_not_muted(&input, &e));
-                if !e.is_no_sound() {
+                if !makes_no_sound(&e) {
                     heard.push(input);
                 }
             }
@@ -88,4 +88,12 @@ fn names(client: &mut ObsClient) -> Result<Vec<String>, ObsError> {
 /// OBS is there and said no.
 fn refused(e: &ObsError) -> bool {
     !e.is_transport() && !e.is_not_ready()
+}
+
+/// Whether OBS refused because there is no input by that name (its status
+/// code 600), or it "does not support audio" (604): a microphone of a kind
+/// this PC doesn't have.
+fn makes_no_sound(e: &ObsError) -> bool {
+    matches!(e, ObsError::Request { detail, .. }
+        if detail.ends_with("(code 600)") || detail.ends_with("(code 604)"))
 }
