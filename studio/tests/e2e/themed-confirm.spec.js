@@ -125,6 +125,20 @@ test.describe('themed_confirm details (#477)', () => {
   });
 });
 
+test('a red button keeps its red under the mouse (part of #2273)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.addStyleTag({ url: '/src/styles.css' });
+  await page.locator('#trigger-default-btn').click();
+  const ok = page.locator('#themed-confirm-ok-btn');
+  await ok.evaluate((el) => { el.className = 'danger-btn'; });
+  const colours = () => ok.evaluate((el) => { const s = getComputedStyle(el); return [s.color, s.borderTopColor, s.backgroundColor]; });
+  const [text, edge, fill] = await colours();
+  await ok.hover();
+  // The hover shows by its background alone.
+  await expect.poll(async () => (await colours())[2]).not.toBe(fill);
+  expect((await colours()).slice(0, 2)).toEqual([text, edge]);
+});
+
 test.describe('themed_confirm message updates', () => {
   test('rewrite the open dialog, and nothing once it has closed (#937)', async ({ page }) => {
     await gotoHarness(page);

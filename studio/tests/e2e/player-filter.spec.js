@@ -70,3 +70,18 @@ test('an analyzer-lane answer is ignored by the queue', async ({ page }) => {
   await page.locator('#master-player-filter').selectOption(ME);
   expect(await page.evaluate(() => window.__visibleNames())).toEqual(['mine.dem']);
 });
+
+test('the open demo\'s row stays marked through a filter and a late answer (part of #2273)', async ({ page }) => {
+  await loadHarness(page);
+  const mine = page.locator('#master-demo-table-body tr', { hasText: 'mine.dem' });
+  await mine.click();
+  await page.locator('#master-player-filter').selectOption(ME);
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(1);
+  await expect(mine).toHaveClass(/table-row-selected/);
+  await page.evaluate((me) => window.__mockEmit('demo_players', {
+    lane: 'queue', requestId: 1, path: 'C:/d/old.dem', demoType: 'POV',
+    players: [{ id: me, name: 'chris', recorder: true }],
+  }), ME);
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
+  await expect(mine).toHaveClass(/table-row-selected/);
+});

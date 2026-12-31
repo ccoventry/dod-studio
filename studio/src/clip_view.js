@@ -8,7 +8,7 @@ import {
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
 import { CURATION } from './take_index.js';
-import { captureOf } from './take_record.js';
+import { capturedAtOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
@@ -41,7 +41,7 @@ function stateLine({ state, keys, takeIndex }) {
   if (state?.kind === 'queued') return { text: S.WAITING };
   if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
   if (!keys.length) return null;
-  const at = captureOf(takeIndex, keys[0])?.captured_at;
+  const at = capturedAtOf(takeIndex, keys[0]);
   const name = keys[0].split('/').pop();
   // The day in the row, and the time too where the row is pointed at.
   return at ? { text: S.takeOf(name, formatWhen(at).split(' ')[0]), title: formatWhen(at) } : { text: name };

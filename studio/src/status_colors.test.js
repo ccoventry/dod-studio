@@ -32,6 +32,6 @@ describe('highlight status colours (#527)', () => {
 
   it('queue count columns use the status colour, grey at zero', () => {
     expect(statusCountColor('Captured', 3)).toBe('var(--status-captured)');
-    expect(statusCountColor('Captured', 0)).toBe('var(--text-dim)');
+    expect(statusCountColor('Captured', 0)).toBe('var(--text-muted)');
   });
 });

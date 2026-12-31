@@ -311,16 +311,15 @@ describe('startReview and Steam (#1598)', () => {
   });
 });
 
-describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
+describe('startReview with a demo the game cannot load: a missing WAD (#1592), or damage before its map', () => {
   const streak = () => ({ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
   const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak()] }));
 
-  async function review(leaveOutMissingWads) {
+  async function review(leaveOutMissingWads, list = demos()) {
     const { startHighlightReview } = await import('./ipc_bridge.js');
     startHighlightReview.mockReset();
     startHighlightReview.mockResolvedValue({ count: 1, launched: true });
     (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
-    const list = demos();
     const button = { addEventListener: vi.fn(), disabled: false };
     globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
     const { startReview } = initReviewMode({
@@ -336,6 +335,17 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
     expect(leaveOut).toHaveBeenCalledWith(['C:/demos/a.dem', 'C:/demos/b.dem'], 'C:/g/hl.exe');
     expect(result).toBeNull();
     expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+  });
+
+  it('leaves out one damaged before its map starts, and names it', async () => {
+    const { showToast } = await import('./toast.js');
+    const [a, b] = demos();
+    const noMap = (demo) => ({ ...demo, damage: {}, signon_maps: [] });
+    const { sent } = await review(async () => new Set(), [noMap(a), b]);
+    expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.NO_MAP_DEMOS.leftOut(['a.dem'], 'review'), 'warning', 12000);
+    const none = await review(async () => new Set(), [noMap(a), noMap(b)]);
+    expect([none.sent, none.result]).toEqual([undefined, STRINGS.REVIEW.nothingLeftAfterSkip(2)]);
   });
 
   it('sends nothing when every demo is left out', async () => {

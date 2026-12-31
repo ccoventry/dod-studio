@@ -75,6 +75,31 @@ test('a new install finishes clips by itself, and the strip says what that still
   await expect(finish).toHaveText(/^Finish: ProRes 422/);
 });
 
+test('Cancel on deleting takes for good leaves the hint under Render While Capturing as it was', async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const set = (selector, change) => page.evaluate(([id, values]) => {
+    const field = document.querySelector(id);
+    Object.assign(field, values);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  }, [selector, change]);
+  const hint = page.locator('#config-render-while-capturing-hint');
+  const question = page.locator('#themed-confirm-modal');
+  await set('#config-take-after-finish', { value: 'keep' });
+  await set('#config-render-while-capturing', { checked: true });
+  const kept = await hint.textContent();
+
+  await set('#config-take-after-finish', { value: 'delete' });
+  await expect(question).toBeVisible();
+  await page.click('#themed-confirm-cancel-btn');
+  await expect(question).toBeHidden();
+  await expect(hint).toHaveText(kept);
+
+  await set('#config-take-after-finish', { value: 'delete' });
+  await page.click('#themed-confirm-ok-btn');
+  await expect(hint).not.toHaveText(kept);
+});
+
 test('an install that already exists keeps finishing off, through a save too (#440)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {
@@ -580,6 +605,25 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
   await expect.poll(() => page.evaluate(() => window.__mockInvocations
     .filter((c) => c.cmd === 'save_settings')
     .some((c) => JSON.stringify(c.args).includes('C:/Movies/hl.exe')))).toBe(true);
+});
+
+test('a tick on Keep the Game Behind or Flush Decals is saved at once', async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const lastSaved = (name) => page.evaluate((key) => window.__mockInvocations
+    .filter((c) => c.cmd === 'save_settings').at(-1)?.args.settings[key], name);
+  const set = (id, on) => page.evaluate(([selector, checked]) => {
+    const box = document.querySelector(selector);
+    box.checked = checked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  }, [id, on]);
+
+  await set('#config-keep-game-behind', false);
+  await expect.poll(() => lastSaved('keep_game_behind')).toBe(false);
+  await set('#config-decal-flush', false);
+  await expect.poll(() => lastSaved('decal_flush')).toBe(false);
+  await set('#config-decal-flush', true);
+  await expect.poll(() => lastSaved('decal_flush')).toBe(true);
 });
 
 test('swallows reload and session shortcuts and the browser context menu', async ({ page }) => {

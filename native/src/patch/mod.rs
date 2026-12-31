@@ -72,6 +72,7 @@ pub mod highlevel;
 pub mod launch_settings;
 pub mod le_bytes;
 pub mod map_text;
+pub mod prepared_demos;
 pub mod protocol47;
 pub mod protocol47_files;
 pub mod protocol48_copies;
