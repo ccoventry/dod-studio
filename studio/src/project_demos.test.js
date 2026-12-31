@@ -242,7 +242,7 @@ describe('Locate…', () => {
     expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' });
   });
 
-  describe('a demo that a review or a batch works on', () => {
+  describe('a demo in use', () => {
     it('stays where it is on Use found copy too, and the others move', async () => {
       const [a, b] = [missingRow('a.dem', 'E:/a.dem'), missingRow('b.dem', 'E:/b.dem')];
       matchDemoFiles.mockResolvedValueOnce(['same', 'same']);

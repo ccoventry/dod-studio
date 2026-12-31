@@ -47,7 +47,7 @@ export function createProjectDemos({
   const M = STRINGS.MISSING_DEMOS;
   const toastToRead = (text, type) => showToast(text, type, toastReadMs(text));
   const isQueued = (demo) => getDemos().includes(demo);
-  // Those of `demos` no review or batch uses (`use`, isInUse's options); a
+  // Those of `demos` that aren't in use (`use`, isInUse's options); a
   // toast names the others.
   const freeOf = (demos, use) => {
     const held = demos.filter((d) => isInUse(d, use));
