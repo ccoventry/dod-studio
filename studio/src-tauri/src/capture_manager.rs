@@ -1460,7 +1460,8 @@ pub async fn start_capture_batch_impl(
         ) {
             Ok(v) => v,
             Err(e) => {
-                // A build that failed part way may have made clip links (#1489).
+                // A build that failed part way may have made the batch's links
+                // (#1489, #2273).
                 drop(native::patch::TakeLinksGuard::new(&patcher_config));
                 log_markdown(&crate::messages::capture::build_batch_queue_failed(&e));
                 // The error toast's text; the log line above names the step.
@@ -1473,8 +1474,9 @@ pub async fn start_capture_batch_impl(
             }
         };
 
-        // The clips' own links (#1489) go however the batch ends, also when
-        // it ends before the game starts: the listener holds this from there.
+        // The clips' own links (#1489) and the capture links (#2273) go however
+        // the batch ends, also when it ends before the game starts: the
+        // listener holds this from there.
         let take_links = native::patch::TakeLinksGuard::new(&patcher_config);
 
         // Nothing to capture: an error, and no manifest for the next start

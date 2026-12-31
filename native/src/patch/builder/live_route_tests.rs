@@ -341,8 +341,8 @@ fn the_take_links_guard_removes_the_links_of_a_batch_that_never_started() {
 }
 
 /// #2273: a batch that ended before its game started left the capture links
-/// it was built with beside `hl.exe`. They go with its guard, whether the
-/// batch was built or failed part way; another batch's stays.
+/// it was built with beside `hl.exe`. They go with its guard; another batch's
+/// stays.
 #[test]
 fn the_take_links_guard_removes_the_capture_links_of_a_batch_that_never_started() {
     let mut config = None;

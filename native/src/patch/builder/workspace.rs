@@ -43,8 +43,13 @@ impl Drop for WorkspaceGuard {
 /// Anything that is not a junction (a real folder or a file) is left and
 /// logged: the game makes a real folder of a link's name when it records
 /// through a link that is missing, so takes may be in it, and Studio never
-/// removes a user's folder (#2350).
+/// removes a user's folder (#2350). One link at a time: the engine's guard
+/// ([`WorkspaceGuard`]) and the batch's ([`TakeLinksGuard`]) can end together
+/// on their own threads, and a link gone between the check and the removal
+/// would read as such a real folder.
 pub fn unlink_batch_link(path: &std::path::Path) {
+    static UNLINKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = lock_recover::lock_or_recover(&UNLINKING);
     match std::fs::symlink_metadata(path) {
         Ok(_) if crate::sys::junction::is_junction(path) => {
             if let Err(e) = crate::sys::junction::remove(path) {
