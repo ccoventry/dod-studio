@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deleteNotes, isRendered, stayingNotes, takesToDelete } from './clip_takes.js';
+import { areAllForBlender, deleteNotes, isRendered, stayingNotes, takesToDelete } from './clip_takes.js';
 import { jobsByTake } from './clips_page_logic.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { recordTake } from './take_index.js';
@@ -26,15 +26,24 @@ describe('the takes a delete can move', () => {
 });
 
 describe('the takes a delete leaves', () => {
-  const said = (keys, jobs) => stayingNotes(keys, takesToDelete([clip(1, keys)], { byTake: jobsByTake(jobs), jobs }).folders, { byTake: jobsByTake(jobs) });
+  const takeIndex = {};
+  recordTake(takeIndex, 'agr', [1], { captured_at: 1, capture_mode: 'agr' });
+  const said = (keys, jobs) => {
+    const byTake = jobsByTake(jobs);
+    return stayingNotes(keys, takesToDelete([clip(1, keys)], { byTake, jobs }).folders, { byTake, takeIndex });
+  };
 
   it('are named with why, and none when all go', () => {
-    expect(said(['a', 'b'], [job('a', 'Finished'), job('b', 'Queued')])).toEqual([]);
-    expect(said(['a', 'b'], [job('a', 'Finished')])).toEqual([
-      "1 more take on the disk stays, as Studio hasn't scanned it. To delete it too, cancel and press Scan for Takes first, under ⋯ at the top.",
-    ]);
-    expect(said(['a', 'b', 'c'], [job('a', 'Finished')])).toEqual([S.unscannedStay(2)]);
-    expect(said(['a', 'b', 'c'], [job('a', 'Finished'), job('b', 'Rendering')])).toEqual([S.unscannedStay(1), '1 more take stays, as it is rendering.']);
+    const jobs = [job('a', 'Finished'), job('b', 'Rendering')];
+    expect(said(['a', 'c'], [job('a', 'Finished'), job('c', 'Queued')])).toEqual([]);
+    expect(said(['a', 'c'], jobs)).toEqual(["1 more take on the disk stays, as it isn't in the render list. Scan for Takes, under ⋯ at the top, may find it."]);
+    expect(said(['a', 'b', 'c', 'd'], jobs)).toEqual(['1 more take stays, as it is rendering.', S.unlistedStay(2)]);
+  });
+
+  it('a scan is not offered for one made for Blender, which it never lists', () => {
+    expect(said(['a', 'agr'], [job('a', 'Finished')])).toEqual(["1 more take stays, as it was made for Blender, which Studio doesn't delete."]);
+    expect(areAllForBlender(['agr'], takeIndex)).toBe(true);
+    expect(areAllForBlender(['agr', 'a'], takeIndex)).toBe(false);
   });
 });
 

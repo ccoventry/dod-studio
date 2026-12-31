@@ -6,6 +6,7 @@
 import { counted, plural } from '../plural.js';
 
 const clipCount = (n) => counted(n, 'clip', 'clips');
+const moreTakes = (n) => counted(n, 'more take', 'more takes');
 
 const RENDER_LIST = 'Render list';
 
@@ -149,9 +150,11 @@ export const CLIPS_PAGE_STRINGS = {
       const list = [...names, ...(more ? [`${more} more`] : [])].join(', ');
       return `${plural(n, 'Another clip loses its', `${n} other clips lose their`)} take too${names.length ? `: ${list}` : ''}.`;
     },
-    // In the question for a clip's older takes: those on the disk that it can't move.
-    unscannedStay: (n) => `${counted(n, 'more take', 'more takes')} on the disk ${plural(n, 'stays', 'stay')}, as Studio hasn't scanned ${plural(n, 'it', 'them')}. To delete ${plural(n, 'it', 'them')} too, cancel and press Scan for Takes first, under ⋯ at the top.`,
-    renderingStay: (n) => `${counted(n, 'more take', 'more takes')} ${plural(n, 'stays, as it is', 'stay, as they are')} rendering.`,
+    // In the question for a clip's older takes: those on the disk that stay.
+    renderingStay: (n) => `${moreTakes(n)} ${plural(n, 'stays, as it is', 'stay, as they are')} rendering.`,
+    blenderStay: (n) => `${moreTakes(n)} ${plural(n, 'stays, as it was', 'stay, as they were')} made for Blender, which Studio doesn't delete.`,
+    unlistedStay: (n) => `${moreTakes(n)} on the disk ${plural(n, "stays, as it isn't", "stay, as they aren't")} in the render list. Scan for Takes, under ⋯ at the top, may find ${plural(n, 'it', 'them')}.`,
+    BLENDER_NOT_DELETED: "Made for Blender, which Studio doesn't delete. Open take folder shows where it is.",
     // Under an open clip
     REVIEW: 'Review',
     STATUS: 'Status',

@@ -792,7 +792,7 @@ test('Delete on the older takes\' line says which of them stays while the render
   await sendJobs(page, [older(7)]);
   await remove.click();
   await expect(question).toContainText('H:/captures/session_0/take0007');
-  await expect(question).toContainText("1 more take on the disk stays, as Studio hasn't scanned it.");
+  await expect(question).toContainText("1 more take on the disk stays, as it isn't in the render list.");
   await question.locator('#themed-confirm-cancel-btn').click();
   await sendJobs(page, [older(7), older(1)]);
   await remove.click();
@@ -815,6 +815,30 @@ test('a clip looks for its takes again each time it is opened', async ({ page })
   await arrow(clip).click();
   await expect(first).toHaveText('take0007');
   await expect(foldedLine(page)).toHaveText('2 other takes, all moved or deleted');
+});
+
+test('a clip that a filter took away while it was open looks for its takes again when Demos opens it', async ({ page }) => {
+  await bootClips(page, { project: makeProject(makeDemos(), makeOlderTakes()), gone: ['H:/captures/session_0/take0001'] });
+  const clip = inTheWindow(page);
+  const first = page.locator('.clip-takes-take').first().locator('.clip-takes-name').first();
+  const toPage = (name) => page.locator(`.shell-item[data-page="${name}"]`).click();
+  // Its demo is the open one on Demos from here on.
+  await arrow(clip).click();
+  await clip.getByRole('button', { name: 'Show in Demos' }).click();
+  await toPage('clips');
+  await arrow(clip).click();
+  await expect(first).toHaveText('take0003');
+  await page.locator('.clips-search').fill('avalanche_opening');
+  await expect(rows(page)).toHaveCount(1);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.take_capture_states = ({ takeFolders }) => takeFolders.map((folder) => ({ exists: folder.endsWith('take0007'), renders: [] }));
+  });
+  await toPage('demos');
+  const line = page.locator('#detail-streaks-list .highlights-item').filter({ hasText: 'Through the window' });
+  await line.locator('.highlights-arrow').click();
+  await line.getByRole('button', { name: 'Open in Clips' }).click();
+  await expect(page.locator('.clip-is-open')).toBeVisible();
+  await expect(first).toHaveText('take0007');
 });
 
 test('each take has its own Render, which says what it does', async ({ page }) => {

@@ -49,7 +49,7 @@ export function confirmContent(sizes, formatSize, queued = 0, notes = []) {
   const n = sizes.length;
   const total = formatSize(totalBytes(sizes));
   const footer = [
-    ...notes, ...(queued > 0 ? [STRINGS.RENDER.deleteTakeQueuedNote(queued)] : []), STRINGS.RENDER.DELETE_TAKE_CONFIRM_FOOTER,
+    ...(queued > 0 ? [STRINGS.RENDER.deleteTakeQueuedNote(queued)] : []), ...notes, STRINGS.RENDER.DELETE_TAKE_CONFIRM_FOOTER,
   ].join(' ');
   return {
     title: STRINGS.RENDER.deleteTakeConfirmTitle(n),

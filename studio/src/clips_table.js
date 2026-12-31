@@ -111,7 +111,12 @@ export function createClipsTable(list, { details, same, onOpen, onTick, onAction
   function draw(clips, viewOf) {
     redraw = () => draw(clips, viewOf);
     const next = new Map(clips.map((clip) => [clip.streak, drawOne(clip, viewOf(clip))]));
-    drawn.forEach((entry, streak) => { if (!next.has(streak)) entry.item.remove(); });
+    drawn.forEach((entry, streak) => {
+      if (next.has(streak)) return;
+      entry.item.remove();
+      // Its details too: they are how the next draw knows that it was closed.
+      entry.item.children[1]?.remove();
+    });
     // In place unless the order changed: a moved row loses its focus and its hover.
     keepFocus(() => {
       let at = 0;

@@ -2,7 +2,7 @@
 // Which takes the new look's Clips page deletes and what its question has to say of
 // them, and which clips count as rendered for its Tick menu, with no DOM.
 
-import { clipStatus } from './clips_page_logic.js';
+import { clipStatus, isBlenderTake } from './clips_page_logic.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { renderingTakeFolders } from './take_delete.js';
@@ -29,15 +29,23 @@ export function takesToDelete(clips, { byTake, jobs }) {
   return { folders, rendering: folders.length < listed.size };
 }
 
+/** Whether none of the takes `keys` can ever be deleted here: no scan lists one for Blender. */
+export const areAllForBlender = (keys, takeIndex) => keys.every((key) => isBlenderTake(takeIndex, { key }));
+
 /**
  * What a delete of the takes `keys`, all on the disk, says of those not in `folders`,
- * the ones it moves: the render list doesn't have them yet, or they render.
+ * the ones it moves: the render list doesn't have them, or they render.
  */
-export function stayingNotes(keys, folders, { byTake }) {
-  const listed = keys.map((key) => foldersOf(byTake.get(key) ?? []));
-  const unscanned = listed.filter((own) => !own.length).length;
-  const rendering = listed.filter((own) => own.length && !own.some((folder) => folders.includes(folder))).length;
-  return [unscanned && S.unscannedStay(unscanned), rendering && S.renderingStay(rendering)].filter(Boolean);
+export function stayingNotes(keys, folders, { byTake, takeIndex }) {
+  const listed = (key) => foldersOf(byTake.get(key) ?? []);
+  const unlisted = keys.filter((key) => !listed(key).length);
+  const forBlender = unlisted.filter((key) => isBlenderTake(takeIndex, { key })).length;
+  const rendering = keys.filter((key) => listed(key).length && !listed(key).some((folder) => folders.includes(folder))).length;
+  return [
+    rendering && S.renderingStay(rendering),
+    forBlender && S.blenderStay(forBlender),
+    unlisted.length > forBlender && S.unlistedStay(unlisted.length - forBlender),
+  ].filter(Boolean);
 }
 
 /**

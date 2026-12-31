@@ -63,7 +63,7 @@ function takesOf(demos) {
 }
 
 /** Older takes of the clip that has take0003 (new-clips-page.spec.js's): one with two
- *  videos, the last of them lost, and one whose folder is deleted. */
+ *  videos, the last of them lost, and one whose folder is gone. */
 export function makeOlderTakes(demos = makeDemos()) {
   const { uid: clip } = takesOf(demos).find(({ key }) => key === 'session_1/take0003');
   const of = (n, more) => ({ key: `session_0/take${n}`, uid: clip, folder: `H:/captures/session_0/take${n}`, ...more });

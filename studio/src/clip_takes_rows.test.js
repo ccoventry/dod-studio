@@ -56,7 +56,7 @@ describe('a take', () => {
     [{ exists: false, renders: [] }, undefined, null].forEach((state) => expect(takeOf(lineOf(TAKE, state)).action).toBe(null));
   });
 
-  it('that was deleted, or that nothing was found out of, says so and has no folder to open', () => {
+  it('that is gone from its place, or that nothing was found out of, says so and has no folder to open', () => {
     expect(takeOf(lineOf(TAKE, { exists: false, renders: [] }))).toMatchObject({ status: 'Moved or deleted', gone: true, folder: null });
     expect(takeOf(lineOf(TAKE, undefined))).toMatchObject({ status: 'Checking…', gone: false, folder: null });
     expect(takeOf(lineOf(TAKE, null))).toMatchObject({ status: 'Not checked', folder: null });

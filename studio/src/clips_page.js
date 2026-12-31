@@ -31,7 +31,7 @@ import { createClipsTable } from './clips_table.js';
 import { buildClipsTickBar } from './clips_tick_bar.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates, takeFolderSizes } from './ipc_bridge.js';
-import { deleteNotes, stayingNotes, takesToDelete } from './clip_takes.js';
+import { areAllForBlender, deleteNotes, stayingNotes, takesToDelete } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
 import { createOpenHint } from './open_hint.js';
 import { watchRenderStarts } from './render_queue.js';
@@ -306,12 +306,12 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     // Looked at again however it ended: one that failed part way says no take is deleted.
     const run = async () => {
       const clip = source.all().filter(({ streak }) => streak === parts.rows.openStreak());
-      await deleteTakes(folders, [
-        ...stayingNotes(keys, folders, { byTake }), ...deleteNotes(clip, folders, { jobs, takeIndex: getTakeIndex(), all: source.all() }),
-      ]);
+      const takeIndex = getTakeIndex();
+      await deleteTakes(folders, [...deleteNotes(clip, folders, { jobs, takeIndex, all: source.all() }), ...stayingNotes(keys, folders, { byTake, takeIndex })]);
       lookAgain();
     };
-    return { off: folders.length ? '' : (rendering ? S.TAKE_IN_RENDER : S.NEEDS_SCAN), run };
+    const never = areAllForBlender(keys, getTakeIndex()) ? S.BLENDER_NOT_DELETED : S.NEEDS_SCAN;
+    return { off: folders.length ? '' : (rendering ? S.TAKE_IN_RENDER : never), run };
   }
 
   function showInDemos({ demo }) {
