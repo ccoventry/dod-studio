@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::patch::ObsConfig;
 
-use super::borrowed::give_back_leftovers;
+use super::borrowed::{give_back_leftovers, in_use};
 use super::client::{ObsClient, ObsError};
 use super::session::{STREAM_FOLDER, TAKE_FOLDER, fold_into_take};
 
@@ -33,7 +33,8 @@ pub struct OrphanReport {
     pub recording: bool,
     /// Where it is writing.
     pub directory: String,
-    /// Whether that folder is one of ours — see `looks_like_ours`.
+    /// Whether it is a recording a Studio that is gone left behind: into a
+    /// folder of ours (`looks_like_ours`), with no Studio using this OBS now.
     pub ours: bool,
 }
 
@@ -68,6 +69,10 @@ fn looks_like_ours(dir: &Path) -> bool {
 /// Asks OBS whether it is still recording one of our takes. When it isn't
 /// recording, puts back what a Studio that was killed left changed in OBS
 /// (`borrowed`); changes nothing otherwise.
+///
+/// While a Studio captures, its loan has this OBS and the recording is its
+/// clip, not a leftover: a second window mustn't offer to stop it. The loan's
+/// lock goes with a Studio that was killed, so its recording is still found.
 pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
     let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
     let recording = client.is_recording()?;
@@ -80,7 +85,7 @@ pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
         });
     }
     let directory = client.record_directory()?;
-    let ours = looks_like_ours(Path::new(&directory));
+    let ours = looks_like_ours(Path::new(&directory)) && !in_use(&cfg.address());
     Ok(OrphanReport {
         recording,
         directory,
@@ -93,7 +98,7 @@ pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
 ///
 /// Refuses anything that does not pass `looks_like_ours`, so a user who
 /// happened to be recording something of their own when they opened dod-studio
-/// keeps their recording.
+/// keeps their recording, and anything a Studio is recording now ([`check`]).
 pub fn recover(cfg: &ObsConfig) -> Result<Option<PathBuf>, ObsError> {
     let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
     if !client.is_recording()? {
@@ -110,6 +115,9 @@ pub fn recover(cfg: &ObsConfig) -> Result<Option<PathBuf>, ObsError> {
             ),
         });
     }
+    if in_use(&cfg.address()) {
+        return Err(ObsError::InUse);
+    }
     let path = client.stop_record()?;
     let video = fold_into_take(Path::new(&path), &dest).map_err(|detail| ObsError::Request {
         request: "StopRecord".into(),
@@ -122,7 +130,75 @@ pub fn recover(cfg: &ObsConfig) -> Result<Option<PathBuf>, ObsError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
+
+    use super::super::Loan;
+    use super::super::borrowed::remove_files;
+    use super::super::fake_obs::{FakeObs, Reply, serve};
     use super::*;
+    use crate::test_support::Scratch;
+
+    /// An OBS that records `video.mkv` into `dest`, a take folder of ours,
+    /// until it is told to stop.
+    fn recording_into(dest: &Path) -> (FakeObs, ObsConfig) {
+        std::fs::create_dir_all(dest).unwrap();
+        let file = dest.join("2026-01-01 12-00-00.mkv");
+        std::fs::write(&file, b"video").unwrap();
+        let recording = Arc::new(Mutex::new(true));
+        let dest = dest.to_path_buf();
+        let fake = serve(move |kind, _| match kind {
+            "GetVersion" => Reply::ok(json!({
+                "obsVersion": "30.0.0",
+                "obsWebSocketVersion": "5.4.0",
+                "availableRequests": super::super::client::REQUIRED_REQUESTS,
+            })),
+            "GetRecordStatus" => Reply::ok(json!({ "outputActive": *recording.lock().unwrap() })),
+            "GetRecordDirectory" => Reply::ok(json!({ "recordDirectory": dest })),
+            "StopRecord" => {
+                *recording.lock().unwrap() = false;
+                Reply::ok(json!({ "outputPath": file }))
+                    .then_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED")
+            }
+            _ => Reply::ok(json!({})),
+        });
+        remove_files(&fake.url);
+        let (host, port) = fake
+            .url
+            .trim_start_matches("ws://")
+            .rsplit_once(':')
+            .unwrap();
+        let config = ObsConfig {
+            host: host.into(),
+            port: port.parse().unwrap(),
+            ..ObsConfig::default()
+        };
+        (fake, config)
+    }
+
+    /// While the Studio that captures has this OBS, a second window leaves its
+    /// recording alone; once that Studio is gone, however it went, the same
+    /// recording is offered and stopped.
+    #[test]
+    fn a_recording_another_studio_is_making_is_not_a_leftover() {
+        let root = Scratch::new("obs_recover_second_studio");
+        let dest = root.path().join("chain_01_b0").join("take0000").join("all");
+        let (fake, config) = recording_into(&dest);
+
+        let first_studio = Loan::take(&config.address(), "").expect("no one has this OBS");
+        let found = check(&config).unwrap();
+        assert!(found.recording && !found.ours, "{found:?}");
+        assert!(matches!(recover(&config), Err(ObsError::InUse)));
+        assert_eq!(fake.sent("StopRecord"), 0);
+
+        drop(first_studio);
+        assert!(check(&config).unwrap().ours);
+        let video = recover(&config).unwrap().expect("the video is kept");
+        assert!(video.is_file(), "{}", video.display());
+        assert_eq!(fake.sent("StopRecord"), 1);
+        remove_files(&fake.url);
+    }
 
     /// The shape `begin_block` writes, and the only one recovery acts on.
     #[test]

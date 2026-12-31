@@ -298,6 +298,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: true,
+            frozen_ms: None,
             started_late_ms: Some(120),
             salvaged: false,
             not_recorded: false,
@@ -313,6 +314,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: Some(120),
             salvaged: false,
             not_recorded: false,
@@ -368,6 +370,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         &block,
         ObsTakeState {
             recording: true,
+            frozen_ms: None,
             started_late_ms: None,
             salvaged: false,
             not_recorded: false,
@@ -409,6 +412,7 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: Some(80),
             salvaged: true,
             not_recorded: false,
@@ -463,6 +467,7 @@ fn the_state_says_recording_until_the_stop_answers() {
         &block,
         ObsTakeState {
             recording: true,
+            frozen_ms: None,
             started_late_ms: None,
             salvaged: false,
             not_recorded: false,
@@ -494,6 +499,7 @@ fn the_state_says_recording_until_the_stop_answers() {
         take_state::read(&block),
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: None,
             salvaged: true,
             not_recorded: false,

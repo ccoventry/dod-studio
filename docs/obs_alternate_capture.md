@@ -756,7 +756,9 @@ panic runs no destructor, and a force-quit or a power cut runs nothing at all. F
 process all three are the same event: dod-studio is gone and OBS is still recording. So the recovery
 is on the way *back in* — `obs::recover` asks OBS at start-up whether it is recording into a folder
 shaped like `<take>/take0000/all`, which is a path only this app produces, and offers to stop it and
-fold the file. Anything else is somebody's own recording and is left alone.
+fold the file. Anything else is somebody's own recording and is left alone, and so is a clip that
+another DoD Studio window is capturing now: its hold on OBS (`obs::borrowed`) tells, and ends with it
+however it ended.
 
 That folded take is not the clip as planned: nobody stopped it at the clip's end. So the session
 writes `dodstudio_obs_take.json` into the block folder while OBS records (`obs::take_state`), and
@@ -791,6 +793,9 @@ Two smaller ones found on the way:
   then succeeds and its state file reads whole. Only the batch's markers show the clip never
   reached its `STOP_RECORD`, so the take check (`clip_verdicts::mark_cut_short`, a caught-up
   batch's too) writes `cut_by_batch_end` into the take's state once it has found the clip.
+- **A game freeze is kept there too.** OBS records the still window (#2388), and only the batch hears
+  of it, so its end writes the longest freeze into the take's state (`frozen_ms`). The take is still
+  whole; the Render tab's take checks then blame a still picture on the freeze, not on the demo.
 - **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
   cut by the batch's end, salvaged, or still `recording`) with a **Partial** mark and the reason
   (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take

@@ -128,6 +128,7 @@ mod tests {
     fn salvaged(started_late_ms: Option<u64>) -> Option<ObsTakeState> {
         Some(ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms,
             salvaged: true,
             not_recorded: false,

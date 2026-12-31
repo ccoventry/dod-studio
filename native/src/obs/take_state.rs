@@ -13,6 +13,9 @@
 //!   it closed mid-clip, and the take is not the clip as planned.
 //! - **started late**, kept after the stop: the take is missing the clip's
 //!   opening.
+//! - **frozen**: the game froze while OBS recorded the clip, so its video
+//!   holds a still picture that long ([`frozen_ms`](ObsTakeState::frozen_ms)):
+//!   the clip itself is whole.
 //! - **salvaged**: OBS's `StopRecord` failed at the clip's end (its
 //!   recording had already ended, or the connection dropped), and the take
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
@@ -37,11 +40,21 @@ use std::time::{Duration, Instant};
 /// `take_meta::is_metadata`, so it never counts as captured output.
 pub const FILE: &str = "dodstudio_obs_take.json";
 
+/// Where a new [`FILE`] is written before it is renamed over the old one.
+/// Only a crash mid-write leaves one behind, and the next write replaces it.
+pub const FILE_PARTIAL: &str = "dodstudio_obs_take.json.partial";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ObsTakeState {
     /// OBS was recording this clip and Studio had not stopped it yet.
     #[serde(default)]
     pub recording: bool,
+    /// The longest the game drew no frame while OBS recorded this clip, in ms
+    /// (#2388), which the take checks tell from a demo with no camera data
+    /// (`hlcr::take_checks`). The hook's watchdog measures it, so up to about
+    /// a second over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen_ms: Option<u64>,
     /// OBS started recording this many ms after the clip's first frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
@@ -105,6 +118,20 @@ pub fn read_for_take(take_folder: &Path) -> Option<ObsTakeState> {
         .find_map(read)
 }
 
+/// Puts `json` in place as `block_folder`'s state file, whole or not at all: a
+/// crash or a full drive mid-write leaves the old one. Not flushed to the disk
+/// first, unlike the take's own file (`take_record::replace_whole`): the
+/// session writes this as a clip starts and stops, and mustn't wait for a
+/// drive that OBS keeps busy.
+fn replace(block_folder: &Path, json: &[u8]) -> std::io::Result<()> {
+    let partial = block_folder.join(FILE_PARTIAL);
+    std::fs::write(&partial, json)
+        .and_then(|()| std::fs::rename(&partial, block_folder.join(FILE)))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&partial);
+        })
+}
+
 /// Writes `state` into `block_folder`, or removes the file when there is
 /// nothing to say. Best-effort: a recording must never fail over this file,
 /// so a failure is logged and the batch carries on.
@@ -118,9 +145,15 @@ pub fn save(block_folder: &Path, state: ObsTakeState) {
     } else {
         serde_json::to_vec(&state)
             .map_err(std::io::Error::other)
-            .and_then(|json| std::fs::write(&path, json))
+            .and_then(|json| replace(block_folder, &json))
     };
     if let Err(e) = result {
+        if (state.partial().is_some() || state.not_recorded) && !path.exists() {
+            // With no file at all this take would read whole; an empty one
+            // reads as `PartialTake::Unreadable`. Best-effort: the failure
+            // is logged below.
+            let _ = std::fs::File::create(&path);
+        }
         crate::log_markdown(&crate::messages::obs_take_state_not_recorded(
             path.display(),
             e,
@@ -262,6 +295,26 @@ pub fn note_cut_by_batch_end(block_folder: &Path) {
     );
 }
 
+/// Keeps how long the game froze while OBS recorded the take in
+/// `block_folder` (#2388), the longest time for several freezes. Only the
+/// batch hears of a freeze, and the Render tab's take checks only have the
+/// disk. A take that is gone (rendered and deleted during the batch) keeps
+/// nothing, and a file that can't be read stays, as it keeps the take. A write
+/// that fails is logged by [`save`].
+pub fn note_frozen(block_folder: &Path, frozen: Duration) {
+    if !block_folder.is_dir()
+        || matches!(
+            partial_at(block_folder),
+            Some(Some(PartialTake::Unreadable))
+        )
+    {
+        return;
+    }
+    let state = read(block_folder).unwrap_or_default();
+    let frozen_ms = state.frozen_ms.max(Some(frozen.as_millis() as u64));
+    save(block_folder, ObsTakeState { frozen_ms, ..state });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +380,7 @@ mod tests {
             block.path(),
             ObsTakeState {
                 recording: true,
+                frozen_ms: None,
                 started_late_ms: None,
                 salvaged: false,
                 not_recorded: false,
@@ -339,6 +393,7 @@ mod tests {
 
         let late = ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: Some(605),
             salvaged: false,
             not_recorded: false,
@@ -386,6 +441,7 @@ mod tests {
     fn a_take_is_partial_for_one_reason_late_start_first() {
         let state = |recording, late: Option<u64>, salvaged| ObsTakeState {
             recording,
+            frozen_ms: None,
             started_late_ms: late,
             salvaged,
             not_recorded: false,
@@ -524,6 +580,91 @@ mod tests {
         assert_eq!(partial_take(&whole.join("take0000")), None);
     }
 
+    /// A write that fails half way leaves the state as it was: the take a
+    /// late start marked stays marked for that.
+    #[test]
+    fn a_write_that_fails_leaves_the_old_state_whole() {
+        let block = Scratch::new("obs_take_state_write_fails");
+        let late = ObsTakeState {
+            started_late_ms: Some(605),
+            ..ObsTakeState::default()
+        };
+        save(block.path(), late);
+        assert!(!block.path().join(FILE_PARTIAL).exists());
+        // A folder with the partial's name: no file can be written there.
+        std::fs::create_dir(block.path().join(FILE_PARTIAL)).unwrap();
+        let salvaged = ObsTakeState {
+            salvaged: true,
+            ..late
+        };
+        save(block.path(), salvaged);
+        assert_eq!(read(block.path()), Some(late));
+    }
+
+    /// With no older state to keep, a take that isn't whole must not read as
+    /// whole; one that is stays so.
+    #[test]
+    fn a_first_write_that_fails_never_makes_a_partial_take_read_whole() {
+        let recording = ObsTakeState {
+            recording: true,
+            ..ObsTakeState::default()
+        };
+        let not_recorded = ObsTakeState {
+            not_recorded: true,
+            ..ObsTakeState::default()
+        };
+        let frozen = ObsTakeState {
+            frozen_ms: Some(20_000),
+            ..ObsTakeState::default()
+        };
+        let unreadable = Some(PartialTake::Unreadable);
+        for (state, reads) in [
+            (recording, unreadable),
+            (not_recorded, unreadable),
+            (frozen, None),
+        ] {
+            let block = Scratch::new("obs_take_state_first_write_fails");
+            std::fs::create_dir(block.path().join(FILE_PARTIAL)).unwrap();
+            save(block.path(), state);
+            assert_eq!(partial_take(block.path()), reads, "{state:?}");
+        }
+    }
+
+    /// #2388: the take keeps its longest freeze beside what the session
+    /// wrote, and is still whole.
+    #[test]
+    fn a_game_freeze_is_kept_and_the_take_is_still_whole() {
+        let block = Scratch::new("obs_take_state_frozen");
+        for secs in [25, 40, 30] {
+            note_frozen(block.path(), Duration::from_secs(secs));
+        }
+        let state = read(block.path()).unwrap();
+        assert_eq!(state.frozen_ms, Some(40_000));
+        assert_eq!(partial_take(block.path()), None);
+
+        let salvaged = ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        };
+        save(block.path(), salvaged);
+        note_frozen(block.path(), Duration::from_secs(20));
+        let both = ObsTakeState {
+            frozen_ms: Some(20_000),
+            ..salvaged
+        };
+        assert_eq!(read(block.path()), Some(both));
+
+        // One that can't be read keeps the take: not written over.
+        std::fs::write(block.path().join(FILE), b"").unwrap();
+        note_frozen(block.path(), Duration::from_secs(20));
+        assert_eq!(partial_take(block.path()), Some(PartialTake::Unreadable));
+
+        // Rendered and deleted before the batch ended.
+        let gone = block.path().join("gone");
+        note_frozen(&gone, Duration::from_secs(20));
+        assert!(!gone.exists());
+    }
+
     /// Review of #2114: the batch's end writes a salvage it heard of when
     /// the session's own write failed, keeping a late start, once.
     #[test]
@@ -542,6 +683,7 @@ mod tests {
             &late,
             ObsTakeState {
                 recording: true,
+                frozen_ms: None,
                 started_late_ms: Some(605),
                 salvaged: false,
                 not_recorded: false,
@@ -556,6 +698,7 @@ mod tests {
             read(&late),
             Some(ObsTakeState {
                 recording: false,
+                frozen_ms: None,
                 started_late_ms: Some(605),
                 salvaged: true,
                 not_recorded: false,

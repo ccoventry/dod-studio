@@ -36,7 +36,7 @@ export function findingLine(f) {
   let text;
   switch (f?.check) {
     case 'black': text = R.takeCheckBlack(secs, at); break;
-    case 'frozen': text = R.takeCheckFrozen(secs, at); break;
+    case 'frozen': text = R.takeCheckFrozen(secs, at, { gameFroze: f.cause === 'capture' }); break;
     case 'holds': text = R.takeCheckHolds(f.count ?? 0, secs, at); break;
     case 'no_sound': text = R.TAKE_CHECK_NO_SOUND; break;
     case 'silent': text = R.TAKE_CHECK_SILENT; break;

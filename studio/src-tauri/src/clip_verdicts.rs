@@ -376,7 +376,8 @@ fn holds_still_pictures(manifest: &CaptureManifest) -> bool {
 /// Puts each freeze the game came back from on the OBS take recording when
 /// it ended (#2388). Only a captured take is marked: one that isn't already
 /// says why (cut short, started late, salvaged, failed), and a take gets one
-/// reason. A clip held still by two freezes keeps both lengths.
+/// reason. A clip held still by two freezes keeps both lengths. The take's own
+/// state on disk says it either way, for the Render tab's take checks.
 fn mark_frozen(manifest: &CaptureManifest, verified: &mut [VerifiedBlock], freezes: &[ClipFreeze]) {
     if !holds_still_pictures(manifest) {
         return;
@@ -387,6 +388,7 @@ fn mark_frozen(manifest: &CaptureManifest, verified: &mut [VerifiedBlock], freez
         else {
             continue;
         };
+        native::obs::take_state::note_frozen(Path::new(&block.take_folder), freeze.stalled);
         if !block.captured {
             continue;
         }
@@ -885,6 +887,31 @@ mod tests {
         apply(&m, &mut blocks, &evidence);
         assert_eq!(blocks[2].freeze_secs, vec![25.0, 30.0]);
         assert!(blocks[..2].iter().all(|b| b.freeze_secs.is_empty()));
+    }
+
+    /// The Render tab's take checks have only the disk, so the freeze is in
+    /// the take's own state, for a take that isn't captured too.
+    #[test]
+    fn a_freeze_is_kept_with_the_take_it_held_still() {
+        let scratch = crate::test_support::Scratch::new("clip_verdicts_freeze_on_disk");
+        let mut m = freeze_manifest("obs");
+        for block in &mut m.blocks {
+            block.take_folder = scratch.path().join(&block.take_folder);
+            std::fs::create_dir_all(&block.take_folder).unwrap();
+        }
+        let mut blocks = on_disk(&m);
+        blocks[0].captured = false;
+        let evidence = ClipEvidence {
+            freezes: vec![freeze_in_clip(1, 25), freeze_in_clip(2, 40)],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        let kept: Vec<_> = m
+            .blocks
+            .iter()
+            .map(|b| native::obs::take_state::read(&b.take_folder).and_then(|s| s.frozen_ms))
+            .collect();
+        assert_eq!(kept, [Some(25_000), Some(40_000), None]);
     }
 
     /// The markers' count once clip `n` (1-based) of demo 1 has stopped.

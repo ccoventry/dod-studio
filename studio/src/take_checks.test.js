@@ -25,6 +25,16 @@ describe('take checks (#1084)', () => {
     expect(findingLine({ check: 'something_new' })).toBeNull();
   });
 
+  it('says whether the demo or a game freeze held the picture still', () => {
+    const still = { check: 'frozen', warn: true, at_secs: 4, secs: 21 };
+    const demo = findingLine({ ...still, cause: 'demo' });
+    expect(demo.text).toContain('no camera data');
+    expect(demo.cause).toContain('The demo itself');
+    const game = findingLine({ ...still, cause: 'capture' });
+    expect(game.text).toBe("The picture doesn't move for 21.0 s from 4.0 s: the game froze while it was being captured.");
+    expect(game.cause).toBe('Capturing again helps');
+  });
+
   it('says a take far off its planned length is a capture problem, with both frame counts', () => {
     const line = findingLine({ check: 'length', cause: 'capture', warn: true, frames: 1500, planned_frames: 5700, secs: 5 });
     expect(line.text).toContain('1500 frames (5.0 s) but 5700 were planned');

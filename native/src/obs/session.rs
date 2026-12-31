@@ -277,6 +277,7 @@ impl ObsSession {
             &take_folder,
             ObsTakeState {
                 recording: true,
+                frozen_ms: None,
                 started_late_ms: Some(late_ms),
                 salvaged: false,
                 not_recorded: false,
@@ -363,6 +364,7 @@ impl ObsSession {
             &take_folder,
             ObsTakeState {
                 recording: true,
+                frozen_ms: None,
                 started_late_ms: None,
                 salvaged: false,
                 not_recorded: false,
@@ -424,6 +426,7 @@ impl ObsSession {
         // cut-off clip counted whole.
         let stopped = ObsTakeState {
             recording: false,
+            frozen_ms: None,
             started_late_ms: self.active_late_ms.take(),
             salvaged: false,
             not_recorded: false,
