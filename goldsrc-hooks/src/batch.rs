@@ -740,8 +740,8 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             let now = load_now(frames, seen_loading, since.elapsed(), clock.as_ref());
-            if let Some((why, stop)) =
-                load_failed::why_skipped(now, clock.is_some(), crate::fast_load::pace())
+            let read = crate::demo_seek::player_reads(clock.as_ref());
+            if let Some((why, stop)) = load_failed::why_skipped(now, read, crate::fast_load::pace())
             {
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).

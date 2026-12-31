@@ -904,10 +904,8 @@ fn step_loading(
             return;
         }
         LoadNow::NeverStarted => {
-            fail(
-                review,
-                crate::review_load::never_started(clock.is_some()).into(),
-            );
+            let read = crate::demo_seek::player_reads(clock.as_ref());
+            fail(review, crate::review_load::never_started(read).into());
             return;
         }
         LoadNow::TimedOut => {

@@ -852,8 +852,8 @@ fn gap_landing(now: f64, frame_time: f32, frame_seq: u32, sent_seq: u32) -> Opti
 }
 
 /// Jumps the clock over a gap the demo player missed (#893). Only once
-/// `Core.dll` is in: `viewdemo` loads it, and the player's world is null
-/// before.
+/// `Core.dll` is in and the player has a world: a `viewdemo` brings both, and
+/// `demo_directory_reset` can load `Core.dll` for one that then plays nothing.
 fn skip_gap() {
     #[cfg(target_arch = "x86")]
     if let Some((from, to)) = player::skip_gap() {
@@ -912,12 +912,19 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// Whether the hook can read this game's demo player, with `clock` what
+/// [`clock`] just answered: before the session's first demo the player is
+/// there and has no clock yet.
+pub(crate) fn player_reads(clock: Option<&Clock>) -> bool {
+    clock.is_some() || player_object().is_some()
+}
+
 /// The demo player and its engine build, or why none is to be trusted.
 #[cfg(target_arch = "x86")]
 pub(crate) use player::find as player_and_build;
 
 /// The demo player's clock, or `None` with no demo player (or one of a
-/// build this was not checked against).
+/// build this was not checked against), or before its first demo.
 pub fn clock() -> Option<Clock> {
     #[cfg(target_arch = "x86")]
     return player::clock();
