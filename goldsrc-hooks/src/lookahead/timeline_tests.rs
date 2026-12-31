@@ -146,6 +146,12 @@ fn the_summary_counts_crouched_and_prone_ends_alike() {
         summary.contains("2 small-hull pitch-0 run ends"),
         "{summary}"
     );
+    t.pitch_resumes[1].clear();
+    let summary = t.summary();
+    assert!(
+        summary.contains("1 small-hull pitch-0 run end and"),
+        "{summary}"
+    );
 }
 
 #[test]

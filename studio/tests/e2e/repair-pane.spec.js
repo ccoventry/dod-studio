@@ -115,6 +115,29 @@ test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repai
   expect(calls).toBe(1);
 });
 
+// During its split step the backend no longer counts the repair as running.
+test("a row's Repair & Split is known to the rest of Studio until it ends, and waits for one started in the Demo Analyzer", async ({ page }) => {
+  await page.evaluate((found) => {
+    const multi = found.map((d) => ({ ...d, maps: ['dod_anzio', 'dod_pandemic_aim'] }));
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve(multi); });
+    window.__holdRepair();
+  }, found);
+  await find(page);
+  const row = page.locator('#repair-body tr').nth(0);
+  const isKnown = () => page.evaluate(async (path) => (await import('/src/queue_demo_jobs.js')).isRepairedOutside({ path }), ONE);
+  await page.evaluate(async (path) => { window.__endOutside = (await import('/src/queue_demo_jobs.js')).beginOutsideRepair(path); }, ONE);
+  await row.locator('.repair-split-btn').click();
+  await expect(row.locator('.repair-result')).toHaveText('Not started: a repair of this demo is already running.');
+  await page.evaluate(() => window.__endOutside());
+
+  await row.locator('.repair-split-btn').click();
+  await expect.poll(isKnown).toBe(true);
+  await page.waitForFunction(() => typeof window.__finishRepair === 'function');
+  await page.evaluate(() => window.__finishRepair({ verdict: 'refused', written: null, holes: [], seconds_lost: 0, percent_kept: 0, ends_at_last_hole: false, reasons: ['x'] }));
+  await expect(row.locator('.repair-result')).toContainText('Not saved');
+  expect(await isKnown()).toBe(false);
+});
+
 test('Repair Checked repairs only the ticked demos, and says when a repair was not saved', async ({ page }) => {
   await page.evaluate(() => {
     window.__mockInvokeHandlers.repair_demo_cmd = () => ({

@@ -84,7 +84,7 @@ describe('applyCaughtUpBatch', () => {
     const d = demos();
     const takeIndex = {};
     const result = applyCaughtUpBatch(batch(d), d, takeIndex);
-    expect(result).toEqual({ captured: 1, total: 2, marked: 2, markedRendered: 0, noVideo: 0, obsSalvaged: 0, changed: true });
+    expect(result).toEqual({ captured: 1, total: 2, marked: 2, markedRendered: 0, noVideo: 0, wrongSize: 0, obsSalvaged: 0, changed: true });
     expect(d[0].streaks.map((s) => s.status)).toEqual([HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.CAPTURED, undefined]);
     expect(d[1].streaks[0].status).toBeUndefined();
     expect(Object.keys(takeIndex)).toEqual(['session_x/chain_01_b0']);
@@ -170,6 +170,17 @@ describe('createBatchCatchUp', () => {
     expect(io.listen).toHaveBeenCalledWith('batch_catch_up', expect.any(Function));
   });
 
+  it('says why for a clip of another picture size, as an error, and leaves its highlight unmarked', async () => {
+    const d = demos();
+    const caught = batch(d);
+    caught.blocks[1] = { ...caught.blocks[1], wrong_size: { asked: [854, 480], got: [640, 480] } };
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [caught], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[1].streaks[0].status).not.toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 not marked Captured: the game captured another picture size/), 'error');
+  });
+
   it("says why for a take whose FFmpeg never started, as an error, and leaves its highlight unmarked (#2082)", async () => {
     const d = demos();
     const caught = batch(d);
@@ -210,6 +221,38 @@ describe('createBatchCatchUp', () => {
     await c.start();
     expect(d[0].streaks[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
     expect(d.flatMap((demo) => demo.streaks.map((s) => s.selected))).not.toContain(false);
+  });
+
+  // The project marked in its file while it isn't the open one: how many
+  // times the file was written, and what of its highlights is still ticked.
+  async function ticksLeftInFile(extra, { alreadyMarked = false, log = vi.fn() } = {}) {
+    const saved = demos();
+    saved.forEach((demo) => demo.streaks.forEach((s) => { s.selected = true; }));
+    const caught = batch(saved, { project_path: 'C:/projects/match.json', ...extra });
+    const takeIndex = {};
+    if (alreadyMarked) applyCaughtUpBatch(caught, saved, takeIndex);
+    const file = JSON.stringify({ schema: CURRENT_SCHEMA, demos: saved, takeIndex, takeCaptures: capturesToSave(takeIndex) });
+    const io = fakeIo({ readProject: vi.fn(async () => file), log });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.applyBatches([caught]);
+    expect(io.writeProject).toHaveBeenCalledTimes(1);
+    const data = JSON.parse(io.writeProject.mock.calls[0][1]);
+    expect(data.demos[0].streaks[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
+    return data.demos.map((demo) => demo.streaks.map((s) => s.selected));
+  }
+
+  it('unticks the captured highlights in a project file that is not open, and leaves the missing one ticked', async () => {
+    const log = vi.fn();
+    expect(await ticksLeftInFile({}, { log })).toEqual([[false, false, true], [true]]);
+    expect(log).toHaveBeenCalledWith(STRINGS.BATCH_UNTICK.fileLogLine('match.json', 2, 0));
+  });
+
+  it('writes the file for its ticks alone when it already has the marks', async () => {
+    expect(await ticksLeftInFile({}, { alreadyMarked: true })).toEqual([[false, false, true], [true]]);
+  });
+
+  it('leaves the tick of a clip captured alone in the file too', async () => {
+    expect(await ticksLeftInFile({ one_alone: true })).toEqual([[true, true, true], [true]]);
   });
 
   it('keeps keys this build does not know, backing a schema 1 file up first', async () => {

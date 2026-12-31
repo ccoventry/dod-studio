@@ -56,6 +56,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
+use crate::plural::counted;
 
 /// `__MsgFunc_HLTV`: forwards its three arguments with `gHUD` pushed as
 /// `this`, then calls `CHud::MsgFunc_HLTV`.
@@ -315,8 +316,8 @@ pub fn settle_hud_fov() {
 /// One line for `ds_debug_status`.
 pub fn status() -> String {
     format!(
-        "the HUD's FOV put back for a POV demo played as HLTV {} time(s) this session",
-        SETTLED.load(Ordering::Relaxed)
+        "the HUD's FOV put back for a POV demo played as HLTV {} this session",
+        counted(SETTLED.load(Ordering::Relaxed), "time", "times")
     )
 }
 

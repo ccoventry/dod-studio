@@ -55,6 +55,13 @@ describe('untickUids', () => {
     expect(d[1].streaks[0].selected).toBe(false);
     expect(d[0].streaks[1].selected).toBe(true);
   });
+
+  it('unticks a highlight set aside with its demo, too', () => {
+    const d = demos();
+    d[0].setAside = [d[0].streaks.shift()];
+    expect(untickUids(d, [streakUid('a.dem', d[0].setAside[0])])).toBe(1);
+    expect(d[0].setAside[0].selected).toBe(false);
+  });
 });
 
 describe('createBatchUntick', () => {

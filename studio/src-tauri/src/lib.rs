@@ -24,6 +24,7 @@ mod catch_up_forget;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
+mod clip_tally;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
@@ -48,6 +49,7 @@ mod file_replace;
 mod form_history;
 mod game_folder;
 mod game_process_manager;
+mod game_sizes_cmd;
 mod hand_over;
 mod hd_manager;
 mod hlae_release_cmd;
@@ -114,6 +116,7 @@ mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_delete_turn;
 mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
@@ -126,6 +129,7 @@ mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
 mod watch_in_game;
+mod wrong_size_takes;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -370,6 +374,7 @@ pub fn run() {
             steam_state,
             start_steam,
             send_preview_to_running_game,
+            review_manager::review_hook_dll_missing,
             review_manager::start_highlight_review,
             review_manager::stop_highlight_review,
             review_manager::game_review_progress,
@@ -386,6 +391,7 @@ pub fn run() {
             export_space_cmd::capture_pool_room,
             export_space_cmd::capture_folder_drives,
             export_space_cmd::diagnose_capture_output_paths,
+            game_sizes_cmd::game_sizes,
             queue_render_batch,
             start_queued_render,
             cancel_render_job,

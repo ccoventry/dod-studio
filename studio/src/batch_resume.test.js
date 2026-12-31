@@ -56,6 +56,15 @@ describe('applySelectOnly', () => {
     expect(d[1].streaks[0].selected).toBe(true);
   });
 
+  it('leaves a highlight marked Skip unticked, as no batch takes it', () => {
+    const d = demos();
+    const uids = uncapturedUids(batch(d));
+    d[0].streaks[2].curation = 'Skip';
+    expect(applySelectOnly(d, uids)).toBe(1);
+    expect(d[0].streaks[2].selected).toBe(false);
+    expect(d[1].streaks[0].selected).toBe(true);
+  });
+
   it('counts how many of the ids the queue lists', () => {
     const d = demos();
     expect(countListed(d, uncapturedUids(batch(d)))).toBe(2);
@@ -117,7 +126,16 @@ describe('createBatchResume', () => {
     d[0].streaks[1].curation = 'Skip';
     await resume.offer(alone, { captured: 0, total: 1 });
     expect(app.startCapture).toHaveBeenCalledTimes(1);
-    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('Could not find'), 'error');
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('marked Skip'), 'error');
+  });
+
+  it('says so when all that is left is marked Skip, and starts nothing', async () => {
+    const d = demos();
+    const { app, resume } = setup({ queue: d });
+    [d[0].streaks[2], d[1].streaks[0]].forEach((s) => { s.curation = 'Skip'; });
+    await resume.offer(batch(d), result);
+    expect(app.startCapture).not.toHaveBeenCalled();
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('marked Skip'), 'error');
   });
 
   it('waits for a dialog the user has open before asking', async () => {

@@ -37,13 +37,14 @@ export function countListed(demos, uids) {
 /**
  * Ticks exactly the highlights in `demos` whose ids are in `uids` and unticks
  * every other one, in place, so Start Capture Batch captures just those.
- * Returns how many it ticked.
+ * Returns how many it ticked. A Skip highlight stays unticked: no batch takes
+ * it (#44).
  */
 export function applySelectOnly(demos, uids) {
   const wanted = new Set(uids);
   let ticked = 0;
   (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => {
-    streak.selected = wanted.has(streakUid(demo.path, streak));
+    streak.selected = wanted.has(streakUid(demo.path, streak)) && !isSkipped(streak);
     if (streak.selected) ticked += 1;
   }));
   return ticked;
@@ -81,7 +82,9 @@ const defaultIo = {
  *   isCaptureBusy() whether a batch is in its way (both capture_pane.js).
  *   `io` swaps the dialog and toasts out in tests.
  */
-export function createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange, startCapture, isCaptureBusy = () => false, io = defaultIo }) {
+export function createBatchResume({
+  openProject, getSessionPath, getDemos, onSelectionChange, startCapture, isCaptureBusy = () => false, io = defaultIo,
+}) {
   /** The question, or null when there is nothing Studio could resume. */
   function question(batch, result, uids) {
     const S = STRINGS.BATCH_RESUME;
@@ -126,11 +129,11 @@ export function createBatchResume({ openProject, getSessionPath, getDemos, onSel
     if (batch.one_alone) {
       const one = highlightOf(getDemos(), uids[0]);
       if (one && !isSkipped(one)) await startCapture(one);
-      else io.toast(S.NONE_FOUND, 'error');
+      else io.toast(one ? S.ALL_SKIPPED : S.NONE_FOUND, 'error');
       return;
     }
     if (applySelectOnly(getDemos(), uids) === 0) {
-      io.toast(S.NONE_FOUND, 'error');
+      io.toast(countListed(getDemos(), uids) > 0 ? S.ALL_SKIPPED : S.NONE_FOUND, 'error');
       return;
     }
     onSelectionChange();

@@ -53,6 +53,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering}
 
 use crate::hud_sprites::Wrect;
 use crate::player_table::Crosshair;
+use crate::plural::counted;
 
 /// Entity numbers 1..=32, and 0 unused.
 const SLOTS: usize = 33;
@@ -379,8 +380,8 @@ pub fn status_line() -> Option<String> {
     let last = LAST.lock().ok()?.clone();
     (!last.is_empty()).then(|| {
         format!(
-            "player crosshair: {last} ({} draw(s) swapped this session)",
-            SWAPPED.load(Ordering::Relaxed)
+            "player crosshair: {last} ({} swapped this session)",
+            counted(SWAPPED.load(Ordering::Relaxed), "draw", "draws")
         )
     })
 }

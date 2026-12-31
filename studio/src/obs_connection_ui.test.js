@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const obsTestConnection = vi.fn();
 vi.mock('./ipc_bridge.js', async (original) => ({ ...(await original()), obsTestConnection }));
-const { runObsConnectionTest, startObsSetupWarnings } = await import('./obs_connection_ui.js');
+const { runObsConnectionTest, startObsWarnings } = await import('./obs_connection_ui.js');
 const { isObsConnected } = await import('./obs_status.js');
 
 const REPORT = {
@@ -45,9 +45,10 @@ describe('the OBS check', () => {
 });
 
 it("keeps a batch's warning up until it is closed", () => {
-  let handler = null;
+  const handlers = {};
   const toast = vi.fn();
-  startObsSetupWarnings({ listenTo: (_name, h) => { handler = h; }, toast });
-  handler({ payload: 'not back yet' });
+  startObsWarnings({ listenTo: (name, h) => { handlers[name] = h; }, toast });
+  // capture_manager.rs's name for it.
+  handlers.obs_warning({ payload: 'not back yet' });
   expect(toast).toHaveBeenCalledWith('not back yet', 'warning', 0, { sticky: true });
 });

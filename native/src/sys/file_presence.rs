@@ -10,6 +10,17 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+/// What a look at a folder found ([`FilePresence::look_at_folder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderLook {
+    There,
+    /// Deleted or moved: what is around it is there, and it isn't.
+    Gone,
+    /// It may well be there: its drive, network share or a linked folder above it
+    /// isn't connected now, or it couldn't be asked about.
+    OutOfReach,
+}
+
 /// Answers "is it there" for many paths, remembering which drives answered.
 /// Made for one pass over a list: a drive can come back, so it isn't kept.
 #[derive(Default)]
@@ -40,6 +51,28 @@ impl FilePresence {
         self.drives.insert(root.to_path_buf(), answers);
         answers
     }
+
+    /// Whether `folder` is there, told apart from one that only can't be reached now.
+    pub fn look_at_folder(&mut self, folder: &Path) -> FolderLook {
+        if !self.drive_answers(folder) {
+            return FolderLook::OutOfReach;
+        }
+        match std::fs::metadata(folder) {
+            Ok(found) if found.is_dir() => FolderLook::There,
+            Ok(_) => FolderLook::Gone,
+            Err(e) if e.kind() == ErrorKind::NotFound && nearest_opens(folder) => FolderLook::Gone,
+            Err(_) => FolderLook::OutOfReach,
+        }
+    }
+}
+
+/// Whether what is left of the way to `path` leads to a folder. It doesn't when it ends in
+/// a link whose target is missing: a junction or a mounted folder of a drive that is
+/// unplugged, on a drive that is there.
+fn nearest_opens(path: &Path) -> bool {
+    path.ancestors()
+        .find(|above| above.symlink_metadata().is_ok())
+        .is_some_and(Path::is_dir)
 }
 
 /// Whether a drive is there, from what asking for its top folder answered. One
@@ -74,6 +107,45 @@ mod tests {
         let mut presence = FilePresence::new();
         presence.drives.insert(root, false);
         assert!(!presence.is_file(&here), "answered for the whole drive");
+    }
+
+    #[test]
+    fn a_deleted_folder_is_gone_even_with_the_folders_above_it() {
+        let dir = Scratch::new("presence_folders");
+        let take = dir.path().join("session/block/take0000");
+        std::fs::create_dir_all(&take).unwrap();
+        let mut presence = FilePresence::new();
+        assert_eq!(presence.look_at_folder(&take), FolderLook::There);
+        std::fs::remove_dir_all(dir.path().join("session")).unwrap();
+        assert_eq!(presence.look_at_folder(&take), FolderLook::Gone);
+    }
+
+    #[test]
+    fn a_folder_on_a_drive_that_is_not_there_is_out_of_reach() {
+        let dir = Scratch::new("presence_folder_drive");
+        let take = dir.path().join("take0000");
+        let root = take.ancestors().last().unwrap().to_path_buf();
+        let mut presence = FilePresence::new();
+        presence.drives.insert(root, false);
+        assert_eq!(presence.look_at_folder(&take), FolderLook::OutOfReach);
+    }
+
+    #[test]
+    fn a_folder_behind_a_link_to_a_drive_that_went_is_out_of_reach() {
+        let dir = Scratch::new("presence_folder_link");
+        let drive = dir.path().join("drive");
+        let captures = dir.path().join("captures");
+        std::fs::create_dir_all(drive.join("session/take0000")).unwrap();
+        #[cfg(windows)]
+        crate::sys::junction::create(&captures, &drive).unwrap();
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&drive, &captures).unwrap();
+        let take = captures.join("session/take0000");
+        let mut presence = FilePresence::new();
+        assert_eq!(presence.look_at_folder(&take), FolderLook::There);
+        std::fs::rename(&drive, dir.path().join("unplugged")).unwrap();
+        assert_eq!(presence.look_at_folder(&take), FolderLook::OutOfReach);
+        assert_eq!(presence.look_at_folder(&captures), FolderLook::OutOfReach);
     }
 
     #[test]

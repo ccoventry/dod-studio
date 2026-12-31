@@ -72,6 +72,18 @@ test.describe('queue row context menu', () => {
     await expect(page.locator('#result')).toHaveText('removed, 2 left');
   });
 
+  test('the arrows move in the menu and leave the open demo open (part of #2273)', async ({ page }) => {
+    await gotoHarness(page);
+    // The queue takes the arrows only while its tab is the open one.
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<button class="nav-tab-btn active" data-nav="workspace">Studio</button>'));
+    await row(page, 'alpha.dem').click();
+    await row(page, 'alpha.dem').click({ button: 'right' });
+    await page.keyboard.press('ArrowDown');
+    await expect(menu(page).locator('.context-menu-item.active')).toHaveCount(1);
+    await expect(row(page, 'alpha.dem')).toHaveClass(/table-row-selected/);
+    expect(await page.evaluate(() => window.__selected)).toBe('alpha.dem');
+  });
+
   test('Launch Preview selects the clicked row first, then presses the existing button', async ({ page }) => {
     await gotoHarness(page);
     await row(page, 'bravo.dem').click({ button: 'right' });

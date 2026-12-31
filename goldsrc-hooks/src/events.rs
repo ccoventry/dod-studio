@@ -32,16 +32,16 @@
 //! tag, so a marker parser ignores it and a logger can note it.
 //!
 //! Same access rules as the inbound pipe (`remote.rs`): no remote clients,
-//! the default security descriptor, and one instance kept for the game's
-//! life, never shared with a pipe something else made first (#2265). On by
-//! default;
-//! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
+//! only this user and SYSTEM may open it (`pipe_security`, #2161), and one
+//! instance kept for the game's life, never shared with a pipe something else
+//! made first (#2265). On by default; `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
 use crate::cmd_list::{self, call_real, wrap};
+use crate::plural::counted;
 
 /// Whether to serve the pipe at all -- `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -57,8 +57,9 @@ pub(crate) const TAG: &str = "[dod-studio]";
 )]
 pub const HELLO: &str = "dodstudio-hooks events 1";
 
-/// Lines queued and not yet written. A batch echoes a few per clip plus a
-/// breadcrumb every 5000 frames, so this is days of markers.
+/// Lines queued and not yet written. A batch echoes a few per clip; one that
+/// plays patched demos also a breadcrumb every 5000 frames and two a second
+/// inside a clip, so this is over half an hour of recorded clips.
 const MAX_PENDING: usize = 4096;
 
 static PENDING: AtomicUsize = AtomicUsize::new(0);
@@ -226,13 +227,13 @@ pub fn pipe_in_use() -> bool {
 pub fn status_line() -> Option<String> {
     WRAPPED.load(Ordering::Relaxed).then(|| {
         format!(
-            "events pipe: {}, {} line(s) waiting",
+            "events pipe: {}, {} waiting",
             if server::CONNECTED.load(Ordering::Relaxed) {
                 "Studio connected"
             } else {
                 "no reader"
             },
-            PENDING.load(Ordering::Relaxed)
+            counted(PENDING.load(Ordering::Relaxed), "line", "lines")
         )
     })
 }
@@ -295,17 +296,17 @@ mod server {
             }
         }
 
-        /// The pipe's one instance, with the default security descriptor,
-        /// or `INVALID_HANDLE_VALUE`, also when anything else made the name
-        /// first: then nothing is served rather than shared
+        /// The pipe's one instance, open to `security`'s accounts on this PC
+        /// only, or `INVALID_HANDLE_VALUE`, also when anything else made the
+        /// name first: then nothing is served rather than shared
         /// ([`crate::pipe_server::make_one_instance`]).
-        pub fn make_pipe(name: &str) -> HANDLE {
+        pub fn make_pipe(name: &str, security: &crate::pipe_security::OwnerOnly) -> HANDLE {
             crate::pipe_server::make_one_instance(&crate::pipe_server::OneInstance {
                 name,
                 access: PIPE_ACCESS_OUTBOUND,
                 out_buffer_bytes: 64 * 1024,
                 in_buffer_bytes: 0,
-                security: None,
+                security: Some(security),
             })
         }
 
@@ -316,8 +317,23 @@ mod server {
         /// make, and the hook's next create would fail (#2265).
         pub fn serve(receiver: Receiver<String>) {
             let name = events_pipe_name(unsafe { GetCurrentProcessId() });
-            unsafe { crate::debug::report(&format!("events: serving {name} (#434)")) };
-            let pipe = make_pipe(&name);
+            // Only this user and SYSTEM may open it: the default descriptor
+            // lets any account on the PC read the markers, or take the one
+            // connection and blind Studio's batch tracking (#2161).
+            let Some(security) = crate::pipe_security::OwnerOnly::new() else {
+                UNSERVED.store(true, Ordering::Relaxed);
+                unsafe {
+                    crate::debug::report(&format!(
+                        "events: could not limit {name} to this user (error {}); not served, Studio reads qconsole.log instead",
+                        GetLastError()
+                    ))
+                };
+                return;
+            };
+            unsafe {
+                crate::debug::report(&format!("events: serving {name}, this user only (#434)"))
+            };
+            let pipe = make_pipe(&name, &security);
             if pipe == INVALID_HANDLE_VALUE {
                 UNSERVED.store(true, Ordering::Relaxed);
                 unsafe {
@@ -409,6 +425,7 @@ mod tests {
     #[test]
     fn readers_get_everything_once_and_the_next_one_gets_in_at_once() {
         use std::io::BufRead;
+        use std::os::windows::io::AsRawHandle;
         use std::time::{Duration, Instant};
         let (sender, receiver) = channel::<String>();
         let send = |line: &str| {
@@ -433,6 +450,9 @@ mod tests {
             }
         };
         let (pipe, _) = open(Duration::from_secs(5));
+        // Only this user and SYSTEM may open it (#2161).
+        let entries = crate::pipe_security::testing::entries_of_handle(pipe.as_raw_handle());
+        assert_eq!(entries.map(|e| e.len()), Some(2), "the user and SYSTEM");
         let mut lines = std::io::BufReader::new(pipe).lines();
         assert_eq!(lines.next().unwrap().unwrap(), HELLO);
         assert_eq!(
@@ -478,13 +498,14 @@ mod tests {
     fn a_pipe_name_already_taken_is_not_served() {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        let security = crate::pipe_security::OwnerOnly::new().expect("a descriptor");
         let name = format!("{}-taken-test", events_pipe_name(std::process::id()));
         let squatter =
             crate::pipe_squatter::take(&name, PIPE_ACCESS_OUTBOUND).expect("the name is free");
-        assert_eq!(server::make_pipe(&name), INVALID_HANDLE_VALUE);
+        assert_eq!(server::make_pipe(&name, &security), INVALID_HANDLE_VALUE);
         drop(squatter);
         // The control: with the name free, ours is made.
-        let ours = server::make_pipe(&name);
+        let ours = server::make_pipe(&name, &security);
         assert_ne!(ours, INVALID_HANDLE_VALUE);
         // Safety: the test's own handle, done with.
         unsafe { CloseHandle(ours) };

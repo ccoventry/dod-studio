@@ -6,7 +6,7 @@ updates:
   - package-ecosystem: github-actions
     # The composite actions hold SHA pins too; "/" alone may not reach them.
     directories: ["/", "/.github/actions/*"]
-    # Every PR targets dev (CLAUDE.md); main only takes dev releases.
+    # Every PR targets dev (CLAUDE.md); main only takes releases.
     target-branch: dev
     schedule:
       interval: monthly

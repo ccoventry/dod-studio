@@ -24,8 +24,8 @@
 // to give those clips up (catch_up_forget.js), and stays until it is answered
 // or closed.
 //
-// A batch that is caught up on in the open queue also has its captured
-// highlights unticked there (batch_untick.js), as at the end of a watched one.
+// Where its captured highlights are marked, in the open queue or in the file,
+// they are also unticked (batch_untick.js), as at the end of a watched one.
 //
 // The new look shows the wait for the game and what came of the batch as it does a
 // watched one's: onGameWait() for its Clips page, batch_results.js for its Last Batch.
@@ -42,7 +42,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
-import { createBatchUntick } from './batch_untick.js';
+import { createBatchUntick, untickCaptured } from './batch_untick.js';
 import { createForgetClips } from './catch_up_forget.js';
 import { batchCaughtUp } from './batch_results.js';
 import { allHighlights } from './set_aside.js';
@@ -186,14 +186,17 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const captured = (batch?.blocks || []).filter((b) => b.captured).length;
   // Direct-to-video takes whose FFmpeg never started (#2082).
   const noVideo = (batch?.blocks || []).filter((b) => b.no_video && !b.captured).length;
+  // Clips of another picture size than asked for (wrong_size_takes.rs).
+  const wrongSize = (batch?.blocks || []).filter((b) => b.wrong_size && !b.captured).length;
   // OBS takes salvaged after OBS's stop failed (#2066).
   const obsSalvaged = (batch?.blocks || []).filter((b) => b.obs_salvaged && !b.captured).length;
-  return { captured, total, marked, markedRendered, noVideo, obsSalvaged, changed: changed || marked > 0 };
+  return { captured, total, marked, markedRendered, noVideo, wrongSize, obsSalvaged, changed: changed || marked > 0 };
 }
 
-/** A take with no video is a set-up fault to fix (#2082): an error. */
+/** A take with no video (#2082) or of the wrong size is a set-up fault to fix:
+ *  an error. */
 function toastKind(batch, result) {
-  if (result.noVideo > 0 || result.obsSalvaged > 0) return 'error';
+  if (result.noVideo > 0 || result.wrongSize > 0 || result.obsSalvaged > 0) return 'error';
   return result.captured < result.total || batch.unchecked > 0 ? 'info' : 'success';
 }
 
@@ -203,6 +206,7 @@ function caughtUpText(batch, result) {
   const { unchecked = 0, others_checked: othersChecked } = batch;
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
+    + (result.wrongSize > 0 ? S.wrongSize(result.wrongSize) : '')
     + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
     + (othersChecked ? S.OTHERS_CHECKED : '')
     + (unchecked > 0 ? S.someNotChecked(unchecked) : '');
@@ -256,12 +260,16 @@ export function createBatchCatchUp({
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
+      // One captured alone was not taken for its tick.
+      const ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
+      if (ticks?.unticked > 0) result.changed = true;
       if (!result.changed) {
         return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
         { read: io.readProject, write: io.writeProject, exists: io.exists });
+      if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
       const summary = await updateSummary(data.demos, data.takeIndex);

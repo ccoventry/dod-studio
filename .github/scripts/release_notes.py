@@ -12,8 +12,8 @@ What it does:
    (all of them, not just first-parent, so a stable release on `main` reaches
    the PRs that landed on `dev`, and a PR merged into another PR's branch is
    counted too), plus squash merges (`... (#N)`) on the target's first-parent
-   history. Release plumbing PRs (`dev` -> `main` cutovers, `main` -> `dev`
-   syncs) are left out.
+   history. Release plumbing PRs (one trunk into another: `release/X.Y.Z` ->
+   `main`, or an older `dev` -> `main`) are left out.
 2. Fetches each PR's title, body and labels with `gh api graphql` (the `gh`
    CLI reads GH_TOKEN in CI and the logged-in account locally).
 3. Takes the first `Release note:` line of each body (case-insensitive;
@@ -26,7 +26,8 @@ What it does:
    notes of the PRs it renames or changes, so the release never names a
    feature that no longer exists. Every drop is logged to stderr.
 5. Prints Markdown: an optional hand-written summary, the grouped notes, a
-   collapsed list of every merged PR, and a compare link.
+   collapsed list of every merged PR, and a compare link. Notes too long for a
+   GitHub release leave that list out; if they still are, the script fails.
 
 New since the previous experimental build (`--since-experimental`, the
 experimental workflow only): the notes of the PRs merged after the commit the
@@ -62,6 +63,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -156,6 +158,12 @@ def classify(note: str, labels: list[str] | None = None) -> tuple[str, str]:
     return "Changed", note
 
 
+def _has_note(pr: PullRequest) -> bool:
+    """Whether the PR adds a line to the notes; `Changed: none` adds none."""
+    note = extract_release_note(pr.body)
+    return note is not None and classify(note)[1] != ""
+
+
 def group_notes(prs: list[PullRequest]) -> dict[str, list[tuple[str, int]]]:
     """{group: [(note, pr number)]}, each list in PR-number order."""
     groups: dict[str, list[tuple[str, int]]] = {name: [] for name in GROUPS}
@@ -242,10 +250,10 @@ def apply_supersedes(prs: list[PullRequest]) -> tuple[list[PullRequest], list[st
             f"#{number} dropped: superseded by #{by}"
             + (f" (in turn superseded by #{top})" if top != by else "")
         )
-        if extract_release_note(by_number[number].body) is not None:
+        if _has_note(by_number[number]):
             lost.setdefault(top, []).append(number)
     for top, numbers in sorted(lost.items()):
-        if extract_release_note(by_number[top].body) is None:
+        if not _has_note(by_number[top]):
             log.append(
                 f"warning: #{top} supersedes {_list(numbers)} but has no release note of its own; "
                 f"their notes are dropped with nothing in their place"
@@ -350,6 +358,28 @@ def _escape_title(title: str) -> str:
     return title.replace("<", "&lt;").replace(">", "&gt;").strip()
 
 
+# GitHub refuses a release body over 125,000 characters, and it does so only at
+# the publish, after the build and after the experimental workflow has deleted
+# the old release: that left the channel empty once. The margin is for a
+# character GitHub may count as more than one.
+MAX_BODY_CHARS = 124_000
+
+
+def fit(body_with: Callable[[bool], str]) -> tuple[str, bool]:
+    """(the release body, whether it has the list of every PR title): the list
+    is left out only when the body is too long with it, as the compare link
+    leads to the same PRs. A body too long without it fails here, before
+    anything is built or deleted."""
+    for with_titles in (True, False):
+        text = body_with(with_titles)
+        if len(text) <= MAX_BODY_CHARS:
+            return text, with_titles
+    raise SystemExit(
+        f"the release notes are {len(text):,} characters without the list of pull requests, "
+        f"over the {MAX_BODY_CHARS:,} that fit a GitHub release: shorten the longest notes"
+    )
+
+
 def render(
     prs: list[PullRequest],
     repo: str,
@@ -358,10 +388,12 @@ def render(
     summary: str | None = None,
     header: str | None = None,
     since: tuple[str, list[PullRequest]] | None = None,
+    with_titles: bool = True,
 ) -> str:
     """The release body. `since` is (previous experimental version, the PRs
     merged after that build): when given, their notes come first and the full
-    list folds into one `<details>`."""
+    list folds into one `<details>`. `with_titles` False leaves out the list of
+    every PR title (`fit`)."""
     out: list[str] = []
     if header:
         out += [header, ""]
@@ -385,17 +417,21 @@ def render(
             "",
         ]
         out += _notes_lines(prs, "###")
-        out += [f"### All {len(ordered)} pull requests", ""]
-        out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
-        out += ["", "</details>", ""]
+        if with_titles:
+            out += [f"### All {len(ordered)} pull requests", ""]
+            out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
+            out.append("")
+        out += ["</details>", ""]
     else:
         out += _notes_lines(prs, "##")
         if noted == 0 and not (summary and summary.strip()):
-            out += ["No release notes were written for these changes; the full list is below.", ""]
-        out.append(f"<details><summary>All {len(ordered)} pull requests</summary>")
-        out.append("")
-        out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
-        out += ["", "</details>", ""]
+            below = "; the full list is below" if with_titles else ""
+            out += [f"No release notes were written for these changes{below}.", ""]
+        if with_titles:
+            out.append(f"<details><summary>All {len(ordered)} pull requests</summary>")
+            out.append("")
+            out += [f"- {_escape_title(pr.title)} (#{pr.number})" for pr in ordered]
+            out += ["", "</details>", ""]
     out.append(
         f"**Full diff:** https://github.com/{repo}/compare/{previous_tag}...{target_sha}"
     )
@@ -475,8 +511,20 @@ _PR_FIELDS = (
 )
 
 
+_RELEASE_BRANCH_RE = re.compile(r"^release/\d+\.\d+\.\d+$")
+
+
+def is_plumbing(node: dict) -> bool:
+    """Whether a PR only carries one trunk of this repo into another: a release
+    into `main`, or a sync. Its changes are in the range as PRs of their own."""
+    def trunk(ref: str) -> bool:
+        return ref in ("dev", "main") or bool(_RELEASE_BRANCH_RE.match(ref))
+
+    return not node["isCrossRepository"] and trunk(node["headRefName"]) and trunk(node["baseRefName"])
+
+
 def fetch_prs(repo: str, numbers: list[int], chunk: int = 50) -> list[PullRequest]:
-    """Merged PRs among `numbers`; release plumbing (dev<->main) is dropped."""
+    """Merged PRs among `numbers`; release plumbing is dropped."""
     owner, name = repo.split("/", 1)
     prs: list[PullRequest] = []
     for start in range(0, len(numbers), chunk):
@@ -502,12 +550,7 @@ def fetch_prs(repo: str, numbers: list[int], chunk: int = 50) -> list[PullReques
                 continue
             if node["state"] != "MERGED":
                 continue
-            plumbing = (
-                not node["isCrossRepository"]
-                and node["headRefName"] in ("dev", "main")
-                and node["baseRefName"] in ("dev", "main")
-            )
-            if plumbing:
+            if is_plumbing(node):
                 continue
             prs.append(
                 PullRequest(
@@ -582,14 +625,18 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
 
-    text = render(prs, repo, previous, target_sha, summary=summary, header=args.header, since=since)
+    text, has_titles = fit(lambda with_titles: render(
+        prs, repo, previous, target_sha, summary=summary, header=args.header, since=since, with_titles=with_titles,
+    ))
     noted = sum(len(v) for v in group_notes(prs).values())
     dropped = sum(" dropped: " in line for line in supersede_log)
     print(
         f"release notes: {previous}..{target_sha[:10]}: {len(prs)} PRs, {noted} with a release note"
         + (f", summary {version}.md" if summary else "")
         + (f", {dropped} superseded" if dropped else "")
-        + (f", {len(since[1])} since {since[0]}" if since else ""),
+        + (f", {len(since[1])} since {since[0]}" if since else "")
+        + f", {len(text):,} characters"
+        + ("" if has_titles else ", without the list of pull requests (too long with it)"),
         file=sys.stderr,
     )
     if args.output:

@@ -40,6 +40,17 @@ pub fn checking_demos(demos: usize, engine: &str, limit: u32) -> String {
     )
 }
 
+/// A review with no hook DLL to run it (#2273). Where it was looked for and
+/// the fix are Start Capture Batch's (`hook_dll_missing_for`).
+pub fn needs_hook_dll(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    super::capture::hook_dll_missing_for(
+        "Review needs it to play the highlights in the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
+
 /// The page's line while the queue goes to a running game.
 pub const SENDING_TO_GAME: &str = "Sending the review to the game…";
 
