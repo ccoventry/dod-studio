@@ -1,6 +1,7 @@
 //! How a batch ends: its last echo and its `end` commands.
 
 use super::{Action, Batch, Plan, notice, run};
+use crate::plural::counted;
 
 /// Whether a timed line echoes the `BATCH_COMPLETE` marker.
 pub(super) fn says_batch_complete(line: &str) -> bool {
@@ -34,8 +35,8 @@ pub(super) fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 pub(super) fn finish(guard: &mut Option<Batch>) {
     let Some(batch) = guard.take() else { return };
     notice(&format!(
-        "done: {} demo(s) in {:.0} s{}{}",
-        batch.plan.demos.len(),
+        "done: {} in {:.0} s{}{}",
+        counted(batch.plan.demos.len(), "demo", "demos"),
         batch.started.elapsed().as_secs_f64(),
         if batch.skipped.is_empty() {
             String::new()

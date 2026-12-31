@@ -69,6 +69,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::texture_hires::{Rgba, game_dir};
 
 /// `ds_player_spray`: list the PNGs in `logos\`, switch to one, or list
@@ -938,14 +939,17 @@ fn players() -> String {
     let table = crate::player_table::load();
     let hltv = unsafe { (engfuncs.is_spectate_only)() } != 0;
     let mut out = format!(
-        "{NAME} players ({} demo; Studio's Players table: {} player(s), anyone else gets {}{}):\n",
+        "{NAME} players ({} demo; Studio's Players table: {}, anyone else gets {}{}):\n",
         if hltv { "HLTV" } else { "POV" },
-        table.players.len(),
+        counted(table.players.len(), "player", "players"),
         if hltv { &table.hltv } else { &table.pov },
         if table.bad.is_empty() {
             String::new()
         } else {
-            format!("; {} line(s) not understood", table.bad.len())
+            format!(
+                "; {} not understood",
+                counted(table.bad.len(), "line", "lines")
+            )
         }
     );
     let mut any = false;

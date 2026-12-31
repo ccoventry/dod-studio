@@ -86,6 +86,14 @@ function setup({ confirm = true, sessionPath = null, opens = true, queue = demos
 }
 
 describe('createBatchResume', () => {
+  it('speaks only of the clips checked now when a drive keeps the others waiting', async () => {
+    for (const part of [{ unchecked: 1 }, { others_checked: true }]) {
+      const { app, resume } = setup({ confirm: false });
+      await resume.offer(batch(app.queue, part), { captured: 0, total: 2 });
+      expect(app.io.confirm.mock.calls[0][0]).toContain('2 clips of a capture batch that ran while DoD Studio was closed were checked now: 0 on disk and marked Captured, 2 not captured.');
+    }
+  });
+
   it('on yes, opens the batch project, ticks the missing highlights and starts the batch', async () => {
     const saved = demos();
     const { app, resume } = setup({ queue: [] });

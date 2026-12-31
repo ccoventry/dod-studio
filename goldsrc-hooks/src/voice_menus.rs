@@ -74,6 +74,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::scan;
 use crate::setting::Cvar;
 
@@ -448,13 +449,15 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     Some(format!(
-        "{NAME} = {} -- {hidden} voice menu(s) hidden this session; +commandmenu (hand signals) {}; {plugin_hidden} plugin menu(s) hidden by {}",
+        "{NAME} = {} -- {hidden} voice {} hidden this session; +commandmenu (hand signals) {}; {plugin_hidden} plugin {} hidden by {}",
         if wanted { "1" } else { "0" },
+        plural(hidden, "menu", "menus"),
         if COMMAND_MENU_BLOCKED.load(Ordering::Relaxed) {
             "blocked"
         } else {
             "opens normally"
         },
+        plural(plugin_hidden, "menu", "menus"),
         crate::plugin_text::NAME
     ))
 }
