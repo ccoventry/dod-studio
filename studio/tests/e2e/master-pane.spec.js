@@ -138,7 +138,11 @@ test.describe('master_pane Status and Review counts', () => {
     await gotoHarness(page);
     const numbers = cells(page).nth(0).locator('span:not(.count-slash)');
     await expect(numbers.nth(0)).toHaveAttribute('style', /color: var\(--status-pending\)/);
-    await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-dim\)/);
+    await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-muted\)/);
+    // None ticked: the Selected column's zero is the same grey.
+    const selected = row(page, 'here.dem').locator('td').nth(3);
+    await expect(selected).toHaveText('0');
+    await expect(selected).toHaveAttribute('style', /color: var\(--text-muted\)/);
   });
 
   test('the headers carry the matching legend letters', async ({ page }) => {

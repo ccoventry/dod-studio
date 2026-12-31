@@ -108,6 +108,10 @@ describe('the page around the dialog', () => {
     expect(read('./styles.css')).toMatch(/body\.render-recovery-open #toast-container \{\s*pointer-events: none;/);
   });
 
+  it('has Discard in red, as other buttons that throw work away (part of #2273)', () => {
+    expect(read('../index.html')).toContain('<button id="render-recovery-discard-btn" class="danger-btn"');
+  });
+
   it('is a modal dialog with a name and a description for a screen reader', () => {
     const html = read('../index.html');
     const box = html.slice(html.indexOf('id="render-recovery-modal"'), html.indexOf('<h2', html.indexOf('id="render-recovery-modal"')));
