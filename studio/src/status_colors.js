@@ -27,7 +27,8 @@ export function statusColor(status) {
   return STATUS_COLORS[status] ?? STATUS_COLORS.None;
 }
 
-/** A zero in the queue's count columns: grey, and still 4 to 1 on a row of either look. */
+/** A zero in the queue's count columns: grey, and about 4 to 1 on a row, a little less on
+ *  today's selected one. */
 export const ZERO_COUNT_COLOR = 'var(--text-muted)';
 
 /** A Master Demo Queue count: the status's colour, or grey at zero. */

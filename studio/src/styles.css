@@ -2446,8 +2446,8 @@ html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
 
 .analyzer-explorer-sidebar {
   width: 260px;
-  /* A width saved in a wider window leaves the Analyzer the room its drag does
-     (analyzer_browser.js). */
+  /* A width saved in a wider window leaves the Analyzer 460 px and the drag handle,
+     about what a drag does (analyzer_browser.js). */
   max-width: max(260px, calc(100% - 470px));
   flex-shrink: 0;
   display: flex;

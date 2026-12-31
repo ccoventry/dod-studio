@@ -318,8 +318,9 @@ export function createSetupWindow(deps) {
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
     else contentEl.innerHTML = demosStep(snap, checklist.steps[index].done);
     if (drawnIndex !== index) contentEl.scrollTop = 0;
-    // A pick can bring a warning that lands below the step's visible part.
-    else warnings().find((note) => !warned.includes(note.textContent))?.scrollIntoView({ block: 'nearest' });
+    // A redraw can bring warnings that land below the step's visible part. The first of
+    // them last: it is the one to see where they don't all fit.
+    else warnings().filter((note) => !warned.includes(note.textContent)).reverse().forEach((note) => note.scrollIntoView({ block: 'nearest' }));
     drawnIndex = index;
 
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);

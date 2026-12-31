@@ -63,6 +63,12 @@ it('its scroll bars are dark (part of #2273)', () => {
   expect(read('tokens.css').split(':root.new-ui {')[1].split('}')[0]).toContain('color-scheme: dark;');
 });
 
+it('a zero and a slash can be read in both looks, each in its own grey (part of #2273)', () => {
+  const rule = (file, selector) => read(file).split(`${selector} {`)[1].split('}')[0];
+  expect(rule('styles.css', '#master-demo-table .count-slash')).toContain('color: var(--text-muted);');
+  expect(rule('demos_page.css', '.demo-card-who > [role="img"],\n.demos-tick-marks')).toContain('--text-muted: var(--text-faint);');
+});
+
 const token = (name) => read('tokens.css').match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
 
 it('a bar that fills stands out from its track, in every colour one has', () => {

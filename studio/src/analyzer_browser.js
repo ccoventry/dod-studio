@@ -750,8 +750,8 @@ const EXPLORER_DEFAULT_WIDTH = 260;
 // column get squeezed below a usable width — rather than a window-relative
 // percentage, which produced a confusingly different max % depending on
 // whether the window was maximized, restored, or moved to another monitor.
-// The page's padding and the drag handle come out of it too, so the column
-// itself keeps about 460 px, as a saved width does (styles.css).
+// The page's padding and the drag handle come out of it too, so a drag leaves
+// the column itself about 470 px, and a saved width 460 (styles.css).
 const ROOM_BESIDE_EXPLORER = 500;
 
 function initExplorerResize() {

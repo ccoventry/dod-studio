@@ -133,6 +133,20 @@ test('a warning that a pick brings is scrolled into view, and one already there 
     window.__win.render();
   });
   expect(await inBox('#setup-hl-folder-missing')).toBe(true);
+  // Two at once, Steam's own hl.exe with no dod: both in view, the first of them for sure.
+  await page.evaluate(() => {
+    document.querySelector('#setup-step-content').style.height = '140px';
+    window.__snapshot.gameFolders = ['dod', 'dod_movies'];
+    window.__win.render();
+  });
+  await expect(page.locator('#setup-hl-folder-missing, #setup-hl-play-warning')).toHaveCount(0);
+  await content.evaluate((el) => { el.scrollTop = 0; });
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod', gameFolders: ['valve'] });
+    window.__win.render();
+  });
+  expect(await inBox('#setup-hl-folder-missing')).toBe(true);
+  expect(await inBox('#setup-hl-play-warning')).toBe(true);
   // Scrolled back up, a redraw that brings nothing new leaves the step where it is.
   await content.evaluate((el) => { el.scrollTop = 0; });
   await page.evaluate(() => window.__win.render());
