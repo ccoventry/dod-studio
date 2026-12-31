@@ -11,11 +11,14 @@ game's window, with no focus call and no real mouse or keyboard input.
 
 The pid is that of an hl.exe your own test started (game_probe.py, play_through.py), never the
 user's game. `game_probe.py`'s own `key`, `click` and `grab` steps are the real thing, but bring the
-game to the front; these leave it where it is. All of it works on the pre-Anniversary build, and
-`grab`, `key` and `type` on the 25th Anniversary build too (menu, console and a playing demo);
-`click` is untested there. The picture comes from Windows' PrintWindow, menus and console included;
-when it is one flat colour the game drew nothing, and the tool says so. For a frame of a demo use
-game_probe's `shot` step, which HLAE records.
+game to the front; these leave it where it is. `grab`, `type` and `key` (enter, esc, backspace,
+down, home, end) work on the pre-Anniversary and the 25th Anniversary build, in the menu, the
+console and a playing demo; `up` and `tab` have not been seen to do anything on either. `click` and
+`cmd` work on the pre-Anniversary build and are untested on the other.
+
+The picture comes from Windows' PrintWindow, menus and console included; when it is one flat colour
+the game drew nothing, and the tool says so. For a frame of a demo use game_probe's `shot` step,
+which HLAE records.
 
 Two things the pre-Anniversary game does by itself (measured, #2602):
 - It can move the user's real pointer: when `key esc` opens the menu in a playing demo after a

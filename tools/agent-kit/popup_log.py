@@ -1,5 +1,5 @@
-r"""Logs what pops up on the desktop while a test runs: every window that appears, and every new
-taskkill, OpenConsole or Windows Terminal process, whether or not it shows a window.
+r"""Logs what pops up on the desktop while a test runs: every window that appears, and new
+taskkill, OpenConsole and Windows Terminal processes, whether or not they show a window.
 
     popup_log.py <seconds> <log file>
 
