@@ -1,4 +1,4 @@
-SPECTATING (HLTV demos)
+SPECTATING (HLTV demos; some also in POV demos)
   ds_spec_match_pov 0/1
       Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the pitch while crawling, the gun lowering.
   ds_spec_skip_recorded_gun_resets 0/1
@@ -193,7 +193,7 @@ CAPTURE
   ds_capture_run_in_background 0/1
       Run at full speed while another window is in front, so a capture batch doesn't need the screen.
   ds_capture_stay_behind 0/1
-      Keep the game behind your other windows while it records, instead of coming to the front.
+      Keep the game behind your other windows while it captures, instead of coming to the front.
 
 DOD STUDIO WINDOW
   ds_ui_panel [1|0|reset|<tab>]

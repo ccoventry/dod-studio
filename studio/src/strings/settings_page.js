@@ -32,7 +32,7 @@ export const SETTINGS_PAGE_STRINGS = {
       ffmpeg: { label: 'FFmpeg', hint: 'Needed to render, and to capture as Video. Leave it empty to use the one Windows finds.' },
       hlaeFfmpeg: { label: "HLAE's FFmpeg", hint: 'Video is recorded with the FFmpeg that HLAE finds.' },
       menuSize: { label: 'Smaller menus in the game', hint: 'The size the pre-Anniversary engine draws them' },
-      gameBehind: { label: 'Keep the game behind your windows', hint: 'So you can keep working while it records. Off: it comes to the front for each clip.' },
+      gameBehind: { label: 'Keep the game behind your windows', hint: 'So you can keep working while it captures. Off: it comes to the front for each clip.' },
 
       captureFolders: { label: 'Capture folders', hint: 'Takes go here, top of the list first. Render looks for takes in the same folders.' },
       clipFolders: { label: 'Finished clips', hint: 'Rendered videos go here, top of the list first.' },

@@ -199,7 +199,7 @@ describe('showClipRenderFailure', () => {
   it('any other error is an error saying the render did not start', () => {
     const show = vi.fn();
     showClipRenderFailure('disk gone', show);
-    expect(show.mock.calls).toEqual([["A recorded clip's render didn't start: disk gone", 'error', 8000]]);
+    expect(show.mock.calls).toEqual([["A captured clip's render didn't start: disk gone", 'error', 8000]]);
   });
 });
 

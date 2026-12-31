@@ -57,12 +57,12 @@ describe('scanMergeMessage', () => {
     expect(m.level).toBe('info');
   });
 
-  it('says how many clips are still recording, whatever else it found', () => {
-    const one = '1 clip is still recording. Scan again when it\'s done.';
+  it('says how many clips are still being captured, whatever else it found', () => {
+    const one = '1 clip is still being captured. Scan again when it\'s done.';
     expect(scanMergeMessage(summary({ total: 2, added: 2, recording: 1 })).toast)
       .toBe(`Scan complete: 2 new takes. ${one}`);
     expect(scanMergeMessage(summary({ total: 2, kept: 2, recording: 2 })).toast)
-      .toMatch(/no changes.* 2 clips are still recording\. Scan again when they're done\.$/);
+      .toMatch(/no changes.* 2 clips are still being captured\. Scan again when they're done\.$/);
     expect(scanMergeMessage(summary({ recording: 1 }))).toMatchObject({ toast: one, level: 'info' });
   });
 
