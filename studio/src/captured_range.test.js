@@ -3,7 +3,7 @@ import { killsSentFor } from './batch_highlights.js';
 import { carryCapturedRange, changedSinceCapture, killRangeOf } from './captured_range.js';
 import { applyCaughtUpBatch } from './batch_catch_up.js';
 import { createDispatches } from './capture_pane_logic.js';
-import { moveWork } from './covered_demo_work.js';
+import { moveWork, moveWorkWinning } from './covered_demo_work.js';
 import { stateHtml } from './highlight_card.js';
 import { matchRescanHighlights, applyRescanWork } from './rescan_carry.js';
 import { applyMatchedWork } from './set_aside_work.js';
@@ -139,6 +139,20 @@ describe('the captured range moves with the status', () => {
     moveWork(from, to, 0);
     expect(to.status).toBe('Captured');
     expect(word(to)).toBe('');
+  });
+
+  it('with the status that wins, when the user chose the original\'s work over a piece\'s own', () => {
+    // Rendered as it is, over a piece captured with all three; and changed since, over a piece with a note alone.
+    const cases = [
+      [{ status: 'Rendered', start_index: 1, end_index: 2, capturedRange: { start: 1, end: 2 } }, { status: 'Captured', start_index: 0, end_index: 2, capturedRange: { start: 0, end: 2 } }, ''],
+      [{ status: 'Captured', start_index: 0, end_index: 0, capturedRange: { start: 0, end: 2 } }, { status: undefined, notes: 'mine' }, 'changed since'],
+    ];
+    cases.forEach(([original, piece, said]) => {
+      const [from, to] = [highlight(original), highlight(piece)];
+      moveWorkWinning(from, to, 0);
+      expect(to.capturedRange).toEqual(original.capturedRange);
+      expect(word(to)).toBe(said);
+    });
   });
 
   it('and is forgotten where the take it came with has none', () => {

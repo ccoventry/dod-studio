@@ -174,7 +174,7 @@ export function moveWorkOverSaved(from, to, at, { unanswered = false } = {}) {
 }
 
 /** The fields that hold a highlight's work. */
-const WORK_FIELDS = ['curation', 'notes', 'start_index', 'end_index', 'clipName', 'status', 'statusByHand', 'selected'];
+const WORK_FIELDS = ['curation', 'notes', 'start_index', 'end_index', 'clipName', 'status', 'statusByHand', 'capturedRange', 'selected'];
 
 /**
  * moveWork with `from`'s work winning over `to`'s own, which only fills in
@@ -188,6 +188,7 @@ export function moveWorkWinning(from, to, at) {
   const own = { ...to };
   const { start, end } = rangeIn(from, at);
   const both = { ...from, kills: to.kills, start_index: start, end_index: end };
+  carryCapturedRange(from, both, at);
   const { behind, overruled, clip, clipDiffers } = moveWork(own, both, 0);
   WORK_FIELDS.forEach((field) => {
     if (both[field] === undefined) delete to[field];
