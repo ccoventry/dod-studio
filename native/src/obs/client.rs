@@ -888,10 +888,7 @@ impl ObsClient {
         Ok(reply["inputMuted"].as_bool().unwrap_or(false))
     }
 
-    /// Mutes or unmutes an input by name. Best-effort by design at the call
-    /// site: a renamed or removed default "Desktop Audio"/"Mic/Aux" input is
-    /// a real possibility on someone else's OBS install and not worth failing
-    /// provisioning over.
+    /// Mutes or unmutes an input by name. Refused when there is no such input.
     pub fn set_input_mute(&mut self, name: &str, muted: bool) -> Result<(), ObsError> {
         self.request(
             "SetInputMute",
@@ -1218,7 +1215,7 @@ impl ObsClient {
         None
     }
 
-    fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
+    pub(super) fn request(&mut self, request_type: &str, data: Value) -> Result<Value, ObsError> {
         self.next_id += 1;
         let id = format!("dodstudio-{}", self.next_id);
         self.send(json!({

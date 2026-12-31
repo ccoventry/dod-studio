@@ -44,6 +44,28 @@ pub fn scene_switched(scene: &str) -> String {
     format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
 }
 
+/// OBS's own desktop sounds and microphones, muted while it is used.
+pub fn own_sound_muted(inputs: impl Display) -> String {
+    format!(
+        "🎬 **OBS** — muted your own sound so it isn't in the clips: {inputs} (restored afterwards)."
+    )
+}
+
+pub const NO_OWN_SOUND: &str =
+    "🎬 **OBS** — has no desktop sound or microphone of its own switched on, so none was muted.";
+
+/// `tried`: the names muted instead, where OBS has them.
+pub fn own_sound_not_listed(why: impl Display, tried: &str) -> String {
+    format!(
+        "⚠️ **OBS** — couldn't say which desktop sounds and microphones it has ({why}), so only \
+         {tried} are muted. A microphone with another name can be heard in the clips."
+    )
+}
+
+pub fn own_sound_not_muted(input: &str, why: impl Display) -> String {
+    format!("⚠️ **OBS** — couldn't mute `{input}`, so it can be heard in the clips: {why}")
+}
+
 pub fn given_back(what: impl Display) -> String {
     format!("🎬 **OBS** — put your own setup back: {what}.")
 }

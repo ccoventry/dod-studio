@@ -23,6 +23,8 @@ struct State {
     collection: String,
     scenes: Vec<String>,
     scene: String,
+    /// OBS's own sound inputs, by their place in Settings > Audio.
+    own_sound: BTreeMap<&'static str, &'static str>,
     muted: BTreeSet<String>,
     recording: bool,
     /// The user closes OBS as this request comes: it and every later one get
@@ -62,6 +64,7 @@ impl UsersObs {
             collection: "Untitled".into(),
             scenes: vec![LIVE.into(), "Break".into()],
             scene: LIVE.into(),
+            own_sound: BTreeMap::from([("desktop1", DESKTOP), ("mic1", MIC)]),
             muted: BTreeSet::new(),
             recording: false,
             closes_at: None,
@@ -122,7 +125,9 @@ impl UsersObs {
         let session = self.start_batch().expect("the batch starts");
         let now = self.now();
         assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
-        assert!(now.muted.contains(DESKTOP) && now.muted.contains(MIC));
+        for own in now.own_sound.values() {
+            assert!(now.muted.contains(*own), "{own} is muted");
+        }
         session
     }
 
@@ -158,7 +163,7 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
     }
     let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
     let input = text("inputName");
-    let is_users_input = input == DESKTOP || input == MIC;
+    let is_users_input = obs.own_sound.values().any(|own| *own == input);
     Some(match kind {
         "GetVersion" => Reply::ok(json!({
             "obsVersion": "30.0.0",
@@ -217,6 +222,11 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
             Reply::ok(json!({}))
         }
         "SetCurrentProgramScene" => Reply::err("no such scene"),
+        "GetSpecialInputs" => {
+            let name = |place| (place, json!(obs.own_sound.get(place)));
+            let places = ["desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4"];
+            Reply::ok(places.map(name).into_iter().collect())
+        }
         "GetInputMute" if is_users_input => {
             Reply::ok(json!({ "inputMuted": obs.muted.contains(&input) }))
         }
@@ -228,6 +238,7 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
             }
             Reply::ok(json!({}))
         }
+        "GetInputMute" | "SetInputMute" => Reply::err("no such input"),
         "GetRecordStatus" => Reply::ok(json!({ "outputActive": obs.recording })),
         _ => Reply::ok(json!({})),
     })
@@ -268,6 +279,61 @@ fn an_input_the_user_had_muted_stays_muted() {
     let now = obs.now();
     assert_eq!(now.muted, BTreeSet::from([MIC.to_string()]));
     assert_eq!((&*now.profile, &*now.scene), (MINE, LIVE));
+}
+
+/// A microphone with a name of its own, a second one and an OBS in another
+/// language are all muted, whatever the user called them.
+#[test]
+fn every_sound_input_of_obs_is_muted_whatever_its_name() {
+    let obs = UsersObs::new();
+    let own = [
+        ("desktop1", "Desktop-Audio 2"),
+        ("mic1", "Blue Yeti"),
+        ("mic2", "Mikrofon/AUX-Audio"),
+        ("mic4", "Headset"),
+    ];
+    obs.change(|o| {
+        o.own_sound = BTreeMap::from(own);
+        o.muted = BTreeSet::from(["Headset".into()]);
+    });
+    let mut session = obs.batch();
+    assert_eq!(
+        obs.fake.sent("SetInputMute"),
+        3,
+        "not the one already muted"
+    );
+    session.finish();
+    assert_eq!(obs.now().muted, BTreeSet::from(["Headset".to_string()]));
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+}
+
+/// OBS doesn't say which sound inputs are its own: the two usual names are
+/// muted, where they are there.
+#[test]
+fn an_obs_that_cannot_list_its_sound_has_the_usual_names_muted() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.refuses = vec!["GetSpecialInputs"]);
+    let mut session = obs.batch();
+    session.finish();
+    obs.assert_own_setup();
+    obs.change(|o| o.own_sound = BTreeMap::from([("mic1", MIC)]));
+    obs.batch().finish();
+    obs.assert_own_setup();
+}
+
+/// All of Settings > Audio switched off, or a mute that OBS refuses: the
+/// batch starts all the same.
+#[test]
+fn a_batch_starts_when_there_is_no_sound_to_mute_or_obs_refuses() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.own_sound.clear());
+    obs.batch().finish();
+    assert_eq!(obs.fake.sent("SetInputMute"), 0);
+    let obs = UsersObs::new();
+    obs.change(|o| o.refuses = vec!["SetInputMute"]);
+    obs.start_batch().expect("the batch starts").finish();
+    assert_eq!(obs.fake.sent("SetInputMute"), 2, "both were tried");
+    obs.assert_own_setup();
 }
 
 /// What the user changed during the batch is theirs, and stays.

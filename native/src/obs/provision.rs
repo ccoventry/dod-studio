@@ -58,11 +58,6 @@ const GAME_AUDIO_SOURCE: &str = "[DoD-Studio] Game Audio";
 /// three, this stops matching and needs re-capturing the same way.
 const HL_WINDOW: &str = "Day of Defeat:SDL_app:hl.exe";
 
-/// The desktop sound and microphone inputs OBS makes for itself. They are the
-/// user's own, but belong to the whole scene collection, so they are heard in
-/// every scene and would be mixed into the clips: muted while OBS is on loan.
-const USERS_SOUND_INPUTS: [&str; 2] = ["Desktop Audio", "Mic/Aux"];
-
 /// The profile settings OBS asks for a restart over when it switches between
 /// two profiles that differ in them (measured, OBS 33.0.3).
 const SOUND_SETTINGS: [&str; 2] = ["SampleRate", "ChannelSetup"];
@@ -181,15 +176,7 @@ fn setup_with_config_roots(
     }
     client.set_video_settings(width, height, fps, 1)?;
     ensure_scene_and_sources(client, loan, &collection, width, height)?;
-    for input in USERS_SOUND_INPUTS {
-        // One already muted is the user's own doing, or is written down. One
-        // that can't be asked isn't there (renamed or removed).
-        if let Ok(false) = client.input_muted(input) {
-            loan.muting(&collection, input);
-            // Best-effort — see set_input_mute's own doc comment.
-            let _ = client.set_input_mute(input, true);
-        }
-    }
+    super::own_sound::mute(client, loan, &collection);
     Ok(())
 }
 
