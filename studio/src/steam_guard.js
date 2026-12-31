@@ -1,10 +1,9 @@
 // steam_guard.js
-// Checked before DoD Studio starts the game (capture batch, preview, the
-// debug Launch Game, Review highlights #1598). hl.exe started without Steam
-// exits straight away with its own "Failed to initalize authentication
-// interface" box, which doesn't say Steam. Whether the account owns the game
-// can't be checked ahead; that failure is named in the batch's own error
-// instead.
+// Checked before DoD Studio starts the game with none open, whichever button
+// does it (Review highlights since #1598). hl.exe started without Steam exits
+// straight away with its own "Failed to initalize authentication interface"
+// box, which doesn't say Steam. Whether the account owns the game can't be
+// checked ahead; that failure is named in the batch's own error instead.
 
 import { steamState, startSteam } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
@@ -18,7 +17,8 @@ let waiting = false;
 
 /**
  * True when the launch can go ahead: Steam was already signed in, or became
- * signed in while we waited. Offers to start Steam when it isn't running.
+ * signed in while we waited. Offers to start Steam when it isn't running. The
+ * wait ends early when Steam is closed, so the next launch offers that again.
  */
 export async function ensureSteamReady() {
   if (waiting) {
@@ -52,9 +52,11 @@ export async function ensureSteamReady() {
   try {
     const result = await waitForSteam(steamState, {
       timeoutMs: SIGN_IN_TIMEOUT_MS,
+      running: state !== 'not_running',
       isCancelled: () => cancelled,
     });
     if (result === 'timeout') showToast(STRINGS.STEAM.NOT_SIGNED_IN, 'error', 10000);
+    if (result === 'closed') showToast(STRINGS.STEAM.CLOSED_BEFORE_SIGN_IN, 'info', 10000);
     if (result === 'cancelled') showToast(STRINGS.STEAM.WAIT_CANCELLED, 'info');
     return result === 'ready';
   } finally {

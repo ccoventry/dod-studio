@@ -763,6 +763,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     WAITING_FOR_SIGN_IN: 'Waiting for Steam to sign in. The launch carries on once it has.',
     STILL_WAITING: 'Still waiting for Steam to sign in.',
     WAIT_CANCELLED: 'Cancelled. Nothing was launched.',
+    CLOSED_BEFORE_SIGN_IN: 'Steam was closed before it signed in, so nothing was launched. Try again to start Steam.',
     // Beside Start Capture Batch when the Steam check stopped it.
     BATCH_NOT_STARTED_STATUS: "Status: Not started — Steam wasn't running and signed in.",
     NOT_SIGNED_IN: "Steam still isn't signed in after 2 minutes, so nothing was launched. Sign in, then try again.",
