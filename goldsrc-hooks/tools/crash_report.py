@@ -75,11 +75,13 @@ KNOWN = {
     # src/demoplayer_dict_cache.rs. Often a silent exit instead of this line.
     "demoplayer.dll+0x48e0": "#1392 (25th Anniversary build): the demo player's event list read a freed array "
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
-    # #1965: client.dll's spec_mode handler takes the map's base name with
-    # COM_FileBase (+0x887c0, from the helper at +0x22040) and never checks
-    # for an empty one, so with no map loaded it writes past the stack.
-    "client.dll+0x888a9": "#1965: spec_mode ran with no map loaded and DoD's client wrote past the stack; "
-                          "not the map's fault -- spec_mode_guard guards this; check its log line",
+    # #1965: client.dll's spectator panel asks for the map's name and hands it
+    # to COM_FileBase (+0x22040), which never checks for an empty one, so with
+    # no map loaded (a demo the engine ended, or the menu after a demo)
+    # strncpy can write past the stack.
+    "client.dll+0x888a9": "#1965: DoD's spectator panel asked for the map's name with no map loaded and wrote past "
+                          "the stack; not the map's fault -- map_name_guard guards this; check its log line, and "
+                          "the last demo_damage line, which says why the demo ended",
     # #2480: SPR_Set reads the model of a sprite the engine has unloaded; seen
     # as CHudDodIcons::Draw's carried item (client.dll+0x2dd2b) when a demo
     # loads over another. The first is the pre-Anniversary build's.
