@@ -210,7 +210,12 @@ fn short_name(folder: &Path) -> String {
         .position(|name| name.starts_with("session_"));
     let mut shown = names[..=session.unwrap_or(0)].to_vec();
     shown.reverse();
-    shown.join("/")
+    let shown = shown.join("/");
+    if shown.is_empty() {
+        "The drive or share named".to_string()
+    } else {
+        shown
+    }
 }
 
 /// What Studio recorded of the take in `block`, or why there is nothing to
