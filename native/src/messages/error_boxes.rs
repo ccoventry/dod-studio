@@ -15,13 +15,20 @@ pub fn afxhook_error(code: Option<&str>) -> String {
     )
 }
 
-/// Any other error box of HLAE's, `text` quoted: it names its own cause.
+/// Any other error box of HLAE's, `text` quoted. HLAE lets the game go on
+/// before it shows nearly all of them.
 pub fn hlae_error(text: &str) -> String {
-    format!("HLAE showed an error box while it started the game: {text}")
+    format!(
+        "HLAE showed an error box while it started the game, which may have opened without HLAE: {text}"
+    )
 }
 
 /// HLAE's "Image injection problem. Continue waiting?".
 pub const INJECTION_QUESTION: &str = "HLAE had trouble attaching to the game and asked whether to go on waiting (\"Image injection problem\"). A slow start, or antivirus checking HLAE, can cause this.";
+
+/// Said after it while the box is left for the player to answer.
+pub const INJECTION_QUESTION_WAITS: &str =
+    "The game waits until you answer that box: Yes goes on with it.";
 
 /// A Visual C++ "Assertion failed!" box, with the failed check if it gives it.
 pub fn assertion_failed(expression: &str) -> String {

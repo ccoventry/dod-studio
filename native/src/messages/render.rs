@@ -1,7 +1,8 @@
 // messages/render.rs
 // Activity-log lines of the render pipeline's export-drive reservations,
 // frame-rate choice, stopping on Studio's way out and segmented renders
-// (`hlcr/renderer.rs`) (#237, #1439, #1451).
+// (`hlcr/renderer.rs`) (#237, #1439, #1451), and why a render was refused or
+// failed, as its row says it.
 
 use std::fmt::{Debug, Display};
 
@@ -44,6 +45,13 @@ pub fn source_video_not_found(video: impl Display) -> String {
 
 pub fn source_copy_failed(err: impl Display) -> String {
     format!("Failed to copy source video to export pool: {err}")
+}
+
+/// A drive's free bytes for [`reservation_made`].
+pub fn live_free(free: Option<u64>) -> String {
+    free.map_or("unknown".to_string(), |free| {
+        format!("{:.2} GB", free as f64 / GB)
+    })
 }
 
 /// A job claimed room on an export drive.
@@ -494,6 +502,10 @@ fn on_off(on: bool) -> &'static str {
 
 /// A render's refusal when the FFmpeg path in its settings is no file (and
 /// no other FFmpeg stood in for it, #1658).
+/// Why the batch's first line can't name FFmpeg, for a bare name that isn't
+/// on PATH.
+pub const FFMPEG_NOT_ON_PATH: &str = "not found";
+
 pub fn ffmpeg_not_found_at(path: impl Display) -> String {
     format!("FFmpeg not found at: {path}. Pick it again in Configuration > Paths.")
 }

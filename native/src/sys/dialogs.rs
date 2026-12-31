@@ -75,12 +75,7 @@ impl ErrorDialog {
         } else if self.is_injection_question() {
             say::INJECTION_QUESTION.to_string()
         } else if lower.contains("afxhook error") {
-            let code = self
-                .lines
-                .iter()
-                .position(|l| l.trim_end_matches(':').eq_ignore_ascii_case("code"))
-                .and_then(|i| self.lines.get(i + 1));
-            say::afxhook_error(code.map(|c| c.trim()))
+            say::afxhook_error(self.hlae_error_parts().code)
         } else if self.is_assertion_failure() {
             let expression = self
                 .lines
@@ -94,16 +89,79 @@ impl ErrorDialog {
                 .unwrap_or_default();
             say::assertion_failed(&expression)
         } else {
-            let mut line = text;
-            if line.chars().count() > QUOTED {
-                line = line.chars().take(QUOTED).collect::<String>() + "…";
-            }
+            let cut = |mut line: String| {
+                if line.chars().count() > QUOTED {
+                    line = line.chars().take(QUOTED).collect::<String>() + "…";
+                }
+                line
+            };
             if self.title.eq_ignore_ascii_case("HLAE Error") {
-                say::hlae_error(&line)
+                say::hlae_error(&cut(self.hlae_error_parts().text()))
             } else {
-                say::unknown(&self.title, &line)
+                say::unknown(&self.title, &cut(text))
             }
         }
+    }
+
+    /// The parts of HLAE's own error window (its `ErrorDialogue`): a heading,
+    /// and a "Code:", a "Description:" and a "Solution:" with their texts.
+    /// Windows lists them in the order HLAE made them, which is not the one
+    /// they are read in, and there the code and the solution come before
+    /// their labels.
+    fn hlae_error_parts(&self) -> HlaeError<'_> {
+        let lines: Vec<&str> = self.lines.iter().map(|l| l.trim()).collect();
+        let label = |line: &str| {
+            ["Code:", "Description:", "Solution:"]
+                .iter()
+                .any(|label| line.eq_ignore_ascii_case(label))
+        };
+        // The text beside the label called `name`: after it, else before it.
+        let beside = |name: &str, is_it: fn(&str) -> bool| {
+            let at = lines.iter().position(|l| l.eq_ignore_ascii_case(name))?;
+            [Some(at + 1), at.checked_sub(1)]
+                .into_iter()
+                .flatten()
+                .find(|&i| lines.get(i).is_some_and(|l| !label(l) && is_it(l)))
+        };
+        let code = beside("Code:", |l| l.parse::<i64>().is_ok());
+        let description = beside("Description:", |_| true);
+        let solution = beside("Solution:", |_| true).filter(|i| Some(*i) != description);
+        let named = [code, description, solution];
+        HlaeError {
+            code: code.map(|i| lines[i]),
+            heading: lines
+                .iter()
+                .enumerate()
+                .filter(|(i, line)| !named.contains(&Some(*i)) && !label(line))
+                .map(|(_, line)| *line)
+                .collect(),
+            description: description.map(|i| lines[i]),
+            solution: solution.map(|i| lines[i]),
+        }
+    }
+}
+
+/// What HLAE's error window says ([`ErrorDialog::hlae_error_parts`]).
+struct HlaeError<'a> {
+    heading: Vec<&'a str>,
+    code: Option<&'a str>,
+    description: Option<&'a str>,
+    solution: Option<&'a str>,
+}
+
+impl HlaeError<'_> {
+    /// In the order the window shows it, without a description that says
+    /// there is none.
+    fn text(&self) -> String {
+        let code = self.code.map(|code| format!("(code {code})"));
+        let mut parts = self.heading.clone();
+        parts.extend(code.as_deref());
+        parts.extend(
+            self.description
+                .filter(|text| !text.eq_ignore_ascii_case("No description available.")),
+        );
+        parts.extend(self.solution);
+        parts.join(" ")
     }
 }
 
@@ -331,12 +389,46 @@ mod tests {
     /// own cause, which is quoted (#2273).
     #[test]
     fn an_hlae_error_box_with_another_cause_is_quoted() {
-        for text in ["Could not start hl.exe.", "The injector was blocked."] {
+        let says = |text: &str| {
+            format!(
+                "HLAE showed an error box while it started the game, which may have opened without HLAE: {text}"
+            )
+        };
+        let solution = "Make sure you run the injector as administrator.";
+        // As HLAE's window makes them, and as it shows them.
+        let made = [
+            solution,
+            "Solution:",
+            "Description:",
+            "No description available.",
+            "OpenProcess failed",
+            "1000",
+            "Code:",
+        ];
+        let shown = [
+            "OpenProcess failed",
+            "Code:",
+            "1000",
+            "Description:",
+            "No description available.",
+            "Solution:",
+            solution,
+        ];
+        for lines in [made, shown] {
             assert_eq!(
-                dialog("HLAE Error", &[text]).summary(),
-                format!("HLAE showed an error box while it started the game: {text}")
+                dialog("HLAE Error", &lines).summary(),
+                says(&format!("OpenProcess failed (code 1000) {solution}"))
             );
         }
+        assert_eq!(
+            dialog("HLAE Error", &["Could not start it."]).summary(),
+            says("Could not start it.")
+        );
+
+        // An AfxHook error's code, on either side of its label or missing.
+        let made = ["Description:", "None.", "AfxHook error", "13", "Code:"];
+        let afx = dialog("HLAE Error", &made).summary();
+        assert!(afx.contains("(AfxHook error, code 13)."), "{afx}");
         let no_code = dialog("HLAE Error", &["AfxHook error"]).summary();
         assert!(no_code.contains("(AfxHook error)."), "{no_code}");
     }

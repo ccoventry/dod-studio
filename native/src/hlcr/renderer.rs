@@ -584,7 +584,7 @@ async fn reserve_room(
 pub fn render_batch_start_line(configured: &str, resumable: bool) -> String {
     use crate::messages::render as msg;
     let Some(exe) = crate::shared::hlae_ffmpeg::resolve_absolute(configured) else {
-        return msg::render_batch_start_unread(configured, "not found", resumable);
+        return msg::render_batch_start_unread(configured, msg::FFMPEG_NOT_ON_PATH, resumable);
     };
     match crate::shared::hlae_ffmpeg::verify_is_ffmpeg(&exe) {
         Ok(banner) => msg::render_batch_start(&banner, exe.display(), resumable),
@@ -895,15 +895,12 @@ fn reserve_export_dir(
     // concurrent batch, that the ledger correctly reflects other
     // in-flight jobs' reservations rather than every job seeing the
     // same live free-space number.
-    let live_free_text = live_free.map_or("unknown".to_string(), |free| {
-        format!("{:.2} GB", free as f64 / (1024.0 * 1024.0 * 1024.0))
-    });
     crate::log_markdown(&crate::messages::render::reservation_made(
         &job.job_id,
         reservation_estimate,
         &dir,
         already_reserved,
-        live_free_text,
+        crate::messages::render::live_free(live_free),
     ));
     drop(ledger);
     let guard = ReservationGuard {

@@ -93,9 +93,11 @@ enum BoxAction {
     Report,
     /// The same for a box of the launcher's, and the launch is marked failed:
     /// HLAE lets the game go on without a hook DLL and then says so, and such
-    /// a game never takes a review. HLAE's question whether to go on waiting
-    /// is a plain `Report` while the game is there to wait for.
+    /// a game never takes a review.
     ReportAndFail,
+    /// HLAE's question whether to go on waiting, while the game is there to
+    /// wait for: a `Report` that says the game waits for the answer.
+    ReportQuestion,
     /// The game's Steam box (#1598): logged, the launch ended before the
     /// game's own exit raises the Anniversary engine's `!m_bMounted` assert
     /// box, then toasted and the launch marked failed.
@@ -119,7 +121,10 @@ enum Step {
     LogBox,
     /// Toasts the box as it reads.
     Tell,
-    /// The same, with the Steam box's summary, whatever the box reads.
+    /// The same, and that the game waits until the box is answered.
+    TellItWaits,
+    /// The same as `Tell`, with the Steam box's summary, whatever the box
+    /// reads.
     TellAsSteam,
     /// Marks the launch failed for whoever waits on it.
     FailLaunch,
@@ -147,6 +152,7 @@ impl BoxAction {
             Self::Seen | Self::LeftToBatch => &[],
             Self::Report => &[Step::LogBox, Step::Tell],
             Self::ReportAndFail => &[Step::LogBox, Step::Tell, Step::FailLaunch],
+            Self::ReportQuestion => &[Step::LogBox, Step::TellItWaits],
             Self::ReportAndEndForSteam => &[
                 Step::LogBox,
                 Step::EndLaunch,
@@ -355,7 +361,7 @@ impl ErrorBoxWatch {
         self.handled.push(seen.window);
         if seen.from == BoxFrom::Launcher {
             return if seen.injection_question && self.game_running {
-                BoxAction::Report
+                BoxAction::ReportQuestion
             } else {
                 BoxAction::ReportAndFail
             };
@@ -528,6 +534,11 @@ impl LaunchEnv for LiveEnv {
                     dialog.full_text(),
                 )),
                 Step::Tell => self.tell(dialog.summary()),
+                Step::TellItWaits => self.tell(format!(
+                    "{} {}",
+                    dialog.summary(),
+                    native::messages::error_boxes::INJECTION_QUESTION_WAITS
+                )),
                 Step::TellAsSteam => {
                     self.tell(native::messages::error_boxes::STEAM_AUTH_FAILURE.to_string());
                 }
