@@ -11,7 +11,8 @@
 //! that failed usually has none, as Studio writes it once it counts a take as
 //! captured, and the rule can't be asked about a take without one: it is named
 //! as skipped, with the reason. So is a folder that can't be listed, and a link
-//! below the folders named here, which isn't followed.
+//! to another folder than a block's, which isn't followed unless it is named
+//! here itself.
 //!
 //! The hook's summary of a clip lives in the batch that recorded it, not
 //! beside the take, so a take is judged without one: a movie against its own
@@ -24,7 +25,7 @@
     reason = "a dev-only probe, where a panic is the error report"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -85,6 +86,11 @@ fn main() {
         println!("{name}: {words}");
         println!("    {}", evidence_words(&gathered, mode));
     }
+    for (key, link) in &found.links {
+        if !found.roots.contains(key) {
+            println!("{}: NOT LOOKED IN: it is a link", short_name(link));
+        }
+    }
     for (folder, why) in found.not_looked_in.values() {
         println!("{}: NOT LOOKED IN: {why}", short_name(folder));
     }
@@ -99,7 +105,12 @@ fn main() {
 #[derive(Default)]
 struct Takes {
     blocks: BTreeMap<String, PathBuf>,
-    /// Takes in these are missing from the answer. Each with the reason.
+    /// The folders looked under.
+    roots: BTreeSet<String>,
+    /// Links that a walk passed by. Takes behind one are missing from the
+    /// answer, unless it is a root too.
+    links: BTreeMap<String, PathBuf>,
+    /// Folders that can't be listed, with the reason.
     not_looked_in: BTreeMap<String, (PathBuf, String)>,
 }
 
@@ -114,6 +125,7 @@ impl Takes {
         if is_block_name(root) {
             self.add(root);
         }
+        self.roots.insert(key(root));
         self.list(root);
         Walker::new().max_depth(4).walk(root, &mut |found| {
             let block = block_by(found);
@@ -125,13 +137,12 @@ impl Takes {
                 // A stream's frames say nothing here.
                 return Step::Skip;
             }
-            if found.kind == Kind::Link {
-                if block.is_none() {
-                    self.pass_over(&found.path, "it is a link".to_string());
-                }
+            if found.kind == Kind::Link && block.is_none() {
+                self.links.insert(key(&found.path), found.path.clone());
                 return Step::Skip;
             }
             self.list(&found.path);
+            // The walk enters no link: a block's is read by `gather`.
             Step::Enter
         });
     }
@@ -142,13 +153,9 @@ impl Takes {
 
     fn list(&mut self, folder: &Path) {
         if let Err(e) = std::fs::read_dir(folder) {
-            self.pass_over(folder, format!("it can't be listed: {e}"));
+            let entry = (folder.to_path_buf(), format!("it can't be listed: {e}"));
+            self.not_looked_in.insert(key(folder), entry);
         }
-    }
-
-    fn pass_over(&mut self, folder: &Path, why: String) {
-        let entry = (folder.to_path_buf(), why);
-        self.not_looked_in.insert(key(folder), entry);
     }
 }
 
@@ -192,14 +199,18 @@ fn file_name(path: &Path) -> String {
 }
 
 /// A folder from its session down (`<session>/<take>`): enough to find a take
-/// by, and no path of this PC. One in no session of Studio's is its name alone.
+/// by, and no path of this PC. One that isn't a session of Studio's, a block in
+/// one or a take in that is its name alone.
 fn short_name(folder: &Path) -> String {
-    let parts: Vec<String> = folder
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let session = parts.iter().rposition(|part| part.starts_with("session_"));
-    parts[session.unwrap_or(parts.len().saturating_sub(1))..].join("/")
+    let below_session = if has_take_number(folder) { 2 } else { 1 };
+    let names: Vec<String> = folder.ancestors().map(file_name).collect();
+    let session = names
+        .iter()
+        .take(below_session + 1)
+        .position(|name| name.starts_with("session_"));
+    let mut shown = names[..=session.unwrap_or(0)].to_vec();
+    shown.reverse();
+    shown.join("/")
 }
 
 /// What Studio recorded of the take in `block`, or why there is nothing to
