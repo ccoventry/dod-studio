@@ -14,7 +14,7 @@ import { STRINGS } from './strings.js';
 import { overLimitBadge } from './packet_entity_limit.js';
 import { noCameraDataBadge } from './camera_data.js';
 import { multiMapHint } from './queue_multimap.js';
-import { damagedRepairHint } from './queue_repair_hint.js';
+import { damagedRepairHint, stalledRepairHint } from './queue_repair_hint.js';
 import { listedStreaks, matchesQuickFilters, KILLS_FILTER } from './queue_filters.js';
 import { renderQueueTotals } from './queue_totals.js';
 import { matchesInQueue } from './queue_match_groups.js';
@@ -73,6 +73,8 @@ let currentOnLocateDemo = null;
 let currentOnUseFoundCopy = null;
 // main.js's handler for a multi-map demo's Split button (#217).
 let currentOnSplitDemo = null;
+// main.js's handler for Add its maps beside a queued demo's "Already split" (#1735).
+let currentOnAddPieces = null;
 // main.js's handlers for a damaged demo's Repair and Repair & Split (#15).
 let currentRepairHandlers = null;
 // demo_context_menu.js's handler for a row's right-click / Menu key (#1111).
@@ -238,6 +240,12 @@ function matchesSearch(demo, term) {
  *  touches, not just what's on screen. */
 export function getVisibleDemos() {
   return currentDemos.filter((d) => matchesSearch(d, currentSearchTerm) && matchesPlayer(d) && matchesQuickFilters(d, quickFilters));
+}
+
+/** Sets what Add its maps beside a queued demo's "Already split" runs
+ *  (#1735): `(demo, files)`, queue_split.js's addSplitPieces. */
+export function setAddPiecesHandler(handler) {
+  currentOnAddPieces = handler;
 }
 
 /** `demos` as the queue draws them: sorted, under Group by's header lines (#685,
@@ -539,10 +547,10 @@ export async function removeQueuedDemoAsking(demo) {
   return removeQueuedDemo(demo);
 }
 
-/** Clears all row checkboxes — call after Clear Untracked/All, or any other
- *  action that changes the queue wholesale and makes the old selection
- *  meaningless. Clear Selected does NOT use this for rows it never touched —
- *  see setCheckedDemoPaths below. */
+/** Clears all row checkboxes — call when none of them means anything any
+ *  more (a project opened). A change that leaves demos in the queue (the Clear
+ *  actions, a Split's or Repair's swap) puts their ticks back right after,
+ *  with setCheckedDemoPaths below (queue_state.js's keepTicksInQueue). */
 export function clearCheckedPaths() {
   checkedPaths.clear();
   ticks.forgetAnchor();
@@ -551,11 +559,11 @@ export function clearCheckedPaths() {
   syncClearSelectedButtonState();
 }
 
-/** Replaces the checked set outright — used by Clear Selected (main.js) to
- *  restore the checkboxes on rows it left untouched because a search filter
- *  hid them. Those demos were never acted on, so their checked state
- *  shouldn't be wiped just because clearCheckedPaths() runs as part of the
- *  same click (it resets everything, including rows the action never saw). */
+/** Replaces the checked set outright — used to keep the ticks of the demos
+ *  still in the queue when its list is swapped (queue_state.js's
+ *  keepTicksInQueue), a row the search hides included: clearCheckedPaths()
+ *  resets everything, rows the action never saw too. Draws nothing: the
+ *  boxes follow on the next renderMasterList. */
 export function setCheckedDemoPaths(paths) {
   checkedPaths.clear();
   ticks.forgetAnchor();
@@ -768,7 +776,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     if (cameraBadge) tdName.appendChild(cameraBadge);
 
     // More than one map: only the first is used until it's split (#217).
-    const multiMap = multiMapHint(demo, currentOnSplitDemo);
+    const multiMap = multiMapHint(demo, currentOnSplitDemo, { onAddPieces: currentOnAddPieces });
     if (multiMap) tdName.appendChild(multiMap);
 
     // One half split by reconnects, kept as a group (#1646).
@@ -777,7 +785,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
 
     // Damaged partway: it plays only up to its first gap (#15), or up to
     // the cut when it was cut off before its end (#1983).
-    const repairHint = damagedRepairHint(demo, currentRepairHandlers);
+    const repairHint = damagedRepairHint(demo, currentRepairHandlers) ?? stalledRepairHint(demo, currentRepairHandlers);
     if (repairHint) tdName.appendChild(repairHint);
 
     const demoIsTracked = isDemoTracked(demo);

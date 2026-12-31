@@ -413,7 +413,7 @@ pub fn poll() {
     // ds_hud_hide_plugin_text: one hw.dll call, byte-checked each frame.
     crate::plugin_text::poll();
     // Keeps the ShowMenu handler prepended and the voice and command menus
-    // hidden while ds_hud_hide_voice_menus is on, and every other menu while
+    // hidden while ds_hud_hide_command_menus is on, and every other menu while
     // ds_hud_hide_plugin_text is (after plugin_text::poll, which it reads).
     crate::voice_menus::poll();
     // With ds_hud_hints_follow_ah 1 the hint box follows _ah in demo

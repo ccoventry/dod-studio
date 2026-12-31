@@ -4,8 +4,10 @@
 
 use std::path::Path;
 
+use super::{bottom_up_rows, colour_matrix};
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
+use crate::hlcr::take_frames::sequence_pattern;
 
 /// The HUD pass's merge: the HUD's colour (input 0) with the matte HLAE
 /// writes into the red channel of `hudalpha` (input 1).
@@ -14,14 +16,21 @@ use crate::hlcr::scanner::{ClipData, ClipType};
 /// from a YUV picture and FFmpeg stops the render. Takes captured with the
 /// old "x264 lossless" option have a `yuv444p` `hudalpha` (#1662); for RGB
 /// input (BMP, Ut Video, FFV1, x264 RGB) the conversion changes no pixel.
-macro_rules! hud_alpha_merge {
-    () => {
-        "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge"
-    };
+///
+/// `shortest=1`, because the merge otherwise holds the last frame of whichever
+/// input ends first: a HUD that stands still in a video of full length, which
+/// no frame count shows (`stops_short`).
+const HUD_ALPHA_MERGE: &str =
+    "[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1";
+
+/// The HUD pass's merge followed by the picture's `filter`, if it has one:
+/// the graph a label or more filters go straight after.
+pub(super) fn hud_graph(filter: Option<&str>) -> String {
+    match filter {
+        Some(filter) => format!("{HUD_ALPHA_MERGE},{filter}"),
+        None => HUD_ALPHA_MERGE.to_string(),
+    }
 }
-pub(super) const HUD_ALPHA_MERGE: &str = hud_alpha_merge!();
-/// [`HUD_ALPHA_MERGE`] with its output labelled `[hud]` for `-map`.
-const HUD_ALPHA_MERGE_TO_HUD: &str = concat!(hud_alpha_merge!(), "[hud]");
 
 /// The picture encoder's arguments and the container they go in.
 ///
@@ -118,6 +127,7 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
             }
             RenderCodec::UncompressedRgb => {
                 codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "bgr24"]);
+                codec_args.extend_from_slice(&bottom_up_rows::STORED);
                 ".avi"
             }
             // No allow-list, no parsing beyond the whitespace split --
@@ -216,19 +226,15 @@ pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
 
 /// How long a take with no sound's silent track may run: its picture's
 /// length plus a second, which `-shortest` then trims to the picture.
-/// The length is the larger of the row's frame count and the frames on disk
-/// now: a scan can stage a take that is still being written, and a Queued
-/// row keeps its count across later scans, so the row's count alone could
-/// cut the render short. The picture's rate is the one a frame sequence is
-/// read at, or a video's own from its AVI header (HLAE writes a video take
-/// as an AVI). `None` where either is unknown: no frames counted (an
-/// autosave-recovered stub whose take is gone) or an unreadable header, and
-/// `-shortest` alone ends the track.
+/// The length is the frames it has now (`scanner::frames_now`). The
+/// picture's rate is the one a frame sequence is read at, or a video's own
+/// from its AVI header (HLAE writes a video take as an AVI). `None` where
+/// either is unknown: no frames counted (an autosave-recovered stub whose
+/// take is gone) or an unreadable header, and `-shortest` alone ends the
+/// track.
 fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
     let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
-    let frames = clip
-        .frame_count
-        .max(crate::hlcr::scanner::stream_frame_count(&stream));
+    let frames = crate::hlcr::scanner::frames_now(clip);
     if frames == 0 {
         return None;
     }
@@ -276,7 +282,10 @@ fn sound_input(clip: &ClipData, fps: u32) -> Option<Vec<String>> {
 /// The sound `expect`s hold because `check_inputs` refuses a HUD take
 /// without a wav unless it has no sound at all, and the scanner admits a
 /// BMP take only on the same terms (`take_shape_is_renderable`).
-pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
+///
+/// `picture_filter` goes into the HUD pair's graph, the only filter FFmpeg
+/// takes there; any other take gets it as a `-vf` ([`FfmpegArgs::to_args`]).
+pub(super) fn input_args(clip: &ClipData, fps: u32, picture_filter: Option<&str>) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
@@ -287,6 +296,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         .as_ref()
         .map(|args| args.iter().map(String::as_str).collect());
     let fps = &fps.to_string();
+    let hud_graph = format!("{}[hud]", hud_graph(picture_filter));
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -303,7 +313,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
             push(&sound);
             push(&[
                 "-filter_complex",
-                HUD_ALPHA_MERGE_TO_HUD,
+                &hud_graph,
                 "-map",
                 "[hud]",
                 "-map",
@@ -327,8 +337,8 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
             reason = "the clip was checked for a wav file or no sound earlier in this build"
         )]
         let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
-        let hud_color_input = format!("{}/%05d.bmp", clip.img_folder);
-        let hud_alpha_input = format!("{}/%05d.bmp", alpha_folder);
+        let hud_color_input = sequence_pattern(&clip.img_folder, 5, "bmp");
+        let hud_alpha_input = sequence_pattern(alpha_folder, 5, "bmp");
         push(&[
             // Skip probe/analyze on known BMP sequences. No input
             // `-thread_queue_size`: FFmpeg 9 refuses it on an input.
@@ -352,7 +362,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         push(&sound);
         push(&[
             "-filter_complex",
-            HUD_ALPHA_MERGE_TO_HUD,
+            &hud_graph,
             "-map",
             "[hud]",
             "-map",
@@ -365,7 +375,7 @@ pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
         )]
         let sound =
             sound.expect("admitted by take_shape_is_renderable: BMP takes have a wav or no sound");
-        let img_input = format!("{}/%05d.bmp", clip.img_folder);
+        let img_input = sequence_pattern(&clip.img_folder, 5, "bmp");
         push(&[
             // Skip probe/analyze on known BMP sequences.
             "-probesize",
@@ -389,9 +399,7 @@ pub(super) struct FfmpegArgs<'a> {
     pub(super) clip: &'a ClipData,
     /// The rate the BMP frames are read at (`take_meta::render_fps`).
     pub(super) fps: u32,
-    /// A filter for the main picture, before its encoder
-    /// (`chroma_siting::filter_for`). Never one for the HUD pass, whose
-    /// merge is a `-filter_complex`.
+    /// The picture's filter, before its encoder (`picture_filter::for_job`).
     pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
@@ -402,8 +410,9 @@ pub(super) struct FfmpegArgs<'a> {
 impl FfmpegArgs<'_> {
     pub(super) fn to_args(&self) -> Vec<String> {
         let mut args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
-        args.extend(input_args(self.clip, self.fps));
-        if let Some(filter) = self.picture_filter {
+        args.extend(input_args(self.clip, self.fps, self.picture_filter));
+        let is_hud = self.clip.clip_type == ClipType::HudOnly;
+        if let Some(filter) = self.picture_filter.filter(|_| !is_hud) {
             args.extend(["-vf", filter].map(str::to_string));
         }
         args.extend(self.encode.video_args.iter().map(|s| s.to_string()));
@@ -438,6 +447,8 @@ pub(super) struct FileTags<'a> {
     pub(super) clip: Option<&'a str>,
     /// Where the kills are in the video (`kill_times`), when the take says.
     pub(super) kills: Option<&'a str>,
+    /// The mark of BT.709 colours, for an AVI (`colour_matrix::avi_mark`).
+    pub(super) colours: Option<&'a str>,
 }
 
 impl<'a> FileTags<'a> {
@@ -445,6 +456,7 @@ impl<'a> FileTags<'a> {
         Self {
             clip: job.config.clip_tag.as_deref(),
             kills: job.kill_times.as_deref().ok(),
+            colours: colour_matrix::avi_mark(&job.clip, &job.config),
         }
     }
 }
@@ -453,13 +465,15 @@ impl<'a> FileTags<'a> {
 /// MOV and MP4 keep a custom key only with `use_metadata_tags` (without it
 /// FFmpeg drops the key); MKV keeps any key as it is. AVI keeps no custom key
 /// at all, so an AVI render is found by its stream tag or fingerprint
-/// instead, and its kill times are in `kill_list`. `-movflags` is left off
+/// instead, and its kill times are in `kill_list`; it does keep a comment,
+/// which says what only its colours need said (#2128). `-movflags` is left off
 /// every other container so a Custom render's own `-movflags` stays the only
 /// one.
 pub(super) fn tag_args(tags: FileTags, file_ext: &str) -> Vec<String> {
     let mut args: Vec<String> = [
         (crate::hlcr::clip_id::METADATA_KEY, tags.clip),
         (crate::hlcr::kill_times::METADATA_KEY, tags.kills),
+        ("comment", tags.colours.filter(|_| file_ext == ".avi")),
     ]
     .iter()
     .filter_map(|(key, value)| Some(format!("{key}={}", (*value)?)))

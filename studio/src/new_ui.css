@@ -174,6 +174,10 @@ html.new-ui #pinned-action-bar {
   text-align: left;
 }
 
+.shell-item[hidden] {
+  display: none;
+}
+
 .shell-item:hover:not(:disabled) {
   background: var(--panel);
   border-color: transparent;
@@ -183,6 +187,18 @@ html.new-ui #pinned-action-bar {
 .shell-item[aria-current="page"]:hover:not(:disabled) {
   background: var(--panel-raised);
   font-weight: 600;
+}
+
+/* A page switched off in this version (page_off.js). */
+.shell-item.page-off,
+.shell-item.page-off:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.shell-item.page-off > .shell-item-count {
+  color: inherit;
 }
 
 .shell-icon {
@@ -302,14 +318,99 @@ html.new-ui #analyzer-explorer-sidebar {
 }
 
 html.new-ui button.primary-btn {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: var(--button);
+  border-color: var(--button);
+  color: var(--button-ink);
 }
 
 html.new-ui button.primary-btn:hover:not(:disabled) {
-  background: var(--text-soft);
-  color: var(--accent-ink);
+  background: var(--button-hover);
+  border-color: var(--button-line);
+  color: var(--button-ink);
+}
+
+/* No fill, and words fainter than a plain button's. Half as strong, as
+   base.css has it, they would be hard to read. */
+html.new-ui button.primary-btn:disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+/* A count, not good news. */
+html.new-ui #footer-audit-summary {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+html.new-ui button.primary-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* On the banner's yellow the green alone doesn't stand out enough. */
+html.new-ui .analyzer-warning-banner button.primary-btn:not(:disabled) {
+  border-color: var(--button-line);
+}
+
+/* Nor can the faint words be read on it. */
+html.new-ui .analyzer-warning-banner button.primary-btn:disabled {
+  background: var(--panel);
+}
+
+/* Every bar that fills and wheel that turns while something runs: today's colours for
+   them are nearly the track's here. A page's own colour for its bar (Clips) still wins. */
+html.new-ui :where(.progress-bar-container, .analyzer-progress) {
+  border-radius: 999px;
+  background: var(--panel-raised);
+}
+
+html.new-ui :where(.progress-bar-fill, .analyzer-progress-fill) {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+html.new-ui :where(.progress-bar-step)::after {
+  background: var(--accent);
+}
+
+html.new-ui .spinner {
+  border-top-color: var(--accent);
+}
+
+html.new-ui progress {
+  appearance: none;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--panel-raised);
+}
+
+html.new-ui progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+html.new-ui progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* No size yet: with `appearance: none` the browser's own sliding block is gone. */
+html.new-ui progress:indeterminate {
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat var(--panel-raised);
+  background-size: 30% 100%;
+  animation: progress-indeterminate-behind 1.2s ease-in-out infinite;
+}
+
+html.new-ui progress:indeterminate::-webkit-progress-value {
+  background: transparent;
+}
+
+/* Its card is the track's colour. */
+html.new-ui #wad-download-status progress {
+  background-color: var(--bg);
 }
 
 html.new-ui input[type="checkbox"],
@@ -331,55 +432,59 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
   min-width: 0;
 }
 
+/* ── The narrow sidebar ───────────────────────────────────────────────────── */
+
+/* Only its icons: chosen, or in a window too narrow for more (sidebar_width.js). */
+html.new-ui.shell-thin #app-container {
+  grid-template-columns: 58px minmax(0, 1fr);
+}
+
+html.new-ui.shell-thin .shell-sidebar {
+  padding-inline: 8px;
+}
+
+html.new-ui.shell-thin .shell-sidebar [data-menu="file"] .menu-dropdown-btn {
+  justify-content: center;
+  padding: 4px;
+}
+
+html.new-ui.shell-thin :is(.shell-project-text, .shell-item-label, .shell-item-count, .shell-chevron) {
+  display: none;
+}
+
+html.new-ui.shell-thin .shell-group {
+  margin: 8px 6px;
+  padding: 0;
+  height: 1px;
+  overflow: hidden;
+  background: var(--line);
+  color: transparent;
+}
+
+html.new-ui.shell-thin .shell-item {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+/* Only its dot: the whole text is its tooltip and the update window's. */
+html.new-ui.shell-thin .shell-foot .update-chip {
+  align-self: center;
+  width: 12px;
+  height: 12px;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--on);
+  text-indent: 20px;
+}
+
 /* ── Narrow windows ───────────────────────────────────────────────────────── */
 
-/* The Demos page's two panes need about 910px between them (styles.css). Below
-   this width the sidebar keeps only its icons, so they still fit. */
+/* Up to this width the sidebar keeps only its icons (sidebar_width.js), so the page
+   beside it keeps its room. */
 @media (max-width: 1150px) {
-  html.new-ui #app-container {
-    grid-template-columns: 58px minmax(0, 1fr);
-  }
-
   .shell-sidebar {
-    padding: 12px 8px;
-  }
-
-  .shell-sidebar [data-menu="file"] .menu-dropdown-btn {
-    justify-content: center;
-    padding: 4px;
-  }
-
-  .shell-project-text,
-  .shell-item-label,
-  .shell-item-count,
-  .shell-chevron {
-    display: none;
-  }
-
-  .shell-group {
-    margin: 8px 6px;
-    padding: 0;
-    height: 1px;
-    overflow: hidden;
-    background: var(--line);
-    color: transparent;
-  }
-
-  .shell-item {
-    justify-content: center;
-    padding: 7px 0;
-  }
-
-  /* Only its dot: the whole text is its tooltip and the update window's. */
-  .shell-foot .update-chip {
-    align-self: center;
-    width: 12px;
-    height: 12px;
-    margin: 0 0 6px;
-    padding: 0;
-    overflow: hidden;
-    background: var(--on);
-    text-indent: 20px;
+    padding-block: 12px;
   }
 
   .shell-topbar {
@@ -396,8 +501,8 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
   }
 }
 
-/* The Demos page's panes and the icon sidebar need 958px (demos_page.css narrows
-   the left one here), and the window can be 800px wide: the rest scrolls into view, and the Analyzer's tabs wrap. */
+/* A page that needs more than a window this narrow has scrolls sideways, and the
+   Analyzer's tabs wrap. */
 @media (max-width: 970px) {
   html.new-ui #main-content-split {
     overflow-x: auto;
@@ -421,10 +526,7 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
     min-height: 28px;
     padding-block: 3px;
   }
-}
 
-/* Not in the narrow sidebar, whose headings are lines. */
-@media (max-height: 720px) and (min-width: 1151px) {
   .shell-group {
     padding-block: 8px 3px;
   }

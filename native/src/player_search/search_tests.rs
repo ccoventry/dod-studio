@@ -74,39 +74,6 @@ fn the_recorders_pov_demo_is_found_once_with_its_copy_named() {
 }
 
 #[test]
-fn a_test_made_copy_is_left_out_and_counted() {
-    let dir = library("player_search_test_made");
-    let fixture = crate::test_support::ci_fixture();
-    std::fs::write(dir.path().join("dstest_fixture.dem"), &fixture).unwrap();
-    let cache = dir.path().join("cache").join("player_search.json");
-
-    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
-
-    assert_eq!(outcome.test_demos, 1);
-    assert_eq!(outcome.demos_found, 3);
-    assert_eq!(outcome.matches.len(), 1);
-    assert_eq!(outcome.matches[0].copies.len(), 1);
-}
-
-#[test]
-fn a_picked_test_folder_is_searched_beside_the_folder_around_it() {
-    let dir = library("player_search_test_folder");
-    let tests = dir.path().join("dstest");
-    std::fs::create_dir_all(&tests).unwrap();
-    std::fs::write(tests.join("a.dem"), crate::test_support::ci_fixture()).unwrap();
-    let cache = dir.path().join("cache").join("player_search.json");
-    let mut both = request(dir.path(), recorder_query(), &ALL_KINDS);
-    // In another letter case, as a typed or saved path can be: the walk then
-    // reaches the demo by two spellings.
-    both.folders.push(dir.path().join("DSTEST"));
-
-    let outcome = run(&both, &cache);
-
-    assert_eq!(outcome.test_demos, 0);
-    assert_eq!(outcome.demos_found, 4);
-}
-
-#[test]
 fn a_second_search_reads_no_demo() {
     let dir = library("player_search_warm");
     let cache = dir.path().join("cache").join("player_search.json");
@@ -117,6 +84,26 @@ fn a_second_search_reads_no_demo() {
 
     assert_eq!((second.read_now, second.from_cache), (0, 1));
     assert_eq!(second.matches, first.matches);
+}
+
+#[test]
+fn a_cache_from_before_paths_were_kept_gets_them_at_the_next_search() {
+    let dir = library("player_search_spelling");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let asked = request(dir.path(), recorder_query(), &ALL_KINDS);
+    run(&asked, &cache);
+    let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&cache).unwrap());
+    let now = read().unwrap();
+    let mut older = now.clone();
+    for file in older["files"].as_object_mut().unwrap().values_mut() {
+        assert!(file.as_object_mut().unwrap().remove("path").is_some());
+    }
+    std::fs::write(&cache, older.to_string()).unwrap();
+
+    let outcome = run(&asked, &cache);
+
+    assert_eq!(outcome.read_now, 0);
+    assert_eq!(read().unwrap(), now);
 }
 
 #[test]
@@ -326,6 +313,7 @@ fn cloud_and_local(dir: &Scratch) -> (Keyed, Keyed) {
         path,
         key: "k".to_string(),
         size: 1,
+        zeros_from: None,
     };
     (keyed(cloud), keyed(local))
 }
@@ -358,6 +346,7 @@ fn a_demo_only_in_the_cloud_is_counted_not_read() {
         path: dir.path().join("c cloud copy.dem"),
         key: "k".to_string(),
         size: 1,
+        zeros_from: None,
     };
     let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud, &other_cloud])].into();
     let cancel = AtomicBool::new(false);
@@ -430,7 +419,7 @@ fn a_version_1_cache_keeps_its_keys_and_reads_its_demos_again_for_their_maps() {
     write_version_1_cache(&cache, &demo, stamp, &key);
     assert_eq!(
         RosterCache::load(&cache).key_of(&demo, stamp),
-        Some(key.as_str())
+        Some((key.as_str(), None))
     );
 
     let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
@@ -491,6 +480,144 @@ fn a_version_1_roster_that_cannot_be_read_again_is_still_listed_and_not_unreadab
         (0, 0, 1)
     );
     assert!(run.cache.roster("k").is_some_and(|r| !r.maps_read));
+}
+
+/// A copy damaged after its start has the demo's key. It used to count as
+/// the demo, so the row could be of the damaged one, named "+1 copy" of it.
+#[test]
+fn a_damaged_copy_is_not_the_demo_nor_a_copy_of_it() {
+    let dir = Scratch::new("player_search_damaged");
+    let whole = crate::test_support::ci_fixture();
+    let mut damaged = whole.clone();
+    let half = damaged.len() / 2;
+    damaged[half..].fill(0);
+    std::fs::write(dir.path().join("a damaged.dem"), &damaged).unwrap();
+    std::fs::write(dir.path().join("b whole.dem"), &whole).unwrap();
+    std::fs::write(dir.path().join("c whole copy.dem"), &whole).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!((outcome.read_now, outcome.copies_skipped), (2, 1));
+    assert_eq!(outcome.matches.len(), 1, "one recording, so one row");
+    let found = &outcome.matches[0];
+    assert!(found.path.ends_with("b whole.dem"), "{}", found.path);
+    assert_eq!(found.copies.len(), 1);
+    let other = &found.other_lengths[0];
+    assert!(other.path.ends_with("a damaged.dem"));
+    assert_eq!(other.key, found.key);
+    let end_of = |name: &str| DemoEnd::of(&dir.path().join(name)).unwrap();
+    assert_eq!(found.end.as_deref(), Some(end_of("b whole.dem").text()));
+    assert_eq!(other.end.as_deref(), Some(end_of("a damaged.dem").text()));
+
+    // The damaged one replaced by the whole: read again, though the size and
+    // the start are the same, and with the others it is one demo now.
+    std::fs::write(dir.path().join("a damaged.dem"), &whole).unwrap();
+    let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    assert_eq!((again.read_now, again.copies_skipped), (0, 2));
+}
+
+/// Two copies that stopped part way both have the demo's size and no
+/// length: the one that stopped later is the fuller one.
+#[test]
+fn of_two_copies_that_stopped_part_way_the_fuller_one_is_the_row() {
+    let dir = Scratch::new("player_search_stopped");
+    let whole = crate::test_support::ci_fixture();
+    for (name, thirds) in [("a.dem", 1), ("b.dem", 2)] {
+        let mut stopped = whole.clone();
+        stopped[whole.len() * thirds / 3..].fill(0);
+        std::fs::write(dir.path().join(name), stopped).unwrap();
+    }
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    // The second time from the cache.
+    for read_now in [2, 0] {
+        let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+        assert_eq!(outcome.read_now, read_now);
+        assert_eq!(outcome.matches.len(), 1);
+        let found = &outcome.matches[0];
+        assert!(found.path.ends_with("b.dem"), "{}", found.path);
+        assert_eq!(found.other_lengths.len(), 1);
+        assert!(found.other_lengths[0].path.ends_with("a.dem"));
+    }
+}
+
+/// Rewrites the cache in `file` as an older Studio left it, from before the
+/// ends were kept: its rosters are under the keys alone.
+fn forget_ends(file: &Path) {
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    for file in disk["files"].as_object_mut().unwrap().values_mut() {
+        file.as_object_mut().unwrap().remove("end");
+    }
+    let rosters: serde_json::Map<String, serde_json::Value> = disk["rosters"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(key, roster)| (key_and_end(key).0.to_owned(), roster.clone()))
+        .collect();
+    disk["rosters"] = rosters.into();
+    std::fs::write(file, serde_json::to_vec(&disk).unwrap()).unwrap();
+}
+
+/// They stay in use once the ends are read.
+#[test]
+fn an_older_caches_rosters_are_kept_when_the_ends_are_read() {
+    let dir = library("player_search_no_ends");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let first = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    forget_ends(&cache);
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!((outcome.read_now, outcome.from_cache), (0, 1));
+    assert_eq!(outcome.matches, first.matches);
+}
+
+/// An older Studio read the damaged copy in one folder and kept its roster
+/// under the key it shares with the whole demo in another. A search of that
+/// other folder alone doesn't take it for the whole demo's.
+#[test]
+fn an_older_roster_of_a_damaged_copy_elsewhere_is_not_taken_for_the_demos() {
+    let dir = Scratch::new("player_search_older_elsewhere");
+    let whole = crate::test_support::ci_fixture();
+    let mut damaged = whole.clone();
+    let third = damaged.len() / 3;
+    damaged[third..].fill(0);
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    for (folder, bytes) in [(&a, &damaged), (&b, &whole)] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("demo.dem"), bytes).unwrap();
+    }
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(&a, recorder_query(), &ALL_KINDS), &cache);
+    forget_ends(&cache);
+
+    let outcome = run(&request(&b, recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!((outcome.read_now, outcome.from_cache), (1, 0));
+    let length = fixture_roster().length_secs;
+    assert!(length.is_some(), "the damaged copy has none");
+    assert_eq!(outcome.matches[0].length_secs, length);
+}
+
+/// A file whose end isn't known (keyed by an older Studio, now only in the
+/// cloud) is a copy of the demo with its key, not one more demo.
+#[test]
+fn a_file_with_no_known_end_counts_as_a_copy() {
+    let keyed = |name: &str, key: &str| Keyed {
+        path: PathBuf::from(name),
+        key: key.to_string(),
+        size: 1,
+        zeros_from: None,
+    };
+    let mut demos = [keyed("cloud.dem", "1-aa"), keyed("local.dem", "1-aa-e1")];
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &|_| false);
+
+    run.settle_unknown_ends(&mut demos);
+
+    assert_eq!(group_by_key(&demos).len(), 1);
 }
 
 /// A folder holding `ci_fixture.dem`, an end trim of it (its first third, as
@@ -672,6 +799,7 @@ fn a_cloud_only_version_3_roster_stays_listed_without_a_match() {
         path: dir.path().join("b cloud.dem"),
         key: "k2".to_string(),
         size: cloud.size,
+        zeros_from: None,
     };
     std::fs::write(&other.path, crate::test_support::ci_fixture()).unwrap();
     let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud]), ("k2", vec![&other])].into();
@@ -714,6 +842,7 @@ fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
         path: dir.path().join("gone.dem"),
         key: "k".to_string(),
         size: 1,
+        zeros_from: None,
     };
     let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&gone])].into();
     let cancel = AtomicBool::new(false);
@@ -762,8 +891,9 @@ fn a_version_3_roster_has_its_start_read_again_for_the_server() {
 
     assert_eq!((outcome.read_now, outcome.starts_read), (0, 2));
     let saved = RosterCache::load(&cache);
+    let found = &outcome.matches[0];
     let server = saved
-        .roster(&outcome.matches[0].key)
+        .roster(&roster_key(&found.key, found.end.as_deref()))
         .and_then(|r| r.server.clone())
         .expect("the start read gave the server");
     assert_eq!(server, fixture_roster().server.unwrap());
@@ -782,6 +912,7 @@ fn the_rows_of_one_match_are_listed_together_and_numbered() {
             path: PathBuf::from(format!(r"C:\demos\{name}")),
             key: name.to_string(),
             size: 1,
+            zeros_from: None,
         })
         .collect();
     let groups = group_by_key(&keyed);

@@ -22,21 +22,22 @@ const { initReviewMode } = await import('./review_mode.js');
 const { streakUid } = await import('./take_index.js');
 
 /** Wires review mode against a page with only its button, and returns the
- *  `review_event` handler it registered. */
-function wire({ demos = [], onChanged = vi.fn() } = {}) {
+ *  `review_event` handler it registered, with its startReview. */
+function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
   const button = { addEventListener: vi.fn(), disabled: false };
   globalThis.document = {
     querySelector: (selector) => (selector === '#review-highlights-btn' ? button : null),
   };
-  initReviewMode({
+  const { setAnswersLook, startReview } = initReviewMode({
     getDemos: () => demos,
     getCheckedPaths: () => [],
     getShownPaths: () => [],
     onChanged,
     getGamePath: () => '',
   });
+  setAnswersLook(answersLook);
   const call = listen.mock.calls.find(([name]) => name === 'review_event');
-  return call[1];
+  return Object.assign(call[1], { startReview });
 }
 
 describe('review_event toasts', () => {
@@ -78,6 +79,33 @@ describe('review_event toasts', () => {
     expect(streak).toMatchObject({ start_index: 1, end_index: 2, notes: 'flick', curation: 'Keep' });
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("in the new look ticks each Yes, and its end counts the Keeps the review left", async () => {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockResolvedValue({ count: 3, launched: false });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const streaks = [10, 20, 30, 40].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']], viewdemo_times: [tick] }));
+    const action = { label: 'Open Clips', onClick: vi.fn() };
+    const onEvent = wire({ demos: [{ path: 'a.dem', streaks }], answersLook: { ended: ({ keeps, maybes }) => ({ more: ` ${keeps} and ${maybes}.`, action }) } });
+    const answer = (streak, verdict) => onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict, from: 1, to: 1 } });
+    await onEvent.startReview(['a.dem'], { covers: 'all' });
+    answer(streaks[0], 'yes');
+    answer(streaks[1], 'yes');
+    answer(streaks[1], 'skip');
+    answer(streaks[2], 'yes');
+    answer(streaks[3], 'maybe');
+    expect(streaks.map((s) => s.selected === true)).toEqual([true, false, true, false]);
+    onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    const [text, , , options] = showToast.mock.calls.at(-1);
+    expect(text).toBe(`${STRINGS.REVIEW.endedToast('stopped', 5)} 2 and 1.`);
+    expect(options.action).toBe(action);
+    // One that ends on a demo that doesn't load says it too.
+    await onEvent.startReview(['a.dem'], { covers: 'all' });
+    answer(streaks[1], 'yes');
+    onEvent({ payload: { kind: 'ended', reason: 'load_timeout', demo: 'a.dem' } });
+    expect(showToast.mock.calls.at(-1)[0]).toMatch(/ 1 and 0\.$/);
+    expect(showToast.mock.calls.at(-1)[3].action).toBe(action);
   });
 
   it('shows nothing for an end this Studio did not start', () => {
