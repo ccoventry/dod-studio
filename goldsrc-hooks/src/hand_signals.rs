@@ -63,6 +63,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
 use crate::engine::{self, ClEntityS};
 use crate::names::console_name;
+use crate::plural::plural;
 
 /// The cvar name. Registered in `commands/install.rs`.
 pub const NAME: &str = console_name!("player_hide_hand_signals");
@@ -185,7 +186,10 @@ pub fn status() -> String {
             "watching every player for {PREFIX}* sequences; none seen yet (this applies to everyone in view, not just the spectated player)"
         );
     }
-    let mut line = format!("replaced {replaced} hand-signal frame(s) across every player in view");
+    let mut line = format!(
+        "replaced {replaced} hand-signal {} across every player in view",
+        plural(replaced, "frame", "frames")
+    );
     if missed > 0 {
         line.push_str(&format!(
             ", and left {missed} alone for players first seen mid-signal"

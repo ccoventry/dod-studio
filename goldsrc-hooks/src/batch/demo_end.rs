@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::finish::says_batch_complete;
 use super::{Action, Batch, Cursor, Entry, go_to, run, skip, trace};
 use crate::demo_seek::Clock;
+use crate::plural::plural;
 
 /// The lines a clip starts and stops recording on, and the one that ends the
 /// fast-forward to it (the helper cfg's aliases, `builder/helper_cfg.rs`).
@@ -94,15 +95,16 @@ pub(super) fn gone(guard: &mut Option<Batch>, mut cursor: Cursor) {
         skip(guard, "the demo stopped playing".into());
         return;
     }
+    let left = entries.len() - cursor.next;
     trace(&format!(
-        "demo {}: gone {}, running its last {} timed line(s)",
+        "demo {}: gone {}, running its last {left} timed {}",
         batch.at + 1,
         if run_out {
             "at its end"
         } else {
             "after its last clip"
         },
-        entries.len() - cursor.next
+        plural(left, "line", "lines")
     ));
     for line in cursor.due(entries, f64::INFINITY).0 {
         batch.said_complete |= says_batch_complete(&line);

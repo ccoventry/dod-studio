@@ -60,6 +60,7 @@ use std::sync::{Mutex, RwLock};
 
 use crate::engine::{self, GetPlayerInfoFn, HudPlayerInfo};
 use crate::names::console_name;
+use crate::plural::counted;
 
 pub const NAME: &str = console_name!("player_change_name");
 
@@ -791,7 +792,7 @@ fn list_text(entries: &[Entry]) -> String {
     }
     let rules: Vec<&Rule> = entries.iter().map(|e| &e.rule).collect();
     let won = now_text(&rules);
-    let mut out = format!("{NAME}: {} rename(s)\n", entries.len());
+    let mut out = format!("{NAME}: {}\n", counted(entries.len(), "rename", "renames"));
     for (i, rule) in rules.iter().enumerate() {
         let now = if won[i].is_empty() {
             "nobody here".to_string()
@@ -929,7 +930,9 @@ pub fn status_line() -> Option<String> {
         .filter(|&s| !NEW_NAME[s].load(Ordering::Relaxed).is_null())
         .count();
     Some(format!(
-        "{NAME}: {count} rename(s), {renamed} player(s) renamed now; GetPlayerInfo detour {}; kill feed names up to {} characters",
+        "{NAME}: {}, {} renamed now; GetPlayerInfo detour {}; kill feed names up to {} characters",
+        counted(count, "rename", "renames"),
+        counted(renamed, "player", "players"),
         if DETOUR_INSTALLED.load(Ordering::Relaxed) {
             "on"
         } else {

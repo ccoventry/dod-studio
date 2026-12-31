@@ -101,6 +101,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::scan;
 use crate::setting::Cvar;
 
@@ -905,9 +906,9 @@ pub fn status() -> String {
         }
         0 => "not installed yet (it installs the first time a mute, its log or ds_spec_match_pov is on)".into(),
         n => format!(
-            "installed ({} hw.dll), {} sounds muted this session",
+            "installed ({} hw.dll), {} muted this session",
             BUILDS[n - 1].name,
-            MUTED.load(Ordering::Relaxed)
+            counted(MUTED.load(Ordering::Relaxed), "sound", "sounds")
         ),
     }
 }

@@ -67,6 +67,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::engine::{self, ClEntityS, Vec3};
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::setting::Setting;
 
 /// The switch: 1 holds the models on a step-back frame (#927).
@@ -397,9 +398,11 @@ pub fn status() -> String {
         return "not installed (the renderer interface was never handed over)".to_string();
     }
     format!(
-        "{} player frame(s) held on a clock step back, {} draw(s) left where they are for distance",
+        "{} player {} held on a clock step back, {} left where {} for distance",
         HELD.load(Ordering::Relaxed),
-        REFUSED.load(Ordering::Relaxed)
+        plural(HELD.load(Ordering::Relaxed), "frame", "frames"),
+        counted(REFUSED.load(Ordering::Relaxed), "draw", "draws"),
+        plural(REFUSED.load(Ordering::Relaxed), "it is", "they are")
     )
 }
 
