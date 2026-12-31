@@ -38,7 +38,6 @@ pub mod capture;
 pub mod capture_size;
 pub mod catch_up;
 pub mod clip_relink;
-pub mod combine;
 pub mod demo_rename;
 pub mod form_history;
 pub mod game_process;

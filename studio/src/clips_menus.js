@@ -10,7 +10,7 @@ import { STRINGS } from './strings.js';
 const S = STRINGS.CLIPS_PAGE;
 
 const EXPORTS = [
-  '#combine-open-btn', '#export-vegas-edl-btn', '#export-project-edl-btn', '#export-marker-list-btn', null,
+  '#export-vegas-edl-btn', '#export-project-edl-btn', '#export-marker-list-btn', null,
   '#vegas-script-install-btn', '#vegas-relink-export-btn', '#vegas-relink-backup-btn',
 ];
 

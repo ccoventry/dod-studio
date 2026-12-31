@@ -9,7 +9,7 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 const names = Object.keys(POP_UPS);
 /** The windows that show a list or a table. */
-const LISTS = ['question', 'movedDemos', 'localCopies', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'settingValues', 'needsAttention', 'findByPlayer', 'foundByPlayer', 'teams', 'whatsNew', 'report', 'reportReady'];
+const LISTS = ['question', 'movedDemos', 'localCopies', 'whichDemo', 'pinnedFolders', 'rescan', 'settingValues', 'needsAttention', 'findByPlayer', 'foundByPlayer', 'teams', 'whatsNew', 'report', 'reportReady'];
 const bootFor = (page, name, more = {}) => bootPopUps(page, { ...POP_UPS[name][2], ...more });
 
 /** What of a window sits outside the room its box leaves it, or is wider than its own
@@ -115,7 +115,7 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
   }
 }
 
-for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'takePictures', 'needsAttention', 'captureNeeds', 'foundByPlayer', 'report', 'reportReady']) {
+for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'takePictures', 'needsAttention', 'captureNeeds', 'foundByPlayer', 'report', 'reportReady']) {
   test(`${name} fits the smallest window with long names and folders`, async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 600 });
     await bootFor(page, name);

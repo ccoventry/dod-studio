@@ -491,8 +491,7 @@ pub fn crash_explained(what: &str, site: &str, map: Option<&str>, cause: Option<
 // activity log when one can't be tied to Studio, and in the exit's count of
 // what it stopped.
 pub const FFMPEG_RENDER: &str = "[render] FFmpeg";
-pub const FFMPEG_COMBINE: &str = "[combine] FFmpeg";
-/// `combine::probe`'s `ffmpeg -i`, for a combine's plan and the OBS benchmark.
+/// `clip_probe::probe`'s `ffmpeg -i`, for a VEGAS export and the OBS benchmark.
 pub const FFMPEG_CLIP_PROBE: &str = "[clip probe] FFmpeg";
 /// `take_frames::run_ffmpeg_watched`: take checks, frame sheets, video probes.
 pub const FFMPEG_TAKE_FRAMES: &str = "[take frames] FFmpeg";
@@ -529,58 +528,19 @@ pub fn exit_children_stopped(counts: &[(&str, usize)]) -> String {
     )
 }
 
-// ── hlcr/combine.rs (#107) ────────────────────────────────────────────────
+// ── FFmpeg runs ───────────────────────────────────────────────────────────
 
-pub const COMBINE_NEEDS_TWO: &str = "pick at least two clips to combine";
-pub const COMBINE_OUTPUT_IS_INPUT: &str =
-    "the combined video can't be saved over one of the clips going into it";
-pub const COMBINE_CANCELLED: &str = "cancelled";
-/// The chosen name is one a render or another combine is writing now (#1496).
-pub const COMBINE_NAME_BEING_WRITTEN: &str =
-    "a render or another combine is writing a video with that name right now: pick another name";
-
-pub fn combine_unreadable_clip(path: &str) -> String {
-    format!("FFmpeg can't read {path} as a video")
+/// `hlcr/clip_probe.rs`: a file with no picture FFmpeg can read.
+pub fn clip_unreadable(clip: impl Display) -> String {
+    format!("FFmpeg can't read {clip} as a video")
 }
 
-/// A finished combine could not take its real name (#1496).
-pub fn combine_rename_failed(partial: impl Display, err: impl Display) -> String {
-    format!("Combined, but could not give {partial} its name: {err}")
-}
-
-pub fn combine_failed(log: &str) -> String {
+/// A take check's or a frame's FFmpeg ended with an error, `log`.
+pub fn ffmpeg_failed(log: &str) -> String {
     if log.is_empty() {
         "FFmpeg stopped without saying why".to_string()
     } else {
         format!("FFmpeg failed: {log}")
-    }
-}
-
-/// FFmpeg exited as if all went well, but only `read_secs` of a clip's `its_secs` can be read.
-pub fn combine_clip_cut_short(clip: &str, read_secs: f64, its_secs: f64, log: &str) -> String {
-    let length = crate::utils::duration_text::duration_text;
-    let (read, its) = (length(read_secs), length(its_secs));
-    format!(
-        "the video was not saved: only {read} of {its} could be read from {clip}.{}",
-        ffmpeg_said(log)
-    )
-}
-
-/// FFmpeg exited as if all went well, but only `written_secs` of the clips' `total_secs` are there.
-pub fn combine_came_out_short(written_secs: f64, total_secs: f64, log: &str) -> String {
-    let length = crate::utils::duration_text::duration_text;
-    let (written, total) = (length(written_secs), length(total_secs));
-    format!(
-        "the video was not saved: only {written} of {total} came out. A clip could not be read while they were joined.{}",
-        ffmpeg_said(log)
-    )
-}
-
-fn ffmpeg_said(log: &str) -> String {
-    if log.is_empty() {
-        String::new()
-    } else {
-        format!(" FFmpeg said: {log}")
     }
 }
 

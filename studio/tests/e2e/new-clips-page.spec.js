@@ -745,7 +745,7 @@ test('Export and ⋯ press today\'s buttons', async ({ page }) => {
   await bootClips(page);
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.locator('.context-menu-item')).toHaveText([
-    'Combine Clips…', 'Export VEGAS EDL…', 'Export Project to VEGAS…', 'Export Marker List…', 'Add Scripts to VEGAS', 'Export VEGAS Relink List…', 'From a Project Backup…',
+    'Export VEGAS EDL…', 'Export Project to VEGAS…', 'Export Marker List…', 'Add Scripts to VEGAS', 'Export VEGAS Relink List…', 'From a Project Backup…',
   ]);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'More for clips and takes' }).click();

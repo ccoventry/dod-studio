@@ -209,8 +209,8 @@ fn each_uncompressed_choice_writes_its_own_fourcc() {
 }
 
 /// Each ProRes choice's `prores_aw` arguments run in a real FFmpeg and
-/// write the profile's own QuickTime tag, which is how VEGAS and the
-/// segment join (`combine.rs`) tell the profiles apart (#1854).
+/// write the profile's own QuickTime tag, which is how VEGAS tells the
+/// profiles apart (#1854).
 /// Skipped (passes) where no FFmpeg runs.
 #[test]
 fn each_prores_choice_writes_its_profile_tag_in_a_real_ffmpeg() {

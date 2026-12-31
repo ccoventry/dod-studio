@@ -1663,33 +1663,6 @@ export async function setMenuScale(gamePath, gameFolder, on) {
     });
 }
 
-// ── Combine Clips (#107) ───────────────────────────────────────────────────
-
-export async function combinePlan(clips, ffmpegPath) {
-  return invoke("combine_plan", { clips, ffmpegPath })
-    .catch((err) => {
-      console.error("IPC Execution Error (combine_plan):", err);
-      throw err;
-    });
-}
-
-export async function combineClips(clips, output, ffmpegPath) {
-  return invoke("combine_clips", { clips, output, ffmpegPath })
-    .catch((err) => {
-      console.error("IPC Execution Error (combine_clips):", err);
-      if (String(err) !== 'cancelled') showToast(STRINGS.IPC.combineFailed(err), 'error');
-      throw err;
-    });
-}
-
-export async function combineCancel() {
-  return invoke("combine_cancel")
-    .catch((err) => {
-      console.error("IPC Execution Error (combine_cancel):", err);
-      throw err;
-    });
-}
-
 export async function revealInExplorer(path) {
   return invoke("reveal_in_explorer", { path })
     .catch((err) => {
@@ -2141,6 +2114,15 @@ export async function vegasInstallScript() {
     .catch((err) => {
       console.error("IPC Execution Error (vegas_install_script):", err);
       showToast(STRINGS.IPC.vegasScriptFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** The length in seconds of the video at `path`, as FFmpeg reads it (#110). */
+export async function vegasClipLength(path, ffmpegPath) {
+  return invoke("vegas_clip_length", { path, ffmpegPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (vegas_clip_length):", err);
       throw err;
     });
 }

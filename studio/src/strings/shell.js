@@ -165,7 +165,6 @@ export const SHELL_STRINGS = {
     SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the form could not be filled from the settings file at startup, and saving now would replace saved settings with blank ones. Restart DoD Studio.',
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
-    combineFailed: (err) => `Combining the clips failed: ${err}`,
     demoRenameListFailed: (err) => `Listing demos failed: ${err}`,
     demoRenameFailed: (err) => `Renaming demos failed: ${err}`,
     matchGroupsFailed: (err) => `Grouping the demos by match failed: ${err}`,

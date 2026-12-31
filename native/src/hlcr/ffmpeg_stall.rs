@@ -2,16 +2,15 @@
 //! Studio does about it.
 //!
 //! An FFmpeg can stop for good without exiting (8.1 has on CI, as it ended a
-//! run), and a render, a join or a combine that waits for it would wait for
-//! ever. But a healthy one can print nothing for many minutes: finishing a
-//! long file on a slow drive, starved by a game. So a run counts as standing
-//! still only when, for the whole limit, its report, its output file, its CPU
-//! time and its bytes stood still and every thread it has was waiting for
-//! another ([`RunWatch`]). Anything that can't be read counts as work, and so
-//! does a program that only starts the real FFmpeg and waits for it, as the
-//! `ffmpeg.exe` Chocolatey and Scoop put on PATH does. A run that stands still
-//! is ended and run once more, and given up if that one does too
-//! ([`Run::after_stall`]).
+//! run), and a render or a join that waits for it would wait for ever. But a
+//! healthy one can print nothing for many minutes: finishing a long file on a
+//! slow drive, starved by a game. So a run counts as standing still only when,
+//! for the whole limit, its report, its output file, its CPU time and its bytes
+//! stood still and every thread it has was waiting for another ([`RunWatch`]).
+//! Anything that can't be read counts as work, and so does a program that only
+//! starts the real FFmpeg and waits for it, as the `ffmpeg.exe` Chocolatey and
+//! Scoop put on PATH does. A run that stands still is ended and run once more,
+//! and given up if that one does too ([`Run::after_stall`]).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

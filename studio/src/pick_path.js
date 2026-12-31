@@ -50,7 +50,6 @@ export const PICK_FIELDS = {
   'render.find_moved_videos': 'videos',
   'render.tidy_take_folders': 'videos',
   'render.relink_backup': 'documents',
-  'combine.add_files': 'videos',
   'queue.add_files': 'demos',
   'queue.add_folder': 'demos',
   'find_by_player.folder': 'demos',

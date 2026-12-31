@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use super::*;
-use crate::hlcr::combine::{self, ClipColours};
 use crate::hlcr::renderer::real_render_tests::{ONE_PIECE, SEGMENTED, SIZE, TestTake, ffmpeg};
 use crate::test_support::{
     FFMPEG_TEST_LIMIT, Scratch, ffmpeg_has_encoder, output_in_time, required_test_ffmpeg,
@@ -128,12 +127,17 @@ fn stored_yuv(exe: &Path, video: &Path) -> [u8; 3] {
     [0, 1, 2].map(|plane| raw[plane * width * height + middle])
 }
 
-/// FFmpeg's own line about `video`'s picture, which names its tags.
-fn picture_line(exe: &Path, video: &Path) -> String {
+/// What FFmpeg says of `video`.
+fn report_on(exe: &Path, video: &Path) -> String {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["-hide_banner", "-i"]).arg(video);
     let out = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
-    let report = String::from_utf8_lossy(&out.stderr);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// FFmpeg's own line about `video`'s picture, which names its tags.
+fn picture_line(exe: &Path, video: &Path) -> String {
+    let report = report_on(exe, video);
     let line = report.lines().find(|line| line.contains("Video:"));
     line.unwrap_or_else(|| panic!("no picture in {report}"))
         .to_string()
@@ -142,7 +146,7 @@ fn picture_line(exe: &Path, video: &Path) -> String {
 /// A red take rendered with `codec` holds BT.709 red and says so, and with the
 /// old choice what FFmpeg makes of it alone. FFmpeg prints `bt709` once when
 /// matrix, primaries and transfer all say it, and `a/b/c` when they differ. An
-/// AVI holds no tags. Combine Clips reads both rightly from either.
+/// AVI holds no tags: its comment says it.
 async fn check_red(take: &TestTake<'_>, codec: RenderCodec) {
     let close = |stored: [u8; 3], expected: [u8; 3]| {
         let near = |(s, e): (&u8, &u8)| s.abs_diff(*e) <= 1;
@@ -152,12 +156,13 @@ async fn check_red(take: &TestTake<'_>, codec: RenderCodec) {
     let new = take.render(codec, RenderColours::Bt709).await;
     close(stored_yuv(take.ffmpeg, &new), RED_BT709);
     let line = picture_line(take.ffmpeg, &new);
-    if new.extension().is_some_and(|e| e != "avi") {
+    let is_avi = new.extension().is_some_and(|e| e == "avi");
+    assert_eq!(has_avi_mark(take.ffmpeg, &new), is_avi, "{codec:?}");
+    if !is_avi {
         assert!(line.contains("bt709"), "{codec:?}: {line}");
         let all_three = !line.contains("bt709/") && !line.contains("/bt709");
         assert!(all_three, "{codec:?}: {line}");
     }
-    assert_eq!(colours_of(take.ffmpeg, &new).await, ClipColours::Bt709);
     let old = take.render(codec, RenderColours::Untagged).await;
     close(stored_yuv(take.ffmpeg, &old), RED_BT601);
     let line = picture_line(take.ffmpeg, &old);
@@ -165,12 +170,13 @@ async fn check_red(take: &TestTake<'_>, codec: RenderCodec) {
     // primaries and transfer unknown.
     let untagged = !line.contains("bt709") || line.contains("bt709/unknown/unknown");
     assert!(untagged, "{codec:?}: {line}");
-    let read = colours_of(take.ffmpeg, &old).await;
-    assert_eq!(read, ClipColours::FfmpegDefault, "{codec:?}");
+    assert!(!has_avi_mark(take.ffmpeg, &old), "{codec:?}");
 }
 
-async fn colours_of(exe: &Path, video: &Path) -> ClipColours {
-    combine::probe(exe, video).await.expect("a clip").colours
+fn has_avi_mark(exe: &Path, video: &Path) -> bool {
+    let report = report_on(exe, video);
+    let mut fields = report.lines().filter_map(|line| line.split_once(':'));
+    fields.any(|(key, value)| key.trim() == "comment" && value.trim() == AVI_MARK)
 }
 
 #[tokio::test]

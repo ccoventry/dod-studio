@@ -3,7 +3,7 @@
 // renders as an EDL (`vegas_edl.js`) that VEGAS Pro imports, and beside it
 // the clip manifest (`clip_manifest.js`, #429) the nameplate script reads.
 
-import { combinePlan, writeTextFile, logFrontendEvent } from './ipc_bridge.js';
+import { vegasClipLength, writeTextFile, logFrontendEvent } from './ipc_bridge.js';
 import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -15,8 +15,8 @@ import { useAsName, nameplatePath } from './player_alias.js';
 import { fileNameOf } from './path_display.js';
 
 /**
- * The length of each file in `paths` as FFmpeg reads it (the Combine Clips
- * probe), one file at a time so one unreadable file leaves only itself out.
+ * The length of each file in `paths` as FFmpeg reads it, one file at a
+ * time so one unreadable file leaves only itself out.
  * @param {(done: number, total: number) => void} [onProgress]  after each file
  * @returns {Promise<Map<string, number>>} path to seconds, readable files only
  */
@@ -25,8 +25,7 @@ export async function probeLengths(paths, ffmpegPath, onProgress = () => {}) {
   let done = 0;
   for (const path of paths) {
     try {
-      const plan = await combinePlan([path], ffmpegPath);
-      const seconds = plan?.clips?.[0]?.duration_secs;
+      const seconds = await vegasClipLength(path, ffmpegPath);
       if (seconds > 0) lengths.set(path, seconds);
     } catch {
       // Left out of the EDL and counted in the toast's "left out".

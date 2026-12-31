@@ -169,7 +169,7 @@ pub async fn output_ending_with_studio(
 }
 
 /// Ends every process `end_with_studio` was given, at once: renders,
-/// combines, take checks and the OBS benchmark's FFmpegs alike. For
+/// take checks and the OBS benchmark's FFmpegs alike. For
 /// Studio's own way out, before it removes what they were writing. Returns
 /// what was still running, counted by name (`messages::FFMPEG_*`). Only
 /// named ones count: each console child also has a `conhost.exe` in the
@@ -413,7 +413,7 @@ mod tests {
         outside.kill().await.unwrap();
     }
 
-    /// What combines, frame checks and the OBS benchmark start their FFmpegs
+    /// What clip probes, frame checks and the OBS benchmark start their FFmpegs
     /// with (#1496): the child is in Studio's job, so it ends with Studio.
     #[tokio::test]
     async fn a_child_started_to_end_with_studio_is_in_studios_job() {

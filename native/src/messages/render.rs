@@ -224,25 +224,18 @@ pub fn rename_failed(partial: impl Display, out_file: impl Display, err: impl Di
     format!("Rendered, but could not rename {partial} to {out_file}: {err}")
 }
 
-/// Studio's way out could not end the FFmpegs in its job (renders, combines,
-/// take checks, the OBS benchmark: #1496).
+/// Studio's way out could not end the FFmpegs in its job (renders, take
+/// checks, the OBS benchmark: #1496).
 pub fn exit_stop_failed(err: impl Display) -> String {
     format!("[exit] DoD Studio is closing: could not stop the FFmpegs it started: {err}")
 }
 
-/// Studio's way out stopped `renders` renders and `combines` combines and
-/// removed `removed` of their unfinished files (one not written yet has none
-/// to remove).
-pub fn exit_renders_stopped(
-    renders: usize,
-    combines: usize,
-    removed: usize,
-    took: std::time::Duration,
-) -> String {
+/// Studio's way out stopped `renders` renders and removed `removed` of
+/// their unfinished files (one not written yet has none to remove).
+pub fn exit_renders_stopped(renders: usize, removed: usize, took: std::time::Duration) -> String {
     format!(
-        "[exit] DoD Studio is closing: stopped {renders} running {} and {} and removed {} in {} ms",
+        "[exit] DoD Studio is closing: stopped {renders} running {} and removed {} in {} ms",
         plural(renders, "render", "renders"),
-        counted(combines, "combine", "combines"),
         counted(removed, "unfinished file", "unfinished files"),
         took.as_millis()
     )
@@ -254,7 +247,7 @@ pub fn leftover_partial_replaced(partial: impl Display) -> String {
     format!("[render] {partial} was left by a render that never finished: writing over it")
 }
 
-/// An unfinished render or combine file Studio's way out could not remove.
+/// An unfinished render's file Studio's way out could not remove.
 pub fn exit_partial_left(path: impl Display, err: impl Display) -> String {
     format!("[exit] DoD Studio is closing: could not remove the unfinished file {path}: {err}")
 }

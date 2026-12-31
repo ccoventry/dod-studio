@@ -99,7 +99,7 @@ html.new-ui .modal > .modal-content > .setting-values-live {
 }
 
 /* The lines that only explain, beside what the window is for. */
-html.new-ui .modal > .modal-content :is(.status-text, .combine-hint, .combine-plan, .rescan-recent-total, .rescan-recent-step, .setup-muted, .analyzer-choice-note, .setting-values-notes) {
+html.new-ui .modal > .modal-content :is(.status-text, .rescan-recent-total, .rescan-recent-step, .setup-muted, .analyzer-choice-note, .setting-values-notes) {
   font-size: 13px;
   color: var(--muted);
 }
@@ -203,7 +203,7 @@ html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
   scroll-padding-block: 4px;
 }
 
-html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list) {
+html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list) {
   scroll-padding-block: 9px;
 }
 
@@ -217,7 +217,7 @@ html.new-ui .report-scroll {
 }
 
 /* The small ones inside a list's row. */
-html.new-ui .modal .modal-content :is(.combine-row, .rescan-recent-row, .find-by-player-folders, .teams-also, .report-file, .report-waiting-list, td) button {
+html.new-ui .modal .modal-content :is(.rescan-recent-row, .find-by-player-folders, .teams-also, .report-file, .report-waiting-list, td) button {
   min-height: 26px;
   padding: 0 9px;
   border-radius: 7px;
@@ -259,7 +259,7 @@ html.new-ui .moved-demos-row > input[type="checkbox"] {
 /* ── Lists and tables ─────────────────────────────────────────────────────── */
 
 /* A window's list: one quiet panel, a line between its rows. */
-html.new-ui :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list, .report-files) {
+html.new-ui :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .report-files) {
   gap: 0 !important;
   margin: 12px 0 !important;
   border: 1px solid var(--line);
@@ -267,16 +267,16 @@ html.new-ui :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list,
   background: var(--bg-input);
 }
 
-html.new-ui :is(.rescan-recent-list, .combine-list, .report-files):empty {
+html.new-ui :is(.rescan-recent-list, .report-files):empty {
   display: none;
 }
 
-html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file) {
+html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .report-file) {
   padding: 9px 12px;
   border-bottom: 0;
 }
 
-html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file) + * {
+html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .report-file) + * {
   border-top: 1px solid var(--line);
 }
 
@@ -284,25 +284,6 @@ html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-li
 html.new-ui .moved-demos-all {
   margin: 12px 0 -4px;
   padding: 0 13px;
-}
-
-/* The order is the point of this list, so its rows are numbered. */
-html.new-ui .combine-list {
-  padding: 0;
-  counter-reset: clip;
-}
-
-html.new-ui .combine-row::before {
-  counter-increment: clip;
-  content: counter(clip);
-  min-width: 18px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-html.new-ui .combine-empty {
-  padding: 14px 12px;
-  font-style: normal;
 }
 
 html.new-ui .modal .modal-content :is(.table-wrapper, .setting-values-table-wrap) {

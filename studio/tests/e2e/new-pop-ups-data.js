@@ -65,7 +65,6 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       check_engine_processes: () => false,
       find_installs: () => [],
       steam_state: () => 'ready',
-      combine_plan: ({ clips }) => ({ stream_copy: true, total_secs: clips.length * 17, clips: clips.map((path) => ({ path, width: 2560, height: 1440, fps: '120' })) }),
       report_files: () => ({ files: reportFiles, desktop_dir: null }),
       report_versions: () => ({ studio: '0.2.1', channel: 'stable', engine: '25th Anniversary', hlae: '2.194.0', windows: 'Windows 11' }),
       setting_values: () => values,
@@ -174,14 +173,6 @@ export const POP_UPS = {
     document.querySelector('#rescan-recent-total').textContent = 'Total: about 3 min.';
     document.querySelector('#rescan-recent-modal').style.display = 'flex';
   })],
-  combine: ['#combine-modal', async (page) => {
-    await press('#combine-open-btn')(page);
-    await page.evaluate(() => {
-      window.__mockInvokeHandlers['plugin:dialog|open'] = () => ['F:/clips/avalanche_06_6k_thompson.mov', 'F:/clips/flash_01_4k_thompson.mov', 'F:/clips/montage_intro.mov'];
-    });
-    await page.locator('#combine-add-files-btn').click();
-    await page.locator('#combine-list .combine-row').nth(2).waitFor();
-  }],
   takePictures: ['#take-sheet-modal', (page) => page.evaluate(() => {
     const modal = document.querySelector('#take-sheet-modal');
     const picture = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Crect width='320' height='180' fill='%23456'/%3E%3C/svg%3E";
@@ -258,7 +249,7 @@ export const stretchNames = (popUp) => popUp.evaluate((modal) => {
 /** Repeats the last row of every list and table a window shows, as a big project fills
  *  them. Answers how many it filled. */
 export const fillLists = (popUp) => popUp.evaluate((modal) => {
-  const rows = '.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file, .analyzer-choice-demo, .find-by-player-folders li, .whats-new-version, tbody tr';
+  const rows = '.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .report-file, .analyzer-choice-demo, .find-by-player-folders li, .whats-new-version, tbody tr';
   const lists = new Set([...modal.querySelectorAll(rows)].map((row) => row.parentElement));
   for (const list of lists) {
     for (let i = 0; i < 12; i += 1) list.append(list.lastElementChild.cloneNode(true));

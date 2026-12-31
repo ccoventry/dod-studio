@@ -378,14 +378,14 @@ pub async fn analyze_file(
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<FileReport, String> {
-    let info = crate::hlcr::combine::probe(ffmpeg, video).await?;
+    let info = crate::hlcr::clip_probe::probe(ffmpeg, video).await?;
     let fps: f64 = info.fps.parse().unwrap_or(0.0);
     let expected = (info.duration_secs * fps).round().max(1.0) as u64;
     let mut report = FileReport {
         video: video.display().to_string(),
         duration_secs: info.duration_secs,
         nominal_fps: info.fps.clone(),
-        has_audio: info.audio_codec.is_some(),
+        has_audio: info.has_sound,
         ..FileReport::default()
     };
 

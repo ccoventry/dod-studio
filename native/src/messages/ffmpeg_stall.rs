@@ -11,8 +11,6 @@ pub enum Work {
     Render,
     /// A segment, or the join of a render's segments (#1451).
     Segments,
-    /// Combine Clips.
-    Combine,
 }
 
 impl Work {
@@ -20,7 +18,6 @@ impl Work {
         match self {
             Self::Render => "The take is still on the disk",
             Self::Segments => "The take and any finished segments are still on the disk",
-            Self::Combine => "No video was saved, and the clips are as they were",
         }
     }
 
@@ -29,7 +26,6 @@ impl Work {
         match self {
             Self::Render => "Retry the render",
             Self::Segments => "Retry the render to carry on from them",
-            Self::Combine => "combine the clips again",
         }
     }
 
@@ -44,7 +40,6 @@ impl Work {
             Self::Segments => {
                 ". You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. In our tests only FFmpeg 8.1 has done this."
             }
-            Self::Combine => ", or pick another FFmpeg in Configuration > Paths.",
         }
     }
 }
@@ -75,14 +70,6 @@ pub fn segment_join(job_id: impl Display) -> String {
     format!("[render] job {job_id}, joining the segments")
 }
 
-/// The same of Combine Clips' join.
-pub const COMBINE: &str = "[combine] joining the clips";
-
-/// The same of Combine Clips reading a clip from end to end.
-pub fn clip_read(clip: impl Display) -> String {
-    format!("[combine] reading {clip}")
-}
-
 /// The activity log's line on a run that stood still.
 pub fn stood_still(who: &str, still: &StoodStill, outcome: Outcome) -> String {
     let outcome = match outcome {
@@ -99,8 +86,8 @@ pub fn stood_still(who: &str, still: &StoodStill, outcome: Outcome) -> String {
     )
 }
 
-/// Why there is no video, for the row or the Combine window: the second run
-/// stood still too, or one could not be ended.
+/// Why there is no video, for the row: the second run stood still too, or
+/// one could not be ended.
 pub fn gave_up(work: Work, outcome: Outcome) -> String {
     let (kept, next) = (work.kept(), work.next());
     if outcome == Outcome::NotEnded {
@@ -124,7 +111,7 @@ pub fn cancelled_not_ended(who: &str) -> String {
     format!("{who}: cancelled, but its FFmpeg could not be ended; its unfinished file may be left")
 }
 
-/// Combine Clips gave up on an FFmpeg that didn't say what is in a clip.
+/// Studio gave up on an FFmpeg that didn't say what is in a clip.
 pub fn clip_not_read_in_time(clip: impl Display, limit: std::time::Duration) -> String {
     format!(
         "FFmpeg gave no answer about {clip} in {} s and was stopped. Check that its drive answers, then try again",
@@ -166,9 +153,8 @@ mod tests {
             "FFmpeg stopped responding twice and was ended. The take and any finished segments are still on the disk: Retry the render to carry on from them. You can also pick another FFmpeg in Configuration > Paths, but Retry then starts this render from the beginning. In our tests only FFmpeg 8.1 has done this."
         );
         assert_eq!(
-            gave_up(Work::Combine, Outcome::StuckTwice),
-            "FFmpeg stopped responding twice and was ended. No video was saved, and the clips are as they were: combine the clips again, or pick another FFmpeg in Configuration > Paths."
+            gave_up(Work::Render, Outcome::NotEnded),
+            "FFmpeg stopped responding and could not be ended. The take is still on the disk: restart the PC, then Retry the render."
         );
-        assert!(gave_up(Work::Combine, Outcome::NotEnded).contains("restart the PC, then combine"));
     }
 }

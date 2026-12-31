@@ -4,7 +4,7 @@ pub mod autosave_lock;
 pub mod capture_drive;
 pub mod capture_room;
 pub mod clip_id;
-pub mod combine;
+pub mod clip_probe;
 pub mod config;
 pub mod ffmpeg_stall;
 #[cfg(test)]
