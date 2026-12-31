@@ -12,8 +12,9 @@ Per issue: title, state, labels, body, every comment (read through `gh --json`;
     does with a closing keyword (closing_keywords.py, as close_issues_on_dev.yml reads it);
   - remote branches whose name ends in `-N`;
   - dev commits whose subject or body cites `#N`, each mapped to the PR that merged it
-    into dev. A PR found only this way is work shipped under another issue's number
-    (#900's work merged in PR #860, titled for #841);
+    into dev (the inner one, when that PR was itself merged inside another). A PR found
+    only this way is work shipped under another issue's number (#900's work merged in
+    PR #860, titled for #841);
   - open PRs changing files the issue names (pr_files.py's cached lists).
 Output: markdown per issue (stdout, one file per issue with --out, or one file with
 --combined) and a one-line-per-issue table at the end.
@@ -48,6 +49,9 @@ OLD_CONSOLE_PREFIXES = ("dodtools_", "dodstudio_hide_")
 FILE_TOKEN = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:rs|js|cjs|mjs|py|ps1|md|toml|json|cfg|res|txt|"
                         r"yml|yaml|css|html|svg|wgsl|glsl))\b")
 MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+)")
+# A PR that brings a whole trunk in, not one change: a release into main (from dev up to
+# 0.2.1, from its release branch since), or a trunk taken back into dev.
+TRUNK_MERGE = re.compile(r"^Merge pull request #\d+ from [^/\s]+/(?:dev|main|release/\d+\.\d+\.\d+)$")
 COMMIT_SEP, FIELD_SEP = "\x1e", "\x1f"
 CITE = re.compile(r"(?<![\w&])#(\d+)(?!\d)")
 
@@ -105,6 +109,22 @@ def citing_commits(number, commits):
 def merge_pr_number(subject):
     m = MERGE_SUBJECT.match(subject or "")
     return int(m.group(1)) if m else None
+
+
+def landing_merge(sha, path):
+    """(PR number, merge sha) of the PR whose merge brought `sha` in on its way to dev: the
+    oldest one, so a PR merged inside another (a group, a release fix merged back) is named
+    and not the outer one. A release's PR is passed over, as it brings in every commit of
+    dev. (None, None) for a commit made straight on dev. `path`: the commits between `sha`
+    and dev as (sha, parent shas, subject), newest first."""
+    has_it = {sha} | {commit for commit, _, _ in path}
+    for commit, parents, subject in reversed(path):
+        # A merge whose first parent has `sha` already brought something else in.
+        brought_it = len(parents) > 1 and parents[0] not in has_it
+        pr_number = merge_pr_number(subject)
+        if brought_it and pr_number is not None and not TRUNK_MERGE.match(subject):
+            return pr_number, commit
+    return None, None
 
 
 def named_files(texts):
@@ -297,23 +317,14 @@ def dev_commits():
     return parse_log(gh_util.git(["log", "origin/dev", "--no-merges", f"--format={fmt}"]))
 
 
-def dev_merges():
-    """{merge sha: subject} for the merges on dev's first-parent line: the merges that
-    landed something on dev (a PR's own `Merge branch 'dev'` commits are not on it)."""
-    out = gh_util.git(["log", "origin/dev", "--first-parent", "--merges", "--format=%H%x1f%s"])
-    return dict(line.split(FIELD_SEP, 1) for line in out.splitlines() if FIELD_SEP in line)
-
-
-def landing_merge(sha, on_dev_line):
-    """(PR number, merge sha) of the first merge on dev's line that has `sha` in it;
-    (None, None) for a commit made straight on dev. `on_dev_line`: dev_merges()."""
+def path_to_dev(sha):
+    """The commits between `sha` and dev that have `sha` in them, as `landing_merge` reads them."""
     # --ancestry-path walks the whole graph (with --first-parent it would never reach a
-    # commit that came in through a merge's second parent); oldest is last.
-    out = gh_util.git(["rev-list", "--ancestry-path", "--merges", f"{sha}..origin/dev"])
-    for merge in reversed(out.split()):
-        if merge in on_dev_line:
-            return merge_pr_number(on_dev_line[merge]), merge
-    return None, None
+    # commit that came in through a merge's second parent).
+    out = gh_util.git(["log", "--ancestry-path", "--date-order", f"--format=%H{FIELD_SEP}%P{FIELD_SEP}%s",
+                       f"{sha}..origin/dev"])
+    rows = [line.split(FIELD_SEP, 2) for line in out.splitlines() if FIELD_SEP in line]
+    return [(commit, parents.split(), subject) for commit, parents, subject in rows]
 
 
 # ── Command ──────────────────────────────────────────────────────────────────
@@ -340,10 +351,10 @@ def main(argv=None):
         branches = remote_branches()
         commits = dev_commits()
         wanted = {i["number"] for i in issues}
-        merge_of, on_dev_line = {}, dev_merges()
+        merge_of = {}
         for c in commits:
             if c["refs"] & wanted:
-                merge_of[c["sha"]] = landing_merge(c["sha"], on_dev_line)
+                merge_of[c["sha"]] = landing_merge(c["sha"], path_to_dev(c["sha"]))
         open_files, open_titles = {}, {}
         if not args.no_files and not args.lint:
             open_list = pr_files.open_prs(args.refresh)

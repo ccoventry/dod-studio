@@ -339,6 +339,7 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_WAITING_TITLE: 'Waiting to be checked.',
     TAKE_CHECK_CHECKING_TITLE: 'Checking the picture and sound.',
     TAKE_CHECK_ALL_GOOD: 'Picture, sound, length and kills look good.',
+    TAKE_CHECK_HUD_GOOD: "Sound, length and kills look good. The HUD's own picture isn't checked.",
     takeCheckFailed: (err) => `Couldn't check this take: ${err}`,
     takeChecksProgress: (done, total) => `Checking takes: ${done} of ${total}`,
     TAKE_CHECK_CAUSE_CAPTURE: 'Capturing again helps',
@@ -407,11 +408,13 @@ export const RENDER_STRINGS = {
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
     scanGone: (n, queued) => (queued > 0 ? `${n} gone (${queued} ${queued === 1 ? 'was' : 'were'} queued)` : `${n} gone`),
+    // Listed takes the scan couldn't look at, so their rows stay.
+    scanOutOfReach: (n) => (n === 1 ? "1 kept (its drive isn't connected)" : `${n} kept (their drive isn't connected)`),
     // Clips a running capture hasn't finished, left out of the list.
     scanStillRecording: (n) => (n === 1
-      ? "1 clip is still recording. Scan again when it's done."
-      : `${n} clips are still recording. Scan again when they're done.`),
-    scanStillRecordingShort: (n) => `${n} still recording`,
+      ? "1 clip is still being captured. Scan again when it's done."
+      : `${n} clips are still being captured. Scan again when they're done.`),
+    scanStillRecordingShort: (n) => `${n} still being captured`,
     scanMergedToast: (parts) => `Scan complete: ${parts}.`,
     scanMergedStatus: (parts) => `Status: Scan complete — ${parts}`,
     SCAN_NO_CHANGES: 'Scan complete: no changes, every take found is already in the queue.',
@@ -533,7 +536,7 @@ export const RENDER_STRINGS = {
   RENDER_WHILE_CAPTURING: {
     LABEL: 'Render while capturing',
     TITLE:
-        'Each clip renders as soon as the batch has recorded it, instead of after the whole batch. A render slows the capture by however much this PC has to spare, so it is off by default. With "Delete the take permanently", a batch short of room waits between two clips until the renders have freed enough for the next one.',
+        'Each clip renders as soon as the batch has captured it, instead of after the whole batch. A render slows the capture by however much this PC has to spare, so it is off by default. With "Delete the take permanently", a batch short of room waits between two clips until the renders have freed enough for the next one.',
     AT_ONCE_LABEL: 'Renders at once:',
     atOnceOption: (renders, percent) => `${renders} (about ${percent}% of the CPU)`,
     AT_ONCE_TITLE:
@@ -552,11 +555,11 @@ export const RENDER_STRINGS = {
     // short come first.
     stoppedToast: (clip, reason) => {
       const why = String(reason || 'there was no room').replace(/\.$/, '');
-      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;
+      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips captured so far are kept.`;
     },
-    renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    renderNotStarted: (err) => `A captured clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
-        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
+        "A captured clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
     clipLeft: (clip, batchEnded) => `Clip ${clip}${batchEnded ? ' of the batch that just ended' : ''} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
@@ -569,7 +572,7 @@ export const RENDER_STRINGS = {
     TITLE: '🎬 Render Batch Interrupted',
     // The dialog's name for a screen reader, the title without its emoji.
     DIALOG_LABEL: 'Render Batch Interrupted',
-    BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
+    BODY: 'DoD Studio closed before its last render batch was done.',
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',

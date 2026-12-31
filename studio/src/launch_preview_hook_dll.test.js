@@ -95,6 +95,19 @@ async function click() {
   await elements['#btn-launch-preview'].listeners.click();
 }
 
+describe('Launch Preview of a demo damaged before its map starts', () => {
+  const damaged = { ...DEMO, name: 'cut.dem', damage: {}, signon_maps: [] };
+  const NOT_PLAYED = "cut.dem is damaged before its map starts, so the game can't load it.";
+
+  it('says why and starts nothing', async () => {
+    pane.renderDetailView(damaged, 0);
+    await click();
+    expect(toast.showToast.mock.calls).toEqual([[NOT_PLAYED, 'error']]);
+    [ipc.previewHookDllMissing, ensureDemoFiles, offerLocalCopies, ipc.launchDemoPreview].forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    expect(elements['#btn-launch-preview'].disabled).toBe(false);
+  });
+});
+
 describe('Launch Preview without the hook DLL (#2409)', () => {
   it('is refused before the demo file check, the Google Drive question and Repair first', async () => {
     ipc.previewHookDllMissing.mockResolvedValue(TEXT);

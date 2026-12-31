@@ -27,7 +27,7 @@ const { repairThenSplit } = await import('./repair_split.js');
 const { showToast } = await import('./toast.js');
 const { confirmInTurn } = await import('./themed_confirm_turn.js');
 const { queueProgress } = await import('./queue_progress.js');
-const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, beginOutsideRepair, busyRemoveText, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
 const { ALREADY_REPAIRING, repairError } = await import('./repair_error.js');
 const { STRINGS } = await import('./strings.js');
@@ -162,6 +162,22 @@ describe('repairing a queued demo', () => {
     end({ ok: true, cancelled: true, added: [] });
     expect(await first).toBe(true);
     expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  // The Demo Analyzer's or the Damaged Demos tab's: during its split the
+  // backend no longer counts it as running.
+  it('starts nothing while a Repair & Split of the file runs outside the queue', async () => {
+    const endOutside = beginOutsideRepair('c:\\demos\\DAMAGED.dem');
+    const { repairQueuedDemo, repairAndSplitQueuedDemo } = queueRepair();
+    expect(await repairQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(await repairAndSplitQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(repairDemo).not.toHaveBeenCalled();
+    expect(repairThenSplit).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.REPAIR.alreadyRunningFor('damaged.dem'), 'info', 8000);
+    endOutside();
+    repairDemo.mockRejectedValueOnce(new Error('test'));
+    await repairQueuedDemo(damaged);
+    expect(repairDemo).toHaveBeenCalledTimes(1);
   });
 
   it('names adding its repair in the remove refusal while Add its repair runs (#1735)', async () => {

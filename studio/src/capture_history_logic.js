@@ -6,7 +6,7 @@
 // on their own (capture_history_logic.test.js); capture_history.js draws them.
 
 import { STRINGS } from './strings.js';
-import { captureOf } from './take_record.js';
+import { captureOf, capturedAtOf } from './take_record.js';
 import { rendersOf as recordedRendersOf, videoToLocate } from './take_renders.js';
 import { formatWhen, historyLines } from './render_history.js';
 import { killGapsFrom } from './kill_gaps_setting.js';
@@ -20,19 +20,21 @@ const MODE_LABELS = () => ({
 
 /**
  * Every take `uid` was captured into, newest first, each as
- * `{ takeKey, uids, record, recordedRenders }`: `uids` from the take index,
- * `record` the capture facts beside it (take_record.js), empty for a take
- * recorded before #439, and `recordedRenders` the videos the project recorded
- * for it (take_renders.js, #1264). A take with no date sorts last.
+ * `{ takeKey, uids, record, capturedAt, recordedRenders }`: `uids` from the
+ * take index, `record` the capture facts beside it (take_record.js), empty for
+ * a take recorded before #439, `capturedAt` when it was captured, as far as
+ * anything says (capturedAtOf), and `recordedRenders` the videos the project
+ * recorded for it (take_renders.js, #1264). A take with no date sorts last.
  */
 export function capturesOf(takeIndex, uid) {
   const captures = Object.entries(takeIndex || {})
     .filter(([, uids]) => uids.includes(uid))
     .map(([takeKey, uids]) => ({
-      takeKey, uids, record: captureOf(takeIndex, takeKey) || {}, recordedRenders: recordedRendersOf(takeIndex, takeKey),
+      takeKey, uids, record: captureOf(takeIndex, takeKey) || {}, capturedAt: capturedAtOf(takeIndex, takeKey),
+      recordedRenders: recordedRendersOf(takeIndex, takeKey),
     }));
   return captures.sort((a, b) =>
-    (b.record.captured_at || 0) - (a.record.captured_at || 0) || b.takeKey.localeCompare(a.takeKey));
+    (b.capturedAt || 0) - (a.capturedAt || 0) || b.takeKey.localeCompare(a.takeKey));
 }
 
 /** The take folders of `captures`, in order, for one disk check ('' when a
@@ -163,10 +165,10 @@ function rendersOf(takeKey, entries, located, formatSize) {
  * are now (see placeOf), empty until that answer is in.
  */
 export function describeCapture(capture, uid, state, { labelOfUid, formatSize, located = new Map() }) {
-  const { takeKey, uids, record } = capture;
+  const { takeKey, uids, record, capturedAt } = capture;
   return {
     takeKey,
-    when: record.captured_at ? formatWhen(record.captured_at) : STRINGS.CAPTURE_HISTORY.NO_DATE,
+    when: capturedAt ? formatWhen(capturedAt) : STRINGS.CAPTURE_HISTORY.NO_DATE,
     settings: settingsText(record),
     capturedWith: capturedWithText(record),
     takeName: takeKey.split('/').pop(),

@@ -17,7 +17,7 @@ export const SETTINGS_PAGE_STRINGS = {
       files: { title: 'Where files go', sub: 'Folders on this PC' },
       obs: { title: 'OBS', sub: 'Studio keeps its own profile and scene in OBS, and never touches yours.' },
       app: { title: 'App' },
-      picture: { title: 'Picture', sub: 'What the game records' },
+      picture: { title: 'Picture', sub: 'What the game captures' },
       length: { title: 'Clip length', sub: 'Extra time around the kills' },
       commands: { title: 'Commands', sub: 'What the game runs for every clip' },
       render: { title: 'Rendering', sub: 'How takes become finished clips' },
@@ -28,11 +28,11 @@ export const SETTINGS_PAGE_STRINGS = {
     ROWS: {
       halfLife: { label: 'Half-Life', hint: 'The install that Studio starts' },
       gameFolder: { label: 'Game folder', hint: 'The dod folder beside hl.exe, or your movie copy of it' },
-      hlae: { label: 'HLAE', hint: 'Records the game' },
+      hlae: { label: 'HLAE', hint: 'Captures the game' },
       ffmpeg: { label: 'FFmpeg', hint: 'Needed to render, and to capture as Video. Leave it empty to use the one Windows finds.' },
-      hlaeFfmpeg: { label: "HLAE's FFmpeg", hint: 'Video is recorded with the FFmpeg that HLAE finds.' },
+      hlaeFfmpeg: { label: "HLAE's FFmpeg", hint: 'Video is captured with the FFmpeg that HLAE finds.' },
       menuSize: { label: 'Smaller menus in the game', hint: 'The size the pre-Anniversary engine draws them' },
-      gameBehind: { label: 'Keep the game behind your windows', hint: 'So you can keep working while it records. Off: it comes to the front for each clip.' },
+      gameBehind: { label: 'Keep the game behind your windows', hint: 'So you can keep working while it captures. Off: it comes to the front for each clip.' },
 
       captureFolders: { label: 'Capture folders', hint: 'Takes go here, top of the list first. Render looks for takes in the same folders.' },
       clipFolders: { label: 'Finished clips', hint: 'Rendered videos go here, top of the list first.' },
@@ -64,9 +64,8 @@ export const SETTINGS_PAGE_STRINGS = {
       startLead: { label: 'Before the first kill', hint: 'Seconds. Start Lead in the older look.' },
       stopTrail: { label: 'After the last kill', hint: 'Seconds. Stop Trail in the older look.' },
       killGaps: { label: 'Long waits between kills' },
-      preRoll: { label: 'Run-up, not recorded', hint: 'Seconds the game plays before recording starts. Pre-roll in the older look.' },
-      postRoll: { label: 'Wait after recording', hint: 'Seconds before the game moves on. Post-roll in the older look.' },
-      initialDelay: { label: 'Wait after a demo loads', hint: 'Seconds. Initial Delay in the older look.' },
+      preRoll: { label: 'Run-up, not captured', hint: 'Seconds the game plays before the capture starts. Pre-roll in the older look.' },
+      postRoll: { label: 'Wait after the capture', hint: 'Seconds before the game moves on. Post-roll in the older look.' },
       timeline: { label: 'How that plays out' },
 
       codec: { label: 'Codec' },
@@ -82,7 +81,6 @@ export const SETTINGS_PAGE_STRINGS = {
       nameTemplate: { label: 'Name clips like', hint: 'Click a word to add it.' },
 
       decals: { label: 'Clean the walls between clips', hint: "Bullet holes and blood from one clip don't show in the next." },
-      seek: { label: 'Jump straight to each clip', hint: 'Off: Studio makes a patched copy of every demo first.' },
       scanWorkers: { label: 'Demos read at once' },
       tempDemos: { label: 'Clear temporary demos automatically' },
       patchedCopy: { label: 'Keep a copy of each patched demo' },

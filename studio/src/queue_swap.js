@@ -10,7 +10,7 @@
 // later puts them in the same way, without writing them again
 // (queue_split.js, queue_repair.js).
 
-import { logFrontendEvent } from './ipc_bridge.js';
+import { filesExist, logFrontendEvent } from './ipc_bridge.js';
 import { fileNameOf, namesApart, pathKey, samePath } from './path_display.js';
 import { splitStatus } from './split_status.js';
 import { STRINGS } from './strings.js';
@@ -145,7 +145,15 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     }
     if (!finished) {
       takeBack();
-      if (!result?.ok) splitStatus.forget(original.path);
+      if (!result?.ok) {
+        splitStatus.forget(original.path);
+        // A scan of files that are all gone fails as a whole, so none was missed one by one.
+        const gone = await goneFrom(paths, original);
+        if (gone.length > 0) {
+          logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, gone));
+          app.onMissing?.(gone, []);
+        }
+      }
       return null;
     }
     const missing = paths.filter((p) => !usableRowOf(p));
@@ -172,6 +180,14 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   } finally {
     underWay.delete(mine);
   }
+}
+
+/** The names of `paths`' files that aren't there any more; none when that
+ *  can't be told, as when `original`'s file isn't there either: the drive may
+ *  only be away. */
+async function goneFrom(paths, original) {
+  const [originalThere, ...there] = await filesExist([original.path, ...paths]) ?? [];
+  return originalThere ? paths.filter((_, i) => !there[i]).map(fileNameOf) : [];
 }
 
 /** `opts.beforeGrouping`'s step for a demo in a demo group (#2081, #2263): the

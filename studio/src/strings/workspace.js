@@ -299,6 +299,7 @@ export const WORKSPACE_STRINGS = {
       `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "couldn't be matched to all your marks"}.`
       + `${sameStart ? '' : " Its size or start is different, so use it only if it's the same recording, not another demo."}\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
     LOCATE_RESCAN_CONFIRM: 'Scan it here',
+    demosInUse: (names) => `${names.length === 1 ? names[0] : counted(names.length, 'demo', 'demos')} can't be pointed at another file now: a review is using ${plural(names.length, 'it', 'them')}, or a batch from before DoD Studio closed is still being checked. Try again once that is done.`,
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
       const shown = names.slice(0, 3).join(', ');
@@ -346,6 +347,16 @@ export const WORKSPACE_STRINGS = {
       const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
       return `Not added: the protocol-47 original${entries.length === 1 ? '' : 's'} Studio kept when it converted ${entries.length === 1 ? 'a demo' : 'demos'} in place: ${shown}${more}. The converted demo is the same recording and plays in the game.`;
     },
+    // Files left out as copies of one that isn't in the queue after all: it
+    // couldn't be read, or its row left while the scan ran.
+    copiesGoneToast: (entries) => {
+      const shown = entries.slice(0, 3).map(({ name, other }) => `${name} (looks like a copy of ${other})`).join(', ');
+      const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
+      const others = new Set(entries.map(({ other }) => other)).size;
+      return `Not added: ${shown}${more}. The other ${plural(others, 'file', 'files')} couldn't be read or ${plural(others, 'has', 'have')} left the queue, so add ${plural(entries.length, 'this one', 'these')} on ${plural(entries.length, 'its', 'their')} own.`;
+    },
+    identicalCopiesFailedToast: (count) => `Not added: ${counted(count, 'identical copy of a demo', 'identical copies of demos')} already in the queue. Studio couldn't ask about ${plural(count, 'it', 'them')}; View Logs has the reason.`,
+    identicalCopiesFailedLog: (count, err) => `[copies] could not ask about ${counted(count, 'identical copy', 'identical copies')} the scan left out: ${err}`,
     IDENTICAL_COPIES_TITLE: 'Already in the queue',
     IDENTICAL_COPIES_MESSAGE: "These files are identical copies of demos already in the queue, under another name. They weren't added as new rows, which would capture every highlight twice.",
     IDENTICAL_COPIES_QUESTION: 'Point those rows at these files instead? They keep their highlights, statuses and notes.',
