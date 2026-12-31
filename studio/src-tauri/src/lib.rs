@@ -112,6 +112,7 @@ mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_delete_turn;
 mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
