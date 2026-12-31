@@ -16,7 +16,7 @@ export const RENDER_STRINGS = {
     CODEC_PRORES_422: 'ProRes 422 (2/3 the size of HQ)',
     CODEC_PRORES_LT: 'ProRes 422 LT (about 2/5 the size of HQ)',
     CODEC_PRORES_4444: 'ProRes 4444 (about 1.3x the size of HQ)',
-    // The line under the Codec picker for each ProRes choice (codec_hint.js).
+    // The line under the Codec picker for each choice that has one (codec_hint.js).
     CODEC_HINT_PRORES: 'Looks the same as the capture; the largest of the three 422 choices, for when file size is no concern.',
     CODEC_HINT_PRORES_422: 'Recommended for most videos: looks the same as HQ in our tests, about 2/3 the size. Short of disk space? ProRes LT is about 3/5 the size of 422 and fine for game footage.',
     CODEC_HINT_PRORES_LT: 'About 2/5 the size of HQ. Fine for game footage; a little more detail is lost in fast motion and fine textures.',
@@ -25,6 +25,8 @@ export const RENDER_STRINGS = {
     CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.3x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
     CODEC_HINT_H264_NVENC: 'Needs an NVIDIA graphics card. Faster to render than ProRes and a fraction of the size, at a quality close to the capture. Busy clips make bigger files.',
     CODEC_HINT_HEVC_NVENC: 'Needs an NVIDIA graphics card. The same quality as H.264 (NVENC) in files about 15% smaller, a little slower to render. VEGAS 21 opens it.',
+    CODEC_HINT_DNXHR: "About the quality and size of ProRes 422. VEGAS 21 can't open it: pick ProRes 422 to edit there.",
+    CODEC_HINT_HUFFYUV: "No loss but half the colour detail, like ProRes 422, in files about twice the size. VEGAS 21 can't open it: pick ProRes 422 to edit there.",
     CODEC_DNXHR: 'DNxHR HQ',
     // #438: each take's render history.
     TABLE_HEADER_HISTORY: 'History',

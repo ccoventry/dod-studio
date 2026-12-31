@@ -129,13 +129,16 @@ export function matchSavedMarks(saved, demo) {
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, hasProjectFile() whether a project file is open,
- *   and onBroughtIn(streaks) to redraw those highlights and the queue.
+ *   and onBroughtIn(streaks) to redraw those highlights and the queue;
+ *   settled() resolves once it is known which of the demos just added stay
+ *   (queue_covered_demos.js): the message about their marks waits for it.
  *   `bridge`, `ask`, `askUnsaved` and the waits are for tests.
  */
 export function createReviewLibrary({
   getDemos,
   hasProjectFile = () => false,
   onBroughtIn = () => {},
+  settled = null,
   bridge = { get: reviewLibraryGet, update: reviewLibraryUpdate },
   ask = askToBringIn,
   askUnsaved = askAboutUnsaved,
@@ -394,12 +397,12 @@ export function createReviewLibrary({
     const kept = plans.filter((p) => stillQueued.has(p.demo));
     if (kept.length < plans.length) log(STRINGS.REVIEW.libraryGoneLog(plans.length - kept.length));
     const changed = [];
-    const names = [];
+    const got = [];
     kept.forEach(({ demo, previous, carried }) => {
       // Skips any highlight given work while the question was open.
       const still = carried.filter((c) => !hasWork(c.to));
       applyCarriedWork(previous, still);
-      if (still.length > 0) names.push(demo.name || fileNameOf(demo.path));
+      if (still.length > 0) got.push({ demo, highlights: still.length });
       still.forEach((c) => {
         signatures.set(c.to, workSignature(c.to));
         broughtIn.set(c.to, workSignature(c.to));
@@ -407,9 +410,22 @@ export function createReviewLibrary({
       });
     });
     if (changed.length === 0) return { brought: 0, plans };
-    showToast(STRINGS.REVIEW.libraryBroughtInToast(names, changed.length), 'success', 8000);
+    // Not waited for: what settled() waits on waits for this lookup itself.
+    if (settled) settled().then(() => sayBroughtIn(got));
+    else sayBroughtIn(got);
     onBroughtIn(changed);
     return { brought: changed.length, plans };
+  }
+
+  /** Says which demos got saved marks, `[{ demo, highlights }]`. One left out
+   *  since as a copy has no row to find: the message about it says where its
+   *  work went. */
+  function sayBroughtIn(got) {
+    const queued = new Set(getDemos());
+    const here = got.filter(({ demo }) => queued.has(demo));
+    if (here.length === 0) return;
+    const highlights = here.reduce((n, g) => n + g.highlights, 0);
+    showToast(STRINGS.REVIEW.libraryBroughtInToast(here.map(({ demo }) => demo.name || fileNameOf(demo.path)), highlights), 'success', 8000);
   }
 
   return { sync, noteLoaded, flush, lookedUp, isBroughtIn };

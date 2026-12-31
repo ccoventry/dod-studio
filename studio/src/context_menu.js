@@ -22,6 +22,16 @@ export function clampToViewport(at, size, viewport, margin = VIEWPORT_MARGIN) {
   };
 }
 
+/** Notes where `elements` are in the window; the check it returns says whether
+ *  every one is still in the page and there. */
+function noteWhere(elements) {
+  const places = elements.map((el) => ({ el, was: el.getBoundingClientRect() }));
+  return () => places.every(({ el, was }) => {
+    const now = el.getBoundingClientRect();
+    return el.isConnected && Math.abs(now.left - was.left) < 1 && Math.abs(now.top - was.top) < 1;
+  });
+}
+
 /** Items as the menu draws them: falsy entries (a `cond && item` slot) dropped,
  *  and separators trimmed so none leads, trails or doubles up. */
 export function normalizeItems(items) {
@@ -150,6 +160,8 @@ export function createContextMenu({ doc = document } = {}) {
     menuEl.setAttribute('role', 'menu');
     if (label) menuEl.setAttribute('aria-label', label);
     menuEl.tabIndex = -1;
+    // Only the choosable items: a dimmed one is in the DOM but never in the
+    // keyboard order.
     rows = [];
     for (const item of list) {
       if (item.separator) {
@@ -178,8 +190,11 @@ export function createContextMenu({ doc = document } = {}) {
       }
       menuEl.appendChild(el);
     }
-    // rows holds only the choosable items, so a dimmed one is in the DOM but
-    // never in the keyboard order.
+    // A scroll that leaves what the menu was opened on in its place closes nothing: when
+    // something above a list changes height, the browser scrolls the list by as much to
+    // hold its rows still. Noted before the menu covers it.
+    const stayedPut = noteWhere([doc.activeElement, doc.elementFromPoint(at.x, at.y)].filter(Boolean));
+    const scrolledAway = (e) => { if (!stayedPut()) scrolled(e); };
     menuEl.style.left = '0px';
     menuEl.style.top = '0px';
     doc.body.appendChild(menuEl);
@@ -191,20 +206,20 @@ export function createContextMenu({ doc = document } = {}) {
 
     const outside = (e) => { if (menuEl && !menuEl.contains(e.target)) close({ restoreFocus: false }); };
     const away = () => close({ restoreFocus: false });
-    // Scrolling the page closes it; scrolling inside the menu itself doesn't.
+    // Scrolling inside the menu itself doesn't close it.
     const scrolled = (e) => { if (menuEl && !menuEl.contains(e.target)) away(); };
     menuEl.addEventListener('keydown', onKeydown);
     menuEl.addEventListener('contextmenu', (e) => e.preventDefault());
     doc.addEventListener('pointerdown', outside, true);
     doc.addEventListener('contextmenu', outside, true);
-    doc.addEventListener('scroll', scrolled, true);
+    doc.addEventListener('scroll', scrolledAway, true);
     doc.addEventListener('wheel', scrolled, { capture: true, passive: true });
     win.addEventListener('blur', away);
     win.addEventListener('resize', away);
     stopListening = () => {
       doc.removeEventListener('pointerdown', outside, true);
       doc.removeEventListener('contextmenu', outside, true);
-      doc.removeEventListener('scroll', scrolled, true);
+      doc.removeEventListener('scroll', scrolledAway, true);
       doc.removeEventListener('wheel', scrolled, true);
       win.removeEventListener('blur', away);
       win.removeEventListener('resize', away);

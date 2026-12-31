@@ -14,6 +14,7 @@ import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createReviewLibrary, libraryEntry, workSignature } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
+import { showToast } from './toast.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 
@@ -1080,6 +1081,47 @@ describe('with the review library', () => {
     library.sync();
     await library.flush();
     expect(Object.values(bridge.update.mock.calls.find(([key]) => key === 'key-full')[2])).toEqual([expect.objectContaining({ curation: 'Skip' })]);
+  });
+
+  it.each([['with no project open', false], ['once the user said yes', true]])('says which demos got saved marks when it is known which stay, %s (#2273)', async (_, project) => {
+    const [full, short, other] = [demoOf('full', [1, 2]), cut('short', [1]), demoOf('other', [7])];
+    const entryOf = (d) => ({ name: d.name, highlights: { 0: libraryEntry({ ...d.streaks[0], curation: 'Keep' }) } });
+    const saved = { 'key-short': entryOf(short), 'key-other': entryOf(other) };
+    [full, short, other].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));
+    let t;
+    let answer;
+    const library = createReviewLibrary({
+      getDemos: () => t.demos, hasProjectFile: () => project, saveDelayMs: 0, log: () => {}, settled: () => t.copies.settled(),
+      bridge: { get: async (keys) => Object.fromEntries(keys.filter((k) => saved[k]).map((k) => [k, saved[k]])), update: async () => {} },
+      ask: () => new Promise((resolve) => { answer = resolve; }),
+    });
+    t = setup([full], { lookedUp: library.lookedUp, isBroughtIn: library.isBroughtIn });
+    library.noteLoaded();
+    showToast.mockClear();
+    const add = async (...added) => {
+      t.demos = [...t.demos, ...added];
+      const looked = library.sync();
+      await t.copies.settleAdded(added);
+      answer?.(true);
+      await looked;
+      await t.copies.settled();
+    };
+    await add(short, other);
+    expect(t.names()).toEqual(['full.dem', 'other.dem']);
+    expect(full.streaks[0].curation).toBe('Keep');
+    await vi.waitFor(() => expect(showToast.mock.calls.map(([text]) => text)).toEqual(['Brought in your saved Review marks: 1 highlight in other.dem.']));
+
+    // The one demo that got any was left out: its own message names it.
+    library.sync(); // as every change to the project does
+    showToast.mockClear();
+    t.toasts.length = 0;
+    delete full.streaks[0].curation;
+    const again = cut('short', [1]);
+    again.streaks[0].source_key = 'key-short';
+    await add(again);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.toasts).toEqual([expect.stringMatching(/^short\.dem wasn't added: .*Your work moved over\.$/)]);
   });
 
   it('a mark set on the added demo since then is its own, and stays', async () => {

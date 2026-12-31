@@ -1,9 +1,10 @@
 // redraw_focus.js: the focus, the caret and what is typed next stay where they
-// were in a list of cards that is drawn again.
+// were in a list of cards that is drawn again, which waits for a box being typed in.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ignoreHeldPress } from './dialog_focus.js';
-import { redrawKeepingFocus } from './redraw_focus.js';
+import { wireClipName } from './highlight_fields.js';
+import { redrawKeepingFocus, waitsForTyping } from './redraw_focus.js';
 
 vi.mock('./dialog_focus.js', () => ({ ignoreHeldPress: vi.fn() }));
 
@@ -134,5 +135,104 @@ describe('a list drawn again (#2273)', () => {
     redrawKeepingFocus(list, '.card', () => list.draw([[fakeBox('note')]]));
     // The fake page drops what is not in the list; nothing in it was focused.
     expect(list.contains(document.activeElement)).toBe(false);
+  });
+});
+
+describe('a redraw for a take or a render that lands (#2273)', () => {
+  let list;
+  let redraw;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('document', { activeElement: null, body: {}, querySelector: () => null });
+    list = fakeList();
+    redraw = vi.fn();
+  });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  /** A box as typed in, or not yet, that can be left for `next`. */
+  function typingBox(className, options) {
+    const heard = [];
+    const box = fakeBox(className, options);
+    box.addEventListener = (type, fn) => { if (type === 'blur') heard.push(fn); };
+    box.leaveFor = (next) => {
+      document.activeElement = next;
+      heard.splice(0).forEach((fn) => fn());
+      vi.runAllTimers();
+    };
+    return box;
+  }
+  const number = (value) => typingBox('kr-end-input', { type: 'number', value, defaultValue: '7' });
+  const waits = () => waitsForTyping(list, '.card', redraw);
+
+  it.each([
+    ['Kill Range', () => number('1')],
+    ['clip name', () => typingBox('streak-clip-name-input', { value: 'Ace o', defaultValue: 'Ace' })],
+    ['clip name emptied', () => typingBox('streak-clip-name-input', { value: '', defaultValue: 'Ace' })],
+  ])('waits until a %s being typed is left, and comes once for all that landed', (_, boxOf) => {
+    const box = boxOf();
+    list.draw([[box]]);
+    box.focus();
+    expect([waits(), waits()]).toEqual([true, true]);
+    vi.runAllTimers();
+    expect(redraw).not.toHaveBeenCalled();
+    box.leaveFor(document.body);
+    expect(redraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells a clip name being typed from one that was entered', () => {
+    const heard = {};
+    const box = Object.assign(typingBox('streak-clip-name-input'), { addEventListener: (type, fn) => { heard[type] = fn; } });
+    wireClipName({ querySelector: () => box }, { demo: { name: 'a.dem' }, streak: { clipName: 'Ace', kills: [] }, onChange: () => {} });
+    list.draw([[box]]);
+    box.focus();
+    expect(waits()).toBe(false);
+    box.value = 'Ace two ';
+    heard.input({ target: box });
+    expect(waits()).toBe(true);
+    heard.change({ target: box });
+    heard.blur();
+    expect([box.value, waits()]).toEqual(['Ace two', false]);
+  });
+
+  it('waits on for the next box when that is typed in by then', () => {
+    const [box, next] = [number('1'), number('2')];
+    list.draw([[box, next]]);
+    box.focus();
+    waits();
+    box.leaveFor(next);
+    expect(redraw).not.toHaveBeenCalled();
+    next.leaveFor(document.body);
+    expect(redraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on when the window loses the focus and gets it back in the same box', () => {
+    const box = number('1');
+    list.draw([[box]]);
+    box.focus();
+    waits();
+    box.leaveFor(box);
+    expect(redraw).not.toHaveBeenCalled();
+    box.leaveFor(document.body);
+    expect(redraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not needed any more once the cards were drawn again', () => {
+    const box = number('1');
+    list.draw([[box]]);
+    box.focus();
+    waits();
+    list.draw([[number('7')]]);
+    box.leaveFor(document.body);
+    expect(redraw).not.toHaveBeenCalled();
+  });
+
+  it("doesn't wait for a box nothing is typed in, a note, which is saved with each key, or a box elsewhere", () => {
+    const note = fakeBox('streak-notes-input', { type: 'textarea', value: 'Over', defaultValue: '' });
+    const all = fakeBox('', { id: 'search', value: 'x', defaultValue: '' });
+    list.draw([[number('7'), note]], [all]);
+    for (const box of [list.querySelectorAll('.card')[0].boxes[0], note, all, number('1')]) {
+      box.focus();
+      expect(waits()).toBe(false);
+    }
   });
 });

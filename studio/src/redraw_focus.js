@@ -1,9 +1,11 @@
 // redraw_focus.js — the keyboard's place in a list whose cards are drawn again
-// for a change made in one of them (detail_pane.js). The new cards are other
+// for a change made in one of them, or a take or render that lands
+// (detail_pane.js), and the wait for a box being typed in. The new cards are other
 // elements, so the control that had the focus is found again by its card's
 // place in the list and its own class.
 
 import { ignoreHeldPress } from './dialog_focus.js';
+import { afterMove } from './press_wait.js';
 
 /** The caret's place in a text box, or null: a number box or a button has none to read. */
 const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
@@ -70,4 +72,27 @@ export function redrawKeepingFocus(container, cardSelector, redraw) {
   const spot = container && spotIn(container, cardSelector);
   redraw();
   if (spot && !container.contains(document.activeElement)) focusSpot(container, cardSelector, spot);
+}
+
+/** Whether `box` holds a number or a name typed but not entered: its highlight gets it, or
+ *  all of it, only on Enter or once the box is left. A note is saved with each key. */
+const isMidTyping = (box) => ['number', 'text'].includes(box.type) && box.value !== box.defaultValue;
+
+// The boxes a redraw waits for.
+const waitedFor = new WeakSet();
+
+/** Whether a box of a card in `container` is being typed in. If so, `redraw` runs once it
+ *  is left, unless its card was drawn again by then: only the box the user typed in can
+ *  enter what they typed. */
+export function waitsForTyping(container, cardSelector, redraw) {
+  const box = document.activeElement;
+  if (!container?.contains(box) || !box.closest(cardSelector) || !isMidTyping(box)) return false;
+  if (waitedFor.has(box)) return true;
+  waitedFor.add(box);
+  box.addEventListener('blur', () => {
+    waitedFor.delete(box);
+    // Asked again: the work can be in the next box by then, or in this one again.
+    afterMove(() => { if (container.contains(box) && !waitsForTyping(container, cardSelector, redraw)) redraw(); });
+  }, { once: true });
+  return true;
 }

@@ -366,7 +366,7 @@ test.describe('Custom codec', () => {
     await expect(page.locator('#render-custom-codec-group')).toBeHidden();
   });
 
-  test('the hint under the picker says what each ProRes choice is for', async ({ page }) => {
+  test('the hint under the picker says what each choice is for', async ({ page }) => {
     await gotoHarness(page);
     const hint = page.locator('#render-codec-hint');
     await expect(hint).toBeVisible();
@@ -387,6 +387,9 @@ test.describe('Custom codec', () => {
     await expect(hint).toContainText('15% smaller');
 
     await page.selectOption('#render-codec-select', 'dnxhr');
+    await expect(hint).toContainText("VEGAS 21 can't open it");
+
+    await page.selectOption('#render-codec-select', 'h264');
     await expect(hint).toBeHidden();
   });
 
