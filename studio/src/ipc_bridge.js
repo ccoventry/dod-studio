@@ -1663,15 +1663,6 @@ export async function setMenuScale(gamePath, gameFolder, on) {
     });
 }
 
-/** The length in seconds of the video at `path`, as FFmpeg reads it (#110). */
-export async function vegasClipLength(path, ffmpegPath) {
-  return invoke("vegas_clip_length", { path, ffmpegPath })
-    .catch((err) => {
-      console.error("IPC Execution Error (vegas_clip_length):", err);
-      throw err;
-    });
-}
-
 export async function revealInExplorer(path) {
   return invoke("reveal_in_explorer", { path })
     .catch((err) => {
@@ -2123,6 +2114,15 @@ export async function vegasInstallScript() {
     .catch((err) => {
       console.error("IPC Execution Error (vegas_install_script):", err);
       showToast(STRINGS.IPC.vegasScriptFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** The length in seconds of the video at `path`, as FFmpeg reads it (#110). */
+export async function vegasClipLength(path, ffmpegPath) {
+  return invoke("vegas_clip_length", { path, ffmpegPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (vegas_clip_length):", err);
       throw err;
     });
 }

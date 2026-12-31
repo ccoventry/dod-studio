@@ -134,11 +134,6 @@ frames. Meanwhile eight of them are HLTV by the `analysis` crate's own
 implementation is `native/src/obs/client.rs`, which is where the pinned
 handshake tests live — don't treat the copy here as authoritative.
 
-### Child processes
-
-| Probe | Question it answers |
-| --- | --- |
-
 ### Performance
 
 | Probe | Question it answers |

@@ -218,7 +218,7 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised again by #2302: the arguments that pick a word by its count, and
     // to its size with two more catalogs in files of their own named here
     // (#1584), and one text each from #2387 (the rule for Captured) and #2474
-    // (several maps).
+    // (several maps). Raised from 2355 to 2400 for the texts that came since.
     ("native/src/messages.rs", 2400),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
