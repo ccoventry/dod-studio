@@ -21,7 +21,14 @@ def report(vulnerabilities=(), **warnings):
     }
 
 
+WORKFLOW = Path(__file__).resolve().parent.parent / "workflows" / "dependency_audit.yml"
 CONFIG = {"advisories": {"ignore": ["RUSTSEC-2026-0543", "RUSTSEC-2026-0386"]}}
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_the_weekly_run_audits_dev(self):
+        # A schedule starts from main; dev holds what the next release ships.
+        self.assertIn("ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}\n", WORKFLOW.read_text(encoding="utf-8"))
 
 
 class UnusedTests(unittest.TestCase):

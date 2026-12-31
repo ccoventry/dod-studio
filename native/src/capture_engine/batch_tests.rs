@@ -87,7 +87,7 @@ struct Run {
     /// Never on a timer, which a slow runner outlasts (#2139).
     cancel: Arc<AtomicBool>,
     obs_take_folders: crate::obs::TakeFolders,
-    /// Set for a batch the hook DLL runs (Seek Between Clips).
+    /// Set for a batch the hook DLL runs.
     runtime_batch: Option<RuntimeBatch>,
 }
 

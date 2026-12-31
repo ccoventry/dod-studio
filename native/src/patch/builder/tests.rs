@@ -2930,7 +2930,7 @@ fn a_patched_batch_plans_its_takes_at_real_time() {
 
 #[test]
 fn a_patched_obs_batch_keeps_its_takes_lead_in() {
-    // Seek Between Clips off: the gaps are kept at real time, but OBS still
+    // A patched batch: the gaps are kept at real time, but OBS still
     // starts each take on its AUDIO_SYNC, so the plan keeps its lead (#2357).
     let mut config = mock_config();
     fast_forward_gaps(&mut config);
@@ -3029,6 +3029,9 @@ fn a_two_clip_hltv_demo_schedules_every_stage_in_this_order() {
         (1000, "dodstudio_chain_01_route_0".into()),
         (1000, "sys_record_start".into()),
         (1000, echo("START_RECORD - Tick 1000")),
+        (1050, echo("BREADCRUMB - Tick 1050")),
+        (1100, echo("BREADCRUMB - Tick 1100")),
+        (1150, echo("BREADCRUMB - Tick 1150")),
         (1200, "sys_record_stop".into()),
         (1200, echo("STOP_RECORD - Tick 1200")),
         (1260, "sys_fast_forward".into()),
@@ -3048,6 +3051,9 @@ fn a_two_clip_hltv_demo_schedules_every_stage_in_this_order() {
         (5000, "sys_record_start".into()),
         (5000, echo("START_RECORD - Tick 5000")),
         (5000, echo("BREADCRUMB - Tick 5000")),
+        (5050, echo("BREADCRUMB - Tick 5050")),
+        (5100, echo("BREADCRUMB - Tick 5100")),
+        (5150, echo("BREADCRUMB - Tick 5150")),
         (5200, "sys_record_stop".into()),
         (5200, echo("STOP_RECORD - Tick 5200")),
         (5260, "sys_fast_forward".into()),
@@ -3104,7 +3110,50 @@ fn breadcrumbs_echo_from_tick_0_every_interval_short_of_the_demo_end() {
         .map(|(t, _)| *t)
         .collect();
     let step = crate::patch::BREADCRUMB_INTERVAL_TICKS;
-    assert_eq!(crumbs, vec![0, step, 2 * step]);
+    // The clip's own come on top.
+    assert_eq!(crumbs, vec![0, 1050, 1100, 1150, step, 2 * step]);
+}
+
+/// The breadcrumbs inside a clip come twice a second by the demo's average
+/// rate and never outside it, one a tick, and each fits a demo's 64-byte
+/// command frame. A batch the hook runs gets none.
+#[test]
+fn a_clip_has_a_breadcrumb_every_half_second_between_its_start_and_stop() {
+    let config = mock_config();
+    let mut streak = streak_with_kills(4700, 5700, &[4700, 5700]);
+    streak.total_demo_frames = 20_000;
+    let (jobs, _) = build_batch_queue(
+        vec![streak.clone()],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let job = &jobs[1];
+    let fps = streak.demo_fps;
+    let block = &job.blocks[0];
+    let (start, stop) = (block.record_start_tick, block.record_stop_tick);
+    let crumbs: Vec<i32> = job
+        .scheduled_commands
+        .iter()
+        .filter(|(tick, c)| c.contains("BREADCRUMB") && (start..=stop).contains(tick))
+        .inspect(|(_, c)| assert!(c.len() < crate::patch::CMD_FRAME_SIZE, "{c}"))
+        .map(|(tick, _)| *tick)
+        .collect();
+    let half_second = (fps * crate::patch::CLIP_BREADCRUMB_SECS) as i32;
+    let marks = [vec![start], crumbs.clone(), vec![stop]].concat();
+    assert!(crumbs.len() >= 15, "{crumbs:?}");
+    for pair in marks.windows(2) {
+        let apart = pair[1] - pair[0];
+        assert!((1..=half_second).contains(&apart), "{marks:?}");
+    }
+    let outside = job
+        .scheduled_commands
+        .iter()
+        .filter(|(tick, c)| c.contains("BREADCRUMB") && !(start..=stop).contains(tick));
+    let step = crate::patch::BREADCRUMB_INTERVAL_TICKS;
+    assert!(outside.into_iter().all(|(tick, _)| tick % step == 0));
+    let longest = format!("echo \"[dod-studio] BREADCRUMB - Tick {}\"", i32::MAX);
+    assert!(longest.len() < crate::patch::CMD_FRAME_SIZE);
 }
 
 #[test]

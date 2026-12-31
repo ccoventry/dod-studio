@@ -332,7 +332,8 @@ pub(super) struct ChainJob<'a> {
     pub spectate: Option<String>,
 }
 
-/// The Initial Delay, in demo ticks.
+/// The Initial Delay (`PatcherConfig::initial_delay`: how long a patched demo
+/// plays before its first fast-forward), in demo ticks.
 fn initial_delay_ticks(config: &PatcherConfig, demo_fps: f32) -> i32 {
     (config.initial_delay * demo_fps) as i32
 }
@@ -363,10 +364,10 @@ impl<'a> JobSchedule<'a> {
     /// DEMO_START ends the clip recording as one that never stopped
     /// (goldsrc-hooks `clip_log.rs`).
     ///
-    /// The Initial Delay is a patched demo's setting, hidden with Seek Between
-    /// Clips on. The hook waits for the demo itself, so there it never holds
-    /// the fast-forward back: that starts a tick ahead of the speed drop at
-    /// the latest, whenever there is anything ahead of it.
+    /// The Initial Delay is for patched demos. The hook waits for the demo
+    /// itself, so in a seeking batch it never holds the fast-forward back:
+    /// that starts a tick ahead of the speed drop at the latest, whenever
+    /// there is anything ahead of it.
     pub fn start(config: &'a PatcherConfig, job: ChainJob<'a>, clip_1_speed_drop: i32) -> Self {
         let latest_opening = if config.hook_runs_batch {
             (clip_1_speed_drop - 1).max(0)
@@ -432,9 +433,9 @@ impl<'a> JobSchedule<'a> {
     /// that: a Scheduled Command that moves the camera is left alone where it
     /// can be.
     ///
-    /// A seeking batch, where the Initial Delay is hidden, goes without that
-    /// one. Its hook waits for the demo to settle, but such a batch can fall
-    /// back to patching without a new plan.
+    /// A seeking batch goes without the Initial Delay's. Its hook waits for the
+    /// demo to settle, but such a batch can fall back to patching without a new
+    /// plan.
     fn push_spectate_again(&mut self, window: &ClipWindow) {
         let delay = if self.config.hook_runs_batch {
             0
@@ -695,12 +696,37 @@ impl<'a> JobSchedule<'a> {
     pub fn push_breadcrumbs(&mut self, total_demo_frames: i32) {
         let mut step = 0;
         while step < total_demo_frames {
-            self.push(
-                step,
-                format!("echo \"[dod-studio] BREADCRUMB - Tick {}\"", step),
-            );
+            self.push_breadcrumb(step);
             step += crate::patch::BREADCRUMB_INTERVAL_TICKS;
         }
+    }
+
+    /// The breadcrumbs inside one clip, [`crate::patch::CLIP_BREADCRUMB_SECS`]
+    /// apart, between its first frame and its last. The game runs them with
+    /// the frame they sit on, as it does a player's recorded key presses, so
+    /// they take no frame of the clip.
+    pub fn push_clip_breadcrumbs(&mut self, window: &ClipWindow) {
+        let fps = if self.job.demo_fps > 0.0 {
+            self.job.demo_fps
+        } else {
+            100.0
+        };
+        let step = ((fps * crate::patch::CLIP_BREADCRUMB_SECS) as i32).max(1);
+        let mut tick = window.record_start_tick.saturating_add(step);
+        while tick < window.record_stop_tick {
+            // One is there already (`push_breadcrumbs`).
+            if tick % crate::patch::BREADCRUMB_INTERVAL_TICKS != 0 {
+                self.push_breadcrumb(tick);
+            }
+            tick += step;
+        }
+    }
+
+    fn push_breadcrumb(&mut self, tick: i32) {
+        self.push(
+            tick,
+            format!("echo \"[dod-studio] BREADCRUMB - Tick {tick}\""),
+        );
     }
 
     /// The finished schedule, sorted by tick (stably, see [`JobSchedule`]).

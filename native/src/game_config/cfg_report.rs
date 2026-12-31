@@ -273,12 +273,12 @@ pub struct CfgReport {
     pub noop_init: Vec<NoopCommandRow>,
     /// Initial / Scheduled Commands the engine's demo command filter drops
     /// (#679). A patched batch puts both lists in the demo, so both are
-    /// filtered; a Seek Between Clips batch runs them through the hook DLL,
-    /// which skips the filter, so both stay empty while that is on. A config
-    /// the engine execs is not filtered, so configs are not checked.
+    /// filtered; a seeking batch runs them through the hook DLL, which skips the
+    /// filter, so both stay empty for one. A config the engine execs is not
+    /// filtered, so configs are not checked.
     pub filtered_init: Vec<FilteredCommandRow>,
     pub filtered_scheduled: Vec<FilteredCommandRow>,
-    /// Whether the filter above applied: Seek Between Clips is off.
+    /// Whether the filter above applied: a batch in this game can't seek, so it is patched.
     pub filter_applies: bool,
     /// Initial Commands `exec <file>` whose file the game won't find in any
     /// folder it looks in (`cfg_scan::exec_search_dirs`).
@@ -298,6 +298,10 @@ pub struct CfgReport {
     /// so anything Initial or Scheduled Commands set ends up saved in it.
     /// Advisory: the app never changes the file or its attributes.
     pub config_cfg_writable: bool,
+    /// HLAE will write the HUD as streams of its own
+    /// (`crate::game_config::separate_hud`), so the Capture tab's disk
+    /// estimate bills each take for them, as the batch does.
+    pub separate_hud: bool,
 }
 
 /// Whether `<game_dir>/config.cfg` exists and is not read-only. The engine's
@@ -344,8 +348,8 @@ pub struct CfgReportRequest {
     pub capture_fps: Option<i32>,
     /// Flush Decals; `None` keeps the pipeline default.
     pub decal_flush: Option<bool>,
-    /// Seek Between Clips; `None` keeps the pipeline default.
-    pub hook_runs_batch: Option<bool>,
+    /// Whether a batch in this game seeks (`patch::seek_route`).
+    pub hook_runs_batch: bool,
 }
 
 /// What the game's own config files set, and what the app's init commands will
@@ -359,7 +363,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let Some(dir) = game_mod_dir(&request.game_path) else {
         return CfgReport::default();
     };
-    let scan = crate::game_config::cfg_scan::scan(&dir);
+    let scan = crate::game_config::init_stated::scan_for_report(&dir);
     let config_cfg_writable = config_cfg_is_writable(&dir);
     let cfg = pipeline_config(&request);
     let effective_commands = crate::game_config::final_init_commands(&cfg);
@@ -401,6 +405,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         fatal_cvars: fatal_rows(&scan),
         renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
+        separate_hud: crate::game_config::separate_hud(&cfg),
     }
 }
 
@@ -417,7 +422,7 @@ pub(crate) fn game_mod_dir(game_path: &str) -> Option<PathBuf> {
 }
 
 /// Whether the engine's demo command filter (#679) sees this batch's
-/// commands. Seek Between Clips: the hook DLL runs both command lists through
+/// commands. In a seeking batch the hook DLL runs both command lists through
 /// `ClientCmd`, which the demo filter never sees (`cfg_scan`'s filter
 /// section), so the filter applies only when the batch is patched.
 #[derive(Debug, Clone, Copy)]
@@ -426,10 +431,10 @@ struct DemoFilter {
 }
 
 impl DemoFilter {
-    /// For a batch with Seek Between Clips as given (`None`: the default).
-    fn for_batch(hook_runs_batch: Option<bool>) -> Self {
+    /// For a batch that seeks or not.
+    fn for_batch(hook_runs_batch: bool) -> Self {
         DemoFilter {
-            applies: !hook_runs_batch.unwrap_or_else(crate::patch::types::default_hook_runs_batch),
+            applies: !hook_runs_batch,
         }
     }
 
@@ -460,6 +465,7 @@ impl DemoFilter {
 fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     let mut cfg = crate::patch::PatcherConfig {
         init_commands: request.init_commands.clone(),
+        custom_commands: request.scheduled_commands.clone(),
         game_path: request.game_path.clone(),
         ..Default::default()
     };
@@ -471,9 +477,7 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     }
     // A patched batch's demo filter drops an Initial `exec`, so whether its
     // config counts depends on the batch kind (#1975), as in a real capture.
-    cfg.hook_runs_batch = request
-        .hook_runs_batch
-        .unwrap_or_else(crate::patch::types::default_hook_runs_batch);
+    cfg.hook_runs_batch = request.hook_runs_batch;
     cfg
 }
 
@@ -537,8 +541,8 @@ fn unseen_settings(
     // where it is not named.
     //
     // What Initial Commands state is read as the pipeline reads it: only the
-    // lines the batch delivers, and a config they `exec` only in a Seek
-    // Between Clips batch (`cfg.hook_runs_batch`, from the same request as
+    // lines the batch delivers, and a config they `exec` only in a
+    // seeking batch (`cfg.hook_runs_batch`, from the same request as
     // `filter`; #1975).
     let capture_fov_stated = crate::game_config::capture_fov_stated_by_init(cfg).is_some();
     let r_decals_stated_in_init = crate::game_config::ring_limit_stated_by_init(cfg).is_some();
@@ -586,7 +590,8 @@ fn banned_scheduled_rows(command_texts: &[String]) -> Vec<BannedCommandRow> {
 
 /// Commands that do nothing wherever found (see `NOOP_IN_INIT_COMMANDS`'s
 /// doc comment for why): Initial Commands first, then the value a config
-/// the engine executes leaves in effect.
+/// the engine executes leaves in effect, where it means nothing either
+/// (`SEEK_SKIP_CVAR` does).
 fn noop_rows(
     scan: &crate::game_config::cfg_scan::CfgScan,
     init_commands: &[String],
@@ -601,6 +606,9 @@ fn noop_rows(
             })
             .collect();
     for &cvar in crate::game_config::cfg_scan::NOOP_IN_INIT_COMMANDS {
+        if cvar == crate::game_config::cfg_scan::SEEK_SKIP_CVAR {
+            continue;
+        }
         if let Some(setting) = scan.effective(cvar) {
             rows.push(NoopCommandRow {
                 cvar: cvar.to_string(),
@@ -652,7 +660,7 @@ fn flagged_cvars(
 /// `300.5` sent as 300, a `99999` sent as 4096) and blame Flush Decals for a
 /// value the configs chose (#2213's review). Studio's default pin, which no
 /// config states, stays in. So does the re-sent value when Initial Commands
-/// (or, in a Seek Between Clips batch, a file they `exec`) state an
+/// (or, in a seeking batch, a file they `exec`) state an
 /// `r_decals` the pipeline can't read, such as `-1`: it runs after theirs, so
 /// it is the value the game reads, and the pool must end on it for the view
 /// to show it in effect (#2213's round-2 review).
