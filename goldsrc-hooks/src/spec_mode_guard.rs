@@ -1,11 +1,12 @@
 //! Drops `spec_mode` while no map is loaded (#1965).
 //!
-//! `spec_mode` is a command of `client.dll`. With no map loaded it crashed
+//! `spec_mode` is a command of `client.dll`. With no map loaded it could crash
 //! the game before `map_name_guard`: `access violation at client.dll+0x888a9`,
-//! writing past the top of the stack. Most likely the command updates the
-//! spectator panel, which takes the map's base name without checking for an
-//! empty one (`map_name_guard` stops that for every way in). Seen with the
-//! command typed at the menu after a demo stopped loading (#1958).
+//! writing past the top of the stack. The command updates the spectator
+//! panel, which takes the map's base name without checking for an empty one
+//! (`map_name_guard` stops that for every way in). Seen with the command typed
+//! at the menu after a demo stopped loading (#1958) and after an HLTV demo and
+//! `stopdemo`; at a fresh menu it doesn't crash.
 //!
 //! So this wraps the command's node through [`cmd_list`] and hands it on
 //! only while the engine has a level name ([`crate::map_text::level_name`]).

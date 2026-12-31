@@ -15,18 +15,17 @@
 //! CRASH: access violation (0xc0000005) at client.dll+0x888a9
 //! ```
 //!
-//! With no level the name is empty. The pre-Anniversary engine gives the same
-//! empty string every time, so there it always crashes; what stands before
-//! the 25th Anniversary engine's is not measured.
+//! With no level the name is empty, and it crashes on both engine builds: a
+//! `spec_mode` typed after an HLTV demo and `stopdemo` did, once on each,
+//! with this function on the stack.
 //!
 //! Seen four times, all in capture batches on the pre-Anniversary build and
 //! all through this function: a batch had begun its first seek in a demo, and
-//! the hook's own line about a demo the engine stopped stands 36 to 39 ms
-//! before the crash. So most likely the engine ended the demo, which leaves
-//! no level, and the panel's next update crashed. The guard keeps the game
-//! open; the demo is still over, and the batch goes on with the next. A
-//! `spec_mode` typed with no map loaded crashed at the same address, most
-//! likely the same way (`spec_mode_guard`).
+//! the hook's own line about a demo the engine stopped with a `Host_Error`
+//! stands 36 to 39 ms before the crash. That leaves no level, and the panel's
+//! next update crashed. A batch made to stop that way crashed too, though not
+//! each time. The guard keeps the game open; the demo is still over, and the
+//! batch goes on with the next.
 //!
 //! ## The fix
 //!
