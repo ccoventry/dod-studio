@@ -10,14 +10,16 @@ name: CI
 
 on:
   pull_request:
-    branches: [dev, main]
+    # A release branch takes fixes by PR, held to the same checks as dev
+    # (docs/versioning_and_releases.md, "Release branches").
+    branches: [dev, main, "release/*"]
     # The default three, and "ready for review": a draft's pushes run only the
     # quick Linux checks (ci_changes.py, HELD_ON_DRAFT), and marking it ready
     # starts the full run. Labels are not a trigger: every label event would
     # start a run that cancels the PR's own.
     types: [opened, synchronize, reopened, ready_for_review]
     # Deliberately no paths-ignore for **.md/docs/**: dev-protection's
-    # ruleset requires these three checks by name on every PR, and GitHub
+    # ruleset requires these checks by name on every PR, and GitHub
     # only skips a workflow when *every* changed file matches
     # paths-ignore. A PR that manages to do that would trigger no check
     # runs at all and sit stuck as "expected, waiting" with no way to
@@ -59,8 +61,8 @@ jobs:
   # required checks "expected" for ever. Fails open: if this job fails, every
   # job runs (`needs.changes.result != 'success'` in each `if:`). Everything
   # runs on the push to dev, on PRs into main, and when a build input or CI
-  # itself changes. A draft into dev runs only the Linux ones. Source checks,
-  # Frontend lint and Relay tests always run.
+  # itself changes. A draft into dev or a release branch runs only the Linux
+  # ones. Source checks, Frontend lint and Relay tests always run.
   #
   # The PR's merge commit has the base as its first parent, so a two-commit
   # checkout and `HEAD^1..HEAD` list exactly what the PR changes against its
@@ -420,6 +422,19 @@ jobs:
           npx playwright test --test-list "$RUNNER_TEMP/mine.txt" --list > "$RUNNER_TEMP/found.txt"
           python ../.github/scripts/e2e_shard.py --check "$RUNNER_TEMP/mine.txt" "$RUNNER_TEMP/found.txt"
           npx playwright test --test-list "$RUNNER_TEMP/mine.txt"
+
+      # What Playwright wrote for each failed test, a picture of the page
+      # included (studio/playwright.config.js), so its cause needn't be guessed
+      # from the log. The attempt is in the name so that a re-run's sit beside
+      # the first run's.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: page-tests-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: studio/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The check the rulesets require by this name: green only when every shard
   # passed, or were skipped with no frontend change (the same pattern as

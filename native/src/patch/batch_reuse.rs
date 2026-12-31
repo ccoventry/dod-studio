@@ -1,4 +1,4 @@
-//! A Seek Between Clips batch in a game that is already open (#725), instead
+//! A seeking batch (`runtime_batch`) in a game that is already open (#725), instead
 //! of Force Relaunch.
 //!
 //! Such a batch runs entirely over the hook's pipe (`runtime_batch`): Studio
@@ -6,7 +6,7 @@
 //! loads each demo itself. A game Studio started takes those commands just as
 //! a fresh one does, as long as nothing a launch fixes differs. That is:
 //!
-//! - **Seek Between Clips.** A patched batch starts the game on its first
+//! - **It can seek** (`seek_route`). A patched batch starts the game on its first
 //!   patched demo from the launch line, so it always launches.
 //! - **Not OBS mode.** OBS mode starts the game with its sound through
 //!   waveOut (`obs::GAME_ARGS`), which only a launch sets. The other modes add
@@ -24,21 +24,21 @@
 //! What a launch guarantees and a reuse doesn't is listed in
 //! `docs/features.md` (3.3); `REUSE_LINES` resets what the batch relies on.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::patch::CaptureMode;
 use crate::patch::launch_settings::RunningGameCheck;
+use crate::patch::seek_route::CannotSeek;
 
 /// What the decision reads, gathered by the caller.
 #[derive(Debug, Clone)]
 pub struct ReuseFacts<'a> {
-    /// Seek Between Clips is on.
-    pub hook_runs_batch: bool,
+    /// Why no batch can seek with the launch Studio would make
+    /// (`seek_route::cannot_seek`), its hook DLL included.
+    pub cannot_seek: Option<CannotSeek>,
     pub capture_mode: CaptureMode,
     /// `launch_settings::check_running_game` for the launch Studio would make.
     pub running: &'a RunningGameCheck,
-    /// The hook DLL Studio would launch with (`PatcherConfig::goldsrc_hooks_dll`).
-    pub hook_dll: Option<&'a Path>,
     /// The running game's modules (`sys::modules::loaded_modules`), `None`
     /// when they could not be read.
     pub modules: Option<&'a [PathBuf]>,
@@ -83,14 +83,11 @@ pub fn game_to_reuse(facts: &ReuseFacts) -> Result<u32, String> {
             return Err(crate::messages::game_reuse::GAME_HAS_OTHER_LAUNCH_SETTINGS.into());
         }
     };
-    if !facts.hook_runs_batch {
-        return Err(crate::messages::game_reuse::SEEK_BETWEEN_CLIPS_OFF.into());
+    if let Some(why) = facts.cannot_seek {
+        return Err(crate::messages::game_reuse::batch_cannot_seek(why));
     }
     if facts.capture_mode == CaptureMode::Obs {
         return Err(crate::messages::game_reuse::OBS_NEEDS_FRESH_START.into());
-    }
-    if facts.hook_dll.is_none() {
-        return Err(crate::messages::game_reuse::NO_HOOK_DLL_IN_STUDIO.into());
     }
     let Some(modules) = facts.modules else {
         return Err(crate::messages::game_reuse::game_dlls_unreadable(pid));
@@ -128,9 +125,10 @@ pub const REUSE_LINES: &[&str] = &[
 /// recording is stopped and the demo closed, so the game is left at its menu
 /// rather than closed. A Cancel can land mid-clip or mid-fast-forward, so the
 /// helper cfg's own aliases put back what those set: `sys_record_stop` ends
-/// an AGR recording and its `host_framerate` (`ds_capture_batch stop` only
-/// stops `mirv_recordmovie`), and `sys_normal_speed` undoes
-/// `sys_fast_forward` (`r_norefresh 1`, `host_framerate 0.1`, `fps_max`).
+/// an AGR recording and its `host_framerate` (`ds_capture_batch stop` runs it
+/// too, but only for a batch the hook runs, not one of patched demos), and
+/// `sys_normal_speed` undoes `sys_fast_forward` (`r_norefresh 1`,
+/// `host_framerate 0.1`, `fps_max`).
 pub const LEAVE_LINES: &[&str] = &[
     "ds_capture_batch stop",
     "sys_record_stop",
@@ -156,10 +154,9 @@ mod tests {
 
     fn facts<'a>(running: &'a RunningGameCheck, modules: &'a [PathBuf]) -> ReuseFacts<'a> {
         ReuseFacts {
-            hook_runs_batch: true,
+            cannot_seek: None,
             capture_mode: CaptureMode::DirectToVideo,
             running,
-            hook_dll: Some(Path::new(DLL)),
             modules: Some(modules),
             pipe_answers: true,
             asks_this_studio: true,
@@ -203,10 +200,10 @@ mod tests {
         let refused = |f: ReuseFacts| game_to_reuse(&f).unwrap_err();
         assert!(
             refused(ReuseFacts {
-                hook_runs_batch: false,
+                cannot_seek: Some(CannotSeek::UnknownDemoPlayer),
                 ..facts(&running, &m)
             })
-            .contains("Seek Between Clips is off")
+            .contains("DemoPlayer.dll")
         );
         assert!(
             refused(ReuseFacts {
@@ -217,10 +214,10 @@ mod tests {
         );
         assert!(
             refused(ReuseFacts {
-                hook_dll: None,
+                cannot_seek: Some(CannotSeek::NoHookDll),
                 ..facts(&running, &m)
             })
-            .contains("no hook DLL")
+            .contains("hook DLL isn't installed")
         );
         assert!(
             refused(ReuseFacts {

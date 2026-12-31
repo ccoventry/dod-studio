@@ -9,8 +9,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// Fixed manifest URLs — one GitHub Release per channel. `stable` is
 /// published to the repo's `/releases/latest` alias (release_stable.yml,
 /// cut from `main`); `experimental` is republished in place under a fixed
-/// `experimental-latest` prerelease tag (release_experimental.yml, cut from
-/// `dev` on demand).
+/// `experimental-latest` prerelease tag (release_experimental.yml, cut on
+/// demand from `dev` or a release branch).
 /// See issue #133 / docs/archive is not relevant here — this is new.
 const STABLE_ENDPOINT: &str =
     "https://github.com/ccoventry/dod-studio/releases/latest/download/latest.json";

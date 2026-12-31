@@ -27,9 +27,13 @@ export function statusColor(status) {
   return STATUS_COLORS[status] ?? STATUS_COLORS.None;
 }
 
+/** A zero in the queue's count columns: grey, and about 4 to 1 on a row, a little less on
+ *  today's selected one. */
+export const ZERO_COUNT_COLOR = 'var(--text-muted)';
+
 /** A Master Demo Queue count: the status's colour, or grey at zero. */
 export function statusCountColor(status, count) {
-  return count > 0 ? statusColor(status) : STATUS_COLORS.None;
+  return count > 0 ? statusColor(status) : ZERO_COUNT_COLOR;
 }
 
 /** One colour per Review mark (#44, #661), plus no mark, for the queue's
@@ -44,5 +48,5 @@ export const REVIEW_COLORS = Object.freeze({
 
 /** A Review count: the mark's colour, or grey at zero. */
 export function reviewCountColor(mark, count) {
-  return count > 0 ? (REVIEW_COLORS[mark] ?? STATUS_COLORS.None) : STATUS_COLORS.None;
+  return count > 0 ? (REVIEW_COLORS[mark] ?? STATUS_COLORS.None) : ZERO_COUNT_COLOR;
 }

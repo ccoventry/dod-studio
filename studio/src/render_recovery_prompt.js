@@ -23,8 +23,8 @@ const OPEN_CLASS = 'render-recovery-open';
  * the button the user pressed, once the dialog has closed. The scrim keeps the
  * mouse off the page; the keyboard is the dialog's too while it is open: the
  * focus starts on its box, where Enter and Space press nothing, Tab goes round
- * its two buttons (dialog_focus.js), a press beside the box leaves it where it
- * is, and it goes back where it was on close.
+ * its two buttons, a press beside the box leaves it where it is, and it goes
+ * back where it was on close (dialog_focus.js).
  * Resolves null, showing nothing, on a page without the dialog.
  */
 export function askRenderRecovery(summary) {
@@ -39,7 +39,6 @@ export function askRenderRecovery(summary) {
     const close = (choice) => {
       recoverBtn.removeEventListener('click', onRecover);
       discardBtn.removeEventListener('click', onDiscard);
-      modal.removeEventListener('mousedown', keepFocusOnScrimPress);
       modal.style.display = 'none';
       document.body?.classList.remove(OPEN_CLASS);
       returnDialogFocus(modal);
@@ -49,17 +48,9 @@ export function askRenderRecovery(summary) {
     const onDiscard = () => close(RECOVERY_ANSWER.DISCARD);
     recoverBtn.addEventListener('click', onRecover);
     discardBtn.addEventListener('click', onDiscard);
-    modal.addEventListener('mousedown', keepFocusOnScrimPress);
   });
   takeDialogFocus(modal);
   return answer;
-}
-
-/** The browser moves the focus to the page on a press on the scrim, which can't
- *  hold it, and Enter then no longer presses the button that had it (#2356). A
- *  press inside the box keeps its default. */
-function keepFocusOnScrimPress(e) {
-  if (e.target === e.currentTarget) e.preventDefault();
 }
 
 function fillCounts(summary) {

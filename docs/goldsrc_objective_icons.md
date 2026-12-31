@@ -23,6 +23,7 @@ ds_hud_objectives offset <y>       y the objective icons are drawn at
 ds_hud_objectives xoffset <x>      x the icon row starts at
 ds_hud_objectives timer <y>        y the objective timer beside them is drawn at
 ds_hud_objectives scale <1..8>     draw the icons and the timer that many times bigger (§7)
+ds_hud_objectives count_scale <1..8>  the player count under a flag that many times its size (§7)
 ds_hud_objectives <any> default    hand that one back to the game
 ds_hud_objectives                  what each is set to, and the usage above
 ```

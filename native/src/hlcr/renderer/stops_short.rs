@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::clip_frames::count_frames;
-use super::segment_plan::TakeFacts;
+use super::segment_plan::{Segment, TakeFacts};
 use super::segmented::take_facts;
 use super::{RenderJob, RenderUpdate};
 use crate::hlcr::scanner::bmp_frame_number;
@@ -21,10 +21,12 @@ use crate::hlcr::take_meta::StopsShort;
 const SLACK_FRAMES: usize = 1;
 
 /// Logs, with what FFmpeg printed (`log`), and sends that `job`'s finished
-/// render `video` stops before its take does; nothing for a whole one.
+/// render `video` stops before its take does. A whole one only has what FFmpeg
+/// printed logged ([`log_complaints`]).
 /// `last_frame` is FFmpeg's own count, for a container that can't be read.
 pub(super) fn report(job: &RenderJob, video: &Path, last_frame: Option<usize>, log: Option<&str>) {
     let Some(short) = check(job, video, last_frame) else {
+        log_complaints(job, None, log);
         return;
     };
     crate::log_markdown(&crate::messages::render::stops_short(
@@ -34,6 +36,25 @@ pub(super) fn report(job: &RenderJob, video: &Path, last_frame: Option<usize>, l
         log,
     ));
     job.send(RenderUpdate::StopsShort(job.job_id.clone(), short));
+}
+
+/// Logs what FFmpeg printed (`log`) while it wrote a video, or the `segment` of
+/// one, that has all its frames: it shows the frame before in place of one it
+/// can't decode and goes on. It runs at its `error` level, so a clean render
+/// prints nothing.
+pub(super) fn log_complaints(job: &RenderJob, segment: Option<Segment>, log: Option<&str>) {
+    // Counted from one, as the job's own log counts them.
+    let from = segment.map(|s| (s.index + 1, s.start_frame));
+    if let Some(line) = log.and_then(|log| {
+        crate::messages::render::ffmpeg_complained(
+            &job.job_id,
+            job.take_folder.display(),
+            from,
+            log,
+        )
+    }) {
+        crate::log_markdown(&line);
+    }
 }
 
 /// Where `video` stops, or `None` for a whole one and for one with nothing to

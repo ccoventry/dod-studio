@@ -1,6 +1,8 @@
 //! Demo analyzer that runs in a terminal and produces text output.
 
-use analysis::{Analysis, AnalyzerState, Mortality, MortalityState, Round, SteamId, Team};
+use analysis::{
+    Analysis, AnalyzerState, Mortality, MortalityState, Round, SteamId, Team, clock_span,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use humantime::{format_duration, format_rfc3339_seconds};
 use native::patch::{PatchOptions, patch_demo_highlights};
@@ -726,6 +728,7 @@ impl Display for Markdown {
                 "Kills by Winner",
             ]);
 
+            let began = self.1.state.recording_began();
             for (i, round) in self.1.state.rounds.iter().enumerate() {
                 if let Round::Completed {
                     start_time,
@@ -733,8 +736,9 @@ impl Display for Markdown {
                     winner_stats,
                 } = round
                 {
-                    let duration = Duration::new((end_time - start_time).as_secs(), 0);
-                    let start_time = Duration::new(start_time.viewdemo_offset.as_secs(), 0);
+                    let (start, length) = clock_span(start_time, end_time, began);
+                    let duration = Duration::new(length.as_secs(), 0);
+                    let start_time = Duration::new(start.as_secs(), 0);
 
                     table_builder.push_record([
                         (i + 1).to_string(),

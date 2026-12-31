@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use super::ANIMATIONS_PLAYED;
 use super::sequences::model_sequences;
 use crate::engine::{self, ClEntityS, ModelSPartial};
+use crate::plural::counted;
 
 /// The third-person model the spectated player was last seen holding.
 static LAST_HELD_MODEL: Mutex<Option<String>> = Mutex::new(None);
@@ -195,8 +196,9 @@ pub fn status() -> String {
     let seen = lock_or_recover(&SEEN_VIEWMODELS);
     let count = seen.as_ref().map(|s| s.len()).unwrap_or(0);
     format!(
-        "{} -- {count} viewmodels, {} played",
+        "{} -- {}, {} played",
         stage_name(STAGE.load(Ordering::Relaxed)),
+        counted(count, "viewmodel", "viewmodels"),
         ANIMATIONS_PLAYED.load(Ordering::Relaxed),
     )
 }

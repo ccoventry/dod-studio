@@ -820,6 +820,29 @@ fn the_reserved_and_partial_names_are_the_cut_clip_name() {
     }
 }
 
+/// #2273: a take with no clip name got another file name each render, so the
+/// `.partial` file of a render that a crash ended stayed for good beside the
+/// one started again.
+#[test]
+fn an_unnamed_take_started_again_after_a_crash_replaces_its_unfinished_file() {
+    let root = scratch("reserve_unnamed_again");
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+    let name_for = |session: &str| {
+        let take = root.join(session).join("dodstudio_chain_01_b0/take0000");
+        let job = job_for(take_clip(&take), &export_dir, RenderCodec::ProRes);
+        let reserved = OutputNaming::new(&job).reserve(&job, &export_dir, ".mov");
+        (reserved.out_file.clone(), reserved.partial.clone())
+    };
+    let (first, first_partial) = name_for("session_1");
+    std::fs::write(&first_partial, b"half").unwrap();
+    assert_eq!(name_for("session_1"), (first.clone(), first_partial));
+    assert_ne!(name_for("session_2").0, first, "another take, named alike");
+
+    std::fs::write(&first, b"done").unwrap();
+    assert_ne!(name_for("session_1").0, first, "a finished video stays");
+}
+
 #[test]
 fn a_clip_name_is_cleaned_for_windows() {
     assert_eq!(sanitize_file_stem("anzio: krod?  "), "anzio_ krod_");

@@ -25,6 +25,7 @@ use dem::types::{Aux, Delta, EngineMessage, FrameData, MessageData, NetMessage};
 
 use super::frames::Frames;
 use crate::demo_file::{Section, TURNED_BACK_SECONDS};
+use crate::plural::counted;
 use crate::spectator_eye::crouch::{Snapshot, is_ground_flip};
 use crate::stair_smoothing::{RecordedFrames, Sample};
 
@@ -148,14 +149,21 @@ impl Timeline {
 
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
+        let crouches: usize = self.crouch_downs.iter().map(Vec::len).sum();
+        let bodies: usize = self.body_changes.iter().map(Vec::len).sum();
+        let resumes: usize = self.pitch_resumes.iter().map(Vec::len).sum();
         format!(
-            "{} ground crouches, {} body changes, {} small-hull pitch-0 run ends and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
-            self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
-            self.body_changes.iter().map(Vec::len).sum::<usize>(),
-            self.pitch_resumes.iter().map(Vec::len).sum::<usize>(),
-            self.recorder.len(),
+            "{}, {}, {} and {} over {:.0} s of demo ({}), {} KB",
+            counted(crouches, "ground crouch", "ground crouches"),
+            counted(bodies, "body change", "body changes"),
+            counted(
+                resumes,
+                "small-hull pitch-0 run end",
+                "small-hull pitch-0 run ends"
+            ),
+            counted(self.recorder.len(), "recorded view", "recorded views"),
             self.span.1 - self.span.0,
-            self.frames,
+            counted(self.frames, "network frame", "network frames"),
             self.bytes() >> 10
         )
     }

@@ -84,6 +84,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::engine::{self, ClEntityS};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("sound_headshot_farther");
@@ -303,8 +304,12 @@ pub fn status() -> String {
         d => format!("{d} units from the local player"),
     };
     format!(
-        "{} headshot sounds, {} played with half the falloff, {} at the game's because the POV player didn't make them; the last {last}",
-        PLAYED.load(Ordering::Relaxed),
+        "{}, {} played with half the falloff, {} at the game's because the POV player didn't make them; the last {last}",
+        counted(
+            PLAYED.load(Ordering::Relaxed),
+            "headshot sound",
+            "headshot sounds"
+        ),
         STRETCHED.load(Ordering::Relaxed),
         NOT_POV.load(Ordering::Relaxed),
     )
@@ -326,8 +331,12 @@ pub fn louder_status() -> String {
         ),
     };
     format!(
-        "{} headshot sounds played louder, {} at the game's level because the POV player didn't make them, {} at the game's because the file was missing{file}",
-        LOUDER_PLAYED.load(Ordering::Relaxed),
+        "{} played louder, {} at the game's level because the POV player didn't make them, {} at the game's because the file was missing{file}",
+        counted(
+            LOUDER_PLAYED.load(Ordering::Relaxed),
+            "headshot sound",
+            "headshot sounds"
+        ),
         NOT_POV_LOUDER.load(Ordering::Relaxed),
         LOUDER_MISSING.load(Ordering::Relaxed),
     )

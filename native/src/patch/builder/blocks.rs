@@ -75,7 +75,11 @@ pub(super) fn group_highlights(highlights: &[CaptureStreak]) -> Vec<HighlightGro
     // share a tick are told apart by demo, player and slot (#1191).
     sorted_groups.sort_by_key(|(key, streaks)| {
         (
-            streaks.iter().map(|(_, s)| s.start_tick).min().unwrap_or(0),
+            streaks
+                .iter()
+                .map(|(_, s)| first_kill_frame(s))
+                .min()
+                .unwrap_or(0),
             *key,
         )
     });
