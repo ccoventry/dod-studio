@@ -91,12 +91,14 @@
     <span id="render-take-preview-progress-label"></span>
   </div>
   <div id="take-preview-hover" hidden><img alt="" /></div>
-  <div id="take-sheet-modal" style="display: none;">
-    <h2 class="take-sheet-title"></h2>
-    <p class="take-sheet-status"></p>
-    <div class="take-sheet-grid"></div>
-    <div class="take-sheet-checks" hidden></div>
-    <button class="take-sheet-close">Close</button>
+  <div id="take-sheet-modal" class="modal" style="display: none;">
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="take-sheet-title">
+      <h2 id="take-sheet-title" class="take-sheet-title"></h2>
+      <p class="take-sheet-status"></p>
+      <div class="take-sheet-grid"></div>
+      <div class="take-sheet-checks" hidden></div>
+      <button class="take-sheet-close">Close</button>
+    </div>
   </div>
 
   <div id="render-take-delete-progress" style="display: none;">

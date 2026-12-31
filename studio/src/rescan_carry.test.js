@@ -49,6 +49,57 @@ describe('carrying work across a rescan', () => {
     expect(resolveTake(takeIndex, 'sess/chain_01_b0')).toEqual([streakUid(PATH, triple)]);
   });
 
+  it('a highlight a damaged file had cut short comes back with every kill, unless its Kill Range says otherwise', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
+    const rangeAfter = (work) => {
+      const [previous, fresh] = [demo([hl(kills.slice(0, 2), { start_index: 0, end_index: 1, ...work })]), demo([hl(kills)])];
+      applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+      const [to] = fresh.streaks;
+      return [to.start_index, to.end_index];
+    };
+    expect(rangeAfter({ curation: 'Keep' })).toEqual([0, 3]);
+    expect(rangeAfter({ curation: 'Keep', start_index: 1 })).toEqual([1, 1]);
+    expect(rangeAfter({ status: 'Captured' })).toEqual([0, 1]);
+  });
+
+  it('two highlights now one: a Keep takes in none of the kills the other had, which was skipped', () => {
+    const kills = [[100, 10, 'K98'], [400, 13, 'K98'], [600, 15, 'Garand'], [800, 17.5, 'BAR']];
+    // The new scan's times are 2 s later.
+    const later = kills.map(([tick, time, weapon]) => [tick + 120, time + 2, weapon]);
+    const previous = demo([
+      hl(kills.slice(0, 2), { curation: 'Keep', start_index: 0, end_index: 1 }),
+      hl(kills.slice(2), { curation: 'Skip', start_index: 0, end_index: 1 }),
+    ]);
+    const fresh = demo([hl(later)]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const [to] = fresh.streaks;
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 1]);
+  });
+
+  it.each([
+    ['in a demo whose kill clock does not run', [0, 0, 0, 0], ['K98', 'K98', 'Garand', 'BAR'], 2, 0],
+    ['also cut in two between evenly spaced kills', [10, 13, 16, 18.5, 21], ['K98', 'K98', 'K98', 'BAR', 'BAR'], 3, 1],
+  ])('two highlights now one, %s: the Keep takes in none of the skipped kills', (_, times, weapons, kept, cut) => {
+    const kills = times.map((time, i) => [100 * (i + 1), time, weapons[i]]);
+    const previous = demo([
+      hl(kills.slice(0, kept), { curation: 'Keep', start_index: 0, end_index: kept - 1 }),
+      hl(kills.slice(kept), { curation: 'Skip', start_index: 0, end_index: kills.length - kept - 1 }),
+    ]);
+    const fresh = demo([...(cut ? [hl(kills.slice(0, cut))] : []), hl(kills.slice(cut))]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const to = fresh.streaks.at(-1);
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 1]);
+  });
+
+  it('a highlight cut short and now split in two gets every kill of the part it lands on', () => {
+    const kills = [[100, 10, 'Grenade'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR'], [900, 19, 'BAR']];
+    const previous = demo([hl(kills.slice(0, 3), { curation: 'Keep', start_index: 0, end_index: 2 })]);
+    const fresh = demo([hl(kills.slice(0, 1)), hl(kills.slice(1))]);
+    applyRescanWork(previous, matchRescanHighlights(previous, fresh));
+    const [, to] = fresh.streaks;
+    expect([to.curation, to.start_index, to.end_index]).toEqual(['Keep', 0, 3]);
+  });
+
   it('a whole-life range over the split lands on the bigger part and is logged as narrowed', () => {
     const kills = [[100, 10, 'Grenade'], [400, 13, 'K98'], [600, 15, 'K98'], [800, 17.5, 'BAR']];
     const from = hl(kills, { notes: 'x' });
@@ -153,6 +204,14 @@ describe('carrying work across a rescan', () => {
       expect(back.streaks[0].curation).toBe('Keep');
       expect(back.streaks[0].notes).toMatch(/^new[^]*old/);
       expect(back.setAside).toBeUndefined();
+    });
+
+    it('the log says so when its clip has other kills than the Kill Range of the clip made since', () => {
+      const since = hl(last.slice(0, 2), { status: 'Captured', start_index: 1, end_index: 1 });
+      const next = scanOver({ ...threeKills({ status: 'Captured' }), streaks: [since] }, demo([hl(last)]));
+      const [back] = next.fresh.streaks;
+      expect([back.start_index, back.end_index]).toEqual([1, 1]);
+      expect(next.report.log.join('\n')).toMatch(/the clip of the work set aside earlier has kills 1-3, not the Kill Range kept here/);
     });
 
     it('a status from a capture replaces one set by hand since, and the log says so', () => {

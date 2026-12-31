@@ -460,11 +460,10 @@ export async function scanGameConfigs(
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   })
     .catch((err) => {
       console.error("IPC Execution Error (scan_game_configs):", err);
-      return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false };
+      return { unseen: [], conflicts: [], asymmetric: [], custom: [], bannedInit: [], bannedScheduled: [], tooLongInit: [], tooLongScheduled: [], decalDefaultRing: null, decalFlushIsNoop: false, noopInit: [], filteredInit: [], filteredScheduled: [], filterApplies: false, missingExec: [], configCfgWritable: false, separateHud: false };
     });
 }
 
@@ -480,7 +479,6 @@ export async function settingValues(gamePath, initCommands = [], customCommands 
     customCommands,
     captureFps: context.captureFps ?? null,
     decalFlush: context.decalFlush ?? null,
-    hookRunsBatch: context.hookRunsBatch ?? null,
   }).catch((err) => {
     console.error('IPC Execution Error (setting_values):', err);
     throw err;
@@ -964,8 +962,8 @@ export async function checkRunningGame(request = null) {
  *  (#725): its pid, or null when the batch needs a fresh game (the activity
  *  log says why). `request` as for checkRunningGame. Resolves null when the
  *  check itself fails, which leaves the usual Force Relaunch question. */
-export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
-  return invoke("running_game_for_batch", { request, captureMode, hookRunsBatch })
+export async function runningGameForBatch(request, captureMode) {
+  return invoke("running_game_for_batch", { request, captureMode })
     .catch((err) => {
       console.error("IPC Execution Error (running_game_for_batch):", err);
       return null;
@@ -1114,6 +1112,15 @@ export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {
       console.error("IPC Execution Error (calculate_export_pool_space):", err);
+      throw err;
+    });
+}
+
+/** The picture sizes the screen lists for the game, as `[width, height]`. */
+export async function gameSizes() {
+  return invoke("game_sizes")
+    .catch((err) => {
+      console.error("IPC Execution Error (game_sizes):", err);
       throw err;
     });
 }

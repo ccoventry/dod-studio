@@ -152,7 +152,6 @@ html.new-ui [data-left-off] {
   border-radius: 9px;
   background-color: var(--bg-input);
   color: var(--text-strong);
-  color-scheme: dark;
   font-size: 13px;
 }
 

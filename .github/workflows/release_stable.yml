@@ -1,9 +1,9 @@
 name: Release studio (Stable)
 
 # Fires automatically on every push to main — in this repo's flow, main is
-# ruleset-protected (PR-only, non-fast-forward), so every push is really a
-# dev->main release-cutover merge; there's no other kind of push that lands
-# here. See issue #133 and studio/src-tauri/src/updater_manager.rs:
+# ruleset-protected (PR-only, non-fast-forward), so every push is really the
+# merge of a release branch (release/X.Y.Z); there's no other kind of push that
+# lands here. See issue #133 and studio/src-tauri/src/updater_manager.rs:
 # this workflow's GitHub Release is exactly what the app's "stable" update
 # channel polls, via GitHub's `/releases/latest` alias (works because this
 # release is neither a draft nor a prerelease).
@@ -13,7 +13,7 @@ name: Release studio (Stable)
 # `v<major>.<minor>.*` tag and incrementing it (0 if none exist yet), so a
 # routine merge to main just becomes the next patch with no manual step.
 # Bumping to a new minor/major (0.1 -> 0.2, or eventually 0.x -> 1.0) is
-# just editing Cargo.toml's version as part of the release PR — there's no
+# just editing Cargo.toml's version on dev before the release is cut — there's no
 # existing tag under the new prefix yet, so the next patch computes to 0.
 # workflow_dispatch's version input is a manual override for the rare case
 # that needs one; leave it blank to use the same auto-computed version.
@@ -114,7 +114,7 @@ jobs:
 
       # The release body: the `Release note:` lines of the PRs merged since
       # the previous stable vX.Y.Z tag (the highest one below this version),
-      # grouped New / Fixed / Changed, then every PR title
+      # grouped New / Fixed / Changed, then every PR title if they fit
       # (.github/scripts/release_notes.py, docs/versioning_and_releases.md).
       # `.github/release_notes/<version>.md`, when it exists, comes first.
       # This early so a failure costs seconds, not a build.
@@ -144,9 +144,10 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `main`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going, at
-      # most 25 minutes: the wait plus the slowest build (17 min) and the
-      # symbols' steps stay under the job's 60-minute limit (#2155). CI's own jobs stop at 30.
+      # commit has no CI of its own), and none may be red on any of them. It
+      # waits while a run is still going, at most 25 minutes: the wait plus
+      # the slowest build (17 min) and the symbols' steps stay under the job's
+      # 60-minute limit (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
