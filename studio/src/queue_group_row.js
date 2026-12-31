@@ -57,7 +57,8 @@ function nameCell(view, { expanded, attention, onToggle, onUngroup }) {
     onToggle();
   });
   const name = document.createElement('span');
-  name.style.cssText = 'min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+  // The width keeps a long name on the arrow's line, shortened, when the cell wraps (styles.css).
+  name.style.cssText = 'min-width:0;max-width:calc(100% - 2em);flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
   name.textContent = groupName(view);
   name.title = W.badgeTitle(view.parts.map((d) => d.name || d.path));
   td.append(toggle, name);
@@ -114,6 +115,7 @@ export function groupRow(view, { shown, same, selected, expanded, attention = 0,
   const streaks = shown.flatMap((demo) => listedStreaks(demo));
   const tr = document.createElement('tr');
   tr.className = 'queue-group-row';
+  tr.classList.toggle('queue-group-open', expanded);
   tr.style.borderBottom = '1px solid var(--border-soft)';
   tr.style.cursor = 'pointer';
   tr.tabIndex = -1;

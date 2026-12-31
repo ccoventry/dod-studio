@@ -57,3 +57,23 @@ test.describe('missing demo row in a narrow queue pane', () => {
     });
   }
 });
+
+test('a long demo group name is cut beside its arrow, not wrapped under it (part of #2273)', async ({ page }) => {
+  await page.goto('/tests/e2e/master-pane-narrow.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.evaluate(async () => {
+    const { setQueueGroups } = await import('/src/master_pane.js');
+    const parts = [1, 2].map((n) => ({ name: window.__longName.replace('.dem', `_p${n}.dem`), path: `C:/demos/p${n}.dem`, streaks: [] }));
+    const view = { id: 'half', parts, numbers: [1, 2], count: 2 };
+    const none = () => {};
+    setQueueGroups({ viewOf: (d) => (parts.includes(d) ? view : null), isExpanded: () => false, toggle: none, openMenu: none, ungroup: none });
+    window.__render(parts);
+  });
+  const cell = page.locator('.queue-group-row .queue-name-cell');
+  const arrow = await cell.locator('.demo-group-toggle').boundingBox();
+  const name = cell.locator('span').first();
+  const box = await name.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(arrow.x + arrow.width);
+  expect(box.y).toBeLessThan(arrow.y + arrow.height);
+  expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+});

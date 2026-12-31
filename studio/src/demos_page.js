@@ -184,12 +184,12 @@ function buildScanLine(parent, { getDemos, undo, onStep }) {
   update();
 }
 
-/** Keeps the arrow keys of a menu, a dropdown, a note or a number box from also opening the
- *  next demo, as they do from anywhere on the page (master_pane.js). */
+/** Keeps the arrow keys of an open menu from also opening the next demo, as they do from
+ *  anywhere on the page (master_pane.js). */
 function keepArrows(undo) {
   const keep = (e) => {
     if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    if (e.target.closest?.('.context-menu, select, textarea, input[type="number"]')) e.stopPropagation();
+    if (e.target.closest?.('.context-menu')) e.stopPropagation();
   };
   document.addEventListener('keydown', keep);
   undo.push(() => document.removeEventListener('keydown', keep));
