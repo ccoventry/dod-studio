@@ -35,6 +35,14 @@ const savedPartNames = (parts) => nameList(parts.map((p) => (p === 'skip' ? 'Ski
  *  Skip mark out is its tick, and a tick its Skip mark. */
 const ownPartNames = (parts) => nameList(parts.map((p) => ({ skip: 'tick', tick: 'Skip mark' }[p] ?? WORK_PART_NAMES[p])));
 
+/** The same parts as the highlight that lost its own had them. */
+const lostPartNames = (parts) => nameList(parts.map((p) => ({ skip: 'Skip mark', tick: 'tick' }[p] ?? WORK_PART_NAMES[p])));
+
+/** What each answer to the question whose marks to use does, for the log. */
+const MARKS_ANSWERS = {
+  queued: (stays) => `chose ${nameList(stays)}'s`, original: (_, leaves) => `chose ${leaves}'s`, cancel: () => 'cancelled, both rows stay',
+};
+
 /** "kill 2" or "kills 2-3", from 0-based kill numbers. */
 const killsText = ({ start, end }) => (start === end ? `kill ${start + 1}` : `kills ${start + 1}-${end + 1}`);
 
@@ -98,13 +106,35 @@ export const COVERED_DEMOS_STRINGS = {
     setAsideInUseLog: (from, to) => `[copies] ${from} holds work its last scan couldn't match, and keeps it beside ${to}: it is in use by a batch, a review, a split or a repair`,
     // Work set aside earlier that met other work on its highlight (also a rescan's, a split's and a repair's).
     setAsideBehindLog: (time, player, parts, work) => `[marks]   ${time} ${player}: kept its own ${ownPartNames(parts)} over the work set aside earlier, which was: ${work}`,
+    setAsideClipRangeLog: (time, player, clip) => `[marks]   ${time} ${player}: the clip of the work set aside earlier has ${killsText(clip)}, not the Kill Range kept here`,
     setAsideStatusLog: (time, player, { status, byHand, now }) => `[marks]   ${time} ${player}: its status was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the work set aside earlier`,
-    // A split's piece already in the queue, whose own work kept the split demo's out (#2368).
-    queuedPieceBehindLog: (time, player, piece, parts, work) => `[split]   ${time} ${player}: ${piece} was already in the queue and kept its own ${ownPartNames(parts)}. The split demo had: ${work}`,
-    queuedPieceStatusLog: (time, player, piece, { status, byHand, now }) => `[split]   ${time} ${player}: its status in ${piece} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the split demo`,
-    queuedPieceNote: (n) => (n > 0
-      ? ` On ${counted(n, 'highlight', 'highlights')} a piece already in the queue kept its own work over the split demo's; View Logs says what was left behind.`
+    // A split's piece already in the queue, whose own work kept the split demo's out (#2368), or, `repaired`,
+    // a repaired demo that Add its repair found there (#1735).
+    queuedPieceBehindLog: (time, player, piece, parts, work, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: ${piece} was already in the queue and kept its own ${ownPartNames(parts)}. The ${repaired ? 'damaged' : 'split'} demo had: ${work}`,
+    queuedPieceClipRangeLog: (time, player, piece, clip, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: the clip captured on the ${repaired ? 'damaged' : 'split'} demo has ${killsText(clip)}, not the Kill Range ${piece} kept`,
+    queuedPieceOwnClipRangeLog: (time, player, piece, clip, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: the clip captured in ${piece} has ${killsText(clip)}, not the Kill Range of the ${repaired ? 'damaged' : 'split'} demo it has now`,
+    queuedPieceStatusLog: (time, player, piece, { status, byHand, now }, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: its status in ${piece} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the ${repaired ? 'damaged' : 'split'} demo`,
+    queuedPieceNote: (n, repaired = false) => (n > 0
+      ? ` On ${counted(n, 'highlight', 'highlights')} ${repaired ? 'the repaired demo' : 'a piece'} already in the queue kept its own work over the ${repaired ? 'damaged' : 'split'} demo's; View Logs says what was left behind.`
       : ''),
+    // The user chose the split or damaged demo's work over that piece's or repaired demo's own.
+    queuedPieceReplacedLog: (time, player, piece, parts, work, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: the ${repaired ? 'damaged' : 'split'} demo's work replaced the ${lostPartNames(parts)} of ${piece}, as chosen. It had: ${work}`,
+    queuedPieceClipLog: (time, player, piece, { status, byHand, now }, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: its status on the ${repaired ? 'damaged' : 'split'} demo was ${status}${byHand ? ', set by hand' : ''}, and stays ${now}, as a capture or render had set it in ${piece}`,
+    queuedPieceReplacedNote: (n, repaired = false) => (n > 0
+      ? ` On ${counted(n, 'highlight', 'highlights')} it replaced what ${repaired ? 'the repaired demo' : 'a piece'} already in the queue had, as you chose; View Logs says what that was.`
+      : ''),
+    // The question whose work to use there (queue_marks_question.js, #1735):
+    // `stays` are the names of the pieces or repaired demo, or queued copies of
+    // them (#2444), `leaves` the demo they replace. All were queued, so all go
+    // by name.
+    MARKS_QUESTION_TITLE: 'Whose marks to use?',
+    marksQuestion: (n, stays, leaves, again = false) => `${again ? 'Something changed while you were choosing, so please look again. ' : ''}${nameList(stays)} ${plural(stays.length, 'was already in the queue and takes', 'were already in the queue and take')} the place of ${leaves}. ${counted(n, 'highlight has', 'highlights have')} a different mark, Kill Range, clip name, status or tick on each. Which do you want to use?`,
+    marksUse: (names) => `Use ${nameList(names)}'s`,
+    marksOf: (name, work) => `${name}: ${work}`,
+    MARKS_QUESTION_FOOTER: 'Either way, notes are joined and what only one of them has is kept. Cancel leaves both rows as they are.',
+    marksCancelled: (name) => `${name} stays in the queue with its marks: nothing was put in its place.`,
+    marksAnswerLog: (stays, leaves, n, answer) => `[queue] ${nameList(stays)}, in the queue already, and ${leaves} differ on ${counted(n, 'highlight', 'highlights')}; ${MARKS_ANSWERS[answer]?.(stays, leaves) ?? 'not answered: one of them left the queue, or its file went missing'}`,
+    marksAskedAgainLog: (stays, leaves) => `[queue] ${nameList(stays)} and ${leaves}: what differs changed while the question whose marks to use was open, asking again`,
     OFFER_TITLE: 'Copies of the same recording',
     offerMessage: (n) => (n === 1
       ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'

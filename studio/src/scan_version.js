@@ -10,7 +10,7 @@
 import { demoHasTeams } from './project_teams.js';
 import { directoryUnknown } from './repair_view.js';
 
-export const HIGHLIGHTS_VERSION = 5;
+export const HIGHLIGHTS_VERSION = 6;
 
 /**
  * True when `demo` was scanned by this version of highlight detection and

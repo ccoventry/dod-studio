@@ -42,7 +42,8 @@ you. Only go past a warning if your installer came from this project's
   play back, and some malware loads DLLs the same way. If your installer
   came from the Releases page, you can restore the file. If you're not sure,
   leave it there: DoD Studio still starts the game, but without its in-game
-  features and without its own guard against joining a server by mistake. Never
+  features and without its own guard against joining a server by mistake, and
+  it won't capture clips until the file is back. Never
   join a server from that game ([Staying VAC-safe](#staying-vac-safe)). Take a
   warning about any other file seriously.
 
@@ -62,7 +63,7 @@ download, and refuses one without it.
   movie configs, models and sounds away from the game you play online. Setup's
   **Make a movie copy...** button makes one for you; copying the whole
   Half-Life folder by hand works too.
-- **[HLAE](https://www.advancedfx.org/)**, which records the game. Required.
+- **[HLAE](https://www.advancedfx.org/)**, which captures the game. Required.
 - **[FFmpeg](https://ffmpeg.org/)** for video capture and for rendering clips.
   Optional, but you'll want it.
 
@@ -82,14 +83,15 @@ page keeps a checklist until the required items are set.
 - **Make clips look right:** an in-game DoD Studio window, spectating that looks
   like POV (gun animations, gunshots, crosshair, scope), a bigger kill feed
   with sharper icons, and switches that hide the scoreboard, spectator bars,
-  voice menus, the red head-hit screen and more. Command profiles such as
-  **Clean clips** set them in one go.
+  command and voice menus, the red head-hit screen and more. Command profiles
+  such as **Clean clips** set them in one go.
 - **HD textures:** AI-upscaled map textures, models, sprites, HUD icons and
   skies, built from the HD Textures page.
 - **Players:** give each player their own spray and crosshair in your clips.
 - **Demo tools:** a match analyzer (scoreboard, kills on the map, flags, chat,
-  rounds), and an auditor that renames demos, splits demos that span several
-  maps, and finds duplicates across every drive.
+  rounds), and **Repair** and **Split** for demos that are damaged or span
+  several maps. An auditor that renames demos and finds duplicates across every
+  drive is still being tested, so its tab is greyed out in released versions.
 
 The full list for each release is on the
 [Releases page](https://github.com/ccoventry/dod-studio/releases), and every
@@ -274,7 +276,7 @@ before judging the codebase by whichever part you happen to open.
 | `dod/` — DoD 1.3 message parsers | **Stable** | Hand-written parsers for the mod's user messages. No public library covers this layer. |
 | `analysis/` — match analytics | **Stable** | Players, scoreboard, kills, rounds, chat, survival times, highlights. Validated across 624 demos; derived kill counts reconcile exactly with the game server's own frag counter for ~75% of players and within one kill for ~90%. |
 | `dem-patch/` — demo reader/writer | **Stable** | Vendored fork of the [`dem`](https://github.com/khanghugo/dem) crate. See *Why the fork* below. |
-| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it. |
+| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it; released versions have that page switched off while it is being tested. |
 | `native/` — capture engine & patcher | **Active development** | Capture planning, batch scheduling, take management and FFmpeg. Changes often. |
 | `goldsrc-hooks/` — in-game DLL | **Active development** | The `ds_*` console surface, HLTV fixes, HUD control and HD textures, on both engine builds. See its [README](goldsrc-hooks/README.md). |
 | `studio/` — Tauri desktop app | **Released, changing fast** | Ships as DoD Studio. Expect new features and UI changes between releases. |

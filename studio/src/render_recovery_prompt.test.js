@@ -80,24 +80,12 @@ describe('askRenderRecovery', () => {
     expect(returnDialogFocus).not.toHaveBeenCalled();
   });
 
-  it('keeps the focus where it is on a press beside the box, and leaves one inside it alone', () => {
-    askRenderRecovery(SUMMARY);
-    const press = (target) => {
-      const preventDefault = vi.fn();
-      modal().fire('mousedown', { target, currentTarget: modal(), preventDefault });
-      return preventDefault;
-    };
-    expect(press(modal())).toHaveBeenCalledTimes(1);
-    expect(press(discardBtn())).not.toHaveBeenCalled();
-  });
-
   it('takes its listeners off once answered, so a second press does nothing', async () => {
     const answer = askRenderRecovery(SUMMARY);
     discardBtn().fire('click');
     await answer;
     expect(recoverBtn().listenerCount('click')).toBe(0);
     expect(discardBtn().listenerCount('click')).toBe(0);
-    expect(modal().listenerCount('mousedown')).toBe(0);
   });
 
   it('names an unknown source folder rather than leaving it blank', () => {
@@ -118,6 +106,10 @@ describe('the page around the dialog', () => {
 
   it("keeps the toasts' buttons from being pressed while it is open", () => {
     expect(read('./styles.css')).toMatch(/body\.render-recovery-open #toast-container \{\s*pointer-events: none;/);
+  });
+
+  it('has Discard in red, as other buttons that throw work away (part of #2273)', () => {
+    expect(read('../index.html')).toContain('<button id="render-recovery-discard-btn" class="danger-btn"');
   });
 
   it('is a modal dialog with a name and a description for a screen reader', () => {

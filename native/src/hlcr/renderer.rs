@@ -9,13 +9,19 @@ use super::scanner::{ClipData, ClipType};
 use super::take_meta::StopsShort;
 use lock_recover::lock_or_recover;
 
+mod bottom_up_rows;
 mod chroma_siting;
 mod clip_frames;
+// Also a combine's, for clips of both colours (#2128).
+pub(crate) mod colour_matrix;
 mod ffmpeg_args;
 mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod picture_filter;
+#[cfg(test)]
+mod real_render_tests;
 mod recount;
 mod segment_board;
 mod segment_plan;
@@ -397,11 +403,6 @@ impl Drop for ReservationGuard {
     }
 }
 
-/// Why a render with no export folder is refused. Studio's Render button
-/// says the same before it gets this far.
-pub const NO_EXPORT_FOLDER: &str =
-    "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
-
 /// Renders one take into the export pool and reports it on `tx`, ending
 /// with exactly one `Finished`: checks the take, reserves room on an export
 /// drive, then copies the source video (Skip) or runs FFmpeg.
@@ -437,7 +438,7 @@ pub async fn run_render_job(
             job.take_folder.display(),
         ));
     }
-    job.picture_filter = match chroma_siting::filter_for(&job).await {
+    job.picture_filter = match picture_filter::for_job(&job).await {
         Ok(filter) => filter,
         Err(chroma_siting::GivenUp) => {
             if !is_exiting() {
@@ -458,7 +459,7 @@ pub async fn run_render_job(
         return;
     };
     if let Err(e) = std::fs::create_dir_all(&output_folder) {
-        job.refuse(format!("Failed to create output folder: {}", e));
+        job.refuse(crate::messages::render::output_folder_not_made(e));
         return;
     }
     let naming = OutputNaming::new(&job);
@@ -497,7 +498,7 @@ pub async fn run_render_job(
     let args = ffmpeg_args::FfmpegArgs {
         clip: &job.clip,
         fps: fps_used,
-        picture_filter: job.picture_filter,
+        picture_filter: job.picture_filter.as_deref(),
         encode: &encode,
         threads,
         out_file: &output.partial,
@@ -583,7 +584,7 @@ async fn reserve_room(
 pub fn render_batch_start_line(configured: &str, resumable: bool) -> String {
     use crate::messages::render as msg;
     let Some(exe) = crate::shared::hlae_ffmpeg::resolve_absolute(configured) else {
-        return msg::render_batch_start_unread(configured, "not found", resumable);
+        return msg::render_batch_start_unread(configured, msg::NO_FFMPEG_FOUND, resumable);
     };
     match crate::shared::hlae_ffmpeg::verify_is_ffmpeg(&exe) {
         Ok(banner) => msg::render_batch_start(&banner, exe.display(), resumable),
@@ -642,9 +643,9 @@ struct RenderJob {
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
-    /// The main picture's filter, asked for once the job starts
-    /// (`chroma_siting::filter_for`).
-    picture_filter: Option<&'static str>,
+    /// The picture's filter, put together once the job starts
+    /// (`picture_filter::for_job`).
+    picture_filter: Option<String>,
 }
 
 impl RenderJob {
@@ -699,7 +700,7 @@ impl RenderJob {
         self.send(RenderUpdate::Finished(
             self.job_id.clone(),
             false,
-            Some("Cancelled by user".to_string()),
+            Some(crate::messages::render::CANCELLED.to_string()),
         ));
     }
 
@@ -840,7 +841,7 @@ fn reserve_export_dir(
     // No export folder: refused, never written into the working directory
     // (for an installed app, its install folder), where nobody would look.
     if config.export_directories.is_empty() {
-        return Err(NO_EXPORT_FOLDER.to_string());
+        return Err(crate::messages::render::NO_EXPORT_FOLDER.to_string());
     }
     // Read per job, not per batch: a change to "Keep free on the Windows
     // drive" reaches the next render of a running batch (#1430).
@@ -894,15 +895,12 @@ fn reserve_export_dir(
     // concurrent batch, that the ledger correctly reflects other
     // in-flight jobs' reservations rather than every job seeing the
     // same live free-space number.
-    let live_free_text = live_free.map_or("unknown".to_string(), |free| {
-        format!("{:.2} GB", free as f64 / (1024.0 * 1024.0 * 1024.0))
-    });
     crate::log_markdown(&crate::messages::render::reservation_made(
         &job.job_id,
         reservation_estimate,
         &dir,
         already_reserved,
-        live_free_text,
+        crate::messages::render::live_free(live_free),
     ));
     drop(ledger);
     let guard = ReservationGuard {
@@ -921,22 +919,22 @@ fn reserve_export_dir(
 struct OutputNaming {
     stream_type: &'static str,
     wav_part: String,
-    hash_str: String,
+    /// Of the take's folder: tells apart takes whose demo and take folders are
+    /// named alike, and gives a render started again the same name (#2273).
+    take_hash: String,
     take_name: String,
     demo_name: String,
 }
 
 impl OutputNaming {
     fn new(job: &RenderJob) -> Self {
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            // Only seeds a file-name hash; a clock before 1970 gives 0.
-            .map_or(0, |d| d.as_micros());
         let take_folder = &job.take_folder;
+        let folder_key = super::take_cleanup::folder_key(&take_folder.to_string_lossy());
+        let hash = analysis::fnv1a::fnv1a32(&[folder_key.as_bytes()]);
         Self {
             stream_type: if job.is_hud { "hud" } else { "all" },
             wav_part: wav_part(job.clip.wav_file.as_deref()),
-            hash_str: format!("{:04x}", timestamp % 0x10000),
+            take_hash: format!("{:04x}", hash % 0x10000),
             take_name: take_folder
                 .file_name()
                 .unwrap_or_default()
@@ -975,7 +973,7 @@ impl OutputNaming {
             clip_file_stem(&job.clip, &self.wav_part, job.is_hud, room).unwrap_or_else(|| {
                 format!(
                     "{}_{}{}_{}_{}",
-                    self.demo_name, self.take_name, self.wav_part, self.stream_type, self.hash_str
+                    self.demo_name, self.take_name, self.wav_part, self.stream_type, self.take_hash
                 )
             });
         partial_output::in_flight().reserve(output_folder, &stem, file_ext)
@@ -1012,9 +1010,8 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
     let video_name = clip.video_file.as_deref().unwrap_or_default();
     let source_video = job.take_folder.join(&clip.img_folder).join(video_name);
     if !source_video.is_file() {
-        job.refuse(format!(
-            "Source video not found: {}",
-            source_video.display()
+        job.refuse(crate::messages::render::source_video_not_found(
+            source_video.display(),
         ));
         return;
     }
@@ -1056,7 +1053,7 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
         },
         Err(e) => {
             remove_partial_output(&output.partial).await;
-            job.finish_error(format!("Failed to copy source video to export pool: {}", e));
+            job.finish_error(crate::messages::render::source_copy_failed(e));
         }
     }
 }

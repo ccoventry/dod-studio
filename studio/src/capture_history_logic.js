@@ -6,7 +6,7 @@
 // on their own (capture_history_logic.test.js); capture_history.js draws them.
 
 import { STRINGS } from './strings.js';
-import { captureOf } from './take_record.js';
+import { captureOf, capturedAtOf } from './take_record.js';
 import { rendersOf as recordedRendersOf, videoToLocate } from './take_renders.js';
 import { formatWhen, historyLines } from './render_history.js';
 import { killGapsFrom } from './kill_gaps_setting.js';
@@ -20,19 +20,21 @@ const MODE_LABELS = () => ({
 
 /**
  * Every take `uid` was captured into, newest first, each as
- * `{ takeKey, uids, record, recordedRenders }`: `uids` from the take index,
- * `record` the capture facts beside it (take_record.js), empty for a take
- * recorded before #439, and `recordedRenders` the videos the project recorded
- * for it (take_renders.js, #1264). A take with no date sorts last.
+ * `{ takeKey, uids, record, capturedAt, recordedRenders }`: `uids` from the
+ * take index, `record` the capture facts beside it (take_record.js), empty for
+ * a take recorded before #439, `capturedAt` when it was captured, as far as
+ * anything says (capturedAtOf), and `recordedRenders` the videos the project
+ * recorded for it (take_renders.js, #1264). A take with no date sorts last.
  */
 export function capturesOf(takeIndex, uid) {
   const captures = Object.entries(takeIndex || {})
     .filter(([, uids]) => uids.includes(uid))
     .map(([takeKey, uids]) => ({
-      takeKey, uids, record: captureOf(takeIndex, takeKey) || {}, recordedRenders: recordedRendersOf(takeIndex, takeKey),
+      takeKey, uids, record: captureOf(takeIndex, takeKey) || {}, capturedAt: capturedAtOf(takeIndex, takeKey),
+      recordedRenders: recordedRendersOf(takeIndex, takeKey),
     }));
   return captures.sort((a, b) =>
-    (b.record.captured_at || 0) - (a.record.captured_at || 0) || b.takeKey.localeCompare(a.takeKey));
+    (b.capturedAt || 0) - (a.capturedAt || 0) || b.takeKey.localeCompare(a.takeKey));
 }
 
 /** The take folders of `captures`, in order, for one disk check ('' when a
@@ -114,16 +116,17 @@ export function renderEntriesOf(capture, state) {
   return [...onDisk, ...recordedOnly].sort((a, b) => a.started_unix_ms - b.started_unix_ms);
 }
 
-/** An attempt's key in the answers of `locateRenderedVideos`. Not its path, which a
- *  later render can have too. */
-const videoKey = (attempt) => `${attempt.started_unix_ms}|${attempt.stream}`;
+/** An attempt's key in the answers of `locateRenderedVideos`: its capture's take
+ *  key too, as renders of two captures can start in the same millisecond. Not its
+ *  path, which a later render can have too and Find Moved Videos can change. */
+const videoKey = (takeKey, attempt) => `${takeKey}|${attempt.started_unix_ms}|${attempt.stream}`;
 
 /** Every finished video of `captures` (one disk state each, in order), by its
  *  key, as one `locateRenderedVideos` call asks about it. */
 export function videosToLocate(captures, states) {
   return new Map(captures.flatMap((capture, i) => renderEntriesOf(capture, states?.[i])
     .filter((attempt) => attempt.outcome === 'finished' && attempt.output_path)
-    .map((attempt) => [videoKey(attempt), videoToLocate(attempt, { bySize: true })])));
+    .map((attempt) => [videoKey(capture.takeKey, attempt), videoToLocate(attempt, { bySize: true })])));
 }
 
 /**
@@ -131,9 +134,10 @@ export function videosToLocate(captures, states) {
  * null when it was looked for and not found). Not looked up yet: the disk's own
  * answer for a take-folder attempt, and no video for a recorded one.
  */
-function placeOf(attempt, located) {
-  if (located.has(videoKey(attempt))) {
-    const where = located.get(videoKey(attempt));
+function placeOf(takeKey, attempt, located) {
+  const key = videoKey(takeKey, attempt);
+  if (located.has(key)) {
+    const where = located.get(key);
     return where ? { path: where, missing: false } : { path: null, missing: true };
   }
   if (attempt.output_exists === undefined) return { path: null, missing: false };
@@ -143,12 +147,12 @@ function placeOf(attempt, located) {
 /** The take's renders, newest first: the attempt's line, the video's path
  *  when it finished and the file is there (or was found again under another
  *  folder), and `missing` when it was moved or deleted and not found. */
-function rendersOf(entries, located, formatSize) {
+function rendersOf(takeKey, entries, located, formatSize) {
   return [...entries].reverse().map((attempt) => {
     if (attempt.outcome !== 'finished') {
       return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false };
     }
-    const place = placeOf(attempt, located);
+    const place = placeOf(takeKey, attempt, located);
     const shown = { ...attempt, output_path: place.path || attempt.output_path, output_exists: !place.missing };
     return { text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing };
   });
@@ -161,10 +165,10 @@ function rendersOf(entries, located, formatSize) {
  * are now (see placeOf), empty until that answer is in.
  */
 export function describeCapture(capture, uid, state, { labelOfUid, formatSize, located = new Map() }) {
-  const { takeKey, uids, record } = capture;
+  const { takeKey, uids, record, capturedAt } = capture;
   return {
     takeKey,
-    when: record.captured_at ? formatWhen(record.captured_at) : STRINGS.CAPTURE_HISTORY.NO_DATE,
+    when: capturedAt ? formatWhen(capturedAt) : STRINGS.CAPTURE_HISTORY.NO_DATE,
     settings: settingsText(record),
     capturedWith: capturedWithText(record),
     takeName: takeKey.split('/').pop(),
@@ -172,6 +176,6 @@ export function describeCapture(capture, uid, state, { labelOfUid, formatSize, l
     status: takeStatus(record, state),
     shared: uids.filter((other) => other !== uid)
       .map((other) => labelOfUid(other) || STRINGS.CAPTURE_HISTORY.UNKNOWN_HIGHLIGHT),
-    renders: rendersOf(renderEntriesOf(capture, state), located, formatSize),
+    renders: rendersOf(takeKey, renderEntriesOf(capture, state), located, formatSize),
   };
 }

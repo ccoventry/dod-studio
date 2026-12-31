@@ -20,7 +20,8 @@ import { queueRenderBatch } from './ipc_bridge.js';
 import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
-import { getTakeCleanupSetting } from './take_cleanup.js';
+import { batchSeeks } from './cfg_warnings.js';
+import { getTakeCleanupSetting, onTakeCleanupDrawn } from './take_cleanup.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
 import { handOver, queueWhenFree } from './render_queue.js';
@@ -39,8 +40,8 @@ export function settingHint(enabled, takeChoice) {
  * clips for renders to free it: the same test `capture_manager.rs` makes
  * before letting the planner route more than the drives hold now.
  */
-export function holdsForRoom({ enabled, captureMode, hookRunsBatch, takeChoice }) {
-  return !!enabled && captureMode !== 'agr' && !!hookRunsBatch && takeChoice === 'delete';
+export function holdsForRoom({ enabled, captureMode, seeks, takeChoice }) {
+  return !!enabled && captureMode !== 'agr' && !!seeks && takeChoice === 'delete';
 }
 
 /**
@@ -156,7 +157,7 @@ export function rendersMakeRoom() {
   return holdsForRoom({
     enabled,
     captureMode: document.querySelector('#config-capture-mode')?.value,
-    hookRunsBatch: document.querySelector('#config-hook-runs-batch')?.checked ?? true,
+    seeks: batchSeeks(),
     takeChoice: getTakeCleanupSetting().take_after_finish,
   });
 }
@@ -212,14 +213,16 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     rendersAtOnce = rendersAtOnceFrom(e.target.value);
     onSettingsChange?.();
   });
-  document.querySelector('#config-take-after-finish')?.addEventListener('change', paint);
+  // Not on the list's own change: "delete" is asked about first, and Cancel
+  // puts the old choice back.
+  onTakeCleanupDrawn(paint);
   // Each option's CPU share follows the Render tab's own number.
   document.querySelector('#render-max-concurrent-input')?.addEventListener('input', paint);
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
     start: (queued) => handOver(queued),
-    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
+    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode, { sessionId: clip.session_id }),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(
       reason === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR,

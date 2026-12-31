@@ -3,10 +3,13 @@ mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
+mod auditor_build;
 mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
 mod batch_eta;
+mod batch_owner;
+mod batch_project;
 mod blender_manager;
 mod builtin_profiles;
 mod capture_batch_cmd;
@@ -16,9 +19,11 @@ mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
 mod capture_room_partial;
+mod catch_up_drives;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
+mod clip_tally;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
@@ -39,8 +44,11 @@ mod drop_paths;
 mod executable_paths_cmd;
 mod export_space_cmd;
 mod file_replace;
+#[cfg(windows)]
+mod form_history;
 mod game_folder;
 mod game_process_manager;
+mod game_sizes_cmd;
 mod hand_over;
 mod hd_manager;
 mod hlae_release_cmd;
@@ -80,6 +88,7 @@ mod protocol47_convert_manager;
 mod protocol48_demos;
 mod render_custom_args_log;
 mod render_export_dirs;
+mod render_live_colours;
 mod render_live_ffmpeg;
 mod render_live_resumable;
 mod render_log_stats;
@@ -106,6 +115,7 @@ mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_delete_turn;
 mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
@@ -118,6 +128,7 @@ mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
 mod watch_in_game;
+mod wrong_size_takes;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -126,7 +137,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{launch_demo_preview, send_preview_to_running_game};
+use demo_preview::{launch_demo_preview, preview_hook_dll_missing, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -196,6 +207,7 @@ pub fn run() {
             .saved(&loaded.render_export_dirs);
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
+        render_manager.colours().saved(&loaded.render_colours);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
         render_manager
             .renders_at_once()
@@ -274,6 +286,9 @@ pub fn run() {
             // The folders earlier in-app updates unpacked into the temp
             // folder, which the updater keeps for its installer (#1595).
             update_leftovers::clean_at_start(app.package_info().name.clone());
+            // What older versions' window saved of typed text (#2459).
+            #[cfg(windows)]
+            form_history::clear_at_start(app.handle());
             // A protocol-47 convert or Undo an earlier run left half done
             // (#1553).
             protocol47_convert_manager::put_right_at_start(app.handle());
@@ -295,7 +310,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(auditor_build::without_auditor(tauri::generate_handler![
             demo_cache_cmd::cache_demos,
             drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
@@ -331,6 +346,7 @@ pub fn run() {
             analyzer_cmd::load_map_overview,
             capture_batch_cmd::start_capture_batch,
             launch_demo_preview,
+            preview_hook_dll_missing,
             obs_manager::obs_test_connection,
             obs_manager::obs_check_orphan,
             obs_manager::obs_recover_orphan,
@@ -340,11 +356,13 @@ pub fn run() {
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
             watch_in_game::watch_in_game,
+            watch_in_game::watch_hook_dll_missing,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
             check_engine_processes,
             batch_catch_up::catch_up_unwatched_batches,
+            batch_project::set_batch_project,
             batch_close::wait_for_batch_start,
             kill_engine_processes,
             game_process_manager::check_running_game,
@@ -353,6 +371,7 @@ pub fn run() {
             steam_state,
             start_steam,
             send_preview_to_running_game,
+            review_manager::review_hook_dll_missing,
             review_manager::start_highlight_review,
             review_manager::stop_highlight_review,
             review_manager::game_review_progress,
@@ -369,6 +388,7 @@ pub fn run() {
             export_space_cmd::capture_pool_room,
             export_space_cmd::capture_folder_drives,
             export_space_cmd::diagnose_capture_output_paths,
+            game_sizes_cmd::game_sizes,
             queue_render_batch,
             start_queued_render,
             cancel_render_job,
@@ -532,6 +552,8 @@ pub fn run() {
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            auditor_build::demo_auditor_allowed,
+            capture_guards::capture_hook_dll_missing,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
             open_files::take_opened_beside,
@@ -541,7 +563,7 @@ pub fn run() {
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,
             project_convert::convert_project_file,
-        ])
+        ]))
         .build(tauri::generate_context!());
     // A release build has no console, so a panic here would leave no trace:
     // the activity log is the one place a user can see why Studio closed.

@@ -87,6 +87,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
+use crate::plural::counted;
+
 /// The x86 register numbers a build may keep `this` in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Reg {
@@ -297,8 +299,8 @@ pub fn status_line() -> Option<String> {
     }
     let build = BUILD_NAME.lock().map(|name| *name).unwrap_or_default();
     Some(format!(
-        "demo player cache fix: on ({build} DemoPlayer.dll), cache cleared after {} array moves",
-        CLEARS.load(Ordering::Relaxed)
+        "demo player cache fix: on ({build} DemoPlayer.dll), cache cleared after {}",
+        counted(CLEARS.load(Ordering::Relaxed), "array move", "array moves")
     ))
 }
 

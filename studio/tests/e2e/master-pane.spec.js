@@ -138,7 +138,11 @@ test.describe('master_pane Status and Review counts', () => {
     await gotoHarness(page);
     const numbers = cells(page).nth(0).locator('span:not(.count-slash)');
     await expect(numbers.nth(0)).toHaveAttribute('style', /color: var\(--status-pending\)/);
-    await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-dim\)/);
+    await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-muted\)/);
+    // None ticked: the Selected column's zero is the same grey.
+    const selected = row(page, 'here.dem').locator('td').nth(3);
+    await expect(selected).toHaveText('0');
+    await expect(selected).toHaveAttribute('style', /color: var\(--text-muted\)/);
   });
 
   test('the headers carry the matching legend letters', async ({ page }) => {
@@ -146,6 +150,18 @@ test.describe('master_pane Status and Review counts', () => {
     await expect(page.locator('#status-count-legend')).toHaveText('P / C / R');
     await expect(page.locator('#review-count-legend')).toHaveText('– / K / M / S');
   });
+});
+
+test('searching keeps the open demo\'s row marked (part of #2273)', async ({ page }) => {
+  await gotoHarness(page);
+  await row(page, 'moved.dem').locator('.queue-name-cell span').first().click();
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await page.locator('#demo-search-input').fill('moved');
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(1);
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await page.locator('#demo-search-input').fill('');
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await expect(page.locator('#master-demo-table-body .table-row-selected')).toHaveCount(1);
 });
 
 test.describe('master_pane search clear button (#529)', () => {
@@ -214,7 +230,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await gotoHarness(page);
     await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
     await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     await expect(row(page, 'gone.dem')).toHaveCount(1);
     await page.evaluate(() => window.__endJob());
     await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
@@ -225,7 +241,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await gotoHarness(page);
     await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
     await page.locator('#clear-untracked-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
     await page.evaluate(() => window.__endJob());
   });
@@ -239,7 +255,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await tick(page, 'gone.dem');
     await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
     await page.locator('#clear-selected-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 1 selected demo from the queue?');
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(row(page, 'moved.dem')).toHaveCount(0);
@@ -260,7 +276,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(row(page, 'moved.dem')).toHaveCount(0);
     await expect(warnings(page)).toHaveCount(1);
-    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
     await page.evaluate(() => window.__endJob());
   });
@@ -269,7 +285,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await gotoHarness(page);
     await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
     await page.locator('#clear-all-btn').click();
-    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     // here.dem has work on it, so the tracked-work modal asks, counting 2.
     await expect(page.locator('#clear-all-summary')).toContainText('This removes 2 demos');
     await page.locator('#clear-all-confirm-btn').click();
@@ -286,7 +302,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.locator('#clear-all-confirm-btn').click();
     await expect(row(page, 'here.dem')).toHaveCount(0);
     await expect(warnings(page)).toHaveCount(1);
-    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     expect(await page.evaluate(() => window.__names())).toEqual(['gone.dem']);
     await page.evaluate(() => window.__endJob());
   });
@@ -298,7 +314,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.evaluate(() => window.__beginJob('here.dem', 'SPLIT'));
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(warnings(page)).toHaveCount(1);
-    await expect(warnings(page)).toHaveText('"here.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(warnings(page)).toHaveText('"here.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     await expect(row(page, 'here.dem')).toHaveCount(1);
     await page.evaluate(() => window.__endJob());
   });

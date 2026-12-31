@@ -67,8 +67,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
-    // and `through` fields a highlight carries to the page.
-    ("studio/src-tauri/src/capture_manager.rs", 2341),
+    // and `through` fields a highlight carries to the page. Raised to 2349
+    // for a batch in hand of one Studio window at a time and marked in the
+    // file its project was last saved in: the claim, the saved path's field
+    // and reset, and their way to the manifest (the logic is in
+    // batch_owner.rs and batch_project.rs). Raised to 2354 for the two together:
+    // each grew within the 2341 it shared with the other.
+    ("studio/src-tauri/src/capture_manager.rs", 2354),
     // The batch's poll loop and nothing else. Lowered from 1048 to its size
     // plus 3% once the stall check moved to stall.rs.
     ("native/src/capture_engine/watch.rs", 998),
@@ -92,7 +97,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // makes as it starts. Raised to 2160 by #2365: each history entry says
     // whether it can be the take's own render, and only such a one stages the
     // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
-    ("studio/src-tauri/src/render_manager.rs", 2160),
+    // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
+    // beside "Resumable renders" (its value is kept in render_live_colours.rs).
+    ("studio/src-tauri/src/render_manager.rs", 2170),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -103,35 +110,35 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
-    // test-made demos out and its count goes to the page and the log (which
-    // demos those are is `hl_demo_auditor::test_demos`'). Raised to 1239 by
-    // #2299: what a scan adds to a highlight for its tags is a function of its
-    // own (`with_facts`), which the look after a damage also calls. +18: the
-    // demos that only look like copies go to the page (#1584), and the step
-    // names a demo that is read whole; telling them is scan_copies.rs's and
-    // native's whole_files.rs's. Raised to its size with
-    // the demos a scan read going into the memory of the demos Studio opened
-    // (#1584), whose own code is known_demos_cmd.rs.
-    ("studio/src-tauri/src/scan_manager.rs", 1267),
+    // (`ScanOptions`). Raised by #2299: what a scan adds to a highlight for its
+    // tags is a function of its own (`with_facts`), which the look after a
+    // damage also calls. +18: the demos that only look like copies go to the
+    // page (#1584), and the step names a demo that is read whole; telling them
+    // is scan_copies.rs's and native's whole_files.rs's. Raised to its size
+    // with the demos a scan read going into the memory of the demos Studio
+    // opened (#1584), whose own code is known_demos_cmd.rs.
+    ("studio/src-tauri/src/scan_manager.rs", 1240),
     ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
-    // to Setup's question and its flag (#2464), two more. Raised to 930 by Show
-    // Test Demos (#2135), one more and its hand-over to the folder scans, and to
-    // 937 by the look for a newer HLAE (#1492), one more.
-    ("studio/src-tauri/src/settings_manager.rs", 937),
+    // to Setup's question and its flag (#2464), two more. Raised to 918 by the
+    // look for a newer HLAE (#1492), one more.
+    // Raised to 927 by #2128: the render colours setting, its fresh default and
+    // the one an existing install keeps.
+    ("studio/src-tauri/src/settings_manager.rs", 927),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
+    // Raised from 1250: the call that holds a settled take of another picture
+    // size back, its logic in wrong_size_takes.rs.
     // Raised to 1260: a take that never settles is told to the page. And to
     // 1262: it says when a clip has settled, before its render is queued, as a
     // scan leaves out the takes still being captured (takes_recording.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
+    ("studio/src-tauri/src/capture_room_manager.rs", 1274),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
@@ -143,7 +150,11 @@ const CEILINGS: &[(&str, usize)] = &[
     ("studio/src-tauri/src/open_files.rs", 1117),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
-    ("goldsrc-hooks/src/texture_hires.rs", 4050),
+    // Raised from 4050 to 4070 by #2302: `on_purpose_part` and
+    // `renamed_part`, the status line's "(on purpose)" / "(n of them on
+    // purpose)" and "(renamed by the engine)" / "(n of them renamed ...)"
+    // picked by the count.
+    ("goldsrc-hooks/src/texture_hires.rs", 4070),
     // Lowered from 1750 to 1667 by #2172, its size (1618) plus 3%.
     ("goldsrc-hooks/src/deathmsg.rs", 1667),
     // Added by #2172, each at its size plus 3%: the kill feed's own font, its
@@ -151,8 +162,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg/font.rs", 1970),
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
-    // 32-bit draw to review_keys_draw.rs.
-    ("goldsrc-hooks/src/review_keys.rs", 928),
+    // 32-bit draw to review_keys_draw.rs, and to 902 by the keys' places on the
+    // player's own keyboard (#1799), which are review_key_places.rs's.
+    ("goldsrc-hooks/src/review_keys.rs", 902),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
@@ -165,7 +177,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1114 to 1137 by #1765: a phase between a demo's load and
     // its schedule, for its recorded frames; the wait itself is in
     // batch/recorded_frames.rs.
-    ("goldsrc-hooks/src/batch.rs", 1137),
+    // Raised to 1144 by #2302: the arguments that pick a word by its count.
+    ("goldsrc-hooks/src/batch.rs", 1144),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
@@ -173,8 +186,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
     // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
     // queue file's parsing to review_queue_file.rs. Raised to 1418 by #2297:
-    // its notice helper beside `say`.
-    ("goldsrc-hooks/src/review.rs", 1418),
+    // its notice helper beside `say`, and to 1419 by #2302: the import that
+    // picks a word by its count.
+    ("goldsrc-hooks/src/review.rs", 1419),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
@@ -194,8 +208,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // that file is followed through an `exec`, not run at start, and why the
     // list is in run order; `read_config` stops loops per `exec` chain, so a
     // config exec'd twice is read at both places, and its `Walk` keeps one
-    // copy of each line read twice and bounds files and reads apart.
-    ("native/src/game_config/cfg_scan.rs", 1411),
+    // copy of each line read twice and bounds files and reads apart. Raised to
+    // 1456 (1414 plus 3%): the scan's doc comments say which folders it looks
+    // in, and why autoexec.cfg is read only where no valve.rc is.
+    ("native/src/game_config/cfg_scan.rs", 1456),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
@@ -227,7 +243,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // ledger's own key.
     // And again: a job counts its take's frames once more as it starts
     // (renderer/recount.rs) and says so.
-    ("native/src/hlcr/renderer.rs", 1246),
+    // And by #2128 and #2068: the modules of the picture's filter (what each
+    // does is in renderer/colour_matrix.rs and bottom_up_rows.rs).
+    ("native/src/hlcr/renderer.rs", 1249),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

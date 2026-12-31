@@ -199,7 +199,9 @@ impl ObsSession {
             }));
         }
 
-        for warning in &preflight.warnings {
+        // The window's own warning is logged with its toast.
+        let shown = preflight.own_sound_heard.as_ref();
+        for warning in preflight.warnings.iter().filter(|w| Some(*w) != shown) {
             log_markdown(&crate::messages::obs_preflight_warning(warning));
         }
 
@@ -449,14 +451,17 @@ impl ObsSession {
             .as_mut()
             .ok_or_else(|| ObsError::Transport(crate::messages::NOT_CONNECTED_TO_OBS.into()))?;
         let quality = self.cfg.recording_quality;
-        provision::set_up_again(client, loan, self.size, quality, &self.cancel).map_err(|e| {
+        let sound_heard = provision::set_up_again(client, loan, self.size, quality, &self.cancel)
+            .map_err(|e| {
             if e.is_transport() || matches!(e, ObsError::Cancelled) {
                 return e;
             }
             ObsError::NotSetUpAgain(e.to_string())
         })?;
         self.set_up_due = false;
-        log_markdown(crate::messages::obs_setup::SET_UP_AGAIN);
+        log_markdown(&crate::messages::obs_setup::set_up_again(
+            sound_heard.as_deref(),
+        ));
         Ok(())
     }
 

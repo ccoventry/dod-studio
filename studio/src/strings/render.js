@@ -11,6 +11,7 @@ export const RENDER_STRINGS = {
     removeJobFailed: (err) => `Could not remove the render job: ${err}`,
     PANEL_TITLE: 'Render Studio',
     CODEC_LABEL: 'Codec:',
+    CODEC_TITLE: 'What clips are saved as. A running capture batch keeps the codec it started with, unless its renders fail: a change counts from the next one.',
     CODEC_PRORES: 'ProRes 422 HQ',
     CODEC_PRORES_422: 'ProRes 422 (2/3 the size of HQ)',
     CODEC_PRORES_LT: 'ProRes 422 LT (about 2/5 the size of HQ)',
@@ -170,12 +171,16 @@ export const RENDER_STRINGS = {
     SOURCE_FPS_LABEL: 'Source FPS:',
     SOURCE_FPS_TITLE: 'The frame rate a take is read at when it does not say what it was captured at (takes from older versions). Takes captured by this version render at their own capture FPS, and each row says which it used.',
     MAX_CONCURRENT_LABEL: 'Max Concurrent Renders:',
+    COLOURS_LABEL: 'Colours:',
+    COLOURS_BT709: 'BT.709 (correct)',
+    COLOURS_OLD: 'As in older versions',
+    COLOURS_HINT: 'BT.709 shows the game\'s own colours in VEGAS. The older versions\' colours show reds and greens a little off there, but match clips you already have. A change counts from the next render, so render a project\'s earlier clips again if they should match new ones. Uncompressed RGB and Custom don\'t use this.',
     RESUMABLE_LABEL: 'Resumable renders (split long renders into pieces)',
     RESUMABLE_HINT: 'A stopped render picks up where it left off. While rendering it needs up to about twice the clip\'s size free, and the pieces are joined at the end. With "Only when space is needed" on, finished takes may be deleted to make that room. When off, renders run in one piece, and a stopped render\'s saved pieces are deleted the next time that take renders.',
     EXPORT_DIR_PLACEHOLDER: 'Add export drive/folder...',
     EXPORT_DIR_ROW_PLACEHOLDER: 'Export drive/folder path...',
-    ADD_DRIVE_BUTTON: 'Add Drive',
-    BROWSE_DRIVE_BUTTON: 'Browse Drive',
+    ADD_FOLDER_BUTTON: 'Add Folder',
+    BROWSE_BUTTON: 'Browse',
     TOTAL_EXPORT_POOL_FREE_LABEL: 'Total Export Pool Free:',
     EXPORT_POOL_FREE_DEFAULT: '0.0 GB',
     exportPoolFreeGb: (gb) => `${gb} GB`,
@@ -334,6 +339,7 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_WAITING_TITLE: 'Waiting to be checked.',
     TAKE_CHECK_CHECKING_TITLE: 'Checking the picture and sound.',
     TAKE_CHECK_ALL_GOOD: 'Picture, sound, length and kills look good.',
+    TAKE_CHECK_HUD_GOOD: "Sound, length and kills look good. The HUD's own picture isn't checked.",
     takeCheckFailed: (err) => `Couldn't check this take: ${err}`,
     takeChecksProgress: (done, total) => `Checking takes: ${done} of ${total}`,
     TAKE_CHECK_CAUSE_CAPTURE: 'Capturing again helps',
@@ -402,11 +408,13 @@ export const RENDER_STRINGS = {
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
     scanGone: (n, queued) => (queued > 0 ? `${n} gone (${queued} ${queued === 1 ? 'was' : 'were'} queued)` : `${n} gone`),
+    // Listed takes the scan couldn't look at, so their rows stay.
+    scanOutOfReach: (n) => (n === 1 ? "1 kept (its drive isn't connected)" : `${n} kept (their drive isn't connected)`),
     // Clips a running capture hasn't finished, left out of the list.
     scanStillRecording: (n) => (n === 1
-      ? "1 clip is still recording. Scan again when it's done."
-      : `${n} clips are still recording. Scan again when they're done.`),
-    scanStillRecordingShort: (n) => `${n} still recording`,
+      ? "1 clip is still being captured. Scan again when it's done."
+      : `${n} clips are still being captured. Scan again when they're done.`),
+    scanStillRecordingShort: (n) => `${n} still being captured`,
     scanMergedToast: (parts) => `Scan complete: ${parts}.`,
     scanMergedStatus: (parts) => `Status: Scan complete — ${parts}`,
     SCAN_NO_CHANGES: 'Scan complete: no changes, every take found is already in the queue.',
@@ -435,7 +443,7 @@ export const RENDER_STRINGS = {
     CODEC_OBS_LABEL: 'OBS clips:',
     CODEC_VIDEO_LABEL: 'Video clips:',
     CODEC_FRAMES_LABEL: 'Frame sequence clips:',
-    CODEC_TITLE: 'What each finished clip is saved as, for batches captured in this mode.',
+    CODEC_TITLE: 'What each finished clip is saved as, for batches captured in this mode. A running capture batch keeps the codec it started with, unless its renders fail: a change counts from the next one.',
     CODEC_KEEP: 'Keep as captured (copy, seconds)',
     CODEC_RENDER_TAB: 'Same as the Codec setting above',
     progressStatus: (finished, total, rendering) =>
@@ -528,7 +536,7 @@ export const RENDER_STRINGS = {
   RENDER_WHILE_CAPTURING: {
     LABEL: 'Render while capturing',
     TITLE:
-        'Each clip renders as soon as the batch has recorded it, instead of after the whole batch. A render slows the capture by however much this PC has to spare, so it is off by default. With "Delete the take permanently", a batch short of room waits between two clips until the renders have freed enough for the next one.',
+        'Each clip renders as soon as the batch has captured it, instead of after the whole batch. A render slows the capture by however much this PC has to spare, so it is off by default. With "Delete the take permanently", a batch short of room waits between two clips until the renders have freed enough for the next one.',
     AT_ONCE_LABEL: 'Renders at once:',
     atOnceOption: (renders, percent) => `${renders} (about ${percent}% of the CPU)`,
     AT_ONCE_TITLE:
@@ -547,11 +555,11 @@ export const RENDER_STRINGS = {
     // short come first.
     stoppedToast: (clip, reason) => {
       const why = String(reason || 'there was no room').replace(/\.$/, '');
-      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;
+      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips captured so far are kept.`;
     },
-    renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    renderNotStarted: (err) => `A captured clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
-        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
+        "A captured clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
     clipLeft: (clip, batchEnded) => `Clip ${clip}${batchEnded ? ' of the batch that just ended' : ''} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
@@ -564,7 +572,7 @@ export const RENDER_STRINGS = {
     TITLE: '🎬 Render Batch Interrupted',
     // The dialog's name for a screen reader, the title without its emoji.
     DIALOG_LABEL: 'Render Batch Interrupted',
-    BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
+    BODY: 'DoD Studio closed before its last render batch was done.',
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',
@@ -615,7 +623,7 @@ export const RENDER_STRINGS = {
     NEED_TWO: 'Add at least two clips.',
     CHECKING: 'Checking the clips…',
     planCopy: (length) => `They match, so they're joined as they are: a few seconds, no quality lost. ${length} in all.`,
-    planEncode: (length, width, height, fps) => `They differ in size, frame rate or format, so the video is re-encoded to MP4 at ${width}×${height}, ${fps} fps (the first clip's): this takes a while. ${length} in all.`,
+    planEncode: (length, width, height, fps) => `They differ in size, frame rate, format or colours, so the video is re-encoded to MP4 at ${width}×${height}, ${fps} fps (the first clip's): this takes a while. ${length} in all.`,
     planFailed: (err) => `Can't combine these: ${err}`,
     START_BUTTON: 'Combine…',
     SAVE_TITLE: 'Save the combined video as',

@@ -104,10 +104,11 @@ fn send_to_any_game(
 }
 
 /// Sends `lines` to the game DoD Studio just started once it takes commands.
-/// Gives up when `failed()` says the launch has failed (an error box, or the
-/// game gone, #1598), so the button doesn't stay disabled for the whole
-/// `wait`, or once `wait` has passed. A last send follows a failure, for a
-/// game that took commands just before its box was read.
+/// Gives up when `failed()` says the launch has failed (the game gone, or
+/// Steam's or HLAE's box, #1598), so the button doesn't stay disabled for the whole
+/// `wait`, or once `wait` has passed. An error box the game may survive is no
+/// reason to give up (#1726). A last send follows a failure, for a game that
+/// took commands just before its box was read.
 fn wait_and_send(
     lines: &[String],
     wait: Duration,
@@ -225,6 +226,27 @@ fn log_load_timeout(event: &native::review_queue::ReviewEvent) {
     {
         native::log_markdown(&crate::messages::review::load_timed_out(demo));
     }
+}
+
+/// Review's first check when it has to start the game (`hook_dll_check.js`,
+/// #2273): why a game started now couldn't run the review, logged, or nothing
+/// when the hook DLL is found. Without the DLL the game starts, takes no
+/// commands, and the review gave up only after [`LAUNCH_WAIT`].
+#[tauri::command(async)]
+pub fn review_hook_dll_missing(
+    hlae_path: String,
+    goldsrc_hooks_dll_path: Option<String>,
+) -> Option<String> {
+    let config = crate::capture_guards::hook_dll_config(hlae_path, goldsrc_hooks_dll_path);
+    if config.goldsrc_hooks_dll().is_some() {
+        return None;
+    }
+    let why = crate::capture_guards::hook_dll_missing_for(
+        &config,
+        crate::messages::review::needs_hook_dll,
+    );
+    native::log_markdown(&crate::messages::review::not_sent(&why));
+    Some(why)
 }
 
 /// Starts reviewing `highlights` in the running game, or in one DoD Studio
@@ -385,6 +407,22 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     use crate::test_support::{CheckedDemo, FakeGame};
+
+    /// No hook DLL: the review is refused, naming the file and the folder it
+    /// was looked for in, and goes ahead once it's there (#2273).
+    #[test]
+    fn a_review_without_the_hook_dll_names_the_file_and_folder() {
+        let dir = crate::test_support::Scratch::new("review_no_hook_dll");
+        let hlae = dir.path().join("HLAE.exe").display().to_string();
+        let dll = dir.path().join(native::patch::batch_reuse::HOOK_DLL_NAME);
+        let check = || review_hook_dll_missing(hlae.clone(), Some(dll.display().to_string()));
+        let why = check().expect("there is none");
+        assert!(why.contains("dodstudio_goldsrc_hooks.dll"), "{why}");
+        assert!(why.contains(&dir.path().display().to_string()), "{why}");
+        assert!(why.contains("Review needs it"), "{why}");
+        std::fs::write(&dll, b"dll").unwrap();
+        assert_eq!(check(), None);
+    }
 
     #[test]
     fn the_start_line_quotes_the_queue_with_forward_slashes() {

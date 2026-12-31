@@ -7,6 +7,15 @@ pub fn not_a_json_project(path: impl Display) -> String {
     format!("{path} is not a .json project, so it was not switched to .dodstudio")
 }
 
+pub fn could_not_rename(from: impl Display, to: impl Display, err: impl Display) -> String {
+    format!("Could not rename {from} to {to}: {err}")
+}
+
+/// A file already has the project's `.dodstudio` name.
+pub fn already_there(target: impl Display) -> String {
+    format!("{target} already exists, so the project stays as .json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

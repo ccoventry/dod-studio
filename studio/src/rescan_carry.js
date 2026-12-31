@@ -17,7 +17,7 @@
 // highlights, or none, and putting the whole file back has to bring the work
 // back too (#1972). Every later rescan looks for those again.
 
-import { hasWork, matchByKills, workLossLines } from './split_carry.js';
+import { followedWithoutWork, hasWork, matchByKills, workLossLines } from './split_carry.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
@@ -61,7 +61,8 @@ function findIn(all, fresh, worked, taken) {
  * Matches `previous`'s worked-on highlights, and the ones earlier rescans set
  * aside with it, to `fresh`'s (the same demo, scanned again). The demo's own
  * go first, as work done since wins. Pure: changes nothing. Same shape as
- * matchSplitHighlights, with `exact: true` on the matches by id.
+ * matchSplitHighlights, with `exact: true` on the matches by id; `pick` is where
+ * those a running batch was sent with went when they have no work on them.
  */
 export function matchRescanHighlights(previous, fresh) {
   const own = (previous?.streaks || []).filter(hasWork);
@@ -69,7 +70,8 @@ export function matchRescanHighlights(previous, fresh) {
   const taken = new Set();
   const result = { ...findIn(all, fresh, own, taken), holder: fresh };
   const aside = withinRecording(findIn(all, fresh, highlightsSetAside(previous), null), fresh?.file_key);
-  return addSetAside(result, aside, taken);
+  const pick = findIn(all, fresh, followedWithoutWork(previous?.streaks), null).carried;
+  return Object.assign(addSetAside(result, aside, taken), { pick });
 }
 
 /** matchRescanHighlights for `row`'s set-aside highlights alone, in another

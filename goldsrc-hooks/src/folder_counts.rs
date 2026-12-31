@@ -18,6 +18,7 @@
     allow(dead_code, reason = "only the 32-bit build's hooks call it")
 )]
 
+use crate::plural::counted;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -277,13 +278,13 @@ pub fn count_later(listing: &str, folders: Vec<PathBuf>, up: Option<(PathBuf, Pa
             RUNNING.store(false, Ordering::Release);
             FINISHED.store(true, Ordering::Release);
             let line = format!(
-                "folder_counts: {} -- {} folder(s) counted in {} ms, off the game thread",
+                "folder_counts: {} -- {} counted in {} ms, off the game thread",
                 if listing.is_empty() {
                     format!("{}/", crate::game_folder::name())
                 } else {
                     listing.clone()
                 },
-                todo.len(),
+                counted(todo.len(), "folder", "folders"),
                 started.elapsed().as_millis()
             );
             unsafe { crate::debug::report(&line) };

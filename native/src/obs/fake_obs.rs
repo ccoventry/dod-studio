@@ -37,6 +37,14 @@ impl Reply {
         }
     }
 
+    /// A refusal with obs-websocket's `code` for it.
+    pub fn refused(code: u16, comment: &str) -> Self {
+        Self {
+            code,
+            ..Self::err(comment)
+        }
+    }
+
     /// What OBS answers to everything while it closes (measured, OBS 33.0.3).
     pub fn not_ready() -> Self {
         Self {

@@ -167,6 +167,67 @@ describe('a scan and copies of one recording', () => {
     expect(cancelled.offerIdenticalCopies.mock.calls.flatMap(([copies]) => copies)).toEqual([]);
   });
 
+  it('names apart a copy whose row left the queue while the scan ran (#2444)', async () => {
+    const [other, now] = [demoOf('other', [8]), demoOf('now', [2])];
+    const copy = (n, path) => ({ path: `C:/new/${n}.dem`, same_as: path, queued: true });
+    h.outcome = { demos: [], unchanged: 0, copies: [copy('a', 'C:/demos/gone.dem'), copy('b', now.path)], cancelled: false };
+    const { copies, copiesGone } = await make([other, now]).scan.scanFor(['C:/new/a.dem', 'C:/new/b.dem'], { pickedFiles: true });
+    expect(copies.map((c) => c.sameAs)).toEqual([now]);
+    expect(copiesGone).toEqual([{ demo: { path: 'C:/new/a.dem', name: 'a.dem' }, sameAs: { path: 'C:/demos/gone.dem', name: 'gone.dem' } }]);
+  });
+
+  // A row with no end saved is left for the page to compare.
+  it('offers a copy of a picked file that is itself a copy of a row for that row', async () => {
+    const row = demoOf('match', [1], { file_key: '200-same' });
+    const first = demoOf('match copy', [1], { file_key: '200-same', file_tail: 'end' });
+    const second = 'C:/new/match copy (2).dem';
+    h.outcome = { demos: [first], unchanged: 0, copies: [{ path: second, same_as: first.path, queued: false }], cancelled: false };
+    const { copies, copiesGone } = await make([row]).scan.scanFor([first.path, second], { pickedFiles: true });
+    expect(copies.map((c) => [c.demo.path, c.sameAs, c.queued])).toEqual([[first.path, row, true], [second, row, true]]);
+    expect(copiesGone).toEqual([]);
+    expect(showToast.mock.calls.flat().join()).not.toContain('Not added');
+  });
+
+  it("says a file was left out as a copy of one that couldn't be read, but not after a cancel or in a swap", async () => {
+    const [other, swapped] = [demoOf('other', [8]), demoOf('swapped', [1])];
+    const said = async (cancelled, options, names = ['match']) => {
+      showToast.mockClear();
+      h.outcome = { demos: [], unchanged: 0, copies: names.map((name) => ({ path: `C:/new/${name} copy.dem`, same_as: `C:/new/${name}.dem`, queued: false })), cancelled };
+      await make([other, swapped]).scan.scanFor(['C:/new'], options);
+      return showToast.mock.calls.map(([text]) => text).filter((text) => text.startsWith('Not added'));
+    };
+    expect(await said(false, {})).toEqual([
+      "Not added: match copy.dem (looks like a copy of match.dem). The other file couldn't be read or has left the queue, so add this one on its own.",
+    ]);
+    expect(await said(false, {}, ['a', 'b'])).toEqual([
+      "Not added: a copy.dem (looks like a copy of a.dem), b copy.dem (looks like a copy of b.dem). The other files couldn't be read or have left the queue, so add these on their own.",
+    ]);
+    // Two copies of one file.
+    h.outcome = { demos: [], unchanged: 0, copies: ['a', 'b'].map((n) => ({ path: `C:/new/${n}.dem`, same_as: 'C:/new/match.dem', queued: false })), cancelled: false };
+    await make([other]).scan.scanFor(['C:/new']);
+    expect(showToast.mock.lastCall[0]).toContain("The other file couldn't be read or has left the queue, so add these on their own.");
+    expect(await said(true, {})).toEqual([]);
+    expect(await said(false, { besides: swapped })).toEqual([]);
+  });
+
+  // A repaired connection stall (#2297) has its original's size, start and
+  // end, and the original's row waits in the queue for it (#1735).
+  it('never takes a demo scanned in a row\'s place for an identical copy of that row', async () => {
+    const twin = (name) => ({ ...demoOf(name, [1]), file_key: '900-aa', file_tail: 'bb' });
+    const [other, original, repaired] = [demoOf('other', [8]), twin('stalled'), twin('stalled_repaired')];
+    h.outcome = { demos: [repaired], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, original]);
+    const { added } = await t.scan.scanFor([repaired.path], { pickedFiles: true, besides: original });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(added).toEqual([repaired.path]);
+    expect(t.demos).toEqual([other, original, repaired]);
+    expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+    // Any other scan still leaves the copy out.
+    const plain = make([other, original]);
+    await plain.scan.scanFor([repaired.path], { pickedFiles: true });
+    expect(plain.demos).toEqual([other, original]);
+  });
+
   it('adds a demo with a row\'s size, start and end that the scan read whole and found to differ', async () => {
     const alike = { file_key: '10-aa', file_tail: 'e1' };
     const [whole, stick] = [{ ...demoOf('whole', [1, 2]), ...alike }, { ...demoOf('stick', [1]), ...alike }];

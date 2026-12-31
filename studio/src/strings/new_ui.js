@@ -1,7 +1,7 @@
 // strings/new_ui.js: the app's text for the new look's frame (page_shell.js) and its switch.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-import { counted } from '../plural.js';
+import { countedWithCommas as counted } from '../plural.js';
 
 export const NEW_UI_STRINGS = {
   NEW_UI: {
@@ -11,6 +11,9 @@ export const NEW_UI_STRINGS = {
     onLog: 'New look turned on.',
     offLog: 'New look turned off.',
     SIDEBAR_LABEL: 'Pages',
+    // The line that switches it between full width and only its icons.
+    COLLAPSE_SIDEBAR: 'Collapse sidebar',
+    EXPAND_SIDEBAR: 'Expand sidebar',
     GROUPS: {
       STUDIO: 'Studio',
       TOOLS: 'Tools',

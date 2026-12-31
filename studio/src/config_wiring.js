@@ -10,10 +10,10 @@ import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import {
   checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan,
 } from './ipc_bridge.js';
-import { refreshLaunchGuard } from './capture_pane.js';
+import { refreshInitCommandWarnings, refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
-import { runObsConnectionTest, startObsSetupWarnings } from './obs_connection_ui.js';
+import { runObsConnectionTest, startObsWarnings } from './obs_connection_ui.js';
 import { isNewUiShown } from './new_ui_switch.js';
 import { themedConfirm } from './themed_confirm.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
@@ -31,6 +31,7 @@ import { createInstallPicker } from './install_picker.js';
 import { createMenuScaleSetting } from './menu_scale_setting.js';
 import { startWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { startResumableRenders } from './resumable_renders_setting.js';
+import { startRenderColours } from './render_colours_setting.js';
 
 // ── Path Routing: does each configured path point at a real file? ────────────
 // These fields accepted anything. `validate_paths` only ran at capture launch,
@@ -344,6 +345,8 @@ export function initConfigWiring({ persistAppSettings }) {
   startWindowsDriveKeepFree({ persist: persistAppSettings, onSaved: () => refreshLaunchGuard() });
   // Resumable renders (#1451): read by the backend as each render batch starts.
   startResumableRenders({ persist: persistAppSettings });
+  // Colours (#2128): read by the backend as each render starts.
+  startRenderColours({ persist: persistAppSettings });
   // Game Folder (#402): its list comes from the folder holding hl.exe, so it
   // is re-read whenever that path changes.
   const gameFolderUi = createGameFolderUi({
@@ -415,7 +418,13 @@ export function initConfigWiring({ persistAppSettings }) {
   // un-injects the companion DLL on the next run (see build_hlae_process).
   for (const [input] of PATH_FIELDS) {
     document.querySelector(input)
-      ?.addEventListener('change', () => { refreshPathWarnings(); persistAppSettings(); });
+      ?.addEventListener('change', async () => {
+        refreshPathWarnings();
+        await persistAppSettings();
+        // The config checks read the hook DLL from the saved settings, and it
+        // decides whether a batch can jump to its clips.
+        if (input === '#goldsrc-hooks-dll-path-input') await refreshInitCommandWarnings();
+      });
   }
   refreshPathWarnings();
 
@@ -444,7 +453,7 @@ export function initConfigWiring({ persistAppSettings }) {
   applyCaptureModeUI();
 
   document.querySelector('#obs-test-btn')?.addEventListener('click', () => runObsConnectionTest());
-  startObsSetupWarnings();
+  startObsWarnings();
 
   const obsBrowseBtn = document.querySelector('#obs-browse-btn');
   if (obsBrowseBtn) {
@@ -571,6 +580,7 @@ export function initConfigWiring({ persistAppSettings }) {
           if (inputEl) inputEl.value = path;
           await persistAppSettings();
           await refreshHookDllPicker();
+          await refreshInitCommandWarnings();
         }
       } catch (err) {
         console.error("Error selecting dodstudio_goldsrc_hooks.dll:", err);

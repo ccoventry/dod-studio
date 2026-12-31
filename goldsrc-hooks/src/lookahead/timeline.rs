@@ -24,7 +24,8 @@ use std::io::{Read, Seek};
 use dem::types::{Aux, Delta, EngineMessage, FrameData, MessageData, NetMessage};
 
 use super::frames::Frames;
-use crate::demo_file::TURNED_BACK_SECONDS;
+use crate::demo_file::{Section, TURNED_BACK_SECONDS};
+use crate::plural::counted;
 use crate::spectator_eye::crouch::{Snapshot, is_ground_flip};
 use crate::stair_smoothing::{RecordedFrames, Sample};
 
@@ -148,14 +149,21 @@ impl Timeline {
 
     /// One line on what it holds, for the hook log and `ds_debug_status`.
     pub fn summary(&self) -> String {
+        let crouches: usize = self.crouch_downs.iter().map(Vec::len).sum();
+        let bodies: usize = self.body_changes.iter().map(Vec::len).sum();
+        let resumes: usize = self.pitch_resumes.iter().map(Vec::len).sum();
         format!(
-            "{} ground crouches, {} body changes, {} small-hull pitch-0 run ends and {} recorded views over {:.0} s of demo ({} network frames), {} KB",
-            self.crouch_downs.iter().map(Vec::len).sum::<usize>(),
-            self.body_changes.iter().map(Vec::len).sum::<usize>(),
-            self.pitch_resumes.iter().map(Vec::len).sum::<usize>(),
-            self.recorder.len(),
+            "{}, {}, {} and {} over {:.0} s of demo ({}), {} KB",
+            counted(crouches, "ground crouch", "ground crouches"),
+            counted(bodies, "body change", "body changes"),
+            counted(
+                resumes,
+                "small-hull pitch-0 run end",
+                "small-hull pitch-0 run ends"
+            ),
+            counted(self.recorder.len(), "recorded view", "recorded views"),
             self.span.1 - self.span.0,
-            self.frames,
+            counted(self.frames, "network frame", "network frames"),
             self.bytes() >> 10
         )
     }
@@ -164,7 +172,7 @@ impl Timeline {
 /// Why a read gave no timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
-    /// The file isn't a demo, or has no directory to find its frames by.
+    /// The file isn't a demo.
     NotADemo,
     /// `superseded` said another demo is wanted now.
     Superseded,
@@ -173,25 +181,26 @@ pub enum ReadError {
 /// Reads the demo in `file` into a [`Timeline`], a frame at a time
 /// ([`Frames`]: about 1 MB of the file held at once). Stops at the first
 /// frame it can't read, or where `svc_time` turns back (a map change:
-/// viewdemo plays only the first map), keeping what it had. Asks
-/// `superseded` every network frame and gives up once it says yes.
+/// viewdemo plays only the first map), keeping what it had, so a demo cut off
+/// before its end reads up to the cut. Asks `superseded` every network frame
+/// and gives up once it says yes.
 pub fn read<R: Read + Seek>(
     mut file: R,
     superseded: &dyn Fn() -> bool,
 ) -> Result<Timeline, ReadError> {
-    let directory = crate::demo_file::read_directory(&mut file).ok_or(ReadError::NotADemo)?;
-    read_frames(&directory, Frames::new(file), superseded)
+    let sections = crate::demo_file::sections(&mut file).ok_or(ReadError::NotADemo)?;
+    read_frames(&sections, Frames::new(file), superseded)
 }
 
-/// [`read`] once the directory is in, through `frames`.
+/// [`read`] once it is known where the frames are, through `frames`.
 fn read_frames<R: Read + Seek>(
-    directory: &[u8],
+    sections: &[Section],
     mut frames: Frames<R>,
     superseded: &dyn Fn() -> bool,
 ) -> Result<Timeline, ReadError> {
     let mut reader = Reader::new();
-    for (offset, _) in crate::demo_file::segments(directory) {
-        if frames.seek(offset).is_err() {
+    for section in sections {
+        if frames.start(*section).is_err() {
             break;
         }
         match reader.segment(&mut frames, superseded) {

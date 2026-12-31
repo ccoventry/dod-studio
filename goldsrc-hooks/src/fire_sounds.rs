@@ -32,6 +32,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use crate::engine::{self, EventApiPartial};
+use crate::plural::counted;
 
 // Counters, not per-call logging: this runs for every sound the engine plays.
 static CALLS: AtomicU32 = AtomicU32::new(0);
@@ -40,9 +41,9 @@ static SHOTS: AtomicU32 = AtomicU32::new(0);
 /// What the hook has seen this session, for `ds_debug_status`.
 pub fn status() -> String {
     format!(
-        "{} sounds through the hook, {} of them gunshots",
-        CALLS.load(Ordering::Relaxed),
-        SHOTS.load(Ordering::Relaxed),
+        "{} through the hook, {} among them",
+        counted(CALLS.load(Ordering::Relaxed), "sound", "sounds"),
+        counted(SHOTS.load(Ordering::Relaxed), "gunshot", "gunshots"),
     )
 }
 

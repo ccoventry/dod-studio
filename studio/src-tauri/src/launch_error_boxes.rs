@@ -58,6 +58,8 @@ struct BoxSeen {
     steam_box: bool,
     /// A Visual C++ "Assertion failed!" box.
     assert_box: bool,
+    /// HLAE's question whether to go on waiting for its injection.
+    injection_question: bool,
 }
 
 impl BoxSeen {
@@ -72,6 +74,7 @@ impl BoxSeen {
             },
             steam_box: dialog.is_steam_auth_failure(),
             assert_box: dialog.is_assertion_failure(),
+            injection_question: dialog.is_injection_question(),
         }
     }
 }
@@ -85,7 +88,16 @@ enum BoxAction {
     /// handles its boxes. Looked at again once the batch lets go of it.
     LeftToBatch,
     /// Logged and toasted; the box stays for the user, who is at the game.
+    /// The launch goes on: a game can survive a box, such as `hl.exe`'s own
+    /// about OpenGL (#1726), and fails the launch by closing.
     Report,
+    /// The same for a box of the launcher's, and the launch is marked failed:
+    /// HLAE lets the game go on without a hook DLL and then says so, and such
+    /// a game never takes a review.
+    ReportAndFail,
+    /// HLAE's question whether to go on waiting, while the game is there to
+    /// wait for: a `Report` that says the game waits for the answer.
+    ReportQuestion,
     /// The game's Steam box (#1598): logged, the launch ended before the
     /// game's own exit raises the Anniversary engine's `!m_bMounted` assert
     /// box, then toasted and the launch marked failed.
@@ -107,10 +119,15 @@ enum BoxAction {
 enum Step {
     /// Writes the box's text to the activity log.
     LogBox,
-    /// Toasts the box as it reads and marks the launch failed.
+    /// Toasts the box as it reads.
     Tell,
-    /// The same, with the Steam box's summary, whatever the box reads.
+    /// The same, and that the game waits until the box is answered.
+    TellItWaits,
+    /// The same as `Tell`, with the Steam box's summary, whatever the box
+    /// reads.
     TellAsSteam,
+    /// Marks the launch failed for whoever waits on it.
+    FailLaunch,
     /// Ends the launcher, its injectors and the box's game, and waits for
     /// the game to leave the process list.
     EndLaunch,
@@ -127,24 +144,27 @@ enum Step {
 impl BoxAction {
     /// What `LiveEnv::act` does for this action, in order. The box is logged
     /// first, so the log has it however long ending the launch takes. A
-    /// launch that ends for want of Steam is ended before it is told: telling
-    /// marks the launch failed, which re-enables the Review button, and a
-    /// click then must not meet the old game still running ("DoD Studio
-    /// didn't start it", #1624).
+    /// launch that ends for want of Steam is ended before it is marked
+    /// failed: that re-enables the Review button, and a click then must not
+    /// meet the old game still running ("DoD Studio didn't start it", #1624).
     fn steps(self) -> &'static [Step] {
         match self {
             Self::Seen | Self::LeftToBatch => &[],
             Self::Report => &[Step::LogBox, Step::Tell],
+            Self::ReportAndFail => &[Step::LogBox, Step::Tell, Step::FailLaunch],
+            Self::ReportQuestion => &[Step::LogBox, Step::TellItWaits],
             Self::ReportAndEndForSteam => &[
                 Step::LogBox,
                 Step::EndLaunch,
                 Step::Tell,
+                Step::FailLaunch,
                 Step::LogEndedForSteam,
             ],
             Self::ReportAsSteamEndAndAnswer => &[
                 Step::LogBox,
                 Step::EndLaunch,
                 Step::TellAsSteam,
+                Step::FailLaunch,
                 Step::LogAnsweredAssert,
                 Step::Dismiss,
             ],
@@ -172,6 +192,12 @@ struct ErrorBoxWatch {
     game_first_seen: Option<Instant>,
     /// When the launcher side or the launch's game was last seen running.
     last_alive: Instant,
+    /// Whether the last look found the launch's game running.
+    game_running: bool,
+    /// When the launch's game was last seen running.
+    game_last_alive: Option<Instant>,
+    /// The launch was marked failed because its game closed.
+    game_close_noted: bool,
     /// New games with a parent outside the family, already logged.
     strangers_noted: Vec<GameProcess>,
     /// The launch's game was ended for want of Steam.
@@ -191,6 +217,9 @@ impl ErrorBoxWatch {
             started: now,
             game_first_seen: None,
             last_alive: now,
+            game_running: false,
+            game_last_alive: None,
+            game_close_noted: false,
             strangers_noted: Vec::new(),
             ended_for_steam: false,
         }
@@ -259,9 +288,25 @@ impl ErrorBoxWatch {
 
     /// Notes that the launch's game or its launcher side ran at `now`.
     fn note_alive(&mut self, now: Instant, game_running: bool, launcher_side_running: bool) {
+        self.game_running = game_running;
+        if game_running {
+            self.game_last_alive = Some(now);
+        }
         if game_running || launcher_side_running {
             self.last_alive = now;
         }
+    }
+
+    /// The launch's game, the one time it is found to have been gone for
+    /// `LINGER`. The launcher can still be up then: HLAE's question left
+    /// open keeps it, and with it the watch, going (#1726).
+    fn take_closed_game(&mut self, now: Instant) -> Option<u32> {
+        let last_alive = self.game_last_alive?;
+        let closed = !self.game_close_noted
+            && !self.game_running
+            && now.saturating_duration_since(last_alive) > LINGER;
+        self.game_close_noted |= closed;
+        self.game_pid().filter(|_| closed)
     }
 
     /// True once the launcher side and the launch's game have been gone for
@@ -315,7 +360,11 @@ impl ErrorBoxWatch {
         let steam_exit = self.needs_steam(seen, now) && steam_ready == Some(false);
         self.handled.push(seen.window);
         if seen.from == BoxFrom::Launcher {
-            return BoxAction::Report;
+            return if seen.injection_question && self.game_running {
+                BoxAction::ReportQuestion
+            } else {
+                BoxAction::ReportAndFail
+            };
         }
         if self.ended_for_steam {
             return BoxAction::Answer;
@@ -350,11 +399,14 @@ trait LaunchEnv {
     fn batch_game(&self) -> Option<u32>;
     fn steam_ready(&self) -> bool;
     fn act(&mut self, dialog: &ErrorDialog, action: BoxAction, launcher_pids: &[u32]);
+    /// Marks the launch failed for whoever waits on it.
+    fn fail_launch(&mut self);
     fn log(&mut self, line: String);
 }
 
 /// One pass of the watcher: look, take in what it found, then decide and act
-/// on each box. True once the watch is over.
+/// on each box. The launch has failed once its game closes. True once the
+/// watch is over.
 fn pass(watch: &mut ErrorBoxWatch, env: &mut impl LaunchEnv, now: Instant) -> bool {
     let look = env.look();
     let launcher_side_running = look.launcher_running || !look.injectors.is_empty();
@@ -382,7 +434,15 @@ fn pass(watch: &mut ErrorBoxWatch, env: &mut impl LaunchEnv, now: Instant) -> bo
         let action = watch.decide(seen, now, batch_game, steam_ready);
         env.act(&dialog, action, &launcher_pids);
     }
-    watch.is_over(now)
+    if watch.is_over(now) {
+        env.fail_launch();
+        return true;
+    }
+    if let Some(pid) = watch.take_closed_game(now) {
+        env.log(crate::messages::game_process::launchs_game_closed(pid));
+        env.fail_launch();
+    }
+    false
 }
 
 /// What a launch's error-box watcher tells whoever waits on that launch
@@ -393,8 +453,9 @@ pub(crate) struct LaunchWatch {
 }
 
 impl LaunchWatch {
-    /// True once the launch has failed: an error box was read, or the
-    /// launcher and the game are both gone.
+    /// True once the launch has failed: its game closed or never came, or an
+    /// error box that ends it was read, Steam's or HLAE's. A box the game may
+    /// survive doesn't fail it (#1726).
     pub(crate) fn failed(&self) -> bool {
         self.failed.load(Ordering::SeqCst)
     }
@@ -414,10 +475,9 @@ struct LiveEnv {
 }
 
 impl LiveEnv {
-    /// Toasts a box and marks the launch failed.
+    /// Toasts a box.
     fn tell(&self, summary: String) {
         let _ = self.app.emit("external_error", summary);
-        self.told.fail();
     }
 
     /// Ends a launch whose game exits for want of Steam (#1598): the HLAE
@@ -474,9 +534,15 @@ impl LaunchEnv for LiveEnv {
                     dialog.full_text(),
                 )),
                 Step::Tell => self.tell(dialog.summary()),
+                Step::TellItWaits => self.tell(format!(
+                    "{} {}",
+                    dialog.summary(),
+                    native::messages::error_boxes::INJECTION_QUESTION_WAITS
+                )),
                 Step::TellAsSteam => {
-                    self.tell(native::sys::dialogs::STEAM_AUTH_FAILURE_SUMMARY.to_string());
+                    self.tell(native::messages::error_boxes::STEAM_AUTH_FAILURE.to_string());
                 }
+                Step::FailLaunch => self.fail_launch(),
                 Step::EndLaunch => self.end_launch(launcher_pids, dialog.pid),
                 Step::LogEndedForSteam => log_markdown(
                     &crate::messages::game_process::ended_game_after_steam_box(dialog.pid),
@@ -490,6 +556,10 @@ impl LaunchEnv for LiveEnv {
                 Step::Dismiss => native::sys::dialogs::dismiss(dialog),
             }
         }
+    }
+
+    fn fail_launch(&mut self) {
+        self.told.fail();
     }
 
     fn log(&mut self, line: String) {
@@ -537,7 +607,6 @@ pub(crate) fn watch_for_error_dialogs(
                     launcher_pid,
                     watch.game_pid(),
                 ));
-                env.told.fail();
                 break;
             }
         }

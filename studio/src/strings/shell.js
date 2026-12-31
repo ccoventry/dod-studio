@@ -58,10 +58,17 @@ export const SHELL_STRINGS = {
     },
     STUDIO_TAB: 'Studio',
     DEMO_AUDITOR_TAB: 'Demo Auditor',
+    // A page this version has switched off (page_off.js): the small word in its
+    // tab, and why, on hover, on keyboard focus and to a screen reader.
+    PAGE_OFF_WORD: 'disabled',
+    PAGE_OFF_REASON: "Temporarily disabled while it's being tested",
+    // The new look's sidebar can be only icons, so its line names the page too.
+    pageOffReason: (page) => `${page}: temporarily disabled while it's being tested`,
     DEMO_ANALYZER_TAB: 'Demo Analyzer',
     HD_TEXTURES_TAB: 'HD Textures',
     BLENDER_TAB: 'Blender',
     OVERVIEWS_TAB: 'Overviews',
+    COMMANDS_TAB: 'Commands',
     NO_SESSION_LOADED: 'No session loaded',
     FILE_MENU: 'File',
     NEW_SESSION_BUTTON: 'New Session',
@@ -198,6 +205,7 @@ export const SHELL_STRINGS = {
   },
   // ── About modal (issue #122) ─────────────────────────────────────────────
   ABOUT_MODAL: {
+    DIALOG_LABEL: 'About DoD Studio',
     BLURB: 'A capture, patching, and analytics pipeline for Day of Defeat 1.3 demos — batch-records highlight clips through HLAE and parses matches for scoreboards, kills, chat, and rounds.',
     CREDIT: 'Built by ccoventry',
     GITHUB_LINK: 'github.com/ccoventry/dod-studio',

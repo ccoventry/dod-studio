@@ -299,7 +299,7 @@ fn start_read(path: PathBuf) {
                 }
                 Err(ReadError::Superseded) => {}
                 Err(ReadError::NotADemo) => {
-                    report(&format!("{} has no demo directory to read", path.display()));
+                    report(&format!("{} isn't a demo", path.display()));
                 }
             }
         });

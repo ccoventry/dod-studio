@@ -54,7 +54,7 @@ use safe_stem::NAME_ROOM;
 pub use safe_stem::playdemo_safe_stem;
 use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,
-    log_post_roll_cut,
+    log_post_roll_cut, real_time_stretches,
 };
 use session_folders::NewSessionFolders;
 pub use speed::*;
@@ -188,9 +188,13 @@ pub const IN_EYE: &str = "spec_mode 4";
 pub const RUN_IN_BACKGROUND: &str = "ds_capture_run_in_background";
 
 /// Bytes one recording block is expected to need on its capture drive: the
-/// figure `build_batch_queue` routes blocks to drives by.
+/// figure `build_batch_queue` routes blocks to drives by. A take with the HUD
+/// as streams of its own is billed for them ([`with_hud_streams`]) where HLAE
+/// writes the picture to disk; OBS captures one picture, and an AGR take's
+/// pictures all go to FFmpeg's null muxer.
 fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps: f32) -> u64 {
-    let anchor_duration = ((streak.end_tick - streak.start_tick) as f32) / demo_fps.max(1.0);
+    let recorded_frames = last_kill_frame(streak) - first_kill_frame(streak);
+    let anchor_duration = recorded_frames as f32 / demo_fps.max(1.0);
     let clip_duration_secs = config.calculate_total_capture_duration(anchor_duration);
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         crate::sys::disk::calculate_agr_bytes(config.effective_agr_fps(), clip_duration_secs)
@@ -207,19 +211,35 @@ fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps:
         && config.ffmpeg_capture_codec != crate::patch::types::CaptureCodec::RawVideo
     {
         // A compressed take, not raw frames (#1096).
-        crate::sys::disk::calculate_lossless_video_bytes(
+        let picture = crate::sys::disk::calculate_lossless_video_bytes(
             config.resolution_width,
             config.resolution_height,
             config.capture_fps,
             clip_duration_secs,
+        );
+        with_hud_streams(
+            config,
+            picture,
+            crate::sys::disk::LOSSLESS_SEPARATE_HUD_FACTOR,
         )
     } else {
-        crate::sys::disk::calculate_raw_sequence_bytes(
+        let picture = crate::sys::disk::calculate_raw_sequence_bytes(
             config.resolution_width,
             config.resolution_height,
             config.capture_fps,
             clip_duration_secs,
-        )
+        );
+        with_hud_streams(config, picture, crate::sys::disk::RAW_SEPARATE_HUD_FACTOR)
+    }
+}
+
+/// `picture_bytes` for a take whose HUD stays in the picture, `factor` times
+/// that when HLAE writes it as streams of its own.
+fn with_hud_streams(config: &PatcherConfig, picture_bytes: u64, factor: f64) -> u64 {
+    if crate::game_config::separate_hud(config) {
+        (picture_bytes as f64 * factor) as u64
+    } else {
+        picture_bytes
     }
 }
 
@@ -269,7 +289,10 @@ pub const START_BEHIND_ARG: &str = "-dodstudio_start_behind";
 /// and movie.cfg have run (#705), and `GameHandoff`'s settle wait covers the
 /// delay. Every chain job carries `init_commands` and `sys_autodir` itself
 /// ([`final_init_commands`]). Without the DLL nothing else covers the first
-/// two, so the primer stays.
+/// two, so the primer stays. Studio's batches always have the hook DLL: one
+/// without it is refused before launch (studio's
+/// `capture_guards::require_hook_dll`, #2409), so `false` here is only the
+/// path for a config with no hook DLL, which Studio no longer starts.
 pub fn plays_primer(hook_dll: bool) -> bool {
     !hook_dll
 }
@@ -552,6 +575,14 @@ fn announce_capture_mode(config: &PatcherConfig) {
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         crate::log_markdown(&crate::messages::agr_capture(config.effective_agr_fps()));
     }
+
+    let writes_streams = matches!(
+        config.capture_mode,
+        crate::patch::CaptureMode::FrameSequence | crate::patch::CaptureMode::DirectToVideo
+    );
+    if writes_streams && crate::game_config::separate_hud(config) {
+        crate::log_markdown(crate::messages::SEPARATE_HUD_CAPTURE);
+    }
 }
 
 /// The patched demo stem of chain job `job_idx` (0-based):
@@ -782,16 +813,21 @@ fn schedule_clips(
 ) -> Vec<(i32, String)> {
     let config = batch.config;
     let demo_fps = job.demo_fps;
-    let clip_1_speed_drop = cut.streaks.first().map_or(0, |streak| {
-        let frame_times = frame_times_for(streak, batch.global_arrays);
-        clip_window(streak, frame_times, config, demo_fps).speed_drop_tick
-    });
+    let windows: Vec<ClipWindow> = cut
+        .streaks
+        .iter()
+        .map(|streak| {
+            let frame_times = frame_times_for(streak, batch.global_arrays);
+            clip_window(streak, frame_times, config, demo_fps)
+        })
+        .collect();
+    let real_time = real_time_stretches(&windows, &cut.chained_to_previous);
+    let clip_1_speed_drop = windows.first().map_or(0, |window| window.speed_drop_tick);
     let mut schedule = JobSchedule::start(config, job, clip_1_speed_drop);
     let ramp_speed = config.kill_gaps.ramp_speed();
 
-    for (i, streak) in cut.streaks.iter().enumerate() {
+    for (i, (streak, window)) in cut.streaks.iter().zip(&windows).enumerate() {
         let frame_times = frame_times_for(streak, batch.global_arrays);
-        let window = clip_window(streak, frame_times, config, demo_fps);
         if window.cut_at_demo_end {
             log_post_roll_cut(i, streak);
         }
@@ -825,13 +861,14 @@ fn schedule_clips(
             block.record_start_tick = window.record_start_tick;
             block.record_stop_tick = window.record_stop_tick;
             block.ramped_gaps = ramps.len();
-            block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed)
-                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode))
-                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
+            block.plan = take_plan(&timeline, window, &cut.kill_frames[i], &ramps, ramp_speed)
+                .map(|plan| with_recording_lead(plan, &timeline, window, config.capture_mode))
+                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, window));
         }
 
-        schedule.push_custom_commands(i, &window, frame_times, streak);
-        schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
+        schedule.push_custom_commands(i, window, &real_time, frame_times, streak);
+        schedule.push_clip_stages(i, window, &cut.chained_to_previous, &ramps);
+        schedule.push_clip_breadcrumbs(window);
     }
 
     schedule.push_breadcrumbs(total_demo_frames);

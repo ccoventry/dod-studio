@@ -13,6 +13,12 @@ pub(crate) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
     media_probe::avi_frame_rate(path)
 }
 
+/// The height an AVI's header gives, with its sign: see
+/// `media_probe::avi_stored_dimensions`.
+pub(crate) fn avi_stored_height(path: &Path) -> Option<i32> {
+    media_probe::avi_stored_dimensions(path).map(|(_, height)| height)
+}
+
 /// An AVI's frame count from its header: see `media_probe::avi_frame_count`.
 /// For checking a segmented render's joined clip (#1451).
 pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {
@@ -346,6 +352,16 @@ pub(super) fn stream_frame_counts(folder: &Path) -> Vec<usize> {
             None => Some(count_bmps(stream)),
         })
         .collect()
+}
+
+/// The picture size of the streams directly inside `folder` (one take
+/// folder), from an AVI's header or the first frame's. `None` when no stream
+/// there says it this cheaply (an OBS take, no stream).
+pub(crate) fn take_picture_size(folder: &Path) -> Option<(u32, u32)> {
+    collect_image_folders(folder)
+        .iter()
+        .map(|stream| stream_dimensions(stream))
+        .find(|&(width, height)| width > 0 && height > 0)
 }
 
 /// The audio HLAE wrote beside the streams in one take folder (#1105): the

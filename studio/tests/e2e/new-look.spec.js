@@ -5,9 +5,10 @@
 import { test, expect, waitForBoot } from './fixtures.js';
 import { makeDemos } from './sizing-data.js';
 
-/** Boots the shell with three demos queued. `testBuild` is a debug build or one
+/** Boots the shell with demos queued, three unless told (many come without
+ *  highlights, to be drawn sooner). `testBuild` is a debug build or one
  *  made on this PC, the only kinds with the switch. */
-async function boot(page, { on = false, testBuild = true, settings = {} } = {}) {
+async function boot(page, { on = false, testBuild = true, settings = {}, count = 3 } = {}) {
   await page.addInitScript(([demos, newUi, allowed, more]) => {
     window.__saved = [];
     window.__launches = [];
@@ -26,7 +27,7 @@ async function boot(page, { on = false, testBuild = true, settings = {} } = {}) 
       // Held open until the test lets it go.
       launch_standalone_game: () => new Promise((resolve) => { window.__launches.push(resolve); }),
     };
-  }, [makeDemos(3), on, testBuild, settings]);
+  }, [count > 3 ? makeDemos(count).map((demo) => ({ ...demo, streaks: [] })) : makeDemos(3), on, testBuild, settings]);
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
@@ -62,6 +63,7 @@ test('each line opens its page, is the one marked and names the page on top', as
     ['analyzer', 'Analyzer', '#pane-demo-analyzer'],
     ['auditor', 'Auditor', '#pane-demo-auditor'],
     ['overviews', 'Overviews', '#pane-overviews'],
+    ['commands', 'Commands', '#pane-commands'],
     ['demos', 'Demos', '#pane-workspace'],
   ];
   for (const [id, title, panel] of pages) {
@@ -122,6 +124,12 @@ test('a main button shows the keyboard where it is on a page that isn\'t redrawn
   await page.keyboard.press('Shift');
   await start.focus();
   await expect(start).toHaveCSS('outline', 'rgb(229, 239, 234) solid 2px');
+});
+
+test('big counts have commas, on the Demos line and on the project card (part of #2273)', async ({ page }) => {
+  await boot(page, { on: true, count: 1001 });
+  await expect(line(page, 'demos').locator('.shell-item-count')).toHaveText('1,001');
+  await expect(sidebar(page).locator('.shell-project-line')).toHaveText(/1,001 demos$/);
 });
 
 test('the sidebar follows a page something else opened', async ({ page }) => {
@@ -210,11 +218,17 @@ test('switching it on and off again saves each and leaves the window as it was',
   await toggle.click();
   await expect(page.locator('.shell-title')).toHaveText('Settings');
   await expect(page.locator('#top-navbar')).toBeHidden();
+  // Collapsed too, it leaves nothing on the page, and is so again the next time.
+  await sidebar(page).locator('[data-action="sidebar-width"]').click();
+  await expect(page.locator('html')).toHaveClass(/shell-thin/);
   await toggle.click();
   await expect(sidebar(page)).toHaveCount(0);
+  await expect(page.locator('html')).not.toHaveClass(/shell-thin/);
   await expect(page.locator('#top-navbar')).toBeVisible();
   expect(await app()).toBe(before);
   await expect.poll(() => page.evaluate(() => window.__saved)).toEqual([true, false]);
+  await toggle.click();
+  await expect(page.locator('html')).toHaveClass(/shell-thin/);
 });
 
 test('a narrow window keeps the sidebar to its icons, and both panes of Demos in reach', async ({ page }) => {
@@ -226,6 +240,53 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   await expect(line(page, 'clips')).toHaveAttribute('title', 'Clips');
   const detail = await page.locator('#detail-pane').boundingBox();
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
+});
+
+test('the sidebar collapses to its icons and opens again, also from the keyboard, and stays so the next time', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await boot(page, { on: true });
+  const width = async () => (await sidebar(page).boundingBox()).width;
+  const toggle = sidebar(page).locator('[data-action="sidebar-width"]');
+  const label = line(page, 'clips').locator('.shell-item-label');
+  expect(await width()).toBe(232);
+  await toggle.click();
+  expect(await width()).toBe(58);
+  await expect(label).toBeHidden();
+  await expect(line(page, 'clips')).toHaveAttribute('title', 'Clips');
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  await expect(toggle).toHaveAttribute('title', 'Expand sidebar');
+  // The page takes the room.
+  expect((await page.locator('#main-content-split').boundingBox()).x).toBe(58);
+
+  await page.reload();
+  await waitForBoot(page);
+  await expect(toggle).toHaveAccessibleName('Expand sidebar');
+  expect(await width()).toBe(58);
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  expect(await width()).toBe(232);
+  await expect(label).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleName('Collapse sidebar');
+});
+
+test('a narrow window has no line to open the sidebar, and a wide one gives back the width chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await boot(page, { on: true });
+  const toggle = sidebar(page).locator('[data-action="sidebar-width"]');
+  const width = async () => (await sidebar(page).boundingBox()).width;
+  await expect(toggle).toBeHidden();
+  expect(await width()).toBe(58);
+  await page.setViewportSize({ width: 1151, height: 800 });
+  await expect(toggle).toBeVisible();
+  expect(await width()).toBe(232);
+  await toggle.click();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(toggle).toBeHidden();
+  await expect(line(page, 'settings')).toBeFocused();
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect(toggle).toBeVisible();
+  expect(await width()).toBe(58);
 });
 
 test('at the smallest window both sides of Demos fit, and the Analyzer shows every tab', async ({ page }) => {
@@ -245,6 +306,7 @@ test('in a low window every page has its line in view, the open one always', asy
   await boot(page, { on: true });
   await expect(line(page, 'demos')).toBeInViewport({ ratio: 0.9 });
   await expect(line(page, 'overviews')).toBeInViewport({ ratio: 0.9 });
+  await expect(sidebar(page).locator('[data-action="sidebar-width"]')).toBeInViewport({ ratio: 0.9 });
   // Lower than the window can go, so the list has to scroll.
   await page.setViewportSize({ width: 1200, height: 420 });
   await expect(line(page, 'overviews')).not.toBeInViewport({ ratio: 0.9 });
@@ -279,4 +341,11 @@ test('today\'s look keeps the Explorer\'s limit at 500px short of the window', a
   await boot(page);
   await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
   expect(await widestExplorer(page)).toBe(700);
+});
+
+test('a command that names a place of Configuration names the new look\'s', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'commands').click();
+  await page.locator('#commands-list .cp-row[title="ds_player_overrides"]').click();
+  await expect(page.locator('#commands-page .cp-what')).toContainText('(Players and sprays)');
 });

@@ -870,35 +870,6 @@ pub fn render_fps(take_folder: &Path, setting: u32) -> (u32, bool) {
     }
 }
 
-/// The warning to show when a render is about to interpret a take at a rate it
-/// was not captured at, or `None` when there is nothing to say. `render_fps`
-/// keeps a render from doing that; this stays for a caller with its own rate.
-///
-/// Returns a message rather than logging, so the same wording can go to the
-/// activity log and to a job's own render log without drifting apart.
-pub fn fps_mismatch_warning(take_folder: &Path, render_fps: u32) -> Option<String> {
-    let meta = read_for_take(take_folder)?;
-    // A non-positive recorded rate is meaningless and would divide by zero, so
-    // there is nothing trustworthy to compare against. The cast below is safe
-    // only because of this guard.
-    if meta.capture_fps <= 0 || meta.capture_fps as u32 == render_fps {
-        return None;
-    }
-    // Frames are interpreted at the render rate, so the output runs fast when
-    // the render rate is the higher of the two and slow when it is lower.
-    let ratio = render_fps as f32 / meta.capture_fps as f32;
-    Some(format!(
-        "this take was captured at {} fps but is being rendered at {} — FFmpeg reads the frame \
-         sequence at the render rate, so the result will run {:.2}x {} and the audio will be cut \
-         to match. Set the render FPS to {} unless this is deliberate.",
-        meta.capture_fps,
-        render_fps,
-        if ratio > 1.0 { ratio } else { 1.0 / ratio },
-        if ratio > 1.0 { "fast" } else { "slow" },
-        meta.capture_fps,
-    ))
-}
-
 #[cfg(test)]
 #[path = "take_meta_save_tests.rs"]
 mod save_tests;

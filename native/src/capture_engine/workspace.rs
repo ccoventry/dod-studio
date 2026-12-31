@@ -464,7 +464,6 @@ pub(super) struct BatchFiles<'a> {
     /// The demos copied into `dod/`, which only a failed or cancelled batch
     /// removes here.
     pub(super) demo_copies: &'a [PathBuf],
-    pub(super) cfg_path: &'a Path,
     pub(super) dummy_path: &'a Path,
     pub(super) exit_trigger: &'a Path,
     pub(super) session_junction: &'a Path,
@@ -480,7 +479,6 @@ impl BatchFiles<'_> {
 
     /// Everything but the demo copies.
     pub(super) fn remove(&self) {
-        std::fs::remove_file(self.cfg_path).ok();
         // Only Studio's own signal folders and links go (#2273).
         clear_signal_folder(self.dummy_path);
         clear_signal_folder(self.exit_trigger);
@@ -495,6 +493,64 @@ impl BatchFiles<'_> {
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
+
+    /// A Cancel before the first demo's turn: the batch's demos, patched
+    /// straight into `dod/`, all go, and a source elsewhere stays.
+    #[test]
+    fn a_batch_cancelled_as_its_demos_are_copied_leaves_none_of_them() {
+        let root = Scratch::new("workspace_copy_cancelled");
+        let dod = root.join("dod");
+        std::fs::create_dir_all(&dod).unwrap();
+        let patched = [1, 2, 3].map(|n| dod.join(format!("dodstudio_chain_0{n}.dem")));
+        let elsewhere = root.join("match.dem");
+        let others = dod.join("dodstudio_chain_04.dem");
+        let jobs: Vec<CaptureJob> = patched
+            .iter()
+            .chain([&elsewhere])
+            .map(|demo| CaptureJob {
+                patched_demo_path: demo.clone(),
+            })
+            .collect();
+        for demo in patched.iter().chain([&elsewhere, &others]) {
+            std::fs::write(demo, b"HLDEMO").unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+
+        let mut leftovers = Leftovers::with_demos_in(&dod, &jobs);
+        let copied = copy_demos_into_game(&jobs, &dod, false, &cancel, &tx, &mut leftovers);
+        assert!(copied.is_none());
+        assert!(matches!(rx.try_recv(), Ok(EngineEvent::Cancelled)));
+        drop(leftovers);
+
+        for demo in &patched {
+            assert!(!demo.exists(), "{} was left behind", demo.display());
+        }
+        assert!(elsewhere.exists());
+        assert!(others.exists(), "not one of this batch's");
+    }
+
+    /// One already in `dod/` is listed once, one copied there is added.
+    #[test]
+    fn each_demo_in_the_game_folder_is_listed_once() {
+        let root = Scratch::new("workspace_copy_listed_once");
+        let dod = root.join("dod");
+        std::fs::create_dir_all(&dod).unwrap();
+        let jobs = [dod.join("dodstudio_chain_01.dem"), root.join("match.dem")].map(|demo| {
+            std::fs::write(&demo, b"HLDEMO").unwrap();
+            CaptureJob {
+                patched_demo_path: demo,
+            }
+        });
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut leftovers = Leftovers::with_demos_in(&dod, &jobs);
+        copy_demos_into_game(&jobs, &dod, false, &cancel, &tx, &mut leftovers).unwrap();
+        assert_eq!(
+            leftovers.demo_copies(),
+            [dod.join("dodstudio_chain_01.dem"), dod.join("match.dem")]
+        );
+    }
 
     /// A regression guard for #198's fix, not the retry behaviour itself --
     /// `remove_file_retrying` (`shared/paths.rs`) already covers that in
@@ -580,9 +636,8 @@ mod tests {
         assert!(dod.join("match.dem").exists());
     }
 
-    /// A launched batch's end removes its quit cfg, both signal folders, the
-    /// session link and every capture-folder link, and leaves what they
-    /// point at alone.
+    /// A launched batch's end removes both signal folders, the session link
+    /// and every capture-folder link, and leaves what they point at alone.
     #[cfg(windows)]
     #[test]
     fn a_batchs_files_and_links_are_removed_but_not_what_they_point_at() {
@@ -599,8 +654,6 @@ mod tests {
         assert_eq!(pools, [game.join("dod_pool_0")]);
         let session = game.join("dodstudio_session");
         link_session(&session, &target).unwrap();
-        let cfg = game.join("dod_quit.cfg");
-        std::fs::write(&cfg, "quit\n").unwrap();
         let dummy = root.join("DOD_BATCH_DONE");
         let trigger = game.join("DOD_STUDIO_EXIT_TRIGGER");
         std::fs::create_dir_all(dummy.join("take0000")).unwrap();
@@ -611,14 +664,13 @@ mod tests {
 
         let files = BatchFiles {
             demo_copies: &demo_copies,
-            cfg_path: &cfg,
             dummy_path: &dummy,
             exit_trigger: &trigger,
             session_junction: &session,
             pool_junctions: &pools,
         };
         files.remove();
-        for gone in [&cfg, &dummy, &trigger, &session, &pools[0]] {
+        for gone in [&dummy, &trigger, &session, &pools[0]] {
             assert!(
                 std::fs::symlink_metadata(gone).is_err(),
                 "{} is left",
@@ -707,12 +759,10 @@ mod tests {
         std::fs::write(trigger.join("notes.txt"), b"mine").unwrap();
         let dummy = root.join("DOD_BATCH_DONE");
         std::fs::create_dir_all(dummy.join("take0000")).unwrap();
-        let cfg = game.join("dod_quit.cfg");
         let pools = [pool.clone()];
 
         BatchFiles {
             demo_copies: &[],
-            cfg_path: &cfg,
             dummy_path: &dummy,
             exit_trigger: &trigger,
             session_junction: &session,

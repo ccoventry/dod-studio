@@ -87,6 +87,7 @@ test('queues and starts the batch\'s own takes, then reports progress and the en
   await emit(page, 'render_jobs_snapshot', final);
   await emit(page, 'render_batch_finished', {});
   await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
+  await expect(page.locator('#batch-status')).toHaveAttribute('title', '2 clips ready.');
   await expect(page.locator('#toast-container')).toContainText('2 clips ready.');
   // The Render tab's own end-of-batch toast would say the same thing twice.
   await expect(page.locator('#toast-container')).not.toContainText('Render batch completed');
@@ -323,7 +324,8 @@ test('a Custom codec with no arguments is said before anything else that is miss
   await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
   await expect(warnings(page)).toContainText('Studio needs FFmpeg.');
   await page.selectOption('#render-codec-select', 'custom');
-  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  // A batch keeps the codec it started with, so this is the next one.
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified({ session_id: 's2' }));
   await expect(warnings(page)).toContainText('the Custom codec has no FFmpeg arguments');
   await expect(warnings(page)).toHaveCount(1);
 });

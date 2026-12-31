@@ -1,7 +1,7 @@
 //! What DoD Studio changes in the user's own OBS, and putting it back.
 //!
 //! Recording needs OBS on DoD Studio's profile and scene, with the desktop
-//! sound and the microphone muted (`provision`). All three are the user's
+//! sound and the microphones muted (`provision`, `own_sound`). All three are the user's
 //! live setup: left that way, their next stream has no sound and the wrong
 //! picture. So whoever sets OBS up holds a [`Loan`] while OBS is in use, Test
 //! Connection for a moment and a batch until it ends. What is changed is
@@ -122,6 +122,12 @@ impl Loan {
     /// `input`, not muted until now, is about to be.
     pub(super) fn muting(&mut self, collection: &str, input: &str) {
         self.owed_in(collection).muted.insert(input.to_string());
+        save_owed(&self.address, &self.owed);
+    }
+
+    /// OBS refused to mute `input`, so there is nothing to put back.
+    pub(super) fn not_muted(&mut self, collection: &str, input: &str) {
+        self.owed_in(collection).muted.remove(input);
         save_owed(&self.address, &self.owed);
     }
 

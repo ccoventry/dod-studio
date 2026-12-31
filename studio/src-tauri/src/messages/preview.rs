@@ -55,10 +55,6 @@ pub fn stale_demo_copies_removed(swept: usize, dod_dir: impl Display) -> String 
     )
 }
 
-/// The batch needs the hook DLL and Studio has none.
-pub const HOOK_DLL_NOT_INSTALLED_FOR_BATCH: &str =
-    "the DoD Studio hook DLL isn't installed, and only it can run a batch this way";
-
 /// The batch file could not be written.
 pub fn could_not_write_batch_file(path: impl Display, err: impl Display) -> String {
     format!("could not write the batch file {path}: {err}")
@@ -67,7 +63,7 @@ pub fn could_not_write_batch_file(path: impl Display, err: impl Display) -> Stri
 /// The hook plays the original demos and seeks; nothing is patched.
 pub fn seek_between_clips_batch(batch_file: impl Display) -> String {
     format!(
-        "⏩ **Seek Between Clips** — the hook DLL plays the original demos and seeks to each clip; \
+        "⏩ **Seeking between clips** — the hook DLL plays the original demos and seeks to each clip; \
          nothing is patched. Batch file: `{batch_file}`"
     )
 }

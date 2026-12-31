@@ -29,6 +29,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod error_boxes;
 pub mod ffmpeg_stall;
 pub mod game_cfgs_line;
 pub mod game_folder;
@@ -36,6 +37,7 @@ pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
+pub mod game_start;
 pub mod hd;
 pub mod headshot_louder;
 pub mod hlae_release;
@@ -64,12 +66,12 @@ pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
+pub mod seek_route;
 pub mod several_maps;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
 pub mod take_verdict;
-pub mod test_demos;
 pub mod tool_versions;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
@@ -777,7 +779,9 @@ pub fn stall_reason(never_started: bool) -> &'static str {
          hook DLL is up to date (an older one may not start this batch) and that the demo file is \
          still where Studio found it"
     } else {
-        "the batch stopped progressing while hl.exe was still running — no console markers arrived for several minutes"
+        "the batch stopped progressing: the game was still open, but its demo said nothing for \
+         several minutes. The demo most likely ended or stopped early, so the clips after that \
+         point weren't captured"
     }
 }
 
@@ -1121,6 +1125,14 @@ pub fn hlae_spawning(program: impl std::fmt::Debug, args: impl std::fmt::Debug) 
 pub fn hlae_reusing_open_game(pid: u32) -> String {
     format!(
         "[HLAE] Running the batch in the game that is already open (PID {pid}), not starting one (#725)"
+    )
+}
+
+/// The value a batch gives the open game's HUD streams, `line`: a value typed
+/// in its console ends there, so the log says what replaced it.
+pub fn open_game_hud_streams(line: impl Display) -> String {
+    format!(
+        "[HLAE] The open game gets `{line}`, as a launch would leave it, before the batch's own commands"
     )
 }
 
@@ -1690,7 +1702,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
      or the app's own configured default). \
-     There is no ring to sweep. Capture continues; walls will not be cleaned between clips.";
+     The game draws no decals at that value, so there is nothing to clean between clips. Capture continues.";
 
 pub fn decal_flush_skipped_no_record_bounds(demo: impl Display) -> String {
     format!(
@@ -2362,6 +2374,10 @@ pub fn agr_capture(fps: impl Display) -> String {
          movie recorder, its picture sent to FFmpeg's null muxer)."
     )
 }
+
+pub const SEPARATE_HUD_CAPTURE: &str = "🎬 **Separate HUD** — `mirv_movie_separate_hud` is on, so \
+     HLAE writes the HUD as two streams of its own beside each clip's picture. The free space \
+     each clip needs is counted for all three.";
 
 // ── vegas.rs ─────────────────────────────────────────────────────────────
 

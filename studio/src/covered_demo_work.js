@@ -37,7 +37,7 @@ export const WORK = Object.freeze({
 const CLIP_STATUSES = [HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.RENDERED];
 const hasClip = (streak) => CLIP_STATUSES.includes(streak.status);
 /** Set by a capture or render that found the clip on disk, not by hand. */
-const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
+export const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
 
 function hasStatus(streak) {
   return (streak.status !== undefined && streak.status !== HIGHLIGHT_STATUS.NONE) || streak.statusByHand === true;
@@ -169,6 +169,29 @@ export function moveWorkOverSaved(from, to, at, { unanswered = false } = {}) {
   if (unanswered && curation) parts.unshift(WORK.MARK);
   if (ownNote && notes?.trim() && notes.trim() !== ownNote) parts.push(WORK.NOTE);
   return { ...result, gaveWay: parts.length > 0 ? { parts, saved } : null };
+}
+
+/** The fields that hold a highlight's work. */
+const WORK_FIELDS = ['curation', 'notes', 'start_index', 'end_index', 'clipName', 'status', 'statusByHand', 'selected'];
+
+/**
+ * moveWork with `from`'s work winning over `to`'s own, which only fills in
+ * what `from` lacks: the same rules, the other way round (the notes are
+ * joined, and a status a capture or render set on `to` still stands over one
+ * set by hand). `behind` are then the parts of `to`'s own that gave way,
+ * `overruled` is `from`'s status when `to`'s stood, `clip` and `clipDiffers`
+ * are of `to`'s own clip, and `own` is `to` as it was.
+ */
+export function moveWorkWinning(from, to, at) {
+  const own = { ...to };
+  const { start, end } = rangeIn(from, at);
+  const both = { ...from, kills: to.kills, start_index: start, end_index: end };
+  const { behind, overruled, clip, clipDiffers } = moveWork(own, both, 0);
+  WORK_FIELDS.forEach((field) => {
+    if (both[field] === undefined) delete to[field];
+    else to[field] = both[field];
+  });
+  return { behind, overruled, clip, clipDiffers, own };
 }
 
 /**
