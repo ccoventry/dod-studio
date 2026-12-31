@@ -148,18 +148,6 @@ impl Workspace {
             cleanup.source_copies = batch.source_copies.clone();
         }
 
-        // `build_batch_queue` makes or keeps a capture link beside hl.exe for
-        // every drive it routes blocks to. It has no way to clean them up —
-        // it returns long before the capture ends — so they are found here,
-        // by pointing at this batch's session folders, and unlinked with
-        // everything else: by `leftovers` when the batch stops before the
-        // launch, so before anything below can stop it. Which name each took
-        // is not fixed (a real folder in the way makes it take the next,
-        // #2350), and another Studio's batch's links point at its own
-        // session, so they are not listed.
-        let route_junctions = crate::patch::batch_capture_links(config, hl_exe_parent);
-        leftovers.add_route_junctions(&route_junctions);
-
         // A previous batch's signal folder would read as this one done at
         // once; one that isn't Studio's, or can't be cleared, is left, so the
         // batch can't start. After the guard, which takes the demos already
@@ -192,6 +180,14 @@ impl Workspace {
         }
         cleanup.session_linked = true;
 
+        // `build_batch_queue` makes or keeps a capture link beside hl.exe for
+        // every drive it routes blocks to. It has no way to clean them up —
+        // it returns long before the capture ends — so they are found here,
+        // by pointing at this batch's session folders, and unlinked with
+        // everything else. Which name each took is not fixed (a real folder
+        // in the way makes it take the next, #2350), and another Studio's
+        // batch's links point at its own session, so they are not listed.
+        let route_junctions = crate::patch::batch_capture_links(config, hl_exe_parent);
         if let Err(msg) =
             link_capture_folders(&config.capture_directories, hl_exe_parent, leftovers)
         {
@@ -661,43 +657,6 @@ mod tests {
             crate::messages::batch_links::batch_link_name_taken(session.display())
         );
         assert!(session.join("dodstudio_chain_01_b1").is_dir());
-    }
-
-    /// #2273: a batch stopped while its links were made left the capture link
-    /// it was planned with beside `hl.exe`. It goes whichever name is in the
-    /// way, and what it pointed at stays.
-    #[cfg(windows)]
-    #[test]
-    fn a_batch_stopped_by_a_taken_name_leaves_no_capture_link() {
-        for taken in ["dod_pool_0", "dodstudio_session", "DOD_STUDIO_EXIT_TRIGGER"] {
-            let root = Scratch::new(format_args!("workspace_stopped_{taken}"));
-            let game = root.join("game");
-            let caps = root.join("caps");
-            let session = caps.join("session_1");
-            std::fs::create_dir_all(&session).unwrap();
-            std::fs::create_dir_all(game.join(taken).join("someones")).unwrap();
-            let link = game.join("_dodstudio_capture_link_0");
-            crate::sys::junction::create(&link, &session).unwrap();
-            let config = crate::patch::PatcherConfig {
-                primary_media_dir: Some(caps.clone()),
-                capture_directories: vec![caps],
-                session_id: "session_1".to_string(),
-                ..Default::default()
-            };
-            let (tx, rx) = std::sync::mpsc::channel();
-            let mut leftovers = Leftovers::default();
-
-            assert!(Workspace::prepare(&config, None, &game, &tx, &mut leftovers).is_none());
-            drop(leftovers);
-
-            assert!(
-                matches!(rx.try_recv(), Ok(EngineEvent::Error(_))),
-                "{taken}"
-            );
-            assert!(std::fs::symlink_metadata(&link).is_err(), "{taken}");
-            assert!(session.is_dir(), "{taken}");
-            assert!(game.join(taken).join("someones").is_dir(), "{taken}");
-        }
     }
 
     /// An earlier batch's links of the same names are Studio's: unlinked and

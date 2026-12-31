@@ -478,8 +478,8 @@ const ERROR_PATH_NOT_FOUND: i32 = 3;
 /// Whether `path`, which answered `error` when looked up, can't be there
 /// because one of the folders above it is a file. Other systems say so
 /// themselves; Windows says only that the way there wasn't found, so the
-/// folders above are asked in turn until one gives another answer. A drive or
-/// share that doesn't answer gives another error, so it is asked no further.
+/// folders above are asked in turn until one gives another answer. On a drive
+/// that isn't there none does, so the path is not under a file.
 fn lies_under_a_file(path: &std::path::Path, error: &std::io::Error) -> bool {
     if error.kind() == std::io::ErrorKind::NotADirectory {
         return true;

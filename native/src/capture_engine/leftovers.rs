@@ -1,6 +1,6 @@
 //! What a batch has made and started before its game is up, undone however
 //! the batch stops short of the launch (#1212): the demos copied into
-//! `dod/`, the `dod_pool_N` and capture links, and the marker readers.
+//! `dod/`, the `dod_pool_N` folder links, and the marker readers.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,9 +17,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) struct Leftovers {
     demo_copies: Vec<PathBuf>,
     pool_junctions: Vec<PathBuf>,
-    /// The capture links beside hl.exe (`_dodstudio_capture_link_N`), made
-    /// with the batch's plan, before it was handed over.
-    route_junctions: Vec<PathBuf>,
     /// The readers' stop flag, once they run.
     readers: Option<Arc<AtomicBool>>,
     launched: bool,
@@ -34,11 +31,6 @@ impl Leftovers {
     /// A `dod_pool_N` junction made beside hl.exe.
     pub(super) fn add_pool_junction(&mut self, path: PathBuf) {
         self.pool_junctions.push(path);
-    }
-
-    /// The capture links the batch was planned with (`batch_capture_links`).
-    pub(super) fn add_route_junctions(&mut self, paths: &[PathBuf]) {
-        self.route_junctions.extend_from_slice(paths);
     }
 
     /// The marker readers run, and `stop` stops them.
@@ -73,7 +65,7 @@ impl Drop for Leftovers {
         super::workspace::remove_demo_copies(&self.demo_copies);
         // Only Studio's own links go, never a real folder of that name
         // (#2273); what they point at stays.
-        for junction in self.pool_junctions.iter().chain(&self.route_junctions) {
+        for junction in &self.pool_junctions {
             crate::patch::unlink_batch_link(junction);
         }
     }

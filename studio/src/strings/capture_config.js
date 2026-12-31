@@ -316,7 +316,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_ROW_NOT_FULL_PATH_TITLE: 'Start the path with a drive letter, for example D:/captures.',
     OUTPUT_ROW_MALFORMED: 'Not a valid path',
     OUTPUT_ROW_MALFORMED_TITLE: 'This path has characters Windows does not allow in a folder name.',
-    OUTPUT_ROW_NOT_A_FOLDER: 'That is a file',
+    OUTPUT_ROW_NOT_A_FOLDER: 'Not a folder',
     OUTPUT_ROW_NOT_A_FOLDER_TITLE: 'This path is a file, or has a file where a folder should be.',
     // The line under a row that cannot be used (#25): what is wrong with that path.
     OUTPUT_ROW_DRIVE_MISSING_DETAIL: "This drive isn't connected, so nothing can be captured here. Connect it, or remove this folder.",

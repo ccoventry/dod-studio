@@ -254,23 +254,29 @@ pub fn remove_take_links(game_root: &std::path::Path) {
     }
 }
 
-/// Removes a batch's clip links ([`remove_take_links`]) when dropped: from
-/// the moment the batch is built, so a batch that ends before its game
-/// starts (a copy fails, the user cancels) leaves none beside `hl.exe`. The
-/// workspace's own guard removes them too once the game has run; the second
-/// removal finds nothing.
-pub struct TakeLinksGuard(std::path::PathBuf);
+/// Removes a batch's links beside `hl.exe` when dropped: its clip links
+/// ([`remove_take_links`]) and its capture links ([`batch_capture_links`]),
+/// from the moment the batch is built, so a batch that ends before its game
+/// starts (a copy fails, a link's name is taken, the user cancels) leaves
+/// none (#2273). The workspace's own guard removes them too once the game has
+/// run; the capture links are looked up at the drop, by the session they
+/// point at, so the second removal finds nothing, and never another batch's.
+pub struct TakeLinksGuard(PatcherConfig);
 
 impl TakeLinksGuard {
     /// Guards the links of a batch built from `config`.
     pub fn new(config: &PatcherConfig) -> Self {
-        Self(super::game_root(config))
+        Self(config.clone())
     }
 }
 
 impl Drop for TakeLinksGuard {
     fn drop(&mut self) {
-        remove_take_links(&self.0);
+        let game_root = super::game_root(&self.0);
+        remove_take_links(&game_root);
+        for link in batch_capture_links(&self.0, &game_root) {
+            unlink_batch_link(&link);
+        }
     }
 }
 

@@ -37,7 +37,9 @@ const CLEAN_CLIPS: &[&str] = &[
     "r_decals 256",
     "mirv_fov 90",
     // `mirv_fov` holds the view wide through a sniper scope unless this is
-    // on, so the scope below would be drawn over a view that never zooms.
+    // on. A scoped shot then never zooms: a POV demo shows no scope either
+    // (the hook draws it only on a zoomed view), an HLTV demo followed in-eye
+    // draws it over the wide view.
     "mirv_fov handleZoom enabled 1",
     "ds_spec_match_pov 1",
     "ds_spec_hide_hltv_messages 1",
@@ -541,8 +543,8 @@ mod tests {
                 .init_commands
                 .contains(&"ds_spec_match_pov 1".to_string())
         );
-        // #2273: a set `mirv_fov` keeps the view wide through a sniper scope,
-        // which the profile shows, unless HLAE is told to let it zoom.
+        // #2273: a set `mirv_fov` keeps a scoped view wide unless HLAE is
+        // told to let it zoom.
         assert!(
             profile
                 .init_commands
