@@ -478,9 +478,10 @@
                      Every entry is also RGB/4:4:4 because hudAlpha carries the
                      HUD matte in its red channel. Disabled unless Video is on;
                      it has no meaning for a frame sequence. -->
-                <!-- Shown only in AGR mode (#450). Empty means "the same as
-                     Capture FPS", which is hidden in this mode, so the
-                     placeholder names the number it will use. -->
+                <!-- Shown only in AGR mode (#450), where it is required: Start
+                     refuses an empty one (capture_field_errors.js), and it
+                     never follows Capture FPS, which is hidden here. The
+                     placeholder is only an example. -->
                 <div class="control-group" id="agr-fps-group" style="display: none;">
                   <label for="config-agr-fps" data-str="CAPTURE_CONFIG.AGR_FPS_LABEL" data-str-title="CAPTURE_CONFIG.AGR_FPS_TITLE">AGR FPS:</label>
                   <input type="number" id="config-agr-fps" min="1" style="width: 80px;" data-str-title="CAPTURE_CONFIG.AGR_FPS_TITLE" />

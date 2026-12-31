@@ -814,18 +814,22 @@ obsproject/obs-studio#13248, which OBS closed as fixed by its PR obsproject/obs-
 is OBS's bug rather than Studio's. Studio never closes OBS: at the end of a batch
 `ObsSession::finish` only puts the user's scene, sound and profile back and drops the WebSocket
 connection, and "Launch OBS" starts it and forgets it. Whether a normal close (OBS's X or its tray
-menu) crashes too is still to be tested (#2351).
+menu) crashed 32.1.x too was not tested.
 
 That fix is in OBS 32.2.0 *(unverified)*. The issue, its fix and the release it shipped in were
 read on a mirror of OBS's source (obs-versions.com), not on OBS's own GitHub. OBS's own
 [32.2 release notes](https://obsproject.com/blog/obs-studio-32-2-release-notes) say only "Fixed
 some erroneous crashes during shutdown", and name no issue or PR.
 
-What this means for a user: OBS 32.2.0 or later should not crash on close *(unverified)*. On
-32.1.x the crash comes only when OBS is closed, after the batch has ended and OBS has stopped
-recording; in the test runs the takes were already written, and OBS showed its crash box. OBS
-started from Studio's "Launch OBS" button doesn't offer its updates (it passes `--disable-updater`,
-#645), so check for one from OBS's Help menu or OBS's download page.
+OBS 33.0.3 closed cleanly after an OBS-mode batch all three ways, measured on one PC, 2026-12-29:
+with its window's X, with Exit in its tray menu, and with the plain `taskkill /PID` that crashed
+32.1.2.
+
+What this means for a user: OBS 32.2.0 or later should not crash on close (checked on 33.0.3, not
+on 32.2 itself). On 32.1.x the crash comes only when OBS is closed, after the batch has ended and
+OBS has stopped recording; in the test runs the takes were already written, and OBS showed its
+crash box. OBS started from Studio's "Launch OBS" button doesn't offer its updates (it passes
+`--disable-updater`, #645), so check for one from OBS's Help menu or OBS's download page.
 
 ---
 
@@ -869,5 +873,5 @@ started from Studio's "Launch OBS" button doesn't offer its updates (it passes `
 - ~~**Measure wall-clock and disk against a real batch**~~ **Measured 2026-10-26**: 3 clips took
   6 min 6 s and 110 GB with HLAE (300 fps, utvideo) against 1 min 55 s and 3.3 GB with OBS (120 fps),
   before HLAE's render step.
-- **Does OBS 32.2.0 or later still crash on close?** See "OBS 32.1.x can crash when it is closed"
-  above ([#2351](https://github.com/ccoventry/dod-studio/issues/2351)).
+- ~~**Does OBS 32.2.0 or later still crash on close?**~~ **No, on 33.0.3** (2026-12-29): see "OBS
+  32.1.x can crash when it is closed" above.
