@@ -38,9 +38,8 @@ class ClickTests(unittest.TestCase):
         self.assertEqual(run("click", "42", "200", "300"),
                          [(gb.WM_MOUSEMOVE, 0, at), (gb.WM_LBUTTONDOWN, 1, at), (gb.WM_LBUTTONUP, 0, at)])
 
-    def test_a_double_click_ends_with_windows_own_message_for_one(self):
-        kinds = [message for message, _, _ in run("click", "42", "200", "300", "2")]
-        self.assertEqual(kinds[-2:], [gb.WM_LBUTTONDBLCLK, gb.WM_LBUTTONUP])
+    def test_a_double_click_is_two_plain_clicks_in_one_place(self):
+        self.assertEqual(run("click", "42", "200", "300", "2"), run("click", "42", "200", "300") * 2)
 
     def test_a_point_outside_the_window_is_refused(self):
         for x, y in (("640", "0"), ("0", "480")):

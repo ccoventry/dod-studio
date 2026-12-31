@@ -17,8 +17,10 @@ class FakeWin32:
     def __init__(self, shows_at=None, lives=5):
         self.kernel = self
         self.looks, self.shows_at, self.lives = 0, shows_at, lives
+        self.waits = []
 
-    def WaitForSingleObject(self, _process, _timeout):
+    def WaitForSingleObject(self, _process, timeout):
+        self.waits.append(timeout)
         return 0 if self.looks >= self.lives else 258
 
     def windows_of(self, desktop, pid):
@@ -71,6 +73,7 @@ class KeptHiddenTests(unittest.TestCase):
             threading.Timer(0.05, asked.set).start()
             order.append(program.kept_hidden())
         self.assertEqual(order, ["ended", False])
+        self.assertEqual(program.win.waits[-1], hd.END_WAIT_MS)
 
     def test_one_that_did_not_show_is_not_waited_for(self):
         program = program_on(FakeWin32())

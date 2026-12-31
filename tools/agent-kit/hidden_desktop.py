@@ -14,6 +14,8 @@ import time
 
 USERS_DESKTOP = "Default"
 WATCH_S = 0.02
+# taskkill answers a few milliseconds before the program has really gone.
+END_WAIT_MS = 5000
 GENERIC_ALL = 0x10000000
 READ_AND_ENUMERATE = 0x41
 CREATE_UNICODE_ENVIRONMENT = 0x400
@@ -112,6 +114,7 @@ class Program:
         shown = self.shown
         if shown:
             self.watcher.join()
+            self.win.kernel.WaitForSingleObject(self.process, END_WAIT_MS)
         return not shown
 
     def watch(self):

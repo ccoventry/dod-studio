@@ -1,5 +1,5 @@
-r"""Works a game a test started while it stays behind the user's windows: no focus call, and the
-user's mouse and keyboard are never used.
+r"""Works a game a test started while it stays behind the user's windows: it posts messages to the
+game's window, with no focus call and no real mouse or keyboard input.
 
     game_behind.py grab <pid> <out.png>       a picture of the game's window
     game_behind.py click <pid> <x> <y> [2]    a left click, in the same pixels as a grab; 2 double-clicks
@@ -11,10 +11,18 @@ user's mouse and keyboard are never used.
 
 The pid is that of an hl.exe your own test started (game_probe.py, play_through.py), never the
 user's game. `game_probe.py`'s own `key`, `click` and `grab` steps are the real thing, but bring the
-game to the front; these post messages to its window instead. Click on the pre-Anniversary build
-only; on the 25th Anniversary build `grab`, `key` and `type` are untested. The picture comes from
-Windows' PrintWindow, menus and console included; when it is one flat colour the game drew nothing,
-and the tool says so. For a frame of a demo use game_probe's `shot` step, which HLAE records.
+game to the front; these leave it where it is. All of it works on the pre-Anniversary build, and
+`grab`, `key` and `type` on the 25th Anniversary build too (menu, console and a playing demo);
+`click` is untested there. The picture comes from Windows' PrintWindow, menus and console included;
+when it is one flat colour the game drew nothing, and the tool says so. For a frame of a demo use
+game_probe's `shot` step, which HLAE records.
+
+Two things the pre-Anniversary game does by itself (measured, #2602):
+- It can move the user's real pointer: when `key esc` opens the menu in a playing demo after a
+  `click`, the game puts the pointer where that click was. So don't mix the two while someone is
+  using the PC.
+- In a freshly started game the main menu's DoD Studio item takes no click until Options has been
+  clicked once.
 
 Exit 0 done (a posted click or key is sent, not confirmed: look with `grab`), 1 it failed, 2
 refused. `grab` needs Pillow. Windows only.
@@ -33,7 +41,7 @@ import game_probe  # noqa: E402
 
 GAME = "hl.exe"
 WM_KEYDOWN, WM_KEYUP, WM_CHAR = 0x100, 0x101, 0x102
-WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x200, 0x201, 0x202, 0x203
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP = 0x200, 0x201, 0x202
 MK_LBUTTON = 1
 VIRTUAL_KEYS = {"enter": 0x0D, "esc": 0x1B, "tab": 0x09, "backspace": 0x08,
                 "up": 0x26, "down": 0x28, "home": 0x24, "end": 0x23}
@@ -60,12 +68,10 @@ def point_lparam(x, y):
 
 
 def click_messages(x, y, count):
-    """The (message, wparam, lparam) of a click; `count` 2 is a double-click."""
+    """The (message, wparam, lparam) of a click; `count` 2 is a double-click. That is two plain clicks:
+    the game makes a double-click of them itself, and takes no notice of Windows' message for one."""
     at = point_lparam(x, y)
-    messages = [(WM_MOUSEMOVE, 0, at), (WM_LBUTTONDOWN, MK_LBUTTON, at), (WM_LBUTTONUP, 0, at)]
-    if count == 2:
-        messages += [(WM_LBUTTONDBLCLK, MK_LBUTTON, at), (WM_LBUTTONUP, 0, at)]
-    return messages
+    return [(WM_MOUSEMOVE, 0, at), (WM_LBUTTONDOWN, MK_LBUTTON, at), (WM_LBUTTONUP, 0, at)] * count
 
 
 def text_messages(text):

@@ -84,6 +84,9 @@ PATCHED_FNS = (
 )
 CREATE_NO_WINDOW = 0x08000000
 WM_CLOSE = 0x0010
+# The class of a 16x16 helper window of tao, Tauri's window library. It counts as visible, and after a
+# WM_CLOSE to it Studio can't close any more ("failed to send message to the webview").
+EVENT_LOOP_WINDOW = "Tao Thread Event Target"
 EXIT_SETTINGS_CHANGED = 3
 # Chromium, which WebView2 is, slows down a page whose window it takes for covered or hidden.
 KEEP_PAGE_AWAKE = ("--disable-backgrounding-occluded-windows --disable-background-timer-throttling "
@@ -228,7 +231,7 @@ def pid_alive(pid):
 
 
 def close_windows_of(pid):
-    """Posts WM_CLOSE to every top-level window `pid` owns (the title bar's X)."""
+    """Posts WM_CLOSE to every top-level window `pid` owns (the title bar's X) but its event loop's."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -239,7 +242,10 @@ def close_windows_of(pid):
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value == pid and user32.IsWindowVisible(hwnd):
-            found.append(hwnd)
+            kind = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, kind, len(kind))
+            if kind.value != EVENT_LOOP_WINDOW:
+                found.append(hwnd)
         return True
 
     user32.EnumWindows(proc(visit), 0)

@@ -1,4 +1,5 @@
 import contextlib
+import ctypes
 import io
 import json
 import shutil
@@ -161,6 +162,39 @@ class LiveDirTests(unittest.TestCase):
             (live / "dod-studio" / "settings.json").write_text("{}", encoding="utf-8")
             with self.assertRaises(sl.Refused):
                 sl.prepare_fresh(live)
+
+
+class FakeUser32:
+    """The windows of a PC, front to back: handle -> (pid, class, visible)."""
+
+    def __init__(self, windows):
+        self.windows, self.posted = windows, []
+
+    def EnumWindows(self, visit, _):
+        for handle in self.windows:
+            visit(handle, 0)
+
+    def GetWindowThreadProcessId(self, handle, owner):
+        owner._obj.value = self.windows[handle][0]
+
+    def GetClassNameW(self, handle, kind, _size):
+        kind.value = self.windows[handle][1]
+
+    def IsWindowVisible(self, handle):
+        return self.windows[handle][2]
+
+    def PostMessageW(self, handle, message, _wparam, _lparam):
+        self.posted.append((handle, message))
+
+
+class CloseTests(unittest.TestCase):
+    def test_only_studios_own_visible_windows_are_closed_and_never_its_event_loops(self):
+        user32 = FakeUser32({1: (42, "Tao Thread Event Target", True), 2: (42, "Tauri Window", True),
+                             3: (42, "Tauri Window", False), 4: (7, "Tauri Window", True)})
+        with mock.patch.object(ctypes, "WinDLL", lambda *_, **__: user32, create=True), \
+                mock.patch.object(ctypes, "WINFUNCTYPE", lambda *_: lambda function: function, create=True):
+            self.assertEqual(sl.close_windows_of(42), 1)
+        self.assertEqual(user32.posted, [(2, sl.WM_CLOSE)])
 
 
 class HiddenStartTests(unittest.TestCase):

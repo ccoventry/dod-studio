@@ -5,8 +5,9 @@ taskkill, OpenConsole or Windows Terminal process, whether or not it shows a win
 
 To catch a console window that flashes for a moment, or a test's window that should have stayed
 hidden (`focus_log.ps1` is for which window is in front). It looks for new windows about every
-10 ms, and for new processes as fast as `tasklist` answers. conhost isn't among them: every console
-program gets one, `tasklist` itself included.
+10 ms, and for new processes as fast as `tasklist` answers: about 0.4 s (measured), so a process that
+lives shorter, as taskkill does, is often missed. conhost isn't among them: every console program gets
+one, `tasklist` itself included.
 
 It only looks. It sees the desktop it runs on, so not what shows on a hidden one. The log holds
 the titles of the user's own windows that open meanwhile: keep it in the test's folder and quote
