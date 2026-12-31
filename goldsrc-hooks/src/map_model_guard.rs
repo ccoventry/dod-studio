@@ -17,9 +17,10 @@
 //!
 //! Two HLTV demos of early 2004 do that at load on both engine builds: today's
 //! `dod_donner` places `models/mapmodels/wood_barrel1.mdl` twice, and neither
-//! demo names it: their server ran another build of the map. A model the demo
-//! does name but the player has no file for never gets this far: the engine
-//! refuses such a demo itself ("Cannot continue without model").
+//! demo names it: their server ran another build of the map. With the file
+//! of a model the demo does name missing, the pre-Anniversary engine
+//! refused the demo itself under `playdemo` ("Cannot continue without model"),
+//! so the loop was never reached; no other way was tried.
 //!
 //! ## The fix: leave that model out
 //!
@@ -251,7 +252,7 @@ fn look(load: u32) {
         }
         unsafe {
             crate::debug::report(&format!(
-                "map_model_guard: the map places {name}, but it isn't loaded (the demo doesn't name it) -- left out instead of crashing the game (#1495)"
+                "map_model_guard: the map places {name}, but it isn't loaded, as when the demo doesn't name it -- left out instead of crashing the game (#1495)"
             ))
         };
         named.push(name);

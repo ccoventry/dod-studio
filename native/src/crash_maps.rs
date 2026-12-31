@@ -68,7 +68,7 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
     ),
     (
         "client.dll+0x4a3f0",
-        "The map places a model that wasn't loaded: the demo being played doesn't name it (#1495). Other demos on this map can play fine. The hook guards this; its map_model_guard log line says why it didn't.",
+        "The map places a model that wasn't loaded, as when the demo being played doesn't name it (#1495). Other demos on this map can play fine. The hook guards this; its map_model_guard log line says why it didn't.",
     ),
     (
         "client.dll+0x888a9",
