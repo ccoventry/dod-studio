@@ -250,8 +250,8 @@ fn with_ends_known(mut scanned: Vec<HistoryEntry>, own: &[HistoryEntry]) -> Vec<
 /// Merges a scan into the job list (#772):
 /// - Rendering rows stay exactly as they are, and so does one whose render has
 ///   ended but has yet to be recorded: its history holds what the disk doesn't
-///   yet, such as that the video stops short (#2273). A Queued row keeps its place,
-///   codec, fps and name, and takes the scan's reading of its take (the
+///   yet, such as that the video stops short (#2273). A Queued row keeps its
+///   place, codec, fps and name, and takes the scan's reading of its take (the
 ///   frames there are now, and the capture rate once it's known): the row
 ///   can be from before the take was whole. A Queued recovered stub gets its
 ///   history too.
@@ -753,6 +753,14 @@ mod tests {
         let turned_down = scan_of("Finished", read());
         assert_eq!(turned_down.output_path, "V:/a.mov");
         assert!(!turned_down.history[1].may_be_its_render);
+
+        // Its take was replaced since, so it is queued again.
+        let mut take = read();
+        take.finished_output = None;
+        let replaced = scan_of("Finished", take);
+        assert_eq!(replaced.status, "Queued");
+        assert_eq!(replaced.history[1].attempt.outcome, RenderOutcome::Finished);
+        assert!(!replaced.history[1].may_be_its_render);
 
         // Queued again meanwhile: how the last render ended is still told.
         let queued = scan_of("Queued", read());
