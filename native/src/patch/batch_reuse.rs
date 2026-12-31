@@ -125,9 +125,10 @@ pub const REUSE_LINES: &[&str] = &[
 /// recording is stopped and the demo closed, so the game is left at its menu
 /// rather than closed. A Cancel can land mid-clip or mid-fast-forward, so the
 /// helper cfg's own aliases put back what those set: `sys_record_stop` ends
-/// an AGR recording and its `host_framerate` (`ds_capture_batch stop` only
-/// stops `mirv_recordmovie`), and `sys_normal_speed` undoes
-/// `sys_fast_forward` (`r_norefresh 1`, `host_framerate 0.1`, `fps_max`).
+/// an AGR recording and its `host_framerate` (`ds_capture_batch stop` runs it
+/// too, but only for a batch the hook runs, not one of patched demos), and
+/// `sys_normal_speed` undoes `sys_fast_forward` (`r_norefresh 1`,
+/// `host_framerate 0.1`, `fps_max`).
 pub const LEAVE_LINES: &[&str] = &[
     "ds_capture_batch stop",
     "sys_record_stop",

@@ -113,6 +113,59 @@ test('the Half-Life step offers Make a movie copy once hl.exe has a dod beside i
   await expect(page.locator('#setup-hl-movie-copy')).toHaveCount(0);
 });
 
+// A step taller than its box, as in a low window (the harness loads no stylesheet).
+test('a warning that a pick brings is scrolled into view, and one already there is not (part of #2273)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod_movies', gameFolders: ['dod', 'dod_movies'] });
+    document.querySelector('#setup-step-content').style.cssText = 'height: 90px; overflow-y: auto;';
+    window.__win.open(0);
+  });
+  const content = page.locator('#setup-step-content');
+  const inBox = (id) => page.locator(id).evaluate((note) => {
+    const box = note.closest('#setup-step-content').getBoundingClientRect();
+    const own = note.getBoundingClientRect();
+    return own.top < box.bottom && own.bottom <= box.bottom + 1;
+  });
+  // Another hl.exe picked with Browse, whose install has no dod_movies.
+  await page.evaluate(() => {
+    window.__snapshot.gameFolders = ['dod'];
+    window.__win.render();
+  });
+  expect(await inBox('#setup-hl-folder-missing')).toBe(true);
+  // Two at once, Steam's own hl.exe with no dod: both in view.
+  await page.evaluate(() => {
+    document.querySelector('#setup-step-content').style.height = '140px';
+    window.__snapshot.gameFolders = ['dod', 'dod_movies'];
+    window.__win.render();
+  });
+  await expect(page.locator('#setup-hl-folder-missing, #setup-hl-play-warning')).toHaveCount(0);
+  await content.evaluate((el) => { el.scrollTop = 0; });
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod', gameFolders: ['valve'] });
+    window.__win.render();
+  });
+  expect(await inBox('#setup-hl-folder-missing')).toBe(true);
+  expect(await inBox('#setup-hl-play-warning')).toBe(true);
+  // In a box too low for both, the first is the one in view.
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { gameFolder: 'dod_movies', gameFolders: ['dod', 'dod_movies'] });
+    window.__win.render();
+    document.querySelector('#setup-step-content').style.height = '40px';
+    document.querySelector('#setup-step-content').scrollTop = 0;
+    Object.assign(window.__snapshot, { gameFolder: 'dod', gameFolders: ['valve'] });
+    window.__win.render();
+  });
+  const [top, noteTop] = await page.locator('#setup-hl-folder-missing')
+    .evaluate((note) => [note.closest('#setup-step-content'), note].map((el) => el.getBoundingClientRect().top));
+  expect(noteTop).toBeGreaterThanOrEqual(top - 1);
+  expect(await inBox('#setup-hl-folder-missing')).toBe(true);
+  // Scrolled back up, a redraw that brings nothing new leaves the step where it is.
+  await content.evaluate((el) => { el.scrollTop = 0; });
+  await page.evaluate(() => window.__win.render());
+  expect(await content.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test("the Half-Life step picks a copy of the dod folder, and the note goes once it's picked", async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {
