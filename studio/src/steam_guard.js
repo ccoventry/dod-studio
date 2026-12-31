@@ -18,7 +18,8 @@ let waiting = false;
 
 /**
  * True when the launch can go ahead: Steam was already signed in, or became
- * signed in while we waited. Offers to start Steam when it isn't running.
+ * signed in while we waited. Offers to start Steam when it isn't running. The
+ * wait ends early when Steam is closed, so the next launch offers that again.
  */
 export async function ensureSteamReady() {
   if (waiting) {
@@ -52,9 +53,11 @@ export async function ensureSteamReady() {
   try {
     const result = await waitForSteam(steamState, {
       timeoutMs: SIGN_IN_TIMEOUT_MS,
+      running: state !== 'not_running',
       isCancelled: () => cancelled,
     });
     if (result === 'timeout') showToast(STRINGS.STEAM.NOT_SIGNED_IN, 'error', 10000);
+    if (result === 'closed') showToast(STRINGS.STEAM.CLOSED_BEFORE_SIGN_IN, 'info', 10000);
     if (result === 'cancelled') showToast(STRINGS.STEAM.WAIT_CANCELLED, 'info');
     return result === 'ready';
   } finally {
