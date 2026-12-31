@@ -148,6 +148,18 @@ test.describe('master_pane Status and Review counts', () => {
   });
 });
 
+test('searching keeps the open demo\'s row marked (part of #2273)', async ({ page }) => {
+  await gotoHarness(page);
+  await row(page, 'moved.dem').locator('.queue-name-cell span').first().click();
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await page.locator('#demo-search-input').fill('moved');
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(1);
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await page.locator('#demo-search-input').fill('');
+  await expect(row(page, 'moved.dem')).toHaveClass(/table-row-selected/);
+  await expect(page.locator('#master-demo-table-body .table-row-selected')).toHaveCount(1);
+});
+
 test.describe('master_pane search clear button (#529)', () => {
   const search = (page) => page.locator('#demo-search-input');
   const x = (page) => page.locator('.clearable-x');

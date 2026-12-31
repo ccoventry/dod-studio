@@ -269,6 +269,34 @@ test('the arrow keys step through an open group and past it (review B1)', async 
   await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p3.dem');
 });
 
+test('Up from an open group\'s first part goes on to the demo above the group (part of #2273)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await openGroups(page);
+  await page.locator('#queue-attention-modal').evaluate((el) => { el.style.display = 'none'; });
+  await page.evaluate(() => {
+    window.__demos.unshift({ ...window.__demos[3], name: 'above.dem', path: 'C:\\demos\\above.dem', file_key: '999-above', streaks: [] });
+    window.__render();
+  });
+  await row(page, 'h1_p2.dem').click();
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p1.dem');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__selected)).toBe('above.dem');
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p1.dem');
+});
+
+test('the arrow keys in the Group by box change its choice, not the open demo (part of #2273)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.locator('#queue-attention-modal').evaluate((el) => { el.style.display = 'none'; });
+  await row(page, 'h1_p2.dem').click();
+  await page.locator('#master-group-by-select').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#master-group-by-select')).toHaveValue('map');
+  expect(await page.evaluate(() => window.__selected)).toBe('h1_p2.dem');
+});
+
 test('the group row ticks every part, and shows a part ticked inside it (review B5)', async ({ page }) => {
   await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
