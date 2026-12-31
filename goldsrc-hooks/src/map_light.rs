@@ -272,12 +272,12 @@ fn apply(level: &Level) -> State {
         return untouched;
     };
     report(&format!(
-        "{NAME}: {map}: {} and {} from {}: {} luxels on {} surfaces changed in {} ms ({} engine){}",
+        "{NAME}: {map}: {} and {} from {}: {} on {} changed in {} ms ({} engine){}",
         counted(applied.boxes, "box", "boxes"),
         counted(applied.lights, "light", "lights"),
         path.display(),
-        applied.luxels,
-        applied.changed.len(),
+        counted(applied.luxels, "luxel", "luxels"),
+        counted(applied.changed.len(), "surface", "surfaces"),
         started.elapsed().as_millis(),
         build.name,
         r_dynamic_note()
@@ -403,9 +403,9 @@ fn relight(
 fn restore(applied: &Applied) {
     put_back(applied);
     report(&format!(
-        "{NAME}: {}: off, {} surfaces' light put back",
+        "{NAME}: {}: off, the light of {} put back",
         applied.map,
-        applied.changed.len()
+        counted(applied.changed.len(), "surface", "surfaces")
     ));
 }
 
@@ -445,12 +445,12 @@ fn reload_off_line() -> String {
 fn reload_result(state: &State) -> String {
     match state {
         State::Applied(applied) => format!(
-            "{RELOAD_NAME}: {}: {} and {}, {} luxels on {} surfaces changed",
+            "{RELOAD_NAME}: {}: {} and {}, {} on {} changed",
             applied.map,
             counted(applied.boxes, "box", "boxes"),
             counted(applied.lights, "light", "lights"),
-            applied.luxels,
-            applied.changed.len()
+            counted(applied.luxels, "luxel", "luxels"),
+            counted(applied.changed.len(), "surface", "surfaces")
         ),
         _ => format!(
             "{RELOAD_NAME}: nothing changed: this map has no dodstudio_maps <map>{FILE_SUFFIX}, or nothing in it reached a surface (the hook log lists any lines it skipped)"
@@ -501,12 +501,12 @@ fn r_dynamic_note() -> &'static str {
 pub fn status_line() -> String {
     let what = match STATE.try_read().as_deref() {
         Ok(State::Applied(applied)) => format!(
-            "{}: {} and {}, {} luxels on {} surfaces changed",
+            "{}: {} and {}, {} on {} changed",
             applied.map,
             counted(applied.boxes, "box", "boxes"),
             counted(applied.lights, "light", "lights"),
-            applied.luxels,
-            applied.changed.len()
+            counted(applied.luxels, "luxel", "luxels"),
+            counted(applied.changed.len(), "surface", "surfaces")
         ),
         Ok(State::Untouched { .. }) => "this map has no light file, or it changed nothing".into(),
         Ok(State::Idle) => "nothing applied".into(),
