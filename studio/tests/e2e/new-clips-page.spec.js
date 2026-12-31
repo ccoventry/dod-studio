@@ -673,7 +673,7 @@ test('a clip says that its demo is missing, open or closed, as soon as the windo
       window.dispatchEvent(new Event('focus'));
     }, there);
     await check({ timeout: 500 });
-  }).toPass();
+  }).toPass({ timeout: 10_000 });
   await lookUntil(false, (soon) => expect(words).toBeVisible(soon));
   await expect(words).toHaveText('Demo missing');
   await expect(clip.locator('.clip-row')).toContainText('Demo missing');
