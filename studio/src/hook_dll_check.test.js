@@ -103,7 +103,7 @@ describe('the check comes before every slow step (#2409)', () => {
     const [check, drive] = positions(body, ['await firstCheck()', 'offerLocalCopies(']);
     expect(check).toBeLessThan(drive);
     expect(body).toMatch(/goOn = !stop && \(await offerLocalCopies\(/);
-    expect(src).toContain('canTry(streak, testNoHookDll)');
-    expect(src).toContain('canTry(streak, watchNoHookDll)');
+    expect(src).toContain('canTry(demo, streak, testNoHookDll)');
+    expect(src).toContain('canTry(demo, streak, watchNoHookDll)');
   });
 });

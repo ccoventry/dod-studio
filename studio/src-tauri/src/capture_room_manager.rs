@@ -22,7 +22,7 @@
 //!   has a folder link of its own: it records to the capture drive with the
 //!   most room instead, before it starts (#1489, `capture_room_route.rs`).
 //!
-//! Only a batch the hook DLL runs (Seek Between Clips) can hold: a patched
+//! Only a batch the hook DLL runs (one that seeks) can hold: a patched
 //! batch still renders as it goes, but can't wait.
 
 use crate::render_manager::RenderManager;

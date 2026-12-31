@@ -231,14 +231,12 @@ pub async fn running_game_for_batch(
     app: tauri::AppHandle,
     request: Option<LaunchRequest>,
     capture_mode: String,
-    hook_runs_batch: bool,
 ) -> Result<Option<u32>, String> {
     let launch = launch_config(&saved_settings(&app), &request.unwrap_or_default());
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         Ok(open_game_for_batch(
             &launch,
             native::patch::CaptureMode::from_str_id(&capture_mode),
-            hook_runs_batch,
         )
         .ok())
     }))
@@ -252,7 +250,6 @@ pub async fn running_game_for_batch(
 pub(crate) fn open_game_for_batch(
     launch: &PatcherConfig,
     capture_mode: native::patch::CaptureMode,
-    hook_runs_batch: bool,
 ) -> Result<u32, String> {
     use native::patch::batch_reuse::{ReuseFacts, game_to_reuse};
     let running = native::patch::launch_settings::check_running_game(&launch.launch_settings());
@@ -267,12 +264,10 @@ pub(crate) fn open_game_for_batch(
             Ok(native::sys::game_remote::Sent::Delivered)
         )
     });
-    let hook_dll = launch.goldsrc_hooks_dll();
     let verdict = game_to_reuse(&ReuseFacts {
-        hook_runs_batch,
+        cannot_seek: native::patch::seek_route::cannot_seek(launch),
         capture_mode,
         running: &running,
-        hook_dll: hook_dll.as_deref(),
         modules: modules.as_deref(),
         pipe_answers,
         asks_this_studio: pid.is_some_and(native::sys::studio_pipe::game_asks_this_studio),

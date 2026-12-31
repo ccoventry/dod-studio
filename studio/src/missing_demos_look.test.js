@@ -134,7 +134,7 @@ describe('Look again', () => {
       moved: { 'G:/cloud/a.dem': 'E:/a.dem', 'G:/cloud/b.dem': 'E:/b.dem' }, ask: vi.fn(async () => [1]),
     });
     await look.lookAgain();
-    expect(projectDemos.relocateFound).toHaveBeenCalledWith([demos[1]]);
+    expect(projectDemos.relocateFound).toHaveBeenCalledWith([demos[1]], undefined);
     expect(demos[0].missing).toBe(true);
     expect(app.onReturned).not.toHaveBeenCalled();
     expect(toasts()[0]).toContain('1 demo found in a new place, 1 still missing.');
@@ -383,8 +383,9 @@ describe('after a Locate that matched', () => {
   it('offers the other missing demos found near it', async () => {
     const demos = ['a', 'b'].map((n) => missing(`${n}.dem`));
     const { app, projectDemos, look } = setUp(demos, { moved: { 'G:/cloud/a.dem': 'E:/new/a.dem' } });
-    await look.offerOthers(located);
+    await look.offerOthers(located, { forReview: true });
     expect(projectDemos.lookForMoved).toHaveBeenCalledWith(demos, expect.objectContaining({ moved: located, nearMoved: true }));
+    expect(projectDemos.relocateFound).toHaveBeenCalledWith([demos[0]], { forReview: true });
     expect(app.ask.mock.calls[0][0]).toHaveLength(1);
     expect(app.ask.mock.calls[0][1]).toMatchObject({ cancelLabel: 'Only this one' });
     expect(demos[0].path).toBe('E:/new/a.dem');

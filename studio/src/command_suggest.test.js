@@ -83,17 +83,17 @@ describe('suggestions (#215)', () => {
     }
   });
 
-  it("says when the game drops a name from a demo (#679), in either list, with Seek Between Clips off", () => {
+  it("says when the game drops a name from a demo (#679), in either list, where a batch can't seek", () => {
     for (const scheduled of [false, true]) {
       const note = tierNote('mirv_matte_setcolor', { scheduled, seeks: false });
       expect(note.level).toBe('noop');
       expect(note.text).toContain("'_set'");
-      expect(note.text).toContain('Seek Between Clips is off');
+      expect(note.text).toContain("can't jump to each clip in this game");
     }
     expect(tierNote('kill', { scheduled: true, seeks: false }).text).toContain("'kill'");
   });
 
-  it('says nothing about the demo filter while Seek Between Clips is on: the hook runs both lists', () => {
+  it('says nothing about the demo filter for a batch that seeks: the hook runs both lists', () => {
     for (const scheduled of [false, true]) {
       expect(tierNote('exec', { scheduled })).toBeNull();
       expect(tierNote('exec', { scheduled, seeks: true })).toBeNull();

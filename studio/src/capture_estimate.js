@@ -71,7 +71,7 @@ export function rampSavedSeconds(killSeconds, killGaps) {
  * `bytesPerSecond` the take is billed by its length instead (OBS, #1096).
  *
  * With `killGaps` (`{ overSeconds, speed }`, Fast-forward gaps between kills
- * on a Seek Between Clips batch, #831), each take is billed less the
+ * in a batch that seeks, #831), each take is billed less the
  * stretches its long gaps record sped up ([`rampSavedSeconds`]).
  *
  * `streamsFactor` multiplies a take for the HUD streams written beside its
@@ -99,7 +99,7 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
     // Two different windows are at play, and mixing them up is what this used
     // to get wrong:
     //  - whether two highlights collapse into ONE take is decided by
-    //    pre/post-roll (native/src/patch/builder.rs's blocks_merge), and
+    //    pre/post-roll (native/src/patch/builder/timing.rs's blocks_merge), and
     //  - how many frames actually get written is start-lead -> stop-trail
     //    (PatcherConfig::calculate_total_capture_duration).
     // So merge on the roll window, then bill the lead/trail window.

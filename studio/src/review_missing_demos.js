@@ -38,8 +38,8 @@ export async function askAboutMissingDemo(demo) {
 /**
  * @param {object} app
  *   getDemos() the queue; lookMissing(demos) demo_file_recheck.js's, resolving
- *   to those of `demos` whose file is gone; locateDemoByHand(demo) and
- *   useFoundCopies(demos) project_demos.js's; confirmTrackedRemove(demo)
+ *   to those of `demos` whose file is gone; locateDemoByHand(demo, use) and
+ *   useFoundCopies(demos, use) project_demos.js's, told that a review asks; confirmTrackedRemove(demo)
  *   queue_actions.js's requestTrackedDeleteConfirm; removeDemo(demo)
  *   master_pane.js's removeQueuedDemo, which takes one row out the way its
  *   remove button does and keeps the other rows' ticks. `ask` and `log` are
@@ -73,8 +73,8 @@ export function createReviewMissingDemos({
       log(reviewMissingChoiceLine(nameOf(demo), choice));
       if (choice === MISSING_CHOICE.CANCEL) return 'cancel';
       if (choice === MISSING_CHOICE.SKIP) return 'dropped';
-      if (choice === MISSING_CHOICE.LOCATE) await locateDemoByHand(demo);
-      else if (choice === MISSING_CHOICE.USE_FOUND) await useFoundCopies([demo]);
+      if (choice === MISSING_CHOICE.LOCATE) await locateDemoByHand(demo, { forReview: true });
+      else if (choice === MISSING_CHOICE.USE_FOUND) await useFoundCopies([demo], { forReview: true });
       else if (choice === MISSING_CHOICE.REMOVE && await removeRow(demo)) return 'dropped';
     }
   }
