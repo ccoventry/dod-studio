@@ -12,7 +12,6 @@ import { QUEUE_ATTENTION_STRINGS } from './queue_attention.js';
 import { RENDER_STRINGS } from './render.js';
 import { WORKSPACE_STRINGS } from './workspace.js';
 
-
 /** Today's texts `keys` of an area, their big numbers with commas. Only for texts that
  *  hold no name or path, whose digits are not a count. */
 const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {

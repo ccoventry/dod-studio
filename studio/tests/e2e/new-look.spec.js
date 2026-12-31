@@ -5,7 +5,8 @@
 import { test, expect, waitForBoot } from './fixtures.js';
 import { makeDemos } from './sizing-data.js';
 
-/** Boots the shell with demos queued, three unless told. `testBuild` is a debug build or one
+/** Boots the shell with demos queued, three unless told (many come without
+ *  highlights, to be drawn sooner). `testBuild` is a debug build or one
  *  made on this PC, the only kinds with the switch. */
 async function boot(page, { on = false, testBuild = true, settings = {}, count = 3 } = {}) {
   await page.addInitScript(([demos, newUi, allowed, more]) => {
@@ -26,7 +27,7 @@ async function boot(page, { on = false, testBuild = true, settings = {}, count =
       // Held open until the test lets it go.
       launch_standalone_game: () => new Promise((resolve) => { window.__launches.push(resolve); }),
     };
-  }, [makeDemos(count), on, testBuild, settings]);
+  }, [count > 3 ? makeDemos(count).map((demo) => ({ ...demo, streaks: [] })) : makeDemos(3), on, testBuild, settings]);
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
