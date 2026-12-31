@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   canRender, clipStatus, collectClips, demoChoice, isDimmed, jobsByTake, killsWords, NO_RECORDER, passesFilters, renderState, RUN, runState,
-  capturedBefore, countPageClips, isBlenderTake, roomTexts, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
+  capturedBefore, countPageClips, isBlenderTake, isUnderTab, killsLine, MAYBE_TAB, roomTexts, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
 } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
 import { forgetRender, recordRender, videoToLocate } from './take_renders.js';
@@ -33,7 +33,31 @@ describe('the clips of the project', () => {
   it('keep one that was changed here, whatever it is now', () => {
     const plain = streak(1);
     expect(names(collectClips([demo(plain)], {}))).toEqual([]);
-    expect(names(collectClips([demo(plain)], {}, new Set([plain])))).toEqual(['d#1']);
+    expect(names(collectClips([demo(plain)], {}, new Map([[plain, true]])))).toEqual(['d#1']);
+  });
+
+  it('a Maybe with nothing done about it waits under its own tab, out of the numbers', () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 's/take0', ['d#2'], { captured_at: 1 });
+    const maybe = { curation: 'Maybe' };
+    const demos = [demo(
+      streak(1, maybe), streak(2, maybe), streak(3, { ...maybe, selected: true }), streak(4, { ...maybe, status: 'Captured' }), streak(5, { curation: 'Keep' }),
+    )];
+    const clips = collectClips(demos, takeIndex);
+    const under = (tab) => names(clips.filter((clip) => isUnderTab(clip, tab)));
+    expect(under('')).toEqual(['d#2', 'd#3', 'd#4', 'd#5']);
+    expect(under('Pending')).toEqual(['d#2', 'd#3', 'd#5']);
+    expect(under(MAYBE_TAB)).toEqual(['d#1', 'd#2', 'd#3', 'd#4']);
+    expect(countPageClips(demos, takeIndex)).toBe(4);
+  });
+
+  it('one changed here stays under the tab it was under', () => {
+    const [unticked, answered] = [streak(1, { curation: 'Maybe' }), streak(2, { curation: 'Skip' })];
+    const clips = collectClips([demo(unticked, answered)], {}, new Map([[unticked, true], [answered, false]]));
+    const under = (tab) => names(clips.filter((clip) => isUnderTab(clip, tab)));
+    expect(under('')).toEqual(['d#1']);
+    expect(under(MAYBE_TAB)).toEqual(['d#1', 'd#2']);
+    expect(clips.some((clip) => clip.counted)).toBe(false);
   });
 
   it('name their takes, the newest first', () => {
@@ -144,6 +168,12 @@ describe('what a row says of its kills', () => {
     expect(killsWords({ kills: kills.slice(0, 1) }).range).toBe('Kill 1 of 1');
   });
 
+  it('names the kills in a row only for a clip that is cut', () => {
+    expect(killsLine({ kills })).toBe('Garand ×2 · Colt · Unknown');
+    expect(killsLine({ kills, start_index: 1, end_index: 2 })).toBe('Colt · Garand, kills 2–3 of 4');
+    expect(killsLine({ kill_count: 3 })).toBe('3 kills');
+  });
+
   it('says the count alone for a row saved with no kills', () => {
     expect(killsWords({ kill_count: 3 })).toEqual({ range: '3 kills', weapons: '' });
   });
@@ -169,7 +199,7 @@ describe('before a capture', () => {
 describe('the line under the list', () => {
   it('counts the clips, and names the rows that are none', () => {
     expect(S.clipsShown(7, 7, { skipped: 0, left: 0 })).toBe('7 clips');
-    expect(S.clipsShown(4, 7, { skipped: 1, left: 2 })).toBe('4 shown of 7 clips, 1 skipped with a take, 2 you took out just now');
+    expect(S.clipsShown(4, 7, { skipped: 1, left: 2 })).toBe('4 shown of 7 clips · 1 skipped, but already captured · 2 you took out just now');
   });
 });
 
@@ -192,7 +222,9 @@ describe('the list', () => {
 
   it('counts each tab', () => {
     const clips = ['Captured', 'None', undefined, 'Rendered'].map((status) => ({ streak: { status }, counted: true }));
-    expect(tabCounts([...clips, { streak: { status: 'Captured' }, counted: false }])).toEqual({ '': 4, Pending: 2, Captured: 1, Rendered: 1 });
+    const maybes = [{ streak: { curation: 'Maybe' }, counted: false }, { streak: { curation: 'Maybe', status: 'Captured' }, counted: true }];
+    expect(tabCounts([...clips, { streak: { status: 'Captured' }, counted: false }])).toEqual({ '': 4, Pending: 2, Captured: 1, Rendered: 1, maybe: 0 });
+    expect(tabCounts(maybes)).toEqual({ '': 1, Pending: 0, Captured: 1, Rendered: 0, maybe: 2 });
   });
 
   it('sorts, and leaves equal ones in the demos\' order', () => {
@@ -213,9 +245,9 @@ describe('the list', () => {
   });
 
   it('says how many are ticked, and how many of those a filter hides', () => {
-    expect(tickWords({ ticked: 0, total: 14, hidden: 0 })).toBe(S.NONE_TICKED);
-    expect(tickWords({ ticked: 3, total: 14, hidden: 0 })).toBe('3 of 14 ticked');
-    expect(tickWords({ ticked: 3, total: 14, hidden: 1 })).toBe('3 of 14 ticked, 1 hidden');
+    expect(tickWords({ ticked: 0, hidden: 0 })).toBe(S.NONE_TICKED);
+    expect(tickWords({ ticked: 3, hidden: 0 })).toBe('3 ticked');
+    expect(tickWords({ ticked: 3, hidden: 1 })).toBe('3 ticked, 1 hidden');
   });
 });
 

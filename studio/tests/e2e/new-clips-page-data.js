@@ -62,16 +62,29 @@ function takesOf(demos) {
   });
 }
 
-/** The project's file. */
-export function makeProject(demos = makeDemos()) {
-  const takes = takesOf(demos);
+/** Older takes of the clip that has take0003 (new-clips-page.spec.js's): one with two
+ *  videos, the last of them lost, and one whose folder is gone. */
+export function makeOlderTakes(demos = makeDemos()) {
+  const { uid: clip } = takesOf(demos).find(({ key }) => key === 'session_1/take0003');
+  const of = (n, more) => ({ key: `session_0/take${n}`, uid: clip, folder: `H:/captures/session_0/take${n}`, ...more });
+  const settings = (width, height) => ({ width, height, fov: 90, hook: 'bundled', before: 5, after: 1, lines: ['hud_draw 0'], commands: [], hash: 'v1', app_version: '0.3.0' });
+  const render = (at, name) => ({ started_unix_ms: at, stream: 'all', codec: 'prores_422', fps: 120, output_path: `E:/clips/${name}.mov`, output_size_bytes: 1_520_000_000 });
+  return [
+    of('0007', { at: NOW - 12 * DAY_MS, settings: settings(1920, 1080), renders: [render(NOW - 11 * DAY_MS, 'anzio_5k_lost'), render(NOW - 10 * DAY_MS, 'anzio_5k_v2')] }),
+    of('0001', { at: NOW - 20 * DAY_MS, mode: 'frame_sequence', fps: 300 }),
+  ];
+}
+
+/** The project's file. `older` are takes besides each clip's own (makeOlderTakes()). */
+export function makeProject(demos = makeDemos(), older = []) {
+  const takes = [...takesOf(demos), ...older];
   const each = (value) => Object.fromEntries(takes.map((take) => [take.key, value(take)]));
   return JSON.stringify({
     version: '1', demos,
     takeIndex: each((take) => [take.uid]),
-    takeCaptures: each((take) => ({ captured_at: take.at, capture_mode: 'obs', capture_fps: 120, take_folder: take.folder })),
-    takeRenders: Object.fromEntries(takes.filter((take) => take.rendered)
-      .map((take) => [take.key, [{ started_unix_ms: take.at, stream: 'all', codec: 'prores_422', fps: 120, output_path: `E:/clips/${take.key}.mov` }]])),
+    takeCaptures: each((take) => ({ captured_at: take.at, capture_mode: take.mode ?? 'obs', capture_fps: take.fps ?? 120, take_folder: take.folder, settings: take.settings })),
+    takeRenders: Object.fromEntries(takes.filter((take) => take.rendered || take.renders)
+      .map((take) => [take.key, take.renders ?? [{ started_unix_ms: take.at, stream: 'all', codec: 'prores_422', fps: 120, output_path: `E:/clips/${take.key}.mov` }]])),
   });
 }
 
@@ -84,21 +97,23 @@ export const job = (n, more = {}) => ({
 
 /** Boots the shell in the new look with a project open, on its Clips page. `jobs` are the
  *  render list's rows; `gameRuns`: a game may still capture a batch from before;
- *  `settings` and `exportDir` ('' for none) what is set. */
-export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false, settings = {}, exportDir = 'E:/clips' } = {}) {
+ *  `settings` and `exportDir` ('' for none) what is set; `gone` the take folders and
+ *  videos that aren't on the disk. */
+export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false, settings = {}, exportDir = 'E:/clips', gone = [] } = {}) {
   await bootList(page, { demos: [], gameRuns, settings });
-  await page.evaluate(([json, clipFolder]) => {
+  await page.evaluate(([json, clipFolder, lost]) => {
     // The backend's list: a take queued by its folder is in it from then on.
     const list = [];
     Object.assign(window.__mockInvokeHandlers, {
       'plugin:dialog|open': () => 'D:/projects/WSOD.dodstudio',
       load_project_session: () => json,
       files_exist: ({ paths }) => paths.map(() => true),
-      take_capture_states: ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders: [] })),
+      take_capture_states: ({ takeFolders }) => takeFolders.map((folder) => ({ exists: !lost.includes(folder), renders: [] })),
+      take_folder_sizes: ({ takeFolders }) => takeFolders.map((folder) => (lost.includes(folder) ? null : 7.5 * 1024 ** 3)),
       changed_demos: () => [],
       locate_missing_demos: () => [],
       steam_state: () => 'ready',
-      locate_rendered_videos: ({ videos }) => videos.map((video) => video.path),
+      locate_rendered_videos: ({ videos }) => videos.map((video) => (lost.includes(video.path) ? null : video.path)),
       get_render_jobs: () => list,
       queue_render_batch: ({ payload }) => {
         payload.render_directories.forEach((folder) => {
@@ -113,7 +128,7 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
       document.querySelector('#add-render-export-dir-btn').click();
     }
     document.querySelector('#load-project-btn').click();
-  }, [project, exportDir]);
+  }, [project, exportDir, gone]);
   // The offer to scan the project's demos again.
   await page.locator('#themed-confirm-cancel-btn').click();
   if (jobs.length) await sendJobs(page, jobs);

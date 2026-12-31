@@ -7,6 +7,8 @@ import { STRINGS } from './strings.js';
 
 /** The event a Highlight Details card's Try button sends (detail_pane.js). */
 export const TRY_EVENT = 'highlight-try';
+/** Sent when a Watch in Game or a Test Capture starts or ends: isTryBusy() is another. */
+export const TRY_BUSY_EVENT = 'highlight-try-busy';
 
 /** Commands that show only in a recording, not on screen (#2096's finding);
  *  mirrors `native::patch::watch_batch::RECORDING_ONLY_PREFIXES` (a Rust test checks). */

@@ -43,8 +43,11 @@ export function folderList(captures) {
   return captures.map((c) => c.record.take_folder || '');
 }
 
+/** What the capture settings call the mode `id`. */
+export const modeLabel = (id) => MODE_LABELS()[id] || id;
+
 function settingsText(record) {
-  const mode = record.capture_mode ? (MODE_LABELS()[record.capture_mode] || record.capture_mode) : '';
+  const mode = record.capture_mode ? modeLabel(record.capture_mode) : '';
   const fps = record.capture_fps > 0 ? `${record.capture_fps} fps` : '';
   return [mode, fps].filter(Boolean).join(' · ') || STRINGS.CAPTURE_HISTORY.NO_SETTINGS;
 }
@@ -60,13 +63,13 @@ function scheduledText(c) {
 /**
  * The "Captured with" line under a take, `{ text, title }`: the full settings
  * the capture used (part of #1085), short on the line, every command in its
- * tooltip. A record from before they existed says "not recorded" and nothing
+ * tooltip. A record from before they existed says "settings not saved" and nothing
  * else: it is never read as a difference.
  */
 export function capturedWithText(record) {
   const s = record?.settings;
   const H = STRINGS.CAPTURE_HISTORY;
-  if (!s || typeof s !== 'object') return { text: H.capturedWith(H.NOT_RECORDED), title: H.NOT_RECORDED_TITLE };
+  if (!s || typeof s !== 'object') return { text: H.capturedWith(H.NOT_SAVED), title: H.NOT_SAVED_TITLE };
   const lines = Array.isArray(s.lines) ? s.lines : [];
   const commands = Array.isArray(s.commands) ? s.commands : [];
   // The speed the gaps played at: a take from when the setting took up to 16x
@@ -146,15 +149,18 @@ function placeOf(takeKey, attempt, located) {
 
 /** The take's renders, newest first: the attempt's line, the video's path
  *  when it finished and the file is there (or was found again under another
- *  folder), and `missing` when it was moved or deleted and not found. */
+ *  folder), and `missing` when it was moved or deleted and not found. `attempt`
+ *  (its video where it is now) and `sizeText` are the line's parts. */
 function rendersOf(takeKey, entries, located, formatSize) {
   return [...entries].reverse().map((attempt) => {
     if (attempt.outcome !== 'finished') {
-      return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false };
+      return { text: historyLines([attempt], formatSize)[0], videoPath: null, missing: false, attempt, sizeText: '' };
     }
     const place = placeOf(takeKey, attempt, located);
     const shown = { ...attempt, output_path: place.path || attempt.output_path, output_exists: !place.missing };
-    return { text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing };
+    return {
+      text: historyLines([shown], formatSize)[0], videoPath: place.path, missing: place.missing, attempt: shown, sizeText: formatSize(shown.output_size_bytes),
+    };
   });
 }
 
@@ -168,6 +174,8 @@ export function describeCapture(capture, uid, state, { labelOfUid, formatSize, l
   const { takeKey, uids, record, capturedAt } = capture;
   return {
     takeKey,
+    record,
+    capturedAt,
     when: capturedAt ? formatWhen(capturedAt) : STRINGS.CAPTURE_HISTORY.NO_DATE,
     settings: settingsText(record),
     capturedWith: capturedWithText(record),

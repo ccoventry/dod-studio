@@ -31,7 +31,7 @@ import { isDamagedWithNoMap } from './no_map_demos.js';
 import { placesNow } from './place_names.js';
 import { STRINGS } from './strings.js';
 import {
-  TRY_EVENT, watchPayload, testCapturePayload, watchStep, landedTestTake, isTryBusy, setTryBusy, setTryHintSource,
+  TRY_BUSY_EVENT, TRY_EVENT, watchPayload, testCapturePayload, watchStep, landedTestTake, isTryBusy, setTryBusy, setTryHintSource,
 } from './watch_in_game_logic.js';
 
 /** How long the strip keeps a watch's last line. */
@@ -46,6 +46,7 @@ const WATCH_GIVE_UP_MS = 250000;
 function setBusy(value) {
   setTryBusy(value);
   document.querySelectorAll('.streak-try-btn').forEach((b) => { b.disabled = value; });
+  document.dispatchEvent(new Event(TRY_BUSY_EVENT));
 }
 
 /**

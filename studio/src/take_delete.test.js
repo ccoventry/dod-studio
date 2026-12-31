@@ -67,8 +67,9 @@ describe('the confirm', () => {
     expect(c.footer).toBe('The space comes back when the Recycle Bin is emptied. The render history stays.');
   });
 
-  it('says first what the caller wants known', () => {
+  it('says what the caller wants known, after the renders that go', () => {
     expect(confirmContent(sizes, fmt, 0, ['One.', 'Two.']).footer).toMatch(/^One\. Two\. The space comes back/);
+    expect(confirmContent(sizes, fmt, 3, ['One.']).footer).toMatch(/^3 queued renders are removed from the queue\. One\. The space comes back/);
   });
 
   it('says when queued renders leave the queue', () => {

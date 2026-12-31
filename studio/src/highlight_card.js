@@ -25,7 +25,7 @@ function pickHtml({ rowNum, streakIdx, streak, skipped, tickTitle }) {
 }
 
 /** Keep, Maybe or Skip, drawn in the mark's own colour. */
-export function reviewSelectHtml(streak) {
+function reviewSelectHtml(streak) {
   const H = STRINGS.HIGHLIGHTS;
   const options = [
     ['', H.CURATION_UNREVIEWED],

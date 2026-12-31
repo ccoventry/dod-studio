@@ -4,7 +4,7 @@
 // doing, and the one thing the row's button does next.
 
 import {
-  canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
+  canRender, clipStatus, isBlenderTake, isDimmed, killsLine, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
 import { changedSinceCapture } from './captured_range.js';
@@ -15,6 +15,7 @@ import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
 import { partialTakeMark } from './partial_take.js';
 import { stopsShortMark } from './stops_short.js';
+import { dayText } from './time_format.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -24,28 +25,32 @@ const B = STRINGS.CLIPS_BATCH;
 export const CLIP_ACTION = { RENDER: 'render', CANCEL: 'cancel', VIDEO: 'video' };
 
 /** The row's one button, or null for a clip with nothing to do but be captured. */
-function mainAction({ state, take, video, status }) {
+function mainAction({ state, take, video, status, renderTitle }) {
   // Off until its render is there to cancel.
   if (state?.kind === 'starting') return { id: CLIP_ACTION.RENDER, label: S.RENDER, off: true };
   if (state?.kind === 'rendering' || state?.kind === 'queued') return { id: CLIP_ACTION.CANCEL, label: S.CANCEL_RENDER };
-  if (state?.kind === 'failed' && take) return { id: CLIP_ACTION.RENDER, label: S.RENDER_AGAIN };
+  if (state?.kind === 'failed' && take) return { id: CLIP_ACTION.RENDER, label: S.RENDER_AGAIN, title: renderTitle };
   if (video && status === HIGHLIGHT_STATUS.RENDERED) return { id: CLIP_ACTION.VIDEO, label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE };
-  if (take && status === HIGHLIGHT_STATUS.CAPTURED) return { id: CLIP_ACTION.RENDER, label: S.RENDER };
+  if (take && status === HIGHLIGHT_STATUS.CAPTURED) return { id: CLIP_ACTION.RENDER, label: S.RENDER, title: renderTitle };
   return null;
 }
 
-/** The line under the status: the render at work, else the newest take. `live`: its
- *  text changes many times a second, and nothing else in the row with it. */
-function stateLine({ state, keys, takeIndex }) {
+/** The line under the status: what the render is doing, or null. `live`: its text changes
+ *  many times a second, and nothing else in the row with it. */
+function stateLine(state) {
   if (state?.kind === 'starting') return { text: S.STARTING };
   if (state?.kind === 'rendering') return { text: S.rendering(state.percent), live: true };
   if (state?.kind === 'queued') return { text: S.WAITING };
-  if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
+  return state?.kind === 'failed' ? { text: S.RENDER_FAILED, problem: true } : null;
+}
+
+/** When its newest take was captured, `{ text, title }` with the time and the take's name
+ *  in the tooltip, or null. A take from before that was kept has only its name to say. */
+function captureDay(keys, takeIndex) {
   if (!keys.length) return null;
   const at = capturedAtOf(takeIndex, keys[0]);
   const name = keys[0].split('/').pop();
-  // The day in the row, and the time too where the row is pointed at.
-  return at ? { text: S.takeOf(name, formatWhen(at).split(' ')[0]), title: formatWhen(at) } : { text: name };
+  return at ? { text: dayText(at, new Date()), title: S.capturedAt(name, formatWhen(at)) } : { text: name, title: '' };
 }
 
 /** What is wrong with the newest take, `[{ label, title }]`: the Render tab's own marks,
@@ -106,25 +111,30 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : renderState(jobs, running);
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
+  // Which one its Render takes, once that isn't plain.
+  const renderTitle = take && keys.length > 1 ? S.rendersTake(take.key.split('/').pop(), take.key === keys[0]) : '';
   const place = placeInBatch(spot, status);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';
   return {
     name: clip.name,
     kills: Number(streak.kill_count) || 0,
-    about: [clip.player, clip.mapName, maybe || skipped].filter(Boolean).join(' · '),
+    about: [clip.player, clip.mapName, clip.time, maybe || skipped].filter(Boolean).join(' · '),
     note: String(streak.notes || '').trim(),
     demoName: demo.name || demo.path,
-    demoMissing: !!demo.missing,
-    time: clip.time,
-    ...killsWords(streak),
+    weapons: killsLine(streak),
     status,
     place,
     byHand: !place && streak.statusByHand === true,
-    line: place ? place.line ?? null : stateLine({ state, keys, takeIndex }),
-    problems: place ? [] : [...changedSince(streak), ...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)],
+    line: place ? place.line ?? null : stateLine(state),
+    day: place ? null : captureDay(keys, takeIndex),
+    problems: [
+      ...(demo.missing ? [{ label: S.DEMO_MISSING, title: demo.path }] : []),
+      ...(place ? [] : [...changedSince(streak), ...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)]),
+    ],
     // A clip in the batch has nothing to do but wait for it.
-    action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
+    action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status, renderTitle }),
+    renderTitle,
     renderable: canRender({ streak, take, state, forBlender }),
     renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, keys, forBlender }),
     needsScan: !take && keys.length > 0,

@@ -145,11 +145,11 @@ test('the section list goes to a section and marks the one being read', async ({
 test('Studio\'s own jumps to a setting land on it, from any page', async ({ page }) => {
   await openSettings(page, { demos: 1 });
   await line(page, 'clips').click();
-  // The line over Start Capture Batch: each part opens its setting.
-  await page.locator('#capture-summary-strip [data-part="mode"]').click();
+  // The line under the clips says how they are captured, and Change opens where that is set.
+  await page.locator('.clips-capture-line').getByRole('button', { name: 'Change' }).click();
   await expect(title(page)).toHaveText('Settings');
-  await expect(page.locator('#config-capture-mode')).toBeFocused();
-  await expect(page.locator('#config-capture-mode')).toBeInViewport();
+  await expect(page.locator('#config-res-width')).toBeFocused();
+  await expect(page.locator('#config-res-width')).toBeInViewport();
   await expect(section(page, 'picture').locator('.page-card-head')).toBeInViewport({ ratio: 1 });
 });
 

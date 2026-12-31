@@ -2,7 +2,7 @@
 //
 // A highlight card's capture history (#439): a ▸ on the card that opens
 // a list of every capture of the highlight, newest first, with its settings,
-// whether its take is still on disk, the highlights it was recorded with, and
+// whether its take is still on disk, the highlights it was captured with, and
 // the renders of that take, including the videos the project recorded for a
 // take since deleted (#1264). The lines come from capture_history_logic.js;
 // this draws them and asks the disk about the takes (takeCaptureStates) and
@@ -49,7 +49,7 @@ function takeCell(line, reveal) {
   return cell;
 }
 
-function lineElement(line, reveal, videoLabel) {
+function lineElement(line, reveal) {
   const row = el('div', null, { className: 'capture-history-line' });
   row.dataset.takeKey = line.takeKey;
   row.dataset.takeStatus = line.status;
@@ -73,22 +73,28 @@ function lineElement(line, reveal, videoLabel) {
       item.dataset.videoMissing = 'true';
       item.style.opacity = GONE_OPACITY;
     }
-    if (render.videoPath) item.append(revealButton(videoLabel, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
+    if (render.videoPath) item.append(revealButton(STRINGS.CAPTURE_HISTORY.OPEN_VIDEO, STRINGS.CAPTURE_HISTORY.OPEN_VIDEO_TITLE, render.videoPath, reveal));
     renders.append(item);
   });
   row.append(renders);
   return row;
 }
 
+/** Highlight Details' list: a line per take, with its renders under it. */
+const linesDrawer = (reveal) => (list, lines) =>
+  list.replaceChildren(...lines.map((line) => lineElement(line, reveal)));
+
 /**
  * `getTakeIndex()` is the project's take index and `getDemos()` the queue (to
  * name the highlights a take is shared with). `fetchStates(folders)` is
  * `takeCaptureStates`, `locateVideos(videos)` is `locateRenderedVideos` and
- * `reveal(path)` is `revealInExplorer`. `videoLabel` is what a video's button says.
+ * `reveal(path)` is `revealInExplorer`. `drawLines(list, lines)` puts
+ * describeCapture()'s lines into the list's element, each time anew.
  */
-export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal, videoLabel = STRINGS.CAPTURE_HISTORY.OPEN_VIDEO }) {
+export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, locateVideos, reveal, drawLines = linesDrawer(reveal) }) {
   // Highlights whose list is open, kept across the pane's re-renders, and the
-  // last answers from the disk so a re-render shows them while it asks again.
+  // last answers from the disk (a take's by its key) so a re-render shows them while
+  // it asks again.
   const open = new Set();
   const lastStates = new Map();
   const lastLocated = new Map();
@@ -105,8 +111,7 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
   function draw(list, uid, captures, states, located) {
     const label = labelOfUid();
     const context = { labelOfUid: label, formatSize, located: located || new Map() };
-    list.replaceChildren(...captures.map((capture, i) =>
-      lineElement(describeCapture(capture, uid, states?.[i], context), reveal, videoLabel)));
+    drawLines(list, captures.map((capture, i) => describeCapture(capture, uid, states?.[i], context)));
   }
 
   /** Where each finished video of the list is now: its key -> current path or
@@ -120,14 +125,15 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
   }
 
   async function fill(list, uid, captures) {
-    draw(list, uid, captures, lastStates.get(uid), lastLocated.get(uid));
+    draw(list, uid, captures, captures.map(({ takeKey }) => lastStates.get(takeKey)), lastLocated.get(uid));
     const answer = await fetchStates(folderList(captures));
     // null = the check failed; each line says so rather than staying "checking".
     const states = answer ? answer.map((state, i) => (captures[i].record.take_folder ? state : undefined)) : captures.map(() => null);
-    lastStates.set(uid, states);
+    captures.forEach(({ takeKey }, i) => lastStates.set(takeKey, states[i]));
     const located = await locate(captures, states);
     lastLocated.set(uid, located);
-    if (list.isConnected) draw(list, uid, captures, states, located);
+    // Out of the page too: an open clip that was closed meanwhile is shown again as it is.
+    draw(list, uid, captures, states, located);
   }
 
   function showList(card, uid, captures) {

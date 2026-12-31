@@ -9,6 +9,9 @@ import { placesNow } from './place_names.js';
 
 let getSetup = () => null;
 
+/** The live capture setup, `summaryParts`' input; null before initCaptureSummary(). */
+export const captureSetup = () => getSetup();
+
 /** Opens Configuration on `tab` and focuses `field` there. */
 export function openSetting(tab, field) {
   setCaptureDetailSubtab('configuration');

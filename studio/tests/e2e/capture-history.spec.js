@@ -38,8 +38,8 @@ test.describe('Highlight Details capture history', () => {
     await expect(gone.getByRole('button', { name: 'Open Folder' })).toHaveCount(0);
 
     const old = lines(page).nth(2);
-    await expect(old).toContainText('Captured earlier (date not recorded)');
-    await expect(old).toContainText('folder not recorded');
+    await expect(old).toContainText('Captured earlier (date not saved)');
+    await expect(old).toContainText('folder not saved');
   });
 
   test('the arrow tells a screen reader whether the list is open (part of #2273)', async ({ page }) => {
@@ -67,14 +67,14 @@ test.describe('Highlight Details capture history', () => {
     expect(new Set(outside)).toEqual(new Set(['1']));
   });
 
-  test('each take says what it was captured with; one from before that says not recorded', async ({ page }) => {
+  test('each take says what it was captured with; one from before that says its settings were not saved', async ({ page }) => {
     await gotoHarness(page);
     await toggles(page).first().click();
     const settingsOf = (i) => lines(page).nth(i).locator('.capture-history-settings');
     await expect(settingsOf(0)).toHaveText('Captured with: 1920×1080 · FOV 90 · Half-Life - POST-Anniversary for Movies · hook bundled · 5 s before, 1 s after · 1 Initial Command, 0 Scheduled');
     await expect(settingsOf(0)).toHaveAttribute('title', /mirv_fov 90[\s\S]*Settings hash v1-0123456789abcdef/);
-    await expect(settingsOf(1)).toHaveText('Captured with: not recorded');
-    await expect(settingsOf(2)).toHaveText('Captured with: not recorded');
+    await expect(settingsOf(1)).toHaveText('Captured with: settings not saved');
+    await expect(settingsOf(2)).toHaveText('Captured with: settings not saved');
   });
 
   test('the renders of a take sit under it, with a button only for a video that is there', async ({ page }) => {

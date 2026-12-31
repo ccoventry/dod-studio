@@ -5486,6 +5486,13 @@ button.setup-skip:hover:not(:disabled) {
   color: var(--text-faint);
 }
 
+.context-menu-heading {
+  padding: 8px 10px 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: default;
+}
+
 .context-menu-separator {
   height: 1px;
   margin: 4px 2px;

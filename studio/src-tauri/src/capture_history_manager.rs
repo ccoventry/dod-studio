@@ -8,6 +8,7 @@ use crate::render_manager::{HistoryEntry, history_for};
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use native::hlcr::render_locate::{RecordedVideo, locate_videos};
+use native::hlcr::take_delete::size_on_disk;
 use native::log_markdown;
 use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
@@ -46,6 +47,22 @@ pub fn take_capture_states(take_folders: Vec<String>) -> Vec<TakeCaptureState> {
         .iter()
         .map(|f| state_of(f, &mut cloud))
         .collect()
+}
+
+/// What each take folder takes up on disk, in order; `None` for one that isn't
+/// there. Asked for a clip's older takes only while it is open: a take of
+/// thousands of frames is a walk of them all.
+#[tauri::command]
+pub async fn take_folder_sizes(take_folders: Vec<String>) -> Result<Vec<Option<u64>>, String> {
+    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+        take_folders.iter().map(|f| size_of(f)).collect()
+    }))
+    .await
+}
+
+fn size_of(take_folder: &str) -> Option<u64> {
+    let folder = Path::new(take_folder);
+    (!take_folder.is_empty() && folder.is_dir()).then(|| size_on_disk(folder))
 }
 
 /// Where each rendered video the project recorded is now (#1264), in order:
@@ -99,8 +116,13 @@ mod tests {
     fn a_folder_that_is_there_exists_even_without_history() {
         let dir = std::env::temp_dir().join("dod_capture_history_state_test");
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("frame.bmp"), [0; 7]).unwrap();
         let state = state_of(&dir.to_string_lossy(), &mut CloudCheck::new());
+        let size = size_of(&dir.to_string_lossy());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(state.exists && state.renders.is_empty());
+        assert_eq!(size, Some(7));
+        assert_eq!(size_of(&dir.to_string_lossy()), None);
+        assert_eq!(size_of(""), None);
     }
 }

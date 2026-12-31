@@ -45,6 +45,11 @@ export function formatWhen(unixMs) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** What an attempt that made no video came to, in a word. */
+export function outcomeText(h, currentAttempt = null) {
+  const key = outcomeOf(h, currentAttempt);
+  return STRINGS.RENDER.HISTORY_OUTCOME[key] || key;
+}
 
 /**
  * One line per attempt, newest first: when, settings, and what came of it.
@@ -62,8 +67,7 @@ export function historyLines(history, formatSize, currentAttempt = null) {
         : STRINGS.RENDER.historyFileNotFound(fileNameOf(h.output_path));
       if (h.stops_short) result += `, ${STRINGS.RENDER.historyStopsShort(h.stops_short)}`;
     } else {
-      const key = outcomeOf(h, currentAttempt);
-      const outcome = STRINGS.RENDER.HISTORY_OUTCOME[key] || key;
+      const outcome = outcomeText(h, currentAttempt);
       result = h.error ? `${outcome}: ${h.error}` : outcome;
     }
     return `${formatWhen(h.started_unix_ms)} · ${settings} · ${result}`;

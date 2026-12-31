@@ -1,10 +1,10 @@
 // clips_tick_bar.js
-// The bar over the new look's clip list: the box that ticks every clip shown, how many
-// are ticked, the room their capture needs, then ticking by status, deleting the ticked
-// clips' takes and unticking them all. A tick is the highlight's own for the next batch,
-// the one Highlight Details shows, so a project keeps it.
+// The bar at the top of the new look's clip list: the box that ticks every clip shown and
+// the arrow that ticks them by status, how many are ticked, and once some are, the room
+// their capture needs, deleting their takes and unticking them all. A tick is the
+// highlight's own for the next batch, the one Highlight Details shows, so a project keeps it.
 
-import { button, el, find } from './shell_nodes.js';
+import { button, DOWN_ICON, el, find, icon } from './shell_nodes.js';
 import { deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
 import { clipStatus, roomTexts, takeFolderOf, tickWords } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
@@ -22,6 +22,8 @@ const UNDO_TOAST_MS = 8000;
 
 /** Capture's own two readouts, which this bar shows instead of the bottom one. */
 const ROOM = ['#footer-required-space', '#export-pool-free-indicator'];
+/** What capture_pane.js paints the first with when it doesn't fit. */
+const TOO_LITTLE = 'var(--danger)';
 
 /**
  * @param {HTMLElement} parent
@@ -42,11 +44,15 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   const words = el('span', 'clips-tick-words');
   words.setAttribute('aria-live', 'polite');
   const room = el('span', 'clips-room');
-  const byStatus = button('clips-control', S.TICK_MENU, { title: S.TICK_MENU_LABEL, onClick: openTickMenu });
+  const byStatus = button('clip-icon-btn clips-tick-more', undefined, { title: S.TICK_MENU_LABEL, onClick: openTickMenu });
+  byStatus.setAttribute('aria-label', S.TICK_MENU_LABEL);
+  byStatus.append(icon(DOWN_ICON));
   byStatus.setAttribute('aria-haspopup', 'menu');
-  const remove = button('clips-control', S.DELETE_TAKES, { onClick: deleteTicked });
-  const none = button('clips-control', S.UNTICK_ALL, { title: S.UNTICK_ALL_TITLE, onClick: untickAll });
-  bar.append(all, words, room, byStatus, remove, none);
+  const remove = button('clips-text-btn', S.DELETE_TAKES, { onClick: deleteTicked });
+  const none = button('clips-text-btn', S.UNTICK_ALL, { title: S.UNTICK_ALL_TITLE, onClick: untickAll });
+  const forTicked = el('div', 'clips-for-ticked');
+  forTicked.append(room, remove, none);
+  bar.append(all, byStatus, words, forTicked);
   parent.append(bar);
 
   // Those a Tick all may tick: not a skipped one, nor one another copy stands for.
@@ -62,6 +68,8 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   function untickAll() {
     const unticked = source.ticked();
     setTicks(unticked, false);
+    // The button goes with the ticks.
+    all.focus({ preventScroll: true });
     logFrontendEvent(S.untickLog(unticked.length));
     showToast(S.unticked(unticked.length), 'info', UNDO_TOAST_MS, {
       action: {
@@ -132,8 +140,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
     const readouts = ROOM.map(find);
     const texts = roomTexts(...readouts.map((from) => from.textContent));
     room.replaceChildren(...readouts.map((from, i) => {
-      const line = el('span', '', texts[i]);
-      line.style.color = from.style.color;
+      const line = el('span', from.style.color === TOO_LITTLE ? 'clip-problem' : '', texts[i]);
       line.title = from.title;
       return line;
     }));
@@ -144,7 +151,6 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   drawRoom();
 
   function refresh() {
-    const total = source.all().filter((clip) => clip.counted).length;
     const ticked = source.ticked();
     const shown = new Set(getShown());
     const open = free([...shown]);
@@ -152,9 +158,8 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
     all.checked = tickedShown > 0 && tickedShown === open.length;
     all.indeterminate = tickedShown > 0 && tickedShown < open.length;
     all.disabled = !open.length;
-    words.textContent = tickWords({ ticked: ticked.length, total, hidden: ticked.filter((clip) => !shown.has(clip)).length });
-    none.disabled = !ticked.length;
-    room.hidden = !ticked.length;
+    words.textContent = tickWords({ ticked: ticked.length, hidden: ticked.filter((clip) => !shown.has(clip)).length });
+    forTicked.hidden = !ticked.length;
     const { folders, rendering } = toDelete();
     remove.disabled = !folders.length;
     remove.title = remove.disabled ? whyNoDelete(ticked, rendering) : S.DELETE_TAKES_TITLE;

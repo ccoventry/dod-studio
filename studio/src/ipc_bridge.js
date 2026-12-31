@@ -1287,6 +1287,16 @@ export async function takeCaptureStates(takeFolders) {
     });
 }
 
+/** What each take folder takes up on the disk, in bytes and in order, null for one that
+ *  isn't there. Resolves to null when the look failed. */
+export async function takeFolderSizes(takeFolders) {
+  return invoke("take_folder_sizes", { takeFolders })
+    .catch((err) => {
+      console.error("IPC Execution Error (take_folder_sizes):", err);
+      return null;
+    });
+}
+
 /** Where each of the project's rendered `videos` (`videoToLocate`) is now (#1264),
  *  in order: its own path, the file of its name in a render export folder that is
  *  it, or null when missing. Resolves to null when the lookup failed. */

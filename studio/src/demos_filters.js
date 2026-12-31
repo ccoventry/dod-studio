@@ -7,6 +7,7 @@
 // themselves; the others press today's tick boxes, which stay in the page, hidden.
 
 import { borrow, button, el, find, panelOf } from './shell_nodes.js';
+import { buildOnRow } from './filters_on_row.js';
 import { KILLS_FILTER } from './queue_filters.js';
 import { offerNewLookSorts, SORT_BY } from './queue_sort_by.js';
 import { setKillsFilter } from './master_pane.js';
@@ -143,40 +144,6 @@ function buildPanel({ filters, player, filtersOn, onChange, undo }) {
   return { panel, done, refresh };
 }
 
-/** The line of the filters that are on; pressing one takes it off, then `onRemove()`. */
-function buildOnRow(onRemove) {
-  const row = el('div', 'demos-filters-on');
-  row.setAttribute('role', 'group');
-  row.setAttribute('aria-label', S.FILTERS_ON_LABEL);
-  // The labels it shows now.
-  let shown = '';
-
-  function word({ label, clear }) {
-    const node = button('demos-filter-on', '', {
-      onClick: () => {
-        clear();
-        onRemove();
-      },
-    });
-    node.setAttribute('aria-label', S.removeFilter(label));
-    // One line, however many names a player used: the rest is in the tooltip.
-    node.title = label;
-    const cross = el('span', 'demos-filter-x', '×');
-    cross.setAttribute('aria-hidden', 'true');
-    node.append(el('span', 'demos-filter-text', label), cross);
-    return node;
-  }
-
-  function refresh(on) {
-    row.hidden = on.length === 0;
-    // Left alone while the same filters are on, so a redraw takes no focus.
-    const labels = on.map((f) => f.label).join('\n');
-    if (labels !== shown) row.replaceChildren(...on.map(word));
-    shown = labels;
-  }
-  return { row, refresh };
-}
-
 /**
  * Builds the rows into `parent`, which is in the page. `undo` collects what puts today's controls back.
  * @returns {{ refresh: () => void }}  refresh() after each draw of the list.
@@ -206,10 +173,14 @@ export function buildDemosFilters(parent, undo) {
     open(false);
     toggle.focus();
   });
-  const { row: onRow, refresh: refreshOnRow } = buildOnRow(() => {
-    refresh();
-    // Its word is gone, and the focus with it.
-    toggle.focus();
+  const { row: onRow, refresh: refreshOnRow } = buildOnRow({
+    label: S.FILTERS_ON_LABEL,
+    removeLabel: S.removeFilter,
+    onRemove: () => {
+      refresh();
+      // Its word is gone, and the focus with it.
+      toggle.focus();
+    },
   });
   area.append(panel, onRow);
 

@@ -213,7 +213,11 @@ test('the arrow opens its kills, which of them to clip, and the note, where they
   await arrow(line).click();
   await expect(line.locator('.highlights-open')).toHaveCount(0);
   await expect(line.locator('.highlights-note')).toHaveText('Across the bridge');
-  // A press on the words opens it too, and one on the note goes to its box.
+  // A press anywhere on the line opens it too, and one on the note goes to its box.
+  await line.locator('.highlights-badge').click();
+  await expect(line.locator('.highlights-open')).toHaveCount(1);
+  await line.locator('.highlights-line').click({ position: { x: 4, y: 4 } });
+  await expect(line.locator('.highlights-open')).toHaveCount(0);
   await line.locator('.highlights-note').click();
   await expect(note).toBeFocused();
   await expect(note).toHaveValue('Across the bridge');
@@ -224,6 +228,31 @@ test('the arrow opens its kills, which of them to clip, and the note, where they
   await openDemo(page, NAMES.HLTV);
   await openDemo(page, NAMES.AVALANCHE);
   await expect(page.locator('.highlights-open')).toHaveCount(1);
+});
+
+test('what can be pressed on a line does not open it, nor does selecting its words', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(4);
+  await mark(line, 'Keep').click();
+  const words = await line.locator('.highlights-weapons').boundingBox();
+  await page.mouse.move(words.x + 1, words.y + words.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(words.x + 40, words.y + words.height / 2, { steps: 5 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => String(window.getSelection()))).toMatch(/\w/);
+  await expect(line.locator('.highlights-open')).toHaveCount(0);
+  await expect(line.locator('.highlights-line')).toHaveCSS('cursor', 'pointer');
+});
+
+test('the hint over the highlights is there until the first was opened, and never again', async ({ page }) => {
+  await bootSide(page);
+  const hint = page.locator('.highlights-open-hint');
+  await expect(hint).toHaveText('Click a highlight to see more');
+  await expect(hint).toBeVisible();
+  await lines(page).nth(0).locator('.highlights-time').click();
+  await expect(hint).toBeHidden();
+  await openDemo(page, NAMES.HLTV);
+  await expect(hint).toBeHidden();
 });
 
 // The take keeps the kills it was captured with, so the line says that it isn't up to date.
@@ -296,8 +325,16 @@ test('a Keep or a Maybe is a clip at once, and the way to it opens the Clips pag
   await arrow(line).click();
   await line.getByRole('button', { name: 'Open in Clips' }).click();
   await onClips(page);
-  await expect(page.locator('.clip-item')).toHaveCount(5);
+  // The Maybe with nothing done about it is under a tab of its own.
+  await expect(page.locator('.clip-item')).toHaveCount(4);
   await expect(page.locator('.clip-item.clip-is-open')).toContainText('Garand ×2');
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await arrow(lines(page).nth(2)).click();
+  await lines(page).nth(2).getByRole('button', { name: 'Open in Clips' }).click();
+  await onClips(page);
+  await expect(page.locator('.clips-tab-maybe')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.clip-item')).toHaveCount(1);
+  await expect(page.locator('.clip-item.clip-is-open')).toContainText('MP40 ×3');
   // A captured one's word goes there too.
   await page.locator('.shell-item[data-page="demos"]').click();
   await lines(page).nth(1).getByRole('button', { name: 'Captured' }).click();
@@ -585,7 +622,7 @@ test('another demo opens at its top, from the list and from a clip', async ({ pa
   await openDemo(page, NAMES.AVALANCHE);
   await scroll();
   await page.locator('.shell-item[data-page="clips"]').click();
-  await openMenu(page.locator('.clip-item').filter({ hasText: name }).first());
+  await openMenu(page.locator('.clip-item').filter({ has: page.locator(`.clip-name[title="${name}"]`) }).first());
   await page.locator('.context-menu-item').filter({ hasText: 'Show in Demos' }).click();
   await expect(side(page).locator('.highlights-title')).toHaveText(name);
   await expect.poll(scrolled).toBe(0);
@@ -603,7 +640,7 @@ test('the page keeps room for its bottom line as the window grows', async ({ pag
   await expect.poll(async () => { const [kept, now] = await heights(); return kept === now; }).toBe(true);
 });
 
-test('a clip opened from Demos stands under the column names of a long list', async ({ page }) => {
+test('a clip opened from Demos stands at the top of a long list, under its tick bar', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   await bootSide(page, { demos: [longDemo(4, { curation: 'Keep' })] });
   const line = lines(page).nth(10);
@@ -611,11 +648,11 @@ test('a clip opened from Demos stands under the column names of a long list', as
   await line.getByRole('button', { name: 'Open in Clips' }).click();
   await onClips(page);
   const open = page.locator('.clip-is-open');
-  await expect(open.locator('.clip-open')).toBeFocused();
-  const names = await page.locator('.clips-columns').evaluate((n) => n.getBoundingClientRect().bottom);
+  await expect(open.locator('.clip-arrow')).toBeFocused();
+  const bar = await page.locator('.clips-tick-bar').evaluate((n) => n.getBoundingClientRect().bottom);
   const top = await open.evaluate((n) => n.getBoundingClientRect().top);
-  expect(top).toBeGreaterThanOrEqual(names);
-  expect(top).toBeLessThan(names + 20);
+  expect(top).toBeGreaterThanOrEqual(bar - 1);
+  expect(top).toBeLessThan(bar + 20);
 });
 
 test('Use on both answers for the copy that is there now, after a rescan of its demo too', async ({ page }) => {
@@ -659,7 +696,7 @@ test('an HLTV demo\'s lines name their player, and the Player box shows one\'s',
   await box.focus();
   // The game's word on another demo draws this one again too, and the box keeps the focus.
   await answer(page, { n: 4, verdict: 'yes' });
-  await expect(page.locator('.shell-item[data-page="clips"] .shell-item-count')).toHaveText('6');
+  await expect(page.locator('.shell-item[data-page="clips"] .shell-item-count')).toHaveText('5');
   await expect(box).toBeFocused();
   await box.selectOption(PLAYERS[0]);
   await expect(lines(page)).toHaveCount(1);
@@ -834,7 +871,7 @@ test('the page has no batch bar or last batch: a running one is said, with the w
   await foot(page).getByRole('button', { name: 'Open Clips' }).click();
   await onClips(page);
   // The batch's clips can be of any demo.
-  await expect(page.locator('.clip-item')).toHaveCount(5);
+  await expect(page.locator('.clip-item')).toHaveCount(4);
 });
 
 test('a running batch is said with no demo open too', async ({ page }) => {

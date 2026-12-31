@@ -102,7 +102,7 @@ function inNewLook(text) {
     .replace(`> ${HOOKS_DLL}`, `> ${ROWS.hookDll.label}`)
     .replace("Output Format's own", `${SECTIONS.picture.title}'s own`)
     .replace(/\bin Render tab\b/g, `in ${CLIPS}`)
-    // What is in it (its rows, Retry, Start Render Batch) is behind that page's own link.
+    // What is in it (its rows, Retry, Start Render Batch) is behind a line of that page's ⋯ menu.
     .replace(/\bin the Render tab(?:'s list)?\b/g, `in the ${CLIPS} page's ${RENDER_LIST}`)
     .replace(/\bthe Render tab\b/g, `the ${CLIPS} page`);
 }

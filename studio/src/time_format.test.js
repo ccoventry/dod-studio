@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clockFloor, clockRound, clockLong, durationText, durationTextMs } from './time_format.js';
+import { clockFloor, clockRound, clockLong, dayText, dayTimeText, durationText, durationTextMs } from './time_format.js';
 
 describe('clockFloor', () => {
   it('pads seconds and rounds down', () => {
@@ -69,4 +69,11 @@ describe('durationText (#880)', () => {
     expect(durationTextMs(65_000)).toBe('1 min 5 s');
     expect(durationTextMs(undefined)).toBe('0.0 s');
   });
+});
+
+it('a day has its year only when it is another than now\'s, and its time after it', () => {
+  const now = new Date(2026, 11, 30);
+  expect(dayText(new Date(2026, 11, 3, 14, 5).getTime(), now)).toBe('Dec 3');
+  expect(dayText(new Date(2025, 11, 3).getTime(), now)).toBe('Dec 3, 2025');
+  expect(dayTimeText(new Date(2026, 11, 3, 9, 5).getTime(), now)).toBe('Dec 3, 09:05');
 });

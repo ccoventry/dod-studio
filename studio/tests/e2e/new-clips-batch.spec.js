@@ -389,7 +389,7 @@ test('another project does not get the last one\'s batch, or a list cut down to 
     document.querySelector('#load-project-btn').click();
   }, other);
   await page.locator('#unsaved-changes-discard-btn').click();
-  await expect(page.locator('.clip-item').first()).toContainText('another.dem');
+  await expect(page.locator('.clip-item .clip-name').first()).toHaveAttribute('title', 'another.dem');
   await expect(strip(page)).toBeHidden();
   await expect(page.locator('.clip-item')).toHaveCount(2);
 });

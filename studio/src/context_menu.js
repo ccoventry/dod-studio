@@ -132,8 +132,9 @@ export function createContextMenu({ doc = document } = {}) {
    * Shows a menu at `at` (`{ x, y }` in window pixels).
    * @param {object} spec
    * @param {{x:number,y:number}} spec.at
-   * @param {Array} spec.items  `{ label, onSelect, disabled?, title?, danger? }`
-   *   or `{ separator: true }`; see normalizeItems and itemState.
+   * @param {Array} spec.items  `{ label, onSelect, disabled?, title?, danger? }`,
+   *   `{ separator: true }`, or `{ heading }` over the ones after it, up to the next
+   *   heading or separator; see normalizeItems and itemState.
    * @param {string} [spec.label]  accessible name of the menu
    * @param {boolean} [spec.focusFirst]  start on the first choosable item (a keyboard open)
    * @param {Function} [spec.onClose]  called once when it goes away
@@ -151,8 +152,24 @@ export function createContextMenu({ doc = document } = {}) {
     if (label) menuEl.setAttribute('aria-label', label);
     menuEl.tabIndex = -1;
     rows = [];
+    // What the next item goes into: the menu, or the group of the last heading.
+    let into = menuEl;
     for (const item of list) {
+      if (item.heading) {
+        into = doc.createElement('div');
+        into.setAttribute('role', 'group');
+        into.setAttribute('aria-label', item.heading);
+        const heading = doc.createElement('div');
+        heading.className = 'context-menu-heading';
+        // The group's name says it.
+        heading.setAttribute('aria-hidden', 'true');
+        heading.textContent = item.heading;
+        into.appendChild(heading);
+        menuEl.appendChild(into);
+        continue;
+      }
       if (item.separator) {
+        into = menuEl;
         const sep = doc.createElement('div');
         sep.className = 'context-menu-separator';
         sep.setAttribute('role', 'separator');
@@ -176,7 +193,7 @@ export function createContextMenu({ doc = document } = {}) {
         el.addEventListener('click', () => choose(idx));
         rows.push({ item, el });
       }
-      menuEl.appendChild(el);
+      into.appendChild(el);
     }
     // rows holds only the choosable items, so a dimmed one is in the DOM but
     // never in the keyboard order.

@@ -1,6 +1,6 @@
 // mark_words.js
-// The Review mark as the new look shows it (highlight_line.js): Keep, Maybe and Skip as
-// three words on the line, one press each, and a press on the chosen one clears it.
+// The Review mark as the new look shows it (highlight_line.js, clip_details.js): Keep, Maybe
+// and Skip as three words, one press each, and a press on the chosen one clears it.
 
 import { button, el } from './shell_nodes.js';
 import { REVIEW_COLORS } from './status_colors.js';

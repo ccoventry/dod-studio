@@ -6,7 +6,7 @@
 import { clipNameFor } from './clip_name.js';
 import { getClipNameTemplate } from './clip_name_ui.js';
 import { clipView } from './clip_view.js';
-import { collectClips, jobsByTake, NO_RECORDER } from './clips_page_logic.js';
+import { collectClips, jobsByTake, NO_RECORDER, renderState } from './clips_page_logic.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { queueRecorderOf } from './master_pane.js';
 import { isRenderBatchRunning, isTakeStarting, renderJobs } from './render_pane.js';
@@ -40,8 +40,8 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
   // read once per readRenders(), as every draw asks for each clip's.
   let jobRows = new Map();
   let views = new Map();
-  // Highlights that stay listed whatever they are now.
-  const kept = new Set();
+  // Highlights that stay listed whatever they are now, and whether outside the Maybe tab.
+  const kept = new Map();
 
   const jobsOf = (clip) => byTake.get(clip.keys[0]) ?? [];
 
@@ -50,6 +50,9 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
     const chip = jobRows.get(job.id)?.querySelector('.rj-check-warn');
     return chip ? { label: chip.textContent, title: chip.title } : null;
   }
+
+  /** What the renders of one take are doing: renderState()'s, or that it is `starting`. */
+  const workOf = (key) => (isTakeStarting(key) ? { kind: 'starting' } : renderState(byTake.get(key), isRenderBatchRunning()));
 
   function viewOf(clip) {
     if (!views.has(clip)) {
@@ -68,6 +71,7 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
     byTake: () => byTake,
     /** The render list's rows of the clip's newest take. */
     jobsOf,
+    workOf,
     viewOf,
     /** The render list's picture of the newest take, or null. */
     thumbOf: (clip) => jobsOf(clip).map((job) => jobRows.get(job.id)?.querySelector('img.rj-thumb')).find(Boolean) ?? null,
@@ -83,7 +87,7 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
       views = new Map();
     },
     /** Keeps what is listed now until letGo(), whatever is changed on it. */
-    keepAll() { clips.forEach(({ streak }) => kept.add(streak)); },
+    keepAll() { clips.forEach(({ streak, waits }) => kept.set(streak, !waits)); },
     letGo() { kept.clear(); },
   };
 }
