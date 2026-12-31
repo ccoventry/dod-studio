@@ -21,7 +21,7 @@ import { matchesInQueue } from './queue_match_groups.js';
 import { groupDemos, currentGroupBy } from './queue_group_by.js';
 import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
-import { HIGHLIGHT_STATUS } from './status_colors.js';
+import { HIGHLIGHT_STATUS, ZERO_COUNT_COLOR } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
 import { arrangeQueueRows, demosInRowOrder } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
@@ -175,7 +175,7 @@ listen('demo_players', (event) => {
   if (p.lane !== 'queue') return;
   const recorder = (p.players || []).find((pl) => pl.recorder);
   lookedUpRecorders.set(p.path, recorder ? { id: recorder.id, name: recorder.name } : null);
-  if (recorder) renderMasterList(currentDemos, null, currentOnSelectDemo);
+  if (recorder) renderMasterList(currentDemos, openedDemoIdx(), currentOnSelectDemo);
 }).catch((err) => console.error('Failed to register demo_players listener:', err));
 
 /** Every player who recorded a demo in the queue, one entry per id with
@@ -399,7 +399,7 @@ export function setQueueLook(look) {
 /** Sets the kills filter: a KILLS_FILTER value, or a list that must all pass. */
 export function setKillsFilter(kills) {
   quickFilters.kills = kills;
-  renderMasterList(currentDemos, null, currentOnSelectDemo);
+  renderMasterList(currentDemos, openedDemoIdx(), currentOnSelectDemo);
 }
 
 /** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
@@ -432,25 +432,25 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
       currentSearchTerm = (e.target.value || '').toLowerCase().trim();
-      renderMasterList(currentDemos, null, currentOnSelectDemo);
+      renderMasterList(currentDemos, openedDemoIdx(), currentOnSelectDemo);
     });
     makeClearable(searchInput, STRINGS.WORKSPACE.SEARCH_CLEAR_TITLE);
   }
 
   document.querySelector('#master-player-filter')?.addEventListener('change', (e) => {
     currentPlayerId = e.target.value || '';
-    renderMasterList(currentDemos, null, currentOnSelectDemo);
+    renderMasterList(currentDemos, openedDemoIdx(), currentOnSelectDemo);
   });
   document.querySelector('#master-kills-filter')?.addEventListener('change', (e) => {
     setKillsFilter(e.target.value || KILLS_FILTER.ALL);
   });
   document.querySelector('#master-owner-only-cb')?.addEventListener('change', (e) => {
     quickFilters.ownerOnly = e.target.checked;
-    renderMasterList(currentDemos, null, currentOnSelectDemo);
+    renderMasterList(currentDemos, openedDemoIdx(), currentOnSelectDemo);
   });
   document.querySelector('#master-tracked-only-cb')?.addEventListener('change', (e) => {
     quickFilters.trackedOnly = e.target.checked;
-    renderMasterList(currentDemos, null, currentOnSelectDemo);
+    renderMasterList(currentDemos, openedDemoIdx(), currentOnSelectDemo);
   });
 
   const selectAllCb = document.querySelector('#master-select-all-cb');
@@ -469,11 +469,13 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
     if (activeTab !== 'workspace' || isAnyDialogOpen() || isPageCovered()) return;
-    // A field of Configuration or Render keeps its arrows: a list's choice, a number's step.
-    if (e.target?.closest?.(':is(#export-config-panel, #render-studio-panel) :is(select, input, textarea)')) return;
+    // An open menu, a dropdown, a note or a number box keeps its arrows, as does any field
+    // of Configuration or Render.
+    if (e.target?.closest?.('.context-menu, select, textarea, input[type="number"], :is(#export-config-panel, #render-studio-panel) input')) return;
 
-    // Group header lines (#685, #823) are not demos, so the arrows step over them.
-    const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header)'));
+    // The arrows step over what is no demo of its own: a header line (#685, #823), and
+    // the row of an open group, whose click opens its first part, listed under it.
+    const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header, .queue-group-open)'));
     if (!rows.length || rows[0].querySelector('.table-empty')) return;
 
     // Instant select, no separate cursor: selecting a row here just wires up
@@ -804,7 +806,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const tdSelected = document.createElement('td');
     tdSelected.style.padding = '6px 8px';
     tdSelected.style.textAlign = 'center';
-    tdSelected.style.color = selected > 0 ? 'var(--info-light)' : 'var(--text-dim)';
+    tdSelected.style.color = selected > 0 ? 'var(--info-light)' : ZERO_COUNT_COLOR;
     tdSelected.textContent = selected;
 
     // Col 5: Status, Pending / Captured / Rendered in one cell; col 6: Review,

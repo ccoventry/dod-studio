@@ -30,6 +30,18 @@ test.describe('Tracked only', () => {
     await expect(rows(page).filter({ hasText: 'other.dem' })).toHaveCount(1);
   });
 
+  test('the open demo\'s row stays marked as the filter goes on and off (part of #2273)', async ({ page }) => {
+    await gotoHarness(page);
+    const noted = rows(page).filter({ hasText: 'noted.dem' });
+    await noted.click();
+    await toggle(page).check();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(noted).toHaveClass(/table-row-selected/);
+    await toggle(page).uncheck();
+    await expect(rows(page)).toHaveCount(3);
+    await expect(noted).toHaveClass(/table-row-selected/);
+  });
+
   test('the demo open in Highlight Details stays listed when its last note goes', async ({ page }) => {
     await gotoHarness(page);
     await rows(page).filter({ hasText: 'noted.dem' }).click();
