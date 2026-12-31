@@ -584,7 +584,7 @@ async fn reserve_room(
 pub fn render_batch_start_line(configured: &str, resumable: bool) -> String {
     use crate::messages::render as msg;
     let Some(exe) = crate::shared::hlae_ffmpeg::resolve_absolute(configured) else {
-        return msg::render_batch_start_unread(configured, msg::FFMPEG_NOT_ON_PATH, resumable);
+        return msg::render_batch_start_unread(configured, msg::NO_FFMPEG_FOUND, resumable);
     };
     match crate::shared::hlae_ffmpeg::verify_is_ffmpeg(&exe) {
         Ok(banner) => msg::render_batch_start(&banner, exe.display(), resumable),

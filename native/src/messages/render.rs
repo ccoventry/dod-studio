@@ -500,12 +500,12 @@ fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
+/// Why the batch's first line can't name FFmpeg, when none is found for the
+/// setting.
+pub const NO_FFMPEG_FOUND: &str = "not found";
+
 /// A render's refusal when the FFmpeg path in its settings is no file (and
 /// no other FFmpeg stood in for it, #1658).
-/// Why the batch's first line can't name FFmpeg, for a bare name that isn't
-/// on PATH.
-pub const FFMPEG_NOT_ON_PATH: &str = "not found";
-
 pub fn ffmpeg_not_found_at(path: impl Display) -> String {
     format!("FFmpeg not found at: {path}. Pick it again in Configuration > Paths.")
 }

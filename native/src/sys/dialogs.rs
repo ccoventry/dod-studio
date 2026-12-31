@@ -150,17 +150,19 @@ struct HlaeError<'a> {
 }
 
 impl HlaeError<'_> {
-    /// In the order the window shows it, without a description that says
-    /// there is none.
+    /// In the order the window shows it, without the words HLAE fills a
+    /// missing description or solution with.
     fn text(&self) -> String {
         let code = self.code.map(|code| format!("(code {code})"));
         let mut parts = self.heading.clone();
         parts.extend(code.as_deref());
-        parts.extend(
-            self.description
-                .filter(|text| !text.eq_ignore_ascii_case("No description available.")),
-        );
-        parts.extend(self.solution);
+        let given = |text: &&str| {
+            !["No description available.", "No solution available."]
+                .iter()
+                .any(|filler| text.eq_ignore_ascii_case(filler))
+        };
+        parts.extend(self.description.filter(given));
+        parts.extend(self.solution.filter(given));
         parts.join(" ")
     }
 }
@@ -423,6 +425,20 @@ mod tests {
         assert_eq!(
             dialog("HLAE Error", &["Could not start it."]).summary(),
             says("Could not start it.")
+        );
+
+        let nothing_more = [
+            "No solution available.",
+            "Solution:",
+            "Description:",
+            "No description available.",
+            "Unknown error.",
+            "-1",
+            "Code:",
+        ];
+        assert_eq!(
+            dialog("HLAE Error", &nothing_more).summary(),
+            says("Unknown error. (code -1)")
         );
 
         // An AfxHook error's code, on either side of its label or missing.
