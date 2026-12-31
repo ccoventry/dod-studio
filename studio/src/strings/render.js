@@ -339,6 +339,7 @@ export const RENDER_STRINGS = {
     TAKE_CHECK_WAITING_TITLE: 'Waiting to be checked.',
     TAKE_CHECK_CHECKING_TITLE: 'Checking the picture and sound.',
     TAKE_CHECK_ALL_GOOD: 'Picture, sound, length and kills look good.',
+    TAKE_CHECK_HUD_GOOD: "Sound, length and kills look good. The HUD's own picture isn't checked.",
     takeCheckFailed: (err) => `Couldn't check this take: ${err}`,
     takeChecksProgress: (done, total) => `Checking takes: ${done} of ${total}`,
     TAKE_CHECK_CAUSE_CAPTURE: 'Capturing again helps',

@@ -106,10 +106,13 @@ export const COVERED_DEMOS_STRINGS = {
     setAsideInUseLog: (from, to) => `[copies] ${from} holds work its last scan couldn't match, and keeps it beside ${to}: it is in use by a batch, a review, a split or a repair`,
     // Work set aside earlier that met other work on its highlight (also a rescan's, a split's and a repair's).
     setAsideBehindLog: (time, player, parts, work) => `[marks]   ${time} ${player}: kept its own ${ownPartNames(parts)} over the work set aside earlier, which was: ${work}`,
+    setAsideClipRangeLog: (time, player, clip) => `[marks]   ${time} ${player}: the clip of the work set aside earlier has ${killsText(clip)}, not the Kill Range kept here`,
     setAsideStatusLog: (time, player, { status, byHand, now }) => `[marks]   ${time} ${player}: its status was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the work set aside earlier`,
     // A split's piece already in the queue, whose own work kept the split demo's out (#2368), or, `repaired`,
     // a repaired demo that Add its repair found there (#1735).
     queuedPieceBehindLog: (time, player, piece, parts, work, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: ${piece} was already in the queue and kept its own ${ownPartNames(parts)}. The ${repaired ? 'damaged' : 'split'} demo had: ${work}`,
+    queuedPieceClipRangeLog: (time, player, piece, clip, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: the clip captured on the ${repaired ? 'damaged' : 'split'} demo has ${killsText(clip)}, not the Kill Range ${piece} kept`,
+    queuedPieceOwnClipRangeLog: (time, player, piece, clip, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: the clip captured in ${piece} has ${killsText(clip)}, not the Kill Range of the ${repaired ? 'damaged' : 'split'} demo it has now`,
     queuedPieceStatusLog: (time, player, piece, { status, byHand, now }, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: its status in ${piece} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the ${repaired ? 'damaged' : 'split'} demo`,
     queuedPieceNote: (n, repaired = false) => (n > 0
       ? ` On ${counted(n, 'highlight', 'highlights')} ${repaired ? 'the repaired demo' : 'a piece'} already in the queue kept its own work over the ${repaired ? 'damaged' : 'split'} demo's; View Logs says what was left behind.`
