@@ -1312,6 +1312,7 @@ fn manager_after_an_obs_batch() -> CaptureManager {
     let mut config = PatcherConfig::default();
     config.capture_mode = native::patch::CaptureMode::Obs;
     *lock_or_recover(&manager.last_config) = Some(config);
+    *lock_or_recover(&manager.saved_project) = Some("D:/p/last.dodstudio".into());
     manager
         .stop_cause
         .set(native::capture_engine::StopReason::Room {
@@ -1337,6 +1338,8 @@ fn a_claimed_batch_reads_as_preparing_with_no_config_before_any_await() {
         native::game_handoff::StartState::Preparing
     );
     assert!(lock_or_recover(&manager.last_config).is_none());
+    // Else the new batch would be marked in the last one's project.
+    assert!(lock_or_recover(&manager.saved_project).is_none());
     assert!(
         !manager
             .cancel_token

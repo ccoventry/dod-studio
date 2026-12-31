@@ -1880,6 +1880,17 @@ export async function catchUpUnwatchedBatches() {
     });
 }
 
+/** Tells the batch running now, if one is, that its project is saved in
+ *  `path`, so it is marked there when Studio closes before it ends. The save
+ *  itself is done: a failure is only logged. */
+export async function setBatchProject(path) {
+  return invoke("set_batch_project", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (set_batch_project):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.projectNotNotedLog(err));
+    });
+}
+
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
  *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go

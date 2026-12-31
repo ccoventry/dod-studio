@@ -57,6 +57,38 @@ test('a demo that is missing stops it: Start comes back and the line says why', 
   await expect(page.locator('#capture-progress-container')).toBeHidden();
 });
 
+test('a project first saved while the checks run is the one the batch names', async ({ page }) => {
+  await loadHarness(page);
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.steam_state = () => 'ready';
+    window.__state = { ...window.__state, projectPath: 'C:\\p\\new.dodstudio' };
+    window.__demosDone(true);
+  });
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+  const { payload } = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args);
+  expect(payload.project_path).toBe('C:\\p\\new.dodstudio');
+});
+
+test('a project opened behind the open-game window is not the one the batch names', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__state = { ...window.__state, projectPath: 'C:\\p\\first.dodstudio' };
+    window.__mockInvokeHandlers.check_engine_processes = () => true;
+  });
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => window.__demosDone(true));
+  // The window is up: Start is back, and a project opens from Explorer.
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  await page.evaluate(() => { window.__state = { ...window.__state, projectPath: 'C:\\p\\other.dodstudio', currentScannedDemos: [] }; });
+  await page.click('#process-modal-force-relaunch-btn');
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+  const { payload } = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args);
+  expect(payload.project_path).toBe('C:\\p\\first.dodstudio');
+});
+
 test('a question answered no says it was not started', async ({ page }) => {
   await loadHarness(page);
   await page.click('#start-capture-btn');

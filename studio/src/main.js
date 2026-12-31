@@ -1,5 +1,5 @@
 import { configurePickPath } from './pick_path.js';
-import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_bridge.js';
+import { getSettings, openActivityLog, builtinCommandProfiles, setBatchProject } from './ipc_bridge.js';
 import { createQueueSplit } from './queue_split.js';
 import { renderMasterList, initMasterPane, setRepairDemoHandlers, setAddPiecesHandler, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
@@ -175,7 +175,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     offerRescan: () => offerRescan(),
     getReviewSettings: () => hltvPick.getState(),
     setReviewSettings: (raw) => hltvPick.setState(raw),
-    onProjectFile: (path) => recentProjects.remember(path),
+    onProjectFile: (path) => recentProjects.remember(path), onSavedAs: setBatchProject,
     offerConvert: createProjectConvert({ persist: () => persistAppSettings() }).offerConvert,
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
     refuseDuringBatch: batchGuard.refuseDuringBatch,
@@ -509,7 +509,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // A batch that ran while Studio was closed (#545): mark its finished clips,
   // and offer to capture the ones it never got to (#20).
   createBatchCatchUp({ getDemos: queue.getDemos, getTakeIndex: () => takeIndex,
-    getSessionPath: projectSession.currentPath, onStatusChange: onHighlightStatusChange,
+    getSessionPath: projectSession.currentPath, isLoading: projectSession.isLoading, onStatusChange: onHighlightStatusChange,
     openProject, startCapture: startCaptureFromOffer, isCaptureBusy, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
