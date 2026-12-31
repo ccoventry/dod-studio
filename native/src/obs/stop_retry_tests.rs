@@ -1,10 +1,12 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde_json::json;
 
 use super::super::ObsSession;
-use super::super::fake_obs::{FakeObs, Reply, serve_all};
+use super::super::fake_obs::{FakeObs, Reply, serve_while};
+use super::super::reconnect::RECONNECT_WITHIN;
 use super::super::take_state;
 use super::*;
 use crate::patch::ObsConfig;
@@ -23,6 +25,8 @@ struct AfterTheDrop {
     refuses_second_stop: bool,
     /// The connection drops at the second stop too.
     drops_again: bool,
+    /// How many calls OBS's WebSocket server turns away before it is back.
+    turns_away: usize,
 }
 
 /// A clip being recorded, whose OBS drops the connection at its stop.
@@ -43,10 +47,15 @@ fn dropped_at_the_stop(name: &str, after: impl FnOnce(&Path) -> AfterTheDrop) ->
     std::fs::create_dir_all(&dest).unwrap();
     std::fs::write(dest.join(OBS_NAME), b"clip").unwrap();
 
-    let obs_state = Arc::new(Mutex::new(after(&dest)));
+    let after = after(&dest);
+    let calls = AtomicUsize::new(0);
+    let turned_away = 1..=after.turns_away;
+    // The session's own connection is call 0.
+    let on = move || !turned_away.contains(&calls.fetch_add(1, Ordering::SeqCst));
+    let obs_state = Arc::new(Mutex::new(after));
     let file = dest.join(OBS_NAME).to_string_lossy().into_owned();
     let (mut stops, mut asks) = (0, 0);
-    let obs = serve_all(move |kind, _| {
+    let answers = move |kind: &str, _: &serde_json::Value| {
         let mut now = obs_state.lock().unwrap();
         Some(match kind {
             "StopRecord" => {
@@ -77,7 +86,8 @@ fn dropped_at_the_stop(name: &str, after: impl FnOnce(&Path) -> AfterTheDrop) ->
             "StartRecord" => Reply::ok(json!({})).then_record_state("OBS_WEBSOCKET_OUTPUT_STARTED"),
             _ => Reply::ok(json!({})),
         })
-    });
+    };
+    let obs = serve_while(on, answers);
     let port = obs.url.rsplit_once(':').unwrap().1.parse().unwrap();
     let cfg = ObsConfig {
         port,
@@ -148,6 +158,24 @@ fn a_clip_obs_still_records_after_the_drop_is_stopped_and_whole() {
     assert!(clip.session.take_unrecorded().is_empty());
 }
 
+/// OBS's WebSocket server switched off and on in OBS's own window: it goes
+/// off as Studio sends the stop and is back some seconds later, while OBS
+/// records on.
+#[test]
+fn a_clip_whose_obs_is_back_seconds_later_is_whole() {
+    let mut clip = dropped_at_the_stop("server_off_and_on", |dest| AfterTheDrop {
+        recording_into: Some(dest.to_path_buf()),
+        turns_away: 3,
+        ..Default::default()
+    });
+    clip.session.keep_reconnecting_for_test(RECONNECT_WITHIN);
+    clip.stop();
+    clip.assert_whole();
+    assert_eq!(clip.obs.sent("StopRecord"), 2);
+    let ran_on = Duration::from_millis(clip.ran_on_ms().expect("its length has a reason"));
+    assert!(ran_on > FIRST_STOP_FINISHES_WITHIN + Duration::from_secs(1));
+}
+
 /// The stop did reach OBS and only its answer was lost: no second stop, which
 /// would cut off what OBS is still encoding.
 #[test]
@@ -187,6 +215,11 @@ fn the_first_stop_gets_its_time_within_the_games_wait() {
     use super::super::client::{GAME_RECORDING_WAIT_MAX, RECORD_START_FIRST_WAIT};
     assert!(FIRST_STOP_FINISHES_WITHIN > Duration::from_millis(4500));
     let next_start = FIRST_STOP_FINISHES_WITHIN + RECORD_SETTLE_TIMEOUT + RECORD_START_FIRST_WAIT;
+    assert!(next_start < GAME_RECORDING_WAIT_MAX);
+    // An OBS that took all of the reconnect's time to come back; the last try
+    // can end 2 s past it.
+    let late_obs = RECONNECT_WITHIN + Duration::from_secs(2);
+    let next_start = late_obs + FIRST_STOP_FINISHES_WITHIN + RECORD_START_FIRST_WAIT;
     assert!(next_start < GAME_RECORDING_WAIT_MAX);
 }
 

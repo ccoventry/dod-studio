@@ -97,6 +97,13 @@ pub fn waits_for_collection(collection: &str) -> String {
     )
 }
 
+pub fn trying_to_reconnect(within_seconds: u64) -> String {
+    format!(
+        "🔌 **OBS** — the connection dropped and OBS doesn't answer yet; trying again for up to \
+         {within_seconds} s."
+    )
+}
+
 /// OBS was found on DoD Studio's profile with nothing written down.
 pub fn already_on_ours(profile: &str) -> String {
     format!(

@@ -39,6 +39,7 @@ pub mod log_tail;
 pub mod marker_gate;
 pub mod pipe_tail;
 pub mod provision;
+mod reconnect;
 pub mod recover;
 pub mod session;
 mod stop_retry;

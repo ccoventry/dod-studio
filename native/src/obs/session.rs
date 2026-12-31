@@ -20,6 +20,7 @@ use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::log_markdown;
 use crate::patch::ObsConfig;
@@ -28,6 +29,7 @@ use super::borrowed::Loan;
 use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted, SETTLE_WAIT_WORTH_LOGGING};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
+use super::reconnect::{RECONNECT_WITHIN, connect_again};
 use super::stop_retry::{StoppedClip, stop_again};
 use super::take_folders::TakeFolders;
 use super::take_state::{self, ObsTakeState};
@@ -100,8 +102,10 @@ pub struct ObsSession {
     /// closed and come back with another scene: it is set up again before it
     /// records on (`make_sure_of_set_up`).
     set_up_due: bool,
+    /// How long a dropped connection is tried again.
+    reconnect_within: Duration,
     /// The batch's Cancel, for a start waiting on OBS's last recording to
-    /// finish (`ObsClient::start_record`).
+    /// finish (`ObsClient::start_record`), and for a reconnect.
     cancel: Arc<AtomicBool>,
     /// Set once the connection is gone and could not be re-established. The
     /// batch aborts on this rather than running to completion recording
@@ -205,6 +209,7 @@ impl ObsSession {
                 cfg: cfg.clone(),
                 size,
                 set_up_due: false,
+                reconnect_within: RECONNECT_WITHIN,
                 cancel,
                 dead: false,
                 refused: None,
@@ -330,7 +335,8 @@ impl ObsSession {
             return;
         }
 
-        // One reconnect and one retry before giving up: OBS being closed or
+        // One reconnect (`connect_again`, which gives OBS some seconds to be
+        // back) and one retry before giving up: OBS being closed or
         // crashing between blocks is survivable, and a batch has minutes of
         // fast-forward in it during which it can plausibly come back.
         let begun = match self.try_begin(&dest) {
@@ -696,6 +702,7 @@ impl ObsSession {
             cfg: ObsConfig::default(),
             size: (1280, 720, 120),
             set_up_due: false,
+            reconnect_within: Duration::ZERO,
             cancel: Arc::new(AtomicBool::new(false)),
             dead: true,
             refused: None,
@@ -743,7 +750,7 @@ impl ObsSession {
     }
 
     fn reconnect(&mut self) -> bool {
-        let fresh = ObsClient::connect(&self.cfg.address(), &self.cfg.password);
+        let fresh = connect_again(&self.cfg, self.reconnect_within, &self.cancel);
         let ok = {
             let mut guard = lock_or_recover(&self.client);
             match fresh {
@@ -808,6 +815,10 @@ impl ObsSession {
         }
     }
 
+    pub(super) fn keep_reconnecting_for_test(&mut self, within: Duration) {
+        self.reconnect_within = within;
+    }
+
     /// A session recording into `dest` since `obs_started`, with no OBS
     /// connection and none to be had (nothing listens on port 1): its stop
     /// fails, as it does once OBS is gone.
@@ -820,6 +831,7 @@ impl ObsSession {
             },
             size: (1280, 720, 120),
             set_up_due: false,
+            reconnect_within: Duration::ZERO,
             cancel: Arc::new(AtomicBool::new(false)),
             dead: false,
             refused: None,

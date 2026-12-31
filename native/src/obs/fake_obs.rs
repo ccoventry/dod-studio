@@ -81,11 +81,23 @@ pub fn serve(mut handler: impl FnMut(&str, &Value) -> Reply + Send + 'static) ->
 /// `None`, OBS is closed: the connection that asked, and any made meanwhile,
 /// drops.
 pub fn serve_all(handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static) -> FakeObs {
+    serve_while(|| true, handler)
+}
+
+/// [`serve_all`] with a WebSocket server that can be switched off: a
+/// connection made while `on` says no drops before OBS says anything.
+pub fn serve_while(
+    on: impl Fn() -> bool + Send + 'static,
+    handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static,
+) -> FakeObs {
     let (listener, fake) = listen();
     let log = Arc::clone(&fake.requests);
     let handler = Arc::new(Mutex::new(handler));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if !on() {
+                continue;
+            }
             let (log, handler) = (Arc::clone(&log), Arc::clone(&handler));
             std::thread::spawn(move || {
                 answer(stream, &log, |kind, data| {
