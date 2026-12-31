@@ -14,7 +14,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const BOXES = [
   '#config-capture-fps', '#config-obs-capture-fps', '#config-res-width', '#config-res-height', '#config-record-start-lead',
-  '#config-record-stop-trail', '#config-pre-roll', '#config-post-roll', '#config-initial-delay',
+  '#config-record-stop-trail', '#config-pre-roll', '#config-post-roll',
 ];
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const shipped = Object.fromEntries(BOXES.map((box) => [box, html.match(new RegExp(`id="${box.slice(1)}" value="([^"]+)"`))[1]]));

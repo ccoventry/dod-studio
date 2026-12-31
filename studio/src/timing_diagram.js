@@ -11,27 +11,14 @@ const TIMING_DIAGRAM_ILLUSTRATIVE_STREAK_SECONDS = 8.0;
  * pre-Tauri egui build's "Mock Execution Timeline" (native/src/bin/gui/views/
  * capture/panels.rs, dropped in the egui purge): a sorted list of events at
  * their time relative to the first kill (0.0s), not a to-scale bar. Called
- * once at init and on every `input` event from the five timing fields.
+ * once at init and on every `input` event from the four timing fields.
  */
 export function renderTimingDiagram() {
   const preRoll = numberField('#config-pre-roll', 5.0);
   const postRoll = numberField('#config-post-roll', 1.0);
   const startLead = numberField('#config-record-start-lead', 5.0);
   const stopTrail = numberField('#config-record-stop-trail', 5.0);
-  const initialDelay = numberField('#config-initial-delay', 3.0);
   const streak = TIMING_DIAGRAM_ILLUSTRATIVE_STREAK_SECONDS;
-
-  // Initial Delay only applies to patched demos: with Seek Between Clips on,
-  // the hook waits for the demo to load and moves to clip 1 straight away
-  // (native::patch::runtime_batch), so the field and its note are hidden.
-  const seeks = document.querySelector('#config-hook-runs-batch')?.checked ?? true;
-  const delayGroup = document.querySelector('#config-initial-delay-group');
-  if (delayGroup) delayGroup.style.display = seeks ? 'none' : '';
-  const note = document.querySelector('#timing-diagram-initial-delay-note');
-  if (note) {
-    note.textContent = seeks ? '' : STRINGS.CAPTURE_CONFIG.timingDiagramInitialDelayNote(initialDelay);
-    note.style.display = seeks ? 'none' : '';
-  }
 
   const C = STRINGS.CAPTURE_CONFIG;
   const events = [

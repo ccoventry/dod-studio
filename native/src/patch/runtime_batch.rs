@@ -601,7 +601,7 @@ mod tests {
         let mut s = streak("a.dem", &[(3000, 330.0)], 100.0);
         s.viewdemo_times.clear();
         let e = batch_file(&[job("a.dem", &[(1, "x")])], &[s], false).unwrap_err();
-        assert!(e.contains("no demo-player times"), "{e}");
+        assert!(e.contains("no clip times yet"), "{e}");
     }
 
     #[test]

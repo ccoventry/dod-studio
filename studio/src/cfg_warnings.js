@@ -44,6 +44,7 @@ const EMPTY = {
   fatalCvars: [],
   renamed: [],
   configCfgWritable: false,
+  separateHud: false,
 };
 
 let report = EMPTY;
@@ -63,6 +64,21 @@ export function bannedCommandCount() {
     (report?.tooLongInit?.length ?? 0) +
     (report?.tooLongScheduled?.length ?? 0)
   );
+}
+
+/** Whether HLAE will write the HUD as streams of its own, as of the latest
+ *  report: the disk estimate bills each take for them. */
+export function separateHudOn() {
+  return report?.separateHud ?? false;
+}
+
+/**
+ * Whether a batch in the chosen game jumps to its clips. Where the last scan
+ * says it can't, the batch plays patched copies of the demos, and the game
+ * filters the commands a demo carries. True until a scan says otherwise.
+ */
+export function batchSeeks() {
+  return !report?.filterApplies;
 }
 
 /** Bumped per scan, so only the latest one's answer is drawn. */

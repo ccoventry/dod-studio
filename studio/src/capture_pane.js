@@ -10,7 +10,7 @@ import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_con
 import { confirmNoCameraData } from './camera_data.js';
 import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
-import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
+import { batchStarted, batchEnded, batchPatched, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { placesNow } from './place_names.js';
@@ -18,7 +18,7 @@ import { showBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
-import { refreshCfgWarnings, bannedCommandCount } from './cfg_warnings.js';
+import { refreshCfgWarnings, bannedCommandCount, batchSeeks, separateHudOn } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
 import { renderTimingDiagram } from './timing_diagram.js';
@@ -34,7 +34,7 @@ import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_
 import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile } from './command_profiles_ui.js';
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
-import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { computeRequiredCaptureBytes, bytesPerFrameFor, separateHudFactor, obsBytesPerSecond } from './capture_estimate.js';
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
@@ -54,6 +54,7 @@ import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
+import { startGameSizeCheck, syncGameSize } from './game_size_check.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
@@ -204,12 +205,6 @@ export function getFastForwardStep() {
  * the hl.exe path changes, by the command editors on every edit, and by the
  * settings below that the pipeline turns into commands of its own.
  */
-/** Seek Between Clips (Pipeline tab): the hook runs both command lists, past
- *  the game's demo filter. Off, a patched demo carries them through it. */
-function seeksBetweenClips() {
-  return document.querySelector('#config-hook-runs-batch')?.checked ?? true;
-}
-
 /**
  * What the config checks weigh, as `scanGameConfigs` and `settingValues`
  * take it: the game, both command lists and the settings the pipeline turns
@@ -232,8 +227,6 @@ export function configCheckRequest() {
     context: {
       captureFps: numberField('#config-capture-fps', 120, { integer: true, positive: true }),
       decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
-      // Decides whether the game's demo filter applies to these commands.
-      hookRunsBatch: seeksBetweenClips(),
     },
   };
 }
@@ -287,6 +280,7 @@ export async function refreshLaunchGuard(state) {
   // compressed (#1096) — sizing either like a frame sequence would block
   // batches that fit with room to spare.
   const captureMode = document.querySelector('#config-capture-mode')?.value;
+  const captureCodec = document.querySelector('#config-capture-codec')?.value;
   const agrMode = captureMode === 'agr';
   const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
   // Sizing a blocked (blank) AGR batch still needs some rate.
@@ -299,12 +293,9 @@ export async function refreshLaunchGuard(state) {
     captureFps: agrMode ? agrFpsVal : captureFpsVal,
     resWidth: resWidthVal,
     resHeight: resHeightVal,
-    bytesPerFrame: bytesPerFrameFor(
-      captureMode,
-      document.querySelector('#config-capture-codec')?.value,
-      resWidthVal,
-      resHeightVal,
-    ),
+    bytesPerFrame: bytesPerFrameFor(captureMode, captureCodec, resWidthVal, resHeightVal),
+    // Two streams more a take with the HUD written apart from the picture.
+    streamsFactor: separateHudFactor(captureMode, captureCodec, separateHudOn()),
     // An OBS take is billed by its length at its quality's rate (#1096).
     bytesPerSecond: captureMode === 'obs'
       ? obsBytesPerSecond(
@@ -315,7 +306,7 @@ export async function refreshLaunchGuard(state) {
       )
       : undefined,
     // Long gaps between kills recorded sped up write fewer frames (#831).
-    killGaps: estimateKillGaps(readKillGaps(), document.querySelector('#config-hook-runs-batch')?.checked ?? true),
+    killGaps: estimateKillGaps(readKillGaps(), batchSeeks()),
   });
 
   // Mirrors buildCapturePayload's outputDrivePool — Capture Output is the
@@ -435,6 +426,7 @@ export async function refreshLaunchGuard(state) {
   // AGR has no default to fall back on: an AGR batch needs its own rate. The
   // backend refuses a 0 rate too (start_capture_batch_impl).
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
+  const sizeWarning = syncGameSize();
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
   if (!holdsStart()) {
@@ -476,6 +468,10 @@ export async function refreshLaunchGuard(state) {
       warningEl.textContent = problemPaths.length > 0
         ? STRINGS.CAPTURE.NO_USABLE_OUTPUT_FOLDER_WARNING
         : STRINGS.CAPTURE.NO_USABLE_SPACE_WARNING;
+      warningEl.style.display = 'block';
+    } else if (sizeWarning) {
+      warningEl.style.color = 'var(--warn-orange)';
+      warningEl.textContent = sizeWarning;
       warningEl.style.display = 'block';
     } else if (makesRoom) {
       warningEl.style.color = 'var(--warn-orange)';
@@ -701,7 +697,6 @@ export function batchSettingsPayload(state) {
   const postRollVal = numberField('#config-post-roll', 1.0);
   const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
   const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
-  const initialDelayVal = numberField('#config-initial-delay', 3.0);
   // The fast-forward step (`host_framerate`), not a setting: batches skip to
   // each clip, and fast-forward is only the fallback.
   const fastForwardSpeedVal = getFastForwardStep();
@@ -727,7 +722,6 @@ export function batchSettingsPayload(state) {
   const obsPortVal = parseInt(document.querySelector("#config-obs-port")?.value, 10) || 4455;
   const obsPasswordVal = document.querySelector("#config-obs-password")?.value || "";
   const saveLocalPatchedCopyVal = document.querySelector("#config-save-local-patched")?.checked || false;
-  const hookRunsBatchVal = document.querySelector("#config-hook-runs-batch")?.checked ?? true;
   const keepGameBehindVal = document.querySelector("#config-keep-game-behind")?.checked ?? true;
 
   const autoClearLogsVal = document.querySelector("#config-auto-clear-logs")?.checked || false;
@@ -781,7 +775,6 @@ export function batchSettingsPayload(state) {
     obs_password: obsPasswordVal,
     obs_recording_quality: document.querySelector('#config-obs-recording-quality')?.value || '',
     save_local_patched_copy: saveLocalPatchedCopyVal,
-    hook_runs_batch: hookRunsBatchVal,
     keep_game_behind: keepGameBehindVal,
     pre_roll_seconds: preRollVal,
     post_roll_seconds: postRollVal,
@@ -792,7 +785,6 @@ export function batchSettingsPayload(state) {
     drives: state.targetDrives || [],
     record_start_lead: recordStartLeadVal,
     record_stop_trail: recordStopTrailVal,
-    initial_delay: initialDelayVal,
     fast_forward_speed: fastForwardSpeedVal,
     kill_gaps: readKillGaps(),
     auto_clear_logs: autoClearLogsVal,
@@ -855,7 +847,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     getItems: () => initCommands,
     fields: [{
       key: 'value', type: 'text', primitive: true, placeholder: STRINGS.CAPTURE_CONFIG.INIT_COMMAND_PLACEHOLDER,
-      enhance: (input) => attachCommandSuggest(input, { scheduled: false, seeks: seeksBetweenClips }),
+      enhance: (input) => attachCommandSuggest(input, { scheduled: false, seeks: batchSeeks }),
     }],
     onChange: () => {
       // Before the save, so a profile this list now matches is saved as the
@@ -874,7 +866,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     fields: [
       {
         key: 'command', type: 'text', placeholder: STRINGS.CAPTURE_CONFIG.CUSTOM_COMMAND_PLACEHOLDER,
-        enhance: (input) => attachCommandSuggest(input, { scheduled: true, seeks: seeksBetweenClips }),
+        enhance: (input) => attachCommandSuggest(input, { scheduled: true, seeks: batchSeeks }),
       },
       { key: 'relation', type: 'select', options: STRINGS.CAPTURE_CONFIG.CUSTOM_COMMAND_RELATION_OPTIONS },
       { key: 'offsetSeconds', type: 'number', step: 0.1, min: 0, width: '70px' },
@@ -943,25 +935,17 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // connection fields and the capture-mode selector — all three read at
   // capture/save time but never saved on their own change, so edits looked
   // like they took but silently reverted on the next launch/refresh.
-  ['#config-initial-delay', '#config-obs-host', '#config-obs-port', '#config-obs-password', '#config-obs-exe-path', '#config-obs-capture-fps'].forEach(selector => {
+  ['#config-obs-host', '#config-obs-port', '#config-obs-password', '#config-obs-exe-path', '#config-obs-capture-fps'].forEach(selector => {
     const el = document.querySelector(selector);
     if (el) el.addEventListener('input', () => notifySettingsChange());
   });
   document.querySelector('#config-obs-recording-quality')
     ?.addEventListener('change', () => notifySettingsChange());
   // Keeps the Timings tab's visual timeline (#150) in step with whichever
-  // of these five fields was just edited.
+  // of these four fields was just edited.
   ['#config-pre-roll', '#config-post-roll', '#config-record-start-lead',
-   '#config-record-stop-trail', '#config-initial-delay'].forEach(selector => {
+   '#config-record-stop-trail'].forEach(selector => {
     document.querySelector(selector)?.addEventListener('input', renderTimingDiagram);
-  });
-  // Seek Between Clips shows or hides Initial Delay, and decides whether the
-  // game's demo filter drops any of the commands.
-  document.querySelector('#config-hook-runs-batch')?.addEventListener('change', () => {
-    renderTimingDiagram();
-    refreshInitCommandWarnings();
-    // A patched batch keeps its gaps (#831), which moves the disk estimate.
-    refreshLaunchGuard();
   });
   wireKillGaps(() => { refreshLaunchGuard(); notifySettingsChange(); });
   renderTimingDiagram();
@@ -982,6 +966,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // above, but previously not part of AppSettings at all — reset to default
   // every restart.
   refreshLaunchGuard();
+  startGameSizeCheck(() => refreshLaunchGuard());
 
   // An error box shown by the game or HLAE after a preview or Launch Game,
   // read by the backend (native::sys::dialogs). A batch reports its own
@@ -1101,8 +1086,12 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // capture_demo_loading above for the per-demo one).
   if (!unlistenPatchingStarted) {
     listen('capture_patching_started', (event) => {
-      const total = (event.payload || {}).total || 0;
+      const { total = 0, why } = event.payload || {};
       notify('patching', STRINGS.NOTIFICATIONS.patchingStartedTitle(total), STRINGS.NOTIFICATIONS.PATCHING_STARTED_BODY);
+      // Whatever the notification's own setting: the batch runs another way
+      // than it normally does. Last Batch keeps the reason.
+      if (why && !isTestBatch()) batchPatched(why);
+      if (why) showToast(STRINGS.CAPTURE.patchedInstead(why), 'warning', 12000);
     }).then(unlistenFn => {
       unlistenPatchingStarted = unlistenFn;
     }).catch(err => {
@@ -1449,13 +1438,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const runInFreshGame = async () => ((await confirmMixedMapBuilds(pickedPaths, activePayload.game_path)) ? runBatch() : mapVersionsStop());
 
       if (engineAlreadyRunning) {
-        // A Seek Between Clips batch runs in an open game Studio started with
-        // the same hook DLL, instead of asking to relaunch it (#725).
-        const reusePid = await runningGameForBatch(
-          launchRequest,
-          activePayload.capture_mode,
-          activePayload.hook_runs_batch,
-        );
+        // A batch that seeks runs in an open game Studio started with the
+        // same hook DLL, instead of asking to relaunch it (#725).
+        const reusePid = await runningGameForBatch(launchRequest, activePayload.capture_mode);
         if (reusePid) {
           if (!(await confirmOpenGameMapBuilds(pickedPaths, activePayload.game_path))) return mapVersionsStop();
           showToast(STRINGS.CAPTURE.BATCH_IN_OPEN_GAME_TOAST, "info");
