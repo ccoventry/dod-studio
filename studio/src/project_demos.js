@@ -29,7 +29,7 @@ import { isPicked } from './capture_pick.js';
  *   removeDemo(demo) take one row out of the queue,
  *   isInUse(demo, options) demo_in_use.js's,
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
- *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
+ *   offerOthers({ from, to }, use) missing_demos_look.js's, run after Locate
  *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
  *   handed `[{ from, to, file_key, file_tail, cut_off }]` once rows point at their new
  *   files, so their match and half come back (#1973).
@@ -186,7 +186,8 @@ export function createProjectDemos({
   // Capture Batch over the demos with a highlight picked (no project path
   // then). Resolves to how many of `demos` are still missing, null when the
   // check itself failed. `onSearch(missing)` is called when the folder search
-  // starts, `onSearched` when it is done, before any dialog (#958).
+  // starts, `onSearched` when it is done, before any dialog (#958). `forStart`:
+  // Start Capture Batch asks, which waits for what else could be using one.
   async function checkMissingDemos(...args) {
     checksRunning += 1;
     try {
@@ -196,7 +197,7 @@ export function createProjectDemos({
     }
   }
 
-  async function checkMissingDemosNow(projectPath, savedScanPaths, demos = getDemos(), { onSearch, onSearched } = {}) {
+  async function checkMissingDemosNow(projectPath, savedScanPaths, demos = getDemos(), { onSearch, onSearched, forStart = false } = {}) {
     const answer = await findMissingDemos(demos, searchDirs(demos, projectPath, savedScanPaths), { onSearch });
     onSearched?.();
     if (!answer) return null;
@@ -224,7 +225,7 @@ export function createProjectDemos({
     // The question can stay open for long, so the files are read again before
     // they are used, and only rows still here and where they were are marked.
     const marked = markMissing(missing);
-    if (use) await useFoundCopies(marked.filter((d) => d.foundAt), null);
+    if (use) await useFoundCopies(marked.filter((d) => d.foundAt), forStart ? null : {});
     refreshQueue(false);
 
     const stillMissing = marked.filter((d) => isQueued(d) && d.missing);
@@ -256,7 +257,7 @@ export function createProjectDemos({
   async function pickedDemosPresent({ onProgress = null } = {}) {
     const picked = getDemos().filter((d) => (d.streaks || []).some(isPicked));
     if (picked.length === 0) return true;
-    const missing = await checkMissingDemos(null, [], picked);
+    const missing = await checkMissingDemos(null, [], picked, { forStart: true });
     if (missing === null) {
       toastToRead(M.PICKED_CHECK_FAILED, 'error');
       return null;
@@ -537,7 +538,7 @@ export function createProjectDemos({
     refreshQueue(true);
     followMoves([move]);
     await scan([newPath]);
-    await offerOthers({ from, to: newPath });
+    await offerOthers({ from, to: newPath }, use);
   }
 
   // Whether `demo` can't be pointed at the file picked for it: the row is in
@@ -605,7 +606,7 @@ export function createProjectDemos({
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');
       // A demo from before keys were saved was taken on the user's word, so
       // it says nothing about where the others are.
-      if (demo.file_key) await offerOthers({ from, to: newPath });
+      if (demo.file_key) await offerOthers({ from, to: newPath }, use);
     } catch (err) {
       console.error('Locate demo error:', err);
     }

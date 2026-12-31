@@ -295,7 +295,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
     isInUse: createDemoInUse({ isReviewOf: (path) => reviewMode.isReviewOf(path) }),
-    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved, use) => offerOthers(moved, use), onRelocated: (moves) => followRelocated(moves),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.

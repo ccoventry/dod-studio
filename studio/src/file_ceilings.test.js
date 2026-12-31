@@ -43,7 +43,7 @@ const CEILINGS = {
   'master_pane.js': 922, // +8: setAddPiecesHandler, what Add its maps beside a row's "Already split" runs, its logic in queue_split.js (#1735); +3: a field of Configuration or Render keeps its arrows, and nav.js's isPageCovered, so they leave the queue alone under a page of the new look (#2462); +22: the new look's hooks (the queue's rows as cards, its kills filters), their logic in demo_card.js, demos_page.js and demos_filters.js (the UI facelift)
   'project_session.js': 703, // +17: every way of replacing the project also asks refuseDuringDemoJobs, again after the prompt and the picker, its logic in queue_demo_jobs.js (#2262)
   'finish_clips.js': 730, // +14: the wiring of each batch's own render settings, kept in batch_render_settings.js, and of the args box read while it is typed in, in half_typed.js; its size (696) plus 3%: past 600 with a batch's take that a scan or a Start by hand has in hand (#440), still one job
-  'project_demos.js': 672, // +5: a row in use stays at its file, the rule in demo_in_use.js; its size (648) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
+  'project_demos.js': 673, // +6: a row in use stays at its file, the rule in demo_in_use.js; its size (648) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
 };
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */

@@ -239,7 +239,7 @@ describe('Locate…', () => {
     matchDemoFiles.mockResolvedValueOnce(['same']);
     await app.locateDemoByHand(a);
     expect(a).toMatchObject({ path: 'E:/new/a.dem', missing: false });
-    expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' });
+    expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' }, undefined);
   });
 
   describe('a demo in use', () => {
@@ -263,7 +263,8 @@ describe('Locate…', () => {
     it("moves on the answer to Start Capture Batch's own question, and to a review's", async () => {
       const [a, b] = [missingRow('a.dem'), missingRow('b.dem')];
       a.streaks = [{ selected: true }];
-      const app = setUp([a, b], { isInUse: (_demo, { forReview = false } = {}) => !forReview });
+      const offerOthers = vi.fn();
+      const app = setUp([a, b], { offerOthers, isInUse: (_demo, { forReview = false } = {}) => !forReview });
       locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: 'E:/a.dem' }]);
       themedConfirm.mockResolvedValueOnce(true);
       matchDemoFiles.mockResolvedValue(['same']);
@@ -272,7 +273,18 @@ describe('Locate…', () => {
       expect(a.path).toBe('E:/a.dem');
       pickPath.mockResolvedValueOnce('E:/b.dem');
       await app.locateDemoByHand(b, { forReview: true });
+      expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/b.dem', to: 'E:/b.dem' }, { forReview: true });
       expect(b.path).toBe('E:/b.dem');
+    });
+
+    it('stays where it is on the answer to the question a project asks as it opens', async () => {
+      const a = missingRow('a.dem');
+      locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: 'E:/a.dem' }]);
+      themedConfirm.mockResolvedValueOnce(true);
+      matchDemoFiles.mockResolvedValueOnce(['same']);
+      expect(await setUp([a], { isInUse: () => true }).checkMissingDemos('C:/p.dodstudio', [])).toBe(1);
+      expect(a.path).toBe('C:/old/a.dem');
+      expect(showToast.mock.calls[0][0]).toBe(STRINGS.MAIN.demosInUse(['a.dem']));
     });
 
     it('is refused before a file is picked', async () => {
@@ -375,7 +387,7 @@ describe('Locate…', () => {
       expect(a).toMatchObject({ path: 'E:/new/a.dem', file_tail: 'bad' });
       expect(a.setAside).toEqual([{ notes: 'n', source_demo: 'E:/new/a.dem', uid: undefined }]);
       expect(scan).toHaveBeenCalledWith(['E:/new/a.dem']);
-      expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' });
+      expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' }, undefined);
     });
 
     it('is asked about for work set aside alone, and left on a no', async () => {
