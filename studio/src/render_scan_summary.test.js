@@ -51,6 +51,13 @@ describe('scanMergeMessage', () => {
     expect(m.level).toBe('warning');
   });
 
+  it('says how many takes it kept because their drive is not connected', () => {
+    expect(scanMergeMessage(summary({ kept: 2, out_of_reach: 2 })))
+      .toMatchObject({ toast: "Scan complete: 2 kept (their drive isn't connected).", level: 'info' });
+    expect(scanMergeMessage(summary({ total: 3, added: 3, kept: 1, out_of_reach: 1 })).toast)
+      .toBe("Scan complete: 3 new takes, 1 kept (its drive isn't connected).");
+  });
+
   it('takes found but nothing changed', () => {
     const m = scanMergeMessage(summary({ total: 4, kept: 4 }));
     expect(m.toast).toMatch(/no changes/);

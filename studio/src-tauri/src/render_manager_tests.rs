@@ -8,11 +8,13 @@ const HANDOFF: StartBy = StartBy::Handoff {
     ends_seen: None,
     cancels_seen: None,
 };
+use super::scan_merge::{MissingFolders, ScannedTake};
 use super::*;
 use native::hlcr::autosave::{
     EndedRow, RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus,
 };
 use native::hlcr::scanner::ClipType;
+use std::collections::HashSet;
 
 /// A hand-off's refusal as the user reads it (#2011).
 fn handoff_refusal(manager: &RenderManager, error: String, clears_seen: Option<usize>) -> String {
@@ -1657,7 +1659,7 @@ fn merge_take(
         .merge_into_list(
             path,
             vec![new_take(folder)],
-            &HashSet::new(),
+            &MissingFolders::default(),
             &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
@@ -3201,7 +3203,10 @@ fn a_scan_that_drops_a_gone_queued_row_counts_it() {
         .merge_into_list(
             &path,
             vec![new_take("Z:/new-take-c")],
-            &HashSet::from([gone_folder]),
+            &MissingFolders {
+                gone: HashSet::from([gone_folder]),
+                ..Default::default()
+            },
             &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
@@ -3232,7 +3237,7 @@ fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
             .merge_into_list(
                 &path,
                 vec![new_take(&folder)],
-                &HashSet::new(),
+                &MissingFolders::default(),
                 scan,
                 &settings,
                 &RenderConfig::default(),

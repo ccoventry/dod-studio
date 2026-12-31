@@ -37,7 +37,7 @@ use native::log_markdown;
 use native::shared::paths::take_key;
 use native::sys::cloud_file::CloudCheck;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -47,7 +47,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, read_scanned, take_rate};
+use scan_merge::{NewJobSettings, read_scanned, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -1495,7 +1495,7 @@ async fn scan_and_merge(
     let scan_app = app.clone();
     let clip_names = payload.clip_names.clone();
     let batch_capture_fps = payload.capture_fps;
-    let (scanned, gone_folders, being_recorded): (Vec<ScannedTake>, HashSet<String>, usize) =
+    let (scanned, missing, being_recorded) =
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
             move || {
@@ -1537,7 +1537,7 @@ async fn scan_and_merge(
                 }
                 let looks = [capture_before, crate::takes_recording::look(&capture_app)];
                 let being_recorded = leave_out_being_written(&mut clips, &looks);
-                let (mut scanned, gone) =
+                let (mut scanned, missing) =
                     read_scanned(clips, known_folders, &clip_names, batch_capture_fps);
                 for take in &mut scanned {
                     let folder = Path::new(&take.clip.take_folder);
@@ -1545,7 +1545,7 @@ async fn scan_and_merge(
                         .take_fps
                         .or_else(|| looks.iter().find_map(|l| l.capture_fps(folder)));
                 }
-                (scanned, gone, being_recorded)
+                (scanned, missing, being_recorded)
             }
         }))
         .await?;
@@ -1585,7 +1585,7 @@ async fn scan_and_merge(
     let (mut summary, empty) = state.merge_into_list(
         &autosave_path(),
         scanned,
-        &gone_folders,
+        &missing,
         &scan,
         &new_job_settings,
         &config,
