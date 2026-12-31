@@ -229,6 +229,7 @@ fn listed_names() -> Vec<(&'static str, bool)> {
             let value = matches!(
                 hint,
                 "0/1"
+                    | "0/1/2"
                     | "0/1/<ms>"
                     | "<ms>"
                     | "<n>"
