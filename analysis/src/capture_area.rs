@@ -619,7 +619,10 @@ mod tests {
             let analysis = match crate::Analysis::try_from_bytes(&bytes) {
                 Ok(analysis) => analysis,
                 Err(e) => {
-                    skipped.push(format!("{}: {e}", path.display()));
+                    let line = format!("{}: {e}", path.display());
+                    // Now too: a demo that fails the checks below ends the loop.
+                    println!("left out: {line}");
+                    skipped.push(line);
                     continue;
                 }
             };

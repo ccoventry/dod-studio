@@ -77,6 +77,19 @@ class LandingTests(unittest.TestCase):
         path = [("next", ["straight", "x"], "Merge pull request #12 from o/next")]
         self.assertEqual(st.landing_merge("straight", path), (None, None))
 
+    def test_a_release_pr_from_dev_did_not_bring_a_straight_commit_in(self):
+        for branch in ("dev", "release/0.3.0"):
+            with self.subTest(branch=branch):
+                # The release, then main merged back into dev through a branch off dev.
+                path = [("back", ["straight", "sync"], "Merge pull request #1800 from o/chore/sync-main-into-dev"),
+                        ("sync", ["straight", "release"], "Merge main into dev after the release"),
+                        ("release", ["main0", "straight"], f"Merge pull request #1582 from o/{branch}")]
+                self.assertEqual(st.landing_merge("straight", path), (None, None))
+
+    def test_a_branch_whose_name_only_ends_like_a_trunk_is_named(self):
+        path = [("merge", ["dev0", "fix"], "Merge pull request #13 from o/docs/main")]
+        self.assertEqual(st.landing_merge("fix", path), (13, "merge"))
+
 
 class RecordTests(unittest.TestCase):
     def record(self, prs, merge_of, open_files=None, the_issue=None):

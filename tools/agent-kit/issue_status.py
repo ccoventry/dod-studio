@@ -49,6 +49,9 @@ OLD_CONSOLE_PREFIXES = ("dodtools_", "dodstudio_hide_")
 FILE_TOKEN = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:rs|js|cjs|mjs|py|ps1|md|toml|json|cfg|res|txt|"
                         r"yml|yaml|css|html|svg|wgsl|glsl))\b")
 MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+)")
+# A PR that brings a whole trunk in, not one change: a release into main (from dev up to
+# 0.2.1, from its release branch since), or a trunk taken back into dev.
+TRUNK_MERGE = re.compile(r"^Merge pull request #\d+ from [^/\s]+/(?:dev|main|release/\d+\.\d+\.\d+)$")
 COMMIT_SEP, FIELD_SEP = "\x1e", "\x1f"
 CITE = re.compile(r"(?<![\w&])#(\d+)(?!\d)")
 
@@ -111,14 +114,15 @@ def merge_pr_number(subject):
 def landing_merge(sha, path):
     """(PR number, merge sha) of the PR whose merge brought `sha` in on its way to dev: the
     oldest one, so a PR merged inside another (a group, a release fix merged back) is named
-    and not the outer one. (None, None) for a commit made straight on dev. `path`: the
-    commits between `sha` and dev as (sha, parent shas, subject), newest first."""
+    and not the outer one. A release's PR is passed over, as it brings in every commit of
+    dev. (None, None) for a commit made straight on dev. `path`: the commits between `sha`
+    and dev as (sha, parent shas, subject), newest first."""
     has_it = {sha} | {commit for commit, _, _ in path}
     for commit, parents, subject in reversed(path):
         # A merge whose first parent has `sha` already brought something else in.
         brought_it = len(parents) > 1 and parents[0] not in has_it
         pr_number = merge_pr_number(subject)
-        if brought_it and pr_number is not None:
+        if brought_it and pr_number is not None and not TRUNK_MERGE.match(subject):
             return pr_number, commit
     return None, None
 
