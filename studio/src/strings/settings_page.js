@@ -64,8 +64,8 @@ export const SETTINGS_PAGE_STRINGS = {
       startLead: { label: 'Before the first kill', hint: 'Seconds. Start Lead in the older look.' },
       stopTrail: { label: 'After the last kill', hint: 'Seconds. Stop Trail in the older look.' },
       killGaps: { label: 'Long waits between kills' },
-      preRoll: { label: 'Run-up, not recorded', hint: 'Seconds the game plays before recording starts. Pre-roll in the older look.' },
-      postRoll: { label: 'Wait after recording', hint: 'Seconds before the game moves on. Post-roll in the older look.' },
+      preRoll: { label: 'Run-up, not captured', hint: 'Seconds the game plays before the capture starts. Pre-roll in the older look.' },
+      postRoll: { label: 'Wait after the capture', hint: 'Seconds before the game moves on. Post-roll in the older look.' },
       initialDelay: { label: 'Wait after a demo loads', hint: 'Seconds. Initial Delay in the older look.' },
       timeline: { label: 'How that plays out' },
 
