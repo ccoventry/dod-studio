@@ -64,6 +64,7 @@ pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
+pub mod seek_route;
 pub mod several_maps;
 pub mod source_copies;
 pub mod take_delete;
@@ -776,7 +777,9 @@ pub fn stall_reason(never_started: bool) -> &'static str {
          hook DLL is up to date (an older one may not start this batch) and that the demo file is \
          still where Studio found it"
     } else {
-        "the batch stopped progressing while hl.exe was still running — no console markers arrived for several minutes"
+        "the batch stopped progressing: the game was still open, but its demo said nothing for \
+         several minutes. The demo most likely ended or stopped early, so the clips after that \
+         point weren't captured"
     }
 }
 
@@ -1120,6 +1123,14 @@ pub fn hlae_spawning(program: impl std::fmt::Debug, args: impl std::fmt::Debug) 
 pub fn hlae_reusing_open_game(pid: u32) -> String {
     format!(
         "[HLAE] Running the batch in the game that is already open (PID {pid}), not starting one (#725)"
+    )
+}
+
+/// The value a batch gives the open game's HUD streams, `line`: a value typed
+/// in its console ends there, so the log says what replaced it.
+pub fn open_game_hud_streams(line: impl Display) -> String {
+    format!(
+        "[HLAE] The open game gets `{line}`, as a launch would leave it, before the batch's own commands"
     )
 }
 
@@ -2354,6 +2365,10 @@ pub fn agr_capture(fps: impl Display) -> String {
          movie recorder, its picture sent to FFmpeg's null muxer)."
     )
 }
+
+pub const SEPARATE_HUD_CAPTURE: &str = "🎬 **Separate HUD** — `mirv_movie_separate_hud` is on, so \
+     HLAE writes the HUD as two streams of its own beside each clip's picture. The free space \
+     each clip needs is counted for all three.";
 
 // ── vegas.rs ─────────────────────────────────────────────────────────────
 

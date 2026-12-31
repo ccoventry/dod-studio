@@ -4,7 +4,7 @@
 //! A batch plans each recording block: the demo frames recording starts and
 //! stops on, and the kills inside them. Those become seconds on the
 //! `viewdemo` clock (`patch::viewdemo_clock`), the clock the hook DLL runs a
-//! Seek Between Clips batch on, so the plan is the window it records (a
+//! seeking batch on, so the plan is the window it records (a
 //! patched demo plays the same frames on the demo's own clock, which keeps
 //! pace with it). Not the scanner's `frame_times`: they stop at the end of
 //! the demo's loading segment, a few dozen frames, so they never reach a

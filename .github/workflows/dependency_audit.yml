@@ -19,6 +19,7 @@ on:
   push:
     branches: [dev]
   schedule:
+    # Fires only from the default branch, so once this file is on main.
     - cron: "17 14 * * 1" # Mondays, 14:17 UTC
   workflow_dispatch:
 
@@ -38,6 +39,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          # dev on the weekly run, not main, where a schedule runs: what the
+          # next release ships. Otherwise the commit that started the run.
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
 
       # Prebuilt, not `cargo install` (docs/ci_rules.md). 0.23 reads the
       # `.cargo/audit.toml` written for it.
