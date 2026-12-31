@@ -202,12 +202,10 @@ test('a dialog that comes up over an open menu takes Esc, and the menu closes', 
   await page.keyboard.press('Alt+h');
   const help = page.locator('.menu-dropdown[data-menu="help"]');
   await expect(help).toHaveClass(/open/);
-  await page.evaluate(() => { document.querySelector('#about-modal').style.display = 'flex'; });
-  await page.evaluate(() => {
-    window.__escSeen = 0;
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escSeen += 1; });
-  });
+  const about = page.locator('#about-modal');
+  await about.evaluate((el) => { el.style.display = 'flex'; });
   await page.keyboard.press('Escape');
   await expect(help).not.toHaveClass(/open/);
-  expect(await page.evaluate(() => window.__escSeen)).toBe(1);
+  // One press for both: kept by the menu, it would leave the dialog open.
+  await expect(about).toBeHidden();
 });
