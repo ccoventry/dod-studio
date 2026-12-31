@@ -85,7 +85,7 @@ fn a_stop_waits_only_for_a_take_settling_on_a_drive_that_is_there() {
 
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
-    let dir = crate::test_support::Scratch::new("rwc_settle_never");
+    let dir = Scratch::new("rwc_settle_never");
     std::fs::write(dir.path().join("video.avi"), b"frames").unwrap();
     assert_eq!(
         settle::settle(dir.path(), || true, || {}, Duration::from_millis(1)),
@@ -98,7 +98,7 @@ fn a_take_that_never_settles_is_not_handed_over() {
 /// `settle` is given no cancel flag to stop at.
 #[test]
 fn a_whole_take_settles_with_what_it_holds() {
-    let dir = crate::test_support::Scratch::new("rwc_settle_whole");
+    let dir = Scratch::new("rwc_settle_whole");
     let stream = dir.path().join("take0000").join("all");
     std::fs::create_dir_all(&stream).unwrap();
     std::fs::write(stream.join("00000.bmp"), b"frame").unwrap();
@@ -116,7 +116,7 @@ fn a_whole_take_settles_with_what_it_holds() {
 #[cfg(windows)]
 #[test]
 fn a_clip_on_a_disk_mounted_in_a_folder_that_went_has_no_free_space() {
-    let dir = crate::test_support::Scratch::new("rwc_free_gone_mount");
+    let dir = Scratch::new("rwc_free_gone_mount");
     let mount = dir.join("mnt");
     native::sys::junction::create_volume_mount(
         &mount,
@@ -633,7 +633,7 @@ fn a_hold_for_another_drive_names_that_drive_everywhere() {
 /// #1489: take clean-up is asked for room on the drive the hold waits for.
 #[test]
 fn take_clean_up_is_asked_on_the_drive_the_hold_waits_for() {
-    let dir = crate::test_support::Scratch::new("room_space_need");
+    let dir = Scratch::new("room_space_need");
     let (own, other) = (dir.path().join("own"), dir.path().join("other"));
     std::fs::create_dir_all(&own).unwrap();
     std::fs::create_dir_all(&other).unwrap();
@@ -971,7 +971,7 @@ fn an_ended_batch_no_longer_owns_the_room_volume() {
 /// read live, agree with it (#1637's review asked).
 #[test]
 fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
-    let root = crate::test_support::Scratch::new("rwc_drive_key");
+    let root = Scratch::new("rwc_drive_key");
     let folder = root.path().join("session").join("clip_b0");
     let blocks = room_blocks(&[CaptureBlock {
         take_folder: folder.clone(),
