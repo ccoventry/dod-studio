@@ -119,11 +119,9 @@ pub async fn obs_test_connection(
             // can just check instead of leaving it to the raw OS text.
             Err(e) if e.is_transport() => {
                 let msg = if is_obs_process_running() {
-                    format!(
-                        "OBS is running, but dod-studio can't reach it at {resolved_host}:{resolved_port}. Check Tools -> WebSocket Server Settings is enabled and the port matches."
-                    )
+                    crate::messages::obs_connection::not_reachable(&resolved_host, resolved_port)
                 } else {
-                    "OBS isn't running. Launch it (or use Launch OBS above), then try again.".to_string()
+                    crate::messages::obs_connection::NOT_RUNNING.to_string()
                 };
                 return ObsConnectionReport::failed(msg);
             }

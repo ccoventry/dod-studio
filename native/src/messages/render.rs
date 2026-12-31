@@ -1,7 +1,8 @@
 // messages/render.rs
 // Activity-log lines of the render pipeline's export-drive reservations,
 // frame-rate choice, stopping on Studio's way out and segmented renders
-// (`hlcr/renderer.rs`) (#237, #1439, #1451).
+// (`hlcr/renderer.rs`) (#237, #1439, #1451), and why a render was refused or
+// failed, as its row says it.
 
 use std::fmt::{Debug, Display};
 
@@ -24,6 +25,33 @@ pub fn reservation_released(
         amount as f64 / GB,
         remaining as f64 / GB,
     )
+}
+
+/// Why a render with no export folder is refused. Studio's Render button says
+/// the same before it gets that far.
+pub const NO_EXPORT_FOLDER: &str =
+    "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
+
+pub fn output_folder_not_made(err: impl Display) -> String {
+    format!("Failed to create output folder: {err}")
+}
+
+pub const CANCELLED: &str = "Cancelled by user";
+
+/// Source Copy's video is gone.
+pub fn source_video_not_found(video: impl Display) -> String {
+    format!("Source video not found: {video}")
+}
+
+pub fn source_copy_failed(err: impl Display) -> String {
+    format!("Failed to copy source video to export pool: {err}")
+}
+
+/// A drive's free bytes for [`reservation_made`].
+pub fn live_free(free: Option<u64>) -> String {
+    free.map_or("unknown".to_string(), |free| {
+        format!("{:.2} GB", free as f64 / GB)
+    })
 }
 
 /// A job claimed room on an export drive.
@@ -509,6 +537,10 @@ pub fn render_batch_start(banner: &str, path: impl Display, resumable: bool) -> 
 fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
+
+/// Why the batch's first line can't name FFmpeg, when none is found for the
+/// setting.
+pub const NO_FFMPEG_FOUND: &str = "not found";
 
 /// A render's refusal when the FFmpeg path in its settings is no file (and
 /// no other FFmpeg stood in for it, #1658).
