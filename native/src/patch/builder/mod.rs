@@ -54,7 +54,7 @@ use safe_stem::NAME_ROOM;
 pub use safe_stem::playdemo_safe_stem;
 use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,
-    log_post_roll_cut,
+    log_post_roll_cut, real_time_stretches,
 };
 use session_folders::NewSessionFolders;
 pub use speed::*;
@@ -786,16 +786,21 @@ fn schedule_clips(
 ) -> Vec<(i32, String)> {
     let config = batch.config;
     let demo_fps = job.demo_fps;
-    let clip_1_speed_drop = cut.streaks.first().map_or(0, |streak| {
-        let frame_times = frame_times_for(streak, batch.global_arrays);
-        clip_window(streak, frame_times, config, demo_fps).speed_drop_tick
-    });
+    let windows: Vec<ClipWindow> = cut
+        .streaks
+        .iter()
+        .map(|streak| {
+            let frame_times = frame_times_for(streak, batch.global_arrays);
+            clip_window(streak, frame_times, config, demo_fps)
+        })
+        .collect();
+    let real_time = real_time_stretches(&windows, &cut.chained_to_previous);
+    let clip_1_speed_drop = windows.first().map_or(0, |window| window.speed_drop_tick);
     let mut schedule = JobSchedule::start(config, job, clip_1_speed_drop);
     let ramp_speed = config.kill_gaps.ramp_speed();
 
-    for (i, streak) in cut.streaks.iter().enumerate() {
+    for (i, (streak, window)) in cut.streaks.iter().zip(&windows).enumerate() {
         let frame_times = frame_times_for(streak, batch.global_arrays);
-        let window = clip_window(streak, frame_times, config, demo_fps);
         if window.cut_at_demo_end {
             log_post_roll_cut(i, streak);
         }
@@ -829,13 +834,13 @@ fn schedule_clips(
             block.record_start_tick = window.record_start_tick;
             block.record_stop_tick = window.record_stop_tick;
             block.ramped_gaps = ramps.len();
-            block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed)
-                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode))
-                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
+            block.plan = take_plan(&timeline, window, &cut.kill_frames[i], &ramps, ramp_speed)
+                .map(|plan| with_recording_lead(plan, &timeline, window, config.capture_mode))
+                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, window));
         }
 
-        schedule.push_custom_commands(i, &window, &cut.chained_to_previous, frame_times, streak);
-        schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
+        schedule.push_custom_commands(i, window, &real_time, frame_times, streak);
+        schedule.push_clip_stages(i, window, &cut.chained_to_previous, &ramps);
     }
 
     schedule.push_breadcrumbs(total_demo_frames);

@@ -4,6 +4,25 @@
 
 use std::fmt::Display;
 
+/// Where such a command lands ([`runs_during_fast_forward`]'s `where_`).
+pub const BEFORE_REAL_TIME: &str = "before playback drops back to real time";
+pub const AFTER_THE_POST_ROLL: &str = "after the post-roll ends and fast-forward resumes";
+
+/// Its advice, for a command before the highlight: `secs` is the Start Lead
+/// and the Pre-roll together.
+pub fn keep_inside_the_pre_roll(secs: f32) -> String {
+    format!(
+        "keep the offset under {secs:.1}s (the Start Lead and the Pre-roll), or raise the Pre-roll"
+    )
+}
+
+/// And for one after it: the Stop Trail and the Post-roll together.
+pub fn keep_inside_the_post_roll(secs: f32) -> String {
+    format!(
+        "keep the offset under {secs:.1}s (the Stop Trail and the Post-roll), or raise the Post-roll"
+    )
+}
+
 /// A Scheduled Command that lands while playback is fast-forwarding, `offset`
 /// seconds `direction` (before or after) the highlight.
 pub fn runs_during_fast_forward(

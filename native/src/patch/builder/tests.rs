@@ -486,6 +486,22 @@ fn test_drive_headroom_omits_drive_0_when_no_block_is_routed_there() {
     );
 }
 
+/// [`build_batch_queue`] with `free` bytes on every capture drive, so a test
+/// passes with the machine's own disk nearly full.
+pub(super) fn build_with_room(
+    streaks: Vec<CaptureStreak>,
+    config: &PatcherConfig,
+    free: u64,
+) -> std::io::Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>)> {
+    build_batch_queue_with(
+        streaks,
+        config,
+        &std::collections::HashMap::new(),
+        |_| Some(free),
+        RouteLinks::Make(OtherBatches::now()),
+    )
+}
+
 #[test]
 fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     let mut config = mock_config();
@@ -494,8 +510,7 @@ fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     config.capture_directories = vec![temp_drive.to_path_buf()];
     let raw_streaks = vec![streak_with_kills(1000, 1200, &[1000, 1200])];
 
-    let (_jobs, drive_headroom) =
-        build_batch_queue(raw_streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (_jobs, drive_headroom) = build_with_room(raw_streaks, &config, 1 << 40).unwrap();
 
     assert_eq!(
         drive_headroom.len(),
@@ -504,8 +519,8 @@ fn test_drive_headroom_includes_drive_0_when_a_block_actually_lands_there() {
     );
     assert_eq!(drive_headroom[0].path, *temp_drive);
     assert!(
-        drive_headroom[0].free_bytes > 0 && drive_headroom[0].free_bytes < u64::MAX,
-        "expected a real free-byte count for an existing directory, got {}",
+        drive_headroom[0].free_bytes > 0 && drive_headroom[0].free_bytes < 1 << 40,
+        "expected the drive's free bytes less the clip's, got {}",
         drive_headroom[0].free_bytes
     );
 }
@@ -519,13 +534,8 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
     let temp_drive = Scratch::new("test_render_while_capturing_fits");
     std::fs::create_dir_all(&temp_drive).expect("failed to create dummy capture drive");
     config.capture_directories = vec![temp_drive.to_path_buf()];
-    let room = crate::sys::disk::get_available_bytes(&temp_drive)
-        .expect("the temp drive's free space is readable")
-        .saturating_sub(crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES);
-    assert!(
-        room > 1_000_000_000,
-        "the test drive needs a GB past the headroom"
-    );
+    let room = 100_000_000_000;
+    let free = room + crate::sys::disk::MIN_DRIVE_HEADROOM_BYTES;
     // Two clips far apart in one demo, each about 60% of the room.
     let streaks = || {
         vec![
@@ -540,12 +550,11 @@ fn clips_that_fit_one_at_a_time_are_planned_when_renders_free_space_while_captur
         .max(1);
     config.capture_fps = ((room as f64 * 0.6) / per_fps as f64).ceil() as i32;
 
-    let refused = build_batch_queue(streaks(), &config, &std::collections::HashMap::new());
+    let refused = build_with_room(streaks(), &config, free);
     assert!(refused.is_err(), "both clips at once don't fit the drive");
 
     config.render_while_capturing = true;
-    let (jobs, headroom) =
-        build_batch_queue(streaks(), &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, headroom) = build_with_room(streaks(), &config, free).unwrap();
     let blocks: usize = jobs.iter().map(|j| j.blocks.len()).sum();
     assert_eq!(blocks, 2);
     assert_eq!(headroom.len(), 1);
@@ -569,10 +578,10 @@ fn a_clip_bigger_than_the_drive_is_refused_even_when_renders_free_space_while_ca
     config.resolution_height = 20_000;
     config.capture_fps = 100_000;
     config.render_while_capturing = true;
-    let refused = build_batch_queue(
+    let refused = build_with_room(
         vec![streak_with_kills(1000, 3000, &[1000, 3000])],
         &config,
-        &std::collections::HashMap::new(),
+        1 << 40,
     );
     assert!(refused.is_err(), "the clip can't fit the drive on its own");
 }
@@ -589,8 +598,7 @@ fn test_patched_demos_land_directly_in_dod_not_on_a_capture_directory() {
     config.capture_directories = vec![unused.to_path_buf()];
     let raw_streaks = vec![streak_with_kills(1000, 1200, &[1000, 1200])];
 
-    let (jobs, _drive_headroom) =
-        build_batch_queue(raw_streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, _drive_headroom) = build_with_room(raw_streaks, &config, 1 << 40).unwrap();
 
     let expected_dod_dir = std::path::Path::new(&config.game_path)
         .parent()
@@ -953,15 +961,7 @@ fn build_agr_batch(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    // Free space of its own, so the disk the tests run on can be nearly full.
-    let (jobs, _) = build_batch_queue_with(
-        streaks,
-        &config,
-        &std::collections::HashMap::new(),
-        |_| Some(1 << 40),
-        RouteLinks::Make(OtherBatches::now()),
-    )
-    .unwrap();
+    let (jobs, _) = build_with_room(streaks, &config, 1 << 40).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     // `mock_config_in`'s guard removes the folder when the test ends. The
     // route junction `build_batch_queue` made beside hl.exe goes with it:
@@ -3230,6 +3230,8 @@ struct NotedClip {
     clip_index: usize,
     job_index: usize,
     demo_frames: i32,
+    /// The demo's other clip's kill.
+    other_kill: Option<i32>,
     /// The last clip runs straight on from the first.
     chained: bool,
 }
@@ -3242,6 +3244,7 @@ fn noted_clip(kill: i32, clip_index: usize) -> NotedClip {
         clip_index,
         job_index: 0,
         demo_frames: 30_000,
+        other_kill: None,
         chained: false,
     }
 }
@@ -3261,6 +3264,14 @@ fn note_on(
     let mut streak = streak_with_kills(clip.kill, clip.kill, &[clip.kill]);
     streak.total_demo_frames = clip.demo_frames;
     let window = clip_window(&streak, &[], &config, 100.0);
+    let mut windows = vec![clip_window(&streak, &[], &config, 100.0)];
+    if let Some(kill) = clip.other_kill {
+        let mut other = streak_with_kills(kill, kill, &[kill]);
+        other.total_demo_frames = clip.demo_frames;
+        let other = clip_window(&other, &[], &config, 100.0);
+        windows.insert(1 - clip.clip_index, other);
+    }
+    let real_time = real_time_stretches(&windows, &[false, clip.chained]);
     let custom = crate::patch::CustomCommand {
         command: command.to_string(),
         offset,
@@ -3280,7 +3291,7 @@ fn note_on(
         tick,
         clip.clip_index,
         &window,
-        &[false, clip.chained],
+        &real_time,
     )
 }
 
@@ -3318,20 +3329,42 @@ fn the_fast_forward_note_advises_the_largest_offset_that_works() {
     assert_eq!(note_on(after(5.9), noted_clip(3000, 0)), None);
 }
 
-/// Playback stays at normal speed from a clip into one chained to it (#2273).
+/// Playback stays at normal speed from a clip into one chained to it, but not
+/// past the last of them (#2273).
 #[test]
 fn a_command_between_two_chained_clips_gets_no_fast_forward_note() {
-    let before = ("sv_gravity 1", 10.5, CommandRelation::Before);
-    let after = ("sv_gravity 1", 8.0, CommandRelation::After);
-    for (command, clip_index) in [(before, 1), (after, 0)] {
-        let clip = noted_clip(3000, clip_index);
-        assert!(note_on(command, clip).is_some());
-        let clip = NotedClip {
-            chained: true,
-            ..noted_clip(3000, clip_index)
-        };
-        assert_eq!(note_on(command, clip), None);
+    let before = |offset| ("sv_gravity 1", offset, CommandRelation::Before);
+    let after = |offset| ("sv_gravity 1", offset, CommandRelation::After);
+    let pair = |clip_index, chained| NotedClip {
+        other_kill: Some([4650, 3000][clip_index]),
+        chained,
+        ..noted_clip([3000, 4650][clip_index], clip_index)
+    };
+    // Normal speed: 2000 to 3600 and 3650 to 5250, or 2000 to 5250 chained.
+    for (command, clip_index) in [(before(10.2), 1), (after(6.2), 0)] {
+        let note = note_on(command, pair(clip_index, false)).expect("a note");
+        assert!(note.contains("runs during fast-forward"), "{note}");
+        assert_eq!(note_on(command, pair(clip_index, true)), None);
     }
+    for (command, clip_index) in [(before(30.0), 1), (after(30.0), 0)] {
+        let note = note_on(command, pair(clip_index, true)).expect("a note");
+        assert!(note.contains("runs during fast-forward"), "{note}");
+    }
+}
+
+/// A command that reaches into another clip runs at that one's normal speed.
+#[test]
+fn a_command_inside_another_clip_gets_no_fast_forward_note() {
+    let clip = NotedClip {
+        other_kill: Some(3000),
+        ..noted_clip(9000, 1)
+    };
+    let before = |offset| ("sv_gravity 1", offset, CommandRelation::Before);
+    assert_eq!(note_on(before(60.0), clip), None);
+    assert!(note_on(before(40.0), clip).is_some());
+    // On the tick fast-forward resumes, after it.
+    assert!(note_on(before(54.0), clip).is_some());
+    assert_eq!(note_on(before(54.1), clip), None);
 }
 
 /// The room a clip is given and its demo's place in the batch go by the Kill
@@ -3356,6 +3389,9 @@ fn a_kill_range_with_stale_ticks_is_sized_and_ordered_by_its_kills() {
         ..streak_with_kills(3000, 3100, &[3000, 3100])
     };
     let highlights = [ranged, other];
+    let ranged_group = &group_highlights(&highlights)[1];
+    let events = schedule::director_events(ranged_group);
+    assert_eq!(events.iter().filter(|(tick, _)| *tick == 5000).count(), 1);
     let order: Vec<_> = group_highlights(&highlights)
         .iter()
         .map(|group| group.source_demo)
