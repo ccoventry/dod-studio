@@ -128,19 +128,20 @@ jobs:
       # Nothing is published from a tree CI hasn't passed. CI already ran every
       # test on this code before it merged, so this asks GitHub for those
       # results instead of running the Rust and frontend tests again (~2.5-10
-      # min, #915): every required check of `dev`'s ruleset, which release
-      # branches share, must have passed on this commit or on a commit with the
-      # same tree (its PR head; a merge commit has no CI of its own). It waits
-      # while a run is still going, at most 25 minutes: the wait plus the
-      # slowest build (23 min) and the symbols' steps stay under the job's
-      # 60-minute limit, so the limit never fires mid-release after
-      # experimental-latest is deleted (#2155). CI's own jobs stop at 30.
+      # min, #915): every check that the ruleset of the branch being built
+      # requires must have passed on this commit or on a commit with the same
+      # tree (its PR head; a merge commit has no CI of its own). It waits while
+      # a run is still going, at most 25 minutes: the wait plus the slowest
+      # build (23 min) and the symbols' steps stay under the job's 60-minute
+      # limit, so the limit never fires mid-release after experimental-latest
+      # is deleted (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.commit.outputs.SHA }}
-        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev --timeout 25
+          BRANCH: ${{ github.event.inputs.branch || 'dev' }}
+        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch "$BRANCH" --timeout 25
 
       # The one Rust every CI job uses too (ci.yml), so a release is built by
       # the compiler its tests ran on (#2158).
