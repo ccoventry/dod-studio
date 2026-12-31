@@ -5,10 +5,10 @@
 // walks the page. themed_confirm.js's box, the unsaved-changes prompt, the
 // Clear All / Remove Tracked Demo question (queue_actions.js), the
 // moved-demos list (moved_demos_dialog.js), the local copies question
-// (local_copies_dialog.js), the Needs attention window (queue_attention.js)
-// and Clips' question for what is missing (capture_needs.js) use
-// takeDialogFocus and returnDialogFocus;
-// keepTabInside is for any dialog that handles its own keys
+// (local_copies_dialog.js), the Needs attention window (queue_attention.js),
+// Clips' question for what is missing (capture_needs.js) and every window made
+// with createPlainWindow (plain_window.js) use takeDialogFocus and
+// returnDialogFocus; keepTabInside is for any dialog that handles its own keys
 // (analyzer_demo_choice_dialog.js).
 
 /** The dialogs holding the keyboard, in the order they opened: each `modal`
@@ -19,17 +19,18 @@ const boxOf = (modal) => modal?.querySelector?.('.modal-content') ?? null;
 
 const drawnAt = (modal) => Number(globalThis.getComputedStyle?.(modal).zIndex) || 0;
 
-/** The open dialog drawn over the others (styles.css: of a themed confirm and
- *  the unsaved-changes prompt, the one that opened last), or null with none. */
+/** The open dialog drawn over the others, not always the one that opened last
+ *  (Day of Defeat Is Already Running, once a batch's checks are done, opens
+ *  beneath Report a problem), or null with none. */
 function topDialog() {
-  return openDialogs.reduce((top, dialog) => (top && drawnAt(top.modal) > drawnAt(dialog.modal) ? top : dialog), null);
+  return openDialogs.reduce((top, dialog) => (top && isDrawnOver(top.modal, dialog.modal) ? top : dialog), null);
 }
 
 const isShown = (el) => !!el?.isConnected && el.getClientRects().length > 0;
 
 /** Whether any of the app's windows (`.modal`) is on screen, whether it took
- *  the focus with takeDialogFocus or not (Find by Player, the Analyzer's
- *  demo choice). A window opened from code can leave the focus on the page. */
+ *  the focus with takeDialogFocus or not (Setup, the Analyzer's demo
+ *  choice). A window opened from code can leave the focus on the page. */
 const anyWindowShown = () => [...(document.querySelectorAll?.('.modal') ?? [])].some(isShown);
 
 /** How often, and for how long at most, the focus waits for a disabled
@@ -91,7 +92,10 @@ export function focusBoxWhenSpent(modal, button) {
 export function takeDialogFocus(modal, control = null, { returnTo = null } = {}) {
   if (!boxOf(modal)) return;
   if (!openDialogs.some((dialog) => dialog.modal === modal)) {
-    if (!openDialogs.length) globalThis.window?.addEventListener('keydown', trapTab, true);
+    if (!openDialogs.length) {
+      globalThis.window?.addEventListener('keydown', trapTab, true);
+      globalThis.window?.addEventListener('mousedown', keepFocusBesideBox, true);
+    }
     openDialogs.push({ modal, opener: document.activeElement, returnTo });
   }
   // Opened beneath another dialog: the keyboard stays with the one on top.
@@ -102,37 +106,47 @@ export function takeDialogFocus(modal, control = null, { returnTo = null } = {})
 
 /** Gives the focus back as `modal` closes: to what had it before, when that is
  *  still on the page and visible, else to its `returnTo()`, or to the dialog
- *  beneath. Does nothing when the focus has already gone elsewhere, or for a
- *  dialog that never took it. A control that is disabled now gets the focus
- *  once it is enabled again (Look again, Find Moved Videos: #2420). */
+ *  beneath, also when the control there is disabled now or gone. Does nothing
+ *  when the focus has already gone elsewhere, or for a dialog that never took
+ *  it. A control of the page that is disabled now gets the focus once it is
+ *  enabled again (Look again, Find Moved Videos: #2420). */
 export function returnDialogFocus(modal) {
   const at = openDialogs.findIndex((dialog) => dialog.modal === modal);
   if (at === -1) return;
   const [{ opener, returnTo }] = openDialogs.splice(at, 1);
-  if (!openDialogs.length) globalThis.window?.removeEventListener('keydown', trapTab, true);
+  if (!openDialogs.length) {
+    globalThis.window?.removeEventListener('keydown', trapTab, true);
+    globalThis.window?.removeEventListener('mousedown', keepFocusBesideBox, true);
+  }
   // A dialog opened over this one returns the focus to where this one would.
   for (const dialog of openDialogs) {
     if (!modal.contains(dialog.opener)) continue;
     dialog.opener = opener;
-    dialog.returnTo = returnTo;
+    // Its own way back stays, after that one's.
+    const own = dialog.returnTo;
+    dialog.returnTo = () => [returnTo?.(), own?.()].flat();
   }
   ignoreHeldPress();
   const active = document.activeElement;
   if (active && active !== document.body && !modal.contains(active)) return;
   const beneath = topDialog();
-  if (beneath && !beneath.modal.contains(opener)) focusBox(beneath.modal);
+  const canGoBack = (el) => !!el && !el.disabled;
+  if (beneath && !(beneath.modal.contains(opener) && canGoBack(focusTarget(opener, returnTo)))) focusBox(beneath.modal);
   else giveFocusBack(opener, returnTo);
 }
 
-/** Focuses `opener`, or the first of `returnTo()` on screen when the opener
- *  is gone or was the page itself. One that is disabled is waited for, while
+/** `opener`, or the first of `returnTo()` on screen when the opener is gone
+ *  or was the page itself; undefined with neither. */
+const focusTarget = (opener, returnTo) => (opener !== document.body && isShown(opener)
+  ? opener : [returnTo?.()].flat().find(isShown));
+
+/** Focuses `focusTarget`. One that is disabled is waited for, while
  *  nothing else takes the focus and no window is on screen: a dialog that
  *  took the focus, or any other `.modal` (#2420). */
 function giveFocusBack(opener, returnTo) {
-  const target = () => (opener !== document.body && isShown(opener) ? opener : [returnTo?.()].flat().find(isShown));
   let waited = 0;
   const attempt = () => {
-    const el = target();
+    const el = focusTarget(opener, returnTo);
     if (!el) return;
     if (!el.disabled) {
       el.focus({ preventScroll: true });
@@ -193,14 +207,14 @@ function trapTab(e) {
   const active = document.activeElement;
   const holder = active?.closest?.('.modal');
   let over = null;
-  // The focus is on the page after What's new opened from a toast.
+  // The focus is on the page after such a window opened from a toast.
   if (!holder) over = plainWindowOver(modal);
   else if (holder !== modal && isDrawnOver(holder, modal)) over = holder;
   if (over) {
     // One that keeps its own Tab (keepTabInside).
     if (over.hasAttribute?.('data-keeps-tab')) return;
-    // A window that never took the focus from code, opened over them (Report
-    // a problem, What's new): Tab goes round in it, not behind it.
+    // A window that never took the focus from code, opened over them (Setup,
+    // the update window): Tab goes round in it, not behind it.
     modal = over;
   }
   // Tick boxes too: the moved-demos list's (moved_demos_dialog.js).
@@ -209,6 +223,27 @@ function trapTab(e) {
   // the browser's own next stop is inside the dialog.
   if (items.length && !e.shiftKey && modal.contains(active) && !items.includes(active)) return;
   keepTabInside(e, items);
+}
+
+/** A press on the dark area around a dialog's box leaves the focus where it
+ *  is: the browser would put it on the page, where Enter and Esc reach nothing. */
+function keepFocusBesideBox(e) {
+  if (openDialogs.some(({ modal }) => e.target === modal)) e.preventDefault();
+}
+
+/** Whether `modal` is on screen with none of the app's windows over it. */
+const isOnTop = (modal) => isShown(modal)
+  && ![...document.querySelectorAll('.modal')].some((el) => el !== modal && isShown(el) && isDrawnOver(el, modal));
+
+/** Esc runs `close`, what `modal`'s Close or Cancel button does, while the
+ *  window is on top. One press closes one window. Called once per window; a
+ *  control inside that has its own use for Esc stops the key, or its default. */
+export function closeOnEscape(modal, close) {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || !isOnTop(modal)) return;
+    e.stopImmediatePropagation();
+    close();
+  });
 }
 
 /** Enter still held down from pressing a button repeats, and would press the
