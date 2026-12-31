@@ -566,7 +566,8 @@ mod tests {
     /// Demos from `DOD_ANALYSIS_DEMOS` (a folder), else the PRE install's
     /// `dod` folder: an even spread of up to 80 of its match demos
     /// (`solifotw-*`, `ktps*`, `wsod25_*`, `k4-*`, `bandits-*`, `week*`, and
-    /// every HLTV one). Fails when it finds none, when an HLTV demo tags
+    /// every HLTV one). Names each demo that doesn't parse. Fails when it finds
+    /// none, when too many don't parse, when an HLTV demo tags
     /// anyone capping, or when the cleared flags don't match the cap breaks.
     /// `cargo test -p analysis --release -- --ignored --nocapture capture_area_tags`.
     #[test]
@@ -612,10 +613,18 @@ mod tests {
         // flags by the recorder.
         let mut totals: std::collections::BTreeMap<String, [usize; 9]> = Default::default();
         let mut recorders = std::collections::BTreeSet::new();
+        let mut skipped = Vec::new();
         for path in &picked {
             let bytes = std::fs::read(path).unwrap();
-            let Ok(analysis) = crate::Analysis::try_from_bytes(&bytes) else {
-                continue;
+            let analysis = match crate::Analysis::try_from_bytes(&bytes) {
+                Ok(analysis) => analysis,
+                Err(e) => {
+                    let line = format!("{}: {e}", path.display());
+                    // Printed here as well as at the end: a demo that fails the checks below ends the loop.
+                    println!("left out: {line}");
+                    skipped.push(line);
+                    continue;
+                }
             };
             let kind = analysis.demo_info.demo_type.clone();
             let kills = &analysis.state.kill_positions;
@@ -683,6 +692,7 @@ mod tests {
             );
         }
         println!("POV recorders: {}", recorders.len());
+        crate::tests::name_skipped_demos(picked.len(), &skipped);
         assert!(
             totals.get("POV").is_some_and(|t| t[3] > 0),
             "no POV kill while capping"
