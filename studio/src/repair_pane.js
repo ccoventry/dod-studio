@@ -23,7 +23,7 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
-import { beginOutsideRepair, demoJobOf } from './queue_demo_jobs.js';
+import { beginOutsideRepair, demoJobOf, isRepairedOutside } from './queue_demo_jobs.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -278,11 +278,12 @@ export function createRepairPane() {
   }
 
   /** Whether the queue repairs or splits the demo at `path`, the scan of what
-   *  that saved included; its row then says so. Another repair would write a
-   *  second copy of it (#1735). */
+   *  that saved included, or the Demo Analyzer does; its row then says so.
+   *  Another repair would write a second copy of it (#1735). */
   function queueBusy(path, row) {
-    if (demoJobOf({ path }) === null) return false;
-    row.result.textContent = R.QUEUE_BUSY;
+    if (demoJobOf({ path }) !== null) row.result.textContent = R.QUEUE_BUSY;
+    else if (isRepairedOutside({ path })) row.result.textContent = R.ALREADY_RUNNING;
+    else return false;
     return true;
   }
 

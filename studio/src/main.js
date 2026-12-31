@@ -57,6 +57,7 @@ import { startCloseGuard } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
+import { createDemoInUse } from './demo_in_use.js';
 import { createProjectDemos } from './project_demos.js';
 import { createLocalCopies } from './local_copies.js';
 import { createMissingDemos } from './missing_demos.js';
@@ -293,7 +294,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    isInUse: (path) => batchGuard.isHeld() || isCatchUpMarking() || reviewMode.isReviewOf(path),
+    isInUse: createDemoInUse({ isBatchHeld: batchGuard.isHeld, isReviewOf: (path) => reviewMode.isReviewOf(path) }),
     renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;

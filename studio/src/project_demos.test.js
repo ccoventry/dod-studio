@@ -243,11 +243,43 @@ describe('Locate…', () => {
   });
 
   describe('a demo that a review or a batch works on', () => {
+    it('stays where it is on Use found copy too, and the others move', async () => {
+      const [a, b] = [missingRow('a.dem', 'E:/a.dem'), missingRow('b.dem', 'E:/b.dem')];
+      matchDemoFiles.mockResolvedValueOnce(['same', 'same']);
+      await setUp([a, b], { isInUse: (d) => d === a }).useFoundCopies([a, b]);
+      expect([a.path, a.foundAt, b.path]).toEqual(['C:/old/a.dem', 'E:/a.dem', 'E:/b.dem']);
+      expect(showToast.mock.calls.map(([text]) => text)).toEqual([STRINGS.MAIN.demosInUse(['a.dem']), STRINGS.MAIN.relocatedDemosToast(1)]);
+    });
+
+    it('stays where it is when its identical copy was offered', async () => {
+      const a = row('a.dem');
+      themedConfirm.mockResolvedValueOnce(true);
+      await setUp([a], { isInUse: () => true }).offerIdenticalCopies([{ demo: { path: 'E:/a2.dem' }, sameAs: a, queued: true }], true);
+      expect(themedConfirm).toHaveBeenCalledTimes(1);
+      expect(a.path).toBe('C:/old/a.dem');
+      expect(showToast.mock.calls.map(([text]) => text)).toEqual([STRINGS.MAIN.demosInUse(['a.dem'])]);
+    });
+
+    it("moves on the answer to Start Capture Batch's own question, and to a review's", async () => {
+      const [a, b] = [missingRow('a.dem'), missingRow('b.dem')];
+      a.streaks = [{ selected: true }];
+      const app = setUp([a, b], { isInUse: (_demo, { forReview = false } = {}) => !forReview });
+      locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: 'E:/a.dem' }]);
+      themedConfirm.mockResolvedValueOnce(true);
+      matchDemoFiles.mockResolvedValue(['same']);
+      changedDemos.mockResolvedValueOnce([]);
+      expect(await app.pickedDemosPresent()).toBe(true);
+      expect(a.path).toBe('E:/a.dem');
+      pickPath.mockResolvedValueOnce('E:/b.dem');
+      await app.locateDemoByHand(b, { forReview: true });
+      expect(b.path).toBe('E:/b.dem');
+    });
+
     it('is refused before a file is picked', async () => {
       const a = missingRow('a.dem');
-      await setUp([a], { isInUse: (path) => path === a.path }).locateDemoByHand(a);
+      await setUp([a], { isInUse: (d) => d === a }).locateDemoByHand(a);
       expect(pickPath).not.toHaveBeenCalled();
-      expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual([[STRINGS.MAIN.locateInUse('a.dem'), 'error']]);
+      expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual([[STRINGS.MAIN.demosInUse(['a.dem']), 'error']]);
     });
 
     it.each([['same'], ['different'], ['different_end']])('keeps its file when that began while a file was picked and read (%s)', async (match) => {
@@ -260,7 +292,7 @@ describe('Locate…', () => {
       await setUp([a], { scan, isInUse: () => used }).locateDemoByHand(a);
       expect(a).toMatchObject({ path: 'C:/old/a.dem', missing: true });
       expect(scan).not.toHaveBeenCalled();
-      expect(showToast.mock.lastCall[0]).toBe(STRINGS.MAIN.locateInUse('a.dem'));
+      expect(showToast.mock.lastCall[0]).toBe(STRINGS.MAIN.demosInUse(['a.dem']));
     });
   });
 
