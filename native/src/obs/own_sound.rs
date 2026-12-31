@@ -20,9 +20,10 @@ const PLACES: [&str; 6] = ["desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4
 /// Mutes every sound input of OBS's own that is heard, written down in `loan`
 /// first. One the user has muted stays theirs.
 ///
-/// Gives the warning for the user when OBS refuses one that makes sound: a clip with too much
-/// sound still beats no clip, but they have to know. An error means that OBS
-/// is gone or not ready, so nothing can be recorded either.
+/// Gives the warning for the user when OBS refuses one that makes sound: a
+/// clip with too much sound still beats no clip, but they have to know. An
+/// error means that OBS is gone or not ready, so nothing can be recorded
+/// either.
 pub(super) fn mute(
     client: &mut ObsClient,
     loan: &mut Loan,
