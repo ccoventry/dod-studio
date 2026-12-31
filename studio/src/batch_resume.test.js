@@ -80,6 +80,7 @@ function setup({ confirm = true, sessionPath = null, opens = true, queue = demos
     getDemos: () => app.queue,
     onSelectionChange: vi.fn(),
     startCapture: vi.fn(async () => {}),
+    isCaptureBusy: vi.fn(() => false),
     io: { confirm: vi.fn(async () => confirm), toast: vi.fn(), showHighlights: vi.fn() },
   };
   return { app, resume: createBatchResume(app) };
@@ -148,17 +149,48 @@ describe('createBatchResume', () => {
     expect(app.io.confirm).toHaveBeenCalledTimes(1);
   });
 
-  it('asks nothing and leaves the ticks alone while another batch runs, and says why', async () => {
+  it('waits for a running batch to end before asking, and leaves the ticks until then', async () => {
     const d = demos();
-    const { app } = setup({ queue: d });
-    const resume = createBatchResume({ ...app, getDemos: () => d, isCaptureBusy: () => true });
+    const { app, resume } = setup({ queue: d });
+    let busy = 2;
+    app.isCaptureBusy.mockImplementation(() => busy > 0);
+    app.io.confirm.mockImplementation(async () => { expect(busy).toBe(0); return true; });
+    app.io.wait = vi.fn(async () => {
+      expect(d[0].streaks.map((s) => s.selected)).toEqual([true, undefined, true]);
+      busy -= 1;
+    });
     await resume.offer(batch(d), result);
-    expect(app.io.confirm).not.toHaveBeenCalled();
-    expect(app.startCapture).not.toHaveBeenCalled();
-    expect(d[0].streaks.map((s) => s.selected)).toEqual([true, undefined, true]);
-    expect(app.io.toast).toHaveBeenCalledWith(expect.stringMatching(/left 2 clips uncaptured\. Another capture batch is running/), 'info', 12000);
-    await resume.offer(batch(d, { project_path: 'C:/projects/match.dodstudio' }), result);
-    expect(app.io.toast).toHaveBeenLastCalledWith(expect.stringContaining('left 2 clips of the project match.dodstudio uncaptured.'), 'info', 12000);
+    expect(app.io.wait).toHaveBeenCalledTimes(2);
+    expect(app.io.confirm).toHaveBeenCalledTimes(1);
+    expect(app.startCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after a batch that started while it asked, or while the project opened', async () => {
+    for (const startsIn of ['confirm', 'openProject']) {
+      const d = demos();
+      let path = null;
+      const { app } = setup({ queue: d });
+      app.getSessionPath = () => path;
+      const resume = createBatchResume(app);
+      let busy = false;
+      app.isCaptureBusy.mockImplementation(() => busy);
+      app.openProject.mockImplementation(async (opened) => { path = opened; busy = startsIn === 'openProject'; return true; });
+      app.io.confirm.mockImplementation(async () => { expect(busy).toBe(false); return true; });
+      app.io.confirm.mockImplementationOnce(async () => { busy = startsIn === 'confirm'; return true; });
+      app.io.wait = vi.fn(async () => {
+        expect(app.io.toast).toHaveBeenCalledWith('A capture batch is running: DoD Studio asks again once it has ended.', 'info');
+        expect(app.startCapture).not.toHaveBeenCalled();
+        expect(d[0].streaks[0].selected).toBe(true);
+        app.openProject.mockImplementation(async (opened) => { path = opened; return true; });
+        busy = false;
+      });
+      await resume.offer(batch(d, { project_path: 'p.dodstudio' }), result);
+      expect(app.io.wait).toHaveBeenCalledTimes(1);
+      expect(app.io.confirm).toHaveBeenCalledTimes(2);
+      expect(app.openProject).toHaveBeenCalledTimes(1);
+      expect(app.startCapture).toHaveBeenCalledTimes(1);
+      expect(d[0].streaks[0].selected).toBe(false);
+    }
   });
 
   it('does not reopen the project that is already open', async () => {
