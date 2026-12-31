@@ -563,7 +563,7 @@ pipe. See `src/review.rs`.
 
 `ds_hud_overview_layout <full|mini> <x> <y> <w> <h>` places and sizes DoD's
 overview map; `default` releases both back to the engine, which places them
-again from the next map load or resolution change. With no arguments, lists
+again from the next map load. With no arguments, lists
 both maps and what the engine currently has. See `src/overview_map.rs`'s
 module doc, including why it closes while a spectated player is scoped into a
 sniper (the engine's own FOV gate, not this command).

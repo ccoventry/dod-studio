@@ -17,7 +17,7 @@ export const SETTINGS_PAGE_STRINGS = {
       files: { title: 'Where files go', sub: 'Folders on this PC' },
       obs: { title: 'OBS', sub: 'Studio keeps its own profile and scene in OBS, and never touches yours.' },
       app: { title: 'App' },
-      picture: { title: 'Picture', sub: 'What the game records' },
+      picture: { title: 'Picture', sub: 'What the game captures' },
       length: { title: 'Clip length', sub: 'Extra time around the kills' },
       commands: { title: 'Commands', sub: 'What the game runs for every clip' },
       render: { title: 'Rendering', sub: 'How takes become finished clips' },
@@ -28,9 +28,9 @@ export const SETTINGS_PAGE_STRINGS = {
     ROWS: {
       halfLife: { label: 'Half-Life', hint: 'The install that Studio starts' },
       gameFolder: { label: 'Game folder', hint: 'The dod folder beside hl.exe, or your movie copy of it' },
-      hlae: { label: 'HLAE', hint: 'Records the game' },
+      hlae: { label: 'HLAE', hint: 'Captures the game' },
       ffmpeg: { label: 'FFmpeg', hint: 'Needed to render, and to capture as Video. Leave it empty to use the one Windows finds.' },
-      hlaeFfmpeg: { label: "HLAE's FFmpeg", hint: 'Video is recorded with the FFmpeg that HLAE finds.' },
+      hlaeFfmpeg: { label: "HLAE's FFmpeg", hint: 'Video is captured with the FFmpeg that HLAE finds.' },
       menuSize: { label: 'Smaller menus in the game', hint: 'The size the pre-Anniversary engine draws them' },
       gameBehind: { label: 'Keep the game behind your windows', hint: 'So you can keep working while it captures. Off: it comes to the front for each clip.' },
 
