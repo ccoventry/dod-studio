@@ -16,6 +16,8 @@ pub(in crate::capture_engine) enum DemoEnd {
     Damaged,
     EntityLimit,
     /// A POV demo played as HLTV (`dem_forcehltv 1`, #2297): not called damaged.
+    /// Only `viewdemo` does that, and a patched batch plays with `playdemo`, so
+    /// this end is of a demo someone started by hand while the batch ran.
     ForcedHltv,
     /// The engine's console line, for an end the hook has no word for.
     Engine(String),
