@@ -1,6 +1,7 @@
 // strings/workspace.js: the app's text for the workspace: sessions, the demo queue, teams and the project file.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { withCommas } from '../number_text.js';
 import { counted, plural } from '../plural.js';
 import { mapNames } from '../several_maps.js';
 import { leftOutNote, restSetAside } from './set_aside.js';
@@ -500,14 +501,14 @@ export const WORKSPACE_STRINGS = {
     projectOpenedLine: (n) => `Opened the project: ${n} demo${n === 1 ? '' : 's'}`,
     lookingForMissingDemos: (n) => `Looking for ${n} missing demo${n === 1 ? '' : 's'}…`,
     lookingLine: (folders, demos, last) => {
-      const n = (x) => Number(x || 0).toLocaleString('en-US');
+      const n = (x) => withCommas(x || 0);
       const was = last > 0 ? ` (about ${n(last)} last time)` : '';
       return `Looking for demos: ${n(folders)} folder${folders === 1 ? '' : 's'}${was}, ${n(demos)} demo${demos === 1 ? '' : 's'} found`;
     },
     // Then 64 KB of each, to skip demos already queued and identical copies; all of
     // `whole`, one that looks like another (#1584).
     keyingLine: (done, total, whole = null) => {
-      const n = (x) => Number(x || 0).toLocaleString('en-US');
+      const n = (x) => withCommas(x || 0);
       return `Checking which demos are new: ${n(done)} of ${n(total)}${whole ? `, reading all of ${whole} to tell it from a copy` : ''}`;
     },
     scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
@@ -539,7 +540,7 @@ export const WORKSPACE_STRINGS = {
     scanCapToast: (cap) => {
       const parts = [];
       if (cap.depth) parts.push(`folders more than ${cap.max_depth} levels down were not read`);
-      if (cap.entries) parts.push(`the walk stopped after ${Number(cap.max_entries).toLocaleString('en-US')} files and folders`);
+      if (cap.entries) parts.push(`the walk stopped after ${withCommas(cap.max_entries)} files and folders`);
       return `Some demos may be missing: ${parts.join(', and ')}. Add a folder further down to scan the rest.`;
     },
     scanCancelledToast: (count) =>
