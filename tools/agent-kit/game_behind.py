@@ -17,8 +17,9 @@ console and a playing demo; `up` and `tab` have not been seen to do anything on 
 `cmd` work on the pre-Anniversary build and are untested on the other.
 
 The picture comes from Windows' PrintWindow, menus and console included; when it is one flat colour
-the game drew nothing, and the tool says so. For a frame of a demo use game_probe's `shot` step,
-which HLAE records.
+the game drew nothing, and the tool says so. With the PC's screen off the picture is wrong (a white
+block on black, whatever the game shows) and the tool doesn't notice; clicks and typing still work.
+For a frame of a demo use game_probe's `shot` step, which HLAE records.
 
 Two things the pre-Anniversary game does by itself (measured, #2602):
 - It can move the user's real pointer: when `key esc` opens the menu in a playing demo after a
