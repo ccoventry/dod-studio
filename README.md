@@ -42,7 +42,8 @@ you. Only go past a warning if your installer came from this project's
   play back, and some malware loads DLLs the same way. If your installer
   came from the Releases page, you can restore the file. If you're not sure,
   leave it there: DoD Studio still starts the game, but without its in-game
-  features and without its own guard against joining a server by mistake. Never
+  features and without its own guard against joining a server by mistake, and
+  it won't capture clips until the file is back. Never
   join a server from that game ([Staying VAC-safe](#staying-vac-safe)). Take a
   warning about any other file seriously.
 
@@ -82,14 +83,15 @@ page keeps a checklist until the required items are set.
 - **Make clips look right:** an in-game DoD Studio window, spectating that looks
   like POV (gun animations, gunshots, crosshair, scope), a bigger kill feed
   with sharper icons, and switches that hide the scoreboard, spectator bars,
-  voice menus, the red head-hit screen and more. Command profiles such as
-  **Clean clips** set them in one go.
+  command and voice menus, the red head-hit screen and more. Command profiles
+  such as **Clean clips** set them in one go.
 - **HD textures:** AI-upscaled map textures, models, sprites, HUD icons and
   skies, built from the HD Textures page.
 - **Players:** give each player their own spray and crosshair in your clips.
 - **Demo tools:** a match analyzer (scoreboard, kills on the map, flags, chat,
-  rounds), and an auditor that renames demos, splits demos that span several
-  maps, and finds duplicates across every drive.
+  rounds), and **Repair** and **Split** for demos that are damaged or span
+  several maps. An auditor that renames demos and finds duplicates across every
+  drive is still being tested, so its tab is greyed out in released versions.
 
 The full list for each release is on the
 [Releases page](https://github.com/ccoventry/dod-studio/releases), and every
@@ -158,6 +160,11 @@ your demos, clips or settings files. It uses the internet for these things only:
   GitHub whether a new version is out. What's new reads the release notes there
   too. To stop both, untick **Automatically Check on Startup** under
   Help › Check for Updates.
+- **HLAE's newest version.** Once a day at most, it asks GitHub which HLAE is
+  the newest, so that Setup can tell you if yours is older. The request says
+  nothing about you, your PC or your HLAE, and DoD Studio never downloads or
+  updates HLAE itself. To stop it, untick **Look for a Newer HLAE** under
+  Help › Check for Updates.
 - **Downloads you ask for.** An update comes from GitHub, a missing map or its
   textures from KTP's map server, and the HD Textures tools from GitHub and
   Python's own sites.
@@ -185,15 +192,17 @@ its text and logs before that.
   started, with any chat and server addresses in it. It is ticked for you only
   when the problem was in the game or in a capture. Games started outside DoD
   Studio, such as from Steam, are left out.
-- **Taken out of the logs first:** your Windows user name, your PC name and
-  folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
-  and then, so look before you send.
+- **Taken out of the logs first:** your Windows user name, your PC name, email
+  addresses, sign-in tokens and folder paths (`D:\Videos\Match 1\a.mp4` becomes
+  `a.mp4`). It can miss one now and then, so look before you send.
 - **Passwords:** DoD Studio doesn't write your passwords to its logs. The game's
   console can show one, like after `rcon_password` or in chat, and it is hidden
   where DoD Studio recognizes it. One written another way can stay, so look
   before you send.
-- **Crash dumps:** a copy of the program's memory, so one can hold anything that
-  was in it. A dump is never ticked for you. Tick one only when asked.
+- **Crash dumps:** a copy of the program's memory. DoD Studio hides your Windows
+  user name, your PC name, email addresses, passwords and sign-in tokens where it
+  recognizes them, but a dump can hold anything that was in memory. A dump is
+  never ticked for you. Tick one only when asked.
 - **Where it goes:** through a small relay at Cloudflare to a private project at
   [Sentry](https://sentry.io), a service for collecting reports. Only the people
   who work on DoD Studio can read it there. Your internet address is not kept
@@ -226,8 +235,8 @@ filled in. It is posted only when you press Submit there.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
-- [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
-  list, and links back here.
+- [Wiki](https://github.com/ccoventry/dod-studio/wiki): a page for each
+  in-game command and setting, in sections, with a line to copy.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in
   each version.
 
@@ -267,7 +276,7 @@ before judging the codebase by whichever part you happen to open.
 | `dod/` — DoD 1.3 message parsers | **Stable** | Hand-written parsers for the mod's user messages. No public library covers this layer. |
 | `analysis/` — match analytics | **Stable** | Players, scoreboard, kills, rounds, chat, survival times, highlights. Validated across 624 demos; derived kill counts reconcile exactly with the game server's own frag counter for ~75% of players and within one kill for ~90%. |
 | `dem-patch/` — demo reader/writer | **Stable** | Vendored fork of the [`dem`](https://github.com/khanghugo/dem) crate. See *Why the fork* below. |
-| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it. |
+| `hl-demo-auditor/` — duplicate finder | **Stable** | Small, self-contained. The app's Demo Auditor builds on it; released versions have that page switched off while it is being tested. |
 | `native/` — capture engine & patcher | **Active development** | Capture planning, batch scheduling, take management and FFmpeg. Changes often. |
 | `goldsrc-hooks/` — in-game DLL | **Active development** | The `ds_*` console surface, HLTV fixes, HUD control and HD textures, on both engine builds. See its [README](goldsrc-hooks/README.md). |
 | `studio/` — Tauri desktop app | **Released, changing fast** | Ships as DoD Studio. Expect new features and UI changes between releases. |

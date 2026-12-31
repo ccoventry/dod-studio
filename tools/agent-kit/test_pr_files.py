@@ -46,6 +46,10 @@ class StaleTests(unittest.TestCase):
         self.assertIn("behind     ? ahead   0", line)
         self.assertIn("(on feat/x)", line)
 
+    def test_a_draft_into_a_release_branch_is_not_marked_stacked(self):
+        pr = {"number": 1, "title": "t", "createdAt": "2026-11-10T00:00:00Z", "baseRefName": "release/0.3.0"}
+        self.assertNotIn("(on", pf.format_stale(pf.stale_row(pr, 0, 1)))
+
 
 if __name__ == "__main__":
     unittest.main()

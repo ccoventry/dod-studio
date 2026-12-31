@@ -11,7 +11,9 @@
 import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
-import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
+import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
+import { likelyTicks } from './review_settings.js';
+import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { watchReviewCopies } from './copy_progress.js';
@@ -19,6 +21,7 @@ import { STRINGS } from './strings.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { leaveOutOfReview } from './missing_wads.js';
 import { fileNameOf } from './path_display.js';
+import { CURATION } from './take_index.js';
 
 // The game's REVIEW_END reason when a demo did not load in three minutes and
 // it stopped that load (#1994; native::review_queue::LOAD_TIMEOUT_REASON).
@@ -69,18 +72,25 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, isReviewing, isReviewOf, refusePreview }`: review_from_game.js starts the
+ * Returns `{ startReview, isReviewing, isReviewOf, refusePreview, countNow, fillPlayers, setAnswersLook }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
  * was clicked is on its way to it (#1963); the third whether one of those
  * names the demo file at a path, whose row then can't move to another (#1993);
  * the fourth whether a review running in the game refuses Launch Preview,
- * which it then says, with Stop.
+ * which it then says, with Stop. countNow() is how many highlights a click on
+ * Review would send now, by the same demos, boxes and rules, before it looks for
+ * missing demos and WAD files. fillPlayers() brings the HLTV box's list up to date.
+ * setAnswersLook(look) is the new look's way with the answers (highlights_side.js).
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQueueOrder = (paths) => paths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false, countNow: () => 0, fillPlayers: () => {}, setAnswersLook: () => {} };
   let answers = 0;
+  // The highlights this review's answers landed on.
+  const answered = new Set();
+  // The new look's way with them, or null (setAnswersLook).
+  let answersLook = null;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
   let starting = 0;
@@ -89,20 +99,29 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   let reviewedPaths = [];
   const onTheWay = new Set();
 
-  // The HLTV box lists the queue's recorders, checked each time it opens so
-  // it follows the queue, and rebuilt only when that list changed so the
+  // The HLTV box lists the queue's recorders, checked each time it opens (and
+  // on each draw of the new look's list) so it follows the queue, and rebuilt only when that list changed so the
   // open dropdown isn't swapped out under the click; the pick (the
   // picker's, which a loaded project sets) survives a rebuild while that
   // player is still there.
   const hltvSelect = document.querySelector('#review-hltv-select');
   let hltvKey = null;
+  const keyOf = (recorders) => recorders.map((p) => `${p.id}\t${p.label}`).join('\n');
+  /** The box's choice: what it shows while it lists `recorders`, else what it will
+   *  show then, the default for a player no longer among them. */
+  const hltvChoice = (recorders) => {
+    if (hltvSelect && keyOf(recorders) === hltvKey) return hltvSelect.value;
+    const keep = hltvPick?.choice() ?? hltvSelect?.value;
+    const known = Object.values(HLTV_PLAYERS).includes(keep) || recorders.some((p) => p.id === keep);
+    return known ? keep : HLTV_PLAYERS.MISSING;
+  };
   const fillHltvSelect = () => {
     if (!hltvSelect) return;
     const recorders = getRecorders?.() || [];
-    const key = recorders.map((p) => `${p.id}\t${p.label}`).join('\n');
+    const key = keyOf(recorders);
     if (key === hltvKey) return;
+    const choice = hltvChoice(recorders);
     hltvKey = key;
-    const keep = hltvPick?.choice() ?? hltvSelect.value;
     hltvSelect.textContent = '';
     const add = (value, label) => {
       const option = document.createElement('option');
@@ -115,7 +134,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     add(HLTV_PLAYERS.ALL, STRINGS.REVIEW.HLTV_ALL);
     add(HLTV_PLAYERS.PICKED, STRINGS.REVIEW.HLTV_PICKED);
     for (const p of recorders) add(p.id, p.label);
-    hltvSelect.value = [...hltvSelect.options].some((o) => o.value === keep) ? keep : HLTV_PLAYERS.MISSING;
+    hltvSelect.value = choice;
     hltvPick?.refresh();
   };
   fillHltvSelect();
@@ -130,9 +149,11 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     const e = event.payload || {};
     if (e.kind === 'answer') {
       // Read per answer, so the box can be changed mid-review.
-      const tickYes = document.querySelector('#review-tick-yes-cb')?.checked === true;
-      if (applyReviewAnswer(getDemos(), e, { tickYes })) {
+      const tickYes = !!answersLook || document.querySelector('#review-tick-yes-cb')?.checked === true;
+      const streak = applyReviewAnswer(getDemos(), e, { tickYes });
+      if (streak) {
         answers += 1;
+        answered.add(streak);
         onChanged();
       } else {
         // The user gave this answer and it went nowhere: say so in the log
@@ -147,10 +168,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       else logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
     } else if (e.kind === 'ended' && running) {
       running = false;
+      // Counted now: an answer can be changed until the review ends.
+      const marked = (mark) => [...answered].filter((streak) => streak.curation === mark).length;
+      const { more = '', action } = answersLook?.ended({ keeps: marked(CURATION.KEEP), maybes: marked(CURATION.MAYBE) }) ?? {};
       if (e.reason === LOAD_TIMEOUT_REASON) {
-        showToast(STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers), 'warning', 15000);
+        showToast(`${STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers)}${more}`, 'warning', 15000, { action });
       } else {
-        showToast(STRINGS.REVIEW.endedToast(e.reason, answers), 'info', 8000);
+        showToast(`${STRINGS.REVIEW.endedToast(e.reason, answers)}${more}`, 'info', 8000, { action });
       }
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
@@ -179,14 +203,25 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     }
   }
 
+  /** What the review's boxes and the queue's copies say now of the highlights it takes. */
+  function takesNow() {
+    const recorders = getRecorders?.() || [];
+    const picked = hltvPick?.players() || [];
+    return {
+      picked,
+      hltvPlayers: hltvPlayersFor(hltvChoice(recorders), recorders, { demos: getDemos(), recorderOf, picked }),
+      markOf: sameHighlights.markOf,
+      likely: likelyTicks(),
+    };
+  }
+
   async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
     fillHltvSelect();
-    const picked = hltvPick?.players() || [];
-    const hltvPlayers = hltvPlayersFor(hltvSelect?.value, getRecorders?.() || [], { demos: getDemos(), recorderOf, picked });
+    const { picked, hltvPlayers, markOf, likely } = takesNow();
     const order = document.querySelector('#review-order-select')?.value;
     // The repeats of a highlight another copy holds are left out (#1584).
     const build = (demos, demoPaths) => dropRepeats(
-      buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf: sameHighlights.markOf }),
+      buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf, likely }),
       sameHighlights.reviewSkips(),
     );
     let { highlights, skipped, notChosen, repeats } = build(getDemos(), paths);
@@ -195,7 +230,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       if (skipped > 0) why = STRINGS.REVIEW.ONLY_OLD_HIGHLIGHTS;
       else if (repeats > 0) why = STRINGS.SAME_HIGHLIGHT.onlyRepeats(repeats);
       else if (notChosen > 0) why = STRINGS.REVIEW.hltvNoneChosen(hltvSelect?.value, notChosen, picked.length);
-      else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
+      else if (paths.length > 0 && covers === REVIEW_COVERS.LIKELY) {
+        why = tickedKinds(likely).length ? STRINGS.REVIEW.noLikelyLeft(countOf(paths, REVIEW_COVERS.UNMARKED)) : STRINGS.REVIEW.NO_LIKELY_TICKS;
+      } else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
       showToast(why, 'info');
       return why;
     }
@@ -259,6 +296,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       running = true;
       reviewedPaths = highlights.map((h) => h.demo);
       answers = 0;
+      answered.clear();
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {
         action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
@@ -273,18 +311,39 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     }
   }
 
-  btn.addEventListener('click', () => {
+  /** What a click on Review takes now: its demos, and the marks its box covers. */
+  const clicked = () => {
     const ticked = getCheckedPaths();
-    startReview(inQueueOrder(reviewDemoPaths(ticked, getShownPaths())), {
+    return {
+      paths: reviewDemoPaths(ticked, getShownPaths()),
       covers: document.querySelector('#review-covers-select')?.value,
       tickedAny: ticked.length > 0,
-    });
+    };
+  };
+  btn.addEventListener('click', () => {
+    const { paths, covers, tickedAny } = clicked();
+    startReview(inQueueOrder(paths), { covers, tickedAny });
   });
+
+  /** How many highlights of `paths`' demos a review with `covers` plays, by the boxes as they stand. */
+  function countOf(paths, covers) {
+    const { hltvPlayers, markOf, likely } = takesNow();
+    return countForReview(getDemos(), paths, { covers, hltvPlayers, markOf, likely, skips: sameHighlights.reviewSkips() });
+  }
+
+  function countNow() {
+    const { paths, covers } = clicked();
+    return countOf(paths, covers);
+  }
 
   const isReviewOf = (path) => (running && reviewedPaths.includes(path)) || [...onTheWay].some((r) => r.paths.includes(path));
   const refusePreview = () => {
     if (running) toastRefused('viewdemo');
     return running;
   };
-  return { startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview };
+  /** How the new look takes a review's answers, or null for today's way. While one is set a
+   *  Yes is always ticked for capture, and `ended({ keeps, maybes })` gives what the toast at
+   *  the end also says, `{ more, action }`. */
+  const setAnswersLook = (look) => { answersLook = look; };
+  return { setAnswersLook, startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
 }

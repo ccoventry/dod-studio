@@ -10,7 +10,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { takeCaptureStates, logFrontendEvent } from './ipc_bridge.js';
 import { captureOf } from './take_record.js';
-import { recordRender, recordTakeFolderRenders } from './take_renders.js';
+import { isHudRender, recordRender, recordTakeFolderRenders } from './take_renders.js';
 import { renderRecordedLine, rendersPickedUpLine, rendersPickUpFailedLine } from './project_log.js';
 
 const defaultIo = { listen, fetchStates: takeCaptureStates, log: logFrontendEvent, now: () => Date.now() };
@@ -52,8 +52,8 @@ export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }
    * records the finished renders it doesn't have yet. Runs after a project
    * opens, in the background: the project is usable while it reads, and its
    * answer is dropped if another project opened meanwhile. Resolves to
-   * `{ added, takeKeys }`: how many renders were added, and the takes they
-   * belong to.
+   * `{ added, takeKeys }`: how many renders were added, and the takes whose
+   * picture was rendered (a HUD's own video alone doesn't render its clips).
    */
   async function pickUpTakeFolderRenders() {
     const none = { added: 0, takeKeys: [] };
@@ -70,9 +70,10 @@ export function createProjectRenders({ getTakeIndex, markDirty, io = defaultIo }
     let added = 0;
     const takeKeys = [];
     takes.forEach((take, i) => {
-      const n = recordTakeFolderRenders(takeIndex, take.takeKey, states[i]?.renders);
-      if (n > 0) takeKeys.push(take.takeKey);
-      added += n;
+      const history = states[i]?.renders || [];
+      const pictures = recordTakeFolderRenders(takeIndex, take.takeKey, history.filter((render) => !isHudRender(render)));
+      if (pictures > 0) takeKeys.push(take.takeKey);
+      added += pictures + recordTakeFolderRenders(takeIndex, take.takeKey, history.filter(isHudRender));
     });
     io.log(rendersPickedUpLine(takes.length, added, io.now() - started));
     // The project now holds more than its file: saving keeps it.

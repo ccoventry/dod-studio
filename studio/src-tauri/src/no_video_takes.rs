@@ -82,6 +82,7 @@ mod tests {
             capture_mode: mode.into(),
             agr_fps: 0,
             streak_uids: vec![],
+            one_alone: false,
             streak_sources: vec![],
             project_path: None,
             settings: None,
@@ -262,7 +263,10 @@ mod tests {
                 outcome: RenderOutcome::Finished,
                 output_path: "D:/clips/a.mov".into(),
                 output_size_bytes: Some(10),
+                stops_short: None,
                 error: None,
+                take: None,
+                take_recorded_unix_ms: None,
             }],
             ..SessionMeta::new(String::new(), 0)
         };

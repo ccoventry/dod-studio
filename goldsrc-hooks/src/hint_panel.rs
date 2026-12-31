@@ -272,7 +272,7 @@ fn ah() -> Option<f32> {
     if AH.ptr().is_null() {
         let engfuncs = engine::engfuncs()?;
         // Safety: the engine's own cvar lookup, with a NUL-terminated name;
-        // the cvar it returns lives for the session.
+        // the cvar it returns lives until the client shuts down.
         let cvar = unsafe { (engfuncs.pfn_get_cvar_pointer)(AH_NAME.as_ptr()) };
         if cvar.is_null() {
             return None;

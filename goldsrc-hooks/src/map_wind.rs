@@ -289,7 +289,8 @@ fn changed_value() -> Option<(usize, String)> {
     if ptr.is_null() {
         return None;
     }
-    // Safety: a registered cvar lives for the session.
+    // Safety: a registered cvar lives until the client shuts down, when
+    // `ptr` is null.
     let string = unsafe { (*ptr).string };
     if string.is_null() || SEEN_STRING.load(Ordering::Relaxed) == string as usize {
         return None;

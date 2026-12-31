@@ -1,6 +1,7 @@
 //! Tests of segmented renders (#1451). The ones marked `#[ignore]` run a
-//! real FFmpeg (`DOD_FFMPEG` names ffmpeg.exe) on small takes made by it, at
-//! 3 fps so a 70-frame take is three segments of 30, 30 and 10 frames.
+//! real FFmpeg (`DODSTUDIO_TEST_FFMPEG` names ffmpeg.exe, else ffmpeg on PATH) on
+//! small takes made by it, at 3 fps so a 70-frame take is three segments of 30,
+//! 30 and 10 frames.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,18 +9,20 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::*;
-use crate::hlcr::config::{RenderCodec, RenderConfig};
+use crate::hlcr::config::{RenderCodec, RenderColours, RenderConfig};
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
+use crate::hlcr::renderer::recount::with_frames_now;
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::segment_runners::Runners;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
+use crate::hlcr::renderer::{bottom_up_rows, colour_matrix};
 use crate::hlcr::scanner::{ClipData, ClipType};
-use crate::test_support::Scratch;
+use crate::test_support::{FFMPEG_TEST_LIMIT, Scratch, ends_in_time, output_in_time, run_in_time};
 
 const FRAMES: usize = 70;
 const FPS: u32 = 3;
 
-fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
+pub(super) fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
     ClipData {
         clip_name: Some(if hud { "long hud" } else { "long take" }.to_string()),
         take_folder: take_folder.to_string_lossy().into_owned(),
@@ -42,7 +45,7 @@ fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
     }
 }
 
-fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> RenderConfig {
+pub(super) fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> RenderConfig {
     RenderConfig {
         ffmpeg_path: ffmpeg.to_string(),
         source_folder: String::new(),
@@ -50,28 +53,40 @@ fn config_for(export_dirs: &[&Path], codec: RenderCodec, ffmpeg: &str) -> Render
         fps: FPS,
         target_codec: codec,
         custom_codec_args: String::new(),
+        colours: RenderColours::Bt709,
         max_concurrent_renders: 1,
         clip_tag: Some("v1/s/take0000/1/all".to_string()),
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),
+        stall_limit: Default::default(),
     }
 }
 
 fn job_for(clip: ClipData, config: RenderConfig) -> RenderJob {
     let (tx, _rx) = mpsc::channel();
-    RenderJob::new(
+    let mut job = RenderJob::new(
         "9".to_string(),
         clip,
         config,
         tx,
         Arc::new(AtomicBool::new(false)),
-    )
+    );
+    // As `run_render_job` sets it: part of the segment key.
+    job.picture_filter = picture_filter(job.is_hud, &job.config).map(str::to_string);
+    job
+}
+
+/// The one step a render's picture goes through with `config`: its colours, or
+/// for raw RGB, which has none, its rows turned over.
+fn picture_filter(is_hud: bool, config: &RenderConfig) -> Option<&'static str> {
+    colour_matrix::filter_for(is_hud, config)
+        .or_else(|| bottom_up_rows::filter_for(is_hud, config.target_codec))
 }
 
 /// A take folder whose wav is long enough for its frames, with no frames:
 /// enough for the plan and the segment key.
-fn bare_take(root: &Path) -> PathBuf {
+pub(super) fn bare_take(root: &Path) -> PathBuf {
     let take = root.join("demo").join("take0000");
     std::fs::create_dir_all(take.join("all")).unwrap();
     write_wav_header(&take.join("sound.wav"), 30.0);
@@ -132,6 +147,39 @@ async fn a_take_of_three_segments_is_planned_in_three() {
     let (plan, _) = claim(&job, &root).await;
     let spans: Vec<usize> = plan.segments().iter().map(|s| s.frames).collect();
     assert_eq!(spans, [30, 30, 10]);
+}
+
+/// A row staged while its take was still recording carries the frames there
+/// were then: the render plans every frame on disk as it starts, or the clip
+/// would be cut at the old count and still pass its own check.
+#[tokio::test]
+async fn a_take_that_grew_since_its_scan_is_planned_whole() {
+    let root = Scratch::new("segmented_grown");
+    let take = bare_take(&root);
+    for frame in 0..90 {
+        std::fs::write(take.join("all").join(format!("{frame:05}.bmp")), b"").unwrap();
+    }
+    let config = || config_for(&[&root], RenderCodec::ProRes422, "ffmpeg");
+    // Short enough at 20 for one piece, long enough now for segments.
+    for (row_frames, told) in [(70, vec![90]), (20, vec![90]), (90, vec![])] {
+        let clip = ClipData {
+            frame_count: row_frames,
+            ..clip_for(&take, None, false)
+        };
+        let (tx, rx) = mpsc::channel();
+        let clip = with_frames_now(clip, "9", &tx).await;
+        let plan = prepare(&job_for(clip, config()), FPS).map(|p| p.plan.total_frames);
+        assert_eq!(plan, Some(90));
+        // The row hears the new count, for its footage and speed ratio.
+        let heard: Vec<usize> = rx
+            .try_iter()
+            .filter_map(|update| match update {
+                RenderUpdate::Frames(id, frames) if id == "9" => Some(frames),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, told);
+    }
 }
 
 #[tokio::test]
@@ -622,23 +670,17 @@ fn a_take_written_again_at_the_same_length_gets_a_new_key() {
 // ── With a real FFmpeg ───────────────────────────────────────────────────────
 
 fn real_ffmpeg() -> String {
-    let ffmpeg = std::env::var("DOD_FFMPEG").expect("DOD_FFMPEG must name ffmpeg.exe");
-    assert!(Path::new(&ffmpeg).is_file(), "no FFmpeg at {ffmpeg}");
-    ffmpeg
+    crate::test_support::required_test_ffmpeg()
+        .display()
+        .to_string()
 }
 
 fn ffmpeg_ok(ffmpeg: &str, cwd: &Path, args: &[String]) {
-    let out = std::process::Command::new(ffmpeg)
-        .current_dir(cwd)
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.current_dir(cwd)
         .args(["-y", "-hide_banner", "-loglevel", "error"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .args(args);
+    run_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
 }
 
 fn strings(items: &[&str]) -> Vec<String> {
@@ -687,14 +729,21 @@ fn make_sound(ffmpeg: &str, take: &Path, seconds: u32) {
     ffmpeg_ok(ffmpeg, take, &args);
 }
 
+/// The frames the render says its video stops at, of how many.
+fn stops_short(updates: &[RenderUpdate]) -> Option<(usize, usize)> {
+    updates.iter().find_map(|u| match u {
+        RenderUpdate::StopsShort(_, short) => Some((short.frames, short.of)),
+        _ => None,
+    })
+}
+
 /// Each video frame's hash, in order.
 fn frame_hashes(ffmpeg: &str, file: &Path) -> Vec<String> {
-    let out = std::process::Command::new(ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(file)
-        .args(["-map", "0:v", "-f", "framemd5", "-"])
-        .output()
-        .unwrap();
+        .args(["-map", "0:v", "-f", "framemd5", "-"]);
+    let out = output_in_time(&mut cmd, FFMPEG_TEST_LIMIT);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|l| !l.starts_with('#'))
@@ -704,21 +753,22 @@ fn frame_hashes(ffmpeg: &str, file: &Path) -> Vec<String> {
 
 /// The sound as raw 16-bit samples.
 fn sound_bytes(ffmpeg: &str, file: &Path) -> Vec<u8> {
-    let out = std::process::Command::new(ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(file)
-        .args(["-map", "0:a", "-f", "s16le", "-"])
-        .output()
-        .unwrap();
-    out.stdout
+        .args(["-map", "0:a", "-f", "s16le", "-"]);
+    output_in_time(&mut cmd, FFMPEG_TEST_LIMIT).stdout
 }
 
-/// The same take rendered in one piece, as before segments.
+/// The same take rendered in one piece, as before segments, in the config's
+/// colours.
 fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
-    let encode = encode_settings(clip.clip_type == ClipType::HudOnly, config).unwrap();
+    let is_hud = clip.clip_type == ClipType::HudOnly;
+    let encode = encode_settings(is_hud, config).unwrap();
     let mut args = FfmpegArgs {
         clip,
         fps: config.fps,
+        picture_filter: picture_filter(is_hud, config),
         encode: &encode,
         threads: 2,
         out_file: out,
@@ -730,17 +780,17 @@ fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
     ffmpeg_ok(ffmpeg, Path::new(&clip.take_folder), &args);
 }
 
-async fn render(clip: ClipData, config: RenderConfig) -> Vec<RenderUpdate> {
+pub(super) async fn render(clip: ClipData, config: RenderConfig) -> Vec<RenderUpdate> {
     let (tx, rx) = mpsc::channel();
-    run_render_job(
+    let job = run_render_job(
         "9".to_string(),
         clip,
         config,
         tx,
         Arc::new(AtomicBool::new(false)),
         Arc::new(Mutex::new(HashMap::new())),
-    )
-    .await;
+    );
+    ends_in_time(job).await;
     rx.try_iter().collect()
 }
 
@@ -780,7 +830,7 @@ fn finished_clip(updates: &[RenderUpdate]) -> PathBuf {
 /// sample, running to the picture's end (one piece stops it at the last
 /// whole audio packet, `-shortest`).
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_segmented_render_matches_the_one_piece_render() {
     let ffmpeg = real_ffmpeg();
     let cases = [
@@ -853,7 +903,7 @@ async fn a_segmented_render_matches_the_one_piece_render() {
 /// disk is joined as it is, not rendered again. It is made from another
 /// picture here, so the clip shows which one was used.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_stopped_render_resumes_from_its_finished_segments() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_resume");
@@ -895,6 +945,7 @@ async fn a_stopped_render_resumes_from_its_finished_segments() {
         clip: &other_clip,
         plan: &plan,
         segment: plan.segments()[0],
+        picture_filter: None,
         encode: &encode,
         threads: 2,
         out_file: &segment_zero,
@@ -941,6 +992,7 @@ fn segment_zero_copy(
         clip: &clip,
         plan,
         segment: plan.segments()[0],
+        picture_filter: None,
         encode,
         threads: 2,
         out_file: &out,
@@ -958,7 +1010,7 @@ fn segment_zero_copy(
 /// Finished): the join fails, no clip is left and the segments are removed,
 /// so the next render starts afresh.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_damaged_segment_fails_the_join_instead_of_a_short_clip() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_damaged");
@@ -982,6 +1034,7 @@ async fn a_damaged_segment_fails_the_join_instead_of_a_short_clip() {
             clip: &clip,
             plan: &plan,
             segment,
+            picture_filter: None,
             encode: &encode,
             threads: 2,
             out_file: &out,
@@ -1020,7 +1073,7 @@ async fn a_damaged_segment_fails_the_join_instead_of_a_short_clip() {
 /// concat list's path as a URL, so the join runs in the segment folder and
 /// names everything by bare name.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_export_folder_with_a_hash_in_its_name_joins() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_hash");
@@ -1045,7 +1098,7 @@ async fn an_export_folder_with_a_hash_in_its_name_joins() {
 /// After the join the row's Speed cell shows the whole render's speed, as a
 /// one-piece row keeps FFmpeg's last one, instead of going blank (#1512).
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_segmented_renders_speed_cell_ends_with_its_whole_speed() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_speed");
@@ -1113,7 +1166,7 @@ fn a_render_that_rendered_nothing_itself_shows_no_speed() {
 /// the frames there are, so the segmented render, whose last segment comes
 /// out short, falls back to that instead of failing.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_short_take");
@@ -1146,6 +1199,8 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
         })
         .expect("no output path");
     assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), FRAMES - 1);
+    // One frame is within the slack: the take's last one, cut as it stopped.
+    assert_eq!(stops_short(&updates), None);
     assert!(!export.join(SEGMENTS_DIR).exists());
 }
 
@@ -1153,7 +1208,7 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
 /// the kept segment is thrown away, so the last report says nothing is kept
 /// and the log times the whole take (#2006).
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_resume_that_falls_back_to_one_piece_reports_no_kept_segments() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_resume_then_short");
@@ -1175,6 +1230,7 @@ async fn a_resume_that_falls_back_to_one_piece_reports_no_kept_segments() {
         clip: &clip,
         plan: &plan,
         segment: plan.segments()[0],
+        picture_filter: None,
         encode: &encode,
         threads: 2,
         out_file: &segment_zero,
@@ -1214,7 +1270,7 @@ fn with_runners(mut config: RenderConfig, runners: usize) -> RenderConfig {
 /// Every segment started at once on three runners joins into the same
 /// frames and sound as the one-piece render, and the bar only rises.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn segments_rendered_at_once_match_the_one_piece_render() {
     let ffmpeg = real_ffmpeg();
     // Every segmented codec renders at once the same as in one piece
@@ -1293,7 +1349,7 @@ fn lengthen_take(ffmpeg: &str, clip: &mut ClipData, frames: usize, fps: u32) {
 /// the runners again, they render from the start and the joined clip
 /// matches the one-piece render, with the bar only rising.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_reclaim");
@@ -1361,7 +1417,7 @@ async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
 /// One segment failing (its frames are missing) stops the ones running
 /// beside it: the job ends with that error, and no clip or segment is left.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_segment_failing_stops_the_others_and_leaves_nothing() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_at_once_fails");
@@ -1397,7 +1453,7 @@ async fn a_segment_failing_stops_the_others_and_leaves_nothing() {
 /// The last segment coming out short while the others run beside it: they
 /// are stopped and the take renders in one piece, as with one runner.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_short_segment_beside_others_sends_the_take_to_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_at_once_short");
@@ -1424,7 +1480,7 @@ async fn a_short_segment_beside_others_sends_the_take_to_one_piece() {
 /// Cancelled once, and its segments are removed (#1451's rule). Cancel seen
 /// before any segment started ends it the same way.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn cancel_stops_every_segment_running() {
     let ffmpeg = real_ffmpeg();
     for (name, cancel_at_start) in [("running", false), ("before", true)] {
@@ -1453,7 +1509,7 @@ async fn cancel_stops_every_segment_running() {
             }
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        job.await.unwrap();
+        ends_in_time(job).await.unwrap();
         let updates: Vec<RenderUpdate> = rx.try_iter().collect();
         let finished: Vec<&RenderUpdate> = updates
             .iter()
@@ -1474,7 +1530,7 @@ async fn cancel_stops_every_segment_running() {
 /// frames there are, whether or not runners are free beside it: the segment
 /// after it failing (no pictures at all) does not decide.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it() {
     let ffmpeg = real_ffmpeg();
     for runners in [1, 3] {
@@ -1497,10 +1553,39 @@ async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it
                 RenderUpdate::OutputPath(_, path) => Some(PathBuf::from(path)),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("{runners} runner(s): no clip: {updates:?}"));
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: no clip: {updates:?}",
+                    crate::utils::plural::counted(runners, "runner", "runners")
+                )
+            });
         assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), 45, "{runners}");
+        assert_eq!(stops_short(&updates), Some((45, FRAMES)), "{runners}");
         assert!(!export.join(SEGMENTS_DIR).exists(), "{runners}");
     }
+}
+
+/// A HUD segment whose alpha ends inside it comes out short too, so the take
+/// renders in one piece, which says where the alpha stops.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_segmented_hud_render_says_where_its_alpha_stops() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_hud_stops");
+    let take = make_take(&ffmpeg, &root, false, true);
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    let clip = clip_for(&take, None, true);
+    let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+    let whole = render(clip.clone(), config.clone()).await;
+    assert_eq!(stops_short(&whole), None);
+    std::fs::remove_file(take.join("hudalpha").join("00040.bmp")).unwrap();
+    let cut = render(clip, config).await;
+    assert_eq!(stops_short(&cut), Some((40, FRAMES)));
+    assert!(matches!(
+        cut.last(),
+        Some(RenderUpdate::Finished(_, true, None))
+    ));
 }
 
 /// #1698: a render whose segments stop with nothing
@@ -1540,4 +1625,22 @@ async fn a_stop_nothing_explains_is_an_error_and_keeps_the_segments() {
         )
     );
     assert!(export.join(SEGMENTS_DIR).is_dir(), "the segments stay");
+}
+
+/// The same through FFmpeg: the clip holds the frames recorded after the scan.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_take_scanned_while_it_recorded_renders_every_frame() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_grown_render");
+    let take = make_take(&ffmpeg, &root, false, false);
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let stale = ClipData {
+        frame_count: FRAMES - 5,
+        ..clip_for(&take, None, false)
+    };
+    let config = config_for(&[&out], RenderCodec::ProRes422, &ffmpeg);
+    let clip = finished_clip(&render(stale, config).await);
+    assert_eq!(frame_hashes(&ffmpeg, &clip).len(), FRAMES);
 }

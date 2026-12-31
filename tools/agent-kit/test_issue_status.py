@@ -32,6 +32,12 @@ class CiteTests(unittest.TestCase):
         self.assertEqual([p["number"] for p in st.citing_prs(45, prs)], [3, 2, 1])
         self.assertTrue(st.citing_prs(45, prs)[0]["closes"])
 
+    def test_a_closing_keyword_in_the_body_closes_without_link_data(self):
+        # close_issues_on_dev.yml closes on the body's keywords too, so the audit says so.
+        prs = [pr(5, body="Release note: none\n\nFixes #45"), pr(6, body="Part of #45"),
+               pr(7, body="This doesn't fix #45 yet")]
+        self.assertEqual({p["number"]: p["closes"] for p in st.citing_prs(45, prs)}, {5: True, 6: False, 7: False})
+
 
 class LogTests(unittest.TestCase):
     LOG = (f"aaa{US}Kill-feed icons: wire guards (VERSION 11){US}Part of #900.\n{RS}\n"
@@ -129,6 +135,17 @@ class ForTests(unittest.TestCase):
         self.assertEqual(st.issues_pr_is_for(pr(1, title="x (part of #1085)", body="#900", closes=[841])),
                          {841, 1085})
         self.assertEqual(st.for_note([841], 900), ", for #841")
+
+    def test_a_pr_is_for_the_issues_its_body_closes(self):
+        self.assertEqual(st.issues_pr_is_for(pr(1, title="Icons", body="Closes #841\n\nRound 4 (#900)")), {841})
+        self.assertEqual(st.issues_pr_is_for(pr(1, title="Icons", body="Part of #841")), set())
+        self.assertEqual(st.issues_pr_is_for(pr(1, body="Closes other/repo#841")), set())
+
+    def test_work_merged_in_a_pr_whose_body_closes_another_issue_is_flagged(self):
+        prs = [pr(860, title="Kill-feed icons from the models", body="Closes #841\n\nRound 4 (#900)")]
+        commits = st.parse_log(f"aaa{US}Guards (#900){US}{RS}")
+        rec = st.status_record(issue(900), prs, [], commits, {"aaa": (860, "m1")}, {}, {})
+        self.assertEqual(rec["shipped_under_other"], [{"pr": 860, "made_for": [841]}])
         self.assertEqual(st.for_note([900], 900), "")
 
 

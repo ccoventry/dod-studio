@@ -1,5 +1,6 @@
 use super::lines::{hold_reason, slip_line};
 use super::*;
+use crate::test_support::Scratch;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
@@ -41,12 +42,22 @@ fn a_record_marker_finds_its_block_by_tick_past_a_skipped_demo() {
 
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
-    let cancel = AtomicBool::new(true);
-    let dir = std::env::temp_dir().join("dod_test_rwc_settle_cancelled");
-    let _ = std::fs::create_dir_all(&dir);
-    std::fs::write(dir.join("video.avi"), b"frames").unwrap();
-    assert_eq!(settle(&dir, &cancel), None);
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Scratch::new("rwc_settle_never");
+    std::fs::write(dir.path().join("video.avi"), b"frames").unwrap();
+    assert_eq!(settle(dir.path(), Duration::from_millis(1)), None);
+}
+
+/// A clip recorded just before Cancel: its take settles within the usual
+/// seconds and is handed over, since nothing after the batch renders it.
+/// `settle` is given no cancel flag to stop at.
+#[test]
+fn a_whole_take_settles_with_what_it_holds() {
+    let dir = Scratch::new("rwc_settle_whole");
+    let stream = dir.path().join("take0000").join("all");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::write(stream.join("00000.bmp"), b"frame").unwrap();
+    std::fs::write(dir.path().join("take0000").join("sound.wav"), b"sound").unwrap();
+    assert_eq!(settle(dir.path(), SETTLE_LIMIT), Some(10));
 }
 
 /// A partial take (#1105) is kept, never rendered or deleted from here:

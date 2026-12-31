@@ -113,6 +113,7 @@ fn an_obs_take_with_only_its_empty_folders_is_not_captured() {
         capture_mode: "obs".into(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -144,7 +145,10 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         outcome: RenderOutcome::Finished,
         output_path: "D:/clips/a.mov".into(),
         output_size_bytes: Some(10),
+        stops_short: None,
         error: None,
+        take: None,
+        take_recorded_unix_ms: None,
     };
     let meta = SessionMeta {
         renders: vec![attempt.clone()],
@@ -182,6 +186,7 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         capture_mode: String::new(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -254,6 +259,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         capture_mode: String::new(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -422,6 +428,7 @@ fn sample_payload() -> CapturePayload {
         keep_game_behind: true,
         streaks: Vec::new(),
         streak_uids: Vec::new(),
+        one_alone: false,
         project_path: None,
         pre_roll_seconds: 2.0,
         post_roll_seconds: 0.6,
@@ -712,6 +719,7 @@ fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
         capture_mode: "frames".into(),
         agr_fps: 0,
         streak_uids: vec![],
+        one_alone: false,
         streak_sources: vec![],
         project_path: None,
         settings: None,
@@ -991,6 +999,47 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
     assert!(verified[2].captured && !verified[2].cut_short);
 }
 
+/// A clip Render While Capturing finished, whose take delete stopped partway
+/// at a file another program opened: the frames left are fewer than its sound
+/// needs, but the clip was captured whole.
+#[test]
+fn a_finished_take_whose_delete_stopped_still_counts_as_captured() {
+    use native::hlcr::take_meta::{self, RenderOutcome, SessionMeta};
+    let scratch = Scratch::new("stopped_delete_captured");
+    let finished = scratch.path().join("chain_01_b0");
+    let failed = scratch.path().join("chain_01_b1");
+    for (folder, outcome) in [
+        (&finished, RenderOutcome::Finished),
+        (&failed, RenderOutcome::Failed),
+    ] {
+        bmp_take(folder, 5, 3);
+        // Read, not built, so a field added to an attempt needs no change here.
+        let attempt = serde_json::from_value(serde_json::json!({
+            "started_unix_ms": 1,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 10,
+            "outcome": outcome,
+        }));
+        let meta = SessionMeta {
+            renders: vec![attempt.unwrap()],
+            ..SessionMeta::new(String::new(), 0)
+        };
+        take_meta::write(folder, &meta).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1)]);
+    manifest.capture_fps = 10;
+    for (block, folder) in manifest.blocks.iter_mut().zip([&finished, &failed]) {
+        block.take_folder = folder.to_path_buf();
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && !verified[0].cut_short);
+    assert_eq!(verified[0].short_take, None);
+    // A render that failed says nothing about the take: it is still judged.
+    assert!(!verified[1].captured && verified[1].cut_short);
+}
+
 /// #2300: a take HLAE wrote with the game's sound export off has no wav.
 /// It is still captured and renderable (it renders with a silent track),
 /// and with no sound to measure, a short one is held to the block's plan.
@@ -1157,6 +1206,23 @@ fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
     assert_eq!(
         CutBy::Room.not_reached_text(),
         "the batch stopped for lack of room"
+    );
+}
+
+/// "Stop after this clip" is neither a Cancel nor a stop for room: its takes
+/// are whole, and the clips it left out say so.
+#[test]
+fn a_batch_stopped_after_a_clip_says_so() {
+    let end = BatchEnd::stopped_after_clip(Records::default());
+    assert_eq!((end.outcome, end.error), ("stopped", false));
+    assert_eq!(end.ended_by(), Some(CutBy::AfterClip));
+    let status = end.status_event(Some(3), Some(9), Some(0));
+    assert_eq!(status["stopped_for"], "after_clip");
+    assert!(status.get("cancelled").is_none());
+    assert!(status.get("stopped_clip").is_none());
+    assert_eq!(
+        serde_json::to_value(CutBy::AfterClip).unwrap(),
+        "after_clip"
     );
 }
 

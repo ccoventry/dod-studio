@@ -165,6 +165,36 @@ fn a_sequence_input_follows_hlaes_numbering() {
     assert_eq!(sequence_input(&[], 300.0), None);
 }
 
+/// FFmpeg reads a `%` anywhere in the path as part of the number pattern.
+/// Skipped (passes) where no FFmpeg runs.
+#[test]
+fn a_sequence_in_a_folder_with_a_percent_sign_is_read() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = Scratch::new("take_checks_percent");
+    for name in ["100% frags", "100%done"] {
+        let folder = root.join(name).join("all");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(&folder)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=64x48:rate=30", "-frames:v", "5"])
+            .args(["-start_number", "0", "%05d.bmp"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let picture = sequence_input(&[folder.join("00000.bmp")], 30.0).unwrap();
+        let pass = std::process::Command::new(&ffmpeg)
+            .args(pass_args(&picture, None))
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&pass.stderr);
+        assert!(pass.status.success(), "{name}: {log}");
+    }
+}
+
 #[test]
 fn the_pass_reads_hlaes_wav_or_the_videos_own_sound() {
     let video = PictureInput::Video(PathBuf::from("v.avi"));
@@ -638,9 +668,10 @@ async fn checks_a_real_take_and_caches_the_result() {
 
 /// The live check: `DS_TAKE_CHECKS_TAKES` lists take folders (HLAE's
 /// `take0000`, `;`-separated) to check, each printed with its findings
-/// and how long the pass took. Needs FFmpeg (`DODSTUDIO_TEST_FFMPEG`).
+/// and how long the pass took. Needs FFmpeg (`DODSTUDIO_TEST_FFMPEG`, or
+/// `ffmpeg` on PATH).
 #[tokio::test]
-#[ignore = "needs real takes: set DS_TAKE_CHECKS_TAKES and DODSTUDIO_TEST_FFMPEG"]
+#[ignore = "needs real takes and FFmpeg: set DS_TAKE_CHECKS_TAKES, and DODSTUDIO_TEST_FFMPEG unless ffmpeg is on PATH"]
 async fn real_takes() {
     let ffmpeg = test_ffmpeg().expect("no FFmpeg: set DODSTUDIO_TEST_FFMPEG");
     let list = std::env::var("DS_TAKE_CHECKS_TAKES").expect("DS_TAKE_CHECKS_TAKES is not set");

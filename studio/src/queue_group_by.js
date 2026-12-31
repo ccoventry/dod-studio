@@ -57,7 +57,11 @@ function groupByKey(demos, keyOf, sortKey = (g) => g.label) {
     .filter((g) => !g.last)
     .sort((a, b) => sortKey(a).localeCompare(sortKey(b), undefined, { sensitivity: 'base', numeric: true }));
   const last = all.filter((g) => g.last).sort((a, b) => a.last - b.last);
-  return [...named, ...last].map((g) => ({ text: countedHeader(g.label, g.demos), title: g.title || '', demos: g.demos }));
+  return [...named, ...last].map((g) => {
+    const text = countedHeader(g.label, g.demos);
+    // A header that cuts its label short has the whole of it in the tooltip.
+    return { text, title: g.title || (text.includes(g.label) ? '' : g.label), demos: g.demos };
+  });
 }
 
 /**

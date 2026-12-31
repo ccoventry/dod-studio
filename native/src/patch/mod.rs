@@ -103,11 +103,12 @@ pub use map_text::{MapText, TextSelection, TextStats, hide_map_text, map_text};
 pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
-    TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue, build_watch_queue,
-    estimate_batch_capture_blocks, playdemo_safe_stem, spawn_patch_batch,
+    SignalFolder, TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue,
+    build_watch_queue, clear_signal_folder, estimate_batch_capture_blocks, playdemo_safe_stem,
+    remove_signal_folder, spawn_patch_batch, unlink_batch_link,
 };
 
 pub use scanner::{
-    check_sources_unchanged, is_hltv_demo, is_hltv_head, scan_demo_for_highlights,
+    check_sources_unchanged, is_hltv_demo, is_hltv_head, rows_to_show, scan_demo_for_highlights,
     scan_demo_for_highlights_with_analysis,
 };
