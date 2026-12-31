@@ -309,6 +309,8 @@ export function createSetupWindow(deps) {
     });
 
     titleEl.textContent = `${index + 1}. ${STEP_TITLES[key]}`;
+    const warnings = () => [...contentEl.querySelectorAll('.setup-note.warn')];
+    const warned = warnings().map((note) => note.textContent);
     if (key === 'use') drawQuestion(snap.use);
     else if (key === 'hl') contentEl.innerHTML = hlStep(snap);
     else if (key === 'hlae') contentEl.innerHTML = hlaeStep(snap);
@@ -316,6 +318,8 @@ export function createSetupWindow(deps) {
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
     else contentEl.innerHTML = demosStep(snap, checklist.steps[index].done);
     if (drawnIndex !== index) contentEl.scrollTop = 0;
+    // A pick can bring a warning that lands below the step's visible part.
+    else warnings().find((note) => !warned.includes(note.textContent))?.scrollIntoView({ block: 'nearest' });
     drawnIndex = index;
 
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);

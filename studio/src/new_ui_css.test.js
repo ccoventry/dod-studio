@@ -59,6 +59,10 @@ function contrast(...colours) {
   return (light + 0.05) / (dark + 0.05);
 }
 
+it('its scroll bars are dark (part of #2273)', () => {
+  expect(read('tokens.css').split(':root.new-ui {')[1].split('}')[0]).toContain('color-scheme: dark;');
+});
+
 const token = (name) => read('tokens.css').match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
 
 it('a bar that fills stands out from its track, in every colour one has', () => {

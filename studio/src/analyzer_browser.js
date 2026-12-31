@@ -750,7 +750,9 @@ const EXPLORER_DEFAULT_WIDTH = 260;
 // column get squeezed below a usable width — rather than a window-relative
 // percentage, which produced a confusingly different max % depending on
 // whether the window was maximized, restored, or moved to another monitor.
-const MIN_MAIN_COLUMN_WIDTH = 500;
+// The page's padding and the drag handle come out of it too, so the column
+// itself keeps about 460 px, as a saved width does (styles.css).
+const ROOM_BESIDE_EXPLORER = 500;
 
 function initExplorerResize() {
   const handle = document.querySelector('#analyzer-explorer-resize-handle');
@@ -763,7 +765,7 @@ function initExplorerResize() {
     handle,
     axis: 'x',
     measure: () => sidebar.getBoundingClientRect().width,
-    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - MIN_MAIN_COLUMN_WIDTH }),
+    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - ROOM_BESIDE_EXPLORER }),
     apply: (px) => { sidebar.style.width = `${px}px`; },
     commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); }, // best-effort: a width that is not saved falls back to the default
     reset: () => {

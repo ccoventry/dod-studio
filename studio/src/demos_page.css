@@ -778,14 +778,14 @@ html.new-ui #master-demo-table .queue-match-header {
 /* A zero and a slash are dim, and still have to be read at this size on the open demo's card. */
 .demo-card-who > [role="img"],
 .demos-tick-marks {
-  --text-dim: var(--text-faint);
+  --text-muted: var(--text-faint);
   margin-left: auto;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .demos-tick-marks .count-slash {
-  color: var(--text-dim);
+  color: var(--text-muted);
 }
 
 /* What is wrong with it: words in their colour, there only when there are some. */

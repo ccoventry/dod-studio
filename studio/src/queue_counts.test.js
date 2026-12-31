@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { statusCounts, reviewCounts, countsTitle } from './queue_counts.js';
-import { REVIEW_COLORS, STATUS_COLORS, reviewCountColor } from './status_colors.js';
+import { REVIEW_COLORS, STATUS_COLORS, ZERO_COUNT_COLOR, reviewCountColor } from './status_colors.js';
 
 const streaks = [
   { status: 'Pending' },
@@ -20,7 +20,7 @@ describe('Master Demo Queue Status counts', () => {
   it('greys a zero and colours the rest', () => {
     const [pending, captured] = statusCounts(streaks);
     expect(pending.color).toBe(STATUS_COLORS.Pending);
-    expect(captured.color).toBe(STATUS_COLORS.None);
+    expect(captured.color).toBe(ZERO_COUNT_COLOR);
   });
 });
 
@@ -48,7 +48,7 @@ describe('Master Demo Queue Review counts', () => {
     const review = Object.values(REVIEW_COLORS);
     expect(new Set(review).size).toBe(review.length);
     for (const c of review) expect(Object.values(STATUS_COLORS)).not.toContain(c);
-    expect(reviewCountColor('Keep', 0)).toBe(STATUS_COLORS.None);
+    expect(reviewCountColor('Keep', 0)).toBe(ZERO_COUNT_COLOR);
     expect(reviewCountColor('Keep', 3)).toBe(REVIEW_COLORS.Keep);
   });
 });

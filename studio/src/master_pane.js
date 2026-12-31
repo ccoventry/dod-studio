@@ -21,7 +21,7 @@ import { matchesInQueue } from './queue_match_groups.js';
 import { groupDemos, currentGroupBy } from './queue_group_by.js';
 import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
-import { HIGHLIGHT_STATUS } from './status_colors.js';
+import { HIGHLIGHT_STATUS, ZERO_COUNT_COLOR } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
 import { arrangeQueueRows, demosInRowOrder } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
@@ -804,7 +804,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const tdSelected = document.createElement('td');
     tdSelected.style.padding = '6px 8px';
     tdSelected.style.textAlign = 'center';
-    tdSelected.style.color = selected > 0 ? 'var(--info-light)' : 'var(--text-dim)';
+    tdSelected.style.color = selected > 0 ? 'var(--info-light)' : ZERO_COUNT_COLOR;
     tdSelected.textContent = selected;
 
     // Col 5: Status, Pending / Captured / Rendered in one cell; col 6: Review,

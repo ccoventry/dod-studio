@@ -9,6 +9,7 @@
 
 import { listedStreaks } from './queue_filters.js';
 import { countsCell, statusCounts, reviewCounts } from './queue_counts.js';
+import { ZERO_COUNT_COLOR } from './status_colors.js';
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 
@@ -121,7 +122,7 @@ export function groupRow(view, { shown, same, selected, expanded, attention = 0,
 
   const selectedCount = streaks.filter((s) => s.selected === true).length;
   const tdSelected = cell(String(selectedCount));
-  tdSelected.style.color = selectedCount > 0 ? 'var(--info-light)' : 'var(--text-dim)';
+  tdSelected.style.color = selectedCount > 0 ? 'var(--info-light)' : ZERO_COUNT_COLOR;
   tr.append(
     checkCell(checked, onCheck),
     nameCell(view, { expanded, attention, onToggle, onUngroup }),
