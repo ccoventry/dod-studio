@@ -83,6 +83,24 @@ test('Stop after this clip asks once, and what is left is one press away', async
   expect([rendered.codec, rendered.capture_fps, rendered.render_directories.length]).toEqual(['h264_nvenc', 120, 2]);
 });
 
+test('a codec changed while a batch captures counts from the next batch', async ({ page }) => {
+  await bootClips(page);
+  await choose(page, '#config-finish-clips', 'finish');
+  await choose(page, '#config-finish-codec-frames', 'h264');
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await choose(page, '#config-finish-codec-frames', 'dnxhr');
+  // One rendered as it lands, and the batch's takes at its end.
+  await emit(page, 'capture_clip_ready', {
+    session_id: payload.session_id, block_index: 0, source_streak_indices: [0], take_key: `${payload.session_id}/take0001`,
+    take_folder: `H:/captures/${payload.session_id}/take0001`, capture_fps: 120, capture_mode: payload.capture_mode,
+  });
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
+  await endBatch(page, payload, { results: ['ok', 'ok', 'ok', 'ok'] });
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(2);
+  expect((await calls(page, 'queue_render_batch')).map((call) => call.payload.codec)).toEqual(['h264', 'h264']);
+});
+
 test('while the batch waits for room, it is stopped without another clip', async ({ page }) => {
   await bootClips(page);
   const payload = await startBatch(page);

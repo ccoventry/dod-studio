@@ -20,6 +20,12 @@ class ToolError(RuntimeError):
     pass
 
 
+def is_trunk(base):
+    """Whether PRs into `base` get CI: dev, main or a release branch. Any other base is
+    another PR's branch (a stacked PR)."""
+    return base in ("dev", "main") or str(base).startswith("release/")
+
+
 def run(cmd, cwd=None):
     """stdout of `cmd`, or ToolError naming the command and what it printed."""
     try:

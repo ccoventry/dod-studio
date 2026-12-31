@@ -27,6 +27,7 @@ fn game_box(window: isize) -> BoxSeen {
         from: BoxFrom::Game,
         steam_box: false,
         assert_box: false,
+        injection_question: false,
     }
 }
 
@@ -54,6 +55,7 @@ fn look_at(watch: &mut ErrorBoxWatch, now: Instant, games: &[GameAndParent]) -> 
 fn watching(t0: Instant) -> ErrorBoxWatch {
     let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
     assert_eq!(look_at(&mut watch, t0, &[ours()]), Some(OURS.pid));
+    watch.note_alive(t0, true, true);
     watch
 }
 
@@ -163,12 +165,12 @@ fn the_steam_box_ends_the_launch_and_its_exits_box_is_answered() {
     );
 }
 
-/// #1624: telling marks the launch failed, which re-enables the Review
-/// button; a launch ended for Steam is ended first, so a click never meets the
-/// old game still running. The box is in the log before the launch is ended,
-/// so a slow `taskkill` can't leave it out.
+/// #1624: marking the launch failed re-enables the Review button; a launch
+/// ended for Steam is ended first, so a click never meets the old game still
+/// running. The box is in the log before the launch is ended, so a slow
+/// `taskkill` can't leave it out, and told before the wait on it ends.
 #[test]
-fn a_steam_box_is_logged_then_the_launch_ended_then_told() {
+fn a_steam_box_is_logged_then_the_launch_ended_then_told_and_failed() {
     let position = |action: BoxAction, step: Step| action.steps().iter().position(|s| *s == step);
     for (action, tell) in [
         (BoxAction::ReportAndEndForSteam, Step::Tell),
@@ -177,8 +179,9 @@ fn a_steam_box_is_logged_then_the_launch_ended_then_told() {
         let logged = position(action, Step::LogBox).expect("the box is logged");
         let ended = position(action, Step::EndLaunch).expect("the launch is ended");
         let told = position(action, tell).expect("the box is told");
+        let failed = position(action, Step::FailLaunch).expect("the launch has failed");
         assert!(
-            logged < ended && ended < told,
+            logged < ended && ended < told && told < failed,
             "{action:?}: {:?}",
             action.steps()
         );
@@ -217,6 +220,7 @@ fn a_pass_over_a_steam_box_runs_its_steps_in_order() {
             Step::LogBox,
             Step::EndLaunch,
             Step::Tell,
+            Step::FailLaunch,
             Step::LogEndedForSteam
         ]]
     );
@@ -266,7 +270,7 @@ fn a_batch_in_this_game_has_its_boxes() {
     };
     assert_eq!(
         watch.decide(launcher_box, t0, batch, None),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
     assert_eq!(watch.decide(game_box(2), t0, None, None), BoxAction::Report);
 }
@@ -288,7 +292,7 @@ fn a_batch_in_another_game_does_not_have_this_games_boxes() {
     };
     assert_eq!(
         unseen.decide(launcher_box, t0, Some(99), None),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
 }
 
@@ -389,10 +393,10 @@ fn an_assert_with_steam_ready_is_only_reported() {
     assert_eq!(watch.decide(game_box(3), t0, None, None), BoxAction::Report);
 }
 
-/// The launcher's boxes (HLAE's AfxHook error) are reported, never answered
-/// or taken for the game's, even after a Steam end.
+/// The launcher's boxes (HLAE's AfxHook error) are reported and fail the
+/// launch, never answered or taken for the game's, even after a Steam end.
 #[test]
-fn a_launcher_box_is_only_reported() {
+fn a_launcher_box_is_reported_and_never_answered() {
     let t0 = Instant::now();
     let mut watch = watching(t0);
     let launcher_box = BoxSeen {
@@ -404,7 +408,7 @@ fn a_launcher_box_is_only_reported() {
     assert!(!watch.needs_steam(launcher_box, t0));
     assert_eq!(
         watch.decide(launcher_box, t0, None, None),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
     watch.decide(steam_box(6), t0, None, None);
     assert_eq!(
@@ -417,7 +421,7 @@ fn a_launcher_box_is_only_reported() {
             None,
             Some(false)
         ),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
 }
 
@@ -440,6 +444,8 @@ struct FakeEnv {
     acted: Vec<(isize, BoxAction)>,
     /// The steps each action stands for, in order (#1624).
     steps_run: Vec<Vec<Step>>,
+    /// The launch was marked failed, by a box's steps or by the pass.
+    launch_failed: bool,
     logged: Vec<String>,
 }
 
@@ -476,6 +482,11 @@ impl LaunchEnv for FakeEnv {
     fn act(&mut self, dialog: &ErrorDialog, action: BoxAction, _launcher_pids: &[u32]) {
         self.acted.push((dialog.window, action));
         self.steps_run.push(action.steps().to_vec());
+        self.launch_failed |= action.steps().contains(&Step::FailLaunch);
+    }
+
+    fn fail_launch(&mut self) {
+        self.launch_failed = true;
     }
 
     fn log(&mut self, line: String) {
@@ -599,4 +610,174 @@ fn a_pass_ends_the_watch_5_s_after_its_launch_is_gone() {
     env.launcher_running = false;
     assert!(!pass(&mut watch, &mut env, t0 + Duration::from_secs(5)));
     assert!(pass(&mut watch, &mut env, t0 + Duration::from_secs(6)));
+}
+
+/// #1726: a box the game survives (`hl.exe`'s own about OpenGL) is logged and
+/// toasted, and whoever waits on the launch goes on waiting: the game opens
+/// once the box is answered.
+#[test]
+fn a_box_the_game_survives_is_told_and_does_not_fail_the_launch() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![ours()],
+        launcher_running: true,
+        shown: vec![dialog(
+            1,
+            OURS.pid,
+            "The previous attempt to start in OpenGL video mode failed.",
+        )],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.steps_run, vec![vec![Step::LogBox, Step::Tell]]);
+    env.shown.clear();
+    env.launcher_running = false;
+    assert!(!pass(&mut watch, &mut env, t0 + Duration::from_secs(60)));
+    assert!(!env.launch_failed);
+}
+
+/// #1726: the same with a box that Windows really shows, so reading one off
+/// the screen is covered too. The test's own process stands in for the game.
+/// The box is on screen for a moment, and the test fails if someone answers
+/// it first.
+#[cfg(windows)]
+#[test]
+fn a_real_ok_cancel_box_is_told_and_does_not_fail_the_launch() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDOK, MB_OKCANCEL, MessageBoxW, PostMessageW, WM_COMMAND,
+    };
+    const TITLE: &str = "Video mode change failure";
+    const TEXT: &str = "The previous attempt to start in OpenGL video mode failed.";
+    let _alone = lock_recover::lock_or_recover(&crate::test_support::DIALOG_ON_SCREEN);
+    let answer = std::thread::spawn(|| {
+        let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (title, text) = (wide(TITLE), wide(TEXT));
+        // SAFETY: both strings end in 0 and outlive the call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OKCANCEL,
+            )
+        }
+    });
+    let pid = std::process::id();
+    let on_screen = || {
+        native::sys::dialogs::error_dialogs(&[pid], &[])
+            .into_iter()
+            .find(|d| d.title == TITLE && d.lines.iter().any(|l| l == TEXT))
+    };
+    let give_up = Instant::now() + Duration::from_secs(20);
+    let shown = loop {
+        if let Some(shown) = on_screen() {
+            break shown;
+        }
+        assert!(Instant::now() < give_up, "the box never came up");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![GameAndParent {
+            game: GameProcess { pid, started: 200 },
+            parent: Some(LAUNCHER),
+        }],
+        launcher_running: true,
+        shown: vec![shown.clone()],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.steps_run, vec![vec![Step::LogBox, Step::Tell]]);
+    assert!(!env.launch_failed);
+
+    // SAFETY: posting to a window handle; a stale one just fails.
+    let posted = unsafe { PostMessageW(shown.window as _, WM_COMMAND, IDOK as usize, 0) };
+    // Without its answer the box, and so the join, would wait for ever.
+    assert_ne!(posted, 0, "the answer didn't reach the box");
+    assert_eq!(answer.join().expect("the box's thread"), IDOK);
+    assert!(on_screen().is_none());
+}
+
+/// #1726: a box that did end the game fails the launch once the game is gone.
+#[test]
+fn a_game_that_closes_after_its_box_fails_the_launch() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![ours()],
+        shown: vec![dialog(1, OURS.pid, "Assertion failed!")],
+        steam_ready: true,
+        ..Default::default()
+    };
+    assert!(!pass(&mut watch, &mut env, t0));
+    assert!(!env.launch_failed);
+    env.games.clear();
+    assert!(pass(&mut watch, &mut env, t0 + Duration::from_secs(6)));
+    assert!(env.launch_failed);
+}
+
+/// HLAE's question while the game waits, suspended, to be started.
+const INJECTION_QUESTION: &str = "Image injection problem.\nContinue waiting?";
+
+/// #1726: HLAE's question left open keeps the watch going after its game
+/// closed. The launch has failed all the same, logged once.
+#[test]
+fn a_closed_game_fails_the_launch_while_hlaes_question_is_still_up() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![ours()],
+        launcher_running: true,
+        shown: vec![dialog(1, LAUNCHER, INJECTION_QUESTION)],
+        ..Default::default()
+    };
+    let at = |secs: u64| t0 + Duration::from_secs(secs);
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.acted, vec![(1, BoxAction::Report)]);
+    assert!(!env.launch_failed, "Yes goes on with the game");
+    env.games.clear();
+    assert!(!pass(&mut watch, &mut env, at(5)));
+    assert!(!env.launch_failed, "the process list can lag a look behind");
+    assert!(!pass(&mut watch, &mut env, at(6)));
+    assert!(env.launch_failed);
+    assert!(!pass(&mut watch, &mut env, at(7)));
+    assert_eq!(env.logged.len(), 1, "{:?}", env.logged);
+    assert!(env.logged[0].contains("PID 12"), "{}", env.logged[0]);
+}
+
+/// #1726's review: HLAE says that it couldn't hook the game after it let the
+/// game go on, so the game runs and can never take a review.
+#[test]
+fn an_hlae_error_fails_the_launch_though_its_game_runs() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![ours()],
+        launcher_running: true,
+        shown: vec![dialog(1, LAUNCHER, "AfxHook error")],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.acted, vec![(1, BoxAction::ReportAndFail)]);
+    assert!(env.launch_failed);
+}
+
+/// #1726: with no game of the launch's there, HLAE's question has nothing to
+/// wait for either.
+#[test]
+fn hlaes_question_with_no_game_fails_the_launch() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![BY_HAND],
+        launcher_running: true,
+        shown: vec![dialog(1, LAUNCHER, INJECTION_QUESTION)],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.acted, vec![(1, BoxAction::ReportAndFail)]);
+    assert!(env.launch_failed);
 }

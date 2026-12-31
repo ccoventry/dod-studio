@@ -11,6 +11,9 @@ export const NEW_UI_STRINGS = {
     onLog: 'New look turned on.',
     offLog: 'New look turned off.',
     SIDEBAR_LABEL: 'Pages',
+    // The line that switches it between full width and only its icons.
+    COLLAPSE_SIDEBAR: 'Collapse sidebar',
+    EXPAND_SIDEBAR: 'Expand sidebar',
     GROUPS: {
       STUDIO: 'Studio',
       TOOLS: 'Tools',
