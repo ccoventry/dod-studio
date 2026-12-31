@@ -273,12 +273,12 @@ pub struct CfgReport {
     pub noop_init: Vec<NoopCommandRow>,
     /// Initial / Scheduled Commands the engine's demo command filter drops
     /// (#679). A patched batch puts both lists in the demo, so both are
-    /// filtered; a Seek Between Clips batch runs them through the hook DLL,
-    /// which skips the filter, so both stay empty while that is on. A config
-    /// the engine execs is not filtered, so configs are not checked.
+    /// filtered; a seeking batch runs them through the hook DLL, which skips the
+    /// filter, so both stay empty for one. A config the engine execs is not
+    /// filtered, so configs are not checked.
     pub filtered_init: Vec<FilteredCommandRow>,
     pub filtered_scheduled: Vec<FilteredCommandRow>,
-    /// Whether the filter above applied: Seek Between Clips is off.
+    /// Whether the filter above applied: a batch in this game can't seek, so it is patched.
     pub filter_applies: bool,
     /// Initial Commands `exec <file>` whose file the game won't find in any
     /// folder it looks in (`cfg_scan::exec_search_dirs`).
@@ -348,8 +348,8 @@ pub struct CfgReportRequest {
     pub capture_fps: Option<i32>,
     /// Flush Decals; `None` keeps the pipeline default.
     pub decal_flush: Option<bool>,
-    /// Seek Between Clips; `None` keeps the pipeline default.
-    pub hook_runs_batch: Option<bool>,
+    /// Whether a batch in this game seeks (`patch::seek_route`).
+    pub hook_runs_batch: bool,
 }
 
 /// What the game's own config files set, and what the app's init commands will
@@ -422,7 +422,7 @@ pub(crate) fn game_mod_dir(game_path: &str) -> Option<PathBuf> {
 }
 
 /// Whether the engine's demo command filter (#679) sees this batch's
-/// commands. Seek Between Clips: the hook DLL runs both command lists through
+/// commands. In a seeking batch the hook DLL runs both command lists through
 /// `ClientCmd`, which the demo filter never sees (`cfg_scan`'s filter
 /// section), so the filter applies only when the batch is patched.
 #[derive(Debug, Clone, Copy)]
@@ -431,10 +431,10 @@ struct DemoFilter {
 }
 
 impl DemoFilter {
-    /// For a batch with Seek Between Clips as given (`None`: the default).
-    fn for_batch(hook_runs_batch: Option<bool>) -> Self {
+    /// For a batch that seeks or not.
+    fn for_batch(hook_runs_batch: bool) -> Self {
         DemoFilter {
-            applies: !hook_runs_batch.unwrap_or_else(crate::patch::types::default_hook_runs_batch),
+            applies: !hook_runs_batch,
         }
     }
 
@@ -477,9 +477,7 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     }
     // A patched batch's demo filter drops an Initial `exec`, so whether its
     // config counts depends on the batch kind (#1975), as in a real capture.
-    cfg.hook_runs_batch = request
-        .hook_runs_batch
-        .unwrap_or_else(crate::patch::types::default_hook_runs_batch);
+    cfg.hook_runs_batch = request.hook_runs_batch;
     cfg
 }
 
@@ -543,8 +541,8 @@ fn unseen_settings(
     // where it is not named.
     //
     // What Initial Commands state is read as the pipeline reads it: only the
-    // lines the batch delivers, and a config they `exec` only in a Seek
-    // Between Clips batch (`cfg.hook_runs_batch`, from the same request as
+    // lines the batch delivers, and a config they `exec` only in a
+    // seeking batch (`cfg.hook_runs_batch`, from the same request as
     // `filter`; #1975).
     let capture_fov_stated = crate::game_config::capture_fov_stated_by_init(cfg).is_some();
     let r_decals_stated_in_init = crate::game_config::ring_limit_stated_by_init(cfg).is_some();
@@ -662,7 +660,7 @@ fn flagged_cvars(
 /// `300.5` sent as 300, a `99999` sent as 4096) and blame Flush Decals for a
 /// value the configs chose (#2213's review). Studio's default pin, which no
 /// config states, stays in. So does the re-sent value when Initial Commands
-/// (or, in a Seek Between Clips batch, a file they `exec`) state an
+/// (or, in a seeking batch, a file they `exec`) state an
 /// `r_decals` the pipeline can't read, such as `-1`: it runs after theirs, so
 /// it is the value the game reads, and the pool must end on it for the view
 /// to show it in effect (#2213's round-2 review).

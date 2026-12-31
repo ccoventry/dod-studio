@@ -71,7 +71,7 @@ export function rampSavedSeconds(killSeconds, killGaps) {
  * `bytesPerSecond` the take is billed by its length instead (OBS, #1096).
  *
  * With `killGaps` (`{ overSeconds, speed }`, Fast-forward gaps between kills
- * on a Seek Between Clips batch, #831), each take is billed less the
+ * in a batch that seeks, #831), each take is billed less the
  * stretches its long gaps record sped up ([`rampSavedSeconds`]).
  *
  * `streamsFactor` multiplies a take for the HUD streams written beside its

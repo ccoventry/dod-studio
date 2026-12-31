@@ -13,11 +13,12 @@
 <body>
   <div id="batch-results" class="batch-results" hidden></div>
   <script type="module">
-    import { batchStarted, batchEnded, batchVerified, batchObsClip, startLastBatchDeletes } from '/src/batch_results.js';
+    import { batchStarted, batchEnded, batchPatched, batchVerified, batchObsClip, startLastBatchDeletes } from '/src/batch_results.js';
     startLastBatchDeletes();
     window.__obsClip = batchObsClip;
     window.__started = batchStarted;
     window.__ended = batchEnded;
+    window.__patched = batchPatched;
     window.__verified = batchVerified;
     window.__harnessReady = true;
   </script>

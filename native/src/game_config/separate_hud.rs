@@ -103,7 +103,7 @@ mod tests {
         )));
     }
 
-    /// A Seek Between Clips batch runs both lists through the console, so an
+    /// A batch that seeks runs both lists through the console, so an
     /// `exec` there runs its config; a patched batch's demo filter drops it.
     #[test]
     fn a_config_a_command_execs_counts_only_when_the_batch_runs_it() {

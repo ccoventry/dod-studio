@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ scanGameConfigs: vi.fn() }));
 
 import { scanGameConfigs } from './ipc_bridge.js';
-import { refreshCfgWarnings, separateHudOn } from './cfg_warnings.js';
+import { batchSeeks, refreshCfgWarnings, separateHudOn } from './cfg_warnings.js';
 import { STRINGS } from './strings.js';
 
 // No DOM in these tests: just enough of one for the banners to land in.
@@ -44,7 +44,7 @@ describe('Initial Commands that exec a file', () => {
     expect(initBanner()).toContain('exec nope.cfg');
   });
 
-  it('says which setting makes the demo filter apply when it does', async () => {
+  it("says why the demo filter applies when a batch in this game can't seek", async () => {
     scanGameConfigs.mockResolvedValue({
       filteredInit: [{ command: 'exec wsod.cfg', rule: 'lineContains', pattern: 'exec' }],
       filterApplies: true,
@@ -52,14 +52,21 @@ describe('Initial Commands that exec a file', () => {
     await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', ['exec wsod.cfg']);
 
     expect(initBanner()).toContain(STRINGS.CFG.FILTERED_TITLE);
-    expect(STRINGS.CFG.FILTERED_ADVICE).toContain('Seek Between Clips');
+    expect(initBanner()).toContain('patched copies of your demos');
   });
 
-  it('passes Seek Between Clips to the scan', async () => {
-    scanGameConfigs.mockResolvedValue({});
-    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', [], [], { hookRunsBatch: false });
+  it('knows from the scan whether a batch in this game seeks', async () => {
+    scanGameConfigs.mockResolvedValue({ filterApplies: true });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe');
+    expect(batchSeeks()).toBe(false);
 
-    expect(scanGameConfigs).toHaveBeenLastCalledWith('C:/Games/Half-Life/hl.exe', [], [], { hookRunsBatch: false });
+    scanGameConfigs.mockResolvedValue({ filterApplies: false });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe');
+    expect(batchSeeks()).toBe(true);
+
+    // No game chosen: nothing says it can't.
+    await refreshCfgWarnings('');
+    expect(batchSeeks()).toBe(true);
   });
 });
 

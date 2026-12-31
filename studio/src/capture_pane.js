@@ -10,7 +10,7 @@ import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_con
 import { confirmNoCameraData } from './camera_data.js';
 import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
-import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
+import { batchStarted, batchEnded, batchPatched, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { placesNow } from './place_names.js';
@@ -18,7 +18,7 @@ import { showBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
-import { refreshCfgWarnings, bannedCommandCount, separateHudOn } from './cfg_warnings.js';
+import { refreshCfgWarnings, bannedCommandCount, batchSeeks, separateHudOn } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
 import { renderTimingDiagram } from './timing_diagram.js';
@@ -203,12 +203,6 @@ export function getFastForwardStep() {
  * the hl.exe path changes, by the command editors on every edit, and by the
  * settings below that the pipeline turns into commands of its own.
  */
-/** Seek Between Clips (Pipeline tab): the hook runs both command lists, past
- *  the game's demo filter. Off, a patched demo carries them through it. */
-function seeksBetweenClips() {
-  return document.querySelector('#config-hook-runs-batch')?.checked ?? true;
-}
-
 /**
  * What the config checks weigh, as `scanGameConfigs` and `settingValues`
  * take it: the game, both command lists and the settings the pipeline turns
@@ -231,8 +225,6 @@ export function configCheckRequest() {
     context: {
       captureFps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
       decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
-      // Decides whether the game's demo filter applies to these commands.
-      hookRunsBatch: seeksBetweenClips(),
     },
   };
 }
@@ -312,7 +304,7 @@ export async function refreshLaunchGuard(state) {
       )
       : undefined,
     // Long gaps between kills recorded sped up write fewer frames (#831).
-    killGaps: estimateKillGaps(readKillGaps(), document.querySelector('#config-hook-runs-batch')?.checked ?? true),
+    killGaps: estimateKillGaps(readKillGaps(), batchSeeks()),
   });
 
   // Mirrors buildCapturePayload's outputDrivePool — Capture Output is the
@@ -703,7 +695,6 @@ export function batchSettingsPayload(state) {
   const postRollVal = numberField('#config-post-roll', 1.0);
   const recordStartLeadVal = numberField('#config-record-start-lead', 5.0);
   const recordStopTrailVal = numberField('#config-record-stop-trail', 5.0);
-  const initialDelayVal = numberField('#config-initial-delay', 3.0);
   // The fast-forward step (`host_framerate`), not a setting: batches skip to
   // each clip, and fast-forward is only the fallback.
   const fastForwardSpeedVal = getFastForwardStep();
@@ -729,7 +720,6 @@ export function batchSettingsPayload(state) {
   const obsPortVal = parseInt(document.querySelector("#config-obs-port")?.value, 10) || 4455;
   const obsPasswordVal = document.querySelector("#config-obs-password")?.value || "";
   const saveLocalPatchedCopyVal = document.querySelector("#config-save-local-patched")?.checked || false;
-  const hookRunsBatchVal = document.querySelector("#config-hook-runs-batch")?.checked ?? true;
   const keepGameBehindVal = document.querySelector("#config-keep-game-behind")?.checked ?? true;
 
   const autoClearLogsVal = document.querySelector("#config-auto-clear-logs")?.checked || false;
@@ -783,7 +773,6 @@ export function batchSettingsPayload(state) {
     obs_password: obsPasswordVal,
     obs_recording_quality: document.querySelector('#config-obs-recording-quality')?.value || '',
     save_local_patched_copy: saveLocalPatchedCopyVal,
-    hook_runs_batch: hookRunsBatchVal,
     keep_game_behind: keepGameBehindVal,
     pre_roll_seconds: preRollVal,
     post_roll_seconds: postRollVal,
@@ -794,7 +783,6 @@ export function batchSettingsPayload(state) {
     drives: state.targetDrives || [],
     record_start_lead: recordStartLeadVal,
     record_stop_trail: recordStopTrailVal,
-    initial_delay: initialDelayVal,
     fast_forward_speed: fastForwardSpeedVal,
     kill_gaps: readKillGaps(),
     auto_clear_logs: autoClearLogsVal,
@@ -856,7 +844,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     getItems: () => initCommands,
     fields: [{
       key: 'value', type: 'text', primitive: true, placeholder: STRINGS.CAPTURE_CONFIG.INIT_COMMAND_PLACEHOLDER,
-      enhance: (input) => attachCommandSuggest(input, { scheduled: false, seeks: seeksBetweenClips }),
+      enhance: (input) => attachCommandSuggest(input, { scheduled: false, seeks: batchSeeks }),
     }],
     onChange: () => {
       // Before the save, so a profile this list now matches is saved as the
@@ -875,7 +863,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     fields: [
       {
         key: 'command', type: 'text', placeholder: STRINGS.CAPTURE_CONFIG.CUSTOM_COMMAND_PLACEHOLDER,
-        enhance: (input) => attachCommandSuggest(input, { scheduled: true, seeks: seeksBetweenClips }),
+        enhance: (input) => attachCommandSuggest(input, { scheduled: true, seeks: batchSeeks }),
       },
       { key: 'relation', type: 'select', options: STRINGS.CAPTURE_CONFIG.CUSTOM_COMMAND_RELATION_OPTIONS },
       { key: 'offsetSeconds', type: 'number', step: 0.1, min: 0, width: '70px' },
@@ -944,25 +932,17 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // connection fields and the capture-mode selector — all three read at
   // capture/save time but never saved on their own change, so edits looked
   // like they took but silently reverted on the next launch/refresh.
-  ['#config-initial-delay', '#config-obs-host', '#config-obs-port', '#config-obs-password', '#config-obs-exe-path', '#config-obs-capture-fps'].forEach(selector => {
+  ['#config-obs-host', '#config-obs-port', '#config-obs-password', '#config-obs-exe-path', '#config-obs-capture-fps'].forEach(selector => {
     const el = document.querySelector(selector);
     if (el) el.addEventListener('input', () => notifySettingsChange());
   });
   document.querySelector('#config-obs-recording-quality')
     ?.addEventListener('change', () => notifySettingsChange());
   // Keeps the Timings tab's visual timeline (#150) in step with whichever
-  // of these five fields was just edited.
+  // of these four fields was just edited.
   ['#config-pre-roll', '#config-post-roll', '#config-record-start-lead',
-   '#config-record-stop-trail', '#config-initial-delay'].forEach(selector => {
+   '#config-record-stop-trail'].forEach(selector => {
     document.querySelector(selector)?.addEventListener('input', renderTimingDiagram);
-  });
-  // Seek Between Clips shows or hides Initial Delay, and decides whether the
-  // game's demo filter drops any of the commands.
-  document.querySelector('#config-hook-runs-batch')?.addEventListener('change', () => {
-    renderTimingDiagram();
-    refreshInitCommandWarnings();
-    // A patched batch keeps its gaps (#831), which moves the disk estimate.
-    refreshLaunchGuard();
   });
   wireKillGaps(() => { refreshLaunchGuard(); notifySettingsChange(); });
   renderTimingDiagram();
@@ -1102,8 +1082,12 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // capture_demo_loading above for the per-demo one).
   if (!unlistenPatchingStarted) {
     listen('capture_patching_started', (event) => {
-      const total = (event.payload || {}).total || 0;
+      const { total = 0, why } = event.payload || {};
       notify('patching', STRINGS.NOTIFICATIONS.patchingStartedTitle(total), STRINGS.NOTIFICATIONS.PATCHING_STARTED_BODY);
+      // Whatever the notification's own setting: the batch runs another way
+      // than it normally does. Last Batch keeps the reason.
+      if (why && !isTestBatch()) batchPatched(why);
+      if (why) showToast(STRINGS.CAPTURE.patchedInstead(why), 'warning', 12000);
     }).then(unlistenFn => {
       unlistenPatchingStarted = unlistenFn;
     }).catch(err => {
@@ -1449,13 +1433,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       const runInFreshGame = async () => ((await confirmMixedMapBuilds(pickedPaths, activePayload.game_path)) ? runBatch() : mapVersionsStop());
 
       if (engineAlreadyRunning) {
-        // A Seek Between Clips batch runs in an open game Studio started with
-        // the same hook DLL, instead of asking to relaunch it (#725).
-        const reusePid = await runningGameForBatch(
-          launchRequest,
-          activePayload.capture_mode,
-          activePayload.hook_runs_batch,
-        );
+        // A batch that seeks runs in an open game Studio started with the
+        // same hook DLL, instead of asking to relaunch it (#725).
+        const reusePid = await runningGameForBatch(launchRequest, activePayload.capture_mode);
         if (reusePid) {
           if (!(await confirmOpenGameMapBuilds(pickedPaths, activePayload.game_path))) return mapVersionsStop();
           showToast(STRINGS.CAPTURE.BATCH_IN_OPEN_GAME_TOAST, "info");

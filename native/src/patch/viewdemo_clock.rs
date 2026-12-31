@@ -1,6 +1,6 @@
 //! A demo's ticks placed on the `viewdemo` clock: the server time each kill's
 //! `viewdemo_times` entry is in, which the hook DLL runs a batch on
-//! (`runtime_batch`, #434) and so the clock a Seek Between Clips take is
+//! (`runtime_batch`, #434) and so the clock a seeking batch's take is
 //! recorded on.
 //!
 //! The scanner's `frame_times` only reach the end of a demo's loading

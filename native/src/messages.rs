@@ -64,6 +64,7 @@ pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
+pub mod seek_route;
 pub mod several_maps;
 pub mod source_copies;
 pub mod take_delete;
@@ -776,7 +777,9 @@ pub fn stall_reason(never_started: bool) -> &'static str {
          hook DLL is up to date (an older one may not start this batch) and that the demo file is \
          still where Studio found it"
     } else {
-        "the batch stopped progressing while hl.exe was still running — no console markers arrived for several minutes"
+        "the batch stopped progressing: the game was still open, but its demo said nothing for \
+         several minutes. The demo most likely ended or stopped early, so the clips after that \
+         point weren't captured"
     }
 }
 
