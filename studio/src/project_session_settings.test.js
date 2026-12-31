@@ -158,6 +158,27 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
     expect(settings.effectiveSetting('resolution_width', 1)).toBe(1920);
   });
 
+  it('opens nothing of the project while the snapshot is still being kept, then its name and its demos in one turn', async () => {
+    let kept;
+    vi.mocked(ipc.keepProjectSettingsSnapshot).mockImplementationOnce((snapshot) => new Promise((resolve) => {
+      kept = () => resolve({ snapshot, taken: true });
+    }));
+    settings.startProjectSettings();
+    const seen = [];
+    const session = openSession(projectText(), {
+      setTakeIndex: () => { seen.push('opened'); queueMicrotask(() => seen.push('the next turn')); },
+      loadDemos: () => seen.push('demos in'),
+    });
+    const opening = session.openProject(PATH);
+    await vi.waitFor(() => expect(kept).toBeTypeOf('function'));
+    await new Promise((resolve) => { setTimeout(resolve); });
+    expect(seen).toEqual([]);
+    kept();
+    await opening;
+    // A demo added under the new name while the last project's queue was still there would be lost.
+    expect(seen).toEqual(['opened', 'demos in', 'the next turn']);
+  });
+
   it('gives every older project the same settings, whichever opens first', async () => {
     await settings.startProjectSettings();
     const session = openSession(projectText());

@@ -212,7 +212,8 @@ export function startProjectSettings() {
 /**
  * The open session's side: `markDirty()` marks the project unsaved.
  * @returns {{
- *   open: (raw: object|undefined, path: string) => Promise<{ copied: boolean, snapshotTakenAt: string|null }>,
+ *   snapshotFor: (raw: object|undefined) => Promise<object|null>,
+ *   open: (raw: object|undefined, path: string, snapshot?: object|null) => { copied: boolean, snapshotTakenAt: string|null },
  *   toSave: () => object,
  *   savedTo: (path: string) => void,
  *   renamedTo: (path: string) => void,
@@ -220,6 +221,10 @@ export function startProjectSettings() {
  *   block: () => object|null,
  *   setBlock: (next: object) => void,
  * }}
+ *   `snapshotFor` is what `open` needs for a loaded file's `settings`. It can
+ *   wait for the disk, so it is awaited before anything of the project is
+ *   opened: `open` itself never waits, and a scan that ends or a save made
+ *   meanwhile still belongs to the project before.
  *   `open` takes a loaded file's `settings`: a file without one (made before
  *   #1085) takes the one snapshot of Configuration every older project
  *   starts from (decision 6, project_settings_snapshot.js), `copied` then
@@ -234,9 +239,12 @@ export function startProjectSettings() {
 export function createProjectSettings({ markDirty: mark }) {
   markDirty = mark;
 
-  async function open(raw, path) {
+  const hasSettings = (raw) => !!raw && typeof raw === 'object';
+  const snapshotFor = async (raw) => (hasSettings(raw) ? null : snapshotInEffect());
+
+  function open(raw, path, snapshot = null) {
     logFollowed(); // the last project's edits, before this one's lines
-    const opened = await openBlock(raw, path);
+    const opened = openBlock(raw, path, snapshot);
     projectKey = path;
     keyIsFile = true;
     projectNumber += 1;
@@ -244,15 +252,12 @@ export function createProjectSettings({ markDirty: mark }) {
     return opened;
   }
 
-  /** Makes `raw` the open block, or for a file without one the snapshot
-   *  older projects start from. Returns what `open` does. */
-  async function openBlock(raw, path) {
-    // Waited for before anything else, so the form read below and the block
-    // set here belong to the same moment.
-    const snapshot = raw && typeof raw === 'object' ? null : await snapshotInEffect();
+  /** Makes `raw` the open block, or for a file without one `snapshot`, the
+   *  one older projects start from. Returns what `open` does. */
+  function openBlock(raw, path, snapshot) {
     const form = formNow();
     lookAt(form);
-    if (raw && typeof raw === 'object') {
+    if (hasSettings(raw)) {
       block = raw;
       logDiffering(form, path);
       return { copied: false, snapshotTakenAt: null };
@@ -316,6 +321,7 @@ export function createProjectSettings({ markDirty: mark }) {
   }
 
   return {
+    snapshotFor,
     open,
     toSave,
     savedTo,

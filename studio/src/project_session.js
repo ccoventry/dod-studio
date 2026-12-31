@@ -520,6 +520,11 @@ export function createProjectSession({
       const opened = openProjectText(await readProjectFile(selected));
       const { data } = opened;
       if (!data) return false;
+      // A file made before #1085 takes the snapshot of Configuration every
+      // older project starts from (project_settings_snapshot.js). Waited for
+      // here: from the next line to loadDemos the queue is still the last
+      // project's, so nothing may run in between.
+      const snapshot = await projectSettings.snapshotFor(data.settings);
       openedFile = opened;
       newerNoticePending = isNewerProject(opened);
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
@@ -554,9 +559,7 @@ export function createProjectSession({
       // A project saved before #1646 has no `demoGroups`: nothing decided.
       setDemoGroups(data.demoGroups);
       setKeptCopies(data.keptCopies);
-      // A file made before #1085 takes the snapshot of Configuration every
-      // older project starts from (project_settings_snapshot.js).
-      settingsCopiedPending = await projectSettings.open(data.settings, selected);
+      settingsCopiedPending = projectSettings.open(data.settings, selected, snapshot);
       if (data.demos) {
         // timeline_string is a derived field, saved as a convenience
         // snapshot rather than the source of truth — recompute it from
