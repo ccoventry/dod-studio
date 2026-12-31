@@ -3,7 +3,8 @@
 //! an `exec` there runs (#1975).
 
 use super::cfg_scan::{
-    CvarSetting, assigned_cvar, commands_in, demo_filter_rule, exec_target, follow_initial_exec,
+    self, CfgScan, CvarSetting, assigned_cvar, commands_in, demo_filter_rule, exec_target,
+    follow_initial_exec,
 };
 use super::game_dir_for;
 use crate::patch::types::PatcherConfig;
@@ -26,25 +27,44 @@ fn held_dirs() -> &'static Mutex<HashMap<PathBuf, Held>> {
     HELD.get_or_init(Default::default)
 }
 
-/// Keeps what each Initial `exec` read for one game folder until dropped.
-/// A batch holds one while it builds its jobs, flush and recorded settings,
-/// so they all read each config once and agree even when the file is saved
-/// meanwhile, as `scan_cached` does for start-up configs (#1975).
+/// Keeps what each Initial `exec`, and the configs the game runs at start-up,
+/// read for one game folder until dropped. A batch holds one while it builds
+/// its jobs, flush and recorded settings, so they all read each config once
+/// and agree even when the file is saved meanwhile (#1975).
 pub struct FollowedExecsHold(Option<PathBuf>);
 
 /// Starts a hold on the game folder `config` plays from (none when there is
 /// no such folder: nothing is followed then). Outside every hold each call
 /// reads the files fresh, nested ones and the search order included, as the
-/// Show Setting Values window does.
+/// Show Setting Values window does. The first hold reads the start-up configs
+/// afresh too: they may have been edited since the last batch.
 pub fn hold_followed_execs(config: &PatcherConfig) -> FollowedExecsHold {
     let dir = game_dir_for(config);
     if let Some(dir) = &dir {
-        lock_or_recover(held_dirs())
-            .entry(dir.clone())
-            .or_default()
-            .holds += 1;
+        let first = {
+            let mut held = lock_or_recover(held_dirs());
+            let holds = &mut held.entry(dir.clone()).or_default().holds;
+            *holds += 1;
+            *holds == 1
+        };
+        if first {
+            cfg_scan::keep_scan(dir, Arc::new(cfg_scan::scan(dir)));
+        }
     }
     FollowedExecsHold(dir)
+}
+
+/// The start-up configs of `game_dir` read afresh for a report, and kept for
+/// the ring, FOV and HUD answers it asks for next (`scan_cached`), so they
+/// agree with its own rows. While a batch holds the folder, the batch's own
+/// read stays the kept one.
+pub(super) fn scan_for_report(game_dir: &Path) -> Arc<CfgScan> {
+    let scan = Arc::new(cfg_scan::scan(game_dir));
+    let held = lock_or_recover(held_dirs());
+    if !held.contains_key(game_dir) {
+        cfg_scan::keep_scan(game_dir, Arc::clone(&scan));
+    }
+    scan
 }
 
 impl Drop for FollowedExecsHold {
@@ -94,11 +114,33 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 /// assignment is read as the value rules read it ([`assigned_cvar`]: any
 /// case, value unquoted). Reads configs; never writes one.
 pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(String, String)> {
+    values_in(config, config.init_commands.iter(), names)
+}
+
+/// [`init_values_for`] for the batch's Scheduled Commands, in the order they
+/// are listed. The batch delivers them the same way: through the console when
+/// the hook runs it, else inside the demo, past the same filter.
+pub(super) fn scheduled_values_for(
+    config: &PatcherConfig,
+    names: &[&str],
+) -> Vec<(String, String)> {
+    values_in(
+        config,
+        config.custom_commands.iter().map(|c| &c.command),
+        names,
+    )
+}
+
+fn values_in<'a>(
+    config: &PatcherConfig,
+    lines: impl Iterator<Item = &'a String>,
+    names: &[&str],
+) -> Vec<(String, String)> {
     let seeking = config.hook_runs_batch;
     let game_dir = if seeking { game_dir_for(config) } else { None };
     let wanted = |cvar: &str| names.iter().any(|n| cvar.eq_ignore_ascii_case(n));
     let mut out = Vec::new();
-    for line in &config.init_commands {
+    for line in lines {
         if !seeking && demo_filter_rule(line).is_some() {
             continue;
         }
@@ -211,6 +253,31 @@ mod tests {
         assert_eq!(values(&config), ["512"]);
         drop(hold);
         assert!(values(&config).is_empty());
+    }
+
+    /// The start-up configs' `r_decals`, as the batch's readers get it.
+    fn at_start_up(config: &PatcherConfig) -> Option<u32> {
+        crate::game_config::ring_limit_from_game_config(config)
+    }
+
+    #[test]
+    fn each_batch_reads_the_start_up_configs_afresh_and_once() {
+        let (root, exe) = fake_game("init_stated_start_up", "r_decals 512\n", None);
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+        let cfg = root.join("dod").join("config.cfg");
+        let first = hold_followed_execs(&config);
+        assert_eq!(at_start_up(&config), Some(512));
+        save(&cfg, "r_decals 100\n");
+        // Neither a second hold nor the page's report moves a batch's read.
+        let second = hold_followed_execs(&config);
+        scan_for_report(&root.join("dod"));
+        assert_eq!(at_start_up(&config), Some(512));
+        drop((first, second));
+        let _next = hold_followed_execs(&config);
+        assert_eq!(at_start_up(&config), Some(100));
     }
 
     #[test]

@@ -188,7 +188,10 @@ pub const IN_EYE: &str = "spec_mode 4";
 pub const RUN_IN_BACKGROUND: &str = "ds_capture_run_in_background";
 
 /// Bytes one recording block is expected to need on its capture drive: the
-/// figure `build_batch_queue` routes blocks to drives by.
+/// figure `build_batch_queue` routes blocks to drives by. A take with the HUD
+/// as streams of its own is billed for them ([`with_hud_streams`]) where HLAE
+/// writes the picture to disk; OBS captures one picture, and an AGR take's
+/// pictures all go to FFmpeg's null muxer.
 fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps: f32) -> u64 {
     let anchor_duration = ((streak.end_tick - streak.start_tick) as f32) / demo_fps.max(1.0);
     let clip_duration_secs = config.calculate_total_capture_duration(anchor_duration);
@@ -207,19 +210,35 @@ fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps:
         && config.ffmpeg_capture_codec != crate::patch::types::CaptureCodec::RawVideo
     {
         // A compressed take, not raw frames (#1096).
-        crate::sys::disk::calculate_lossless_video_bytes(
+        let picture = crate::sys::disk::calculate_lossless_video_bytes(
             config.resolution_width,
             config.resolution_height,
             config.capture_fps,
             clip_duration_secs,
+        );
+        with_hud_streams(
+            config,
+            picture,
+            crate::sys::disk::LOSSLESS_SEPARATE_HUD_FACTOR,
         )
     } else {
-        crate::sys::disk::calculate_raw_sequence_bytes(
+        let picture = crate::sys::disk::calculate_raw_sequence_bytes(
             config.resolution_width,
             config.resolution_height,
             config.capture_fps,
             clip_duration_secs,
-        )
+        );
+        with_hud_streams(config, picture, crate::sys::disk::RAW_SEPARATE_HUD_FACTOR)
+    }
+}
+
+/// `picture_bytes` for a take whose HUD stays in the picture, `factor` times
+/// that when HLAE writes it as streams of its own.
+fn with_hud_streams(config: &PatcherConfig, picture_bytes: u64, factor: f64) -> u64 {
+    if crate::game_config::separate_hud(config) {
+        (picture_bytes as f64 * factor) as u64
+    } else {
+        picture_bytes
     }
 }
 
@@ -554,6 +573,14 @@ fn announce_capture_mode(config: &PatcherConfig) {
 
     if config.capture_mode == crate::patch::CaptureMode::Agr {
         crate::log_markdown(&crate::messages::agr_capture(config.effective_agr_fps()));
+    }
+
+    let writes_streams = matches!(
+        config.capture_mode,
+        crate::patch::CaptureMode::FrameSequence | crate::patch::CaptureMode::DirectToVideo
+    );
+    if writes_streams && crate::game_config::separate_hud(config) {
+        crate::log_markdown(crate::messages::SEPARATE_HUD_CAPTURE);
     }
 }
 

@@ -337,9 +337,11 @@ A jump past the end is undone with `ds_demo_seek_to`.
 (`goldsrc-hooks/src/demo_seek.rs`) jump without pausing and refuse while the
 demo is still loading. With `ds_demo_seek_skip_between 1` they also move the
 two "last sent" marks (`this+0x3c0`, `this+0x3d8`) to the landing frame, so
-the next frame runs that frame's commands and nothing before it. That suits a
-batch, whose skipped commands belong to other clips; it does not suit a POV
-demo, whose type-3 frames are the player's own key presses.
+the next frame runs that frame's commands and nothing before it. The client
+then never hears of a player who joined on the way, so a capture batch's own
+seeks (and Watch in Game's, which plays a batch file) run what they pass
+whatever the setting says; nor does it suit a POV demo, whose type-3 frames
+are the player's own key presses.
 
 ### One message per jump, and what overflows it (#596)
 

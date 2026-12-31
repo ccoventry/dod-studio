@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ scanGameConfigs: vi.fn() }));
 
 import { scanGameConfigs } from './ipc_bridge.js';
-import { batchSeeks, refreshCfgWarnings } from './cfg_warnings.js';
+import { batchSeeks, refreshCfgWarnings, separateHudOn } from './cfg_warnings.js';
 import { STRINGS } from './strings.js';
 
 // No DOM in these tests: just enough of one for the banners to land in.
@@ -153,5 +153,17 @@ describe('a line of several commands', () => {
 
     expect(schedBanner()).toContain(STRINGS.CFG.HAZARD_TITLE);
     expect(schedBanner().split(STRINGS.CFG.hazardRow(line)).length - 1).toBe(1);
+  });
+});
+
+describe('separateHudOn', () => {
+  it('follows the latest report, and is off when it says nothing', async () => {
+    scanGameConfigs.mockResolvedValue({ separateHud: true });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', ['mirv_movie_separate_hud 1']);
+    expect(separateHudOn()).toBe(true);
+
+    scanGameConfigs.mockResolvedValue({});
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', []);
+    expect(separateHudOn()).toBe(false);
   });
 });

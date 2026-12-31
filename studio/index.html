@@ -501,6 +501,9 @@
                   </p>
                 </div>
               </div>
+              <!-- A Width and Height the game doesn't have (game_size_check.js):
+                   under the row, where it has room and moves neither box. -->
+              <div id="config-game-size-note" class="field-error-line" role="status" hidden></div>
 
               <!-- Shown only in OBS mode. Testing the connection provisions
                    dod-studio' own [DoD-Studio] profile/scene (creating or
@@ -2347,8 +2350,9 @@
     </div>
 
     <!-- Render batch crash-recovery prompt — shown on startup when
-         .render_autosave.json is found (the batch didn't finish cleanly
-         last session). Mirrors dev's own "Render Batch Interrupted" modal.
+         .render_autosave.json is found (Studio closed or crashed before
+         the batch was done) and no other open Studio has that batch.
+         Mirrors dev's own "Render Batch Interrupted" modal.
          Recover or Discard has to be picked before the rest of Studio can be
          used (render_recovery_prompt.js). -->
     <div id="render-recovery-modal" class="modal" style="display: none;">
@@ -2356,7 +2360,7 @@
            data-str-aria-label="RENDER_RECOVERY_MODAL.DIALOG_LABEL" aria-label="Render Batch Interrupted"
            aria-describedby="render-recovery-body render-recovery-counts render-recovery-choose">
         <h2 data-str="RENDER_RECOVERY_MODAL.TITLE">🎬 Render Batch Interrupted</h2>
-        <p id="render-recovery-body" data-str="RENDER_RECOVERY_MODAL.BODY">The last render batch didn't finish cleanly (app closed or crashed mid-batch).</p>
+        <p id="render-recovery-body" data-str="RENDER_RECOVERY_MODAL.BODY">DoD Studio closed before its last render batch was done.</p>
         <p><span data-str="RENDER_RECOVERY_MODAL.SOURCE_LABEL">Source:</span> <span id="render-recovery-source"></span></p>
         <p id="render-recovery-counts"><span data-str="RENDER_RECOVERY_MODAL.COMPLETED_LABEL">✅ Completed:</span> <span id="render-recovery-completed"></span> &nbsp; <span data-str="RENDER_RECOVERY_MODAL.PENDING_LABEL">⏳ Pending:</span> <span id="render-recovery-pending"></span></p>
         <p id="render-recovery-choose" data-str="RENDER_RECOVERY_MODAL.CHOOSE">Recover the batch or discard it to go on. If you close Studio without choosing, it asks again at the next start.</p>

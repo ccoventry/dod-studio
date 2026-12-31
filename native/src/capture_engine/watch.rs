@@ -146,6 +146,7 @@ fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) 
     match stop {
         Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
         Some(super::StopReason::AfterClip) => messages::stopped_after_clip(after),
+        Some(super::StopReason::WrongSize(why)) => messages::batch_problems::stopped(after, why),
         None => messages::cancelled_by_user(after),
     }
 }
