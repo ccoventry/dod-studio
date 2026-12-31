@@ -23,6 +23,7 @@ export const SETUP_STRINGS = {
     },
     // Short labels for the window's progress strip.
     STEP_TABS: {
+      use: 'What for',
       hl: 'Half-Life',
       hlae: 'HLAE',
       ffmpeg: 'FFmpeg',
@@ -110,6 +111,12 @@ export const SETUP_STRINGS = {
     HLAE_FOUND: 'Found HLAE.',
     HLAE_GET: 'Get HLAE (advancedfx.org)',
     HLAE_URL: 'https://www.advancedfx.org/download/',
+    // A newer HLAE is out (hlae_update.js, #1492).
+    hlaeNewer: (latest, installed) => `HLAE ${latest} is out. You have ${installed}.`,
+    hlaeTested: (tested) => `DoD Studio was last tested with ${tested}.`,
+    hlaeUntested: (tested) => `DoD Studio was last tested with ${tested}, so if you try the new one, unzip it to a folder of its own and keep the one you have.`,
+    hlaeNewerOpen: (latest) => `See HLAE ${latest} on GitHub`,
+    hlaeNewerShort: (latest, path) => `${latest} is out · ${path}`,
 
     // Step 3: FFmpeg.
     FFMPEG_TITLE: 'FFmpeg (optional)',

@@ -4,13 +4,29 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
+use native::hlcr::config::RenderColours;
+use native::messages::render::colours_name;
+use native::utils::plural::{counted, plural};
 use std::fmt::{Debug, Display};
 
 /// A lookup of rendered videos that had to search the export folders.
 pub fn videos_located(total: usize, moved: usize, missing: usize, ms: u128) -> String {
     format!(
-        "[render-locate] {total} rendered video(s): {moved} found again in the export folders, {missing} missing ({ms} ms)"
+        "[render-locate] {total} rendered {}: {moved} found again in the export folders, {missing} missing ({ms} ms)",
+        plural(total, "video", "videos")
     )
+}
+
+pub fn video_played(path: &str) -> String {
+    format!("[play-video] opened {path} in the PC's player")
+}
+
+pub fn video_not_played(path: &str, err: impl Display) -> String {
+    format!("[play-video] couldn't open {path}: {err}")
+}
+
+pub fn not_a_video(path: impl Display) -> String {
+    format!("{path} isn't a video Studio renders")
 }
 
 pub fn autosave_write_failed(err: impl Display) -> String {
@@ -191,6 +207,10 @@ pub fn take_failed(
     )
 }
 
+/// A cancelled render's reason, when Cancel came before its job began. The
+/// renderer's own says the same.
+pub const CANCELLED_BY_USER: &str = "Cancelled by user";
+
 pub const CLEAR_QUEUE_EMPTIED: &str =
     "[render] clear_render_queue: list emptied once the batch stopped";
 
@@ -241,7 +261,8 @@ pub fn queue_batch_starting(
     max_concurrent: impl Display,
 ) -> String {
     format!(
-        "[render] queue_render_batch starting: {source_dirs} source dir(s), codec={codec}, fps={fps}, max_concurrent={max_concurrent}"
+        "[render] queue_render_batch starting: {source_dirs} source {}, codec={codec}, fps={fps}, max_concurrent={max_concurrent}",
+        plural(source_dirs, "dir", "dirs")
     )
 }
 
@@ -254,7 +275,8 @@ pub fn queue_batch_found(
     gone_queued: usize,
 ) -> String {
     format!(
-        "[render] queue_render_batch: {total} take(s) found; {added} new, {refreshed} refreshed, {kept} kept, {gone} gone ({gone_queued} of them queued)"
+        "[render] queue_render_batch: {} found; {added} new, {refreshed} refreshed, {kept} kept, {gone} gone ({gone_queued} of them queued)",
+        counted(total, "take", "takes")
     )
 }
 
@@ -263,7 +285,17 @@ pub fn queue_batch_found(
 /// them out of the list (#2022).
 pub fn scan_left_out_leaving(count: usize) -> String {
     format!(
-        "[render] queue_render_batch: {count} take(s) left out: being deleted, or a delete ended during the scan (the next scan lists any still on disk)"
+        "[render] queue_render_batch: {} left out: being deleted, or a delete ended during the scan (the next scan lists any still on disk)",
+        counted(count, "take", "takes")
+    )
+}
+
+/// A scan found takes a capture is still writing and left them out of the
+/// list.
+pub fn scan_left_out_recording(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {} left out: still recording (the next scan lists them once they are done)",
+        counted(count, "take", "takes")
     )
 }
 
@@ -273,6 +305,20 @@ pub fn resumable_turned(on: bool) -> String {
         "[settings] Resumable renders turned {}",
         if on { "on" } else { "off" }
     )
+}
+
+/// Configuration › Render's "Colours" was changed (#2128).
+pub fn colours_changed(now: RenderColours) -> String {
+    format!(
+        "[settings] Render colours now {}, from the next render on",
+        colours_name(now)
+    )
+}
+
+/// Configuration › Render's "Max Concurrent Renders" changed; a running batch
+/// follows it.
+pub fn renders_at_once_changed(renders: usize) -> String {
+    format!("[settings] Max Concurrent Renders now {renders}")
 }
 
 /// Configuration > Paths' FFmpeg changed (#1658); renders not yet started use
@@ -289,6 +335,20 @@ pub fn ffmpeg_setting_changed(path: Option<&str>) -> String {
 /// takes were queued (#1658).
 pub fn ffmpeg_path_refreshed(was: &str, now: &str) -> String {
     format!("[render] FFmpeg changed since the takes were queued: was {was}, now {now}")
+}
+
+/// The drive or network address of a missing pick took `took` to say so, so a
+/// batch's next renders don't ask it again for `keep` (#2455).
+pub fn ffmpeg_pick_slow(
+    picked: &str,
+    took: std::time::Duration,
+    keep: std::time::Duration,
+) -> String {
+    format!(
+        "[render] looking for {picked} took {:.0} s, so this batch's renders don't look for it again for {} minutes",
+        took.as_secs_f32(),
+        keep.as_secs() / 60
+    )
 }
 
 /// The FFmpeg picked in Configuration > Paths is not there (#1658): said once
@@ -308,13 +368,18 @@ pub fn ffmpeg_pick_missing(picked: &str, using: Option<&str>) -> String {
 pub const START_REJECTED: &str =
     "[render] start_queued_render rejected: a batch is already in progress";
 
-/// Render While Capturing's Start found a batch running: that batch's
-/// scheduler takes every Queued row, the clip's included (#1868). The
-/// `queue_render_batch` line before it says what was queued.
-pub const HANDED_TO_RUNNING_BATCH: &str = "[render] start_queued_render: a batch is already running and takes the rows Render While Capturing queued";
+/// A hand-off (Render While Capturing's or the Clips page's Start) found a
+/// batch running: that batch's scheduler takes every Queued row, the ones just
+/// queued included (#1868). The `queue_render_batch` line before it says what
+/// was queued.
+pub const HANDED_TO_RUNNING_BATCH: &str =
+    "[render] start_queued_render: a batch is already running and takes the rows just queued";
 
 pub fn scheduler_starting(jobs: usize) -> String {
-    format!("[render] start_queued_render: starting scheduler on {jobs} job(s)")
+    format!(
+        "[render] start_queued_render: starting scheduler on {}",
+        counted(jobs, "job", "jobs")
+    )
 }
 
 pub fn job_codec_set(job_id: impl Display, codec: impl Display) -> String {
@@ -342,19 +407,31 @@ pub fn job_reset(job_id: impl Display, previous_status: impl Debug) -> String {
 }
 
 pub fn ticked_jobs_cancelled(cancelled: usize, ticked: usize) -> String {
-    format!("[render] cancel_render_jobs: {cancelled} of {ticked} ticked job(s) cancelled")
+    format!(
+        "[render] cancel_render_jobs: {cancelled} of {ticked} ticked {} cancelled",
+        plural(ticked, "job", "jobs")
+    )
 }
 
 pub fn queued_jobs_cancelled(cancelled: usize) -> String {
-    format!("[render] cancel_queued_render_jobs: {cancelled} queued job(s) cancelled")
+    format!(
+        "[render] cancel_queued_render_jobs: {cancelled} queued {} cancelled",
+        plural(cancelled, "job", "jobs")
+    )
 }
 
 pub fn ticked_jobs_reset(reset: usize, ticked: usize) -> String {
-    format!("[render] reset_render_jobs: {reset} of {ticked} ticked job(s) -> Queued")
+    format!(
+        "[render] reset_render_jobs: {reset} of {ticked} ticked {} -> Queued",
+        plural(ticked, "job", "jobs")
+    )
 }
 
 pub fn ticked_jobs_removed(removed: usize, ticked: usize) -> String {
-    format!("[render] remove_render_jobs: {removed} of {ticked} ticked job(s) removed")
+    format!(
+        "[render] remove_render_jobs: {removed} of {ticked} ticked {} removed",
+        plural(ticked, "job", "jobs")
+    )
 }
 
 /// Clear Queue over a running batch: its recovery file went at once, so a
@@ -372,14 +449,18 @@ pub fn clear_queue_recovery_file_kept(path: &std::path::Path, e: &std::io::Error
 }
 
 pub fn queue_cleared(rows: usize) -> String {
-    format!("[render] clear_render_queue: {rows} row(s) removed")
+    format!(
+        "[render] clear_render_queue: {} removed",
+        counted(rows, "row", "rows")
+    )
 }
 
 /// Clear Queue confirmed while a Start checked FFmpeg, and that Start was
 /// refused: no render ran, so the list went then (#1885).
 pub fn cleared_after_refused_start(rows: usize) -> String {
     format!(
-        "[render] clear_render_queue: {rows} row(s) removed once the Start it waited for was refused"
+        "[render] clear_render_queue: {} removed once the Start it waited for was refused",
+        counted(rows, "row", "rows")
     )
 }
 
@@ -387,7 +468,8 @@ pub fn cleared_after_refused_start(rows: usize) -> String {
 /// passed its check: the list went at once and no batch started (#1885).
 pub fn cleared_at_start_commit(rows: usize) -> String {
     format!(
-        "[render] clear_render_queue: {rows} row(s) removed as the Start it waited for was about to begin; no batch started"
+        "[render] clear_render_queue: {} removed as the Start it waited for was about to begin; no batch started",
+        counted(rows, "row", "rows")
     )
 }
 
@@ -395,13 +477,12 @@ pub fn cleared_at_start_commit(rows: usize) -> String {
 pub const REQUEUE_REFUSED_WHILE_CLEARING: &str =
     "[render] reset refused: Clear Queue is stopping the batch, so the rows stay as they are";
 
-/// How long Render While Capturing's Start waited for another Start's FFmpeg
-/// check before it got its answer (#1881).
+/// How long a hand-off waited for another Start's FFmpeg check before it got its answer (#1881).
 pub fn handoff_waited(ms: u128) -> String {
     format!("[render] start_queued_render: waited {ms} ms for the other Start")
 }
 
-/// Render While Capturing's Start gave up waiting for another Start (#1881).
+/// A hand-off gave up waiting for another Start (#1881).
 pub fn handoff_wait_gave_up(ms: u128) -> String {
     format!(
         "[render] start_queued_render refused: the other Start was still checking FFmpeg after {ms} ms"
@@ -411,31 +492,28 @@ pub fn handoff_wait_gave_up(ms: u128) -> String {
 /// A scan merged nothing while Clear Queue stopped the batch (#1881).
 pub fn scan_refused_while_clearing(found: usize) -> String {
     format!(
-        "[render] queue_render_batch refused: Clear Queue is stopping the batch; {found} take(s) found were not added"
+        "[render] queue_render_batch refused: Clear Queue is stopping the batch; {} found {} not added",
+        counted(found, "take", "takes"),
+        plural(found, "was", "were")
     )
 }
 
-/// Render While Capturing's Start found the list empty because a Clear Queue
-/// took its clip's row after it was queued (#2011).
-pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Render While Capturing queued its clip; the take is kept";
+/// A hand-off found the list empty because a Clear Queue took its rows after
+/// they were queued (#2011).
+pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after the takes to hand over were queued; the takes are kept";
 
-/// Render While Capturing's Start found nothing queued because a batch that
-/// has ended since its queue took the clip's row (#2024). Whether that render
+/// A hand-off found nothing queued because a batch that has ended since its
+/// queue took its rows (#2024). Whether that render
 /// worked is the row's own to say.
-pub const HANDOFF_TAKEN_BY_ENDED_BATCH: &str = "[render] start_queued_render: nothing left to start; a batch that has ended since Render While Capturing queued its clip took the clip's row";
+pub const HANDOFF_TAKEN_BY_ENDED_BATCH: &str = "[render] start_queued_render: nothing left to start; a batch that has ended since the takes to hand over were queued took their rows";
 
-/// "Finish clips automatically" found the list empty at its Start because a
-/// Clear Queue took the rows it had just queued (#2023).
-pub const FINISH_START_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Finish clips automatically queued its takes; the takes are kept";
+/// A hand-off while Clear Queue stopped the batch: its rows go with the rest,
+/// and the user is told (#1881).
+pub const HANDOFF_REFUSED_WHILE_CLEARING: &str = "[render] start_queued_render refused: Clear Queue is stopping the batch, so the rows just queued are cleared with it";
 
-/// Render While Capturing's Start while Clear Queue stopped the batch: the
-/// clip's row goes with the rest, and the user is told (#1881).
-pub const HANDOFF_REFUSED_WHILE_CLEARING: &str = "[render] start_queued_render refused: Clear Queue is stopping the batch, so the rows Render While Capturing queued are cleared with it";
-
-/// Render While Capturing's Start found another Start still checking FFmpeg:
-/// it waits to see whether that batch starts (#1881). The hand-off line, or
+/// A hand-off found another Start still checking FFmpeg: it waits to see whether that batch starts (#1881). The hand-off line, or
 /// its own start or refusal, follows.
-pub const HANDOFF_WAITS_FOR_START: &str = "[render] start_queued_render: another Start is still checking FFmpeg; Render While Capturing's Start waits for it";
+pub const HANDOFF_WAITS_FOR_START: &str = "[render] start_queued_render: another Start is still checking FFmpeg; the hand-off waits for it";
 
 #[cfg(test)]
 mod tests {
@@ -446,7 +524,7 @@ mod tests {
     fn render_lines_keep_their_wording() {
         assert_eq!(
             videos_located(3, 1, 1, 9),
-            "[render-locate] 3 rendered video(s): 1 found again in the export folders, 1 missing (9 ms)"
+            "[render-locate] 3 rendered videos: 1 found again in the export folders, 1 missing (9 ms)"
         );
         assert_eq!(
             autosave_write_failed("denied"),
@@ -481,7 +559,7 @@ mod tests {
         );
         assert_eq!(
             queue_batch_found(5, 1, 2, 3, 4, 5),
-            "[render] queue_render_batch: 5 take(s) found; 1 new, 2 refreshed, 3 kept, 4 gone (5 of them queued)"
+            "[render] queue_render_batch: 5 takes found; 1 new, 2 refreshed, 3 kept, 4 gone (5 of them queued)"
         );
         assert_eq!(
             job_reset("j", None::<u8>),
@@ -493,15 +571,15 @@ mod tests {
         );
         assert_eq!(
             ticked_jobs_cancelled(1, 2),
-            "[render] cancel_render_jobs: 1 of 2 ticked job(s) cancelled"
+            "[render] cancel_render_jobs: 1 of 2 ticked jobs cancelled"
         );
         assert_eq!(
             queued_jobs_cancelled(4),
-            "[render] cancel_queued_render_jobs: 4 queued job(s) cancelled"
+            "[render] cancel_queued_render_jobs: 4 queued jobs cancelled"
         );
         assert_eq!(
             queue_cleared(3),
-            "[render] clear_render_queue: 3 row(s) removed"
+            "[render] clear_render_queue: 3 rows removed"
         );
     }
 

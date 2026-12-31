@@ -5,7 +5,9 @@
 // fills in what that lacks, as between two copies (covered_demo_work.js).
 
 import { applyCarriedWork } from './split_carry.js';
-import { moveWork, moveWorkOverSaved } from './covered_demo_work.js';
+import { carryPick } from './capture_pick.js';
+import { takesPlace } from './batch_highlights.js';
+import { WORK, isVerified, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 
@@ -26,23 +28,44 @@ function inKillsOf(to, { from, start_index, end_index }) {
  * Applies `result` (matchRescanHighlights' or matchSplitHighlights') for the
  * highlights of `original`. Returns old uid -> new uid for the take index.
  * `isSaved(to)`: its marks were only just brought in from the saved ones, and
- * give way to the first work that meets them. Each of `result.joined` gets
- * moveWork's `behind`, `overruled` and `gaveWay`, for the activity log. Callers
- * redraw both lists' highlights.
+ * give way to the first work that meets them. `originalWins`: on a piece that
+ * was in the queue already (`queued`, keepQueuedPieceWork), the original's work
+ * wins over the piece's own (queue_marks_question.js). Each of `result.joined`
+ * gets moveWork's `behind`, `overruled` and `gaveWay` (and moveWorkWinning's
+ * `own`, with `originalWins` set), for the activity log. Callers redraw both
+ * lists' highlights.
  */
-export function applyMatchedWork(original, result, { isSaved = () => false } = {}) {
+export function applyMatchedWork(original, result, { isSaved = () => false, originalWins = false } = {}) {
   const renames = applyCarriedWork(original, result.carried);
+  // The clip being captured alone goes on as its new highlight (Repair first),
+  // and so do those a running batch was sent with.
+  [...result.carried, ...result.joined, ...(result.pick || [])].forEach((entry) => {
+    carryPick(entry.from, entry.to);
+    takesPlace(entry);
+  });
   // Newer work on a highlight the damaged scan had cut short: its "every
   // kill" is fewer than there are now, and must not keep the older range out.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
   result.carried.filter((c) => joinedOnto.has(c.to) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
   const met = new Set(result.carried.map((c) => c.to));
   result.joined.forEach((entry) => {
-    const move = !met.has(entry.to) && isSaved(entry.to) ? moveWorkOverSaved : moveWork;
+    const wins = originalWins && entry.queued === true;
+    const move = wins ? moveWorkWinning : !met.has(entry.to) && isSaved(entry.to) ? moveWorkOverSaved : moveWork;
     met.add(entry.to);
-    const { behind, overruled, gaveWay = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
-    Object.assign(entry, { behind, overruled, gaveWay });
+    const { behind, overruled, gaveWay = null, own = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
+    Object.assign(entry, { behind, overruled, gaveWay, originalWins: wins, own });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
   });
   return renames;
+}
+
+/** Those of `result.joined` on a piece that was in the queue already (`queued`)
+ *  where the original and the piece each have work the other's would replace:
+ *  a mark, Kill Range, clip name, status or tick. Not one where that is only
+ *  a status a capture or render set on the piece: it stands whosever work wins,
+ *  so there is nothing to choose. Changes nothing. */
+export function differingQueuedWork(result) {
+  return result.joined.filter((entry) => entry.queued
+    && moveWork(inKillsOf(entry.to, entry), { ...entry.to }, 0).behind
+      .some((part) => part !== WORK.STATUS || !isVerified(entry.to)));
 }

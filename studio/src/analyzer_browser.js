@@ -16,6 +16,7 @@ import { createFolderPlayers } from './folder_players.js';
 import { unloadedOpenNodes } from './tree_loads.js';
 import { escapeHtml as esc } from './html.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
+import { isPageCovered } from './nav.js';
 import { shortenPath, isFolderPath, parentDirOf, ancestorChain, isAncestorOf, demoDateISO } from './analyzer_browser_logic.js';
 
 // ── Explorer sidebar state — a real native folder tree (drives -> subfolders,
@@ -638,8 +639,9 @@ function initAnalyzerBrowserKeyboardNav() {
     if (!pane || pane.style.display === 'none') return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-    // An open dialog's keys are its own: Enter would load a demo behind it.
-    if (isAnyDialogOpen()) return;
+    // An open dialog's keys are its own: Enter would load a demo behind it. The same
+    // for a page over this one.
+    if (isAnyDialogOpen() || isPageCovered()) return;
 
     if (focusedList === 'tree') handleTreeKeydown(e);
     else handleDemoTableKeydown(e);
@@ -753,6 +755,7 @@ const MIN_MAIN_COLUMN_WIDTH = 500;
 function initExplorerResize() {
   const handle = document.querySelector('#analyzer-explorer-resize-handle');
   const sidebar = document.querySelector('#analyzer-explorer-sidebar');
+  const page = document.querySelector('#main-content-split');
   if (!handle || !sidebar) return;
 
   sidebar.style.width = `${getAnalyzerExplorerWidth()}px`;
@@ -760,7 +763,7 @@ function initExplorerResize() {
     handle,
     axis: 'x',
     measure: () => sidebar.getBoundingClientRect().width,
-    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: window.innerWidth - MIN_MAIN_COLUMN_WIDTH }),
+    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: page.clientWidth - MIN_MAIN_COLUMN_WIDTH }),
     apply: (px) => { sidebar.style.width = `${px}px`; },
     commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); }, // best-effort: a width that is not saved falls back to the default
     reset: () => {

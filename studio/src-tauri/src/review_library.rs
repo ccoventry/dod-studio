@@ -115,6 +115,17 @@ pub async fn review_library_get(
     .await
 }
 
+/// Every saved mark, for the Likely Keeps ticks, which count how often each kind
+/// was kept (`studio/src/likely_keeps_learning.js`).
+#[tauri::command]
+pub async fn review_library_all() -> Result<BTreeMap<String, LibraryDemo>, String> {
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(|| {
+        let _guard = lock_or_recover(&LOCK);
+        Ok(read(&library_path())?.demos)
+    }))
+    .await
+}
+
 /// Saves one demo's changed highlights (see [`apply_update`]).
 #[tauri::command]
 pub async fn review_library_update(

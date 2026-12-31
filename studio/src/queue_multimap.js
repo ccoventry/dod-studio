@@ -5,7 +5,10 @@
 // after it are left out. Its row says so with a "2 maps · Split" button that
 // writes each map out as a demo of its own, and once its maps were split next
 // to it (split_status.js) a quiet "Already split" note takes the button's
-// place. Nothing refuses such a demo.
+// place. Nothing refuses such a demo. When the demo is still queued with
+// its maps split next to it, as a Cancel Scan during a split leaves it
+// (#1735), an "Add its maps" button beside that note puts those files in its
+// place without splitting again.
 //
 // The splitting itself (Split Maps' IPC, the queue swap) is main.js's,
 // through the callbacks passed in here.
@@ -15,6 +18,7 @@ import { ALREADY_REPAIRING } from './repair_error.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDamagedDemo } from './repair_view.js';
 import { mapsToSplit, repairableStatus, splitDamageReason } from './repair_status.js';
+import { isPicked } from './capture_pick.js';
 import { pathKey } from './path_display.js';
 import { STRINGS } from './strings.js';
 
@@ -27,7 +31,7 @@ export function isMultiMapDemo(demo) {
 /** The demos with a highlight picked for the next batch that recorded more
  *  than one map. */
 export function pickedMultiMapDemos(demos) {
-  return (demos || []).filter((d) => isMultiMapDemo(d) && (d.streaks || []).some((s) => s.selected === true));
+  return (demos || []).filter((d) => isMultiMapDemo(d) && (d.streaks || []).some(isPicked));
 }
 
 /**
@@ -39,8 +43,11 @@ export function pickedMultiMapDemos(demos) {
  * select the row; the first `update(SplitProgress)` swaps the button for a
  * progress bar until it ends. `label` words the button where the row's
  * "2 maps · Split" would repeat the heading around it (#2065).
+ * `onAddPieces(demo, files)`, when given, is the "Add its maps" button's,
+ * `files` the answer's pieces; it runs as the path's split job, so neither
+ * starts while the other runs.
  */
-export function multiMapHint(demo, onSplit, { status = splitStatus, repairable = repairableStatus, label = null } = {}) {
+export function multiMapHint(demo, onSplit, { status = splitStatus, repairable = repairableStatus, label = null, onAddPieces = null } = {}) {
   if (!isMultiMapDemo(demo) || !onSplit) return null;
   const hint = document.createElement('span');
   hint.className = 'multimap-hint';
@@ -48,30 +55,58 @@ export function multiMapHint(demo, onSplit, { status = splitStatus, repairable =
   const note = document.createElement('span');
   note.className = 'multimap-split-note';
   note.textContent = STRINGS.WORKSPACE.MULTI_MAP_ALREADY_SPLIT;
-  hint.append(btn, note);
-  joinSplit(demo.path, hint);
+  let files = [];
+  const add = onAddPieces ? addPiecesButton(demo, () => files, onAddPieces) : null;
+  hint.append(btn, note, ...(add ? [add] : []));
+  let last = status.last(demo.path);
   const show = (answer) => {
+    last = answer;
     if (btn.dataset.splitting) return; // its bar stays until it ends
     const title = alreadySplitNoteTitle(demo, answer);
     btn.hidden = title !== null;
     note.hidden = title === null;
     if (title !== null) note.title = title;
+    files = title !== null ? answer.files || [] : [];
+    if (add) {
+      add.hidden = files.length === 0;
+      add.title = STRINGS.WORKSPACE.multiMapAddPiecesTitle(files);
+    }
   };
-  show(status.last(demo.path));
-  if (isDamagedDemo(demo)) {
-    holdForRepair(btn, demo, repairable.last(demo.path));
-    // The repair check answers Repair's offer and the maps its repair is
-    // split by, which the "Already split" check then asks with.
-    mapsToSplit(demo.path, demo.signon_maps, true, repairable)
+  const damaged = isDamagedDemo(demo);
+  // The repair check answers Repair's offer and the maps its repair is
+  // split by, which the "Already split" check then asks with.
+  const ask = damaged
+    ? () => mapsToSplit(demo.path, demo.signon_maps, true, repairable)
       .then((maps) => {
         holdForRepair(btn, demo, repairable.last(demo.path));
         return status.check(demo.path, maps);
       })
-      .then(show);
-  } else {
-    status.check(demo.path, demo.signon_maps).then(show);
-  }
+      .then(show)
+    : () => status.check(demo.path, demo.signon_maps).then(show);
+  // A job's end asks again: a split whose scan was cancelled leaves its
+  // pieces next to the demo, and the row then offers Add its maps.
+  hint.refresh = () => { show(last); ask(); };
+  joinSplit(demo.path, hint);
+  show(last);
+  if (damaged) holdForRepair(btn, demo, repairable.last(demo.path));
+  ask();
   return hint;
+}
+
+/** The "Add its maps" button: runs `onAddPieces(demo, files())` as the
+ *  path's split job (startSplit), without selecting the row. */
+function addPiecesButton(demo, files, onAddPieces) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'multimap-split-btn multimap-add-pieces-btn';
+  btn.textContent = STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES;
+  btn.hidden = true;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation(); // do not select the row
+    const pieces = files();
+    if (pieces.length > 0) startSplit(demo, (d) => onAddPieces(d, pieces));
+  });
+  return btn;
 }
 
 /** The "Already split" note's tooltip for `answer` (split_status.js's, or
@@ -88,7 +123,7 @@ export function alreadySplitNoteTitle(demo, answer) {
 export function splitBlockedReason(row) {
   const note = row.querySelector('.multimap-split-note');
   if (note && !note.hidden) return note.title || STRINGS.WORKSPACE.MULTI_MAP_ALREADY_SPLIT;
-  const btn = row.querySelector('.multimap-split-btn');
+  const btn = row.querySelector('.multimap-split-btn:not(.multimap-add-pieces-btn)');
   if (!btn?.disabled) return false;
   return btn.dataset.splitting ? STRINGS.WORKSPACE.MULTI_MAP_SPLITTING : btn.title;
 }
@@ -134,6 +169,8 @@ function beginSplitting(hint) {
   const btn = hint.querySelector('.multimap-split-btn');
   btn.disabled = true;
   btn.dataset.splitting = '1';
+  const add = hint.querySelector('.multimap-add-pieces-btn');
+  if (add) add.disabled = true;
 }
 
 function showSplitProgress(hint, p) {
@@ -154,6 +191,9 @@ function endSplitting(hint) {
   btn.hidden = false;
   btn.disabled = false;
   delete btn.dataset.splitting;
+  const add = hint.querySelector('.multimap-add-pieces-btn');
+  if (add) add.disabled = false;
+  hint.refresh?.();
 }
 
 /** Whether a split of the demo at `path` is running. */
@@ -165,6 +205,13 @@ export function isSplitting(path) {
  *  its work, failed, was cancelled by the user (the handler answered
  *  'cancelled'), or never started because one already runs for the demo. */
 export const JOB = { DONE: 'done', FAILED: 'failed', CANCELLED: 'cancelled', BUSY: 'busy' };
+
+/** Has every hint of `path` ask again what is next to the demo: a Repair &
+ *  Split that ended (queue_repair_hint.js) can have left its maps there, with
+ *  the demo's row kept (#1735). */
+export function refreshSplitHints(path) {
+  liveHints(pathKey(path)).forEach((hint) => hint.refresh?.());
+}
 
 /** The outcome for what a split or repair handler answered. */
 export function jobOutcome(answer) {

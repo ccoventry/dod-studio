@@ -27,13 +27,19 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod after_damage;
+pub mod analyzer;
+pub mod audit;
 pub mod audit_delete;
+pub mod auditor_build;
 pub mod batch;
 pub mod blender;
 pub mod capture;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
+pub mod demo_rename;
+pub mod form_history;
 pub mod game_process;
 pub mod game_setup;
 pub mod hd;
@@ -42,6 +48,7 @@ pub mod movie_copy;
 pub mod obs_test;
 pub mod open_with;
 pub mod overview;
+pub mod players;
 pub mod preview;
 pub mod preview_start;
 pub mod project_convert;
@@ -407,11 +414,11 @@ pub const REVIEW_GAME_NOT_FROM_STUDIO: &str = "Day of Defeat is open, but DoD St
 /// frontend's ask first (#666).
 pub const REVIEW_GAME_LAUNCH_SETTINGS_DIFFER: &str = "Day of Defeat is open with other launch settings than DoD Studio's (another install or resolution). Close the game and press Review highlights again.";
 pub const GAME_DID_NOT_CLOSE: &str = "Day of Defeat didn't close within 10 seconds, so nothing was started. Close it yourself, then try again.";
-pub const REVIEW_GAME_DID_NOT_START: &str = "Day of Defeat didn't open within two minutes. Start it with Launch Game, then press Review highlights again.";
-/// The game Review started closed, or showed an error box, before it took the
-/// review (#1598); a box's own message, when there was one, has been shown
-/// already.
-pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of Defeat closed, or showed an error box, as it opened. If it did show one, the message about it says what went wrong. Then press Review highlights again.";
+pub const REVIEW_GAME_DID_NOT_START: &str = "Day of Defeat wasn't ready within two minutes. If it shows an error box, answer that first. Once the game is open (Launch Game starts it), press Review highlights again.";
+/// The game Review started never opened, closed, or runs without a hook DLL,
+/// so it can't take the review (#1598, #1726); an error box's own message,
+/// when there was one, has been shown already.
+pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of Defeat didn't open, closed as it opened, or opened without HLAE or DoD Studio's hook DLL. If an error box came up, the message about it says what went wrong: put that right, then press Review highlights again.";
 // ── review_library.rs (#848) ────────────────────────────────────────────────
 pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> String {
     format!(
@@ -784,19 +791,17 @@ pub fn failed_to_open_explorer(err: impl Display) -> String {
 
 // These three are the macOS and Linux arms of `audit_manager::reveal_in_explorer`
 // (its `#[cfg(target_os = "macos")]` and `#[cfg(not(any(windows, macos)))]`
-// blocks). They are genuinely reachable there, but every build this repo
-// actually produces is Windows, so rustc compiles their only call sites out and
-// reports them as dead. Allowed rather than gated, so the tests below keep
-// covering the wording on every platform.
-#[allow(dead_code)]
+// blocks), so a Windows build has no call to them. Allowed rather than gated,
+// so the tests below keep covering the wording on every platform.
+#[allow(dead_code, reason = "called only on macOS")]
 pub fn failed_to_open_finder(err: impl Display) -> String {
     format!("Failed to open Finder: {}", err)
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "called only on Linux")]
 pub const NO_PARENT_DIRECTORY_FOR_PATH: &str = "No parent directory for path";
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "called only on Linux")]
 pub fn failed_to_open_folder(err: impl Display) -> String {
     format!("Failed to open folder: {}", err)
 }

@@ -1,0 +1,94 @@
+/* tokens.css: the new look's colours and font (the UI facelift). Everything here
+   is under `:root.new-ui`, which new_ui_switch.js sets while the new look is on,
+   so today's look paints exactly what base.css gives it. The first block is the
+   design's palette; the second gives today's names (base.css) those colours, so
+   a page that isn't redrawn yet matches the frame around it. Studio only: the
+   web analyzer doesn't load this file. */
+
+/* Outfit, latin letters, weights 400 to 700 (fonts/outfit-OFL.txt). Any other
+   letter falls through to the system font. */
+@font-face {
+  font-family: 'Outfit';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./fonts/outfit-latin.woff2') format('woff2');
+}
+
+:root.new-ui {
+  /* A page's main button, its words, and the button and its edge under the pointer: the
+     words are 4.5 to 1 on both greens, and both stand out from the page and a panel
+     (new_ui_css.test.js). A lighter green under the pointer would dim the words. */
+  --button: #2e7d5b;
+  --button-ink: #f0f8f3;
+  --button-hover: #2b7555;
+  --button-line: #6fb795;
+
+  /* The main colour: ticks, focus rings, the project badge, progress bars and the
+     marks of what is open or chosen. The buttons' green is too dark for those. These three
+     lines are all of it. */
+  --accent: #e5efea;
+  --accent-ink: #0d1513;
+  --accent-wash: rgba(229, 239, 234, 0.12);
+
+  /* The palette */
+  --bg: #0d1513;
+  --side: #0a110f;
+  --panel: #13201c;
+  --panel-raised: #1a2b26;
+  --line: #24372f;
+  --muted: #8fa59c;
+  /* A switch that is on, and an update that is ready. */
+  --on: #5edb9f;
+  --on-wash: rgba(94, 219, 159, 0.12);
+
+  /* Status: the same three colours wherever a clip's status shows. */
+  --status-pending: #f2c55c;
+  --status-captured: #b49bff;
+  --status-rendered: #7db8ff;
+
+  font-family: 'Outfit', "Segoe UI", system-ui, sans-serif;
+
+  /* Today's names, in the new colours */
+  --bg-dark: var(--bg);
+  --bg-panel: var(--panel);
+  --bg-card: var(--panel);
+  --bg-input: #101b18;
+  --border-color: var(--line);
+  --border-accent: #3d574c;
+  --primary-accent: #2f4a40;
+  --primary-hover: #3a5a4e;
+  --accent-line: var(--accent);
+  --text: #d3e0d9;
+  --text-muted: var(--muted);
+  --text-strong: #e5efea;
+  --text-emphasis: #e5efea;
+  --text-bright: #dce8e2;
+  --text-soft: #dce8e2;
+  --text-secondary: #c2d0c9;
+  --text-subtle: #a9bbb3;
+  --text-quiet: #9bb0a7;
+  --text-faint: #7d938a;
+  --text-dim: #6d8279;
+  --surface-sunken: #0b1210;
+  --surface-well: #0b1210;
+  --surface-inset: #101b18;
+  --surface-subrow: #101b18;
+  --surface-row: #111d19;
+  --surface-control: var(--panel-raised);
+  --surface-raised: var(--panel-raised);
+  --surface-menu: var(--panel);
+  --surface-hover: #243a33;
+  --surface-active: #2f4a40;
+  --border-faint: #1a2924;
+  --border-soft: var(--line);
+  --border-mid: #2c4239;
+  --focus: var(--accent);
+  --focus-line: rgba(229, 239, 234, 0.5);
+  --focus-wash: rgba(229, 239, 234, 0.08);
+  --accent-wash-35: rgba(229, 239, 234, 0.14);
+  --accent-wash-30: rgba(229, 239, 234, 0.12);
+  --info-border: #2c4a5c;
+  --ok-update: var(--on);
+  --ok-update-wash-12: var(--on-wash);
+  --ok-update-wash-25: rgba(94, 219, 159, 0.25);
+}

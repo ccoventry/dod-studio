@@ -81,6 +81,44 @@ body {
   border-color: var(--accent-line);
 }
 
+/* A page switched off in this version (page_off.js). */
+.nav-tab-btn.page-off,
+.nav-tab-btn.page-off:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: var(--border-soft);
+  cursor: default;
+}
+
+.page-off-word {
+  margin-left: 2px;
+  font-size: 10px;
+  font-style: italic;
+}
+
+/* No room beside the other tabs: the grey and the tooltip still say it. */
+@media (max-width: 1050px) {
+  .page-off-word {
+    display: none;
+  }
+}
+
+/* With the word there, a long session line is cut short before a tab's name wraps
+   (its tooltip has the file's whole path). */
+@media (width > 1050px) {
+  #top-navbar {
+    gap: 6px;
+  }
+
+  .nav-tab-btn {
+    white-space: nowrap;
+  }
+
+  .nav-actions {
+    min-width: 0;
+  }
+}
+
 .nav-actions {
   display: flex;
   align-items: center;
@@ -545,7 +583,7 @@ html.picking-path * {
   }
 
   .nav-tab-btn {
-    padding: 4px 7px;
+    padding: 4px 5px;
     font-size: 11px;
   }
 
@@ -1499,6 +1537,12 @@ button.danger-btn {
   to { transform: translateX(333%); }
 }
 
+/* The same slide for a block that is a 30% wide background (new_ui.css's `<progress>`). */
+@keyframes progress-indeterminate-behind {
+  from { background-position: -43% 0; }
+  to { background-position: 143% 0; }
+}
+
 /* A job's steps so far, with the block sliding over the running step's
    share only (step_bar.js, #956). */
 .progress-bar-container.step-bar {
@@ -1657,9 +1701,14 @@ button.danger-btn {
 }
 
 /* The unsaved-changes prompt: closing Studio asks it whatever is open, that
-   question included. Under a themed confirm, which its Save may open. */
+   question included. Under a themed confirm that opens after it, but over one that
+   was open already (drawOverQuestion in themed_confirm.js). */
 #unsaved-changes-modal {
   z-index: 1070;
+}
+
+#unsaved-changes-modal.over-question {
+  z-index: 1110;
 }
 
 /* The question before tracked demos leave the queue. The Needs attention
@@ -1838,6 +1887,13 @@ button.danger-btn {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Toasts are drawn over every dialog's scrim. While Render Batch Interrupted
+   waits for its answer, their buttons can't be pressed, so none starts work
+   behind it (render_recovery_prompt.js). */
+body.render-recovery-open #toast-container {
+  pointer-events: none;
 }
 
 .toast-fade-out {
@@ -2249,6 +2305,11 @@ button.danger-btn {
   border: 1px solid var(--border-color);
   border-radius: 4px;
   background: var(--wash-03);
+}
+
+/* A batch that ran while Studio was closed: the new look's alone, so far. */
+html:not(.new-ui) .batch-results:has(> .batch-results-unwatched) {
+  display: none;
 }
 
 .batch-results-head {
@@ -2866,11 +2927,14 @@ tr.keyboard-selected {
   margin-top: 8px;
 }
 
+/* Its table has 9 columns: in a narrow window it scrolls inside the card, so
+   Show in folder can always be reached (#876). */
 .split-demo {
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 8px 10px;
   min-width: 0;
+  overflow-x: auto;
 }
 
 .split-demo-head {
@@ -2914,6 +2978,7 @@ tr.keyboard-selected {
 .split-map-done {
   color: var(--text-muted);
   font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 
 .split-done-chip {
@@ -2940,14 +3005,37 @@ tr.keyboard-selected {
   font-size: 0.9em;
 }
 
-.split-written {
-  margin: 4px 0 0;
-  padding-left: 1.2em;
+.split-reveal {
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 
-.split-reveal {
-  margin-left: 6px;
-  font-size: 0.85em;
+/* Each map's split, like a Render tab job (#876): status colours match it. A
+   failure's file path may break anywhere; the width keeps "Cancelled" and
+   "Finished" whole in a narrow window, the cell's padding included. */
+.split-map-status {
+  min-width: 13ch;
+  max-width: 40ch;
+  overflow-wrap: anywhere;
+}
+
+.split-maps tr[data-stage="finished"] .split-map-status { color: var(--ok); }
+.split-maps tr[data-stage="failed"] .split-map-status { color: var(--danger); }
+.split-maps tr[data-stage="cancelled"] .split-map-status { color: var(--warn-cancelled); }
+.split-maps tr[data-stage="writing"] .split-map-status,
+.split-maps tr[data-stage="checking"] .split-map-status { color: var(--sky); }
+
+.split-map-bar {
+  min-width: 90px;
+}
+
+.split-map-bar .progress-bar-container {
+  margin-top: 0;
+}
+
+.split-map-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* ── Overviews page (#371) ─────────────────────────────────────────────── */
@@ -4873,10 +4961,11 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
-/* A partial OBS take (#2110), or a take with no sound (#2300): the mark
-   beside its name. */
+/* A partial OBS take (#2110), a take with no sound (#2300), or a video that
+   ends before its take: the mark beside its name. */
 .rj-partial,
-.rj-no-sound {
+.rj-no-sound,
+.rj-stops-short {
   color: var(--warn-amber);
   font-size: 0.8em;
   font-weight: 600;
@@ -5584,4 +5673,269 @@ input.field-invalid { border-color: var(--danger-light); }
   font-size: 12px;
   color: var(--text-muted);
   margin-top: 6px;
+}
+
+/* ── The Commands page (#1325) ─────────────────────────────────────────────── */
+
+/* The diagrams' own colours: a plain street, so a mark on it is easy to see. */
+:root {
+  --cp-sky: #4d6b72;
+  --cp-far: #445e63;
+  --cp-house: #3b5257;
+  --cp-window: #2c4146;
+  --cp-ground: #34463f;
+  --cp-road: #3e534a;
+  --cp-stock: #5edb9f;
+  --cp-allies: #8fdc8f;
+  --cp-axis: #ff8f8f;
+  --cp-bar: rgba(0, 0, 0, 0.77);
+}
+
+.cp-layout {
+  display: flex;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.cp-side {
+  flex: 0 0 290px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cp-list {
+  overflow-y: auto;
+  min-height: 0;
+  margin-top: 6px;
+}
+
+.cp-group {
+  margin: 10px 4px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.cp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  background: none;
+  border-color: transparent;
+}
+
+.cp-row small {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cp-row[aria-current],
+.cp-row[aria-current]:hover:not(:disabled),
+.cp-choice[aria-pressed='true'],
+.cp-choice[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--primary-accent);
+  border-color: var(--accent-line);
+  color: var(--text-strong);
+}
+
+.cp-row[aria-current] small {
+  color: var(--text-secondary);
+}
+
+.cp-page {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 14px 18px;
+}
+
+/* Wide enough for the diagram, narrow enough that the slider under it shows
+   without scrolling in a window of ordinary height. */
+.cp-page > * {
+  max-width: 760px;
+}
+
+.cp-title {
+  font-size: 20px;
+  color: var(--text-strong);
+}
+
+.cp-what {
+  margin: 2px 0 10px;
+  font-size: 14px;
+}
+
+.cp-subtitle {
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--text-strong);
+}
+
+.cp-hint {
+  margin: 6px 0;
+  color: var(--text-subtle);
+}
+
+.cp-picture {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+
+.cp-picture svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cp-tag {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 12px;
+  background: var(--shade-60);
+  color: var(--text-strong);
+  pointer-events: none;
+}
+
+/* The compared picture has words of its own at the bottom left. */
+.cp-picture:has(.cp-compare) .cp-tag {
+  left: auto;
+  right: 8px;
+}
+
+.cp-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.cp-choice {
+  padding: 6px 14px;
+}
+
+.cp-dial {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0 4px;
+}
+
+.cp-value {
+  /* Room for the longest value, so the slider never moves under the mouse. */
+  flex: 0 0 200px;
+  white-space: nowrap;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-slider {
+  flex: 1;
+  appearance: auto;
+  -webkit-appearance: auto;
+  height: 24px;
+  accent-color: var(--ok-light);
+  cursor: pointer;
+}
+
+/* The whole picture is the handle; the divider is drawn in the diagram. */
+.cp-compare {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.cp-picture:has(.cp-compare:focus-visible) {
+  outline: 2px solid var(--focus);
+}
+
+.cp-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 6px 6px 6px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+}
+
+.cp-copy code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  color: var(--text-strong);
+  user-select: text;
+}
+
+.cp-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin-top: 14px;
+}
+
+.cp-facts dt,
+.cp-facts dd {
+  padding: 6px 18px 6px 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.cp-facts dt {
+  color: var(--text-muted);
+}
+
+/* The diagrams' shapes (commands_page_pictures.js). */
+.cp-sky { fill: var(--cp-sky); }
+.cp-far { fill: var(--cp-far); }
+.cp-house { fill: var(--cp-house); }
+.cp-window,
+.cp-lens { fill: var(--cp-window); }
+.cp-ground { fill: var(--cp-ground); }
+.cp-road { fill: var(--cp-road); }
+.cp-bar { fill: var(--cp-bar); }
+.cp-mark { fill: var(--text-strong); }
+.cp-neutral { fill: var(--text-subtle); }
+.cp-allies { fill: var(--cp-allies); }
+.cp-axis { fill: var(--cp-axis); }
+.cp-border { fill: var(--surface-black); }
+
+.cp-outlined {
+  stroke: var(--surface-black);
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.cp-line {
+  fill: none;
+  stroke: var(--text-emphasis);
+  stroke-width: 6;
+}
+
+/* Where the game itself has it: the same thin line however close up. */
+.cp-stock {
+  fill: none;
+  stroke: var(--cp-stock);
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+  vector-effect: non-scaling-stroke;
 }

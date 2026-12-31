@@ -1,0 +1,533 @@
+/* new_ui.css: the new look's frame (page_shell.js): the sidebar, the top bar, and
+   how today's pages sit inside them. A rule on something of today's is under
+   `html.new-ui`, and a `.shell-` class is only in the page while the look is on,
+   so none applies while it is off (new_ui_css.test.js). Its colours are
+   tokens.css's. */
+
+html.new-ui #app-container {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+/* Today's bars stay in the page: the sidebar presses their buttons and reads
+   which one is active (page_shell.js). nav.js shows the subtabs with an inline
+   style, hence the !important. */
+html.new-ui #top-navbar,
+html.new-ui #capture-detail-subtabs {
+  display: none !important;
+}
+
+html.new-ui #main-content-split {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+html.new-ui #pinned-action-bar {
+  grid-column: 2;
+  grid-row: 3;
+  background: var(--side);
+  padding: 10px 24px;
+}
+
+/* ── Sidebar ──────────────────────────────────────────────────────────────── */
+
+.shell-sidebar {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 16px 12px;
+  background: var(--side);
+  border-right: 1px solid var(--line);
+}
+
+/* The File menu is the project card: the menu itself, moved here, so its items,
+   letters and shortcuts are today's. */
+.shell-sidebar .menu-dropdown {
+  flex: none;
+}
+
+.shell-sidebar .menu-dropdown-panel {
+  min-width: 100%;
+  border-radius: 10px;
+  z-index: 502;
+}
+
+.shell-sidebar [data-menu="file"] .menu-dropdown-btn {
+  width: 100%;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text-strong);
+  text-align: left;
+}
+
+/* The card shows the project instead of the word File, which stays for the
+   menu's Alt + F (app_menu.js). */
+.shell-sidebar [data-menu="file"] .menu-dropdown-btn > .menu-label {
+  display: none;
+}
+
+.shell-badge {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.shell-project-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.shell-project-name,
+.shell-project-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-project-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.shell-project-line {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* In place of the counts: a newer DoD Studio saved this project. */
+.shell-project-line.shell-project-newer {
+  color: var(--warn-orange);
+  white-space: normal;
+}
+
+/* The narrow sidebar shows only the badge. */
+.shell-badge:has(+ .shell-project-text .shell-project-newer) {
+  box-shadow: 0 0 0 2px var(--warn-orange);
+}
+
+/* On the badge, so it still shows in the narrow sidebar. */
+.shell-unsaved-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--status-pending);
+}
+
+.shell-unsaved-dot[hidden] {
+  display: none;
+}
+
+.shell-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-group {
+  padding: 14px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.shell-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.shell-item[hidden] {
+  display: none;
+}
+
+.shell-item:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: transparent;
+}
+
+.shell-item[aria-current="page"],
+.shell-item[aria-current="page"]:hover:not(:disabled) {
+  background: var(--panel-raised);
+  font-weight: 600;
+}
+
+/* A page switched off in this version (page_off.js). */
+.shell-item.page-off,
+.shell-item.page-off:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.shell-item.page-off > .shell-item-count {
+  color: inherit;
+}
+
+.shell-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shell-item-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.shell-item-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.shell-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-foot .shell-item:not([aria-current="page"]) {
+  color: var(--muted);
+}
+
+.shell-foot .shell-item:hover:not(:disabled) {
+  color: var(--text-strong);
+}
+
+.shell-foot .update-chip {
+  align-self: flex-start;
+  margin: 0 10px 6px;
+  padding: 3px 10px;
+  border-color: transparent;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+html.new-ui .shell-sidebar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ── Top bar ──────────────────────────────────────────────────────────────── */
+
+.shell-topbar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 16px 24px 12px;
+}
+
+.shell-title {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.6px;
+  color: var(--text-strong);
+}
+
+/* It takes the keyboard's place when a page opens, and is nothing to press. */
+.shell-title:focus,
+html.new-ui :is(.demos-title, .clips-title):focus {
+  outline: none;
+}
+
+.shell-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ── Today's pages in the frame ───────────────────────────────────────────── */
+
+/* Configuration's tabs are the Settings page (settings_page.css), and Players has its
+   own line in the sidebar. */
+html.new-ui #export-config-panel > :is(.config-tabs-nav, .panel-header) {
+  display: none;
+}
+
+/* A page of the frame's own (Help, Setup) covers the page today's buttons opened. */
+.shell-own-page {
+  display: none;
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 24px 24px;
+}
+
+@media (max-width: 1150px) {
+  .shell-own-page {
+    padding-inline: 16px;
+  }
+}
+
+html.new-ui.shell-own :is(#main-content-split, #pinned-action-bar) {
+  display: none;
+}
+
+/* A width saved in a wider page leaves the Analyzer the room its drag does
+   (analyzer_browser.js). */
+html.new-ui #analyzer-explorer-sidebar {
+  max-width: max(260px, calc(100% - 470px));
+}
+
+html.new-ui button.primary-btn {
+  background: var(--button);
+  border-color: var(--button);
+  color: var(--button-ink);
+}
+
+html.new-ui button.primary-btn:hover:not(:disabled) {
+  background: var(--button-hover);
+  border-color: var(--button-line);
+  color: var(--button-ink);
+}
+
+/* No fill, and words fainter than a plain button's. Half as strong, as
+   base.css has it, they would be hard to read. */
+html.new-ui button.primary-btn:disabled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+/* A count, not good news. */
+html.new-ui #footer-audit-summary {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+html.new-ui button.primary-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* On the banner's yellow the green alone doesn't stand out enough. */
+html.new-ui .analyzer-warning-banner button.primary-btn:not(:disabled) {
+  border-color: var(--button-line);
+}
+
+/* Nor can the faint words be read on it. */
+html.new-ui .analyzer-warning-banner button.primary-btn:disabled {
+  background: var(--panel);
+}
+
+/* Every bar that fills and wheel that turns while something runs: today's colours for
+   them are nearly the track's here. A page's own colour for its bar (Clips) still wins. */
+html.new-ui :where(.progress-bar-container, .analyzer-progress) {
+  border-radius: 999px;
+  background: var(--panel-raised);
+}
+
+html.new-ui :where(.progress-bar-fill, .analyzer-progress-fill) {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+html.new-ui :where(.progress-bar-step)::after {
+  background: var(--accent);
+}
+
+html.new-ui .spinner {
+  border-top-color: var(--accent);
+}
+
+html.new-ui progress {
+  appearance: none;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--panel-raised);
+}
+
+html.new-ui progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+html.new-ui progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* No size yet: with `appearance: none` the browser's own sliding block is gone. */
+html.new-ui progress:indeterminate {
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat var(--panel-raised);
+  background-size: 30% 100%;
+  animation: progress-indeterminate-behind 1.2s ease-in-out infinite;
+}
+
+html.new-ui progress:indeterminate::-webkit-progress-value {
+  background: transparent;
+}
+
+/* Its card is the track's colour. */
+html.new-ui #wad-download-status progress {
+  background-color: var(--bg);
+}
+
+html.new-ui input[type="checkbox"],
+html.new-ui input[type="radio"] {
+  accent-color: var(--accent);
+}
+
+html.new-ui .setting-switch input:checked + .setting-switch-slider {
+  background: var(--on);
+}
+
+html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
+  background: var(--accent-ink);
+}
+
+/* The switch's own row in Paths, in today's look too: `.input-row label` would
+   stretch the switch to a label's width. */
+#new-ui-row .setting-switch {
+  min-width: 0;
+}
+
+/* ── The narrow sidebar ───────────────────────────────────────────────────── */
+
+/* Only its icons: chosen, or in a window too narrow for more (sidebar_width.js). */
+html.new-ui.shell-thin #app-container {
+  grid-template-columns: 58px minmax(0, 1fr);
+}
+
+html.new-ui.shell-thin .shell-sidebar {
+  padding-inline: 8px;
+}
+
+html.new-ui.shell-thin .shell-sidebar [data-menu="file"] .menu-dropdown-btn {
+  justify-content: center;
+  padding: 4px;
+}
+
+html.new-ui.shell-thin :is(.shell-project-text, .shell-item-label, .shell-item-count, .shell-chevron) {
+  display: none;
+}
+
+html.new-ui.shell-thin .shell-group {
+  margin: 8px 6px;
+  padding: 0;
+  height: 1px;
+  overflow: hidden;
+  background: var(--line);
+  color: transparent;
+}
+
+html.new-ui.shell-thin .shell-item {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+/* Only its dot: the whole text is its tooltip and the update window's. */
+html.new-ui.shell-thin .shell-foot .update-chip {
+  align-self: center;
+  width: 12px;
+  height: 12px;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--on);
+  text-indent: 20px;
+}
+
+/* ── Narrow windows ───────────────────────────────────────────────────────── */
+
+/* Up to this width the sidebar keeps only its icons (sidebar_width.js), so the page
+   beside it keeps its room. */
+@media (max-width: 1150px) {
+  .shell-sidebar {
+    padding-block: 12px;
+  }
+
+  .shell-topbar {
+    padding: 12px 16px 8px;
+  }
+
+  .shell-title {
+    font-size: 22px;
+  }
+
+  /* The free space beside the buttons, not centred over them. */
+  html.new-ui .footer-row-grid-centered {
+    grid-template-columns: auto auto 1fr;
+  }
+}
+
+/* A page that needs more than a window this narrow has scrolls sideways, and the
+   Analyzer's tabs wrap. */
+@media (max-width: 970px) {
+  html.new-ui #main-content-split {
+    overflow-x: auto;
+  }
+
+  html.new-ui .analyzer-subtabs {
+    flex-wrap: wrap;
+  }
+}
+
+/* ── Low windows ──────────────────────────────────────────────────────────── */
+
+/* Every page's line fits a 600px window. */
+@media (max-height: 720px) {
+  .shell-sidebar {
+    gap: 4px;
+    padding-block: 10px;
+  }
+
+  .shell-item {
+    min-height: 28px;
+    padding-block: 3px;
+  }
+
+  .shell-group {
+    padding-block: 8px 3px;
+  }
+}

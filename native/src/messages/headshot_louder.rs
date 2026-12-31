@@ -5,13 +5,16 @@
 use std::fmt::Display;
 use std::time::Duration;
 
+use crate::utils::plural::counted;
+
 pub const NOT_A_WAV: &str = "not a RIFF WAVE file";
 pub const NO_FORMAT: &str = "the file has no usable fmt chunk";
 pub const NO_DATA: &str = "the file has no data chunk";
 
 pub fn not_pcm(tag: u16, channels: u16, bits: u16) -> String {
     format!(
-        "format {tag}, {channels} channel(s), {bits}-bit: only 8- or 16-bit PCM can be made louder"
+        "format {tag}, {}, {bits}-bit: only 8- or 16-bit PCM can be made louder",
+        counted(channels, "channel", "channels")
     )
 }
 

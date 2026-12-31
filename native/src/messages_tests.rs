@@ -150,7 +150,7 @@ fn bin_messages_match_their_original_inline_text() {
     assert_eq!(cfgs_value_from_init(3), "3 (init)");
     assert_eq!(
         maps_to_fetch_row("dod_anzio", 0x801b771f, 1, "u"),
-        "  dod_anzio                build 801b771f, 1 demo(s)  u"
+        "  dod_anzio                build 801b771f, 1 demo  u"
     );
     assert_eq!(
         maps_installed("m", 0xab, 1.25, ""),
@@ -195,7 +195,7 @@ fn obs_session_messages_match_their_original_inline_text() {
 #[test]
 fn obs_log_lines_match_their_original_inline_text() {
     assert_eq!(
-        obs_profile_switched("[DoD-Studio]"),
+        obs_setup::profile_switched("[DoD-Studio]"),
         "🎬 **OBS** — switched to profile `[DoD-Studio]` (restored afterwards)."
     );
     assert_eq!(
@@ -228,6 +228,16 @@ fn decal_flush_log_lines_match_their_original_inline_text() {
              approach 12 units against a 40-unit preference. The surface each one is \
              drawn on cleared the line-of-sight test, so none should be in shot; this is the \
              margin narrowing, not a decal on screen."
+    );
+    assert_eq!(
+        decal_flush_may_be_on_camera(1, 2, 40),
+        "⚠️ **Flush decals may be on camera** — the chosen spot falls inside the camera cone \
+             on 2 of 40 sampled in-clip frames. Review the takes."
+    );
+    assert_eq!(
+        decal_flush_may_be_on_camera(6, 2, 40),
+        "⚠️ **Flush decals may be on camera** — the chosen spots fall inside the camera cone \
+             on 2 of 40 sampled in-clip frames. Review the takes."
     );
 }
 
@@ -264,7 +274,7 @@ fn native_log_lines_match_their_original_inline_text() {
     );
     assert_eq!(
         agr_sound_placed(2, 3),
-        "🦴 **AGR sound** — 2 of 3 `.agr` file(s) have their sound beside them as a \
+        "🦴 **AGR sound** — 2 of 3 `.agr` files have their sound beside them as a \
              `.wav` of the same name."
     );
     assert_eq!(
@@ -358,7 +368,11 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         demo_split::map_read_back_as_other_maps(2, "dod_anzio", 0),
-        "map 2 (dod_anzio) read back as 0 map(s); nothing more was written"
+        "map 2 (dod_anzio) read back as 0 maps; it was not saved"
+    );
+    assert_eq!(
+        demo_split::still_written(&["a.dem".into(), "b.dem".into()]),
+        " (still written: a.dem, b.dem)"
     );
     assert_eq!(player_origins::parse_failed("x"), "parse: x");
     assert_eq!(
@@ -409,7 +423,7 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         game_remote::cvar_answer_wrong_count("p", "end 9", 3),
-        "p sent 3 cvar(s) but its end line says \"end 9\""
+        "p sent 3 cvars but its end line says \"end 9\""
     );
     assert_eq!(
         game_remote::cvar_pipe_wrong_server("p", 1, 2),

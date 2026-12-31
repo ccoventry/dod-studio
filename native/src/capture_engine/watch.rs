@@ -12,49 +12,22 @@
 
 use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
-use super::markers::{RecordingGoAhead, console_log_len, is_game_freeze, marker_event};
+use super::markers::{
+    BATCH_GOING, BATCH_HELD, RecordingGoAhead, batch_refusal, console_log_len, is_side_news,
+    marker_event,
+};
 use super::processes::Processes;
+use super::stall::{MarkerClock, stall_texts, stalled};
 use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
 use crate::messages;
+use crate::patch::runtime_batch::ClipLengths;
 use crate::utils::duration_text::duration_text;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
-
-/// Longest a batch may go without a console marker before OBS mode calls it
-/// stalled.
-///
-/// Every other guard in the capture loop keys off hl.exe being gone or a file
-/// appearing, so none of them notices the engine being alive and well but no
-/// longer playing the demo: `disconnect` typed into the console, a demo that
-/// failed to load, a frozen engine. On the frame-sequence path that wastes
-/// time. In OBS mode it records until the disk fills, which is why the
-/// watchdog lives here.
-///
-/// The floor has to clear the longest *legitimate* silence, which is one
-/// breadcrumb interval of real-time playback. That is not a fixed number of
-/// seconds — demo ticks are frames, so their wall-clock spacing depends on the
-/// fps the demo was recorded at. And an unfocused game stops fast-forwarding
-/// altogether (GoldSrc throttles without focus), so alt-tabbing stretches gaps
-/// that are normally seconds into minutes. Five minutes clears both.
-///
-/// Tripping this kills the game and loses the batch, so it is deliberately
-/// biased towards waiting too long over firing on a slow one.
-const MARKER_STALL_FLOOR: Duration = Duration::from_secs(300);
-
-/// How long the game may be up without a single marker before a batch
-/// outside OBS mode is called never started (#1214): an old hook DLL, or a
-/// demo the game can't open, leaves it at its menu with nothing to show.
-///
-/// The first marker (`DEMO_START`) comes once the first demo has loaded.
-/// Measured over 46 batches in the hook DLL's and Studio's logs, 8 days of
-/// October 2026, launch to first demo loaded: median 32 s, 90th percentile
-/// 38 s, slowest 94 s (a demo that took 85 s to load). Four minutes is
-/// 2.5 times the slowest, for a slower drive or a bigger demo.
-const FIRST_MARKER_DEADLINE: Duration = Duration::from_secs(240);
 
 /// How long `hl.exe` may be up before a `qconsole.log` that has not grown is
 /// treated as the engine not writing it at all.
@@ -82,15 +55,10 @@ const DIALOG_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// How long a hold or go that couldn't be sent waits before it is tried again.
 const HOLD_RETRY_AFTER: Duration = Duration::from_secs(1);
 
-/// How long to wait for the next marker, given the longest gap this batch has
-/// already shown.
-///
-/// The adaptive term covers a demo whose breadcrumbs really are further apart
-/// than the floor allows: a batch that has already demonstrated a four-minute
-/// gap is not stalled at five.
-fn marker_stall_deadline(longest_gap: Duration) -> Duration {
-    std::cmp::max(MARKER_STALL_FLOOR, longest_gap * 3)
-}
+/// How long after a clip the hook's word that the batch holds is waited for,
+/// when the user had it stop after that clip. The hook says it as the
+/// post-roll ends (1 s unless changed) and again every 5 s.
+const HELD_UNHEARD: Duration = Duration::from_secs(15);
 
 /// The pause between passes. 500 ms is fine for watching a process; it is
 /// far too coarse for acting on stage markers, where the engine's own flush
@@ -168,84 +136,6 @@ impl CompleteMarkers {
     }
 }
 
-/// When markers arrived, for the stall check.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-struct MarkerClock {
-    /// Stays `None` until the first marker; outside OBS mode the stall
-    /// check only asks whether one has come (#1214).
-    last_marker_at: Option<Instant>,
-    longest_gap: Duration,
-}
-
-impl MarkerClock {
-    /// A marker arrived at `now`. A gap that spans a hold (#861) is
-    /// waiting, not the pace of the batch, so it doesn't widen the stall
-    /// deadline.
-    fn on_marker(&mut self, now: Instant, holding: bool) {
-        if let Some(previous) = self.last_marker_at
-            && !holding
-        {
-            self.longest_gap = self.longest_gap.max(now - previous);
-        }
-        self.last_marker_at = Some(now);
-    }
-
-    /// A hold ended at `now`. A hold sends no markers for as long as it
-    /// lasts: the stall check counts from the `go`, not from the last
-    /// marker before the hold.
-    fn on_go(&mut self, now: Instant) {
-        self.last_marker_at = Some(now);
-    }
-}
-
-/// A batch that stopped advancing while hl.exe still runs.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Stall {
-    since: Instant,
-    /// No marker ever arrived: the demo most likely never loaded.
-    never_started: bool,
-}
-
-/// Whether the batch has stalled: the game is alive and the batch is not
-/// advancing. A batch held for renders (#861) sends no markers on purpose.
-///
-/// OBS mode counts from the last marker, or from hl.exe first appearing when
-/// none has arrived yet, a demo that never started playing. Every other mode
-/// checks only that second case, against [`FIRST_MARKER_DEADLINE`] (#1214):
-/// there a stall mid-batch wastes time but fills no drive, while a demo that
-/// never starts leaves the game at its menu until someone presses Cancel.
-fn stalled(
-    obs_mode: bool,
-    holding: bool,
-    clock: &MarkerClock,
-    hl_first_seen: Option<Instant>,
-    hl_alive: bool,
-) -> Option<Stall> {
-    if holding || !hl_alive {
-        return None;
-    }
-    let (since, deadline) = match (obs_mode, clock.last_marker_at) {
-        (true, last) => (
-            last.or(hl_first_seen)?,
-            marker_stall_deadline(clock.longest_gap),
-        ),
-        (false, None) => (hl_first_seen?, FIRST_MARKER_DEADLINE),
-        (false, Some(_)) => return None,
-    };
-    (since.elapsed() > deadline).then_some(Stall {
-        since,
-        never_started: clock.last_marker_at.is_none(),
-    })
-}
-
-/// The stall's log line and the reason the batch fails with.
-fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static str) {
-    (
-        messages::stall_log_line(duration_text(stalled_for.as_secs_f64()), never_started),
-        messages::stall_reason(never_started),
-    )
-}
-
 /// The reason a batch ended by an error box fails with. Every box the game
 /// shows is modal: its frame loop stops until someone answers it, and the
 /// known ones (Sys_Error's "Fatal Error", a CRT assert) end the process once
@@ -256,6 +146,7 @@ fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static 
 fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
     match stop {
         Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
+        Some(super::StopReason::AfterClip) => messages::stopped_after_clip(after),
         None => messages::cancelled_by_user(after),
     }
 }
@@ -358,6 +249,9 @@ pub(super) struct WatchInputs<'a> {
     pub(super) obs_mode: bool,
     /// The hook runs the batch (#434): the only kind that can hold (#861).
     pub(super) hook_runs_batch: bool,
+    /// How long each clip records, for a batch the hook runs: it echoes
+    /// nothing while a clip plays. A patched demo's breadcrumbs do.
+    pub(super) clip_lengths: Option<&'a ClipLengths>,
     pub(super) reuse_game: Option<u32>,
     pub(super) marker_rx: &'a Receiver<crate::obs::Marker>,
     pub(super) log_path: &'a Path,
@@ -390,11 +284,8 @@ pub(super) struct BatchWatch<'a> {
     start_time: Instant,
     launcher_exit_logged: bool,
     hl_seen_alive: bool,
-    /// Armed from hl.exe coming up, not from the first marker. A batch
-    /// where markers never start at all — a demo that fails to load, a
-    /// game sitting at the menu — would otherwise never be watched,
-    /// because the deadline had nothing to count from. Seen in a real
-    /// run: 398s with hl.exe alive and not one marker.
+    /// When hl.exe came up. The stall check counts from it when the launch
+    /// line starts the batch ([`BatchWatch::start_in_game`]).
     hl_first_seen: Option<Instant>,
     /// Whether hl.exe is up on this pass.
     hl_alive: bool,
@@ -412,7 +303,12 @@ pub(super) struct BatchWatch<'a> {
     /// What the game was last told (#861), and when a send last failed.
     hold_sent: bool,
     hold_retry_at: Option<Instant>,
+    /// When a clip stopped recording, until the batch is known to hold, to be
+    /// done or to record the next one.
+    clip_ended_at: Option<Instant>,
     go_ahead: RecordingGoAhead,
+    /// Why the hook refused this batch's file, once it said so.
+    refused: Option<String>,
     /// Why the batch failed, when it did.
     pub(super) failure_reason: Option<String>,
     /// Why the app stopped the batch, read once when the cancel flag was
@@ -456,7 +352,9 @@ impl<'a> BatchWatch<'a> {
             last_dialog_check: None,
             hold_sent: false,
             hold_retry_at: None,
+            clip_ended_at: None,
             go_ahead: RecordingGoAhead::default(),
+            refused: None,
             failure_reason: None,
             stop_seen: None,
             game_closed: false,
@@ -491,6 +389,7 @@ impl<'a> BatchWatch<'a> {
         self.drain_markers();
         self.send_recording_go_ahead();
         self.send_hold();
+        self.end_hold_nobody_reported();
         self.note_launcher_exit();
         self.note_game_alive();
         if self.foreground_locked_at.elapsed() > FOREGROUND_LOCK_MAX {
@@ -500,6 +399,7 @@ impl<'a> BatchWatch<'a> {
         self.check_console_log_written();
         self.end_on_error_dialog()?;
         self.end_on_cancel()?;
+        self.end_on_refusal()?;
         self.end_on_stall()?;
         self.end_on_obs_gone()?;
         self.end_on_complete()?;
@@ -543,30 +443,57 @@ impl<'a> BatchWatch<'a> {
                 }
                 continue;
             }
-            // The hook's word that the game froze or came back (#2388) is
-            // about the game, not the batch's progress: counted by the clock,
-            // a freeze before the first marker would turn off the check for a
-            // demo that never starts (#1214), and in OBS mode it would start
-            // the stall deadline again. Only its warning goes on; the OBS
-            // session and the end checks have nothing to do with it.
-            if is_game_freeze(&marker.label) {
+            // The hook's word that the game froze or came back (#2388), that
+            // a demo is damaged, how the kill feed draws or that a review
+            // ended is not the batch's progress: counted by the clock, one
+            // before the first marker would turn off the check for a demo
+            // that never starts (#1214), and in OBS mode it would start the
+            // stall deadline again. Only its warning goes on; the OBS session
+            // and the end checks have nothing to do with it.
+            if is_side_news(&marker.label) {
                 if let Some(event) = marker_event(&marker) {
                     let _ = self.io.tx.send(event);
                 }
                 continue;
             }
+            // No progress either: the hook started nothing. This batch's own
+            // ends it (`end_on_refusal`), whose failure tells the listener.
+            if let Some(why) = batch_refusal(&marker.label) {
+                let event = marker_event(&marker);
+                if self.refuses_this_batch(&marker) {
+                    self.refused.get_or_insert(why);
+                } else if let Some(event) = event {
+                    let _ = self.io.tx.send(event);
+                }
+                continue;
+            }
             self.clock.on_marker(Instant::now(), self.hold_sent);
+            self.clock.on_clip(&marker, self.io.clip_lengths);
             if let Some(session) = self.obs_session.as_mut() {
                 // Before the marker's own event below, so Render While
                 // Capturing knows of a salvage when the take settles.
                 super::obs_capture::feed_marker(session, &marker, self.io.tx);
                 self.go_ahead.on_marker(&marker);
             }
+            self.note_clip_boundary(&marker);
             self.complete.on_marker(&marker, self.io.obs_mode);
             if let Some(event) = marker_event(&marker) {
                 let _ = self.io.tx.send(event);
             }
         }
+    }
+
+    /// Whether a refusal the hook sent is of this batch's file: the hook was
+    /// asked to run it before the refusal was read, and none of the batch's
+    /// own markers came. A batch that runs is not stopped by a second start
+    /// the hook refuses (one typed in the console).
+    fn refuses_this_batch(&self, refusal: &crate::obs::Marker) -> bool {
+        self.io.hook_runs_batch
+            && self.clock.last_marker_at.is_none()
+            && self
+                .handoff
+                .as_ref()
+                .is_some_and(|handoff| handoff.read_after_start(refusal))
     }
 
     /// This batch's markers of those `read`, in order: in the game that is
@@ -636,16 +563,70 @@ impl<'a> BatchWatch<'a> {
         }
     }
 
-    /// Render While Capturing (#861): tell the hook's batch when the
-    /// hold changes. A failed send tries again a second later.
+    /// What a marker says of where the batch is, for "Stop after this clip".
+    fn note_clip_boundary(&mut self, marker: &crate::obs::Marker) {
+        use crate::obs::MarkerKind;
+        match marker.kind {
+            MarkerKind::DemoStart | MarkerKind::NextClip => {
+                self.io.stop_cause.clip_announced();
+                // A demo that stopped mid-clip sent no STOP_RECORD.
+                if self.io.stop_cause.after_clip_due() {
+                    self.clip_ended_at.get_or_insert_with(Instant::now);
+                }
+            }
+            MarkerKind::StartRecord => {
+                self.io.stop_cause.clip_started();
+                self.clip_ended_at = None;
+            }
+            MarkerKind::StopRecord => self.clip_ended_at = Some(Instant::now()),
+            // Nothing is left to stop, and a batch that held now would not end.
+            MarkerKind::BatchComplete => {
+                self.clip_ended_at = None;
+                self.io.stop_cause.drop_after_clip();
+            }
+            MarkerKind::Other if marker.label == BATCH_HELD => {
+                self.clip_ended_at = None;
+                self.io.stop_cause.batch_held(true);
+            }
+            MarkerKind::Other if marker.label == BATCH_GOING => {
+                self.io.stop_cause.batch_held(false);
+            }
+            _ => {}
+        }
+    }
+
+    /// Says the batch holds for "Stop after this clip" when the hook's own
+    /// word doesn't come: it goes over the events pipe only, and a hook
+    /// without one (`GOLDSRC_HOOKS_EVENTS=0`, or its name taken, #2265) would
+    /// hold for good. A batch that did not hold after all is not cut into: a
+    /// clip that starts calls the end off (`AfterClip::clip_started`).
+    fn end_hold_nobody_reported(&mut self) {
+        let waited = self.hold_sent
+            && self.io.stop_cause.after_clip_due()
+            && self
+                .clip_ended_at
+                .is_some_and(|at| at.elapsed() >= HELD_UNHEARD);
+        if waited {
+            self.clip_ended_at = None;
+            let _ = self.io.tx.send(EngineEvent::Held);
+        }
+    }
+
+    /// Tell the hook's batch when the hold changes: for Render While
+    /// Capturing (#861), or to stop after the clip it records. A failed send
+    /// tries again a second later.
     fn send_hold(&mut self) {
-        let want_hold = self.io.hold.load(Ordering::Relaxed);
+        let want_hold = self.io.hold.load(Ordering::Relaxed) || self.io.stop_cause.after_clip_due();
         if !hold_send_due(
             self.io.hook_runs_batch,
             want_hold,
             self.hold_sent,
             self.hold_retry_at,
         ) {
+            return;
+        }
+        // The user may have asked for the stop since the look above.
+        if !want_hold && !self.io.stop_cause.may_go_on() {
             return;
         }
         let sent = self.game.pid_in(&*self.procs).map(|pid| {
@@ -661,6 +642,9 @@ impl<'a> BatchWatch<'a> {
                 log_markdown(&messages::hold_sent(super::hold_command(want_hold)));
             }
             other => {
+                if !want_hold {
+                    self.io.stop_cause.still_held();
+                }
                 self.hold_retry_at = Some(Instant::now());
                 log_markdown(&messages::hold_send_failed(
                     super::hold_command(want_hold),
@@ -846,12 +830,39 @@ impl<'a> BatchWatch<'a> {
         ControlFlow::Break(())
     }
 
+    /// The hook could not use the batch's file: it started nothing and sends
+    /// nothing more, so the game would sit at its menu until a Cancel.
+    fn end_on_refusal(&mut self) -> ControlFlow<()> {
+        let Some(why) = self.refused.take() else {
+            return ControlFlow::Continue(());
+        };
+        log_markdown(&messages::batch_problems::refused_log(self.elapsed_text()));
+        self.failure_reason = Some(messages::batch_problems::refused_reason(&why));
+        // A borrowed game (#725) is left open at its menu, as on Cancel.
+        end_game(self.io.reuse_game, &mut *self.procs, &mut self.game);
+        ControlFlow::Break(())
+    }
+
+    /// When the batch began in the game, for a batch with no marker yet. One
+    /// where markers never start at all (a demo that fails to load, a game
+    /// sitting at the menu) would otherwise never be watched, because the
+    /// deadline had nothing to count from; seen in a real run: 398s with
+    /// hl.exe alive and not one marker. A batch sent to the game counts from
+    /// the send, so a slow start-up takes nothing off its first load, and
+    /// until then the handoff's own limit watches it.
+    fn start_in_game(&self) -> Option<Instant> {
+        match &self.handoff {
+            Some(handoff) => handoff.sent_at(),
+            None => self.hl_first_seen,
+        }
+    }
+
     fn end_on_stall(&mut self) -> ControlFlow<()> {
         let Some(stall) = stalled(
             self.io.obs_mode,
             self.hold_sent,
             &self.clock,
-            self.hl_first_seen,
+            self.start_in_game(),
             self.hl_alive,
         ) else {
             return ControlFlow::Continue(());

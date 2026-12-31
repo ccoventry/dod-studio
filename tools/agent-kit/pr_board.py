@@ -2,12 +2,13 @@ r"""Open PRs, oldest first, as one table: what each is waiting on.
 
     pr_board.py [--limit 200] [--json] [--repo OWNER/NAME]
 
-Per PR: number, age, draft, CI (pass / FAIL / running / none), whether it is behind
-dev or has conflicts, a stacked base (any base other than dev or main: no CI runs
-on it), whether a test DLL folder `local\test-<n>*\` with a .dll exists in the main
+Per PR: number, age, draft, CI (pass / FAIL / running / none / quick only: a draft
+that still owes its full tests, docs/pr_rules.md), whether it is behind
+dev or has conflicts, a stacked base (any base other than dev, main or a release
+branch: no CI runs on it), whether a test DLL folder `local\test-<n>*\` with a .dll exists in the main
 checkout (for the PR's own number or any issue its title or closing references
-name), and the PR body's "Test done" first line plus any line that says the user
-is needed. Needs `gh`, signed in. Only reads.
+name, or its body closes with a closing keyword), and the PR body's "Test done" first
+line plus any line that says the user is needed. Needs `gh`, signed in. Only reads.
 """
 import argparse
 import json
@@ -18,15 +19,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closing_keywords  # noqa: E402
+import gh_util  # noqa: E402
 import kit_paths  # noqa: E402
 
 FIELDS = ("number,title,createdAt,isDraft,baseRefName,headRefName,mergeStateStatus,mergeable,"
           "statusCheckRollup,closingIssuesReferences,body")
-TRUNK = {"dev", "main"}
 NEEDS_USER = re.compile(r"needs? the user|for the user|user to (test|run|check|decide)|not tested|untested", re.I)
 ISSUE_REF = re.compile(r"#(\d+)")
 PASSING = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 FAILING = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+
+
+# The end of the names ci.yml's two summary jobs carry while a draft owes the
+# Windows tests; the required name of each is then missing.
+WAITS = "wait until ready for review"
+SUMMARY_CHECKS = ("Rust workspace tests", "Frontend e2e tests")
 
 
 # ── Pure parts ───────────────────────────────────────────────────────────────
@@ -42,15 +50,44 @@ def check_result(check):
     return "pass" if conclusion in PASSING else "fail" if conclusion in FAILING else "running"
 
 
+def newest_checks(rollup):
+    """{name: its newest entry}. GitHub lists every run of the commit, so a run that was
+    cancelled when the PR was marked ready stands beside the full one."""
+    newest = {}
+    for check in rollup or []:
+        name = check.get("name") or check.get("context")
+        # Not started yet has no time (gh prints year 1 for none): newer than any that has.
+        when = check.get("startedAt") or "9999"
+        if when.startswith("0001"):
+            when = "9999"
+        if name not in newest or when >= newest[name][0]:
+            newest[name] = (when, check)
+    return {name: check for name, (_when, check) in newest.items()}
+
+
+def owes_full_tests(checks):
+    """Whether a "wait until ready for review" check stands without its required one."""
+    waiting = any(str(name).endswith(WAITS) for name in checks)
+    return waiting and any(name not in checks for name in SUMMARY_CHECKS)
+
+
 def ci_state(rollup):
-    """The PR's CI in one word: FAIL beats running beats pass; none without checks."""
-    results = [check_result(c) for c in rollup or []]
-    if not results:
+    """The PR's CI in one word: FAIL beats running beats quick only beats pass; none
+    without checks."""
+    checks = newest_checks(rollup)
+    if (all(name in checks for name in SUMMARY_CHECKS)
+            or "running" in map(check_result, checks.values())):
+        # The full run is there or going. A quick run cancelled for it leaves its own names red.
+        checks = {name: c for name, c in checks.items() if not str(name).endswith(WAITS)}
+    if not checks:
         return "none"
-    if "fail" in results:
-        failed = [c.get("name") or c.get("context") for c in rollup if check_result(c) == "fail"]
+    results = {name: check_result(c) for name, c in checks.items()}
+    failed = [name for name, result in results.items() if result == "fail"]
+    if failed:
         return "FAIL(" + ",".join(failed)[:40] + ")"
-    return "running" if "running" in results else "pass"
+    if "running" in results.values():
+        return "running"
+    return "quick only" if owes_full_tests(checks) else "pass"
 
 
 def merge_flags(pr):
@@ -60,7 +97,7 @@ def merge_flags(pr):
         flags.append("behind")
     if pr.get("mergeable") == "CONFLICTING" or pr.get("mergeStateStatus") == "DIRTY":
         flags.append("conflicts")
-    if pr.get("baseRefName") not in TRUNK:
+    if not gh_util.is_trunk(pr.get("baseRefName")):
         flags.append(f"stacked on {pr.get('baseRefName')}")
     return flags
 
@@ -97,11 +134,13 @@ def body_notes(body):
     return (test_done[0] if test_done else None), needs[:3]
 
 
-def related_numbers(pr):
-    """The PR's number and every issue its title or closing references name."""
+def related_numbers(pr, repo=closing_keywords.THIS_REPO):
+    """The PR's number and every issue its title or closing references name, or its body
+    closes with a closing keyword (closing_keywords.py)."""
     numbers = {pr["number"]}
     numbers.update(int(n) for n in ISSUE_REF.findall(pr.get("title", "")))
     numbers.update(ref["number"] for ref in pr.get("closingIssuesReferences") or [])
+    numbers.update(closing_keywords.closed_issues(pr.get("body"), repo))
     return numbers
 
 
@@ -120,19 +159,19 @@ def age_days(created_at, now=None):
     return (now - datetime.fromisoformat(created_at.replace("Z", "+00:00"))).days
 
 
-def board_row(pr, local_dir, now=None):
+def board_row(pr, local_dir, now=None, repo=closing_keywords.THIS_REPO):
     """Everything the table shows for one PR."""
     test_done, needs = body_notes(pr.get("body"))
     return {
         "number": pr["number"], "title": pr["title"], "age_days": age_days(pr["createdAt"], now),
         "draft": pr.get("isDraft", False), "ci": ci_state(pr.get("statusCheckRollup")),
-        "flags": merge_flags(pr), "test_dlls": test_dll_folders(related_numbers(pr), local_dir),
+        "flags": merge_flags(pr), "test_dlls": test_dll_folders(related_numbers(pr, repo), local_dir),
         "test_done": test_done, "needs_user": needs,
     }
 
 
 def format_row(row):
-    head = (f"#{row['number']:<5} {row['age_days']:>3}d {'draft ' if row['draft'] else ''}{row['ci']:<8} "
+    head = (f"#{row['number']:<5} {row['age_days']:>3}d {'draft ' if row['draft'] else ''}{row['ci']:<10} "
             f"{' '.join(row['flags']):<14} dll:{','.join(row['test_dlls']) or '-':<12} {row['title'][:80]}")
     lines = [head]
     if row["test_done"]:
@@ -159,7 +198,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     local_dir = kit_paths.main_checkout() / "local"
-    rows = [board_row(pr, local_dir) for pr in fetch(args.limit, args.repo)]
+    rows = [board_row(pr, local_dir, repo=args.repo or closing_keywords.THIS_REPO)
+            for pr in fetch(args.limit, args.repo)]
     if args.json:
         print(json.dumps(rows, indent=1))
     else:

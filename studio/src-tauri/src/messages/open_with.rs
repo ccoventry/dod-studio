@@ -3,6 +3,7 @@
 // (`dem_open_with.rs`, #528). Each function returns the text only; the caller
 // still writes it to the log.
 
+use native::utils::plural::counted;
 use std::fmt::Display;
 
 /// The Open With entries are registry-only, so other platforms have none.
@@ -38,7 +39,8 @@ pub fn open_with_changed(enabled: bool, exe: impl Display) -> String {
 /// anything, however long it runs (#2079's review).
 pub fn files_arriving(files: usize) -> String {
     format!(
-        "Open from Explorer: other copies are handing files over, {files} file(s) in the first request"
+        "Open from Explorer: other copies are handing files over, {} in the first request",
+        counted(files, "file", "files")
     )
 }
 
@@ -51,7 +53,10 @@ pub fn files_handed_over(files: usize, copies: usize) -> String {
     } else {
         format!("{copies} other copies")
     };
-    format!("Open from Explorer: {files} file(s) handed over by {by}")
+    format!(
+        "Open from Explorer: {} handed over by {by}",
+        counted(files, "file", "files")
+    )
 }
 
 /// Why a handover failed: every pipe instance stayed busy for `waited_secs`.
@@ -62,6 +67,66 @@ pub fn handover_timed_out(waited_secs: f64) -> String {
 /// Why a handover failed: opening or writing the pipe gave `code`.
 pub fn handover_error(code: u32) -> String {
     format!("error {code}")
+}
+
+/// Why a handover failed: the running copy had the request but did not say
+/// it took the files within `waited_secs` (frozen, #2080).
+pub fn handover_unanswered(waited_secs: f64) -> String {
+    format!("the running copy did not say it took them within {waited_secs:.1} s")
+}
+
+/// Why a handover failed: the running copy let go of the pipe without taking
+/// the files (closing, its window not responding, or any other reason, #2080).
+pub const HANDOVER_NOT_TAKEN: &str =
+    "the running copy let go without taking them (it may be closing or not responding)";
+
+/// Studio has decided to close or restart: files opened from Explorer from now
+/// on open in a window of their own (#2080).
+pub const STOPPED_TAKING_FILES: &str =
+    "Open from Explorer: Studio is closing; files opened from now on open in a new window";
+
+/// The close or the update's install did not go through and Studio stays open:
+/// files opened from Explorer open in this window again (#2080, #2012).
+pub const TAKING_FILES_AGAIN: &str =
+    "Open from Explorer: Studio stayed open; files opened from now on open in this window again";
+
+/// Another copy handed this one `files` files while this one is closing: not
+/// taken, so that copy opens them in a window of its own (#2080).
+pub fn refused_while_closing(files: usize) -> String {
+    format!(
+        "Open from Explorer: another copy offered {} while this copy is closing; not taken, so that copy opens them itself",
+        file_count(files)
+    )
+}
+
+/// Another copy handed this one `files` files while this one's window did
+/// not answer within `waited_secs` (not responding): not taken, so that copy
+/// opens them in a window of its own (#2080).
+pub fn refused_while_not_responding(files: usize, waited_secs: f64) -> String {
+    format!(
+        "Open from Explorer: another copy offered {} while this copy's window did not answer within {waited_secs:.1} s; not taken, so that copy opens them itself",
+        file_count(files)
+    )
+}
+
+/// Another copy stopped waiting before it heard that this one took its
+/// `files` files (writing or flushing the answer gave `code`): that copy
+/// opens them itself, so this one drops them rather than open them twice
+/// (#2080).
+pub fn sender_stopped_waiting(files: usize, code: u32) -> String {
+    format!(
+        "Open from Explorer: another copy stopped waiting before this copy could take its {} (error {code}); that copy opens them itself",
+        file_count(files)
+    )
+}
+
+/// "1 file" or "`files` files".
+fn file_count(files: usize) -> String {
+    if files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{files} files")
+    }
 }
 
 /// A copy started with files could neither hand them to the running copy
@@ -156,11 +221,11 @@ mod tests {
     fn open_from_explorer_text_names_the_count_and_the_error() {
         assert_eq!(
             files_handed_over(1, 1),
-            "Open from Explorer: 1 file(s) handed over by another copy"
+            "Open from Explorer: 1 file handed over by another copy"
         );
         assert_eq!(
             files_handed_over(14, 14),
-            "Open from Explorer: 14 file(s) handed over by 14 other copies"
+            "Open from Explorer: 14 files handed over by 14 other copies"
         );
         let refused = first_pipe_refused(handover_timed_out(10.02), 5);
         assert!(refused.contains("busy for 10.0 s"), "{refused}");
@@ -170,7 +235,7 @@ mod tests {
         assert!(silent_client_dropped(2).contains("nothing for 2 s"));
         let cut = cut_request_dropped(11, 2);
         assert!(cut.contains("part of a request (11 bytes"), "{cut}");
-        assert!(files_arriving(3).contains("3 file(s) in the first request"));
+        assert!(files_arriving(3).contains("3 files in the first request"));
         assert!(server_thread_failed("no memory").contains("(no memory)"));
         assert!(log_thread_failed("no memory").contains("(no memory)"));
         assert!(pipe_create_failed(6).contains("error 6"));

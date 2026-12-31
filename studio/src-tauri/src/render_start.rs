@@ -10,7 +10,7 @@ use super::autosave::{
     autosave_path, is_stub_clip, settle_unwanted_in_autosave_to, stub_needs_scan,
     sync_idle_autosave_to, write_autosave_to,
 };
-use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state_to};
+use super::{RenderJobRuntime, RenderManager, is_terminal, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
 use native::hlcr::config::RenderConfig;
 use native::log_markdown;
@@ -46,17 +46,13 @@ pub(super) enum StartClaim {
     WaitForStart { clears: usize },
 }
 
-/// Who asks for a Start: the Render tab's button; "Finish clips
-/// automatically", right after its own queue (#2023); or Render While
-/// Capturing's hand-off (#2011). The last two carry the Clear Queue count of
-/// the queue they just made; the hand-off also carries its batches-ended
-/// count and its cancel count (#2024).
+/// Who asks for a Start: the Render tab's button, or a hand-off right after
+/// its own queue: Render While Capturing's, the Clips page's (#2011) or
+/// "Finish clips automatically"'s (#2023). A hand-off carries the Clear Queue,
+/// batches-ended and cancel counts of the queue it just made (#2024).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartBy {
     Plain,
-    AfterQueue {
-        clears_seen: usize,
-    },
     Handoff {
         clears_seen: Option<usize>,
         ends_seen: Option<usize>,
@@ -65,23 +61,22 @@ pub(super) enum StartBy {
 }
 
 impl StartBy {
-    /// From `start_queued_render`'s arguments: a hand-off, else a Start that
-    /// names the count of the queue it just made, else the button's. The
-    /// batches-ended and cancel counts count only for a hand-off.
+    /// From `start_queued_render`'s arguments: a hand-off, or the button's.
+    /// The counts are a hand-off's only.
     pub(super) fn from_command(
         handoff: Option<bool>,
         clears_seen: Option<usize>,
         ends_seen: Option<usize>,
         cancels_seen: Option<usize>,
     ) -> Self {
-        match (handoff, clears_seen) {
-            (Some(true), clears_seen) => StartBy::Handoff {
+        if handoff == Some(true) {
+            StartBy::Handoff {
                 clears_seen,
                 ends_seen,
                 cancels_seen,
-            },
-            (_, Some(clears_seen)) => StartBy::AfterQueue { clears_seen },
-            _ => StartBy::Plain,
+            }
+        } else {
+            StartBy::Plain
         }
     }
 
@@ -150,8 +145,7 @@ impl Drop for StartGuard<'_> {
 impl RenderManager {
     /// Claims the run for a Start, in one jobs lock, and says what it runs
     /// with and how many rows it starts. A batch that already runs refuses
-    /// it, unless `handoff` (Render While Capturing's, which has just queued
-    /// a clip): see [`Self::answer_handoff`]. Refused (and nothing claimed)
+    /// it, unless `handoff` (from one that has just queued its takes): see [`Self::answer_handoff`]. Refused (and nothing claimed)
     /// when no config is known. A claim clears any Clear Queue mark, so none
     /// can reach the batch it starts (#1885). Writes nothing, so a Start that
     /// a later step refuses leaves no file (`write_start_autosave` is the
@@ -219,9 +213,8 @@ impl RenderManager {
     /// has ended since the hand-off's queue (#2024). A list the guard empties
     /// takes the recovery file at `autosave` with it, and `send_list` sends
     /// it to the page. A hand-off's refusal goes through
-    /// [`Self::cleared_since_queue`], as is the Start "Finish clips
-    /// automatically" makes after its own queue, so a Clear Queue since that
-    /// queue is said in Clear Queue's words (#2011, #2023).
+    /// [`Self::cleared_since_queue`], so a Clear Queue since its queue is
+    /// said in Clear Queue's words (#2011, #2023).
     pub(super) async fn claim_start_settled<'a>(
         &'a self,
         by: StartBy,
@@ -249,13 +242,6 @@ impl RenderManager {
                     )
                 }),
             },
-            StartBy::AfterQueue { clears_seen } => claimed.map_err(|e| {
-                self.cleared_since_queue(
-                    e,
-                    Some(clears_seen),
-                    crate::messages::render::FINISH_START_EMPTIED_BY_CLEAR,
-                )
-            }),
             StartBy::Plain => claimed,
         }
     }
@@ -307,7 +293,7 @@ impl RenderManager {
     }
 
     /// The refusal of a Start made right after its caller's own queue (a
-    /// hand-off, or "Finish clips automatically"), as the user should read
+    /// hand-off), as the user should read
     /// it. Finding nothing queued once a Clear Queue was honoured after that
     /// queue (`clears_seen`, from its summary) means the clear took those
     /// rows: that is Clear Queue's refusal in its own words, as when the
@@ -452,9 +438,10 @@ impl RenderManager {
     /// slip in between, as it takes the same lock. With no batch running, a
     /// held file that has rows left to render follows too, or an Error row put
     /// back here would come back from it as Error (#1730). One with none left
-    /// (a scan of takes all rendered before) is offered to nobody and stays
-    /// so until Start. A row saved without its take can't render before a scan
-    /// fills it in, so Start asks for one, as after a recovery with such a row.
+    /// (a scan into a recovered batch whose takes were all rendered before) is
+    /// offered to nobody and stays so until Start. A row saved without its take
+    /// can't render before a scan fills it in, so Start asks for one, as after
+    /// a recovery with such a row.
     ///
     /// Refused, with nothing changed, while Clear Queue stops the batch: the
     /// row would only be cancelled again and cleared with the rest, as a scan
@@ -501,14 +488,27 @@ impl RenderManager {
         Ok(previous)
     }
 
+    /// [`Self::requeue_rows`] for the rows `wanted` picks whose run ended,
+    /// which is what a reset may start over. A second click can come after
+    /// the scheduler started the row the first one reset: put back too, its
+    /// FFmpeg would run on with nothing able to cancel it, beside a new one.
+    pub(super) fn reset_ended_rows(
+        &self,
+        autosave: &Path,
+        wanted: impl Fn(&RenderJobRuntime) -> bool,
+    ) -> Result<Vec<String>, String> {
+        self.requeue_rows(autosave, |j| wanted(j) && is_terminal(j))
+    }
+
     /// After rows were cancelled or removed: with no batch running, the file
     /// follows the list (a cancelled row's entry reads Cancelled, a removed
-    /// row has none), and goes when nothing is left to render, so a
-    /// batch the user trimmed or cancelled is not offered back at the next
-    /// start. While a batch runs, the cancelled rows' entries read Cancelled
-    /// and the removed rows' leave the file, so a close or crash before the
-    /// batch ends does not queue them again (#1916, #1730, #2248), and the
-    /// scheduler's own end removes the file.
+    /// row has none), and goes when nothing is left to render (for a batch
+    /// Studio holds; with none, an earlier run's file is left as it is,
+    /// #2356), so a batch the user trimmed or cancelled is not offered back
+    /// at the next start. While a batch runs, the cancelled rows' entries read
+    /// Cancelled and the removed rows' leave the file, so a close or crash
+    /// before the batch ends does not queue them again (#1916, #1730, #2248),
+    /// and the scheduler's own end removes the file.
     pub(super) fn sync_idle_autosave_to(&self, path: &Path) {
         let jobs = lock_or_recover(&self.jobs);
         self.sync_autosave_of(path, &jobs);
@@ -520,8 +520,7 @@ impl RenderManager {
             settle_unwanted_in_autosave_to(path, &self.render_session, jobs);
             return;
         }
-        let config = lock_or_recover(&self.last_config).clone();
-        sync_idle_autosave_to(path, &self.render_session, jobs, config.as_ref());
+        sync_idle_autosave_to(path, &self.render_session, jobs);
     }
 
     /// Cancels the rows `pick` picks (`cancel_row`: a Queued one becomes

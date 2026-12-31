@@ -1,6 +1,7 @@
 // info_tooltip.js
 //
-// Custom hover/focus tooltip for `.info-icon` elements. Replaces the native
+// Custom hover/focus tooltip for `.info-icon` elements, and any button given one
+// (addTooltip). Replaces the native
 // `title` attribute for this pattern: native tooltips require the cursor to
 // sit essentially motionless on a target for ~1s and silently reset that
 // timer on any tiny movement, which on a 13x13 icon reads as "the tooltip
@@ -53,11 +54,21 @@ export function initInfoTooltips(root = document) {
     if (el.dataset.tooltipBound) return;
     el.dataset.tooltipBound = '1';
     if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
-    el.addEventListener('mouseenter', () => showTooltip(el));
-    el.addEventListener('mouseleave', hideTooltip);
-    el.addEventListener('focus', () => showTooltip(el));
-    el.addEventListener('blur', hideTooltip);
+    showOnHoverAndFocus(el);
   });
+}
+
+function showOnHoverAndFocus(el) {
+  el.addEventListener('mouseenter', () => showTooltip(el));
+  el.addEventListener('mouseleave', hideTooltip);
+  el.addEventListener('focus', () => showTooltip(el));
+  el.addEventListener('blur', hideTooltip);
+}
+
+/** The same bubble with `text` on a button, for one the keyboard should show too. */
+export function addTooltip(button, text) {
+  button.dataset.tooltipText = text;
+  showOnHoverAndFocus(button);
 }
 
 window.addEventListener('scroll', () => {

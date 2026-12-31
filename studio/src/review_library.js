@@ -7,8 +7,14 @@
 // Saving: every change that marks the project dirty also runs sync(), which
 // compares each highlight's work with what it last saw and saves the ones
 // that changed, a demo at a time, a moment after the last change. Marks made
-// inside a project are saved too, so the library holds everything ever
-// marked; the latest mark of a highlight wins.
+// inside a project are saved too, so the library holds everything marked
+// since it began (a loaded project's marks are not written, see noteLoaded());
+// the latest mark of a highlight wins. A write that fails is queued again for
+// the next change. The last one, as Studio closes, has no next change: it
+// tries again a few times, then says what isn't saved and asks before Studio
+// goes on without it, or stays open (#2439). Two
+// queued copies of one file share their saved marks: one cleared on a copy goes
+// once no other copy has one there.
 //
 // Bringing in: a demo sync() hasn't seen before (one a scan just added) is
 // looked up by its contents (`source_key`, size + head hash), so a moved,
@@ -26,16 +32,26 @@
 // looking at, and could outlive it.
 
 import { reviewLibraryGet, reviewLibraryUpdate, logFrontendEvent } from './ipc_bridge.js';
+import { tagKindsOf } from './likely_keeps.js';
 import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { confirmInTurn } from './themed_confirm_turn.js';
+import { isThemedConfirmOpen, themedConfirm } from './themed_confirm.js';
+import { confirmInTurn, waitMs } from './themed_confirm_turn.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 /** How long after the last change the library is written. */
 const SAVE_DELAY_MS = 400;
+/** The waits before each further try of a last save that failed: a virus
+ *  scanner or a backup that has the file open lets go of it in moments. */
+const RETRY_WAITS_MS = [250, 750];
+/** The saving message goes when the tries end, not by itself before that. */
+const SAVING_TOAST_MS = 60000;
+
+/** The answers to the question about marks the last save couldn't write. */
+export const UNSAVED_ANSWER = Object.freeze({ TRY_AGAIN: 'try_again', GO_ON: 'go_on', KEEP_OPEN: 'keep_open' });
 
 /** The demo's contents key, the same on every highlight a scan made. */
 export function demoKey(demo) {
@@ -87,6 +103,9 @@ export function libraryEntry(streak) {
   if (streak.victims) entry.victims = streak.victims;
   if (streak.curation) entry.curation = streak.curation;
   if (streak.notes && streak.notes.trim()) entry.notes = streak.notes;
+  // What its kills don't say by themselves, for Likely Keeps to learn from once the demo is gone.
+  const tagKinds = tagKindsOf(streak);
+  if (tagKinds) entry.tag_kinds = tagKinds;
   return entry;
 }
 
@@ -111,7 +130,7 @@ export function matchSavedMarks(saved, demo) {
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, hasProjectFile() whether a project file is open,
  *   and onBroughtIn(streaks) to redraw those highlights and the queue.
- *   `bridge` and `ask` are for tests.
+ *   `bridge`, `ask`, `askUnsaved` and the waits are for tests.
  */
 export function createReviewLibrary({
   getDemos,
@@ -119,7 +138,9 @@ export function createReviewLibrary({
   onBroughtIn = () => {},
   bridge = { get: reviewLibraryGet, update: reviewLibraryUpdate },
   ask = askToBringIn,
+  askUnsaved = askAboutUnsaved,
   saveDelayMs = SAVE_DELAY_MS,
+  retryWaitsMs = RETRY_WAITS_MS,
   isQuiet = () => false,
   log = logFrontendEvent,
 }) {
@@ -133,6 +154,14 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
+  // The last save under way: a second close (the title bar's X clicked again)
+  // waits for the same one, and so takes the same answer.
+  let lastSave = null;
+  // The highlights the user went on without, each with its work as it was then:
+  // a close that comes back to them doesn't ask about the same ones twice.
+  const leftUnsaved = new WeakMap();
+  // Why the newest batch wasn't all written, or null when it was.
+  let lastFailure = null;
   // The lookups under way: `read` settles once the library was read and any
   // question about it is on screen, `done` once that is answered too.
   const lookups = new Set();
@@ -167,29 +196,110 @@ export function createReviewLibrary({
     pending.get(key).changes.set(id, streak);
   }
 
+  /** `streak`, or, once it has nothing to save, the same highlight in another queued copy
+   *  of `demo`'s file that has: the two share one saved mark, and a switch between copies
+   *  or its Undo (copy_switch.js) empties one of them and leaves the other as it was. */
+  function workOfCopy(demo, id, streak) {
+    if (hasLibraryWork(streak)) return streak;
+    const copies = getDemos().filter((d) => d !== demo && demoKey(d) === demoKey(demo));
+    return copies.flatMap((d) => d.streaks || []).find((s) => highlightId(s) === id && hasLibraryWork(s)) ?? streak;
+  }
+
   /** Writes what changed now, after any write already under way. Resolves
-   *  once it is on disk (or failed). */
-  function flush() {
+   *  once it is on disk, or failed and is queued again. */
+  function writeQueued() {
     if (timer) clearTimeout(timer);
     timer = null;
     const batch = [...pending];
     pending.clear();
-    writing = writing.then(() => write(batch));
+    if (batch.length > 0) writing = writing.then(() => write(batch));
     return writing;
   }
 
+  /** Never rejects: every later write waits on this one. */
   async function write(batch) {
+    lastFailure = null;
     for (const [key, { name, changes }] of batch) {
-      const entries = {};
-      changes.forEach((streak, id) => { entries[id] = libraryEntry(streak); });
       try {
+        const entries = {};
+        changes.forEach((streak, id) => { entries[id] = libraryEntry(streak); });
         await bridge.update(key, name, entries);
-      } catch {
+        changes.forEach((streak) => leftUnsaved.delete(streak));
+      } catch (err) {
         // ipc_bridge has shown the error. Queued again, so the next change
         // or the close tries once more instead of dropping the marks.
+        lastFailure = err;
         changes.forEach((streak, id) => queueChange(key, name, id, streak));
       }
     }
+  }
+
+  /** Writes until nothing is queued or being written, or a write fails: a mark
+   *  made during a slow write is in a later one, which the timer started. */
+  async function writeEverything() {
+    let last;
+    do {
+      last = writeQueued();
+      await last;
+    } while (last !== writing || (pending.size > 0 && !lastFailure));
+  }
+
+  function showSaving() {
+    return showToast(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info', SAVING_TOAST_MS);
+  }
+
+  /** Writes everything, trying again after a failure. Resolves whether it is
+   *  all on disk. */
+  async function writeWithRetries() {
+    await writeEverything();
+    if (pending.size === 0) return true;
+    const toast = showSaving();
+    for (const ms of retryWaitsMs) {
+      await waitMs(ms);
+      await writeEverything();
+      if (pending.size === 0) break;
+    }
+    toast?.remove();
+    return pending.size === 0;
+  }
+
+  /** The last save before Studio ends (close_guard.js). Nothing queued outlives
+   *  the window, so a write that keeps failing is asked about. Resolves false
+   *  when the user keeps Studio open instead, and otherwise true: everything is
+   *  on disk, or they go on without it. */
+  function flush() {
+    lastSave ??= saveOrAsk().finally(() => { lastSave = null; });
+    return lastSave;
+  }
+
+  async function saveOrAsk() {
+    while (!(await writeWithRetries())) {
+      if (queuedStreaks().every((s) => leftUnsaved.get(s) === workSignature(s))) return true;
+      const answer = await askAboutQueued();
+      if (answer === UNSAVED_ANSWER.GO_ON) return true;
+      if (answer === UNSAVED_ANSWER.KEEP_OPEN) return false;
+    }
+    return true;
+  }
+
+  function queuedStreaks() {
+    return [...pending.values()].flatMap(({ changes }) => [...changes.values()]);
+  }
+
+  /** Asks about what is still queued, and notes what the user goes on without. */
+  async function askAboutQueued() {
+    const failure = lastFailure;
+    const answer = await askUnsaved(queuedStreaks().length, failure, () => pending.size > 0);
+    if (answer !== UNSAVED_ANSWER.GO_ON) return answer;
+    // Once more, and counted again: a mark made while it asked hasn't been
+    // tried, and one of its writes may have saved them all.
+    const toast = showSaving();
+    await writeEverything();
+    toast?.remove();
+    const left = queuedStreaks();
+    left.forEach((s) => leftUnsaved.set(s, workSignature(s)));
+    if (left.length > 0) log(STRINGS.REVIEW.libraryLeftUnsavedLog(left.length, lastFailure ?? failure));
+    return answer;
   }
 
   /** Saves the highlights whose work changed, and looks up demos not seen
@@ -212,13 +322,14 @@ export function createReviewLibrary({
         }
         if (signatures.get(streak) === signature) continue;
         signatures.set(streak, signature);
-        queueChange(key, fileNameOf(demo.path), highlightId(streak), streak);
+        const id = highlightId(streak);
+        queueChange(key, fileNameOf(demo.path), id, workOfCopy(demo, id, streak));
       }
     }
     rememberQueue();
     if (pending.size > 0) {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(flush, saveDelayMs);
+      timer = setTimeout(writeQueued, saveDelayMs);
     }
     return arrived.length > 0 ? lookUp(arrived) : Promise.resolve(null);
   }
@@ -320,4 +431,24 @@ function askToBringIn(plans, highlights, stillWanted) {
     footer: STRINGS.REVIEW.LIBRARY_ASK_FOOTER,
     focusConfirm: true,
   }, { stillWanted });
+}
+
+/** Asks what to do about marks that can't be saved as Studio closes, and
+ *  resolves one of UNSAVED_ANSWER; Esc keeps Studio open. It waits only for
+ *  another question, not for a window such as Report a problem: that one would
+ *  hold up the close with nothing on screen to say why, and this box is drawn
+ *  over it. */
+async function askAboutUnsaved(count, err, stillWanted) {
+  const answer = await confirmInTurn(STRINGS.REVIEW.libraryUnsavedMessage(count), {
+    title: STRINGS.REVIEW.LIBRARY_UNSAVED_TITLE,
+    details: [{ primary: String(err?.message ?? err) }],
+    choices: [
+      { id: UNSAVED_ANSWER.TRY_AGAIN, label: STRINGS.REVIEW.LIBRARY_TRY_AGAIN, primary: true },
+      { id: UNSAVED_ANSWER.GO_ON, label: STRINGS.REVIEW.LIBRARY_GO_ON_UNSAVED, destructive: true },
+    ],
+    cancelLabel: STRINGS.REVIEW.LIBRARY_KEEP_OPEN,
+  }, { stillWanted, io: { confirm: themedConfirm, dialogOpen: isThemedConfirmOpen, wait: waitMs } });
+  if (answer === false) return UNSAVED_ANSWER.KEEP_OPEN;
+  // Null: they were saved before it could be asked, which another try finds out.
+  return answer ?? UNSAVED_ANSWER.TRY_AGAIN;
 }

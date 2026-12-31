@@ -8,12 +8,13 @@ import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
 import { groupPlayers } from './player_filter.js';
 import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
+import { isPageCovered } from './nav.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { STRINGS } from './strings.js';
 import { overLimitBadge } from './packet_entity_limit.js';
 import { noCameraDataBadge } from './camera_data.js';
 import { multiMapHint } from './queue_multimap.js';
-import { damagedRepairHint } from './queue_repair_hint.js';
+import { damagedRepairHint, stalledRepairHint } from './queue_repair_hint.js';
 import { listedStreaks, matchesQuickFilters, KILLS_FILTER } from './queue_filters.js';
 import { renderQueueTotals } from './queue_totals.js';
 import { matchesInQueue } from './queue_match_groups.js';
@@ -27,18 +28,13 @@ import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
+import { trackedBadge } from './queue_tracked_badge.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { highlightsSetAside } from './set_aside.js';
 
-// Feather "bookmark" icon, same stroke="currentColor" pattern as
-// list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
-// glyph that ignores CSS color, so an inline SVG is what actually themes.
-const TRACKED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
-
 /** Which of the "tracked" reasons (take_index.js's isDemoTracked) apply
- *  anywhere in this demo, for the tracked badge's tooltip. Must stay in sync
- *  with isDemoTracked's own checks. */
-function describeTrackedReasons(demo) {
+ *  anywhere in this demo, for the tracked badge's tooltip (and demo_card.js's). Must stay in sync with isDemoTracked's own checks. */
+export function describeTrackedReasons(demo) {
   const streaks = demo?.streaks || [];
   let hasStatus = false, hasNotes = false, hasClipName = false, hasReview = false, hasRange = false;
   streaks.forEach(s => {
@@ -77,6 +73,8 @@ let currentOnLocateDemo = null;
 let currentOnUseFoundCopy = null;
 // main.js's handler for a multi-map demo's Split button (#217).
 let currentOnSplitDemo = null;
+// main.js's handler for Add its maps beside a queued demo's "Already split" (#1735).
+let currentOnAddPieces = null;
 // main.js's handlers for a damaged demo's Repair and Repair & Split (#15).
 let currentRepairHandlers = null;
 // demo_context_menu.js's handler for a row's right-click / Menu key (#1111).
@@ -244,10 +242,16 @@ export function getVisibleDemos() {
   return currentDemos.filter((d) => matchesSearch(d, currentSearchTerm) && matchesPlayer(d) && matchesQuickFilters(d, quickFilters));
 }
 
+/** Sets what Add its maps beside a queued demo's "Already split" runs
+ *  (#1735): `(demo, files)`, queue_split.js's addSplitPieces. */
+export function setAddPiecesHandler(handler) {
+  currentOnAddPieces = handler;
+}
+
 /** `demos` as the queue draws them: sorted, under Group by's header lines (#685,
  *  #823), a demo group one row, its parts under it while it is open (#1646). */
 function queueRows(demos) {
-  const sortedDemos = sortDemos(demos, currentSortBy());
+  const sortedDemos = sortDemos(demos, currentSortBy(), { recorderOf });
   const groups = groupDemos(sortedDemos, currentGroupBy(), { matches: matchesInQueue(), recorderOf });
   const rows = groups
     ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
@@ -371,12 +375,31 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
     },
   });
   ticks.addGroup(tr.querySelector('.demo-group-cb'), view.parts);
+  currentLook?.groupRow(tr, { view, shown, same: currentSame });
   return tr;
 }
 
 /** Sets how the queue folds demo groups into one row each (demo_groups.js). */
 export function setQueueGroups(groups) {
   currentGroups = groups;
+}
+
+// The new look's Demos page (demos_page.js), or null for today's table:
+// `demoRow(tr, { demo, part, same })` and `groupRow(tr, { view, shown, same })`
+// make a finished row its card, and `changed({ same })` hears of every draw
+// and every change of the ticks, before the rows are drawn.
+let currentLook = null;
+
+/** Sets the look of the queue's rows and draws them again; an empty queue has none. */
+export function setQueueLook(look) {
+  currentLook = look;
+  if (currentDemos.length) renderMasterList(currentDemos, openedDemoIdx());
+}
+
+/** Sets the kills filter: a KILLS_FILTER value, or a list that must all pass. */
+export function setKillsFilter(kills) {
+  quickFilters.kills = kills;
+  renderMasterList(currentDemos, null, currentOnSelectDemo);
 }
 
 /** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
@@ -419,8 +442,7 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
     renderMasterList(currentDemos, null, currentOnSelectDemo);
   });
   document.querySelector('#master-kills-filter')?.addEventListener('change', (e) => {
-    quickFilters.kills = e.target.value || KILLS_FILTER.ALL;
-    renderMasterList(currentDemos, null, currentOnSelectDemo);
+    setKillsFilter(e.target.value || KILLS_FILTER.ALL);
   });
   document.querySelector('#master-owner-only-cb')?.addEventListener('change', (e) => {
     quickFilters.ownerOnly = e.target.checked;
@@ -446,7 +468,9 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
-    if (activeTab !== 'workspace' || isAnyDialogOpen()) return;
+    if (activeTab !== 'workspace' || isAnyDialogOpen() || isPageCovered()) return;
+    // A field of Configuration or Render keeps its arrows: a list's choice, a number's step.
+    if (e.target?.closest?.(':is(#export-config-panel, #render-studio-panel) :is(select, input, textarea)')) return;
 
     // Group header lines (#685, #823) are not demos, so the arrows step over them.
     const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header)'));
@@ -462,7 +486,8 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
 
     e.preventDefault();
     rows[newIndex].click();
-    rows[newIndex].scrollIntoView({ block: 'nearest' });
+    // The click draws the list again, so the row to bring into view is a new one.
+    document.querySelector('#master-demo-table-body .table-row-selected')?.scrollIntoView({ block: 'nearest' });
   });
 }
 
@@ -522,10 +547,10 @@ export async function removeQueuedDemoAsking(demo) {
   return removeQueuedDemo(demo);
 }
 
-/** Clears all row checkboxes — call after Clear Untracked/All, or any other
- *  action that changes the queue wholesale and makes the old selection
- *  meaningless. Clear Selected does NOT use this for rows it never touched —
- *  see setCheckedDemoPaths below. */
+/** Clears all row checkboxes — call when none of them means anything any
+ *  more (a project opened). A change that leaves demos in the queue (the Clear
+ *  actions, a Split's or Repair's swap) puts their ticks back right after,
+ *  with setCheckedDemoPaths below (queue_state.js's keepTicksInQueue). */
 export function clearCheckedPaths() {
   checkedPaths.clear();
   ticks.forgetAnchor();
@@ -534,11 +559,11 @@ export function clearCheckedPaths() {
   syncClearSelectedButtonState();
 }
 
-/** Replaces the checked set outright — used by Clear Selected (main.js) to
- *  restore the checkboxes on rows it left untouched because a search filter
- *  hid them. Those demos were never acted on, so their checked state
- *  shouldn't be wiped just because clearCheckedPaths() runs as part of the
- *  same click (it resets everything, including rows the action never saw). */
+/** Replaces the checked set outright — used to keep the ticks of the demos
+ *  still in the queue when its list is swapped (queue_state.js's
+ *  keepTicksInQueue), a row the search hides included: clearCheckedPaths()
+ *  resets everything, rows the action never saw too. Draws nothing: the
+ *  boxes follow on the next renderMasterList. */
 export function setCheckedDemoPaths(paths) {
   checkedPaths.clear();
   ticks.forgetAnchor();
@@ -546,8 +571,10 @@ export function setCheckedDemoPaths(paths) {
   syncClearSelectedButtonState();
 }
 
-/** Clear Selected only makes sense with something checked. */
+/** Clear Selected only makes sense with something checked. Runs on every draw
+ *  and every change of the ticks, so the new look hears of them here. */
 function syncClearSelectedButtonState() {
+  currentLook?.changed({ same: currentSame });
   const btn = document.querySelector('#clear-selected-btn');
   if (btn) btn.disabled = checkedPaths.size === 0;
 }
@@ -749,7 +776,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     if (cameraBadge) tdName.appendChild(cameraBadge);
 
     // More than one map: only the first is used until it's split (#217).
-    const multiMap = multiMapHint(demo, currentOnSplitDemo);
+    const multiMap = multiMapHint(demo, currentOnSplitDemo, { onAddPieces: currentOnAddPieces });
     if (multiMap) tdName.appendChild(multiMap);
 
     // One half split by reconnects, kept as a group (#1646).
@@ -758,19 +785,12 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
 
     // Damaged partway: it plays only up to its first gap (#15), or up to
     // the cut when it was cut off before its end (#1983).
-    const repairHint = damagedRepairHint(demo, currentRepairHandlers);
+    const repairHint = damagedRepairHint(demo, currentRepairHandlers) ?? stalledRepairHint(demo, currentRepairHandlers);
     if (repairHint) tdName.appendChild(repairHint);
 
     const demoIsTracked = isDemoTracked(demo);
     if (demoIsTracked) {
-      const badge = document.createElement('span');
-      badge.innerHTML = TRACKED_ICON_SVG;
-      badge.style.color = 'var(--warn-orange)';
-      badge.style.flexShrink = '0';
-      badge.style.display = 'inline-flex';
-      const reasons = describeTrackedReasons(demo);
-      badge.title = STRINGS.WORKSPACE.trackedBadgeTooltip(reasons);
-      tdName.appendChild(badge);
+      tdName.appendChild(trackedBadge(STRINGS.WORKSPACE.trackedBadgeTooltip(describeTrackedReasons(demo))));
     }
 
     // Col 3: Highlights (total streak count, recording player only)  [M2]
@@ -884,6 +904,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       openRowMenu(demo, tr, e, true);
     });
 
+    currentLook?.demoRow(tr, { demo, part, same: currentSame });
     tableBody.appendChild(tr);
   });
 

@@ -68,6 +68,88 @@ describe('a scan and copies of one recording', () => {
     expect(refreshMapWarnings).toHaveBeenCalledWith([], '');
   });
 
+  it('settles what it adds the way its caller says, and takes none of it for a copy of the demo it is besides (#1584)', async () => {
+    const stick = demoOf('stick', [1], { file_key: '200-same', file_tail: 'end' });
+    const whole = demoOf('whole', [1, 2], { file_key: '200-same', file_tail: 'end' });
+    const other = demoOf('other', [8]);
+    h.outcome = { demos: [whole], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, stick], leaveOutAll(stick));
+    const settle = vi.fn(async () => ({ leftOut: [], replaced: [{ demo: stick, keepers: [whole] }] }));
+    await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(settle).toHaveBeenCalledWith([whole], { takeBackMarks: expect.any(Function), cancelled: false, copies: [] });
+    // Its caller says how it went.
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.demos).toEqual([other, stick, whole]);
+    // Any other scan of it still skips it as the same file.
+    const plain = make([other, stick], leaveOutAll(stick));
+    await plain.scan.triggerAutoScan([whole.path], { settle });
+    expect(plain.demos).toEqual([other, stick]);
+  });
+
+  it('tells the settler of a cancel, says nothing of its own, and leaves open what was when both demos are gone', async () => {
+    const [first, reading, stick, whole] = [demoOf('first', [7]), demoOf('reading', [8]), demoOf('stick', [1]), demoOf('whole', [1, 2])];
+    h.outcome = { demos: [whole], unchanged: 0, copies: [], cancelled: true };
+    const t = make([first, reading, stick]);
+    t.selected = 1;
+    const settle = vi.fn(async (added) => {
+      t.demos = [first, reading];
+      return { leftOut: added.map((demo) => ({ demo, keepers: [stick] })), replaced: [] };
+    });
+    await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
+    expect(settle.mock.calls[0][1].cancelled).toBe(true);
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.selected).toBe(1);
+  });
+
+  it('leaves the open demo open when asked to, and else opens the first it added', async () => {
+    const [first, reading, added] = [demoOf('first', [7]), demoOf('reading', [8]), demoOf('added', [1])];
+    for (const [staysOpen, selected] of [[true, 1], [false, 2]]) {
+      h.outcome = { demos: [added], unchanged: 0, copies: [], cancelled: false };
+      const t = make([first, reading], async () => ({ leftOut: [], replaced: [] }));
+      t.selected = 1;
+      await t.scan.triggerAutoScan([added.path], { leaveOutCopies: true, staysOpen });
+      expect(t.selected).toBe(selected);
+    }
+    // One opened while the copies are settled is the open one by then.
+    h.outcome = { demos: [added], unchanged: 0, copies: [], cancelled: false };
+    const t = make([first, reading], async (app) => { app.selected = 0; return { leftOut: [], replaced: [] }; });
+    t.selected = 1;
+    await t.scan.triggerAutoScan([added.path], { leaveOutCopies: true, staysOpen: true });
+    expect(t.selected).toBe(0);
+    // One whose place the added demo takes hands it on.
+    const taken = make([first, reading], async (app) => {
+      app.demos = [first, added];
+      app.selected = 0;
+      return { leftOut: [], replaced: [{ demo: reading, keepers: [added] }] };
+    });
+    taken.selected = 1;
+    await taken.scan.triggerAutoScan([added.path], { leaveOutCopies: true, staysOpen: true });
+    expect(taken.selected).toBe(1);
+  });
+
+  it('tells the settler too when nothing could be read, and leaves open what was', async () => {
+    const [first, reading] = [demoOf('first', [7]), demoOf('reading', [8])];
+    for (const cancelled of [true, false]) {
+      h.outcome = { demos: [], unchanged: 0, copies: [], cancelled };
+      const t = make([first, reading]);
+      t.selected = 1;
+      const settle = vi.fn(async () => ({ leftOut: [], replaced: [] }));
+      await t.scan.triggerAutoScan(['E:/whole.dem'], { besides: reading, settle });
+      expect(settle).toHaveBeenCalledWith([], { takeBackMarks: expect.any(Function), cancelled, copies: [] });
+      expect(t.selected).toBe(1);
+    }
+  });
+
+  it('tells the settler which row the file is a copy of', async () => {
+    const [stick, away] = [demoOf('stick', [1]), demoOf('away', [1, 2])];
+    h.outcome = { demos: [], unchanged: 1, copies: [{ path: 'E:/whole.dem', same_as: away.path, queued: true }], cancelled: false };
+    const t = make([stick, away]);
+    const settle = vi.fn(async () => ({ leftOut: [], replaced: [] }));
+    await t.scan.triggerAutoScan(['E:/whole.dem'], { besides: stick, settle });
+    expect(settle.mock.calls[0][1].copies).toEqual([{ demo: { path: 'E:/whole.dem', name: 'whole.dem' }, sameAs: away, queued: true }]);
+  });
+
   it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
     const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
     const copy = (n, row, queued) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued });
@@ -83,6 +165,53 @@ describe('a scan and copies of one recording', () => {
     const cancelled = make([old]);
     await cancelled.scan.triggerAutoScan([old.path, 'C:/new/a.dem'], { pickedFiles: true });
     expect(cancelled.offerIdenticalCopies.mock.calls.flatMap(([copies]) => copies)).toEqual([]);
+  });
+
+  it('names apart a copy whose row left the queue while the scan ran (#2444)', async () => {
+    const [other, now] = [demoOf('other', [8]), demoOf('now', [2])];
+    const copy = (n, path) => ({ path: `C:/new/${n}.dem`, same_as: path, queued: true });
+    h.outcome = { demos: [], unchanged: 0, copies: [copy('a', 'C:/demos/gone.dem'), copy('b', now.path)], cancelled: false };
+    const { copies, copiesGone } = await make([other, now]).scan.scanFor(['C:/new/a.dem', 'C:/new/b.dem'], { pickedFiles: true });
+    expect(copies.map((c) => c.sameAs)).toEqual([now]);
+    expect(copiesGone).toEqual([{ demo: { path: 'C:/new/a.dem', name: 'a.dem' }, sameAs: { path: 'C:/demos/gone.dem', name: 'gone.dem' } }]);
+  });
+
+  // A repaired connection stall (#2297) has its original's size, start and
+  // end, and the original's row waits in the queue for it (#1735).
+  it('never takes a demo scanned in a row\'s place for an identical copy of that row', async () => {
+    const twin = (name) => ({ ...demoOf(name, [1]), file_key: '900-aa', file_tail: 'bb' });
+    const [other, original, repaired] = [demoOf('other', [8]), twin('stalled'), twin('stalled_repaired')];
+    h.outcome = { demos: [repaired], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, original]);
+    const { added } = await t.scan.scanFor([repaired.path], { pickedFiles: true, besides: original });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(added).toEqual([repaired.path]);
+    expect(t.demos).toEqual([other, original, repaired]);
+    expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+    // Any other scan still leaves the copy out.
+    const plain = make([other, original]);
+    await plain.scan.scanFor([repaired.path], { pickedFiles: true });
+    expect(plain.demos).toEqual([other, original]);
+  });
+
+  it('adds a demo with a row\'s size, start and end that the scan read whole and found to differ', async () => {
+    const alike = { file_key: '10-aa', file_tail: 'e1' };
+    const [whole, stick] = [{ ...demoOf('whole', [1, 2]), ...alike }, { ...demoOf('stick', [1]), ...alike }];
+    h.outcome = { demos: [stick], unchanged: 0, copies: [], differing: [{ path: stick.path, other: whole.path.toUpperCase(), path_holds: 's', other_holds: 'w' }], cancelled: false };
+    const t = make([whole]);
+    await t.scan.triggerAutoScan([stick.path], { pickedFiles: true });
+    expect(t.demos).toEqual([whole, stick]);
+    expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+    expect(t.demos.map((d) => d.file_full)).toEqual(['w', 's']);
+
+    // Scanned again alone, the row keeps it, unless its file is another one now.
+    const [here, old] = [t.demos[1], { ...t.demos[1], file_tail: undefined }];
+    for (const [row, now, kept] of [[here, {}, 's'], [here, { file_tail: 'e2' }, undefined], [old, {}, 's'], [old, { modified_unix_secs: 9 }, undefined]]) {
+      t.demos[1] = { ...row };
+      h.outcome = { demos: [{ ...demoOf('stick', [1]), ...alike, ...now }], unchanged: 0, copies: [], cancelled: false };
+      await t.scan.triggerAutoScan([stick.path]);
+      expect(t.demos[1].file_full).toBe(kept);
+    }
   });
 
   it('counts no demo it left out as added before a cancel', async () => {

@@ -13,7 +13,7 @@
 //! A file in the cloud ([`CloudCheck`]) is never read: reading its tag could
 //! download all of it. It is counted instead.
 
-use super::{ClipTag, METADATA_KEY, fingerprint, mov_tags, stream_tag};
+use super::{ClipTag, METADATA_KEY, fingerprint, is_own_video, mov_tags, stream_tag};
 use crate::hlcr::renderer::PARTIAL_MARK;
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::folder_walk::{Kind, Step, Walker};
@@ -31,7 +31,7 @@ pub const SEARCH_ENTRY_BUDGET: usize = 200_000;
 
 /// Extensions a render can have (`renderer::ffmpeg_args::encode_settings`,
 /// and an OBS take's own file copied by Skip).
-const VIDEO_EXTENSIONS: [&str; 5] = ["mov", "mp4", "mkv", "avi", "m4v"];
+pub const VIDEO_EXTENSIONS: [&str; 5] = ["mov", "mp4", "mkv", "avi", "m4v"];
 
 /// One rendered clip as the project recorded it.
 #[derive(Debug, Clone)]
@@ -182,7 +182,7 @@ fn superseded(clips: &[RecordedClip]) -> Vec<usize> {
 
 /// The tag on `file`, and which of the two it was: inside the file first,
 /// then the stream.
-fn tag_on(file: &Path) -> Option<(ClipTag, FoundBy)> {
+pub(crate) fn tag_on(file: &Path) -> Option<(ClipTag, FoundBy)> {
     if let Some(tag) = mov_tags::read_mov_tag(file, METADATA_KEY).and_then(|t| ClipTag::parse(&t)) {
         return Some((tag, FoundBy::FileTag));
     }
@@ -191,17 +191,13 @@ fn tag_on(file: &Path) -> Option<(ClipTag, FoundBy)> {
         .map(|tag| (tag, FoundBy::StreamTag))
 }
 
-/// Whether the file at `path` is `clip`: it carries `clip`'s tag, or no tag
-/// and the size the project recorded (when it recorded one). A file tagged
-/// as another render, or untagged with another size, is a different video
-/// that took the name.
+/// Whether the file at `path` is `clip` ([`is_own_video`]).
 fn is_clip_at(clip: &RecordedClip, path: &Path) -> bool {
-    match tag_on(path) {
-        Some((tag, _)) => tag == clip.tag,
-        None => clip
-            .size_bytes
-            .is_none_or(|size| std::fs::metadata(path).is_ok_and(|m| m.len() == size)),
-    }
+    let tag = tag_on(path).map(|(tag, _)| tag);
+    let same_size = clip
+        .size_bytes
+        .is_none_or(|size| std::fs::metadata(path).is_ok_and(|m| m.len() == size));
+    is_own_video(tag.as_ref(), |tag| *tag == clip.tag, same_size)
 }
 
 /// Whether `path` is a finished video a render could have made. A render
