@@ -260,7 +260,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     SAVE_LOCAL_PATCHED_LABEL: 'Save Local Patched Copy',
     KEEP_GAME_BEHIND_LABEL: 'Keep the Game Behind Your Windows While Capturing',
     KEEP_GAME_BEHIND_TITLE:
-      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
+      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it captures each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
     PRE_ROLL_LABEL: 'Pre-roll (s):',
     PRE_ROLL_HINT: 'Time between the game reaching the clip and capture starting.',
     POST_ROLL_LABEL: 'Post-roll (s):',
@@ -319,7 +319,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_ROW_NOT_A_FOLDER_DETAIL: 'This is a file, not a folder. Pick the folder to write captures into.',
     OUTPUT_ROW_OK_TITLE: 'This folder exists.',
     OUTPUT_ROW_CHECKING_TITLE: 'Checking this folder.',
-    ADD_DIRECTORY_BUTTON: 'Add Directory',
+    ADD_FOLDER_BUTTON: 'Add Folder',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',

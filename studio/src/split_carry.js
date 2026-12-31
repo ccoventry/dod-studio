@@ -35,6 +35,7 @@ import { wasSent } from './batch_highlights.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
+export const sameKillGap = (a, b) => Math.abs(a - b) <= KILL_GAP_TOLERANCE;
 /** Seconds a candidate's time offset may differ from the piece's. */
 const OFFSET_TOLERANCE = 1.0;
 
@@ -101,7 +102,7 @@ function placesFor(original, piece) {
       if (f.weapon !== kill[2]) return false;
       const victim = original.victims?.[i];
       if (victim && f.victim && victim !== f.victim) return false;
-      return Math.abs((f.time - flat[j].time) - (kill[1] - kills[0][1])) <= KILL_GAP_TOLERANCE;
+      return sameKillGap(f.time - flat[j].time, kill[1] - kills[0][1]);
     });
     if (fits) places.push({ piece, flat, at: j, offset: flat[j].time - kills[0][1] });
   }
@@ -237,7 +238,8 @@ export function keepQueuedPieceWork(result, queuedPaths) {
  * finds each of `worked` (highlights of `original`) in `candidates`, never on
  * a highlight already in `taken`, and pushes onto `result.carried` /
  * `result.uncarried`. Adds each match's target to `taken`; with `taken` null
- * any highlight will do.
+ * any highlight will do. A carried entry's `offset` is how much later the
+ * candidate has the kills, in seconds.
  */
 export function matchByKills(original, candidates, worked, taken, result) {
   const streaks = original?.streaks || [];
@@ -271,7 +273,7 @@ export function matchByKills(original, candidates, worked, taken, result) {
       return;
     }
     taken?.add(range.target);
-    result.carried.push({ from, to: range.target, piece: places[0].piece, ...range });
+    result.carried.push({ from, to: range.target, piece: places[0].piece, offset: places[0].offset, ...range });
   });
 }
 
@@ -355,7 +357,7 @@ export function carryReport(original, result, piecePaths) {
 /** The activity log lines for work set aside earlier, or the original's work
  *  onto a piece already in the queue (`queued`), that met other work on its
  *  highlight: what it left alone, and what it replaced. */
-function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false, originalWins = false, own = null }, time, player, repaired) {
+function joinedLines({ from, to, piece, behind = [], overruled = null, clip = null, clipDiffers = false, gaveWay = null, queued = false, originalWins = false, own = null }, time, player, repaired) {
   const S = STRINGS.COVERED_DEMOS;
   if (queued) {
     const pieceName = fileNameOf(piece.path);
@@ -363,16 +365,19 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay =
       return [
         behind.length > 0 && S.queuedPieceReplacedLog(time, player, pieceName, behind, workText(own), repaired),
         overruled && S.queuedPieceClipLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+        clipDiffers && S.queuedPieceOwnClipRangeLog(time, player, pieceName, clip, repaired),
       ].filter(Boolean);
     }
     return [
       behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from), repaired),
       overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+      clipDiffers && S.queuedPieceClipRangeLog(time, player, pieceName, clip, repaired),
     ].filter(Boolean);
   }
   return [
     behind.length > 0 && S.setAsideBehindLog(time, player, behind, workText(from)),
     overruled && S.setAsideStatusLog(time, player, { ...overruled, now: to.status }),
+    clipDiffers && S.setAsideClipRangeLog(time, player, clip),
     gaveWay && S.savedGaveWayLog(time, player, fileNameOf(piece.path), gaveWay.parts, workText(gaveWay.saved)),
   ].filter(Boolean);
 }

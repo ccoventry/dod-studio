@@ -64,6 +64,16 @@ export function pointAtQueue(dispatch, demos) {
 }
 
 /**
+ * Whether the check at a batch's end, or of one clip as it settles (Render
+ * While Capturing), left something new in the project to show and save: a
+ * highlight's status, or a new take. A clip that was Captured before and is captured again only gets the take, and one of ours always has
+ * one (`dispatch` is null for a batch this window didn't send).
+ */
+export function checkChangedProject({ advanced, markCleared, captured }, dispatch) {
+  return advanced > 0 || markCleared || (!!dispatch && captured > 0);
+}
+
+/**
  * The end-of-batch toast's " 1 highlight marked Captured." / " N highlights
  * marked Captured." suffix, or ''.
  * Render While Capturing marks highlights per clip (#861), before the

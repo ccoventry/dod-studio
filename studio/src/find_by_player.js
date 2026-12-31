@@ -6,6 +6,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { findDemosByPlayer, cancelPlayerSearch, logFrontendEvent } from './ipc_bridge.js';
+import { createPlainWindow } from './plain_window.js';
 import { pickPath } from './pick_path.js';
 import { showToast } from './toast.js';
 import { clockLong, durationTextMs } from './time_format.js';
@@ -24,6 +25,8 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
   const modal = $('#find-by-player-modal');
   if (!openBtn || !modal) return;
   const s = STRINGS.FIND_BY_PLAYER;
+
+  const { open, close } = createPlainWindow(modal, $('#find-by-player-close-btn'));
 
   // Folders the user added or took out in this window, kept while Studio runs.
   const added = [];
@@ -234,12 +237,11 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       renderFolders();
     }
     renderResults();
-    modal.style.display = 'flex';
+    // The box is greyed out, and takes no focus, while a search runs.
+    open(running ? null : $('#find-by-player-query'), () => openBtn);
     const box = modal.querySelector('.modal-content');
     if (box) box.scrollTop = 0; // a low window kept its place while closed
-    $('#find-by-player-query').focus();
   });
-  $('#find-by-player-close-btn').addEventListener('click', () => { modal.style.display = 'none'; });
   $('#find-by-player-search-btn').addEventListener('click', search);
   $('#find-by-player-query').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !running) search(); });
   $('#find-by-player-cancel-btn').addEventListener('click', async () => {
@@ -270,7 +272,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     logFrontendEvent(s.addLog(paths.length));
     showToast(s.addedToast(paths.length), 'info');
     ticked = new Set();
-    modal.style.display = 'none';
+    close();
     // The queue's own scan line shows the add; the rows are marked again
     // the next time the window opens.
     Promise.resolve(addDemos(paths)).catch((err) => console.error('Find by Player: adding demos failed:', err));

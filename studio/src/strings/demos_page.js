@@ -3,7 +3,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { withCommas } from '../number_text.js';
-import { plural } from '../plural.js';
+import { countedWithCommas as counted, plural } from '../plural.js';
 import { CAPTURE_STRINGS } from './capture.js';
 import { CAPTURE_CONFIG_STRINGS } from './capture_config.js';
 import { HIGHLIGHTS_STRINGS } from './highlights.js';
@@ -11,9 +11,6 @@ import { MISSING_DEMOS_STRINGS } from './missing_demos.js';
 import { QUEUE_ATTENTION_STRINGS } from './queue_attention.js';
 import { RENDER_STRINGS } from './render.js';
 import { WORKSPACE_STRINGS } from './workspace.js';
-
-/** "1 demo", "43,053 demos". */
-const counted = (n, one, many) => `${withCommas(n)} ${plural(n, one, many)}`;
 
 /** Today's texts `keys` of an area, their big numbers with commas. Only for texts that
  *  hold no name or path, whose digits are not a count. */

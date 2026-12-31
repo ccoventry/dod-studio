@@ -2077,10 +2077,10 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::ObsNotRecorded(folder) => {
                             clip_evidence.not_recorded.push(folder);
                         }
-                        // At most once, as the batch ends: a toast
-                        // (obs_connection_ui.js).
-                        EngineEvent::ObsSetupWaits(warning) => {
-                            let _ = app_emitter.emit("obs_setup_waits", warning);
+                        // At most once as the batch starts and once as it
+                        // ends: a toast (obs_connection_ui.js).
+                        EngineEvent::ObsWarning(warning) => {
+                            let _ = app_emitter.emit("obs_warning", warning);
                         }
                         EngineEvent::ClipReported(clip) => {
                             if let Some(room) = &room {
