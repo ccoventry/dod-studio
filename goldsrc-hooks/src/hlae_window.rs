@@ -33,7 +33,7 @@
 //! recording, and now and then a clip's first frame or two still came out
 //! drawn for the old frame: 8 px right and 31 px down, with a black edge at
 //! the top and left (2 of 28 clips over both builds, and most takes started by
-//! hand with the demo paused, 2026-12-31). So a batch that the user wants to
+//! hand on a hidden desktop with the demo paused, 2026-12-31). So a batch that the user wants to
 //! watch skips it too, with the setting at 2: the entry function jumps to
 //! [`come_forward`], which puts the window on top with its frame on.
 //!
@@ -372,9 +372,10 @@ fn set_entry(mode: Mode) {
 }
 
 /// Runs in place of HLAE's popup as a recording starts, on the game's thread,
-/// with [`Mode::Front`]: the window goes on top of the others, its size and
-/// frame untouched, so nothing it draws moves. It doesn't take the keyboard,
-/// which the user can be using elsewhere.
+/// with [`Mode::Front`]: the window goes on top of the others, its frame
+/// untouched, so nothing it draws moves, and its size only put right where the
+/// user changed it. It doesn't take the keyboard, which the user can be using
+/// elsewhere.
 extern "C" fn come_forward() {
     let was_parked = HIDDEN.load(Ordering::Acquire) != SHOWN;
     bring_back("a recording starts");
@@ -587,6 +588,10 @@ fn hide(hwnd: *mut c_void) {
         report("the cloak was refused; parking off-screen instead");
     }
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    // Before the parking, which measures the window.
+    if Mode::now() == Mode::Front {
+        crate::capture_window_size::keep(hwnd);
+    }
     // The restored window's own rect is the normal rect GetWindowPlacement
     // holds, in screen coordinates; the placement's is in workspace
     // coordinates, off by the taskbar when it is docked left or top.
