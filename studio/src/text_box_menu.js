@@ -42,16 +42,22 @@ export function textFor(box, text) {
   return box.tagName === 'TEXTAREA' ? lines : lines.replace(/\n+$/, '').replace(/\n/g, ' ');
 }
 
+// Chromium's own mark for a text that ends in a line break: with it the cursor
+// goes after that break, as Ctrl+V leaves it, and without it before.
+const ENDS_IN_LINE_BREAK = '<br class="Apple-interchange-newline">';
+
 /**
  * Types `text` into the focused `box`, one step for Ctrl+Z. The browser's
- * insertText puts lines in one by one, which hangs the window on
- * thousands of them. insertHTML takes them all at once, as Ctrl+V does, and a
- * text box makes plain text of what it is given.
+ * insertText puts lines in one by one and lays the box out after each, which
+ * hangs the window on thousands of them. insertHTML takes them all at once, as
+ * Ctrl+V does, and a text box makes plain text of it. Only a box with several
+ * lines gets a line break here (`textFor`).
  * @returns {boolean} whether the box took it
  */
 function typeInto(box, text) {
-  const lines = text.includes('\n');
-  return box.ownerDocument.execCommand(lines ? 'insertHTML' : 'insertText', false, lines ? escapeHtml(text) : text);
+  const doc = box.ownerDocument;
+  if (!text.includes('\n')) return doc.execCommand('insertText', false, text);
+  return doc.execCommand('insertHTML', false, escapeHtml(text) + (text.endsWith('\n') ? ENDS_IN_LINE_BREAK : ''));
 }
 
 /** Puts the clipboard's text in `box` over its selected text, or says why not.

@@ -67,6 +67,10 @@ describe('pasteInto', () => {
     const { execCommand } = await paste(async () => '<b>a</b>\r\n&amp;', { tagName: 'TEXTAREA' });
     expect(execCommand.mock.calls).toEqual([['insertHTML', false, '&lt;b&gt;a&lt;/b&gt;\n&amp;amp;']]);
   });
+  it('marks a line break at the end of several lines, for the cursor to go after it', async () => {
+    const { execCommand } = await paste(async () => 'a\nb\n', { tagName: 'TEXTAREA' });
+    expect(execCommand.mock.calls).toEqual([['insertHTML', false, 'a\nb\n<br class="Apple-interchange-newline">']]);
+  });
   it.each([['no text', null], ['only a line break', '\r\n']])('leaves the box alone when the clipboard holds %s, and says so', async (_, held) => {
     const { execCommand, toast } = await paste(async () => held);
     expect(execCommand).not.toHaveBeenCalled();

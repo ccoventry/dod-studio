@@ -236,40 +236,50 @@ test('a right click on a searchable list box opens the menu and not the list', a
   expect(await page.evaluate(() => window.__picks)).toEqual(['b']);
 });
 
+/** The box's text and where the cursor is in it. */
+const state = (box) => box.evaluate((el) => ({ value: el.value, start: el.selectionStart, end: el.selectionEnd }));
+
 for (const [what, text] of [
   ['blank lines, tabs and spaces', '\n\n  a\t b  \n\n\nc'],
   ['a line break at its end', 'a\nb\n'],
+  ['only a line break', '\n'],
   ['text that looks like markup', '<b>a</b>\n&amp; <script>x</script>\n<br>'],
 ]) {
-  test(`a paste of several lines with ${what} gives what Ctrl+V gives, and one Ctrl+Z takes it back`, async ({ page }) => {
+  test(`a paste of several lines with ${what} leaves the box as Ctrl+V does, and one Ctrl+Z takes it back`, async ({ page }) => {
     const box = page.locator('#lines');
     await page.evaluate((held) => { window.__clipboard = held.replaceAll('\n', '\r\n'); return navigator.clipboard.writeText(held); }, text);
-    await box.focus();
-    await box.selectText();
-    await page.keyboard.press('Control+v');
-    await expect(box).not.toHaveValue('one');
-    const byKeys = await box.inputValue();
-    await page.keyboard.press('Control+z');
-    await expect(box).toHaveValue('one');
+    // An empty box, over all of its text, at its end, and in the middle of a line.
+    for (const [value, from, to] of [['', 0, 0], ['one', 0, 3], ['one', 3, 3], ['one\ntwo', 5, 5]]) {
+      const start = () => box.evaluate((el, [v, a, b]) => { el.focus(); el.value = v; el.setSelectionRange(a, b); }, [value, from, to]);
+      await start();
+      await page.keyboard.press('Control+v');
+      await expect(box).not.toHaveValue(value);
+      const byKeys = await state(box);
 
-    await rightClickSelected(page, '#lines');
-    await item(page, 'Paste').click();
-    await expect(box).toHaveValue(byKeys);
-    await page.keyboard.press('Control+z');
-    await expect(box).toHaveValue('one');
-    await page.keyboard.press('Control+y');
-    await expect(box).toHaveValue(byKeys);
+      await start();
+      await box.dispatchEvent('contextmenu', { button: 0, bubbles: true, cancelable: true });
+      await item(page, 'Paste').click();
+      await expect(box).not.toHaveValue(value);
+      expect(await state(box)).toEqual(byKeys);
+      await page.keyboard.press('Control+z');
+      await expect(box).toHaveValue(value);
+      await page.keyboard.press('Control+y');
+      await expect(box).toHaveValue(byKeys.value);
+    }
   });
 }
 
-test('a paste of 10,000 lines goes in at once', async ({ page }) => {
-  const line = 'L 12/30/2026 - 19:20:00: World says hi';
-  const text = Array(10000).fill(line).join('\n');
-  await page.evaluate((held) => { window.__clipboard = held; }, text);
+test('a paste of 10,000 lines goes in at once, as one change of the box', async ({ page }) => {
+  const text = Array(10000).fill('L 12/30/2026 - 19:20:00: World says hi').join('\n');
+  await page.evaluate((held) => {
+    window.__clipboard = held;
+    window.__inputs = 0;
+    document.querySelector('#lines').addEventListener('input', () => { window.__inputs += 1; });
+  }, text);
   await rightClickSelected(page, '#lines');
-  const started = Date.now();
   await item(page, 'Paste').click();
-  await page.waitForFunction((n) => document.querySelector('#lines').value.length === n, text.length, { timeout: 5000 });
-  expect(Date.now() - started).toBeLessThan(5000);
+  // Line by line the page is stuck for minutes.
+  await page.waitForFunction((n) => document.querySelector('#lines').value.length === n, text.length, { timeout: 15000 });
   expect(await page.locator('#lines').inputValue() === text).toBe(true);
+  expect(await page.evaluate(() => window.__inputs)).toBe(1);
 });
