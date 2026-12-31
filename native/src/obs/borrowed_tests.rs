@@ -479,6 +479,10 @@ fn obs_is_set_up_again_once_per_dropped_connection() {
     let obs = UsersObs::new();
     let clips = ["b0", "b1"].map(|clip| root.join(clip)).to_vec();
     let mut session = obs.start_batch_into(clips).expect("the batch starts");
+    assert_eq!(
+        session.reconnect_within,
+        super::super::reconnect::RECONNECT_WITHIN
+    );
     let set_up = || obs.fake.sent("SetVideoSettings");
     assert_eq!(set_up(), 1);
     obs.change(|o| o.drops_at = Some("GetRecordStatus"));

@@ -5,8 +5,8 @@ use std::time::Instant;
 use serde_json::json;
 
 use super::super::ObsSession;
-use super::super::fake_obs::{FakeObs, Reply, serve_while};
-use super::super::reconnect::RECONNECT_WITHIN;
+use super::super::fake_obs::{FakeObs, Reply, serve_stopping, serve_while};
+use super::super::reconnect::{LAST_TRY_ENDS_WITHIN, RECONNECT_WITHIN};
 use super::super::take_state;
 use super::*;
 use crate::patch::ObsConfig;
@@ -27,6 +27,9 @@ struct AfterTheDrop {
     drops_again: bool,
     /// How many calls OBS's WebSocket server turns away before it is back.
     turns_away: usize,
+    /// OBS's WebSocket server was switched off: it lets nobody in until the
+    /// dropped connection has ended (`serve_stopping`).
+    server_stops: bool,
 }
 
 /// A clip being recorded, whose OBS drops the connection at its stop.
@@ -50,6 +53,7 @@ fn dropped_at_the_stop(name: &str, after: impl FnOnce(&Path) -> AfterTheDrop) ->
     let after = after(&dest);
     let calls = AtomicUsize::new(0);
     let turned_away = 1..=after.turns_away;
+    let server_stops = after.server_stops;
     // The session's own connection is call 0.
     let on = move || !turned_away.contains(&calls.fetch_add(1, Ordering::SeqCst));
     let obs_state = Arc::new(Mutex::new(after));
@@ -87,7 +91,11 @@ fn dropped_at_the_stop(name: &str, after: impl FnOnce(&Path) -> AfterTheDrop) ->
             _ => Reply::ok(json!({})),
         })
     };
-    let obs = serve_while(on, answers);
+    let obs = if server_stops {
+        serve_stopping(answers)
+    } else {
+        serve_while(on, answers)
+    };
     let port = obs.url.rsplit_once(':').unwrap().1.parse().unwrap();
     let cfg = ObsConfig {
         port,
@@ -158,9 +166,23 @@ fn a_clip_obs_still_records_after_the_drop_is_stopped_and_whole() {
     assert!(clip.session.take_unrecorded().is_empty());
 }
 
-/// OBS's WebSocket server switched off and on in OBS's own window: it goes
-/// off as Studio sends the stop and is back some seconds later, while OBS
-/// records on.
+/// OBS's WebSocket server switched off and on in OBS's own window: its stop
+/// waits for the old connection to end, so that is closed before the first
+/// try.
+#[test]
+fn obs_gets_its_old_connection_closed_before_it_is_tried_again() {
+    let mut clip = dropped_at_the_stop("server_waits", |dest| AfterTheDrop {
+        recording_into: Some(dest.to_path_buf()),
+        server_stops: true,
+        ..Default::default()
+    });
+    clip.session.reconnect_within = Duration::from_secs(3);
+    clip.stop();
+    clip.assert_whole();
+}
+
+/// A server that goes off as Studio sends the stop is back some seconds
+/// later, while OBS records on.
 #[test]
 fn a_clip_whose_obs_is_back_seconds_later_is_whole() {
     let mut clip = dropped_at_the_stop("server_off_and_on", |dest| AfterTheDrop {
@@ -168,7 +190,7 @@ fn a_clip_whose_obs_is_back_seconds_later_is_whole() {
         turns_away: 3,
         ..Default::default()
     });
-    clip.session.keep_reconnecting_for_test(RECONNECT_WITHIN);
+    clip.session.reconnect_within = RECONNECT_WITHIN;
     clip.stop();
     clip.assert_whole();
     assert_eq!(clip.obs.sent("StopRecord"), 2);
@@ -208,17 +230,18 @@ fn a_stop_refused_because_obs_is_already_finishing_is_whole() {
 
 /// Long enough for the slowest stop measured (4.5 s, #2027), and short enough
 /// that the next clip's start is still inside the game's wait for it. The
-/// setup that comes before that start (about 0.35 s measured) isn't counted: it
-/// has the 3 s left over.
+/// second stop (about 1.06 s measured) and the setup before that start (0.35 s)
+/// aren't counted: with the longest reconnect they use up what is left. The
+/// game's wait only starts at the next clip, a second or more after the stop,
+/// and a start that is late all the same is caught (`ObsSession::check_start`).
 #[test]
 fn the_first_stop_gets_its_time_within_the_games_wait() {
     use super::super::client::{GAME_RECORDING_WAIT_MAX, RECORD_START_FIRST_WAIT};
     assert!(FIRST_STOP_FINISHES_WITHIN > Duration::from_millis(4500));
     let next_start = FIRST_STOP_FINISHES_WITHIN + RECORD_SETTLE_TIMEOUT + RECORD_START_FIRST_WAIT;
     assert!(next_start < GAME_RECORDING_WAIT_MAX);
-    // An OBS that took all of the reconnect's time to come back; the last try
-    // can end 2 s past it.
-    let late_obs = RECONNECT_WITHIN + Duration::from_secs(2);
+    // An OBS that took all of the reconnect's time to come back.
+    let late_obs = RECONNECT_WITHIN + LAST_TRY_ENDS_WITHIN;
     let next_start = late_obs + FIRST_STOP_FINISHES_WITHIN + RECORD_START_FIRST_WAIT;
     assert!(next_start < GAME_RECORDING_WAIT_MAX);
 }
@@ -279,4 +302,19 @@ fn a_second_drop_ends_the_batch() {
     clip.assert_partial();
     assert!(clip.session.is_dead());
     assert_eq!(clip.obs.sent("StopRecord"), 2, "one more try, not more");
+}
+
+/// A session that gave up on OBS starts nothing more, though OBS is back: the
+/// next clip's trigger can still come while the batch and its game end.
+#[test]
+fn a_session_that_gave_up_starts_nothing_more() {
+    let mut clip = dropped_at_the_stop("gave_up", |_| AfterTheDrop {
+        turns_away: 1,
+        ..Default::default()
+    });
+    clip.stop();
+    assert!(clip.session.is_dead());
+    clip.session.on_marker(&marker("AUDIO_SYNC - Tick 1800"));
+    assert_eq!(clip.obs.sent("StartRecord"), 0);
+    assert!(clip.session.take_unrecorded().is_empty(), "not reached");
 }

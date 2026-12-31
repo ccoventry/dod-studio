@@ -1676,8 +1676,6 @@ pub fn obs_clip_runs_on(take: impl Display, secs: f64) -> String {
     )
 }
 
-pub const OBS_RECONNECTED: &str = "🔌 **OBS** — the connection dropped and was re-established.";
-
 pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> String {
     format!(
         "⚠️ **OBS** — could not record the take's state at {path}: {err}. A catch-up after a \

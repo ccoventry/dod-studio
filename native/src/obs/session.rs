@@ -103,7 +103,7 @@ pub struct ObsSession {
     /// records on (`make_sure_of_set_up`).
     set_up_due: bool,
     /// How long a dropped connection is tried again.
-    reconnect_within: Duration,
+    pub(super) reconnect_within: Duration,
     /// The batch's Cancel, for a start waiting on OBS's last recording to
     /// finish (`ObsClient::start_record`), and for a reconnect.
     cancel: Arc<AtomicBool>,
@@ -317,6 +317,11 @@ impl ObsSession {
             // to its predecessor.
             log_markdown(crate::messages::OBS_BLOCK_STARTED_WHILE_RECORDING);
             self.end_block();
+        }
+        // The batch is ending: the game may be gone already, and the clip
+        // reads as not reached.
+        if self.is_dead() {
+            return;
         }
         let take_folder = match self.take_folders.take_next() {
             Ok(folder) => folder,
@@ -750,29 +755,19 @@ impl ObsSession {
     }
 
     fn reconnect(&mut self) -> bool {
+        // Closed first: OBS's server can't come back before that, and the
+        // cleanup guard must not send `StopRecord` down a dead socket.
+        *lock_or_recover(&self.client) = None;
+        let tried = std::time::Instant::now();
         let fresh = connect_again(&self.cfg, self.reconnect_within, &self.cancel);
-        let ok = {
-            let mut guard = lock_or_recover(&self.client);
-            match fresh {
-                Ok(client) => {
-                    *guard = Some(client);
-                    true
-                }
-                Err(_) => {
-                    // Drop the dead socket so the cleanup guard does not try to
-                    // send `StopRecord` down it on the way out.
-                    *guard = None;
-                    false
-                }
-            }
-        };
-        if ok {
-            self.set_up_due = true;
-            log_markdown(crate::messages::OBS_RECONNECTED);
-        } else {
+        let Ok(client) = fresh else {
             self.dead = true;
-        }
-        ok
+            return false;
+        };
+        *lock_or_recover(&self.client) = Some(client);
+        self.set_up_due = true;
+        log_markdown(&crate::messages::obs_setup::reconnected(tried.elapsed()));
+        true
     }
 
     /// Stops anything still recording and gives the user their own OBS setup
@@ -813,10 +808,6 @@ impl ObsSession {
             take_folders: TakeFolders::by_demo(next),
             ..Self::recording_for_test(dest, obs_started)
         }
-    }
-
-    pub(super) fn keep_reconnecting_for_test(&mut self, within: Duration) {
-        self.reconnect_within = within;
     }
 
     /// A session recording into `dest` since `obs_started`, with no OBS

@@ -104,6 +104,13 @@ pub fn trying_to_reconnect(within_seconds: u64) -> String {
     )
 }
 
+pub fn reconnected(after: std::time::Duration) -> String {
+    format!(
+        "🔌 **OBS** — the connection dropped and was re-established after {:.1} s.",
+        after.as_secs_f64()
+    )
+}
+
 /// OBS was found on DoD Studio's profile with nothing written down.
 pub fn already_on_ours(profile: &str) -> String {
     format!(

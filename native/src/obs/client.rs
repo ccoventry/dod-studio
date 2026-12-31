@@ -276,7 +276,7 @@ pub struct ObsClient {
     next_id: u64,
     last_close: Option<String>,
     /// When every wait of this connection ends, whatever its own limit.
-    give_up_at: Option<Instant>,
+    pub(super) give_up_at: Option<Instant>,
 }
 
 impl ObsClient {
