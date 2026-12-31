@@ -24,6 +24,8 @@ import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberS
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
+import { redrawKeepingFocus } from './redraw_focus.js';
+import { afterMove } from './press_wait.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
@@ -379,7 +381,7 @@ function tell() {
 
 /** For a change to what the list shows: drawn again, then heard of. */
 function redrawAndTell() {
-  renderDetailView(currentDemo, currentDemoIdx);
+  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', () => renderDetailView(currentDemo, currentDemoIdx));
   tell();
 }
 
@@ -545,7 +547,7 @@ function drawDetailView(demo, selectedDemoIdx) {
       if (currentOnDirty) currentOnDirty();
     });
 
-    wireKillRange(card, streak, redrawAndTell);
+    wireKillRange(card, streak, () => afterMove(redrawAndTell));
 
     // "Use on both" (#1584), with the other copy as drawn: asking in the
     // click's own turn would get the lookups from before the change.

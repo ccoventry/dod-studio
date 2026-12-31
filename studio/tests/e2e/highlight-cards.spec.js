@@ -47,6 +47,43 @@ test('narrowing the Kill Range updates the tags, the badge and the weapons, and 
   await expect(cards(page)).toHaveCount(6);
 });
 
+test('Tab goes on, and a box keeps the keyboard, though a change draws the cards again (part of #2273)', async ({ page }) => {
+  const card = cards(page).nth(3);
+  const [first, last, clipName, status, review] = ['.kr-start-input', '.kr-end-input', '.streak-clip-name-input', '.streak-status-select', '.streak-curation-select']
+    .map((box) => card.locator(box));
+  await first.fill('4');
+  await first.press('Tab');
+  await expect(card.locator('.streak-kills')).toHaveText('4K');
+  await expect(last).toBeFocused();
+  // As a Tab leaves it, the number is selected: what is typed takes its place.
+  await page.keyboard.type('5');
+  await expect(last).toHaveValue('5');
+  await last.press('Shift+Tab');
+  await expect(card.locator('.streak-kills')).toHaveText('2K');
+  await expect(first).toBeFocused();
+  // Reset goes with the narrowed range: the next box has the keyboard.
+  await card.locator('.kr-reset-btn').focus();
+  await page.keyboard.press('Enter');
+  await expect(card.locator('.streak-kills')).toHaveText('7K');
+  await expect(clipName).toBeFocused();
+  for (const [box, answer] of [[status, 'Pending'], [review, 'Skip']]) {
+    await box.focus();
+    await box.selectOption(answer);
+    await expect(box).toBeFocused();
+  }
+  await expect(card.locator('.streak-select-cb')).toBeDisabled();
+});
+
+test('a press on a button right after typing a Kill Range still counts (part of #2273)', async ({ page }) => {
+  const card = cards(page).nth(3);
+  await card.locator('.kr-start-input').fill('4');
+  await card.locator('.streak-notes-input').click();
+  await page.keyboard.type('Over the bridge');
+  await expect(card.locator('.streak-kills')).toHaveText('4K');
+  await expect(card.locator('.streak-notes-input')).toHaveValue('Over the bridge');
+  await expect(card.locator('.streak-notes-input')).toBeFocused();
+});
+
 test('a card has every control the table row had, each with a name', async ({ page }) => {
   const card = cards(page).nth(1);
   await expect(card.getByRole('checkbox', { name: 'Select highlight 2' })).toBeChecked();
