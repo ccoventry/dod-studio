@@ -456,7 +456,8 @@ mod tests {
     /// How well the helmet pop agrees with the recorder's own red screen, per
     /// demo (#1128): the check the 97% over 14 players came from. Demos from
     /// `DOD_ANALYSIS_DEMOS` (a folder), else the PRE install's `dod` folder;
-    /// `solifotw-*.dem` and `wsod25_*.dem` POV demos. Fails when it finds none.
+    /// `solifotw-*.dem` and `wsod25_*.dem` POV demos. Names each demo that
+    /// doesn't parse; fails when it finds none or when too many don't.
     /// `cargo test -p analysis --release -- --ignored --nocapture helmet_pop`.
     #[test]
     #[ignore = "reads the solifotw and wsod25 POV demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
@@ -483,10 +484,15 @@ mod tests {
         assert!(!demos.is_empty(), "no demos in {}", folder.display());
         // (red and helmet, red only, helmet only, neither)
         let mut total = [0usize; 4];
+        let mut skipped = Vec::new();
         for path in &demos {
             let bytes = std::fs::read(path).unwrap();
-            let Ok(analysis) = crate::Analysis::try_from_bytes(&bytes) else {
-                continue;
+            let analysis = match crate::Analysis::try_from_bytes(&bytes) {
+                Ok(analysis) => analysis,
+                Err(e) => {
+                    skipped.push(format!("{}: {e}", path.display()));
+                    continue;
+                }
             };
             let red = red_screens(&bytes);
             let mut row = [0usize; 4];
@@ -522,9 +528,10 @@ mod tests {
         let agree = (total[0] + total[3]) as f32 / deaths.max(1) as f32;
         println!(
             "{} demos, {deaths} deaths, agreement {:.1}%",
-            demos.len(),
+            demos.len() - skipped.len(),
             agree * 100.0
         );
+        crate::tests::name_skipped_demos(demos.len(), &skipped);
         assert!(deaths > 0, "no recorder deaths found");
         assert!(agree >= 0.9, "agreement {agree}");
     }

@@ -1007,9 +1007,9 @@ fn a_demo_stamped_below_zero_and_cut_on_a_frame_edge_repairs() {
     assert_eq!(find_first_hole(&bytes), None);
 }
 
-/// Every demo in `DOD_ANALYSIS_DEMOS` (or the PRE install's `dod` folder)
-/// with only its directory taken away, as a copy cut off right at the end
-/// leaves it: each is a hole with no directory, and a repair either writes a
+/// The first 40 demos by name in `DOD_ANALYSIS_DEMOS` (or the PRE install's
+/// `dod` folder), so that two runs test the same ones, each with only its
+/// directory taken away, as a copy cut off right at the end leaves it: each is a hole with no directory, and a repair either writes a
 /// demo whose directory reads or fails with an error, never a demo that
 /// still has no directory. Prints how many repaired, and why each of the
 /// others didn't.
@@ -1024,13 +1024,14 @@ fn every_demo_without_its_directory_repairs_or_says_why_not() {
                 r"\Half-Life - PRE-Anniversary for Movies\dod"
             ))
         });
-    let demos: Vec<_> = std::fs::read_dir(&folder)
+    let mut demos: Vec<_> = std::fs::read_dir(&folder)
         .unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dem")))
-        .take(40)
         .collect();
+    demos.sort();
+    demos.truncate(40);
     assert!(!demos.is_empty(), "no demo in {}", folder.display());
     let (mut repaired, mut failed) = (0, Vec::new());
     for path in &demos {
