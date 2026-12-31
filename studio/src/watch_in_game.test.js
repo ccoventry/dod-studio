@@ -51,6 +51,7 @@ beforeEach(() => {
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener: (type, fn) => { if (type === TRY_EVENT) onTry = fn; },
+    dispatchEvent: () => true,
   };
   Object.values(ipc).forEach((fn) => fn.mockClear());
   steam.ensureSteamReady.mockClear();
