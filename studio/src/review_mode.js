@@ -11,6 +11,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
+import { reviewHookDllRefusal } from './hook_dll_check.js';
 import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
@@ -241,6 +242,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     // The game's own review is never asked about, so its list stands already.
     if (fromGame) onTheWay.add(named);
     try {
+      // Before anything is asked: a game started without the hook DLL can't
+      // run a review (#2273). One that runs has it, or says it can't.
+      const noHookDll = !fromGame && !(await gameRunning()) && (await reviewHookDllRefusal());
+      if (noHookDll) {
+        showToast(noHookDll, 'error');
+        return noHookDll;
+      }
       // Only the demos with a highlight in this review: one whose file is
       // gone is asked about, and the queue is built again without a skipped
       // one, or with a located one's new path.

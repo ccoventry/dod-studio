@@ -212,7 +212,7 @@ fn plan(app: &tauri::AppHandle, payload: &CapturePayload) -> Result<Planned, Str
     if payload.streaks.len() != 1 {
         return Err(text::ONE_HIGHLIGHT.to_string());
     }
-    let streaks: Vec<CaptureStreak> = payload
+    let mut streaks: Vec<CaptureStreak> = payload
         .streaks
         .iter()
         .cloned()
@@ -220,6 +220,10 @@ fn plan(app: &tauri::AppHandle, payload: &CapturePayload) -> Result<Planned, Str
         .collect();
     native::patch::check_sources_unchanged(&streaks)
         .map_err(crate::messages::failed_to_check_demo_sources)?;
+    // The hook places the watch by the kills' demo-player times, which a
+    // highlight from an old project lacks (#2273). No status line: the Capture
+    // footer would read it as a batch.
+    crate::hook_batch::fill_viewdemo_times(&mut streaks, |_, _, _| {});
     let jobs =
         native::patch::build_watch_queue(streaks.clone(), &config).map_err(|e| e.to_string());
     let _ = std::fs::remove_dir_all(&scratch);
