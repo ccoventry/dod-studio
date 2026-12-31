@@ -24,7 +24,7 @@ const CEILINGS = {
   'hd_pane.js': 1315, // lowered from 1350 to its size (1277) plus 3% (#2172)
   'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,
-  'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
+  'analyzer_report.js': 1172, // +12: the score timeline drawn again at a new width, with the chart it belongs to; +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
   'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
   'detail_pane.js': 715, // +15: Launch Preview's hook DLL check ahead of its demo file check, Google Drive copy and Repair first, its import, comments and refusal, its logic in hook_dll_check.js (#2409's review); the new look's hook, setDetailLook, and its rows (drawLookList; look_list.js puts them in the page), and Select All for its ⋯ with its Undo, the lines in highlight_line.js; its size (694) plus 2%: a highlight's card is built in highlight_card.js (part of #621) and what its boxes do is wired in highlight_fields.js, which the new look's Clips page shares (the UI facelift)
   // Every frontend call into the backend goes through it, one thin wrapper per
