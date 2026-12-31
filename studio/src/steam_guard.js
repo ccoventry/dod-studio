@@ -1,9 +1,9 @@
 // steam_guard.js
-// Checked before DoD Studio starts the game, whichever button does it (Review
-// highlights since #1598). hl.exe started without Steam exits straight away
-// with its own "Failed to initalize authentication interface" box, which
-// doesn't say Steam. Whether the account owns the game can't be checked
-// ahead; that failure is named in the batch's own error instead.
+// Checked before DoD Studio starts the game with none open, whichever button
+// does it (Review highlights since #1598). hl.exe started without Steam exits
+// straight away with its own "Failed to initalize authentication interface"
+// box, which doesn't say Steam. Whether the account owns the game can't be
+// checked ahead; that failure is named in the batch's own error instead.
 
 import { steamState, startSteam } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
