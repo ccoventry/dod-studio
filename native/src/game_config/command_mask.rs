@@ -21,7 +21,8 @@
 //!   `"rcon_password x"`) and is masked by the same rule;
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
 //!   which the engine joins into one, quotes removed), the line `cmd`
-//!   forwards and the text `echo` prints (from the second);
+//!   forwards and the text `echo` prints (from the second), which is read
+//!   as a comment when it is no password command itself;
 //! - a `//` comment loses what follows the first name in it that is like a
 //!   password (`// rcon_password x`, `// password: x`), and is otherwise
 //!   masked as a command (`// connect 1.2.3.4 x`): a line switched off still
@@ -210,6 +211,17 @@ fn masked_comment(comment: &str) -> Option<String> {
     None
 }
 
+/// An `echo` whose text names a password further in (`echo my password x`),
+/// read as a comment's: `echo` itself, then the text with the rest hidden.
+fn masked_echo<'a>(command: &'a str, args: &[Arg]) -> Option<(&'a str, String)> {
+    let name = args.first()?;
+    if !command[name.inner.clone()].eq_ignore_ascii_case("echo") {
+        return None;
+    }
+    let (shown, text) = command.split_at(name.end);
+    Some((shown, masked_comment(text)?))
+}
+
 /// Appends `command`, whose `//` comment starts at `start`, masked to `out`:
 /// the command before it as if it stood alone, then the comment, all of it
 /// hidden when that command set a password. Says whether it hid anything.
@@ -286,10 +298,15 @@ fn push_masked(out: &mut String, command: &str) -> bool {
             out.push_str(&joined);
             return true;
         }
-        let rest = masked(&command[start..]);
-        out.push_str(&command[..start]);
-        out.push_str(&rest);
-        return matches!(rest, Cow::Owned(_));
+        // Without a quote that is the same line again. Reading it once more
+        // would double the work at each of a run of `echo`s.
+        if args[first..].iter().any(|arg| arg.quoted)
+            && let Cow::Owned(rest) = masked(&command[start..])
+        {
+            out.push_str(&command[..start]);
+            out.push_str(&rest);
+            return true;
+        }
     }
     let mut changed = false;
     let mut copied = 0;
@@ -300,6 +317,11 @@ fn push_masked(out: &mut String, command: &str) -> bool {
             copied = arg.inner.end;
             changed = true;
         }
+    }
+    if !changed && let Some((shown, hidden)) = masked_echo(command, &args) {
+        out.push_str(shown);
+        out.push_str(&hidden);
+        return true;
     }
     out.push_str(&command[copied..]);
     changed
@@ -331,6 +353,12 @@ mod tests {
     #[test]
     fn a_long_run_of_slashes_is_left_as_it_is() {
         let line = "/".repeat(100_000);
+        assert_eq!(masked(&line), line);
+    }
+
+    #[test]
+    fn a_long_run_of_echoes_is_left_as_it_is() {
+        let line = "echo ".repeat(200) + "hi";
         assert_eq!(masked(&line), line);
     }
 

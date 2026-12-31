@@ -384,8 +384,26 @@ fn an_autoexec_cfg_a_valve_rc_leaves_out_is_not_run() {
     assert_eq!(found.effective("r_decals"), None);
     assert_eq!(found.unreferenced, [dir.join("autoexec.cfg")]);
 
+    // One the scan can't read says nothing of it, so the file still counts.
+    std::fs::write(dir.join("valve.rc"), b"// caf\xE9\nexec autoexec.cfg\n").unwrap();
+    assert_eq!(scan(&dir).effective("r_decals").unwrap().value, "0");
     std::fs::remove_file(dir.join("valve.rc")).unwrap();
     assert_eq!(scan(&dir).effective("r_decals").unwrap().value, "0");
+}
+
+/// #2273: the start-up configs themselves are found the same way.
+#[test]
+fn a_start_up_config_in_the_addon_folder_runs() {
+    let root = scratch("startup_config_addon");
+    let (dod, addon) = (root.join("dod"), root.join("dod_addon"));
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::create_dir_all(&addon).unwrap();
+    std::fs::write(addon.join("autoexec.cfg"), "r_decals 0\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals").unwrap().value, "0");
+    std::fs::write(dod.join("autoexec.cfg"), "r_decals 300\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals").unwrap().value, "300");
+    std::fs::write(addon.join("valve.rc"), "stuffcmds\n").unwrap();
+    assert_eq!(scan(&dod).effective("r_decals"), None);
 }
 
 /// #2273: the game looks for an `exec`'s file in `dod`, then `dod_addon`,

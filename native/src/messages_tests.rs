@@ -722,3 +722,12 @@ fn a_stop_says_how_many_held_lines_it_dropped() {
     );
     assert!(open_game_held_lines_dropped_at_stop(3).starts_with("[HLAE] Dropped 3 lines "));
 }
+
+/// With no decals to draw, walls stay clean: nothing is lost (#2273).
+#[test]
+fn a_decal_flush_with_no_ring_says_nothing_needs_cleaning() {
+    assert!(DECAL_FLUSH_SKIPPED_NO_RING.ends_with(
+        "The game draws no decals at that value, so there is nothing to clean between clips. \
+         Capture continues."
+    ));
+}

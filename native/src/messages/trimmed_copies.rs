@@ -157,5 +157,17 @@ mod tests {
                 engine.name()
             )
         );
+        let one = Trimmed {
+            dropped: vec![dropped(2, Tier::Sprite)],
+            ..trimmed
+        };
+        let took = Duration::from_secs(1);
+        let line = made("a.dem", &engine, &one, Path::new("b.dem"), took);
+        for part in [
+            " 1 static entity left out",
+            " 0 invisible, 1 sprite (fog and glows), 0 decorations far",
+        ] {
+            assert!(line.contains(part), "{line}");
+        }
     }
 }

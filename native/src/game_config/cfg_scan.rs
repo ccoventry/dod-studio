@@ -37,11 +37,10 @@ pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 /// for a mod folder with no `valve.rc` of its own (the `valve` fallback
 /// folder is not modelled), and is read as an entry point only there: a
 /// folder's own `valve.rc` that doesn't exec it leaves it unrun (#2273).
-/// `config.cfg` last: it runs once the command
-/// line is done (`ForceReloadProfile`), after `autoexec.cfg`
-/// (`docs/goldsrc_dod_quirks.md`, "Command Precedence"), and runs again there
-/// even when a `valve.rc` exec'd it. `userconfig.cfg` is
-/// not one of them: the game runs it only through an `exec` line, so it is
+/// `config.cfg` last: it runs once the command line is done
+/// (`ForceReloadProfile`), after `autoexec.cfg` (`docs/goldsrc_dod_quirks.md`,
+/// "Command Precedence"), and runs again there even when a `valve.rc` exec'd
+/// it. `userconfig.cfg` is not one of them: the game runs it only through an `exec` line, so it is
 /// followed like any other `exec`. The usual one is the `exec userconfig.cfg`
 /// the engine writes as the last line of each `config.cfg` it saves
 /// (`Host_WriteConfiguration` in ReHLDS, a rebuild of the engine). With no
@@ -1036,9 +1035,11 @@ pub fn assigned_cvar(command: &str) -> Option<(String, String)> {
     assignment(command)
 }
 
-/// Scan a mod folder's configs. Never writes anything.
+/// Scan the configs the game runs as it starts. Never writes anything.
 ///
 /// `game_dir` is the folder holding the configs — for DoD, `<hl.exe dir>/dod`.
+/// Each config is looked for there first, then in the folders beside it that
+/// the game also reads ([`exec_search_dirs`]).
 pub fn scan(game_dir: &Path) -> CfgScan {
     let mut out = CfgScan::default();
     if !game_dir.is_dir() {
@@ -1047,13 +1048,14 @@ pub fn scan(game_dir: &Path) -> CfgScan {
 
     let mut walk = Walk::default();
     let dirs = exec_search_dirs(game_dir);
-    let has_valve_rc = game_dir.join("valve.rc").is_file();
     for entry in ENTRY_POINTS {
-        let path = game_dir.join(entry);
-        // Only a valve.rc runs autoexec.cfg: this folder's own, which has been
-        // followed by now if there is one, else the stock one, which execs it.
-        let left_to_valve_rc = *entry == "autoexec.cfg" && has_valve_rc;
-        if path.is_file() && !left_to_valve_rc {
+        // Only a valve.rc runs autoexec.cfg: the game's own, which has been
+        // followed by now if it could be read, else the stock one, which
+        // execs it.
+        if *entry == "autoexec.cfg" && out.files_read > 0 {
+            continue;
+        }
+        if let Some(path) = resolve_exec(&dirs, entry) {
             read_config(&path, &dirs, &mut walk, &mut out, true);
         }
     }
@@ -1105,6 +1107,8 @@ pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
 }
 
 // ── Following an Initial Command's `exec` ────────────────────────────────────
+//
+// `exec_search_dirs` and `resolve_exec` serve the start-up scan above too.
 //
 // In a Seek Between Clips batch the hook DLL runs Initial Commands through
 // `ClientCmd`, which skips the demo filter, so an `exec movie.cfg` there runs
