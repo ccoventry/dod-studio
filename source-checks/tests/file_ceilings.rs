@@ -202,8 +202,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // that file is followed through an `exec`, not run at start, and why the
     // list is in run order; `read_config` stops loops per `exec` chain, so a
     // config exec'd twice is read at both places, and its `Walk` keeps one
-    // copy of each line read twice and bounds files and reads apart.
-    ("native/src/game_config/cfg_scan.rs", 1411),
+    // copy of each line read twice and bounds files and reads apart. Raised to
+    // 1456 (1414 plus 3%): the scan's doc comments say which folders it looks
+    // in, and why autoexec.cfg is read only where no valve.rc is.
+    ("native/src/game_config/cfg_scan.rs", 1456),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.

@@ -28,11 +28,28 @@ fn dod_dir(config: &PatcherConfig) -> Result<PathBuf, String> {
         .ok_or_else(|| crate::messages::hook_batch::game_path_has_no_folder(&config.game_path))
 }
 
+/// [`fill_viewdemo_times`] before a capture batch, with a status line per
+/// demo in the Capture footer. A demo that still yields none is left as it is:
+/// `prepare` then says so and the batch is patched.
+pub fn refresh_viewdemo_times(app: &tauri::AppHandle, streaks: &mut [CaptureStreak]) {
+    fill_viewdemo_times(streaks, |name, i, total| {
+        let _ = app.emit(
+            "capture_status",
+            serde_json::json!({
+                "running": true,
+                "stage": "reading_again",
+                "index": i,
+                "total": total,
+                "status": crate::messages::reading_demo_again(name, i + 1, total),
+            }),
+        );
+    });
+}
+
 /// Reads again every demo whose highlights have kills but no demo-player
 /// times (a project saved before they existed), and fills them in, one
-/// demo at a time with a status line per demo. A demo that still yields none
-/// is left as it is: `prepare` then says so and the batch is patched.
-pub fn refresh_viewdemo_times(app: &tauri::AppHandle, streaks: &mut [CaptureStreak]) {
+/// demo at a time. `reading(name, index, total)` is told before each demo.
+pub fn fill_viewdemo_times(streaks: &mut [CaptureStreak], reading: impl Fn(&str, u32, u32)) {
     use native::patch::viewdemo_refresh::{demos_needing_times, fill_times};
     let demos = demos_needing_times(streaks);
     let total = demos.len() as u32;
@@ -41,16 +58,7 @@ pub fn refresh_viewdemo_times(app: &tauri::AppHandle, streaks: &mut [CaptureStre
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| demo.clone());
-        let _ = app.emit(
-            "capture_status",
-            serde_json::json!({
-                "running": true,
-                "stage": "reading_again",
-                "index": i as u32,
-                "total": total,
-                "status": crate::messages::reading_demo_again(&name, i as u32 + 1, total),
-            }),
-        );
+        reading(&name, i as u32, total);
         match native::patch::scan_demo_for_highlights(Path::new(demo)) {
             Ok((_, fresh, ..)) => {
                 let filled = fill_times(streaks, demo, &fresh);
@@ -203,4 +211,34 @@ fn prepare_as(
         // (#725).
         ..batch
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2273: Watch in Game refused a highlight from a project saved before
+    /// the demo-player times existed. A fresh read fills them in, and a
+    /// highlight that has them has nothing read.
+    #[test]
+    fn a_highlight_from_an_old_project_gets_its_demo_player_times() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-fixtures/ci_fixture.dem");
+        let (_, mut streaks, ..) = native::patch::scan_demo_for_highlights(&demo).unwrap();
+        streaks.truncate(1);
+        let times = streaks[0].viewdemo_times.clone();
+        assert!(times.iter().any(|t| *t > 0.0), "{times:?}");
+        let told = std::cell::RefCell::new(Vec::new());
+        let fill = |streaks: &mut [CaptureStreak]| {
+            fill_viewdemo_times(streaks, |name, i, total| {
+                told.borrow_mut().push((name.to_string(), i, total));
+            });
+        };
+
+        fill(&mut streaks);
+        assert!(told.borrow().is_empty());
+        streaks[0].viewdemo_times.clear();
+        fill(&mut streaks);
+        assert_eq!(streaks[0].viewdemo_times, times);
+        assert_eq!(told.take(), [("ci_fixture.dem".to_string(), 0, 1)]);
+    }
 }

@@ -302,8 +302,9 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             return;
         }
 
-        let id = fields
-            .get("*sid")
+        // An old HLTV demo can say 0 for everyone, which names nobody (#2273).
+        let own_id = |key| fields.get(key).filter(|id| !matches!(**id, "" | "0"));
+        let id = own_id("*sid")
             .map(|s| s.to_string())
             .or_else(|| {
                 // When present, *fid still seems unique to players across demos. Can it be mapped
@@ -313,7 +314,7 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                 // ("117",     76561197960269100, "STEAM_0:0:1686"),  // Money-B
                 // ("100",     76561197960269104, "STEAM_0:0:1688"),  // scrd?
                 // ("2761379", 76561197960366973, "STEAM_0:1:50622"), // jdub
-                fields.get("*fid").map(|fid| format!("PLAYER_{fid}"))
+                own_id("*fid").map(|fid| format!("PLAYER_{fid}"))
             })
             .or_else(|| Some(format!("CONNECTION_{}", svc_update_user_info.id)))
             .map(PlayerGlobalId)
@@ -359,5 +360,49 @@ pub fn use_player_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                 );
             player.needs_reconnect_sync = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids_of(user_infos: &[&str]) -> Vec<String> {
+        let mut state = AnalyzerState::default();
+        for (slot, user_info) in (0u8..).zip(user_infos) {
+            let message = EngineMessage::SvcUpdateUserInfo(dem::types::SvcUpdateUserInfo {
+                index: slot,
+                id: u32::from(slot) + 40,
+                user_info: dem::types::ByteString(format!("{user_info}\0").into_bytes()),
+                cd_key_hash: dem::types::ByteString(vec![0; 16]),
+            });
+            use_player_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+        }
+        state.players.iter().map(|p| p.id.0.clone()).collect()
+    }
+
+    /// #2273: an old HLTV demo gives every player a `*fid` of 0, and two of
+    /// them were one player with both their kills. A `*sid` of 0 names nobody
+    /// either.
+    #[test]
+    fn players_whose_fid_or_sid_is_0_are_told_apart() {
+        assert_eq!(
+            ids_of(&[
+                "\\name\\a\\*fid\\0",
+                "\\name\\b\\*fid\\0",
+                "\\name\\c\\*fid\\93",
+                "\\name\\d\\*sid\\0",
+                "\\name\\e\\*sid\\0\\*fid\\100",
+                "\\name\\f\\*sid\\76561197960269086\\*fid\\0",
+            ]),
+            [
+                "CONNECTION_40",
+                "CONNECTION_41",
+                "PLAYER_93",
+                "CONNECTION_43",
+                "PLAYER_100",
+                "76561197960269086"
+            ]
+        );
     }
 }

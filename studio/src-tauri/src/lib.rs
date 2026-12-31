@@ -115,6 +115,7 @@ mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_delete_turn;
 mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
@@ -370,6 +371,7 @@ pub fn run() {
             steam_state,
             start_steam,
             send_preview_to_running_game,
+            review_manager::review_hook_dll_missing,
             review_manager::start_highlight_review,
             review_manager::stop_highlight_review,
             review_manager::game_review_progress,

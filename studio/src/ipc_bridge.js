@@ -1003,6 +1003,17 @@ export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
     });
 }
 
+/** Review's refusal for a missing hook DLL with these paths, or null when
+ *  it's found (review_manager.rs, #2273). Resolves null when the check
+ *  itself fails: the review then goes on as before. */
+export async function reviewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("review_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (review_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })

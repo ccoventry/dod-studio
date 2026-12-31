@@ -66,7 +66,8 @@ pub(crate) fn hook_dll_config(
 /// is refused before it claims the run or starts the game. Start Capture
 /// Batch, Test Capture and the OBS capture test all start here, and check it
 /// first through `capture_hook_dll_missing`; Watch in Game and Launch Preview
-/// refuse in their own plans, worded the same (`hook_dll_missing_for`).
+/// refuse in their own plans and Review highlights before it starts a game
+/// (`review_hook_dll_missing`), all worded the same (`hook_dll_missing_for`).
 fn require_hook_dll(config: &PatcherConfig) -> Result<(), String> {
     if config.goldsrc_hooks_dll().is_some() {
         return Ok(());
@@ -78,8 +79,9 @@ fn require_hook_dll(config: &PatcherConfig) -> Result<(), String> {
 
 /// The text for `config`'s hook DLL found nowhere, worded by `text` (the
 /// feature's own message, given the file, the folder and whether this is a
-/// build made from the source tree). Start Capture Batch, Watch in Game and
-/// Launch Preview all refuse a missing hook DLL through this.
+/// build made from the source tree). Start Capture Batch, Watch in Game,
+/// Launch Preview and Review highlights all refuse a missing hook DLL through
+/// this.
 pub(crate) fn hook_dll_missing_for(
     config: &PatcherConfig,
     text: impl Fn(String, String, bool) -> String,
