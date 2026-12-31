@@ -242,9 +242,11 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     // The game's own review is never asked about, so its list stands already.
     if (fromGame) onTheWay.add(named);
     try {
-      // Before anything is asked: a game started without the hook DLL can't
-      // run a review (#2273). One that runs has it, or says it can't.
-      const noHookDll = !fromGame && !(await gameRunning()) && (await reviewHookDllRefusal());
+      // Before anything is asked or closed: a game started without the hook
+      // DLL can't run a review (#2273). Only an open game the review goes to
+      // as it is needs no start.
+      const needsStart = !fromGame && (await checkRunningGame())?.state !== 'match';
+      const noHookDll = needsStart && (await reviewHookDllRefusal());
       if (noHookDll) {
         showToast(noHookDll, 'error');
         return noHookDll;

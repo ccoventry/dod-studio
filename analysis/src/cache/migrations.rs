@@ -100,8 +100,9 @@ pub const MIGRATIONS: &[Migration] = &[
         upgrade: v19_to_v20,
     },
     // No step to 21 (#448): how far each player walked comes from the demo's
-    // entity snapshots, which no entry keeps. The steps above stay for the day
-    // a later step chains from 26; until then a shipped build upgrades nothing.
+    // entity snapshots, which no entry keeps. No step leads from 20 to 26, so
+    // a shipped build runs none of the steps above; they stay as the record of
+    // what each version changed, and for the tests of the upgrade plumbing.
     // No step to 22 (#2297): where a connection stall stops a POV demo comes
     // from its entity updates, which no entry keeps.
     // No step to 23 or 24 (#621): the rounds and the zoom around a kill, and
@@ -131,10 +132,11 @@ fn steps() -> &'static [Migration] {
 }
 
 /// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
-/// itself, plus a step that changes nothing over each gap from v20 on (the
-/// bumps with no step, such as v26, #621), so tests of the upgrade plumbing
-/// keep schemas that upgrade. Built from the real
-/// table, never a copy of it, so a real step added later is the one tested.
+/// itself, plus a step that changes nothing over each gap after v20, the last
+/// version the older steps reach (the bumps with no step, such as v26, #621),
+/// so tests of the upgrade plumbing keep schemas that upgrade. The gap from
+/// 13 to 16 stays open, as in the real table. Built from that table, never a
+/// copy of it, so a real step added later is the one tested.
 #[cfg(test)]
 fn test_default() -> &'static [Migration] {
     static TABLE: std::sync::OnceLock<Vec<Migration>> = std::sync::OnceLock::new();
@@ -487,7 +489,8 @@ fn v18_to_v19(analysis: &mut Value) -> Upgrade {
 const SHARED_ID: &str = "players of an old HLTV demo share one id";
 
 /// #2273: players whose `*fid` is 0 or empty no longer share the id
-/// `PLAYER_0` or `PLAYER_`. Which kills were whose isn't kept, so an entry
+/// `PLAYER_0` or `PLAYER_`, nor those with such a `*sid` the id `0` or an
+/// empty one. Which kills were whose isn't kept, so an entry
 /// with such a player is read again; every other one is what v27 writes.
 fn v26_to_v27(analysis: &mut Value) -> Upgrade {
     let Some(players) = analysis.pointer("/state/players").and_then(Value::as_array) else {
@@ -495,7 +498,7 @@ fn v26_to_v27(analysis: &mut Value) -> Upgrade {
     };
     for player in players {
         match player.get("id").and_then(Value::as_str) {
-            Some("PLAYER_0" | "PLAYER_") => return Upgrade::NeedsReparse(SHARED_ID),
+            Some("PLAYER_0" | "PLAYER_" | "0" | "") => return Upgrade::NeedsReparse(SHARED_ID),
             Some(_) => {}
             None => return Upgrade::NeedsReparse(MALFORMED),
         }
@@ -699,7 +702,7 @@ mod tests {
             assert_eq!(v26_to_v27(&mut kept), Upgrade::Done, "{own}");
             assert_eq!(kept, entry(json!(own)), "nothing in it changes");
         }
-        for shared in ["PLAYER_0", "PLAYER_"] {
+        for shared in ["PLAYER_0", "PLAYER_", "0", ""] {
             assert_eq!(
                 v26_to_v27(&mut entry(json!(shared))),
                 Upgrade::NeedsReparse(SHARED_ID)

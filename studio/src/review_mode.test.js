@@ -272,7 +272,7 @@ describe('startReview and Steam (#1598)', () => {
     const { ensureSteamReady } = await import('./steam_guard.js');
     ipc.startHighlightReview.mockReset();
     ipc.startHighlightReview.mockResolvedValue({ count: 1, launched: !running });
-    ipc.checkRunningGame.mockResolvedValue({ state: running ? "match" : "none" });
+    ipc.checkRunningGame.mockResolvedValue({ state: running === true ? "match" : running || "none" });
     ensureSteamReady.mockReset();
     ensureSteamReady.mockResolvedValue(steamReady);
     (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
@@ -310,7 +310,13 @@ describe('startReview and Steam (#1598)', () => {
     expect(asked).toBe(0);
     expect(sent).toBe(false);
     expect(button.disabled).toBe(false);
-    // A game that is open, or asked for the review itself, needs no start.
+    // A game open with other launch settings would be closed for a new one:
+    // it stays, and nothing is asked.
+    const { closeGameWithOtherSettings } = await import('./running_game_guard.js');
+    closeGameWithOtherSettings.mockClear();
+    expect((await review({ running: 'mismatch', steamReady: true, noHookDll })).sent).toBe(false);
+    expect(closeGameWithOtherSettings).not.toHaveBeenCalled();
+    // One the review goes to, or that asked for it itself, needs no start.
     expect((await review({ running: true, steamReady: true, noHookDll })).sent).toBe(true);
     expect((await review({ running: false, steamReady: true, noHookDll, fromGame: true })).sent).toBe(true);
   });

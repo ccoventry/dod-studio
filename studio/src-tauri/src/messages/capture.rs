@@ -262,8 +262,8 @@ pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: boo
 
 /// A missing hook DLL's text for any feature that needs it: where it was
 /// looked for, `needs` (what goes without it) and the fix for the kind of
-/// build, so Start Capture Batch, Watch in Game and Launch Preview say the
-/// same thing about the same file.
+/// build, so Start Capture Batch, Watch in Game, Launch Preview and Review
+/// highlights say the same thing about the same file.
 pub fn hook_dll_missing_for(
     needs: impl Display,
     file: impl Display,

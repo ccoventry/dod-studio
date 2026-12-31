@@ -44,7 +44,7 @@ use native::sys::game_remote::Sent;
 use serde::Serialize;
 use tauri::Emitter;
 
-use crate::capture_manager::{CaptureManager, CapturePayload};
+use crate::capture_manager::{CaptureManager, CapturePayload, SerializedStreak};
 use crate::hand_over::{NotSent, send_checked};
 use crate::messages::watch_in_game as text;
 
@@ -209,21 +209,7 @@ fn plan(app: &tauri::AppHandle, payload: &CapturePayload) -> Result<Planned, Str
             .players
             .use_in_game,
     );
-    if payload.streaks.len() != 1 {
-        return Err(text::ONE_HIGHLIGHT.to_string());
-    }
-    let mut streaks: Vec<CaptureStreak> = payload
-        .streaks
-        .iter()
-        .cloned()
-        .map(CaptureStreak::from)
-        .collect();
-    native::patch::check_sources_unchanged(&streaks)
-        .map_err(crate::messages::failed_to_check_demo_sources)?;
-    // The hook places the watch by the kills' demo-player times, which a
-    // highlight from an old project lacks (#2273). No status line: the Capture
-    // footer would read it as a batch.
-    crate::hook_batch::fill_viewdemo_times(&mut streaks, |_, _, _| {});
+    let streaks = watch_streaks(&payload.streaks)?;
     let jobs =
         native::patch::build_watch_queue(streaks.clone(), &config).map_err(|e| e.to_string());
     let _ = std::fs::remove_dir_all(&scratch);
@@ -249,6 +235,22 @@ fn plan(app: &tauri::AppHandle, payload: &CapturePayload) -> Result<Planned, Str
         originals: source.originals,
         config,
     })
+}
+
+/// The one highlight of `asked`, its demo checked to be the file that
+/// was scanned. The hook places the watch by the kills' demo-player times: a
+/// highlight from an old project lacks them, and its demo is read again for
+/// them (#2273), with no status line, which the Capture footer would show as
+/// a batch's.
+fn watch_streaks(asked: &[SerializedStreak]) -> Result<Vec<CaptureStreak>, String> {
+    if asked.len() != 1 {
+        return Err(text::ONE_HIGHLIGHT.to_string());
+    }
+    let mut streaks: Vec<CaptureStreak> = asked.iter().cloned().map(CaptureStreak::from).collect();
+    native::patch::check_sources_unchanged(&streaks)
+        .map_err(crate::messages::failed_to_check_demo_sources)?;
+    crate::hook_batch::fill_viewdemo_times(&mut streaks, |_, _, _| {});
+    Ok(streaks)
 }
 
 /// Sends `lines` to game `pid`. `Ok(false)` when it takes no commands.
@@ -734,6 +736,23 @@ mod tests {
         assert!(early.unwrap().contains("Watch in Game needs it"));
         std::fs::write(&dll, b"dll").unwrap();
         assert_eq!(watch_hook_dll_missing(hlae, Some(dll)), None);
+    }
+
+    /// #2273: a highlight from a project saved before the demo-player times
+    /// was refused.
+    #[test]
+    fn a_watch_of_a_highlight_from_an_old_project_has_its_demo_player_times() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-fixtures/ci_fixture.dem");
+        let (_, mut scanned, ..) = native::patch::scan_demo_for_highlights(&demo).unwrap();
+        let new = SerializedStreak::from(scanned.swap_remove(0));
+        assert!(!new.viewdemo_times.is_empty());
+        let old = SerializedStreak {
+            viewdemo_times: Vec::new(),
+            ..new.clone()
+        };
+        let watched = watch_streaks(std::slice::from_ref(&old)).unwrap();
+        assert_eq!(watched[0].viewdemo_times, new.viewdemo_times);
+        assert_eq!(watch_streaks(&[old, new]).unwrap_err(), text::ONE_HIGHLIGHT);
     }
 
     #[test]
