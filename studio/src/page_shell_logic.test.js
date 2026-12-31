@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
+import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard, countText } from './page_shell_logic.js';
 
 const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'].map((nav) => ({ nav, label: nav }));
 const ids = (group) => group.pages.map((p) => p.id);
@@ -85,6 +85,10 @@ it('covers today’s page with the frame’s own pages, and the queue with every
   const [demos, clips, blender, players] = ['demos', 'clips', 'blender', 'players'].map((id) => pageCalled(pages, id));
   expect([help, ownPage('setup'), settings, players, clips].map(coversToday)).toEqual([true, true, true, true, true]);
   expect([demos, blender, null].map(coversToday)).toEqual([false, false, false]);
+});
+
+it('a page\'s count has commas, and is not there for none (part of #2273)', () => {
+  expect([0, undefined, 7, 43053].map(countText)).toEqual(['', '', '7', '43,053']);
 });
 
 describe('projectCard', () => {
