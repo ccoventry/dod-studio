@@ -6,20 +6,18 @@
 
 use super::{RoomBlock, folder_bytes};
 use native::hlcr::take_length::PartialTake;
+use native::hlcr::take_writing::is_settled;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long a take may keep changing after `STOP_RECORD` before it is handed
-/// over anyway: HLAE's FFmpeg closes the video a moment after the stop.
-const SETTLE_LIMIT: Duration = Duration::from_secs(120);
 /// How often a settling take is looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// Waits for the take at `folder` to stop changing and returns what it
-/// holds. `None` when it holds nothing, was still changing at
-/// [`SETTLE_LIMIT`], or the batch was cancelled: a take that may still be
-/// written is never handed over. While its drive isn't there
+/// holds. `None` when it holds nothing or was still changing after `limit`: a
+/// take that may still be written is never handed over. The batch ending or
+/// being cancelled meanwhile stops no wait: the clip was recorded whole before
+/// that, and nothing after the batch would render it. While its drive isn't there
 /// (`drive_there`, #2014) it keeps waiting, counting nothing, and says so
 /// at each such look (`on_gone`): a take that settles once its drive is
 /// back is what was left of it, whole only when [`judge`] can show it.
@@ -27,7 +25,7 @@ pub(super) fn settle(
     folder: &Path,
     drive_there: impl Fn() -> bool,
     on_gone: impl Fn(),
-    cancel: &AtomicBool,
+    limit: Duration,
 ) -> Option<u64> {
     let started = Instant::now();
     settle_with(
@@ -39,19 +37,19 @@ pub(super) fn settle(
                 None
             }
         },
-        || take_renderable(folder),
-        || started.elapsed() < SETTLE_LIMIT && !cancel.load(Ordering::Relaxed),
+        |steady| is_settled(folder, steady) && take_renderable(folder),
+        || started.elapsed() < limit,
         || std::thread::sleep(LOOK_EVERY),
     )
 }
 
 /// [`settle`]'s loop: `bytes` is one look at the take (`None`: its drive
-/// isn't there), `renderable` whether the Render tab would admit it, `go_on`
-/// whether to keep waiting, `wait` the pause between looks. Two looks in a
-/// row with the same size after the first, and a take it admits, settle it.
+/// isn't there), `done` whether that many looks in a row with the same size
+/// after the first settle a take the Render tab would admit, `go_on` whether
+/// to keep waiting, `wait` the pause between looks.
 pub(super) fn settle_with(
     mut bytes: impl FnMut() -> Option<u64>,
-    mut renderable: impl FnMut() -> bool,
+    mut done: impl FnMut(u32) -> bool,
     mut go_on: impl FnMut() -> bool,
     mut wait: impl FnMut(),
 ) -> Option<u64> {
@@ -67,7 +65,7 @@ pub(super) fn settle_with(
             }
             Some(now) if now > 0 && Some(now) == last => {
                 steady += 1;
-                if steady >= 2 && renderable() {
+                if done(steady) {
                     return Some(now);
                 }
             }
@@ -118,7 +116,7 @@ pub(super) fn judge(
 }
 
 /// HLAE writes the take into a numbered folder inside the block's.
-fn take_renderable(folder: &Path) -> bool {
+pub(super) fn take_renderable(folder: &Path) -> bool {
     native::hlcr::scanner::is_renderable_take(folder)
         || std::fs::read_dir(folder)
             .map(|entries| {

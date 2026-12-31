@@ -76,6 +76,9 @@ mod watch_env;
 /// two clips, so a drive unplugged during the clip before is caught before
 /// the next one starts.
 const DRIVE_LOOK: Duration = Duration::from_millis(500);
+/// How long a take may keep changing after `STOP_RECORD` before it is left
+/// on disk: HLAE's FFmpeg closes the video a moment after the stop.
+pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(120);
 /// How often the hold watcher looks at a held batch's drive
 /// (`WatchEnv::pause`): its status line and debounce clocks count in these.
 const HOLD_POLL: Duration = Duration::from_secs(1);
@@ -868,7 +871,7 @@ impl CaptureRoom {
                 || {
                     room.lock().drive_went.insert(index);
                 },
-                &room.cancel,
+                SETTLE_LIMIT,
             );
             // A take that stopped writing early (#1105; against its plan when
             // it has no sound, #2300), started late (#1109), was salvaged
@@ -896,12 +899,22 @@ impl CaptureRoom {
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());
             let Some(bytes) = settled else {
-                // Nothing there, still changing, or the batch was cancelled:
-                // the finish step after the batch sees it, as without this
-                // setting. A take still being written is never rendered (and
-                // so never deleted) from here. A clip moved after the clip
-                // before stopped, or whose drive went before or while it
-                // recorded, is named so (#2014).
+                // Nothing there, or still changing: a take still being
+                // written is never rendered (and so never deleted) from here.
+                // Nothing after the batch renders it either (the finish step
+                // leaves this setting's batches out), so the user is told of
+                // one there is to render. A clip moved after the clip before
+                // stopped, or whose drive went before or while it recorded, is
+                // named so (#2014).
+                if settle::take_renderable(&block.folder) {
+                    let _ = room.app.emit(
+                        "capture_clip_unsettled",
+                        serde_json::json!({
+                            "clip": index + 1,
+                            "batch_ended": room.lock().finished,
+                        }),
+                    );
+                }
                 let moved_late = room
                     .lock()
                     .route_notes
@@ -914,6 +927,8 @@ impl CaptureRoom {
                 ));
                 return;
             };
+            // Before its render is queued: that scan has to find it.
+            crate::takes_recording::clip_settled(&block.folder);
             if let Some(held) = held {
                 log_markdown(&held.log_line(index + 1, &block.folder));
                 return;

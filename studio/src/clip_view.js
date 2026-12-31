@@ -13,6 +13,7 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
 import { partialTakeMark } from './partial_take.js';
+import { stopsShortMark } from './stops_short.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -49,7 +50,7 @@ function stateLine({ state, keys, takeIndex }) {
 /** What is wrong with the newest take, `[{ label, title }]`: the Render tab's own marks,
  *  and `warningOf(job)`, what its checks found. */
 function takeProblems(jobs, warningOf) {
-  const marks = (jobs || []).flatMap((job) => [partialTakeMark(job.partial), noSoundMark(job), warningOf(job)]).filter(Boolean);
+  const marks = (jobs || []).flatMap((job) => [partialTakeMark(job.partial), noSoundMark(job), stopsShortMark(job), warningOf(job)]).filter(Boolean);
   // Both rows of a take with the HUD's own video say the same of it.
   return marks.filter((mark, i) => marks.findIndex((other) => other.label === mark.label) === i);
 }

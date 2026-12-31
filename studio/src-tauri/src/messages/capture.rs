@@ -265,6 +265,41 @@ pub fn batch_not_started_line(status: impl Display) -> String {
     format!("⚠️ **Batch not started** — {status}")
 }
 
+/// Every capture batch needs DoD Studio's hook DLL, and none was found
+/// (`capture_guards::require_hook_dll`). `file` and `folder` name where it
+/// was looked for. `dev_build` (a build made from the source tree, which
+/// uses Configuration's override) picks the fix: build the DLL there,
+/// reinstall otherwise.
+pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    hook_dll_missing_for(
+        "DoD Studio doesn't capture without it: clips would miss its fixes to the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
+
+/// A missing hook DLL's text for any feature that needs it: where it was
+/// looked for, `needs` (what goes without it) and the fix for the kind of
+/// build, so Start Capture Batch, Watch in Game and Launch Preview say the
+/// same thing about the same file.
+pub fn hook_dll_missing_for(
+    needs: impl Display,
+    file: impl Display,
+    folder: impl Display,
+    dev_build: bool,
+) -> String {
+    let fix = if dev_build {
+        "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+    } else {
+        "Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it from your antivirus's quarantine."
+    };
+    format!("DoD Studio's hook DLL, {file}, isn't in {folder}, and {needs}. {fix}")
+}
+
+/// The folder `hook_dll_missing` names when Studio can't tell its own.
+pub const HOOK_DLL_FOLDER_UNKNOWN: &str = "DoD Studio's install folder";
+
 /// A seeking batch fell back to patching the demos.
 pub fn batch_patched_instead_of_seeking(why: impl Display) -> String {
     format!("ℹ️ **This batch is patched instead of seeking between clips** — {why}")
@@ -490,7 +525,7 @@ pub fn room_hold_short_before_kept(short: impl Display) -> String {
 /// A clip never settled into a take.
 pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; left for after the batch"
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take to render; any take there is left for the Render tab"
     )
 }
 
@@ -499,7 +534,7 @@ pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
 /// take landed on, past a junction `folder` may name (#2056).
 pub fn room_clip_drive_gone(clip: usize, folder: impl Display, drive: &str) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: its capture drive {drive} can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: its capture drive {drive} can't be read now (unplugged?), so the clip may have recorded into nothing; any take there is left for the Render tab"
     )
 }
 
@@ -602,7 +637,7 @@ pub fn room_clip_unreadable_elsewhere_late(
 /// likely came after the game started it (#2014).
 pub fn room_clip_moved_late_lost(clip: usize, folder: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: it moved there {when}, most likely after the game had started it, so it may be lost; left for after the batch",
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: it moved there {when}, most likely after the game had started it, so it may be lost; any take there is left for the Render tab",
         when = if clip == 1 {
             "with the game on its way to it"
         } else {
@@ -1033,7 +1068,7 @@ mod tests {
         );
         assert_eq!(
             room_clip_moved_late_lost(6, "F:/s/b5"),
-            "[render-while-capturing] Clip 6 at F:/s/b5 didn't settle into a take: it moved there after the clip before stopped, most likely after the game had started it, so it may be lost; left for after the batch"
+            "[render-while-capturing] Clip 6 at F:/s/b5 didn't settle into a take: it moved there after the clip before stopped, most likely after the game had started it, so it may be lost; any take there is left for the Render tab"
         );
         // Clip 1 has no clip before it: the game was on its way to it.
         assert_eq!(
@@ -1042,7 +1077,7 @@ mod tests {
         );
         assert_eq!(
             room_clip_moved_late_lost(1, "F:/s/b0"),
-            "[render-while-capturing] Clip 1 at F:/s/b0 didn't settle into a take: it moved there with the game on its way to it, most likely after the game had started it, so it may be lost; left for after the batch"
+            "[render-while-capturing] Clip 1 at F:/s/b0 didn't settle into a take: it moved there with the game on its way to it, most likely after the game had started it, so it may be lost; any take there is left for the Render tab"
         );
         // The wait is said from the limit it is given, so the line and
         // `DRIVE_GONE_LIMIT` can't drift apart.
@@ -1054,7 +1089,7 @@ mod tests {
         );
         assert_eq!(
             room_clip_drive_gone(5, "G:/caps/s/b4", "H:"),
-            "[render-while-capturing] Clip 5 at G:/caps/s/b4 didn't settle into a take: its capture drive H: can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+            "[render-while-capturing] Clip 5 at G:/caps/s/b4 didn't settle into a take: its capture drive H: can't be read now (unplugged?), so the clip may have recorded into nothing; any take there is left for the Render tab"
         );
         assert_eq!(
             take_verify_drive_gone("k", "H:/s/b4"),
@@ -1132,6 +1167,26 @@ mod tests {
                 .starts_with("None of the batch's 4 clips has a planned size, so")
         );
         assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
+    }
+
+    /// A batch without the hook DLL names the file, the folder and the fix
+    /// for the kind of build.
+    #[test]
+    fn the_missing_hook_dll_refusal_names_the_file_the_folder_and_the_fix() {
+        let installed = hook_dll_missing(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert_eq!(
+            installed,
+            "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and DoD Studio doesn't capture without it: clips would miss its fixes to the game. Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it from your antivirus's quarantine."
+        );
+        let dev = hook_dll_missing("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(dev.contains("isn't in D:/repo/target"));
+        assert!(dev.ends_with(
+            "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+        ));
     }
 
     #[test]

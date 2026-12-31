@@ -7,8 +7,9 @@
 //! reason to diverge. If they ever do, that is the moment to make the feature.
 //!
 //! [`CheckedDemo`] and [`FakeGame`] are this crate's own: what a hand-over to
-//! the game needs (#1962). [`Scratch`] exists because the old pattern leaked a
-//! directory into `%TEMP%` on every `cargo test` run:
+//! the game needs (#1962). So is [`DIALOG_ON_SCREEN`]. [`Scratch`] exists
+//! because the old pattern leaked a directory into `%TEMP%` on every `cargo
+//! test` run:
 //!
 //! ```ignore
 //! let dir = std::env::temp_dir().join(format!("dod_thing_{}", std::process::id()));
@@ -34,6 +35,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use lock_recover::lock_or_recover;
+
+/// Held by a test that puts a real Windows dialog on screen, and by one that
+/// checks that this process shows none: tests share the process.
+pub(crate) static DIALOG_ON_SCREEN: Mutex<()> = Mutex::new(());
 
 /// A temporary directory that empties itself on the way in and removes itself
 /// on the way out.

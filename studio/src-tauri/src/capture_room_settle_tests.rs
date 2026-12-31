@@ -2,10 +2,10 @@ use super::*;
 use crate::test_support::{Scratch, TakeSound, hlae_take};
 use native::hlcr::take_length::{MeasuredAgainst, PartialCause};
 use std::cell::Cell;
-use std::sync::atomic::Ordering;
 
 /// Runs [`settle_with`] over scripted looks (`None`: the drive isn't there),
-/// every take renderable, until the looks run out. How many looks it took.
+/// every take done after two steady looks, until the looks run out. How many
+/// looks it took.
 fn settle_over(looks: &[Option<u64>]) -> (Option<u64>, usize) {
     let at = Cell::new(0);
     let settled = settle_with(
@@ -14,7 +14,7 @@ fn settle_over(looks: &[Option<u64>]) -> (Option<u64>, usize) {
             at.set(at.get() + 1);
             look
         },
-        || true,
+        |steady| steady >= 2,
         || at.get() < looks.len(),
         || {},
     );
@@ -52,8 +52,7 @@ fn a_gone_look_starts_the_count_over() {
     );
 }
 
-/// A drive that never comes back settles nothing; the limit or the cancel
-/// ends the wait.
+/// A drive that never comes back settles nothing; the limit ends the wait.
 #[test]
 fn a_take_on_a_drive_that_stays_gone_never_settles() {
     assert_eq!(settle_over(&[None, None, None]), (None, 3));
@@ -64,17 +63,13 @@ fn a_take_on_a_drive_that_stays_gone_never_settles() {
 #[test]
 fn a_look_at_a_gone_drive_is_said() {
     let dir = Scratch::new("settle_on_gone");
-    let cancel = AtomicBool::new(false);
     let gone = Cell::new(0);
     let settled = settle(
         &dir.join("b0"),
-        || {
-            // One look, then the batch ends.
-            cancel.store(true, Ordering::Relaxed);
-            false
-        },
+        || false,
         || gone.set(gone.get() + 1),
-        &cancel,
+        // Over before the second look, a second after the first.
+        Duration::from_millis(500),
     );
     assert_eq!((settled, gone.get()), (None, 1));
 }

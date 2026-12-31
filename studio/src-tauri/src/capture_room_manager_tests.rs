@@ -2,6 +2,7 @@ use super::lines::{drive_label, hold_reason, partial_on, room_look, slip_line, s
 use super::watch::Stuck;
 use super::watch_env::{space_need, stop_allowed, stop_hint, stop_with};
 use super::*;
+use crate::test_support::Scratch;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 use std::path::Path;
 
@@ -84,10 +85,28 @@ fn a_stop_waits_only_for_a_take_settling_on_a_drive_that_is_there() {
 
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
-    let cancel = AtomicBool::new(true);
-    let dir = crate::test_support::Scratch::new("rwc_settle_cancelled");
-    std::fs::write(dir.join("video.avi"), b"frames").unwrap();
-    assert_eq!(settle::settle(&dir, || true, || {}, &cancel), None);
+    let dir = crate::test_support::Scratch::new("rwc_settle_never");
+    std::fs::write(dir.path().join("video.avi"), b"frames").unwrap();
+    assert_eq!(
+        settle::settle(dir.path(), || true, || {}, Duration::from_millis(1)),
+        None
+    );
+}
+
+/// A clip recorded just before Cancel: its take settles within the usual
+/// seconds and is handed over, since nothing after the batch renders it.
+/// `settle` is given no cancel flag to stop at.
+#[test]
+fn a_whole_take_settles_with_what_it_holds() {
+    let dir = crate::test_support::Scratch::new("rwc_settle_whole");
+    let stream = dir.path().join("take0000").join("all");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::write(stream.join("00000.bmp"), b"frame").unwrap();
+    std::fs::write(dir.path().join("take0000").join("sound.wav"), b"sound").unwrap();
+    assert_eq!(
+        settle::settle(dir.path(), || true, || {}, SETTLE_LIMIT),
+        Some(10)
+    );
 }
 
 /// #2014: a capture drive mounted in a folder that went

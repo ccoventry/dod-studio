@@ -5,9 +5,10 @@
 //! full of files and Render Studio admits it, so "captured" and "renderable"
 //! both pass; only its length gives it away. HLAE writes the clip's audio
 //! itself, to `sound.wav` beside the video, so the audio runs the whole clip
-//! even when the video stops: a video well short of its audio is a partial
-//! take. Not captured, so never rendered or deleted automatically, the same
-//! as a clip Cancel cut short (#1081).
+//! even when the video stops: a video well short of its audio, whichever of
+//! the take's streams it is, is a partial take. Not captured, so never
+//! rendered or deleted automatically, the same as a clip Cancel cut short
+//! (#1081).
 //!
 //! The audio is the yardstick because it measures what HLAE actually ran.
 //! The batch's planned record span is the fallback: since #1084 it is on
@@ -19,8 +20,10 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::take_plan::TakePlan;
+use crate::obs::take_state;
 
 /// How much shorter than its audio a take's video may be and still count as
 /// whole: a tenth, and never less than half a second, so a frame or two at
@@ -124,7 +127,10 @@ enum WavEnd {
 
 /// One take folder's files, read once.
 struct TakeFiles {
+    /// Of its shortest stream.
     frames: Option<usize>,
+    /// Every stream whose frames were counted has none.
+    no_frames: bool,
     /// Whether it has a sound file at all, read or not (#2300).
     has_wav: bool,
     audio_secs: Option<f64>,
@@ -133,13 +139,18 @@ struct TakeFiles {
 
 impl TakeFiles {
     fn read(folder: &Path) -> Self {
-        let frames = super::scanner::take_frame_count(folder);
+        // The shortest stream: HLAE writes each with an FFmpeg of its own, and
+        // a HUD stream that stopped alone ends the HUD's video early.
+        let counts = super::scanner::stream_frame_counts(folder);
+        let frames = counts.iter().copied().min();
+        let no_frames = !counts.is_empty() && counts.iter().all(|&n| n == 0);
         let wav = super::scanner::take_wav(folder);
         let has_wav = wav.is_some();
         let header = wav.and_then(|wav| read_wav_header(&wav));
         let Some((buf, file_len)) = header else {
             return Self {
                 frames,
+                no_frames,
                 has_wav,
                 audio_secs: None,
                 wav: WavEnd::Missing,
@@ -147,6 +158,7 @@ impl TakeFiles {
         };
         Self {
             frames,
+            no_frames,
             has_wav,
             audio_secs: wav_seconds_in(&buf, file_len),
             wav: wav_end_in(&buf, file_len),
@@ -259,7 +271,7 @@ fn short_in(takes: &[TakeFiles], capture_fps: i32, plan: Option<&TakePlan>) -> O
     takes.iter().find_map(|take| {
         let video_secs = take.video_secs(capture_fps)?;
         let expected = take.expected_length(plan);
-        let (cause, audio_secs, against) = if take.frames == Some(0) {
+        let (cause, audio_secs, against) = if take.no_frames {
             let (audio_secs, against) = expected.map_or(
                 (take.audio_secs, MeasuredAgainst::Sound),
                 |(secs, against)| (Some(secs), against),
@@ -279,6 +291,33 @@ fn short_in(takes: &[TakeFiles], capture_fps: i32, plan: Option<&TakePlan>) -> O
             against,
         })
     })
+}
+
+/// The takes of `short` that `judge` still calls short once their files stop
+/// growing, looked at every `every` and for no longer than about `limit`. An
+/// AVI reads as 0 frames until its FFmpeg closes it, and after the game is
+/// gone a slow codec's goes on encoding the frames it was handed, seconds
+/// after the small HUD streams are done.
+pub fn still_short(
+    mut short: Vec<(usize, PartialTake)>,
+    judge: impl Fn(usize) -> Option<PartialTake>,
+    bytes: impl Fn(usize) -> u64,
+    every: Duration,
+    limit: Duration,
+) -> Vec<(usize, PartialTake)> {
+    let started = Instant::now();
+    let mut growing = true;
+    while growing && !short.is_empty() {
+        let before: Vec<u64> = short.iter().map(|&(take, _)| bytes(take)).collect();
+        std::thread::sleep(every);
+        let now = short.iter().map(|&(take, _)| bytes(take));
+        growing = !now.eq(before) && started.elapsed() < limit;
+        short = short
+            .into_iter()
+            .filter_map(|(take, _)| judge(take).map(|s| (take, s)))
+            .collect();
+    }
+    short
 }
 
 /// The take under `block_folder` as [`PartialCause::CutOff`] when HLAE
@@ -336,6 +375,18 @@ pub fn wav_seconds(path: &Path) -> Option<f64> {
     wav_seconds_in(&buf, file_len)
 }
 
+/// A wav's length in seconds as its header has it, sound the file lost since
+/// (a drive that failed) included. As [`wav_seconds`] where the header never
+/// got a size.
+pub fn wav_promised_seconds(path: &Path) -> Option<f64> {
+    let (buf, file_len) = read_wav_header(path)?;
+    let chunk = data_chunk_in(&buf)?;
+    if chunk.size == 0 {
+        return wav_seconds_in(&buf, file_len);
+    }
+    Some(f64::from(chunk.size) / f64::from(chunk.byte_rate?))
+}
+
 /// Whether the take under `block_folder` (or the take folder itself) was
 /// never finished: HLAE fills in its `sound.wav`'s `data` size when the
 /// recording stops, so a size still unset with sound after the header (or a
@@ -350,6 +401,16 @@ pub fn is_unfinished_take(block_folder: &Path) -> bool {
         super::scanner::take_wav(&folder)
             .and_then(|wav| read_wav_header(&wav))
             .is_some_and(|(buf, file_len)| wav_end_in(&buf, file_len) == WavEnd::Unfinished)
+    })
+}
+
+/// Why the take at `take_folder` is not the whole clip, whichever mode
+/// captured it: what OBS mode recorded beside it (#2110), or a sound file
+/// never finished. `None` for a whole take. Reads that file and the sound
+/// file's header.
+pub fn why_partial(take_folder: &Path) -> Option<take_state::PartialTake> {
+    take_state::partial_take(take_folder).or_else(|| {
+        is_unfinished_take(take_folder).then_some(take_state::PartialTake::SoundUnfinished)
     })
 }
 
@@ -537,6 +598,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_off_wav_still_says_how_long_it_was() {
+        let folder = Scratch::new("take_length_promised");
+        let path = folder.join("sound.wav");
+        let whole = wav(2.5);
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        assert_eq!(wav_promised_seconds(&path), Some(2.5));
+        assert!(wav_seconds(&path).unwrap() < 1.3);
+        // Never given a size: the sound that is there.
+        let mut unset = wav_header(0);
+        unset.resize(unset.len() + 22050 * 4, 0);
+        std::fs::write(&path, unset).unwrap();
+        assert_eq!(wav_promised_seconds(&path), Some(1.0));
+    }
+
+    #[test]
     fn a_finished_wav_is_finished() {
         let w = wav(2.5);
         assert_eq!(wav_end_in(&w, w.len() as u64), WavEnd::Finished);
@@ -608,6 +684,89 @@ mod tests {
         let whole = Scratch::new("take_length_bmp_whole");
         bmp_take(&whole.path().join("take0000"), 30, 3.0);
         assert_eq!(short_take(whole.path(), 10, None), None);
+    }
+
+    /// HLAE writes each stream with an FFmpeg of its own: a HUD stream that
+    /// stopped early leaves the picture whole and ends the HUD's video early.
+    #[test]
+    fn a_take_is_as_long_as_its_shortest_stream() {
+        let block = Scratch::new("take_length_hud_stopped");
+        let take = block.path().join("take0000");
+        bmp_take(&take, 100, 10.0);
+        let hud = |name: &str, frames: usize| {
+            let stream = take.join(name);
+            std::fs::create_dir_all(&stream).unwrap();
+            for i in 0..frames {
+                std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
+            }
+        };
+        hud("hudcolor", 100);
+        hud("hudalpha", 97);
+        assert_eq!(short_take(block.path(), 10, None), None);
+        std::fs::remove_dir_all(take.join("hudalpha")).unwrap();
+        hud("hudalpha", 40);
+        assert_eq!(
+            short_take(block.path(), 10, None).and_then(|s| s.video_secs),
+            Some(4.0)
+        );
+        // One with no frames at all: the take still has a picture, so it
+        // stopped early rather than holds no frames.
+        std::fs::remove_dir_all(take.join("hudalpha")).unwrap();
+        let mut avi = b"RIFF\0\0\0\0AVI ".to_vec();
+        avi.extend_from_slice(&[0u8; 64]);
+        std::fs::create_dir_all(take.join("hudalpha")).unwrap();
+        std::fs::write(take.join("hudalpha").join("video.avi"), avi).unwrap();
+        assert_eq!(
+            short_take(block.path(), 10, None).map(|s| (s.cause, s.video_secs)),
+            Some((PartialCause::StoppedEarly, Some(0.0)))
+        );
+        // A stream that can't be counted says nothing, as before.
+        std::fs::remove_dir_all(take.join("hudalpha")).unwrap();
+        std::fs::create_dir_all(take.join("extra")).unwrap();
+        std::fs::write(take.join("extra").join("video.mp4"), b"not counted").unwrap();
+        assert_eq!(short_take(block.path(), 10, None), None);
+    }
+
+    /// An AVI as far as the frame count is read, with `size` bytes after it.
+    fn avi(frames: u32, size: usize) -> Vec<u8> {
+        let mut avih = [0u8; 56];
+        avih[16..20].copy_from_slice(&frames.to_le_bytes());
+        let head = [&b"RIFF\0\0\0\0AVI avih"[..], &56u32.to_le_bytes(), &avih].concat();
+        [head, vec![0; size]].concat()
+    }
+
+    #[test]
+    fn a_take_whose_picture_is_still_being_closed_is_not_cut_short() {
+        let block = Scratch::new("take_length_closing");
+        let take = block.path().join("take0000");
+        bmp_take(&take, 0, 3.0);
+        for (stream, frames) in [("all", 0), ("hudcolor", 30), ("hudalpha", 30)] {
+            std::fs::create_dir_all(take.join(stream)).unwrap();
+            std::fs::write(take.join(stream).join("video.avi"), avi(frames, 9)).unwrap();
+        }
+        let video = take.join("all").join("video.avi");
+        let judge = |_| short_take(block.path(), 10, None);
+        // Each look at its size finds the next of `steps` written: the frames
+        // in the header and the bytes after it.
+        let look = |steps: &[(u32, usize)], limit: Duration| {
+            std::fs::write(&video, avi(0, 9)).unwrap();
+            let steps = std::cell::RefCell::new(steps.iter());
+            let bytes = |_| {
+                if let Some(&(frames, size)) = steps.borrow_mut().next() {
+                    std::fs::write(&video, avi(frames, size)).unwrap();
+                }
+                std::fs::metadata(&video).unwrap().len()
+            };
+            let short = vec![(0, judge(0).expect("0 frames in its header"))];
+            still_short(short, judge, bytes, Duration::from_millis(1), limit)
+        };
+        let long = Duration::from_secs(60);
+        let closing = [(0, 1000), (0, 2000), (0, 3000), (0, 4000), (30, 5000)];
+        // Still growing at the limit: what it is then counts.
+        assert_eq!(look(&closing, Duration::ZERO).len(), 1);
+        // Its writer is gone: short as soon as its files stand still.
+        assert_eq!(look(&closing[..4], long).len(), 1);
+        assert_eq!(look(&closing, long), []);
     }
 
     /// A plan `secs` long, recorded at real time.

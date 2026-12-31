@@ -6,7 +6,10 @@
 //! (`VerifiedBlock::short_take`), so Finish clips and the take clean-up
 //! leave it alone.
 
-use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
+use crate::capture_manager::{
+    CaptureManifest, CutBy, Records, VerifiedBlock, folder_bytes, rendered_while_capturing,
+};
+use crate::capture_room_manager::SETTLE_LIMIT;
 use crate::clip_verdicts::mark_cut_short;
 use native::hlcr::take_length::{self, PartialTake};
 
@@ -62,14 +65,14 @@ pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [Verif
 /// sound, AGR). Such a take was never handed to the Render tab, so it is
 /// still on disk.
 ///
-/// With `settle`, a take found partial is looked at once more after it:
-/// the game is killed the moment the batch ends, and HLAE may still be
-/// finishing the last take (an AVI header that reads 0 frames, a sound
-/// file whose size it fills in at the stop). The wait is also taken when
-/// `drive_went` is given and a take not on it can't show itself whole (no
-/// sound, AGR, OBS): a settling take's look may yet see its drive gone.
-/// `drive_went` is asked again for that look, and a take newly on it is
-/// looked at too.
+/// With `settle`, a take found partial is looked at again every `settle`
+/// until its files stop growing (`take_length::still_short`): the game is
+/// killed the moment the batch ends, and HLAE may still be finishing the last
+/// take (an AVI header that reads 0 frames, a sound file whose size it fills
+/// in at the stop). One wait is also taken when `drive_went` is given and a
+/// take not on it can't show itself whole (no sound, AGR, OBS): a settling
+/// take's look may yet see its drive gone. `drive_went` is asked again for
+/// each look, and a take newly on it is looked at too.
 fn mark_files_partial(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
@@ -88,13 +91,18 @@ fn mark_files_partial(
 
 /// Each captured, unrendered take `judge` (take folder, capture rate, the
 /// block's plan, whether the block is on `drive_went`) finds partial. With `settle`, the
-/// takes it found partial are looked at again after waiting `settle`, and
-/// so is any take `drive_went`, asked again, newly lists. The wait is taken
-/// when a take was found partial, or when `drive_went` is given and a take
+/// takes it found partial are looked at again every `settle` until they stop
+/// growing, and any take `drive_went`, asked again, newly lists is looked at
+/// after that. The wait is taken when a take was found partial, or when `drive_went` is given and a take
 /// not on it would be partial were it listed (its files can't show it
 /// whole), since only such a take can be turned partial by a late look; no
 /// wait otherwise. A take already marked partial is no longer captured, so
 /// it keeps its first cause.
+///
+/// A take Render While Capturing finished is left out: it renders only a
+/// whole take, so a partial one it finished is what a delete that stopped
+/// partway left. A partial take rendered by hand before the batch ends counts
+/// as captured too: the history doesn't say who asked for the render.
 fn judge_takes(
     manifest: &CaptureManifest,
     verified: &[VerifiedBlock],
@@ -115,6 +123,7 @@ fn judge_takes(
                 block.plan.as_ref(),
                 went.contains(&i),
             )
+            .filter(|_| !rendered_while_capturing(&block.take_folder))
         })
     };
     let unrendered: Vec<usize> = verified
@@ -138,19 +147,30 @@ fn judge_takes(
                 .iter()
                 .any(|&i| !first_went.contains(&i) && judge_block(i, &[i]).is_some())
     };
-    if !partial.is_empty() || a_late_look_counts() {
-        std::thread::sleep(settle);
-    }
+    let mut judged = if partial.is_empty() {
+        if a_late_look_counts() {
+            std::thread::sleep(settle);
+        }
+        partial
+    } else {
+        take_length::still_short(
+            partial,
+            |i| judge_block(i, &ask_went()),
+            |i| folder_bytes(&manifest.blocks[i].take_folder),
+            settle,
+            SETTLE_LIMIT,
+        )
+    };
     let went = ask_went();
     let newly_went = |i: usize| went.contains(&i) && !first_went.contains(&i);
-    let again: Vec<usize> = unrendered
-        .into_iter()
-        .filter(|&i| partial.iter().any(|&(j, _)| j == i) || newly_went(i))
-        .collect();
-    again
-        .into_iter()
-        .filter_map(|i| judge_block(i, &went).map(|p| (i, p)))
-        .collect()
+    judged.extend(
+        unrendered
+            .into_iter()
+            .filter(|&i| newly_went(i) && !judged.iter().any(|&(j, _)| j == i))
+            .filter_map(|i| judge_block(i, &went).map(|p| (i, p)))
+            .collect::<Vec<_>>(),
+    );
+    judged
 }
 
 /// Marks each judged take partial ([`mark_partial`]).

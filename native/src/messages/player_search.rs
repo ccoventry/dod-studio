@@ -48,12 +48,6 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
         outcome.read_now,
         counted(outcome.matches.len(), "match", "matches"),
     );
-    if outcome.test_demos > 0 {
-        line.push_str(&format!(
-            ", {} left out",
-            counted(outcome.test_demos, "test demo", "test demos")
-        ));
-    }
     if outcome.starts_read > 0 {
         line.push_str(&format!(
             ", {} read for the new grouping",
@@ -133,19 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn the_end_line_counts_the_test_demos_left_out() {
-        let mut outcome = crate::player_search::SearchOutcome::default();
-        assert!(!ended_line(&outcome).contains("left out"));
-        outcome.test_demos = 2;
-        assert!(ended_line(&outcome).contains(", 2 test demos left out"));
-    }
-
-    #[test]
     fn the_end_line_counts_the_matches_listed_together() {
         let row = |n: Option<usize>| crate::player_search::DemoMatch {
             path: String::new(),
             copies: Vec::new(),
             key: String::new(),
+            end: None,
             kind: crate::player_search::matching::MatchKind::Recorded,
             demo_type: crate::player_search::roster::DemoType::Pov,
             map: String::new(),

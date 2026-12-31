@@ -1,7 +1,9 @@
 mod activity_log_cmd;
+mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
+mod auditor_build;
 mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
@@ -38,13 +40,17 @@ mod drop_paths;
 mod executable_paths_cmd;
 mod export_space_cmd;
 mod file_replace;
+#[cfg(windows)]
+mod form_history;
 mod game_folder;
 mod game_process_manager;
 mod hand_over;
 mod hd_manager;
+mod hlae_release_cmd;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
+mod known_demos_cmd;
 mod launch_error_boxes;
 mod local_copies_manager;
 mod manifest_file;
@@ -66,6 +72,8 @@ mod panic_log;
 mod partial_takes;
 mod patched_route;
 mod pick_paths;
+#[cfg(windows)]
+mod pipe_security;
 mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -77,6 +85,7 @@ mod protocol47_convert_manager;
 mod protocol48_demos;
 mod render_custom_args_log;
 mod render_export_dirs;
+mod render_live_colours;
 mod render_live_ffmpeg;
 mod render_live_resumable;
 mod render_log_stats;
@@ -107,6 +116,7 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod takes_recording;
 mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
@@ -122,7 +132,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{launch_demo_preview, send_preview_to_running_game};
+use demo_preview::{launch_demo_preview, preview_hook_dll_missing, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -155,12 +165,17 @@ pub fn run() {
     // starts: copies started together (one per file Explorer opens) then end
     // up in one window (#2051).
     let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
+    let opened_beside = open_files::OpenedBeside::default();
     #[cfg(windows)]
     let open_files_app = match open_files::own_pipe_name()
         .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
         Some(open_files::Launch::Forwarded) => return,
         Some(open_files::Launch::Serving(server) | open_files::Launch::Alone(server)) => {
+            Some(server.serve_into(pending_open_files.clone()))
+        }
+        Some(open_files::Launch::Beside(server)) => {
+            opened_beside.set();
             Some(server.serve_into(pending_open_files.clone()))
         }
         None => None,
@@ -187,7 +202,11 @@ pub fn run() {
             .saved(&loaded.render_export_dirs);
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
+        render_manager.colours().saved(&loaded.render_colours);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
+        render_manager
+            .renders_at_once()
+            .saved(loaded.render_max_concurrent);
     }
 
     let app = tauri::Builder::default()
@@ -205,6 +224,7 @@ pub fn run() {
         .manage(AuditManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
         .manage(demo_repair_manager::DemoRepairManager::default())
+        .manage(after_damage_cmd::AfterDamageTries::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(local_copies_manager::LocalCopiesManager::default())
@@ -216,6 +236,7 @@ pub fn run() {
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
         .manage(pending_open_files)
+        .manage(opened_beside)
         .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
@@ -260,6 +281,9 @@ pub fn run() {
             // The folders earlier in-app updates unpacked into the temp
             // folder, which the updater keeps for its installer (#1595).
             update_leftovers::clean_at_start(app.package_info().name.clone());
+            // What older versions' window saved of typed text (#2459).
+            #[cfg(windows)]
+            form_history::clear_at_start(app.handle());
             // A protocol-47 convert or Undo an earlier run left half done
             // (#1553).
             protocol47_convert_manager::put_right_at_start(app.handle());
@@ -281,12 +305,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(auditor_build::without_auditor(tauri::generate_handler![
             demo_cache_cmd::cache_demos,
             drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
             player_search_cmd::find_demos_by_player,
             player_search_cmd::cancel_player_search,
+            known_demos_cmd::other_demo_copies,
+            known_demos_cmd::match_demos_of,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,
@@ -315,6 +341,7 @@ pub fn run() {
             analyzer_cmd::load_map_overview,
             capture_batch_cmd::start_capture_batch,
             launch_demo_preview,
+            preview_hook_dll_missing,
             obs_manager::obs_test_connection,
             obs_manager::obs_check_orphan,
             obs_manager::obs_recover_orphan,
@@ -324,6 +351,7 @@ pub fn run() {
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
             watch_in_game::watch_in_game,
+            watch_in_game::watch_hook_dll_missing,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
@@ -387,7 +415,7 @@ pub fn run() {
             get_render_jobs,
             settings_cmd::get_settings,
             settings_cmd::save_settings,
-            settings_cmd::take_unread_settings_notice,
+            settings_cmd::unread_settings_paths,
             settings_cmd::take_settings_reset_notice,
             settings_cmd::builtin_command_profiles,
             project_session_cmd::save_project_session,
@@ -414,6 +442,8 @@ pub fn run() {
             demo_repair_manager::cancel_demo_repair,
             demo_repair_manager::demo_repairable,
             demo_repair_manager::demos_without_directory,
+            after_damage_cmd::highlights_after_damage,
+            after_damage_cmd::cancel_highlights_after_damage,
             protocol47_convert_manager::find_protocol47_demos_cmd,
             protocol47_convert_manager::cancel_protocol47_scan,
             protocol47_convert_manager::cancel_protocol47_run,
@@ -506,19 +536,26 @@ pub fn run() {
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
+            hlae_release_cmd::look_for_newer_hlae,
+            hlae_release_cmd::newer_hlae,
             updater_manager::download_and_install_update,
             updater_manager::restart_app,
             updater_manager::release_history,
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            auditor_build::demo_auditor_allowed,
+            capture_guards::capture_hook_dll_missing,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
+            open_files::take_opened_beside,
+            open_files::stop_taking_open_files,
+            open_files::take_open_files_again,
             dem_open_with::dem_open_with_status,
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,
             project_convert::convert_project_file,
-        ])
+        ]))
         .build(tauri::generate_context!());
     // A release build has no console, so a panic here would leave no trace:
     // the activity log is the one place a user can see why Studio closed.
