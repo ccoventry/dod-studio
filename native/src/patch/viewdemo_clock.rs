@@ -8,10 +8,13 @@
 //! that says how many seconds lie between them: a tick is placed by the
 //! nearest kill of the same demo, that kill's `viewdemo` time plus the
 //! playback time between the two frames (the demo's average frame rate where
-//! `frame_times` don't reach). A clip's own ticks are placed by the kills it
-//! records alone (`Clock::of_clip`), so its lead-in and trail are as long as
-//! asked whatever other kills are near. The take plan (#1084) reads its
-//! seconds here too, so a plan says what the batch actually scheduled.
+//! `frame_times` don't reach), and never past the demo's end: its last
+//! seconds may be recorded at another rate than its average, which would
+//! place a clip's stop where the demo has none left. A clip's own ticks are
+//! placed by the kills it records alone (`Clock::of_clip`), so its lead-in and
+//! trail are as long as asked whatever other kills are near. The take plan
+//! (#1084) reads its seconds here too, so a plan says what the batch actually
+//! scheduled.
 
 use std::path::Path;
 
@@ -22,6 +25,9 @@ use crate::patch::types::CaptureStreak;
 struct Anchor {
     tick: i32,
     viewdemo: f64,
+    /// Playback seconds from the kill to the demo's end, infinite when the
+    /// scan doesn't say.
+    to_end: f64,
 }
 
 /// How many of the nearest kills place a tick (see `Clock::seconds`).
@@ -105,7 +111,7 @@ impl<'a> Clock<'a> {
             a.viewdemo
                 + match (self.playback(tick), self.playback(a.tick)) {
                     (Some(at), Some(kill)) => at - kill,
-                    _ => f64::from(tick - a.tick) / self.fps,
+                    _ => (f64::from(tick - a.tick) / self.fps).min(a.to_end),
                 }
         };
         let (before, after) = self
@@ -133,6 +139,19 @@ impl<'a> Clock<'a> {
     }
 }
 
+/// Playback seconds from a kill of `streak` at `kill_secs` to the demo's end:
+/// `demo_fps` is the demo's frames over its length, so the two give the
+/// length back.
+fn seconds_to_end(streak: &CaptureStreak, kill_secs: f32) -> f64 {
+    let length = f64::from(streak.total_demo_frames) / f64::from(streak.demo_fps);
+    let left = length - f64::from(kill_secs);
+    if left.is_finite() && left >= 0.0 {
+        left
+    } else {
+        f64::INFINITY
+    }
+}
+
 /// The clock of `demo`, from the kills of its highlights in `streaks`.
 /// `Err` when none of them has a `viewdemo` time (a scan older than them).
 pub(crate) fn clock_for<'a>(demo: &str, streaks: &'a [CaptureStreak]) -> Result<Clock<'a>, String> {
@@ -147,6 +166,7 @@ pub(crate) fn clock_for<'a>(demo: &str, streaks: &'a [CaptureStreak]) -> Result<
                 .map(|(kill, vd)| Anchor {
                     tick: kill.0,
                     viewdemo: f64::from(*vd),
+                    to_end: seconds_to_end(s, kill.1),
                 })
         })
         .collect();
@@ -177,13 +197,35 @@ pub(crate) fn clock_for<'a>(demo: &str, streaks: &'a [CaptureStreak]) -> Result<
 mod tests {
     use super::*;
 
+    /// The last 16 s of `ci_fixture.dem` hold more frames a second than the
+    /// demo's average, which put its last tick 0.4 s past its end: a clip's
+    /// stop there never ran, and its take read as shorter than planned.
+    #[test]
+    fn a_demos_last_tick_is_placed_at_its_end_not_past_it() {
+        for name in ["ci_fixture.dem", "dodstudio_benchmark_anzio.dem"] {
+            let demo = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../test-fixtures")
+                .join(name);
+            let ((_, streaks, ..), analysis) =
+                crate::patch::scanner::scan_demo_for_highlights_with_analysis(&demo).unwrap();
+            let clock = clock_for(&demo.to_string_lossy(), &streaks).unwrap();
+            let end = analysis.state.current_time.viewdemo_offset.as_secs_f64();
+            let last = clock.seconds(streaks[0].total_demo_frames);
+            assert!((last - end).abs() < 0.1, "{name}: {last} of {end}");
+        }
+    }
+
     /// Kills at these `(tick, viewdemo seconds)`, at 100 ticks a second of
     /// the demo's average and no frame times, as in a real scan.
     fn clock(kills: &[(i32, f64)]) -> Clock<'static> {
         Clock {
             anchors: kills
                 .iter()
-                .map(|&(tick, viewdemo)| Anchor { tick, viewdemo })
+                .map(|&(tick, viewdemo)| Anchor {
+                    tick,
+                    viewdemo,
+                    to_end: f64::INFINITY,
+                })
                 .collect(),
             frame_times: &[],
             fps: 100.0,

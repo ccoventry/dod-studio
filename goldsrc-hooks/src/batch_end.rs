@@ -6,7 +6,9 @@
 //! Studio was closed mid-batch, the game still plays the schedule to the end
 //! -- it lives in the patched demos -- and then sits there. So when the
 //! `BATCH_COMPLETE` marker goes by and no Studio is connected to the events
-//! pipe a few seconds later, the game quits itself.
+//! pipe a few seconds later, the game quits itself. A batch the hook runs
+//! echoes the marker however it ends, but for `ds_capture_batch stop`
+//! (`batch.rs`, `finish`).
 //!
 //! "Connected" is the events pipe's own view: it notices a reader has gone
 //! when a write fails or, while idle, within half a second, and
@@ -59,14 +61,8 @@ pub fn is_batch_complete(marker: &str) -> bool {
 /// Called by `events` for every marker line the game echoes.
 pub fn on_marker(marker: &str) {
     if is_batch_complete(marker) {
-        batch_ended();
+        let _ = SEEN_AT_MS.compare_exchange(0, now_ms() + 1, Ordering::AcqRel, Ordering::Relaxed);
     }
-}
-
-/// The batch ended without its `BATCH_COMPLETE` line: a held batch whose
-/// Studio went away (#861). The same quit follows when no Studio is there.
-pub fn batch_ended() {
-    let _ = SEEN_AT_MS.compare_exchange(0, now_ms() + 1, Ordering::AcqRel, Ordering::Relaxed);
 }
 
 /// What to do about a batch's end.

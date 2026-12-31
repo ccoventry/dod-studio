@@ -20,6 +20,7 @@ use super::segment_board::{CombinedProgress, SegmentBoard};
 use super::segment_plan::{Segment, SegmentArgs};
 use super::segment_runners::SegmentRunners;
 use super::segmented::{FrameCheck, SegmentedRender, check_frames, flush_to_disk};
+use super::stops_short;
 use super::thread_share::SegmentThreads;
 use crate::messages::render as msg;
 
@@ -314,12 +315,13 @@ pub(super) async fn render_segment(
         index: segment.index,
     };
     match run_to_end(job, args, &job.take_folder, Some(to), Some(&stop)).await {
-        RunEnd::Succeeded { last_frame, .. } => {
+        RunEnd::Succeeded { last_frame, log } => {
             let container = count_frames(&held.partial, render.encode.file_ext);
             if let FrameCheck::Short(frames) = check_frames(container, last_frame, segment.frames) {
                 remove_partial_output(&held.partial).await;
                 return Step::Short(frames);
             }
+            stops_short::log_complaints(job, Some(segment), log.as_deref());
             flush_to_disk(&held.partial).await;
             match partial_output::in_flight().finish(&held) {
                 Ok(_) => Step::Next,

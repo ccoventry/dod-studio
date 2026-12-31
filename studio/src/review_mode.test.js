@@ -9,6 +9,7 @@ vi.mock('./ipc_bridge.js', () => ({
   stopHighlightReview: vi.fn(() => Promise.resolve()),
   checkRunningGame: vi.fn(() => Promise.resolve({ state: "none" })),
   logFrontendEvent: vi.fn(),
+  reviewHookDllMissing: vi.fn(() => Promise.resolve(null)),
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
 vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
@@ -262,14 +263,16 @@ describe('startReview and Steam (#1598)', () => {
   afterEach(async () => {
     (await import('./steam_guard.js')).ensureSteamReady.mockResolvedValue(true);
     (await import('./ipc_bridge.js')).checkRunningGame.mockResolvedValue({ state: 'none' });
+    (await import('./ipc_bridge.js')).reviewHookDllMissing.mockResolvedValue(null);
   });
 
-  async function review({ running, steamReady, fromGame = false }) {
+  async function review({ running, steamReady, fromGame = false, noHookDll = null }) {
     const ipc = await import('./ipc_bridge.js');
+    ipc.reviewHookDllMissing.mockResolvedValue(noHookDll);
     const { ensureSteamReady } = await import('./steam_guard.js');
     ipc.startHighlightReview.mockReset();
     ipc.startHighlightReview.mockResolvedValue({ count: 1, launched: !running });
-    ipc.checkRunningGame.mockResolvedValue({ state: running ? "match" : "none" });
+    ipc.checkRunningGame.mockResolvedValue({ state: running === true ? "match" : running || "none" });
     ensureSteamReady.mockReset();
     ensureSteamReady.mockResolvedValue(steamReady);
     (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
@@ -296,6 +299,26 @@ describe('startReview and Steam (#1598)', () => {
     expect(asked).toBe(1);
     expect(sent).toBe(true);
     expect(result).toBeNull();
+  });
+
+  it('refuses a review that would start a game without the hook DLL, before it asks about Steam (#2273)', async () => {
+    showToast.mockClear();
+    const noHookDll = "DoD Studio's hook DLL isn't in C:/Studio/goldsrc-hooks, ...";
+    const { result, sent, asked, button } = await review({ running: false, steamReady: true, noHookDll });
+    expect(result).toBe(noHookDll);
+    expect(showToast).toHaveBeenCalledWith(noHookDll, 'error');
+    expect(asked).toBe(0);
+    expect(sent).toBe(false);
+    expect(button.disabled).toBe(false);
+    // A game open with other launch settings would be closed for a new one:
+    // it stays, and nothing is asked.
+    const { closeGameWithOtherSettings } = await import('./running_game_guard.js');
+    closeGameWithOtherSettings.mockClear();
+    expect((await review({ running: 'mismatch', steamReady: true, noHookDll })).sent).toBe(false);
+    expect(closeGameWithOtherSettings).not.toHaveBeenCalled();
+    // One the review goes to, or that asked for it itself, needs no start.
+    expect((await review({ running: true, steamReady: true, noHookDll })).sent).toBe(true);
+    expect((await review({ running: false, steamReady: true, noHookDll, fromGame: true })).sent).toBe(true);
   });
 
   it('sends to a running game without asking about Steam', async () => {

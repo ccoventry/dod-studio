@@ -5,8 +5,10 @@
 //! the job's other tick-keyed list.
 
 use super::*;
+use std::ops::Range;
 
-/// One svc_director STUFFTEXT event per highlight, labelled as the highlight
+/// One svc_director STUFFTEXT event per highlight, at its Kill Range's first
+/// kill, labelled as the highlight
 /// table shows it ("#<row>: <kill_count> kills: <timeline_string>"), plus the
 /// MATCH_START and DEMO_END markers, sorted by tick.
 pub(super) fn director_events(group: &HighlightGroup) -> Vec<(i32, String)> {
@@ -16,7 +18,7 @@ pub(super) fn director_events(group: &HighlightGroup) -> Vec<(i32, String)> {
         .enumerate()
         .map(|(i, (_, s))| {
             let label = format!("#{}: {} kills: {}", i + 1, s.kill_count, s.timeline_string);
-            (s.start_tick, label)
+            (first_kill_frame(s), label)
         })
         .collect();
 
@@ -64,6 +66,29 @@ pub(super) struct ClipWindow {
     /// The post-roll reached the demo's last ten frames and was cut to
     /// `exit_frame`; the hand-over then runs at `exit_frame` too.
     pub cut_at_demo_end: bool,
+}
+
+/// The parts of a demo that play at normal speed: from each clip's speed drop
+/// to its post-roll's end, where the fast-forward's own line comes ahead of a
+/// later clip's command on that tick. One part over clips that run straight on
+/// (`chained_to_previous`, [`Blocks`]).
+pub(super) fn real_time_stretches(
+    windows: &[ClipWindow],
+    chained_to_previous: &[bool],
+) -> Vec<Range<i32>> {
+    let mut parts: Vec<Range<i32>> = Vec::new();
+    for (window, &chained) in windows.iter().zip(chained_to_previous) {
+        let end = window.post_roll_end_tick;
+        let start = match parts.last() {
+            Some(before) if chained => before.start,
+            _ => window.speed_drop_tick,
+        };
+        if chained {
+            parts.pop();
+        }
+        parts.push(start..end);
+    }
+    parts
 }
 
 /// Places one block's stages: the record bounds a start lead before its first
@@ -265,26 +290,20 @@ pub(super) fn fast_forward_note(
     ) {
         return None;
     }
+    use crate::messages::schedule as say;
     let (where_, fix) = if target_tick < window.speed_drop_tick {
         (
-            "before playback drops back to real time",
-            format!(
-                "keep the offset under the {:.1}s pre-roll, or raise the pre-roll",
-                config.pre_roll_seconds
-            ),
+            say::BEFORE_REAL_TIME,
+            say::keep_inside_the_pre_roll(config.record_start_lead + config.pre_roll_seconds),
         )
     } else {
         (
-            "after the post-roll ends and fast-forward resumes",
-            format!(
-                "keep the offset under the {:.1}s post-roll, or raise the post-roll",
-                config.post_roll_seconds
-            ),
+            say::AFTER_THE_POST_ROLL,
+            say::keep_inside_the_post_roll(config.record_stop_trail + config.post_roll_seconds),
         )
     };
-    Some(crate::messages::schedule::runs_during_fast_forward(
+    Some(say::runs_during_fast_forward(
         crate::game_config::command_mask::masked(&custom.command),
-        relation_label(&custom.relation).to_lowercase(),
         custom.offset,
         if matches!(custom.relation, CommandRelation::Before) {
             "before"
@@ -455,10 +474,12 @@ impl<'a> JobSchedule<'a> {
     ///
     /// One that lands past the demo's last frame is left out, with its marker,
     /// and logged: the patcher could not write it anyway (#1192).
+    /// `real_time` is the job's [`real_time_stretches`].
     pub fn push_custom_commands(
         &mut self,
         clip_index: usize,
         window: &ClipWindow,
+        real_time: &[Range<i32>],
         frame_times: &[f32],
         streak: &CaptureStreak,
     ) {
@@ -476,7 +497,9 @@ impl<'a> JobSchedule<'a> {
                 target_tick
             );
             self.push_echos(target_tick, &marker);
-            if let Some(note) = self.off_speed_note(custom, target_tick, clip_index, window) {
+            if let Some(note) =
+                self.off_speed_note(custom, target_tick, clip_index, window, real_time)
+            {
                 crate::log_markdown(&note);
             }
             self.push(target_tick, custom.command.clone());
@@ -490,13 +513,15 @@ impl<'a> JobSchedule<'a> {
     /// else [`fast_forward_note`]'s. `None` when there is nothing to say, as
     /// in the batch's first demo ahead of a clip 1 that nothing fast-forwards
     /// to. A later patched demo still opens in the fast-forward that the one
-    /// before it ended in.
+    /// before it ended in. Nor is there in any other clip's part of `real_time`
+    /// ([`real_time_stretches`]).
     pub(super) fn off_speed_note(
         &self,
         custom: &crate::patch::CustomCommand,
         target_tick: i32,
         clip_index: usize,
         window: &ClipWindow,
+        real_time: &[Range<i32>],
     ) -> Option<String> {
         if self.is_last_clip(clip_index) && target_tick > self.hand_over_tick(window) {
             let command = crate::game_config::command_mask::masked(&custom.command);
@@ -523,6 +548,9 @@ impl<'a> JobSchedule<'a> {
             && !self.fast_forwards_to_clip_1
             && target_tick < window.speed_drop_tick
         {
+            return None;
+        }
+        if real_time.iter().any(|part| part.contains(&target_tick)) {
             return None;
         }
         fast_forward_note(self.config, custom, target_tick, window)

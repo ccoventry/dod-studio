@@ -8,6 +8,8 @@ mod batch_catch_up;
 mod batch_close;
 mod batch_copies;
 mod batch_eta;
+mod batch_owner;
+mod batch_project;
 mod blender_manager;
 mod builtin_profiles;
 mod capture_batch_cmd;
@@ -17,9 +19,11 @@ mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
 mod capture_room_partial;
+mod catch_up_drives;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
+mod clip_tally;
 mod clip_verdicts;
 mod combine_manager;
 mod config_checks_cmd;
@@ -111,6 +115,7 @@ mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
+mod take_delete_turn;
 mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
@@ -357,6 +362,7 @@ pub fn run() {
             read_cfg_commands,
             check_engine_processes,
             batch_catch_up::catch_up_unwatched_batches,
+            batch_project::set_batch_project,
             batch_close::wait_for_batch_start,
             kill_engine_processes,
             game_process_manager::check_running_game,
@@ -365,6 +371,7 @@ pub fn run() {
             steam_state,
             start_steam,
             send_preview_to_running_game,
+            review_manager::review_hook_dll_missing,
             review_manager::start_highlight_review,
             review_manager::stop_highlight_review,
             review_manager::game_review_progress,

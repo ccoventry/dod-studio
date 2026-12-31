@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { numberField } from './number_field.js';
 import { previewErrorText } from './preview_error.js';
 import { repairError } from './repair_error.js';
 
@@ -435,12 +436,11 @@ export async function addMapBuild(mapName, sourcePath, gamePath) {
     });
 }
 
-
 // What the pre-roll and post-roll have to cover. Quiet on failure: a timing
 // hint that cannot be computed is not worth interrupting anyone over.
 export async function getRollFloors(preRoll, postRoll, decalFlush, customCommands = []) {
-  const recordStartLead = parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0;
-  const recordStopTrail = parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0;
+  const recordStartLead = numberField('#config-record-start-lead', 5.0);
+  const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
   return invoke("roll_floors", { preRoll, postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands })
     .catch((err) => {
       console.error("IPC Execution Error (roll_floors):", err);
@@ -999,6 +999,17 @@ export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
   return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
     .catch((err) => {
       console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Review's refusal for a missing hook DLL with these paths, or null when
+ *  it's found (review_manager.rs, #2273). Resolves null when the check
+ *  itself fails: the review then goes on as before. */
+export async function reviewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("review_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (review_hook_dll_missing):", err);
       return null;
     });
 }
@@ -1866,6 +1877,17 @@ export async function catchUpUnwatchedBatches() {
     .catch((err) => {
       console.error("IPC Execution Error (catch_up_unwatched_batches):", err);
       throw err;
+    });
+}
+
+/** Tells the batch running now, if one is, that its project is saved in
+ *  `path`, so it is marked there when Studio closes before it ends. The save
+ *  itself is done: a failure is only logged. */
+export async function setBatchProject(path) {
+  return invoke("set_batch_project", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (set_batch_project):", err);
+      logFrontendEvent(STRINGS.BATCH_CATCH_UP.projectNotNotedLog(err));
     });
 }
 

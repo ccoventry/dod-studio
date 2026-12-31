@@ -46,6 +46,7 @@ pub mod game_setup;
 pub mod hd;
 pub mod hook_batch;
 pub mod movie_copy;
+pub mod obs_connection;
 pub mod obs_test;
 pub mod open_with;
 pub mod overview;

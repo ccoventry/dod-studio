@@ -45,7 +45,7 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
 }
 
 /// Render While Capturing (#861) renders a batch's takes only when the
-/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+/// setting is on, the batch is not AGR, and it is not a test's (#2113, #646).
 #[test]
 fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
     use native::patch::CaptureMode;
@@ -65,6 +65,12 @@ fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture(
         true,
         CaptureMode::DirectToVideo,
         "test_capture_20261217_100000"
+    ));
+    // The OBS capture test's clip (#646).
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::Obs,
+        "obs_test_20261217_100000_120fps"
     ));
 }
 
@@ -668,25 +674,6 @@ fn test_read_cfg_commands_preserves_whitespace_inside_quotes() {
         commands,
         vec!["mirv_movie_filename \"F:\\DICE  WSOD25\\02 Audio Video\\clip\""]
     );
-}
-
-#[test]
-fn the_clip_tally_counts_recorded_clips_across_demos() {
-    let mut clips = ClipTally::default();
-    clips.demo_loading(3);
-    clips.fast_forward_to(1, 3);
-    assert_eq!((clips.done, clips.through_current_demo), (0, 3));
-    clips.fast_forward_to(3, 3);
-    assert_eq!(clips.done, 2);
-
-    // The next demo: all three of the first are recorded.
-    clips.demo_loading(2);
-    assert_eq!((clips.done, clips.through_current_demo), (3, 5));
-    clips.fast_forward_to(2, 2);
-    assert_eq!(clips.done, 4);
-
-    clips.session_finished();
-    assert_eq!(clips.done, 5);
 }
 
 fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
@@ -1326,6 +1313,7 @@ fn manager_after_an_obs_batch() -> CaptureManager {
     let mut config = PatcherConfig::default();
     config.capture_mode = native::patch::CaptureMode::Obs;
     *lock_or_recover(&manager.last_config) = Some(config);
+    *lock_or_recover(&manager.saved_project) = Some("D:/p/last.dodstudio".into());
     manager
         .stop_cause
         .set(native::capture_engine::StopReason::Room {
@@ -1351,6 +1339,8 @@ fn a_claimed_batch_reads_as_preparing_with_no_config_before_any_await() {
         native::game_handoff::StartState::Preparing
     );
     assert!(lock_or_recover(&manager.last_config).is_none());
+    // Else the new batch would be marked in the last one's project.
+    assert!(lock_or_recover(&manager.saved_project).is_none());
     assert!(
         !manager
             .cancel_token

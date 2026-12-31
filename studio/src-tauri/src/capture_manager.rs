@@ -394,41 +394,6 @@ impl From<SerializedStreak> for CaptureStreak {
 
 // ── Managed state ──────────────────────────────────────────────────────────────
 
-/// How many of a capture batch's clips are recorded, from the engine's own
-/// console markers (#76). The progress bar used to count game sessions, and a
-/// chained batch is often a single session, so it sat at one end for the
-/// whole capture.
-#[derive(Debug, Default)]
-struct ClipTally {
-    /// Clips on every demo loaded so far, the current one included. This is
-    /// the "X of Y clips total" the notifications show.
-    through_current_demo: u32,
-    /// Clips recorded.
-    done: u32,
-}
-
-impl ClipTally {
-    /// A demo starts: every clip of the demos before it is recorded.
-    fn demo_loading(&mut self, clip_count: u32) {
-        self.done = self.through_current_demo;
-        self.through_current_demo += clip_count;
-    }
-
-    /// Clip `clip_idx` (1-based) of the current demo is next, so the ones
-    /// before it are recorded.
-    fn fast_forward_to(&mut self, clip_idx: u32, clip_count_this_demo: u32) {
-        let before_this_demo = self
-            .through_current_demo
-            .saturating_sub(clip_count_this_demo);
-        self.done = before_this_demo + clip_idx.saturating_sub(1);
-    }
-
-    /// The game session ended: every clip it loaded is recorded.
-    fn session_finished(&mut self) {
-        self.done = self.through_current_demo;
-    }
-}
-
 /// Tauri managed state for the capture subsystem.
 pub struct CaptureManager {
     /// Guards against duplicate batch launches.
@@ -443,6 +408,9 @@ pub struct CaptureManager {
     /// Recording blocks the most recent batch planned, used to verify takes
     /// against disk once the batch ends.
     pub last_manifest: Arc<Mutex<Option<CaptureManifest>>>,
+    /// The file the running batch's project was saved in since it started
+    /// (`batch_project.rs`). `None` from `claim_batch` until it is.
+    pub saved_project: Arc<Mutex<Option<String>>>,
     /// Whether the running batch's start has reached the game, for the
     /// close prompt (#545). Reset to `Preparing` when a batch starts.
     pub batch_start: Arc<native::game_handoff::BatchStart>,
@@ -456,6 +424,7 @@ impl CaptureManager {
             stop_cause: Arc::new(native::capture_engine::StopCause::default()),
             last_config: Arc::new(Mutex::new(None)),
             last_manifest: Arc::new(Mutex::new(None)),
+            saved_project: Arc::new(Mutex::new(None)),
             batch_start: Arc::new(native::game_handoff::BatchStart::default()),
         }
     }
@@ -1220,7 +1189,7 @@ fn finish_batch(
 
 /// Whether a batch renders its takes as they land (Render While Capturing,
 /// #861): the setting is `enabled`, the batch is not AGR, and it is not a
-/// Test Capture, whose take is never rendered or deleted (#2113).
+/// test's (#2113, #646), whose take is never rendered or deleted.
 fn renders_while_capturing(
     enabled: bool,
     mode: native::patch::CaptureMode,
@@ -1252,6 +1221,7 @@ fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
         .batch_start
         .set(native::game_handoff::StartState::Preparing);
     *lock_or_recover(&manager.last_config) = None;
+    *lock_or_recover(&manager.saved_project) = None;
     Ok(())
 }
 
@@ -1306,7 +1276,7 @@ pub async fn start_capture_batch_impl(
     // Render While Capturing (#861) renders each take as it lands. Only a
     // batch the hook runs can hold for space, and only deleted takes free
     // any, so only then may the planner route more than the drives hold now.
-    // A Test Capture's take is never rendered or deleted (#2113).
+    // A test's take is never rendered or deleted (#2113, #646).
     let render_while_capturing = renders_while_capturing(
         crate::capture_room_manager::enabled(&app_handle),
         patcher_config.capture_mode,
@@ -1358,6 +1328,7 @@ pub async fn start_capture_batch_impl(
     let stop_cause_arc = Arc::clone(&manager.stop_cause);
     let batch_start_arc = Arc::clone(&manager.batch_start);
     let manifest_arc = Arc::clone(&manager.last_manifest);
+    let saved_project = Arc::clone(&manager.saved_project);
     let hl_path = PathBuf::from(&patcher_config.game_path);
 
     let app_handle_clone = app_handle.clone();
@@ -1465,7 +1436,8 @@ pub async fn start_capture_batch_impl(
         ) {
             Ok(v) => v,
             Err(e) => {
-                // A build that failed part way may have made clip links (#1489).
+                // A build that failed part way may have made the batch's links
+                // (#1489, #2273).
                 drop(native::patch::TakeLinksGuard::new(&patcher_config));
                 log_markdown(&crate::messages::capture::build_batch_queue_failed(&e));
                 // The error toast's text; the log line above names the step.
@@ -1478,9 +1450,15 @@ pub async fn start_capture_batch_impl(
             }
         };
 
-        // The clips' own links (#1489) go however the batch ends, also when
-        // it ends before the game starts: the listener holds this from there.
+        // The clips' own links (#1489) and the capture links (#2273) go however
+        // the batch ends, also when it ends before the game starts: the
+        // listener holds this from there.
         let take_links = native::patch::TakeLinksGuard::new(&patcher_config);
+        // Likewise, so another Studio window leaves the batch to this one.
+        let batch_owner = crate::batch_owner::claim(
+            &crate::manifest_file::manifests_dir(),
+            &patcher_config.session_id,
+        );
 
         // Nothing to capture: an error, and no manifest for the next start
         // to check (#1888).
@@ -1500,6 +1478,9 @@ pub async fn start_capture_batch_impl(
         let map_demos = crate::map_builds_manager::map_demos(&patch_jobs);
 
         {
+            // Held from here, so a save of the project meanwhile finds either
+            // this manifest or none.
+            let mut slot = lock_or_recover(&manifest_arc);
             let manifest = CaptureManifest {
                 session_id: patcher_config.session_id.clone(),
                 blocks: patch_jobs
@@ -1512,7 +1493,11 @@ pub async fn start_capture_batch_impl(
                 streak_uids,
                 streak_sources,
                 one_alone,
-                project_path,
+                project_path: crate::batch_project::project_for_manifest(
+                    &patcher_config.session_id,
+                    &saved_project,
+                    project_path,
+                ),
                 settings: Some(native::hlcr::take_settings::CaptureSettings::from_config(
                     &patcher_config,
                     env!("CARGO_PKG_VERSION"),
@@ -1524,7 +1509,6 @@ pub async fn start_capture_batch_impl(
             // On disk as well (#19), so a batch that goes wrong leaves a record
             // behind after the process is gone. Rewritten with outcomes at the end.
             crate::manifest_file::write(&manifest, "planned", None);
-            let mut slot = lock_or_recover(&manifest_arc);
             *slot = Some(manifest);
         }
 
@@ -1629,11 +1613,16 @@ pub async fn start_capture_batch_impl(
             "capture_batch_planned",
             batch_plan.event(&patcher_config.session_id, runtime_batch.is_some()),
         );
-        // What each clip records, in batch order, for the time left (#643).
-        let clip_frames: Vec<i64> = patch_jobs
+        // What each clip records, for each of those demos (`clip_tally`).
+        let clip_frames: Vec<Vec<i64>> = patch_jobs
             .iter()
-            .flat_map(|j| j.blocks.iter())
-            .map(|b| i64::from(b.record_stop_tick) - i64::from(b.record_start_tick))
+            .filter(|j| !j.blocks.is_empty())
+            .map(|j| {
+                j.blocks
+                    .iter()
+                    .map(|b| i64::from(b.record_stop_tick) - i64::from(b.record_start_tick))
+                    .collect()
+            })
             .collect();
         // Render While Capturing (#861): follows the batch clip by clip.
         let capture_room = render_while_capturing.then(|| {
@@ -1667,6 +1656,14 @@ pub async fn start_capture_batch_impl(
             .unwrap_or_default();
         // Every way out before the engine starts ends it too.
         let mut room_guard = RoomGuard(capture_room.clone());
+        // Dropped before each end below, while the running flag is up: the
+        // next batch's demos get the same names.
+        let prepared_demos = native::patch::prepared_demos::PreparedDemos::new(
+            runtime_batch
+                .as_ref()
+                .map(|batch| batch.source_copies.clone())
+                .unwrap_or_default(),
+        );
         // The hook plays the original demos: nothing to patch or copy.
         let mut patch_jobs = if runtime_batch.is_some() {
             Vec::new()
@@ -1739,6 +1736,7 @@ pub async fn start_capture_batch_impl(
                 let in_flight = &in_flight;
                 let first_error = &first_error;
                 let patch_jobs = &patch_jobs;
+                let prepared_demos = &prepared_demos;
                 let patcher_config = &patcher_config;
                 let cancel_token_arc = &cancel_token_arc;
                 let progress = &progress;
@@ -1754,6 +1752,7 @@ pub async fn start_capture_batch_impl(
                         }
                         let job = &patch_jobs[idx];
                         in_flight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        prepared_demos.writing(&job.output_demo);
                         // Each stage change, and each percent written (throttled
                         // across the batch), updates the one status line.
                         let result = StreamPatcher::new(&job.source_demo, &job.output_demo)
@@ -1784,9 +1783,7 @@ pub async fn start_capture_batch_impl(
                             }
                             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                                 // Either a real user Cancel, or fallout from a
-                                // peer job's failure just below -- either way
-                                // this job's own output is incomplete.
-                                let _ = std::fs::remove_file(&job.output_demo);
+                                // peer job's failure just below.
                                 break;
                             }
                             Err(e) => {
@@ -1819,6 +1816,7 @@ pub async fn start_capture_batch_impl(
                 &source_demo,
                 &e,
             ));
+            drop(prepared_demos);
             return end_before_game(
                 &app_handle_clone,
                 &is_running_arc,
@@ -1830,6 +1828,7 @@ pub async fn start_capture_batch_impl(
             );
         }
         if was_cancelled {
+            drop(prepared_demos);
             return end_before_game(
                 &app_handle_clone,
                 &is_running_arc,
@@ -1843,6 +1842,7 @@ pub async fn start_capture_batch_impl(
         let capture_jobs = match copies.capture_jobs(patch_jobs) {
             Ok(jobs) => jobs,
             Err(end) => {
+                drop(prepared_demos);
                 return end_before_game(
                     &app_handle_clone,
                     &is_running_arc,
@@ -1888,13 +1888,14 @@ pub async fn start_capture_batch_impl(
             // it ends (#207, #1549).
             let _copy_pins = copies.pins;
             let _take_links = take_links;
+            let _batch_owner = batch_owner;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // `through_current_demo` counts clips through and including the
                 // current demo -- updated once per DemoLoading (never per
                 // FastForwardToClip), so every fast-forward-to-clip notification
                 // within a demo reports the same "X of Y clips total" the
                 // demo-loading toast itself would have shown. See issue #98.
-                let mut clips = ClipTally::default();
+                let mut clips = crate::clip_tally::ClipTally::new(&clip_frames);
                 // Clip recordings, for a Cancel (#1081).
                 let mut records = Records::default();
                 // The game went away by itself before the batch's end.
@@ -1909,13 +1910,10 @@ pub async fn start_capture_batch_impl(
                         .cloned()
                         .unwrap_or_default()
                 };
-                // Time left (#643): from when the engine starts, priced by
-                // the clips done so far.
-                let eta = crate::batch_eta::BatchEta::new(clip_frames);
+                // When the engine started, for the time left (#643).
                 let mut started: Option<std::time::Instant> = None;
-                let seconds_left = |started: Option<std::time::Instant>, done: u32| {
-                    let elapsed = started?.elapsed().as_secs_f64();
-                    eta.seconds_left(done, elapsed)
+                let secs = |started: Option<std::time::Instant>| {
+                    started.map_or(0.0, |s| s.elapsed().as_secs_f64())
                 };
                 // Every line from here on counts clips (#952): the bar is one
                 // bar for the whole batch, and the frontend places these on
@@ -1963,7 +1961,7 @@ pub async fn start_capture_batch_impl(
                             clips.session_finished();
                         }
                         EngineEvent::DemoLoading(job_idx, total, clip_count) => {
-                            clips.demo_loading(clip_count);
+                            clips.demo_loading(job_idx, clip_count);
                             records.demo_started(job_idx);
                             crate::takes_recording::demo_started();
                             after_clip.demo_started(job_idx);
@@ -1972,7 +1970,7 @@ pub async fn start_capture_batch_impl(
                                 "loading",
                                 clips.done,
                                 crate::messages::loading_demo(&current_demo),
-                                seconds_left(started, clips.done),
+                                clips.seconds_left(secs(started)),
                             );
                             let _ = app_emitter.emit(
                                 "capture_demo_loading",
@@ -2002,7 +2000,7 @@ pub async fn start_capture_batch_impl(
                                         total_batch_clips,
                                         &current_demo,
                                     ),
-                                    seconds_left(started, clips.done),
+                                    clips.seconds_left(secs(started)),
                                 );
                             }
                             let _ = app_emitter.emit(
@@ -2035,11 +2033,12 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::ClipRecorded(tick) => {
                             size_watch.clip_recorded(&manifest_for_listener, records);
                             records.clip_stopped();
+                            let clip = after_clip.clip_recorded(tick);
+                            clips.clip_recorded(clip, secs(started));
                             crate::takes_recording::clip_stopped(room.is_some());
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
-                            let clip = after_clip.clip_recorded(tick);
                             let _ = app_emitter
                                 .emit("capture_clip_recorded", serde_json::json!({ "clip": clip }));
                         }
@@ -2096,6 +2095,9 @@ pub async fn start_capture_batch_impl(
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {
+                            if let Some(demo) = problem.demo {
+                                clips.demo_skipped(demo, secs(started));
+                            }
                             let payload = clip_evidence.note_skipped(&problem, &demo_names);
                             let _ = app_emitter.emit("capture_demo_skipped", payload);
                         }
@@ -2203,6 +2205,8 @@ pub async fn start_capture_batch_impl(
             }
         });
 
+        // The engine cleans the demos up from here.
+        prepared_demos.hand_over();
         // Delegate to the promoted library engine
         spawn_capture_engine(
             capture_jobs,

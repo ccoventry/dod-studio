@@ -66,7 +66,8 @@ pub(crate) fn hook_dll_config(
 /// is refused before it claims the run or starts the game. Start Capture
 /// Batch, Test Capture and the OBS capture test all start here, and check it
 /// first through `capture_hook_dll_missing`; Watch in Game and Launch Preview
-/// refuse in their own plans, worded the same (`hook_dll_missing_for`).
+/// refuse in their own plans and Review highlights before it starts a game
+/// (`review_hook_dll_missing`), all worded the same (`hook_dll_missing_for`).
 fn require_hook_dll(config: &PatcherConfig) -> Result<(), String> {
     if config.goldsrc_hooks_dll().is_some() {
         return Ok(());
@@ -78,8 +79,9 @@ fn require_hook_dll(config: &PatcherConfig) -> Result<(), String> {
 
 /// The text for `config`'s hook DLL found nowhere, worded by `text` (the
 /// feature's own message, given the file, the folder and whether this is a
-/// build made from the source tree). Start Capture Batch, Watch in Game and
-/// Launch Preview all refuse a missing hook DLL through this.
+/// build made from the source tree). Start Capture Batch, Watch in Game,
+/// Launch Preview and Review highlights all refuse a missing hook DLL through
+/// this.
 pub(crate) fn hook_dll_missing_for(
     config: &PatcherConfig,
     text: impl Fn(String, String, bool) -> String,
@@ -141,11 +143,10 @@ pub fn first_banned_command_error(
     // shows no password's value (#1955).
     let shown = |command: &str| native::game_config::command_mask::masked(command).into_owned();
     if let Some(command) = too_long.first() {
-        return Some(format!(
-            "\"{}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
+        return Some(crate::messages::capture::command_too_long(
             shown(command),
             command.len(),
-            native::patch::MAX_CONSOLE_CMD_LEN
+            native::patch::MAX_CONSOLE_CMD_LEN,
         ));
     }
 
@@ -154,9 +155,9 @@ pub fn first_banned_command_error(
         &custom_texts,
     ));
     if let Some((cvar, command)) = banned.first() {
-        return Some(format!(
-            "\"{}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app.",
-            shown(command)
+        return Some(crate::messages::capture::command_not_allowed(
+            shown(command),
+            cvar,
         ));
     }
 
@@ -166,10 +167,7 @@ pub fn first_banned_command_error(
     // break that sizing rather than merely surprise.
     let scheduled_banned = native::game_config::cfg_scan::scheduled_banned_commands(&custom_texts);
     scheduled_banned.first().map(|(cvar, command)| {
-        format!(
-            "\"{}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead.",
-            shown(command)
-        )
+        crate::messages::capture::command_not_allowed_scheduled(shown(command), cvar)
     })
 }
 

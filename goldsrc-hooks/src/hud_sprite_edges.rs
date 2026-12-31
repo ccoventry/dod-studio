@@ -61,6 +61,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::hud_sprites::{HudIcon, Wrect};
+use crate::plural::plural;
 
 /// How many texels out from a showing texel its colour is bled: enough for
 /// the 4x sheet's level 2 (the 1:1 HUD's), whose texels average 4x4 of
@@ -477,7 +478,8 @@ pub fn describe_draws() -> String {
         return String::new();
     }
     format!(
-        "{draws} blended draw(s), the HUD's alpha test before them {:#06x} {}",
+        "{draws} blended {}, the HUD's alpha test before them {:#06x} {}",
+        plural(draws, "draw", "draws"),
         SEEN_ALPHA_FUNC.load(Ordering::Relaxed),
         f32::from_bits(SEEN_ALPHA_REF.load(Ordering::Relaxed))
     )

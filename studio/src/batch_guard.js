@@ -11,10 +11,9 @@
 // clear mid-batch. An open from Explorer or a batch offer never passes through
 // a control: project_session.js asks refuseDuringBatch() as well.
 //
-// `capture_status` is what marks a batch running, not isCaptureRunning(): that
-// flag drops on Cancel, while the takes are still being checked. The guard lets
-// go at the last report, and the marks follow on the very next event: a gap of
-// milliseconds it doesn't cover.
+// `capture_status` is what marks a batch running. The guard lets go at the last
+// report, and the marks follow on the very next event: a gap of milliseconds it
+// doesn't cover.
 
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { logFrontendEvent } from './ipc_bridge.js';

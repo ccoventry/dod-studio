@@ -42,7 +42,12 @@ pub(super) fn demo_end(label: &str) -> Option<DemoEnd> {
 
 /// The hook's news about a demo's data (`goldsrc-hooks`' `demo_damage.rs`) and
 /// how the kill feed draws (`deathmsg/layout_report.rs`).
-const SIDE_NEWS: [&str; 3] = ["DEMO_DAMAGED", "DEMO_ENTITY_LIMIT", "KILLFEED_LAYOUT"];
+const SIDE_NEWS: [&str; 4] = [
+    "DEMO_DAMAGED",
+    "DEMO_ENTITY_LIMIT",
+    "DEMO_FORCED_HLTV",
+    "KILLFEED_LAYOUT",
+];
 
 /// Whether `label` is the hook's news about the game, a demo, the kill feed
 /// or a review (`REVIEW` and its `REVIEW_` kin, `crate::review_queue`), or the

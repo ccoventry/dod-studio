@@ -46,6 +46,10 @@ pub const DEMO_DAMAGED_REASON: &str = "a demo is damaged and stopped playing par
 pub const DEMO_ENTITY_LIMIT_REASON: &str = "a demo stopped playing partway: it shows more objects \
     at once than this version of the game can hold, so the clips after that point weren't captured";
 
+/// A POV demo the game played as HLTV stopped (#2297); the file may be fine.
+pub const DEMO_FORCED_HLTV_REASON: &str = "a demo stopped playing partway: the game couldn't \
+    read the recording past that point, so the clips after it weren't captured";
+
 /// `line` is the game's own console line (`Host_EndGame: Bad demo length.`).
 pub fn demo_stopped_reason(line: &str) -> String {
     format!(
