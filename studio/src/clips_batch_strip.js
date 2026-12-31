@@ -5,6 +5,7 @@
 // batch in the bottom bar is moved in here while the page is open, and shown where the
 // strip doesn't say it already.
 
+import { finishAfterBatchInEffect } from './capture_in_effect.js';
 import { askForMissing } from './capture_needs.js';
 import { captureJust, isCaptureBusy } from './capture_pane.js';
 import { againLabel, captureWords, endWords, renderCounts, renderWords } from './clips_batch_words.js';
@@ -182,7 +183,7 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
       askForMissing({ mode: RUN.CAPTURE, label: againLabel(rows), run: () => captureJust(streaks) });
     };
     // A batch that ended early is not rendered by itself, whatever is set (finish_clips.js).
-    const waiting = batch?.kind && batch.kind !== 'completed' && find('#config-finish-clips').value === 'finish'
+    const waiting = batch?.kind && batch.kind !== 'completed' && finishAfterBatchInEffect()
       ? clipsOf(batch.rows?.filter((row) => row.captured) ?? []).filter((clip) => source.viewOf(clip).renderable) : [];
     const takes = new Map((waiting.length ? waiting : failed).map(source.viewOf).map(({ take }) => [take?.key, take]));
     takes.delete(undefined);

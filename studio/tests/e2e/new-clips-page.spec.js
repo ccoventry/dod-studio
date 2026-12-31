@@ -390,6 +390,18 @@ test('after a scan, takes of other clips start only when asked for', async ({ pa
   await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
 });
 
+test('the button goes by the open project\'s own finish step, and a pick changes it there too', async ({ page }) => {
+  const project = { ...JSON.parse(makeProject()), schema: 3, settings: { picture: { finished: { enabled: true } } } };
+  await bootClips(page, { project: JSON.stringify(project) });
+  const inConfiguration = page.locator('#config-finish-clips');
+  await expect(inConfiguration).toHaveValue('off');
+  await expect(run(page)).toHaveText('Capture and render1');
+  await page.getByRole('button', { name: 'What the button does' }).click();
+  await page.locator('.clips-run-choice').filter({ hasText: 'Render them later' }).click();
+  await expect(run(page)).toHaveText('Capture1');
+  await expect(inConfiguration).toHaveValue('off');
+});
+
 /** Finishes batches with H.264, and ends one that captured Garand while an old take waits
  *  in the render list, whose rows are `window.__list` from here on. */
 async function finishWaits(page) {

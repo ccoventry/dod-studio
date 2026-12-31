@@ -43,6 +43,14 @@ pub(crate) fn read_file(path: &Path) -> Loaded {
     ))
 }
 
+/// A new PC's settings, for a missing file.
+pub(crate) fn fresh_install() -> AppSettings {
+    AppSettings {
+        snapshot_waits_for_project: true,
+        ..AppSettings::default()
+    }
+}
+
 /// What stands in for saved settings that can't be read: a fresh install's,
 /// except what only a truly fresh install starts with: "Finish clips
 /// automatically" (#440), BT.709 render colours (#2128) and Setup's question
@@ -58,9 +66,13 @@ pub(crate) fn defaults_for_existing_install() -> AppSettings {
 }
 
 /// [`defaults_for_existing_install`] for a file that exists but couldn't be
-/// read at all: the toast at start-up says so.
+/// read at all: the toast at start-up says so. Once saved they read back as
+/// anyone's, so what older projects start from waits as on a new PC (#1085).
 pub(crate) fn fresh_after_unreadable() -> AppSettings {
-    let mut settings = defaults_for_existing_install();
+    let mut settings = AppSettings {
+        snapshot_waits_for_project: true,
+        ..defaults_for_existing_install()
+    };
     settings.kept.mark_reset();
     settings
 }

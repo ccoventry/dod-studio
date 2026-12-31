@@ -42,6 +42,15 @@ describe('where a message says a setting is', () => {
     expect(placesNow(text)).toBe(text);
   });
 
+  it("names Configuration as Settings in the message after an older project's first save (#1085)", () => {
+    const saved = { clips: 1, takesFound: 1, takesNotFound: 0, settingsCopied: true };
+    const texts = [{ ...saved, snapshotDay: 'December 1, 2026' }, saved].map((one) => STRINGS.PROJECT_FILE.updatedToast(one, 'a.bak'));
+    expect(texts.every((text) => text.includes('Configuration'))).toBe(true);
+    look(true);
+    expect(texts.map(placesNow).filter((text) => text.includes('Configuration'))).toEqual([]);
+    expect(placesNow(texts[0])).toContain('the ones Settings had on December 1, 2026');
+  });
+
   it('leaves no text naming a place that the new look lacks', () => {
     look(true);
     const texts = [];

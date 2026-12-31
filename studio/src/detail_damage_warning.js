@@ -34,16 +34,18 @@ import { repairableStatus } from './repair_status.js';
 import { damagedRepairHint, repairJobFor } from './queue_repair_hint.js';
 import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
 import { numberField } from './number_field.js';
+import { stopTrailInEffect } from './capture_in_effect.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { splitStatus } from './split_status.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
 
-/** The Configuration tab's Stop Trail and Post-roll, read the way a capture
- *  batch reads them (capture_pane.js batchSettingsPayload). */
+/** Stop Trail and Post-roll, read the way a capture batch reads them
+ *  (capture_pane.js batchSettingsPayload): the open project's own Stop Trail
+ *  over Configuration's (#1085). */
 function configuredTail() {
-  return captureTail(numberField('#config-record-stop-trail', 5.0), numberField('#config-post-roll', 1.0));
+  return captureTail(stopTrailInEffect(), numberField('#config-post-roll', 1.0));
 }
 
 /** Sets `el`'s text when it differs: the warning is a live region, which a

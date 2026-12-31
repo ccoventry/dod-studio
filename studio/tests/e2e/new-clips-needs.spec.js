@@ -1,7 +1,7 @@
 // The new look's Clips page asking for what a capture or a render still lacks, as its
 // button is pressed (capture_needs.js, #1599). The real app shell with a project open.
 import { test, expect } from './fixtures.js';
-import { bootClips, openMenu } from './new-clips-page-data.js';
+import { bootClips, makeProject, openMenu } from './new-clips-page-data.js';
 import { endBatch, goTo, startBatch } from './new-clips-batch-data.js';
 
 const run = (page) => page.locator('.clips-run-btn');
@@ -113,4 +113,28 @@ test('rendering what a stopped batch captured asks for the clip folder too', asy
   await page.locator('.clips-strip').getByRole('button', { name: 'Render the 2 captured' }).click();
   await expect(dialog(page).getByRole('button', { name: 'Render 2 clips' })).toBeDisabled();
   expect(await calls(page, 'queue_render_batch')).toEqual([]);
+});
+
+/** A project with folders of its own on this PC, Configuration having none (#1085). */
+function bootOwnFolders(page) {
+  const folders = { 'this-pc': { destinations: ['F:/own captures'], exports: ['F:/own clips'] } };
+  const project = JSON.stringify({ ...JSON.parse(makeProject()), schema: 3, settings: { folders } });
+  return bootClips(page, { project, settings: { pc_id: 'this-pc', target_drives: [] }, exportDir: '' });
+}
+
+test("a capture asks for no folder when the open project has its own", async ({ page }) => {
+  await bootOwnFolders(page);
+  await expect(run(page)).toHaveAttribute('aria-disabled', 'false');
+  await expect(run(page)).not.toHaveAttribute('title', /Studio asks/);
+  await run(page).click();
+  await expect.poll(async () => (await calls(page, 'start_capture_batch')).length).toBe(1);
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("a render asks for no folder when the open project has its own", async ({ page }) => {
+  await bootOwnFolders(page);
+  await page.locator('.clip-item').filter({ hasText: 'Through the window' }).locator('.clip-action').click();
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
+  expect((await calls(page, 'queue_render_batch'))[0].payload.export_directories).toEqual(['F:/own clips']);
+  await expect(dialog(page)).toHaveCount(0);
 });

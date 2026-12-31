@@ -2,8 +2,8 @@
 // The new look's Clips page's one main button and the menu that says what it does.
 // Capture presses today's Start Capture Batch, which decides whether it can run and says
 // why not. Whether the clips are then rendered is today's setting "When a batch finishes",
-// so the two can't disagree. Render is this page's: it renders the ticked clips that are
-// captured already.
+// the open project's own (#1085), so the two can't disagree. Render is this page's: it
+// renders the ticked clips that are captured already.
 
 import { askForMissing, asksFor, missingFor, refreshMissing } from './capture_needs.js';
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
@@ -11,6 +11,8 @@ import { isCaptureBusy } from './capture_pane.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
+import { finishAfterBatchInEffect } from './capture_in_effect.js';
+import { onSettingsInEffectChange, setOpenProjectSetting } from './project_settings.js';
 import { STRINGS } from './strings.js';
 import { placesNow } from './place_names.js';
 import { onSetupRead } from './setup_shared.js';
@@ -33,6 +35,13 @@ function choose(selector, property, value) {
   if (control[property] === value) return;
   control[property] = value;
   control.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/** Sets "When a batch finishes", in the open project too when Configuration already shows
+ *  `on` and only the project differs. */
+function chooseFinish(on) {
+  choose(FINISH, 'value', on ? 'finish' : 'off');
+  setOpenProjectSetting('finish_clips_after_batch', on);
 }
 
 /**
@@ -79,13 +88,13 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   parent.append(holder);
 
   const toRender = () => getTicked().map(viewOf).filter((view) => view.renderable).map((view) => view.take);
-  const rendersAfter = () => find(FINISH).value === 'finish' || find(WHILE_CAPTURING).checked;
+  const rendersAfter = () => finishAfterBatchInEffect() || find(WHILE_CAPTURING).checked;
 
   function pick(mode) {
     renderOnly = mode === RUN.RENDER;
-    if (mode === RUN.CAPTURE_AND_RENDER) choose(FINISH, 'value', 'finish');
+    if (mode === RUN.CAPTURE_AND_RENDER) chooseFinish(true);
     if (mode === RUN.CAPTURE) {
-      choose(FINISH, 'value', 'off');
+      chooseFinish(false);
       choose(WHILE_CAPTURING, 'checked', false);
     }
     refresh();
@@ -169,7 +178,8 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   document.addEventListener('pointerdown', outside, true);
   holder.addEventListener('focusout', (e) => { if (e.relatedTarget && !holder.contains(e.relatedTarget)) open(false); });
   const stopSetup = onSetupRead(refresh);
-  undo.push(() => {
+  // A project opened, or an edit in Settings reached the open one.
+  undo.push(onSettingsInEffectChange(refresh), () => {
     stopSetup();
     observer.disconnect();
     settings.forEach((control) => control.removeEventListener('change', refresh));

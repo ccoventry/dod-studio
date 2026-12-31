@@ -182,6 +182,25 @@ describe('holdsForRoom', () => {
   });
 });
 
+describe('rendersMakeRoom', () => {
+  it("decides from the mode it is given (the batch's), not Configuration's field (#1085)", async () => {
+    const { rendersMakeRoom, setRenderWhileCapturing } = await import('./render_while_capturing.js');
+    const { setTakeCleanupSetting } = await import('./take_cleanup.js');
+    const fields = { '#config-capture-mode': { value: 'obs' }, '#config-hook-runs-batch': { checked: true } };
+    globalThis.document = { querySelector: (s) => fields[s] || null };
+    try {
+      setTakeCleanupSetting('delete', false);
+      setRenderWhileCapturing(true, 1);
+      expect(rendersMakeRoom('agr')).toBe(false);
+      expect(rendersMakeRoom('frame_sequence')).toBe(true);
+    } finally {
+      setTakeCleanupSetting('keep', false);
+      setRenderWhileCapturing(false, 1);
+      delete globalThis.document;
+    }
+  });
+});
+
 describe('showClipRenderFailure', () => {
   const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
   const emptied = 'Clear Queue emptied the list before the batch started. Scan for Takes to queue the takes again.';

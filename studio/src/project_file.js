@@ -29,7 +29,7 @@ const FILE_VERSION = '0.12.0';
  *  (unknownKeysOf), so no older schema-2 build loses it. */
 const KNOWN_KEYS = new Set([
   'version', 'schema', 'saveNeeds', 'scanPaths', 'demos', 'takeIndex', 'takeCaptures',
-  'takeRenders', 'teams', 'review', 'mode', 'demoGroups', 'keptCopies',
+  'takeRenders', 'teams', 'review', 'mode', 'demoGroups', 'keptCopies', 'settings',
 ]);
 
 /** Keys older builds wrote and this one drops on purpose: those paths are this

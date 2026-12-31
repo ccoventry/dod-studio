@@ -31,7 +31,9 @@ import { downloadJobId } from './download_progress.js';
 // The order the build runs types in (quickest first), as build_all.py's TYPES.
 const BUILD_TYPES = ['sky', 'decals', 'sprites', 'models', 'detail', 'world'];
 
-export function initHdPane() {
+/** Wires the HD page. `getInitCommands()` gives the Initial Commands in effect
+ *  (null: the saved ones), which have the last word on `gl_max_size`. */
+export function initHdPane({ getInitCommands = () => null } = {}) {
   const statusText = document.querySelector('#hd-status-text');
   const statusHead = document.querySelector('#hd-status-head');
   const statusBody = document.querySelector('#hd-status-body');
@@ -484,7 +486,7 @@ export function initHdPane() {
   async function refreshNow() {
     let status;
     try {
-      status = await hdStatus(gamePath());
+      status = await hdStatus(gamePath(), getInitCommands());
     } catch (err) {
       statusText.textContent = placesNow(String(err));
       statusHead.replaceChildren();

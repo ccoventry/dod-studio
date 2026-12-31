@@ -155,6 +155,7 @@ const PROJECT_LOG_LINES = [
   ['projectEdlNotWrittenLine', (n) => ['missing', n, 'all', 5], '[project] VEGAS export (all) wrote no EDL: none of the 1 video found, 5 ms', '[project] VEGAS export (all) wrote no EDL: none of the 2 videos found, 5 ms'],
   ['projectUpdatedLine', (n) => ['p.dodstudio', { clips: n, takesFound: n, takesNotFound: 0 }, 'b'], '[project] updated p.dodstudio: 1 clip, 1 take found, 0 not found, backup b', '[project] updated p.dodstudio: 2 clips, 2 takes found, 0 not found, backup b'],
   ['projectNewerLine', (n) => ['p.dodstudio', 9, n], '[project] p.dodstudio is format 9, newer than this build: keeping 1 unknown key', '[project] p.dodstudio is format 9, newer than this build: keeping 2 unknown keys'],
+  ['projectSettingsDifferLine', (n) => ['p.dodstudio', Array(n).fill('fps')], "[project] p.dodstudio sets 1 setting other than Configuration's, used for its captures: fps", "[project] p.dodstudio sets 2 settings other than Configuration's, used for its captures: fps, fps"],
 ];
 
 describe('catalog text with a count (#2302)', () => {

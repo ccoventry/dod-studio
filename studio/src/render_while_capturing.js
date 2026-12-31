@@ -151,11 +151,12 @@ function paint() {
 }
 
 /** `holdsForRoom` for the settings as they are: the box for what is done with a take
- *  shows "delete" already while that is still being asked about. */
-export function rendersMakeRoom() {
+ *  shows "delete" already while that is still being asked about. `captureMode` is the
+ *  batch's: the open project's (#1085), which capture_pane.js resolves. */
+export function rendersMakeRoom(captureMode) {
   return holdsForRoom({
     enabled,
-    captureMode: document.querySelector('#config-capture-mode')?.value,
+    captureMode,
     hookRunsBatch: document.querySelector('#config-hook-runs-batch')?.checked ?? true,
     takeChoice: getTakeCleanupSetting().take_after_finish,
   });

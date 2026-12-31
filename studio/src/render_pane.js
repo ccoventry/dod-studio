@@ -527,10 +527,12 @@ export function hasExportDir() {
   return (exportDirsSource?.() || []).some(Boolean);
 }
 
-/** Re-checks the Render tab's buttons, for a change made elsewhere (an export
- *  folder added or removed in Configuration). */
-export function refreshRenderButtons() {
+/** Redraws what the Render tab shows of the export folders, its buttons and
+ *  the free space, for a change made elsewhere: a folder added or removed in
+ *  Configuration, or a project with its own opened or closed (#1085). */
+export function refreshExportFolders() {
   syncSelectionControls();
+  if (exportDirsSource) refreshExportPoolFree(exportDirsSource);
 }
 
 /**
@@ -615,12 +617,6 @@ function initErrorLogModal() {
 // The newest free-space read: folders can change while an earlier one is
 // still out, and its answer is for a list that is gone.
 let poolFreeRead = 0;
-
-/** Reads Export Pool Free again, for a change made elsewhere (an export
- *  folder added, edited or removed in Configuration). */
-export function refreshExportPool() {
-  if (exportDirsSource) refreshExportPoolFree(exportDirsSource);
-}
 
 async function refreshExportPoolFree(getExportDirs) {
   const read = ++poolFreeRead;

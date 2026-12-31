@@ -15,6 +15,10 @@ describe('the Settings page', () => {
     expect(rows.map((r) => r.id).filter(Boolean).sort()).toEqual(Object.keys(S.ROWS).sort());
   });
 
+  it("doesn't say that a clip's settings are every project's: a saved project keeps its own (#1085)", () => {
+    expect(S.GROUPS.CLIPS).not.toContain('every project');
+  });
+
   it('gives every tab of Configuration but Players a section to go to', () => {
     const tabs = [...html.matchAll(/class="config-tab-btn[^"]*" data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(tabs.length).toBeGreaterThan(8);

@@ -10,9 +10,11 @@ import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import {
   checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan,
 } from './ipc_bridge.js';
+import { captureModeInEffect } from './capture_in_effect.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
+import { onSettingsInEffectChange } from './project_settings.js';
 import { runObsConnectionTest, startObsSetupWarnings } from './obs_connection_ui.js';
 import { isNewUiShown } from './new_ui_switch.js';
 import { themedConfirm } from './themed_confirm.js';
@@ -153,10 +155,11 @@ async function stopObsOrphan(directory) {
  *
  * Silent unless there is something to act on: OBS not running is the ordinary
  * answer at startup, and a recording that is not ours is not ours to stop.
+ *
+ * Asked whatever Configuration's capture mode is: a project captures with its
+ * own (#1085), and none is open yet to say the last batch used OBS.
  */
 export async function checkObsOrphanOnStartup() {
-  if (currentCaptureMode() !== 'obs') return;
-
   const report = await obsCheckOrphan(obsSettingsFromForm()).catch((err) => {
     console.error('OBS orphan check failed:', err);
     return null;
@@ -188,8 +191,9 @@ export function currentCaptureMode() {
 export function applyCaptureModeUI() {
   const mode = currentCaptureMode();
   const video = mode === 'direct_to_video';
-  const obs = mode === 'obs';
-  const agr = mode === 'agr';
+  // The open project may capture another way than Configuration says (#1085):
+  // a mode's own settings show while either uses it.
+  const modes = [mode, captureModeInEffect() ?? mode];
 
   // Kept in step rather than read: the backend still accepts `ffmpeg_capture`
   // from older payloads, and leaving it stale would make the two disagree for
@@ -210,20 +214,20 @@ export function applyCaptureModeUI() {
   // "will eventually" is not "does now", and showing it today would claim a
   // connection to OBS capture that does not exist yet.
   const codecGroup = document.querySelector('#capture-codec-group');
-  if (codecGroup) codecGroup.style.display = video ? '' : 'none';
+  if (codecGroup) codecGroup.style.display = modes.includes('direct_to_video') ? '' : 'none';
 
   // Capture FPS is non-real-time for the other two modes but meaningless for
   // OBS, which has its own separate OBS Capture FPS field below — showing
   // both invites setting the wrong one.
   const captureFpsGroup = document.querySelector('#capture-fps-group');
-  if (captureFpsGroup) captureFpsGroup.style.display = obs || agr ? 'none' : '';
+  if (captureFpsGroup) captureFpsGroup.style.display = modes.every((m) => m === 'obs' || m === 'agr') ? 'none' : '';
 
   // AGR mode records no video, so Capture FPS gives way to its own rate, which
   // is required there (refreshLaunchGuard blocks Start while it is empty). The
   // placeholder is a hint ("e.g. 30"), not a value: the box stays empty and
   // saves 0, so the settings never hold a number the user did not type.
   const agrFpsGroup = document.querySelector('#agr-fps-group');
-  if (agrFpsGroup) agrFpsGroup.style.display = agr ? '' : 'none';
+  if (agrFpsGroup) agrFpsGroup.style.display = modes.includes('agr') ? '' : 'none';
   const agrFpsInput = document.querySelector('#config-agr-fps');
   if (agrFpsInput) agrFpsInput.placeholder = STRINGS.CAPTURE_CONFIG.AGR_FPS_PLACEHOLDER;
 
@@ -231,7 +235,7 @@ export function applyCaptureModeUI() {
   // because showing a dead connection form in frame-sequence mode would
   // suggest OBS is involved when it is not.
   const obsGroup = document.querySelector('#obs-settings-group');
-  if (obsGroup) obsGroup.style.display = obs ? '' : 'none';
+  if (obsGroup) obsGroup.style.display = modes.includes('obs') ? '' : 'none';
 }
 
 // ── HLAE's own FFmpeg ─────────────────────────────────────────────────────────
@@ -445,6 +449,7 @@ export function initConfigWiring({ persistAppSettings }) {
       // launches/retries OBS itself) right before it matters.
     });
   applyCaptureModeUI();
+  onSettingsInEffectChange(applyCaptureModeUI);
 
   document.querySelector('#obs-test-btn')?.addEventListener('click', () => runObsConnectionTest());
   startObsSetupWarnings();

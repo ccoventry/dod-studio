@@ -92,9 +92,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // makes as it starts. Raised to 2160 by #2365: each history entry says
     // whether it can be the take's own render, and only such a one stages the
     // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
-    // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
+    // Raised to 2232 by #1085: each row's export folders, its project's own, as
+    // they are queued and as the batch moves them (the rules are in
+    // render_export_dirs.rs and project_folders.rs).
+    // Raised to 2248 by #2128: "Colours" is handed to each render as it starts,
     // beside "Resumable renders" (its value is kept in render_live_colours.rs).
-    ("studio/src-tauri/src/render_manager.rs", 2170),
+    ("studio/src-tauri/src/render_manager.rs", 2248),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -120,10 +123,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
     // to Setup's question and its flag (#2464), two more. Raised to 918 by the
-    // look for a newer HLAE (#1492), one more.
-    // Raised to 927 by #2128: the render colours setting, its fresh default and
-    // the one an existing install keeps.
-    ("studio/src-tauri/src/settings_manager.rs", 927),
+    // look for a newer HLAE (#1492), one more. Raised to 927 by #2128: the
+    // render colours setting, its fresh default and the one an existing install
+    // keeps. Raised to 946 by #1085: the PC id and the flag that a new PC's
+    // settings snapshot waits, two more, and the kept PC id read at start
+    // (`pc_id.rs`).
+    ("studio/src-tauri/src/settings_manager.rs", 946),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still

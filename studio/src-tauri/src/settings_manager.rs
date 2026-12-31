@@ -367,6 +367,19 @@ pub struct AppSettings {
     /// goes missing later opens the window again.
     #[serde(default)]
     pub setup_dismissed: bool,
+    /// This PC's id (#1085): a project keeps its folders under it, so a
+    /// project opened on another PC uses that PC's. Made by the frontend
+    /// (project_settings.js) the first time a PC has none, and kept in a
+    /// file of its own too, which wins over this field (`pc_id.rs`, #1530).
+    #[serde(default)]
+    pub pc_id: String,
+    /// This PC started with no settings file, or one that couldn't be read
+    /// (#1820), so what older projects start
+    /// from (`project_settings_snapshot.rs`) waits for the first of them to
+    /// open: at the first starts Configuration holds a new install's
+    /// defaults. The frontend doesn't carry it; `save_settings` does.
+    #[serde(default)]
+    pub snapshot_waits_for_project: bool,
     /// What Studio is used for, Setup's first question in the new look
     /// (`studio/src/setup_use.js`): "" until it is answered, which only a
     /// fresh install is. A file from before it reads as "capture": someone
@@ -729,6 +742,8 @@ impl Default for AppSettings {
             demo_rename_lowercase: false,
             audit_look_in_zips: false,
             setup_dismissed: false,
+            pc_id: String::new(),
+            snapshot_waits_for_project: false,
             setup_use: String::new(),
             setup_closed: false,
             pinned_folders_reviewed: false,
@@ -780,7 +795,7 @@ impl AppSettings {
         let path = settings_path();
         use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
         let mut settings = match read_file(&path) {
-            Loaded::Missing => return Self::default(),
+            Loaded::Missing => return crate::settings_load::fresh_install(),
             Loaded::Unreadable(line) => {
                 native::log_markdown(&line);
                 return fresh_after_unreadable();
@@ -849,7 +864,9 @@ pub struct SettingsManager {
 
 impl SettingsManager {
     pub fn new() -> Self {
-        let settings = AppSettings::load_or_default();
+        let mut settings = AppSettings::load_or_default();
+        settings.pc_id =
+            crate::pc_id::keep_in(&native::shared::paths::get_appdata_dir(), &settings.pc_id);
         apply_game_folder(&settings);
         apply_windows_drive_keep_free(&settings);
         // At start too, so the hook's copy follows a settings.json edited or

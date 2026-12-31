@@ -8,7 +8,7 @@ export const SETTINGS_PAGE_STRINGS = {
     NAV_LABEL: 'Settings sections',
     GROUPS: {
       PC: 'This PC',
-      CLIPS: 'Your clips, in every project',
+      CLIPS: 'Your clips',
       REST: 'Rarely needed',
     },
     // Each section's title and the line beside it.

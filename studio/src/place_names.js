@@ -98,6 +98,7 @@ function inNewLook(text) {
   return NAMED.reduce((out, pattern) => out.replace(pattern, placed), text)
     .replace(SETTING, (_, tab) => `Settings, ${PLACES[tab](text)} → `)
     .replace(/\bon the Configuration page\b|\bin Configuration\b/g, 'in Settings')
+    .replace(/\b(the ones|copied from) Configuration\b/g, '$1 Settings')
     .replace('(Configuration)', '(Settings)')
     .replace(`> ${HOOKS_DLL}`, `> ${ROWS.hookDll.label}`)
     .replace("Output Format's own", `${SECTIONS.picture.title}'s own`)

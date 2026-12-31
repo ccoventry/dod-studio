@@ -15,6 +15,7 @@ import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, apply
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
+import { withProjectLaunchSize } from './project_settings.js';
 import { showToast } from './toast.js';
 import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
@@ -289,7 +290,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       const stopCopyStatus = await watchReviewCopies();
       let started;
       try {
-        started = await startHighlightReview(highlights, gap, startFrom);
+        // The open project's window size, when it sets one (#1085).
+        started = await startHighlightReview(highlights, gap, startFrom, withProjectLaunchSize(null));
       } finally {
         stopCopyStatus();
       }

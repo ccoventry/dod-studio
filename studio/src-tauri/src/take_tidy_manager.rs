@@ -8,9 +8,9 @@
 //! only Studio knows: the Destinations folders (never removed), and whether a
 //! capture batch may still write into a folder.
 
-use crate::settings_manager::SettingsManager;
+use crate::project_folders::known_capture_dirs;
 use crate::take_delete_manager::{
-    a_capture_may_be_running, capture_dirs, captures_into, planned_take_folders, session_in_use,
+    a_capture_may_be_running, captures_into, planned_take_folders, session_in_use,
 };
 use native::hlcr::take_record::block_folder_of;
 use native::hlcr::take_tidy::{TidyError, TidyRun, find_json_only_folders, tidy_folders};
@@ -129,10 +129,9 @@ static LOOK_CANCEL: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub async fn find_json_only_take_folders(
     app: AppHandle,
-    settings: tauri::State<'_, SettingsManager>,
     root: String,
 ) -> Result<FoundTakeFolders, String> {
-    let protected = capture_dirs(&settings);
+    let protected = known_capture_dirs(&app);
     LOOK_CANCEL.store(false, Ordering::Relaxed);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let capturing = a_capture_may_be_running(&app);
@@ -212,14 +211,13 @@ pub fn cancel_take_tidy_look() {
 #[tauri::command]
 pub async fn tidy_json_only_take_folders(
     app: AppHandle,
-    settings: tauri::State<'_, SettingsManager>,
     root: String,
     folders: Vec<String>,
 ) -> Result<TidyTakeFoldersResult, String> {
     if folders.is_empty() {
         return Err(msg::NOTHING_TO_TIDY.to_string());
     }
-    let protected = capture_dirs(&settings);
+    let protected = known_capture_dirs(&app);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         refuse_while_capturing(a_capture_may_be_running(&app))?;
         let started = Instant::now();
