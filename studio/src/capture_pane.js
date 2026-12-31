@@ -15,7 +15,7 @@ import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { placesNow } from './place_names.js';
 import { showBrokenPath } from './broken_path.js';
-import { requestProcessGuardedLaunch } from './detail_pane.js';
+import { requestProcessGuardedLaunch } from './guarded_launch.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
 import { refreshCfgWarnings, bannedCommandCount, batchSeeks, separateHudOn } from './cfg_warnings.js';
@@ -591,7 +591,7 @@ export function applyCommandsState(lists) {
 // ── Standalone Game Launch ───────────────────────────────────────────────────
 //
 // Boots HLAE against hl.exe with no demo loaded. Routes through the same
-// running-process guard as the per-demo preview launchers (detail_pane.js) —
+// running-process guard as the per-demo preview launchers (guarded_launch.js) —
 // on conflict, the intent is parked behind the shared Preview Detector modal
 // via `requestProcessGuardedLaunch` instead of duplicating that modal's
 // click listeners here.
@@ -633,7 +633,7 @@ async function initStandaloneLaunchButton() {
     }
 
     if (engineAlreadyRunning) {
-      requestProcessGuardedLaunch(performLaunch);
+      requestProcessGuardedLaunch(performLaunch, { button: btn });
       return;
     }
 
@@ -1450,7 +1450,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // Its window asks what to do and starts the batch itself; Start comes
         // back behind it in case the answer is no.
         precheck.stop(STRINGS.CAPTURE_PRECHECK.GAME_OPEN);
-        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true });
+        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true, button: startBtn });
         return;
       }
 

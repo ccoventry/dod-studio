@@ -18,6 +18,7 @@
 import { STRINGS } from './strings.js';
 import { getAppVersion, releaseHistory, logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { createPlainWindow } from './plain_window.js';
 import {
   parseReleaseNotes, inlineSpans, releaseVersion, releasesForChannel, updatedSince, bundledNotesOrNull,
 } from './release_notes_view.js';
@@ -124,6 +125,7 @@ function writeSeen(version) {
  */
 function createWhatsNew(deps) {
   const modal = document.querySelector('#whats-new-modal');
+  const view = modal && createPlainWindow(modal, document.querySelector('#whats-new-close-btn'));
   const S = STRINGS.WHATS_NEW;
   let history = null; // { releases, from_cache, error } once read this session
   let historyRead = false; // GitHub itself was asked this session
@@ -192,8 +194,8 @@ function createWhatsNew(deps) {
   }
 
   async function open() {
-    if (!modal) return;
-    modal.style.display = 'flex';
+    if (!view) return;
+    view.open();
     if (bundled === undefined) bundled = await deps.loadBundled();
     const online = deps.canReadGitHub();
     const fetchBtn = document.querySelector('#whats-new-fetch-btn');
@@ -244,17 +246,13 @@ export function startWhatsNew() {
     loadBundled: loadBundledNotes,
     loadHistory: releaseHistory,
   });
-  const modal = document.querySelector('#whats-new-modal');
-  for (const id of ['#whats-new-menu-btn', '#about-whats-new-btn']) {
-    document.querySelector(id)?.addEventListener('click', () => {
-      document.querySelector('#about-modal')?.style.setProperty('display', 'none');
-      whatsNew.open();
-    });
-  }
-  document.querySelector('#whats-new-fetch-btn')?.addEventListener('click', () => whatsNew.fetchFromGitHub());
-  document.querySelector('#whats-new-close-btn')?.addEventListener('click', () => {
-    if (modal) modal.style.display = 'none';
+  document.querySelector('#whats-new-menu-btn')?.addEventListener('click', () => whatsNew.open());
+  document.querySelector('#about-whats-new-btn')?.addEventListener('click', () => {
+    // About gives the focus back first, so closing What's new does the same.
+    document.querySelector('#about-modal-close-btn')?.click();
+    whatsNew.open();
   });
+  document.querySelector('#whats-new-fetch-btn')?.addEventListener('click', () => whatsNew.fetchFromGitHub());
   whatsNew.announceIfUpdated();
   return whatsNew;
 }

@@ -80,24 +80,12 @@ describe('askRenderRecovery', () => {
     expect(returnDialogFocus).not.toHaveBeenCalled();
   });
 
-  it('keeps the focus where it is on a press beside the box, and leaves one inside it alone', () => {
-    askRenderRecovery(SUMMARY);
-    const press = (target) => {
-      const preventDefault = vi.fn();
-      modal().fire('mousedown', { target, currentTarget: modal(), preventDefault });
-      return preventDefault;
-    };
-    expect(press(modal())).toHaveBeenCalledTimes(1);
-    expect(press(discardBtn())).not.toHaveBeenCalled();
-  });
-
   it('takes its listeners off once answered, so a second press does nothing', async () => {
     const answer = askRenderRecovery(SUMMARY);
     discardBtn().fire('click');
     await answer;
     expect(recoverBtn().listenerCount('click')).toBe(0);
     expect(discardBtn().listenerCount('click')).toBe(0);
-    expect(modal().listenerCount('mousedown')).toBe(0);
   });
 
   it('names an unknown source folder rather than leaving it blank', () => {

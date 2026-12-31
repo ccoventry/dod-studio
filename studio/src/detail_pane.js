@@ -1,9 +1,10 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
-import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
+import { launchDemoPreview, checkEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { isRefusedPreview } from './preview_error.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
+import { requestProcessGuardedLaunch, startGuardedLaunch } from './guarded_launch.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { isSkipped, setCuration } from './take_index.js';
 import { STRINGS } from './strings.js';
@@ -24,6 +25,8 @@ import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberS
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
+import { redrawKeepingFocus } from './redraw_focus.js';
+import { afterMove } from './press_wait.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
@@ -104,59 +107,6 @@ export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getPro
     : null;
 }
 
-// ── Running Process Guard (Half-Life Preview Detector) ────────────────────────
-// launch_demo_preview launches HLAE; doing that while a prior hl.exe/hlae.exe
-// is still alive corrupts the new session. When checkEngineProcesses()
-// reports a conflict, the launch is parked here until the user resolves it
-// via the modal (Force Relaunch / Cancel) instead of proceeding blind.
-//
-// `pendingLaunch.run` is a generic no-arg callback so this one shared modal
-// can park intents from other panes too (e.g. capture_pane.js's standalone
-// "Launch Game" button) without each caller needing its own
-// duplicate set of click listeners on the same modal buttons.
-let pendingLaunch = null;
-
-function showProcessDetectorModal() {
-  const modal = document.querySelector('#process-detector-modal');
-  if (modal) modal.style.display = 'flex';
-}
-
-function hideProcessDetectorModal() {
-  const modal = document.querySelector('#process-detector-modal');
-  if (modal) modal.style.display = 'none';
-}
-
-/** Parks a launch intent behind the Half-Life Preview Detector modal —
- *  `runFn` is invoked (no args) once the user picks "Force Relaunch" and any
- *  prior hl.exe/hlae.exe instance has been killed. Exported so other panes
- *  can reuse the same guarded-launch flow instead of duplicating it.
- *
- *  Pass `{ forBatch: true }` for a capture batch, which fails for a different
- *  reason. */
-export function requestProcessGuardedLaunch(runFn, options = {}) {
-  pendingLaunch = { run: runFn };
-  applyProcessModalCopy(options.forBatch === true);
-  showProcessDetectorModal();
-}
-
-// The modal is shared, so its wording has to match whichever intent parked the
-// launch. A preview corrupts a session quietly; a batch is refused outright by
-// the engine, and only after every demo has already been patched.
-function applyProcessModalCopy(forBatch) {
-  const parts = [
-    ['#process-modal-title', forBatch ? 'TITLE_BATCH' : 'TITLE'],
-    ['#process-modal-body', forBatch ? 'BODY_BATCH' : 'BODY'],
-  ];
-  for (const [selector, key] of parts) {
-    const el = document.querySelector(selector);
-    if (!el) continue;
-    // Both the attribute and the text: the text is what is on screen now, the
-    // attribute is what a later language switch re-reads.
-    el.dataset.str = `PROCESS_DETECTOR_MODAL.${key}`;
-    el.textContent = STRINGS.PROCESS_DETECTOR_MODAL[key];
-  }
-}
-
 /** Reflects current demo-load state onto the Launch Preview button —
  *  disabled only when there is no demo to act on at all, or while a preview
  *  starts (picking another demo comes here too, and must not let a second one
@@ -192,7 +142,7 @@ function selectAllVisibleStreaks() {
       changed.push(s);
     }
   }));
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   return changed;
 }
 
@@ -226,7 +176,7 @@ function deselectAllStreaks() {
       changed += 1;
     }
   }));
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   return changed;
 }
 
@@ -350,7 +300,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
       if (engineAlreadyRunning) {
         if (await sendPreviewToOpenGame(hlaePath, hlPath, highlights)) return;
-        requestProcessGuardedLaunch(() => performLaunchPreview(hlaePath, hlPath, highlights));
+        requestProcessGuardedLaunch(() => performLaunchPreview(hlaePath, hlPath, highlights), { button: btnLaunchPreview });
         return;
       }
 
@@ -359,36 +309,7 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  const processModalForceRelaunchBtn = document.querySelector('#process-modal-force-relaunch-btn');
-  if (processModalForceRelaunchBtn) {
-    processModalForceRelaunchBtn.addEventListener('click', async () => {
-      if (!pendingLaunch) {
-        hideProcessDetectorModal();
-        return;
-      }
-      const { run } = pendingLaunch;
-      processModalForceRelaunchBtn.disabled = true;
-      try {
-        await killEngineProcesses();
-      } catch {
-        // Already toasted by ipc_bridge.js.
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-      processModalForceRelaunchBtn.disabled = false;
-      pendingLaunch = null;
-      hideProcessDetectorModal();
-      await run();
-    });
-  }
-
-  const processModalCancelBtn = document.querySelector('#process-modal-cancel-btn');
-  if (processModalCancelBtn) {
-    processModalCancelBtn.addEventListener('click', () => {
-      pendingLaunch = null;
-      hideProcessDetectorModal();
-    });
-  }
-
+  startGuardedLaunch();
 });
 
 /**
@@ -460,9 +381,14 @@ function tell() {
   if (currentOnDirty) currentOnDirty();
 }
 
+/** Draws the open demo's list again; the keyboard keeps its place in it. */
+function redraw() {
+  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', () => renderDetailView(currentDemo, currentDemoIdx));
+}
+
 /** For a change to what the list shows: drawn again, then heard of. */
 function redrawAndTell() {
-  renderDetailView(currentDemo, currentDemoIdx);
+  redraw();
   tell();
 }
 
@@ -628,7 +554,7 @@ function drawDetailView(demo, selectedDemoIdx) {
       if (currentOnDirty) currentOnDirty();
     });
 
-    wireKillRange(card, streak, redrawAndTell);
+    wireKillRange(card, streak, () => afterMove(redrawAndTell));
 
     // "Use on both" (#1584), with the other copy as drawn: asking in the
     // click's own turn would get the lookups from before the change.
@@ -708,7 +634,7 @@ function playerFilter(demo) {
   select.value = players.some((p) => p.name === detailPlayer) ? detailPlayer : '';
   select.addEventListener('change', (e) => {
     detailPlayer = e.target.value || '';
-    renderDetailView(currentDemo, currentDemoIdx);
+    redraw();
   });
   return [label, select];
 }
