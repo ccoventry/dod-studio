@@ -713,7 +713,7 @@ pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so fre
 /// The batch stops before a clip because there is no room.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     format!(
-        "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips recorded so far are kept."
+        "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips captured so far are kept."
     )
 }
 

@@ -17,9 +17,9 @@ export const CAPTURE_NEEDS_STRINGS = {
     TITLE_CAPTURE: 'Before Studio can capture',
     TITLE_RENDER: 'Before Studio can render',
     ROWS: {
-      hlae: { label: 'HLAE', hint: 'The program that records the game. Pick its HLAE.exe.', button: 'Browse' },
-      captures: { label: 'Where captures go', hint: 'Recordings are large, so pick a drive with a lot of room.', button: 'Add a folder' },
-      renders: { label: 'Where finished clips go', hint: 'The videos Studio makes from the recordings.', button: 'Add a folder' },
+      hlae: { label: 'HLAE', hint: 'The program that captures the game. Pick its HLAE.exe.', button: 'Browse' },
+      captures: { label: 'Where captures go', hint: 'Captures are large, so pick a drive with a lot of room.', button: 'Add a folder' },
+      renders: { label: 'Where finished clips go', hint: 'The videos Studio makes from the captures.', button: 'Add a folder' },
     },
     CANCEL: 'Cancel',
     ONLY_CAPTURE: 'Only capture',

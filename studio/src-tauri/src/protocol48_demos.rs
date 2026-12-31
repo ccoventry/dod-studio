@@ -1,6 +1,6 @@
 //! Protocol-48 copies of protocol-47 demos (#1549), the Studio half: every
 //! path that starts a demo with the game's `viewdemo` (an in-place Launch
-//! Preview, a Seek Between Clips batch, a review) plays a converted copy of a
+//! Preview, a seeking batch, a review) plays a converted copy of a
 //! protocol-47 demo, since `viewdemo` refuses the original
 //! (`native::patch::protocol48_copies`). A protocol-48 demo plays itself.
 //! Patched batches need nothing: `StreamPatcher` converts as it copies. The
@@ -144,7 +144,7 @@ pub struct BatchCopies {
     pub pins: Pins,
 }
 
-/// The converted copies a Seek Between Clips batch of `jobs` plays from:
+/// The converted copies a seeking batch of `jobs` plays from:
 /// each demo's, or its trimmed copy's (`trimmed`, keyed by the original),
 /// when that is a protocol-47 demo. None when the hook DLL won't run the
 /// batch (`config` says patch, or names no hook DLL): a patched batch

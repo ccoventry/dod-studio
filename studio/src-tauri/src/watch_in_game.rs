@@ -197,8 +197,6 @@ pub fn watch_hook_dll_missing(
 fn plan(app: &tauri::AppHandle, payload: &CapturePayload) -> Result<Planned, String> {
     let mut config = crate::capture_manager::config_from_payload(payload);
     needs_hook_dll(&config)?;
-    // The hook plays the watch, whatever Seek Between Clips says.
-    config.hook_runs_batch = true;
     config.render_while_capturing = false;
     config.session_id = SESSION.to_string();
     let scratch = scratch_dir();
@@ -365,7 +363,6 @@ async fn start(
             let open = crate::game_process_manager::open_game_for_batch(
                 &planned.config,
                 native::patch::CaptureMode::DirectToVideo,
-                true,
             );
             Ok((planned, open))
         }))
