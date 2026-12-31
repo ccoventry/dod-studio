@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
+use super::super::client::ObsPreflight;
 use super::super::fake_obs::{FakeObs, Reply, serve_all};
 use super::super::take_folders::TakeFolders;
 use super::super::{ObsSession, provision};
@@ -23,7 +24,13 @@ struct State {
     collection: String,
     scenes: Vec<String>,
     scene: String,
+    /// OBS's own sound inputs, by their place in Settings > Audio.
+    own_sound: BTreeMap<&'static str, &'static str>,
     muted: BTreeSet<String>,
+    /// The inputs OBS won't mute, with its status code.
+    stays_heard: BTreeMap<&'static str, u16>,
+    /// OBS is gone right after it mutes an input, before it answers.
+    gone_after_mute: bool,
     recording: bool,
     /// The user closes OBS as this request comes: it and every later one get
     /// "not ready" while `closing`, until OBS is gone.
@@ -62,7 +69,10 @@ impl UsersObs {
             collection: "Untitled".into(),
             scenes: vec![LIVE.into(), "Break".into()],
             scene: LIVE.into(),
+            own_sound: BTreeMap::from([("desktop1", DESKTOP), ("mic1", MIC)]),
             muted: BTreeSet::new(),
+            stays_heard: BTreeMap::new(),
+            gone_after_mute: false,
             recording: false,
             closes_at: None,
             closing: false,
@@ -112,9 +122,13 @@ impl UsersObs {
     }
 
     fn start_batch(&self) -> Result<ObsSession, ObsError> {
+        self.start_batch_and_check().map(|(session, _)| session)
+    }
+
+    fn start_batch_and_check(&self) -> Result<(ObsSession, ObsPreflight), ObsError> {
         let folders = TakeFolders::by_demo(vec![vec![PathBuf::from("unused")]]);
         let cancel = Arc::new(AtomicBool::new(false));
-        ObsSession::start(&self.config(), folders, 1280, 720, 120, cancel).map(|(s, _)| s)
+        ObsSession::start(&self.config(), folders, 1280, 720, 120, cancel)
     }
 
     /// A batch's session, OBS set up for it.
@@ -122,7 +136,9 @@ impl UsersObs {
         let session = self.start_batch().expect("the batch starts");
         let now = self.now();
         assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
-        assert!(now.muted.contains(DESKTOP) && now.muted.contains(MIC));
+        for own in now.own_sound.values() {
+            assert!(now.muted.contains(*own), "{own} is muted");
+        }
         session
     }
 
@@ -158,7 +174,7 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
     }
     let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
     let input = text("inputName");
-    let is_users_input = input == DESKTOP || input == MIC;
+    let is_users_input = obs.own_sound.values().any(|own| *own == input);
     Some(match kind {
         "GetVersion" => Reply::ok(json!({
             "obsVersion": "30.0.0",
@@ -217,17 +233,30 @@ fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply
             Reply::ok(json!({}))
         }
         "SetCurrentProgramScene" => Reply::err("no such scene"),
+        "GetSpecialInputs" => {
+            let name = |place| (place, json!(obs.own_sound.get(place)));
+            let places = ["desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4"];
+            Reply::ok(places.map(name).into_iter().collect())
+        }
         "GetInputMute" if is_users_input => {
             Reply::ok(json!({ "inputMuted": obs.muted.contains(&input) }))
+        }
+        "SetInputMute" if obs.stays_heard.contains_key(&*input) => {
+            Reply::refused(obs.stays_heard[&*input], "no")
         }
         "SetInputMute" if is_users_input => {
             if data["inputMuted"] == true {
                 obs.muted.insert(input);
+                if obs.gone_after_mute {
+                    obs.open = false;
+                    return None;
+                }
             } else {
                 obs.muted.remove(&input);
             }
             Reply::ok(json!({}))
         }
+        "GetInputMute" | "SetInputMute" => Reply::err("no such input"),
         "GetRecordStatus" => Reply::ok(json!({ "outputActive": obs.recording })),
         _ => Reply::ok(json!({})),
     })
@@ -268,6 +297,144 @@ fn an_input_the_user_had_muted_stays_muted() {
     let now = obs.now();
     assert_eq!(now.muted, BTreeSet::from([MIC.to_string()]));
     assert_eq!((&*now.profile, &*now.scene), (MINE, LIVE));
+}
+
+/// Every place in Settings > Audio is muted, whatever the user or an OBS in
+/// another language calls it.
+#[test]
+fn every_sound_input_of_obs_is_muted_whatever_its_name() {
+    let obs = UsersObs::new();
+    let own = [
+        ("desktop1", "Desktop-Audio"),
+        ("desktop2", "Music"),
+        ("mic1", "Blue Yeti"),
+        ("mic2", "Mikrofon/AUX-Audio 2"),
+        ("mic3", "Guest"),
+        ("mic4", "Headset"),
+    ];
+    obs.change(|o| {
+        o.own_sound = BTreeMap::from(own);
+        o.muted = BTreeSet::from(["Headset".into()]);
+    });
+    let mut session = obs.batch();
+    assert_eq!(
+        obs.fake.sent("SetInputMute"),
+        5,
+        "not the one already muted"
+    );
+    session.finish();
+    assert_eq!(obs.now().muted, BTreeSet::from(["Headset".to_string()]));
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+}
+
+/// The user's warning at a batch's start and at Test Connection, or neither.
+fn sound_warning(obs: &UsersObs) -> Option<String> {
+    let (session, found) = obs.start_batch_and_check().expect("the batch starts");
+    drop(session);
+    let mut client = ObsClient::connect(&obs.fake.url, "").unwrap();
+    let address = (&*obs.fake.url, "");
+    let quality = Default::default();
+    let test = provision::try_setup(&mut client, address, (1280, 720, 120), quality).unwrap();
+    let heard = found.own_sound_heard;
+    assert_eq!(test.own_sound_heard, heard);
+    if let Some(warning) = &heard {
+        assert!(test.warnings.contains(warning), "Test Connection shows it");
+    }
+    heard
+}
+
+#[test]
+fn a_sound_obs_will_not_mute_is_warned_about_and_the_batch_starts() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500)]));
+    let warning = sound_warning(&obs).expect("a warning");
+    assert!(
+        warning.contains(MIC) && !warning.contains(DESKTOP),
+        "{warning}"
+    );
+    obs.assert_own_setup();
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500), (DESKTOP, 703)]));
+    let warning = sound_warning(&obs).expect("a warning");
+    assert!(
+        warning.contains("\"Desktop Audio\", \"Mic/Aux\""),
+        "{warning}"
+    );
+    assert!(warning.contains("mute them in OBS"), "{warning}");
+}
+
+/// Told so, the user mutes it by hand: theirs, and it stays muted.
+#[test]
+fn a_mute_the_user_makes_after_the_warning_stays() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.stays_heard = BTreeMap::from([(MIC, 500)]));
+    let mut session = obs.start_batch().expect("the batch starts");
+    obs.change(|o| {
+        o.stays_heard.clear();
+        o.muted.insert(MIC.into());
+    });
+    session.finish();
+    assert_eq!(obs.now().muted, BTreeSet::from([MIC.to_string()]));
+}
+
+/// An input that is gone or of a kind this PC doesn't have, as in a scene
+/// collection from a Mac: nothing of it is heard, and the others are muted.
+#[test]
+fn an_input_without_sound_is_no_warning() {
+    for code in [600, 604] {
+        let obs = UsersObs::new();
+        obs.change(|o| o.stays_heard = BTreeMap::from([(DESKTOP, code)]));
+        assert_eq!(sound_warning(&obs), None, "code {code}");
+        let session = obs.start_batch().expect("the batch starts");
+        assert_eq!(obs.now().muted, BTreeSet::from([MIC.to_string()]));
+        drop(session);
+        obs.assert_own_setup();
+    }
+}
+
+#[test]
+fn an_obs_that_will_not_list_its_sound_is_warned_about() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.refuses = vec!["GetSpecialInputs"]);
+    let warning = sound_warning(&obs).expect("a warning");
+    assert_eq!(warning, obs_setup::OWN_SOUND_UNKNOWN);
+}
+
+#[test]
+fn no_sound_of_its_own_or_all_of_it_muted_is_no_warning() {
+    let obs = UsersObs::new();
+    assert_eq!(sound_warning(&obs), None, "all of it muted by the batch");
+    obs.change(|o| o.muted = BTreeSet::from([MIC.into(), DESKTOP.into()]));
+    assert_eq!(sound_warning(&obs), None, "muted by the user");
+    obs.change(|o| o.own_sound.clear());
+    assert_eq!(sound_warning(&obs), None, "none switched on");
+}
+
+/// OBS closes while its sound is muted: the start fails at once, with OBS
+/// owed what was changed, and no input more is asked.
+#[test]
+fn an_obs_that_closes_while_its_sound_is_muted_ends_the_start() {
+    for (closes_at, asked) in [("GetSpecialInputs", 0), ("GetInputMute", 1)] {
+        let obs = UsersObs::new();
+        obs.change(|o| o.closes_at = Some(closes_at));
+        assert!(obs.start_batch().is_err());
+        assert_eq!(obs.fake.sent("GetInputMute"), asked, "{closes_at}");
+        obs.reopen();
+        obs.check().expect("connects");
+        obs.assert_own_setup();
+    }
+}
+
+/// OBS mutes an input and is gone before it says so: written down first, so
+/// the input is heard again afterwards.
+#[test]
+fn a_mute_that_was_never_confirmed_is_put_back() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.gone_after_mute = true);
+    assert!(obs.start_batch().is_err());
+    assert!(!obs.now().muted.is_empty(), "OBS did mute it");
+    obs.change(|o| (o.open, o.gone_after_mute) = (true, false));
+    obs.check().expect("connects");
+    obs.assert_own_setup();
 }
 
 /// What the user changed during the batch is theirs, and stays.
