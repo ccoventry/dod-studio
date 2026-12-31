@@ -122,7 +122,7 @@ pub use crate::{
     player::{Connection, Player, PlayerGlobalId, SteamId, steam_id_of},
     position::{KillPosition, PlayerPose, kill_at},
     recorder_shot::RecorderShot,
-    round::Round,
+    round::{Round, clock_span},
     team_tag::{TeamTag, detect_team_tag, team_tags},
     travel::Travel,
     view_turn::ViewTurn,

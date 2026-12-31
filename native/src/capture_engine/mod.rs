@@ -99,9 +99,10 @@ pub enum EngineEvent {
     /// whatever its folder holds. Sent at the clip's trigger, before its
     /// `ClipStarted`.
     ObsNotRecorded(std::path::PathBuf),
-    /// OBS mode: the user's own OBS setup could not be put back when the
-    /// batch ended (`obs::borrowed`), with the warning to show.
-    ObsSetupWaits(String),
+    /// OBS mode, a warning to show: as the batch starts, that some of the
+    /// user's own sound isn't muted (`obs::own_sound`), and as it ends, that
+    /// their OBS setup could not be put back yet (`obs::borrowed`).
+    ObsWarning(String),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.

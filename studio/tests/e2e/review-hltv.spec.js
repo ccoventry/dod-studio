@@ -99,7 +99,8 @@ test.describe('Review: HLTV players', () => {
     await expect(chips(page)).toHaveText(['dicE | gorilla / gorilla (STEAM_0:1:1)×']);
     // A picked player leaves the list.
     await expect(add.locator('option')).toHaveCount(4);
-    await chips(page).first().locator('.review-hltv-chip-x').click();
+    // Named after its player: a screen reader hears whom it takes out.
+    await chips(page).getByRole('button', { name: 'Take dicE | gorilla / gorilla (STEAM_0:1:1) out', exact: true }).click();
     await expect(chips(page)).toHaveCount(0);
     await expect(add.locator('option')).toHaveCount(5);
   });

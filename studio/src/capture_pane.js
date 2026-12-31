@@ -15,7 +15,7 @@ import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { placesNow } from './place_names.js';
 import { showBrokenPath } from './broken_path.js';
-import { requestProcessGuardedLaunch } from './detail_pane.js';
+import { requestProcessGuardedLaunch } from './guarded_launch.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
 import { refreshCfgWarnings, bannedCommandCount, batchSeeks, separateHudOn } from './cfg_warnings.js';
@@ -27,7 +27,7 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, createDispatches } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
@@ -55,7 +55,7 @@ import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { startGameSizeCheck, syncGameSize } from './game_size_check.js';
-import { isBatchStillRunningInGame } from './batch_catch_up.js';
+import { isBatchStillRunningInGame, onGameWait } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
@@ -449,7 +449,8 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING;
       warningEl.style.display = 'block';
-    } else if (obsNotReady) {
+    } else if (obsNotReady && !blocked) {
+      // Start connects OBS itself, so this never hides what really greys it out.
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING;
       warningEl.style.display = 'block';
@@ -485,8 +486,7 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.display = 'block';
     } else if (hasPartialProblems) {
       warningEl.style.color = 'var(--warn-orange)';
-      const wontBeUsed = problemPaths.length === 1 ? STRINGS.CAPTURE.ENTRY_WONT_BE_USED_SINGULAR : STRINGS.CAPTURE.ENTRY_WONT_BE_USED_PLURAL;
-      warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(wontBeUsed);
+      warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(problemPaths.length);
       warningEl.style.display = 'block';
     } else if (willBeCreatedPaths.length > 0) {
       warningEl.style.color = 'var(--info-light)';
@@ -591,7 +591,7 @@ export function applyCommandsState(lists) {
 // ── Standalone Game Launch ───────────────────────────────────────────────────
 //
 // Boots HLAE against hl.exe with no demo loaded. Routes through the same
-// running-process guard as the per-demo preview launchers (detail_pane.js) —
+// running-process guard as the per-demo preview launchers (guarded_launch.js) —
 // on conflict, the intent is parked behind the shared Preview Detector modal
 // via `requestProcessGuardedLaunch` instead of duplicating that modal's
 // click listeners here.
@@ -633,7 +633,7 @@ async function initStandaloneLaunchButton() {
     }
 
     if (engineAlreadyRunning) {
-      requestProcessGuardedLaunch(performLaunch);
+      requestProcessGuardedLaunch(performLaunch, { button: btn });
       return;
     }
 
@@ -810,7 +810,7 @@ export function markClipCaptured(clip) {
   if (!dispatch) return;
   const takeIndex = currentGetTakeIndex ? currentGetTakeIndex() : null;
   const { advanced, markCleared } = markBlockCaptured(clip, dispatch, takeIndex);
-  if ((advanced > 0 || markCleared) && currentOnStatusChange) currentOnStatusChange();
+  if (checkChangedProject({ advanced, markCleared, captured: 1 }, dispatch) && currentOnStatusChange) currentOnStatusChange();
 }
 
 export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTakeIndex, onBatchFinished, pickedDemosPresent) {
@@ -828,6 +828,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   currentGetState = getState;
   precheck = createCapturePrecheck({ startBtn, statusEl, progressContainer, refreshStart: () => refreshLaunchGuard() });
+  // Start was refused for a game that was still open, and it has closed.
+  onGameWait(() => {
+    if (!isBatchStillRunningInGame()) precheck.takeBack(STRINGS.BATCH_CATCH_UP.STILL_RUNNING_NOT_STARTED);
+  });
   captureProgress = createCaptureProgress({ statusEl, container: progressContainer, log: logFrontendEvent });
   startObsDropRate({ el: document.querySelector('#obs-drop-rate'), listen, toast: (text) => showToast(text, 'warning', 12000) });
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
@@ -953,6 +957,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
    '#config-auto-clear-temp-demos', '#config-save-local-patched',
    '#config-notify-patching', '#config-notify-demo-loading', '#config-notify-between-clips',
    '#config-notify-captures-done', '#config-notify-renders-done', '#config-notify-error',
+   '#config-keep-game-behind', '#config-decal-flush',
    // A <select> fires `change`, not `input` — it belongs here rather than in
    // the list above, which is wired for text/number/checkbox inputs.
    '#config-capture-codec', '#config-capture-mode'].forEach(selector => {
@@ -1145,8 +1150,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         });
       }
 
-      // A clip captured again was Captured before, and has a new take to show and save.
-      if (advanced > 0 || markCleared || (dispatch?.oneAlone && captured > 0)) {
+      if (checkChangedProject({ advanced, markCleared, captured }, dispatch)) {
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }
@@ -1446,7 +1450,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // Its window asks what to do and starts the batch itself; Start comes
         // back behind it in case the answer is no.
         precheck.stop(STRINGS.CAPTURE_PRECHECK.GAME_OPEN);
-        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true });
+        requestProcessGuardedLaunch(runInFreshGame, { forBatch: true, button: startBtn });
         return;
       }
 

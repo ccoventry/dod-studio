@@ -132,7 +132,7 @@ export function createMissingDemosLook({
   // Offers the files found for `rows`, once no other dialog is open. Resolves
   // `{ held, used }`: whether a batch kept it from asking, and the rows
   // pointed at their file. Says which of the chosen files couldn't be used.
-  async function offer(rows, texts) {
+  async function offer(rows, texts, use) {
     const nothing = { held: false, used: [] };
     let open;
     for (;;) {
@@ -151,7 +151,7 @@ export function createMissingDemosLook({
     const chosen = await ask(open.map((d) => movedDemoEntry(d.path, d.foundAt)), { ...texts(open.length), returnTo: lookAgainOrQueue });
     logFrontendEvent(S.answerLog(chosen.length, open.length));
     if (chosen.length === 0) return nothing;
-    const done = await projectDemos.relocateFound(chosen.map((i) => open[i]));
+    const done = await projectDemos.relocateFound(chosen.map((i) => open[i]), use);
     if (!done) toastToRead(S.FOUND_CHECK_FAILED, 'error');
     if (done?.gone.length > 0) toastToRead(STRINGS.MAIN.foundCopiesGoneToast(done.gone), 'warning');
     return { held: false, used: done?.used ?? [] };
@@ -259,8 +259,9 @@ export function createMissingDemosLook({
    * new one) and matched: looks for the other missing demos near it and
    * offers those found, or says why it didn't look. Resolves once the offer is answered, so a caller
    * asking about one missing demo after another (Review) sees the answer.
+   * `use`: demo_in_use.js's options, as the located demo's.
    */
-  async function offerOthers({ from, to }) {
+  async function offerOthers({ from, to }, use) {
     located = { demo: getDemos().find((d) => d.path === to), from, to };
     const others = getDemos().filter((d) => d.missing && d.file_key);
     if (others.length === 0) return;
@@ -290,7 +291,7 @@ export function createMissingDemosLook({
       }
       const { used } = await offer(found, (n) => ({
         title: S.OTHERS_TITLE, message: S.othersMessage(n, fileNameOf(to)), cancelLabel: S.OTHERS_CANCEL,
-      }));
+      }), use);
       if (used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(used.length), 'success');
       sayInCloud(unfound.filter((m) => m.online_only).map((m) => m.demo));
       const damaged = unfound.filter((m) => m.ends_differ).length;

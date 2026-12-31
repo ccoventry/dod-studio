@@ -37,6 +37,7 @@ pub mod encoder;
 pub(crate) mod fake_obs;
 pub mod log_tail;
 pub mod marker_gate;
+mod own_sound;
 pub mod pipe_tail;
 pub mod provision;
 pub mod recover;

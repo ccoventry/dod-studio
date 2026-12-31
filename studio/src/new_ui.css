@@ -311,12 +311,6 @@ html.new-ui.shell-own :is(#main-content-split, #pinned-action-bar) {
   display: none;
 }
 
-/* A width saved in a wider page leaves the Analyzer the room its drag does
-   (analyzer_browser.js). */
-html.new-ui #analyzer-explorer-sidebar {
-  max-width: max(260px, calc(100% - 470px));
-}
-
 html.new-ui button.primary-btn {
   background: var(--button);
   border-color: var(--button);

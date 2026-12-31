@@ -68,7 +68,18 @@
       scan_demo_folders: () => [],
     };
     const { initAnalyzerPane, openAnalyzerDemo } = await import('/src/analyzer_pane.js');
-    initAnalyzerPane({ getPinnedFolders: () => [], getDemoFolderHistory: () => [] });
+    // The pinned and recent folders, and how the page changes them.
+    // `?pinned=` and `?recent=` list folders that are there from the start, `?unreadable=` those of them that can't be read.
+    const query = new URLSearchParams(location.search);
+    window.__pinned = query.getAll('pinned');
+    window.__recent = query.getAll('recent');
+    query.getAll('unreadable').forEach((path) => window.__unreadable.add(path));
+    initAnalyzerPane({
+      getPinnedFolders: () => window.__pinned,
+      unpinFolder: async (path) => { window.__pinned = window.__pinned.filter((f) => f !== path); },
+      getDemoFolderHistory: () => window.__recent,
+      forgetDemoFolderVisit: async (path) => { window.__recent = window.__recent.filter((f) => f !== path); },
+    });
     window.__openDemo = openAnalyzerDemo;
     window.__harnessReady = true;
   </script>
