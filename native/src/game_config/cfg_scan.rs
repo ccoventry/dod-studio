@@ -35,8 +35,9 @@ pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 /// `valve.rc` first: it is the engine's own first `exec` (`Host_Init`), and
 /// the stock one execs `autoexec.cfg` at boot. `autoexec.cfg` is listed too,
 /// for a mod folder with no `valve.rc` of its own (the `valve` fallback
-/// folder is not modelled), and is read as an entry point only when no
-/// `valve.rc` has run it already. `config.cfg` last: it runs once the command
+/// folder is not modelled), and is read as an entry point only there: a
+/// folder's own `valve.rc` that doesn't exec it leaves it unrun (#2273).
+/// `config.cfg` last: it runs once the command
 /// line is done (`ForceReloadProfile`), after `autoexec.cfg`
 /// (`docs/goldsrc_dod_quirks.md`, "Command Precedence"), and runs again there
 /// even when a `valve.rc` exec'd it. `userconfig.cfg` is
@@ -1045,12 +1046,14 @@ pub fn scan(game_dir: &Path) -> CfgScan {
     }
 
     let mut walk = Walk::default();
-    let dirs = [game_dir.to_path_buf()];
+    let dirs = exec_search_dirs(game_dir);
+    let has_valve_rc = game_dir.join("valve.rc").is_file();
     for entry in ENTRY_POINTS {
         let path = game_dir.join(entry);
-        // The game runs autoexec.cfg once, inside a valve.rc that execs it.
-        let run_already = *entry == "autoexec.cfg" && walk.visited.contains(&normalise(&path));
-        if path.is_file() && !run_already {
+        // Only a valve.rc runs autoexec.cfg: this folder's own, which has been
+        // followed by now if there is one, else the stock one, which execs it.
+        let left_to_valve_rc = *entry == "autoexec.cfg" && has_valve_rc;
+        if path.is_file() && !left_to_valve_rc {
             read_config(&path, &dirs, &mut walk, &mut out, true);
         }
     }

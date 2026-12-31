@@ -3,6 +3,7 @@
 
 use crate::patch::entity_trim::{Tier, Trimmed};
 use crate::patch::trimmed_copies::Engine;
+use crate::utils::plural::{counted, plural};
 use std::fmt::Display;
 use std::path::Path;
 use std::time::Duration;
@@ -76,19 +77,20 @@ pub fn made(
     path: &Path,
     took: Duration,
 ) -> String {
+    let sprites = t.count_of(Tier::Sprite);
     format!(
         "✂️ **Trimmed copy** — `{demo}` has up to {} entities in one snapshot, and the {} engine closes at more than {}. \
-         The game plays a copy with {} static entities left out of every snapshot (up to {} now): \
-         {} invisible, {} sprites (fog and glows), {} decorations far from where anyone played. \
+         The game plays a copy with {} left out of every snapshot (up to {} now): \
+         {} invisible, {sprites} {} (fog and glows), {} far from where anyone played. \
          Saved as `{}` in {:.1} s; the original is unchanged.",
         t.peak_before,
         engine.name(),
         engine.limit,
-        t.dropped.len(),
+        counted(t.dropped.len(), "static entity", "static entities"),
         t.peak_after,
         t.count_of(Tier::Invisible),
-        t.count_of(Tier::Sprite),
-        t.count_of(Tier::Decoration),
+        plural(sprites, "sprite", "sprites"),
+        counted(t.count_of(Tier::Decoration), "decoration", "decorations"),
         path.display(),
         took.as_secs_f64()
     )
@@ -151,7 +153,7 @@ mod tests {
                 Duration::from_millis(1540)
             ),
             format!(
-                "✂️ **Trimmed copy** — `a.dem` has up to 300 entities in one snapshot, and the {} engine closes at more than 256. The game plays a copy with 4 static entities left out of every snapshot (up to 250 now): 1 invisible, 2 sprites (fog and glows), 1 decorations far from where anyone played. Saved as `a_trimmed.dem` in 1.5 s; the original is unchanged.",
+                "✂️ **Trimmed copy** — `a.dem` has up to 300 entities in one snapshot, and the {} engine closes at more than 256. The game plays a copy with 4 static entities left out of every snapshot (up to 250 now): 1 invisible, 2 sprites (fog and glows), 1 decoration far from where anyone played. Saved as `a_trimmed.dem` in 1.5 s; the original is unchanged.",
                 engine.name()
             )
         );

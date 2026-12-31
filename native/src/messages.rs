@@ -1682,7 +1682,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
      or the app's own configured default). \
-     There is no ring to sweep. Capture continues; walls will not be cleaned between clips.";
+     The game draws no decals at that value, so there is nothing to clean between clips. Capture continues.";
 
 pub fn decal_flush_skipped_no_record_bounds(demo: impl Display) -> String {
     format!(

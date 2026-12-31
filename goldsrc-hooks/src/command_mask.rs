@@ -18,8 +18,8 @@
 //!   (an `alias` or `bind` body, or a quoted name such as
 //!   `"rcon_password x"`) and is masked by the same rule;
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
-//!   which the engine joins into one, quotes removed) and the line `cmd`
-//!   forwards (from the second);
+//!   which the engine joins into one, quotes removed), the line `cmd`
+//!   forwards and the text `echo` prints (from the second);
 //! - a `//` comment loses what follows the first name in it that is like a
 //!   password (`// rcon_password x`, `// password: x`), and is otherwise
 //!   masked as a command (`// connect 1.2.3.4 x`): a line switched off still
@@ -126,14 +126,15 @@ fn secret_name_at(command: &str, args: &[Arg]) -> Option<usize> {
 
 /// The argument the command line inside `command` starts at, for a command
 /// whose arguments the engine joins into one: an `alias` or `bind` body
-/// (from the third argument), or the line `cmd` forwards (from the second).
-/// None when there is none, or when it is one quoted argument, which
-/// [`masked_quoted`] reads.
+/// (from the third argument), the line `cmd` forwards or what `echo` prints
+/// (from the second), which can be a command typed after it (#2273). None when
+/// there is none, or when it is one quoted argument, which [`masked_quoted`]
+/// reads.
 fn joined_line_from(command: &str, args: &[Arg]) -> Option<usize> {
     let name = &command[args.first()?.inner.clone()];
     let first = if name.eq_ignore_ascii_case("alias") || name.eq_ignore_ascii_case("bind") {
         2
-    } else if name.eq_ignore_ascii_case("cmd") {
+    } else if name.eq_ignore_ascii_case("cmd") || name.eq_ignore_ascii_case("echo") {
         1
     } else {
         return None;
