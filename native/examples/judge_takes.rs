@@ -2,10 +2,15 @@
 //!
 //!     judge_takes <capture folder, session or take folder>... [--ffmpeg <ffmpeg.exe>]
 //!
-//! Finds every take with a `dodstudio_take.json` or an OBS state file under
-//! the folders, reads each with `hlcr::take_evidence::gather` and prints what
-//! its files hold and the rule's answer. Read-only. Without `--ffmpeg` it runs
-//! the `ffmpeg` on the PATH, which only OBS takes need.
+//! Finds every take under the folders, reads each with
+//! `hlcr::take_evidence::gather` and prints what its files hold and the rule's
+//! answer. Read-only. Without `--ffmpeg` it runs the `ffmpeg` on the PATH,
+//! which only OBS takes need.
+//!
+//! How a take was captured is read from its `dodstudio_take.json`. Studio
+//! writes that only for a take it counts as captured, so a failed capture has
+//! none, and the rule can't be asked about it: such a take is named as
+//! skipped, with the reason, and so is a folder that can't be listed.
 //!
 //! The hook's summary of a clip lives in the batch that recorded it, not
 //! beside the take, so a take is judged without one: a movie against its own
@@ -23,10 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use native::hlcr::take_evidence::{Answer, Gathered, Heard, TakeToRead, gather, probe_obs_video};
-use native::hlcr::take_meta::{self, SessionMeta, TAKE_FILE, TAKE_FILE_PARTIAL};
+use native::hlcr::take_meta::{self, SessionMeta, TAKE_FILE_PARTIAL};
 use native::hlcr::take_verdict::{Measure, Outcome, TakeFiles};
 use native::patch::CaptureMode;
-use native::sys::folder_walk::Walker;
+use native::shared::paths::CHAIN_DEMO_PREFIX;
+use native::sys::folder_walk::{Found, Kind, Step, Walker};
 
 fn main() {
     let mut folders = Vec::new();
@@ -46,11 +52,16 @@ fn main() {
     let mut probe = |video: &Path| runtime.block_on(probe_obs_video(&ffmpeg, video, &never));
 
     let mut counts = [0usize; 4];
+    let mut skipped = 0usize;
     for block in takes_under(&folders) {
         let name = short_name(&block);
-        let Some((meta, mode)) = recorded(&block) else {
-            println!("{name}: how it was captured isn't recorded, skipped");
-            continue;
+        let (meta, mode) = match recorded(&block) {
+            Ok(recorded) => recorded,
+            Err(why) => {
+                skipped += 1;
+                println!("{name}: SKIPPED: {why}");
+                continue;
+            }
         };
         let take = TakeToRead {
             block_folder: &block,
@@ -67,51 +78,109 @@ fn main() {
         println!("    {}", evidence_words(&gathered, mode));
     }
     println!(
-        "Captured {}, not captured {}, can't tell {}, rendered and deleted {}",
+        "Captured {}, not captured {}, can't tell {}, rendered and deleted {}, skipped {skipped}",
         counts[0], counts[1], counts[2], counts[3]
     );
 }
 
-/// The block folders under `folders` that Studio left a note in, in order.
+/// The block folders in `folders` and up to three folders down (a capture
+/// folder's sessions, their blocks, their takes), in order. Names each folder
+/// that can't be listed, as the takes in it are missing from the answer.
 fn takes_under(folders: &[PathBuf]) -> BTreeSet<PathBuf> {
-    folders
-        .iter()
-        .flat_map(|folder| Walker::new().max_depth(4).files(folder))
-        .filter(|file| file.file_name().is_some_and(take_meta::is_metadata))
-        .filter_map(|file| file.parent().map(Path::to_path_buf))
-        .collect()
+    let mut blocks = BTreeSet::new();
+    for folder in folders {
+        // A take folder is read through the block folder it is in.
+        let is_take = has_take_number(folder);
+        let root = folder.parent().filter(|_| is_take).unwrap_or(folder);
+        name_unlisted(root);
+        if is_block_name(root) {
+            blocks.insert(root.to_path_buf());
+        }
+        Walker::new().max_depth(4).walk(root, &mut |found| {
+            blocks.extend(block_by(found));
+            let parent_is_take = found.path.parent().is_some_and(has_take_number);
+            if found.kind != Kind::Dir || parent_is_take {
+                // A stream's frames say nothing here.
+                return Step::Skip;
+            }
+            name_unlisted(&found.path);
+            Step::Enter
+        });
+    }
+    blocks
+}
+
+/// The block folder that an entry of a walk shows: by its own name, by HLAE's
+/// numbered take folder in it, or by a file of Studio's or an AGR recording.
+fn block_by(found: &Found) -> Option<PathBuf> {
+    let path = found.path.as_path();
+    let block = if found.kind == Kind::File {
+        let is_agr = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("agr"));
+        let is_studios = path.file_name().is_some_and(take_meta::is_metadata);
+        path.parent().filter(|_| is_agr || is_studios)
+    } else if has_take_number(path) {
+        path.parent()
+    } else {
+        Some(path).filter(|path| is_block_name(path))
+    };
+    block.map(Path::to_path_buf)
+}
+
+/// Whether a folder has the name Studio gives a block's, whatever is in it.
+fn is_block_name(folder: &Path) -> bool {
+    file_name(folder).starts_with(CHAIN_DEMO_PREFIX)
+}
+
+/// Whether a folder's name is `take` and digits, as HLAE numbers takes. A
+/// capture folder can be called `takes`.
+fn has_take_number(folder: &Path) -> bool {
+    let name = file_name(folder).to_lowercase();
+    let digits = name.strip_prefix("take").unwrap_or_default();
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn name_unlisted(folder: &Path) {
+    if let Err(e) = std::fs::read_dir(folder) {
+        println!("{}: CAN'T BE LISTED: {e}", short_name(folder));
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
 }
 
 /// `<session>/<take>`: enough to find a take by, and no path of this PC.
 fn short_name(block: &Path) -> String {
-    let name = |path: &Path| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
-    format!(
-        "{}/{}",
-        block.parent().map(name).unwrap_or_default(),
-        name(block)
-    )
+    let session = block.parent().map(file_name).unwrap_or_default();
+    format!("{session}/{}", file_name(block))
 }
 
-fn recorded(block: &Path) -> Option<(SessionMeta, CaptureMode)> {
-    if ![TAKE_FILE, TAKE_FILE_PARTIAL]
-        .iter()
-        .any(|name| block.join(name).is_file())
-    {
-        return None;
-    }
-    let meta = take_meta::read_for_take(block)?;
+/// What Studio recorded of the take in `block`, or why there is nothing to
+/// judge it by.
+fn recorded(block: &Path) -> Result<(SessionMeta, CaptureMode), &'static str> {
+    let unreadable = "its dodstudio_take.json can't be read, or a newer Studio wrote it";
+    let meta = match take_meta::read_exact(&[block]) {
+        Ok(Some(meta)) => meta,
+        Ok(None) if block.join(TAKE_FILE_PARTIAL).exists() => return Err(unreadable),
+        Ok(None) => {
+            return Err(
+                "it has no dodstudio_take.json, which Studio writes only for a take it counts as \
+                 captured",
+            );
+        }
+        Err(_) => return Err(unreadable),
+    };
     let id = meta
         .settings
         .as_ref()
         .map(|settings| settings.mode.clone())
         .or(meta.capture_mode.clone())
-        .filter(|id| !id.is_empty())?;
-    Some((meta, CaptureMode::from_str_id(&id)))
+        .filter(|id| !id.is_empty())
+        .ok_or("its dodstudio_take.json doesn't say how it was captured")?;
+    Ok((meta, CaptureMode::from_str_id(&id)))
 }
 
 fn answer_words(answer: &Answer) -> (usize, String) {
