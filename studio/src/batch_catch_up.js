@@ -22,8 +22,8 @@
 // catch_up_drives.rs): the others are dealt with now, once, and nothing is
 // said of the rest but why.
 //
-// A batch that is caught up on in the open queue also has its captured
-// highlights unticked there (batch_untick.js), as at the end of a watched one.
+// Where its captured highlights are marked, in the open queue or in the file,
+// they are also unticked (batch_untick.js), as at the end of a watched one.
 //
 // The new look shows the wait for the game and what came of the batch as it does a
 // watched one's: onGameWait() for its Clips page, batch_results.js for its Last Batch.
@@ -239,6 +239,12 @@ export function createBatchCatchUp({
   resumeIo, // the offer's dialog and toasts, for tests
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
 }) {
+  /** Unticks `batch`'s captured highlights with `untickThem`, and counts it as
+   *  a change in `marks`. One captured alone was not taken for its tick. */
+  function untickCaptured(marks, untickThem, batch) {
+    if (!batch.one_alone && untickThem() > 0) marks.changed = true;
+  }
+
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
     try {
@@ -247,6 +253,7 @@ export function createBatchCatchUp({
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
       const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
+      untickCaptured(result, () => untick.applyTo(data.demos, batch), batch);
       if (!result.changed) {
         return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
@@ -308,8 +315,7 @@ export function createBatchCatchUp({
     const { result, saved } = await saveIfOnlyChange(() => {
       const marks = applyCaughtUpBatch(batch, getDemos(), getTakeIndex());
       // Its captured highlights are done: untick them when they are in the open queue.
-      // One captured alone was not taken for its tick.
-      if (!batch.one_alone && untick.apply(batch) > 0) marks.changed = true;
+      untickCaptured(marks, () => untick.apply(batch), batch);
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });

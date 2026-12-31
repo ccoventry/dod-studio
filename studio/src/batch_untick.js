@@ -7,7 +7,7 @@
 // (batch_catch_up.js). A clip the game reported short (#1410) stays ticked so
 // the next batch records it again; a clip that failed or was never reached has
 // no take, so it was never unticked. Only highlights in the open queue are
-// touched.
+// touched, and those in the project file such a caught-up batch came from.
 
 import { streakUid } from './take_index.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -59,18 +59,24 @@ export function untickUids(demos, uids) {
  */
 export function createBatchUntick({ getDemos, onSelectionChange, log = logFrontendEvent }) {
   /**
-   * Unticks `batch`'s captured highlights in the open queue, redraws when any
-   * changed and logs the counts. `batch` is `{ streak_uids, blocks }`.
-   * Returns how many it unticked.
+   * Unticks `batch`'s captured highlights in `demos`, which can be those of a
+   * project file that isn't open, and logs the counts. `batch` is
+   * `{ streak_uids, blocks }`. Returns how many it unticked.
    */
-  function apply(batch) {
+  function applyTo(demos, batch) {
     const { done, short } = capturedUids(batch);
     if (done.length === 0) return 0;
-    const unticked = untickUids(getDemos(), done);
-    if (unticked > 0) onSelectionChange();
+    const unticked = untickUids(demos, done);
     Promise.resolve(log(STRINGS.BATCH_UNTICK.logLine(unticked, short.length))).catch(() => {}); // best-effort: a lost log line is not worth a message
     return unticked;
   }
 
-  return { apply };
+  /** applyTo() the open queue, redrawn when any changed. */
+  function apply(batch) {
+    const unticked = applyTo(getDemos(), batch);
+    if (unticked > 0) onSelectionChange();
+    return unticked;
+  }
+
+  return { apply, applyTo };
 }

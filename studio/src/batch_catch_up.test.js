@@ -209,6 +209,36 @@ describe('createBatchCatchUp', () => {
     expect(d.flatMap((demo) => demo.streaks.map((s) => s.selected))).not.toContain(false);
   });
 
+  // The project marked in its file while it isn't the open one: how many
+  // times the file was written, and what of its highlights is still ticked.
+  async function ticksLeftInFile(extra, { alreadyMarked = false } = {}) {
+    const saved = demos();
+    saved.forEach((demo) => demo.streaks.forEach((s) => { s.selected = true; }));
+    const caught = batch(saved, { project_path: 'C:/projects/match.json', ...extra });
+    const takeIndex = {};
+    if (alreadyMarked) applyCaughtUpBatch(caught, saved, takeIndex);
+    const file = JSON.stringify({ schema: CURRENT_SCHEMA, demos: saved, takeIndex, takeCaptures: capturesToSave(takeIndex) });
+    const io = fakeIo({ readProject: vi.fn(async () => file) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.applyBatches([caught]);
+    expect(io.writeProject).toHaveBeenCalledTimes(1);
+    const data = JSON.parse(io.writeProject.mock.calls[0][1]);
+    expect(data.demos[0].streaks[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
+    return data.demos.map((demo) => demo.streaks.map((s) => s.selected));
+  }
+
+  it('unticks the captured highlights in a project file that is not open, and leaves the missing one ticked', async () => {
+    expect(await ticksLeftInFile({})).toEqual([[false, false, true], [true]]);
+  });
+
+  it('writes the file for its ticks alone when it already has the marks', async () => {
+    expect(await ticksLeftInFile({}, { alreadyMarked: true })).toEqual([[false, false, true], [true]]);
+  });
+
+  it('leaves the tick of a clip captured alone in the file too', async () => {
+    expect(await ticksLeftInFile({ one_alone: true })).toEqual([[true, true, true], [true]]);
+  });
+
   it('keeps keys this build does not know, backing a schema 1 file up first', async () => {
     const saved = demos();
     const file = JSON.stringify({ version: '0.12.0', demos: saved, settings: { a: 1 }, profile: 'FOTW' });
