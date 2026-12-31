@@ -1,5 +1,5 @@
 //! Highlights whose kills have no demo-player (`viewdemo`) times, filled in
-//! from a fresh analysis of their demo before a Seek Between Clips batch
+//! from a fresh analysis of their demo before a seeking batch
 //! (#434). A project saved before `viewdemo_times` existed carries none, and
 //! without them the batch has nothing to place its seeks by, so it used to be
 //! patched instead, silently. The analyzer gives every kill its time, so the

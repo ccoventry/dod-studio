@@ -83,7 +83,7 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // and `r_decals` is where the engine reads it, at the same precedence
     // `ring_limit` itself resolves (see that function): Initial Commands, then
     // an executed config, then the app's own default. When Initial Commands
-    // state it (in a Seek Between Clips batch, a config an Initial Command
+    // state it (in a seeking batch, a config an Initial Command
     // `exec`s included, #1975), that line is already the pin: it runs after
     // the demo has loaded, like this list, so appending a second one here
     // would only overrule what Initial Commands asked for.
@@ -151,7 +151,7 @@ pub(super) fn decal_pin_after_configs(config: &PatcherConfig) -> Option<DecalPin
     (ring > 0 && ring < MAX_RENDER_DECALS).then_some(DecalPin::StudiosDefault(ring))
 }
 
-/// Gives `jobs`, planned for a Seek Between Clips batch, the decal pin a
+/// Gives `jobs`, planned for a seeking batch, the decal pin a
 /// patched batch needs, for a batch that falls back to patching once its
 /// jobs are built. `config` is the batch's config with `hook_runs_batch`
 /// already off. A seeking batch counts the `r_decals` of a config an Initial
