@@ -80,7 +80,7 @@ const { showToast } = await import('./toast.js');
 
 /** Every element below `e` with the class `name`. */
 function find(e, name) {
-  return [...(e.className === name ? [e] : []), ...e.children.flatMap((c) => find(c, name))];
+  return [...(e.className === name ? [e] : []), ...(e.children ?? []).flatMap((c) => find(c, name))];
 }
 
 beforeEach(() => vi.clearAllMocks());

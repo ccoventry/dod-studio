@@ -118,6 +118,9 @@ export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;
 /** The count beside a page's name: nothing for none. */
 export const countText = (n) => (n > 0 ? withCommas(n) : '');
 
+/** A page's name with that count, for a screen reader. */
+export const nameWithCount = (label, n) => [label, countText(n)].filter(Boolean).join(', ');
+
 /** The project card for new_ui_switch.js's `projectSummary`: the file's name
  *  without its ending, what the project holds (or that a newer build saved it),
  *  and the whole path to hover. */

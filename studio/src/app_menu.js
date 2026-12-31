@@ -213,6 +213,14 @@ export function focusAfterPick({ doc, panel, back }) {
   if (panel.contains(doc.activeElement)) doc.activeElement.blur?.();
 }
 
+/** Where the focus goes back to once the keys are done with a menu, `active` having had
+ *  it as they first worked it: a menu's own button reached with Tab (File or Help) keeps
+ *  it, one the mouse pressed and an item of a menu count as the page (#2301). */
+export function placeBeforeKeys({ active, openedByMouse, page }) {
+  if (!active) return page;
+  return isInMenu(active) && (openedByMouse || !isMenuButton(active)) ? page : active;
+}
+
 /** After Esc closes a menu the mouse opened (`openedByMouse`), a menu's own
  *  button that still holds the focus (File or Help, from the click) lets go
  *  of it: the key just pressed would otherwise have the browser draw its focus
@@ -254,13 +262,10 @@ export function initAppMenu() {
   }
 
   /** The first time the keys work a menu (the mouse opened it, or Alt + F),
-   *  remembers where the focus was. A menu's own button counts as the page:
-   *  the focus goes back to no control, not to File. */
+   *  remembers where the focus was (placeBeforeKeys). */
   function keysUsed() {
     openPanel()?.parentElement.classList.add(MENU_KEYS_CLASS);
-    if (focusBeforeKeys) return;
-    const active = document.activeElement;
-    focusBeforeKeys = !active || active.closest?.('.menu-dropdown') ? document.body : active;
+    focusBeforeKeys ??= placeBeforeKeys({ active: document.activeElement, openedByMouse, page: document.body });
   }
 
   function openSubmenu(row) {
@@ -345,6 +350,9 @@ export function initAppMenu() {
       // Enter or Space on a button reached with Tab clicks it too, with no
       // pointer press: `detail` counts only those.
       openedByMouse = e.detail > 0;
+      // Tab, Space and Esc don't count as working the menu (keysUsed), so an item
+      // reached with Tab knows the button only from here.
+      if (!openedByMouse) focusBeforeKeys = btn;
     });
     // Standard menu-bar behaviour: once any menu is open via a click,
     // moving the mouse onto a sibling menu's button switches which one is
