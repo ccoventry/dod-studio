@@ -330,6 +330,9 @@ pub(super) async fn ffmpeg_is_there(
     job: &RenderJob,
     is_file: fn(&Path) -> bool,
 ) -> Result<bool, GivenUp> {
+    if job.cancel.load(Ordering::Relaxed) {
+        return Err(GivenUp);
+    }
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
     // block a plain file copy.
     if job.is_source_copy || job.config.ffmpeg_path == "ffmpeg" {

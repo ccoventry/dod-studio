@@ -1417,8 +1417,8 @@ fn make_bmp_take_sized(ffmpeg: &Path, take_folder: &Path, size: &str) {
     assert!(made.success());
 }
 
-/// Cancel set before FFmpeg's first progress line: killed on the first
-/// poll, its partial file removed.
+/// Cancel set before the job looks for its FFmpeg: none is started, the row
+/// never says Rendering, and nothing is written.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
@@ -1437,11 +1437,7 @@ async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
     let updates = run(clip, config, true).await;
     assert_eq!(
         describe(&updates),
-        vec![
-            "7 status Rendering",
-            "7 status Cancelled",
-            "7 finished false Cancelled by user",
-        ]
+        vec!["7 status Cancelled", "7 finished false Cancelled by user"]
     );
     assert!(files_in(&export_dir).is_empty());
 }
