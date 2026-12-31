@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering}
 use crate::engine::{self, ClEntityS, CvarSPartial, EngineStudioApiPartial};
 use crate::names::console_name;
 use crate::player_info;
+use crate::plural::plural;
 use crate::setting::Setting;
 
 pub mod colour;
@@ -472,8 +473,9 @@ pub fn status() -> String {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
-        "{} player silhouette(s) drawn so far, {}, {}",
+        "{} player {} drawn so far, {}, {}",
         PASSES.load(Ordering::Relaxed),
+        plural(PASSES.load(Ordering::Relaxed), "silhouette", "silhouettes"),
         gl::blend_colour_status(),
         defer::status()
     )

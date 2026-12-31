@@ -728,9 +728,14 @@ mod hook {
                         None => {
                             let design = api.design(vp);
                             crate::debug::report(&format!(
-                                "window_layout: {} -- {} control(s) follow its size",
+                                "window_layout: {} -- {} {} its size",
                                 window.key,
-                                design.children.len()
+                                crate::plural::counted(
+                                    design.children.len(),
+                                    "control",
+                                    "controls"
+                                ),
+                                crate::plural::plural(design.children.len(), "follows", "follow")
                             ));
                             window.design = Some(design);
                         }
@@ -789,9 +794,10 @@ mod hook {
                 let written = std::fs::write(&path, render(saved)).is_ok();
                 unsafe {
                     crate::debug::report(&format!(
-                        "window_layout: {} {} window position(s) to {}",
+                        "window_layout: {} {} window {} to {}",
                         if written { "saved" } else { "could not save" },
                         saved.len(),
+                        crate::plural::plural(saved.len(), "position", "positions"),
                         path.display()
                     ))
                 };

@@ -62,6 +62,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_hide_clan_text");
@@ -362,8 +363,9 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     Some(format!(
-        "{NAME} = {} -- {hidden} clan-match message(s) hidden this session",
-        if wanted { "1" } else { "0" }
+        "{NAME} = {} -- {hidden} clan-match {} hidden this session",
+        if wanted { "1" } else { "0" },
+        plural(hidden, "message", "messages")
     ))
 }
 

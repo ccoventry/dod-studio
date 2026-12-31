@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "None of the Capture Output folders can be used. {}: its drive isn't connected, or is a network drive; {}: it is a file, not a folder; relative: it is not a full path. Fix one of them, or change the list in Configuration → Destinations.",
+                "None of the Capture Output folders can be used. {}: its drive isn't connected, or is a network drive; {}: it is a file, or has one where a folder should be; relative: it is not a full path. Fix one of them, or change the list in Configuration → Destinations.",
                 gone.display(),
                 file.display()
             )

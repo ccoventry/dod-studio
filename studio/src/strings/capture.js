@@ -6,6 +6,10 @@ import { counted, plural } from '../plural.js';
 /** The no-map leave-out names at most this many demos, then counts the rest. */
 const NO_MAP_NAMES_MAX = 5;
 
+/** Why clips of a batch from before Studio closed were not looked for, and when they will be. */
+const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')} can't be reached. `
+  + `Studio checks ${plural(n, 'it', 'them')} the next time it starts with the drive connected.`;
+
 export const CAPTURE_STRINGS = {
   CAPTURE: {
     andNMore: (n) => `...and ${n} more`,
@@ -109,6 +113,7 @@ export const CAPTURE_STRINGS = {
     // each clip (#1981): its close only cancels.
     OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip recording now is cut short.',
     CANCEL_RUNNING_AND_CLOSE_LOG: 'Closing DoD Studio: cancelling the running capture batch first',
+    WAITING_FOR_CANCEL_LOG: 'Closing DoD Studio: waiting for the cancelled capture batch to end first',
     // The batch's start has not reached the game yet (#545): Studio waits for
     // it before asking, so the game does not sit at its main menu.
     WAIT_TITLE: 'Closing DoD Studio',
@@ -145,6 +150,10 @@ export const CAPTURE_STRINGS = {
     wrongSize: (n) => ` ${n} not marked Captured: the game captured another picture size than Width and Height ask for.`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
+    // Its clips left for a later start, as their drive or the project's isn't there.
+    noneChecked: (n, folders) => `A capture batch ran while DoD Studio was closed, but its ${plural(n, 'clip', `${n} clips`)} could not be checked: ${clipsOutOfReach(n, folders)}`,
+    someNotChecked: (n, folders) => ` ${n} more could not be checked: ${clipsOutOfReach(n, folders)}`,
+    OTHERS_CHECKED: ' Its other clips were checked at an earlier start.',
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
@@ -155,11 +164,12 @@ export const CAPTURE_STRINGS = {
     notSavedLog: (why) => `Batch catch-up: marked the open project but did not save it (${why}).`,
     NOT_SAVED_NOT_ONLY_CHANGE: 'it had other unsaved changes, or the save failed: see the project line above',
     NO_PROJECT_LOG: 'Batch catch-up: marked the open queue; no project file is open, so nothing was saved.',
+    projectNotNotedLog: (err) => `Could not tell the running batch where its project is saved: ${err}`,
     projectNotUpdated: (name, err) => `Could not mark them in the project ${name}: ${err}`,
     checkFailed: (err) => `Could not check the clips of a batch that ran while DoD Studio was closed: ${err}`,
     // The game is open, so the batch may still be capturing in it (#20).
-    WAITING_FOR_GAME: 'The game may still be capturing a batch from before DoD Studio closed. Studio checks its clips and marks them Captured once the game closes.',
-    STILL_RUNNING_NOT_STARTED: 'Not started: the game may still be capturing a batch from before DoD Studio closed. Wait for the game to close, or close it, and start again.',
+    WAITING_FOR_GAME: 'The game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Studio checks its clips and marks them Captured once the game closes.',
+    STILL_RUNNING_NOT_STARTED: 'Not started: the game may still be capturing a batch from before DoD Studio closed, or from another DoD Studio window. Wait for the game to close, or close it, and start again.',
   },
   // ── Clips a batch never got to, offered after catching up (batch_resume.js, #20) ──
   BATCH_RESUME: {
@@ -167,6 +177,8 @@ export const CAPTURE_STRINGS = {
     message: (captured, total, left) => (captured === 0
       ? `A capture batch stopped before the end while DoD Studio was closed, and none of its ${total === 1 ? 'clip is' : `${total} clips are`} on disk.`
       : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
+    // When only some of the batch's clips could be checked at this start.
+    messageForSome: (captured, total, left) => `${counted(total, 'clip', 'clips')} of a capture batch that ran while DoD Studio was closed ${plural(total, 'was', 'were')} checked now: ${captured} on disk and marked Captured, ${left} not captured.`,
     inProject: (name) => `Capture them now? Studio opens the project ${name}, ticks just those highlights and starts a capture batch.`,
     // For a clip that was captured alone.
     inProjectAlone: (name) => `Capture it now? Studio opens the project ${name} and captures just that clip. The ticks stay as they are.`,
@@ -176,10 +188,15 @@ export const CAPTURE_STRINGS = {
     CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
+    ALL_SKIPPED: 'What is left to capture is marked Skip, so no batch was started.',
+    // Not offered, as another batch runs or is about to.
+    otherBatchRunning: (left, project) => `The batch that ran while DoD Studio was closed left ${counted(left, 'clip', 'clips')}${project ? ` of the project ${project}` : ''} uncaptured. Another capture batch is running, so capture ${plural(left, 'it', 'them')} once that one has ended.`,
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {
     logLine: (unticked, shortLeft) => `Capture batch ended: unticked ${unticked} captured ${plural(unticked, 'highlight', 'highlights')}, left ${shortLeft} short ${plural(shortLeft, 'one', 'ones')} ticked.`,
+    // For a batch that ended while Studio was closed, in its project's file.
+    fileLogLine: (name, unticked, shortLeft) => `Batch catch-up: unticked ${unticked} captured ${plural(unticked, 'highlight', 'highlights')} in the project file ${name}, left ${shortLeft} short ${plural(shortLeft, 'one', 'ones')} ticked.`,
   },
   // #443: the capture summary strip above Start Capture Batch.
   CAPTURE_SUMMARY: {

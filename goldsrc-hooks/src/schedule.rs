@@ -34,6 +34,7 @@ use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 
 use crate::names::console_name;
+use crate::plural::counted;
 
 pub const NAME: &str = console_name!("capture_schedule");
 
@@ -176,7 +177,10 @@ fn load(path: &str) {
         _ => String::new(),
     };
     *lock() = Some(Schedule::new(entries));
-    say(&format!("loaded {count} command(s){span} from {path}"));
+    say(&format!(
+        "loaded {}{span} from {path}",
+        counted(count, "command", "commands")
+    ));
 }
 
 /// The console command.
@@ -185,9 +189,9 @@ pub unsafe extern "C" fn command() {
     match args.first().map(|a| a.to_ascii_lowercase()).as_deref() {
         None => match lock().as_ref() {
             Some(s) => say(&format!(
-                "{} of {} command(s) run; usage: {NAME} {USAGE}",
+                "{} of {} run; usage: {NAME} {USAGE}",
                 s.next,
-                s.entries.len()
+                counted(s.entries.len(), "command", "commands")
             )),
             None => say(&format!("nothing loaded; usage: {NAME} {USAGE}")),
         },

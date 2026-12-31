@@ -1,7 +1,8 @@
 // messages/render.rs
 // Activity-log lines of the render pipeline's export-drive reservations,
 // frame-rate choice, stopping on Studio's way out and segmented renders
-// (`hlcr/renderer.rs`) (#237, #1439, #1451).
+// (`hlcr/renderer.rs`) (#237, #1439, #1451), and why a render was refused or
+// failed, as its row says it.
 
 use std::fmt::{Debug, Display};
 
@@ -24,6 +25,33 @@ pub fn reservation_released(
         amount as f64 / GB,
         remaining as f64 / GB,
     )
+}
+
+/// Why a render with no export folder is refused. Studio's Render button says
+/// the same before it gets that far.
+pub const NO_EXPORT_FOLDER: &str =
+    "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
+
+pub fn output_folder_not_made(err: impl Display) -> String {
+    format!("Failed to create output folder: {err}")
+}
+
+pub const CANCELLED: &str = "Cancelled by user";
+
+/// Source Copy's video is gone.
+pub fn source_video_not_found(video: impl Display) -> String {
+    format!("Source video not found: {video}")
+}
+
+pub fn source_copy_failed(err: impl Display) -> String {
+    format!("Failed to copy source video to export pool: {err}")
+}
+
+/// A drive's free bytes for [`reservation_made`].
+pub fn live_free(free: Option<u64>) -> String {
+    free.map_or("unknown".to_string(), |free| {
+        format!("{:.2} GB", free as f64 / GB)
+    })
 }
 
 /// A job claimed room on an export drive.
@@ -312,6 +340,44 @@ pub fn stops_short(
     )
 }
 
+/// How many of FFmpeg's lines [`ffmpeg_complained`] quotes: they say what is
+/// wrong with a frame, not which one, and a damaged take prints some for each.
+const COMPLAINT_LINES: usize = 3;
+
+/// A video that has all its frames, though FFmpeg printed `ffmpeg_log` on the
+/// way; `segment` is the segment's number and first frame when it was making
+/// one, which is the only place in the take there is. The log can be the end
+/// of a longer one, so what isn't quoted isn't counted. `None` when it holds
+/// no words.
+pub fn ffmpeg_complained(
+    job_id: impl Display,
+    take_folder: impl Display,
+    segment: Option<(usize, usize)>,
+    ffmpeg_log: &str,
+) -> Option<String> {
+    let lines: Vec<&str> = ffmpeg_log
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let quoted = &lines[..lines.len().min(COMPLAINT_LINES)];
+    if quoted.is_empty() {
+        return None;
+    }
+    let more = if lines.len() > quoted.len() {
+        " / and more"
+    } else {
+        ""
+    };
+    let place = segment.map_or(String::new(), |(index, first_frame)| {
+        format!(" in segment {index}, which starts at frame {first_frame}")
+    });
+    Some(format!(
+        "[render] job {job_id}: FFmpeg went on to the end but reported errors{place}. Where it couldn't read a frame of the take, the video shows the frame before it, or leaves out one at the very start or end ({take_folder}). FFmpeg said: {}{more}",
+        quoted.join(" / ")
+    ))
+}
+
 /// A segmented render that ended without its clip removed its segments.
 pub fn segments_removed(job_id: impl Display, removed: usize, why: &str) -> String {
     format!(
@@ -472,6 +538,10 @@ fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
+/// Why the batch's first line can't name FFmpeg, when none is found for the
+/// setting.
+pub const NO_FFMPEG_FOUND: &str = "not found";
+
 /// A render's refusal when the FFmpeg path in its settings is no file (and
 /// no other FFmpeg stood in for it, #1658).
 pub fn ffmpeg_not_found_at(path: impl Display) -> String {
@@ -599,6 +669,18 @@ pub fn nvenc_cannot_encode() -> String {
     "The graphics card's NVENC encoder cannot encode this clip with this codec (the card does not support it, or the frame is too big for it): pick HEVC (NVENC), ProRes or H.264 (Software).".to_string()
 }
 
+/// Leads a failed render's text when the codec can't store a picture with an
+/// odd number of pixels across, or for H.264 (Software) down. The two named
+/// take any odd size. VEGAS 21 opened an odd-sized `.avi` of the RGB one
+/// (#2273); it imports no DNxHR `.mov` (docs/intermediate_codec_comparison.md).
+/// A retry keeps the row's codec, so the row has to go and come back with a
+/// scan.
+pub fn codec_needs_even_size(codec: &str, width: u32, height: u32) -> String {
+    format!(
+        "This take is {width}x{height}, and {codec} can't store a picture with an odd size like that. Remove this row, pick Uncompressed RGB (big files), then press Scan for Takes: Retry keeps the codec. DNxHR HQ takes this size too, but VEGAS 21 can't open it."
+    )
+}
+
 /// FFmpeg's end could not be awaited.
 pub fn ffmpeg_wait_failed(err: impl Display) -> String {
     format!("Failed to wait for FFmpeg: {err}")
@@ -691,6 +773,25 @@ mod tests {
         );
         let line = stops_short("7", "D:/t/take0000", short, None);
         assert!(line.ends_with("FFmpeg gave no reason"), "{line}");
+    }
+
+    #[test]
+    fn what_ffmpeg_printed_in_a_whole_render_is_quoted() {
+        let said = |segment, log| ffmpeg_complained("7", "D:/t/take0000", segment, log);
+        assert_eq!(said(None, " \n\n"), None);
+        let one = said(None, "bad magic number\n").unwrap();
+        assert!(one.contains("(D:/t/take0000)"), "{one}");
+        assert!(one.ends_with("FFmpeg said: bad magic number"), "{one}");
+        assert!(!one.contains("segment"), "{one}");
+        let four = said(Some((3, 9000)), "a\nb\nc\nd").unwrap();
+        assert!(
+            four.ends_with("FFmpeg said: a / b / c / and more"),
+            "{four}"
+        );
+        assert!(
+            four.contains("in segment 3, which starts at frame 9000"),
+            "{four}"
+        );
     }
 
     #[test]

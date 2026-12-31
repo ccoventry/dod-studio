@@ -29,6 +29,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod error_boxes;
 pub mod ffmpeg_stall;
 pub mod game_cfgs_line;
 pub mod game_folder;
@@ -36,6 +37,7 @@ pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
+pub mod game_start;
 pub mod hd;
 pub mod headshot_louder;
 pub mod hlae_release;
@@ -1693,7 +1695,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
      or the app's own configured default). \
-     There is no ring to sweep. Capture continues; walls will not be cleaned between clips.";
+     The game draws no decals at that value, so there is nothing to clean between clips. Capture continues.";
 
 pub fn decal_flush_skipped_no_record_bounds(demo: impl Display) -> String {
     format!(

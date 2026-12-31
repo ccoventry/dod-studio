@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 const hookDllMissing = vi.fn();
 const watchHookDllMissing = vi.fn();
 const previewHookDllMissing = vi.fn();
-vi.mock('./ipc_bridge.js', () => ({ hookDllMissing, watchHookDllMissing, previewHookDllMissing }));
+const reviewHookDllMissing = vi.fn();
+vi.mock('./ipc_bridge.js', () => ({ hookDllMissing, watchHookDllMissing, previewHookDllMissing, reviewHookDllMissing }));
 
-const { hookDllRefusal, watchHookDllRefusal, previewHookDllRefusal } = await import('./hook_dll_check.js');
+const { hookDllRefusal, watchHookDllRefusal, previewHookDllRefusal, reviewHookDllRefusal } = await import('./hook_dll_check.js');
 
 const TEXT = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, ...";
 
@@ -16,7 +17,7 @@ function page(values) {
 }
 
 describe('the hook DLL check Start Capture Batch, Test Capture and the OBS test make first (#2409)', () => {
-  beforeEach(() => { hookDllMissing.mockReset(); watchHookDllMissing.mockReset(); previewHookDllMissing.mockReset(); });
+  beforeEach(() => { hookDllMissing.mockReset(); watchHookDllMissing.mockReset(); previewHookDllMissing.mockReset(); reviewHookDllMissing.mockReset(); });
   afterEach(() => { delete globalThis.document; });
 
   it("asks with Configuration's paths, trimmed, as batchSettingsPayload reads them", async () => {
@@ -63,6 +64,16 @@ describe('the hook DLL check Start Capture Batch, Test Capture and the OBS test 
     expect(watchHookDllMissing).not.toHaveBeenCalled();
     previewHookDllMissing.mockResolvedValue(null);
     expect(await previewHookDllRefusal()).toBeNull();
+  });
+
+  it("asks Review's own check, worded for a review, with the same paths (#2273)", async () => {
+    page({ '#hlae-path-input': ' C:/HLAE/HLAE.exe ', '#goldsrc-hooks-dll-path-input': ' D:/hooks/x.dll ' });
+    reviewHookDllMissing.mockResolvedValue(TEXT);
+    expect(await reviewHookDllRefusal()).toBe(TEXT);
+    expect(reviewHookDllMissing).toHaveBeenCalledWith('C:/HLAE/HLAE.exe', 'D:/hooks/x.dll');
+    expect(hookDllMissing).not.toHaveBeenCalled();
+    reviewHookDllMissing.mockResolvedValue(null);
+    expect(await reviewHookDllRefusal()).toBeNull();
   });
 });
 

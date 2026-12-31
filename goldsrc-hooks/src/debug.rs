@@ -572,7 +572,7 @@ mod tests {
             "level: maps/dod_avalanche.bsp",
             "pmove_guard: 25th Anniversary hw.dll -- pmove already set (0x1), nothing to do (#546)",
             "hull-trace crash guard: on (pre-Anniversary hw.dll), nothing refused",
-            "texture_hires: ds_debug_hd_misses --\nds_debug_hd_misses: 1 miss(es) this session",
+            "texture_hires: ds_debug_hd_misses --\nds_debug_hd_misses: 1 miss this session",
             "remote: Studio ran \"wait\"",
         ] {
             assert!(is_read_back(kept), "{kept}");
