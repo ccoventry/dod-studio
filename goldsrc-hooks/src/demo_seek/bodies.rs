@@ -13,11 +13,13 @@
 //! So while a seek steps, each body that turns up is noted with the demo time
 //! its step covered ([`step_to`]) and kept as new, so the real time the steps
 //! take ages none. One that would have sunk by the demo time reached is
-//! freed, which also keeps a long demo's bodies from filling the game's table
-//! of them and the engine's pool of effects. At the landing ([`land`]) each
-//! one left is set to its age there, in the client's seconds (the demo's
-//! divided by the player's time scale): it lies on for the rest of its time,
-//! or is as deep as it would be.
+//! freed, which also keeps a long demo's bodies from filling the engine's pool
+//! of effects. The game's table of them can still be full of ended ones at the
+//! landing, and the next body then takes all their places at once, so late in a
+//! long demo a few that come after it still get only 6 s (`body_clock.rs`), as
+//! they do without this. At the landing ([`land`]) each one left is set to its
+//! age there, in the client's seconds (the demo's divided by the player's time
+//! scale): it lies on for the rest of its time, or is as deep as it would be.
 //!
 //! A body is dated to the middle of its step. The steps are short for one body
 //! lifetime before the landing ([`short_steps_from`]), so that is right to a
@@ -373,7 +375,7 @@ impl Seeking {
 
 /// Moves every body `stays` does not name to the free list, as `client.dll`
 /// does with an effect that has ended: its `die` is -1 there, by which the
-/// game's table of bodies knows the place is empty.
+/// game's table of bodies knows its place can be taken.
 ///
 /// # Safety
 /// `free` and `active` head two well-formed lists nothing else walks
