@@ -2,7 +2,7 @@
 // Warns on a Width and Height the game doesn't have. The game says nothing: it
 // captures 640x480 instead. Which sizes it has is taken from the ones the
 // screen lists (native's sys::display_modes), so this only warns, at the field
-// and above Start, and the batch itself stops at a first clip of another size
+// and under Start, and the batch itself stops at a first clip of another size
 // (wrong_size_takes.rs).
 
 import { STRINGS } from './strings.js';
