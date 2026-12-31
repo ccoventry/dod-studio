@@ -153,6 +153,9 @@ function fakeIo(overrides = {}) {
   };
 }
 
+/** What the message about clips that wait for a drive is shown with: it stays, with a button. */
+const forgetButton = (label) => [0, { sticky: true, action: { label, onClick: expect.any(Function) } }];
+
 describe('createBatchCatchUp', () => {
   it('marks a batch with no project in the open queue', async () => {
     const d = demos();
@@ -386,7 +389,10 @@ describe('createBatchCatchUp', () => {
     await c.start();
     expect(d[0].streaks[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
     expect(resume.offer).not.toHaveBeenCalled();
-    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 1 clip.* 1 more could not be checked: the folder E:\/caps can't be reached.*drive connected/), 'info');
+    expect(io.toast.mock.calls).toEqual([
+      [expect.stringMatching(/1 of 1 clip.* 1 more could not be checked\.$/), 'info'],
+      [expect.stringMatching(/^1 clip of a capture batch that ran while DoD Studio was closed could not be checked: the folder E:\/caps can't be reached.*drive connected\.$/), 'info', ...forgetButton('Forget this clip')],
+    ]);
   });
 
   it('does not say that none of the clips are on disk when none could be looked for', async () => {
@@ -395,7 +401,7 @@ describe('createBatchCatchUp', () => {
     const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [away] })), showResult: vi.fn() });
     const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
     await c.start();
-    expect(io.toast.mock.calls).toEqual([[expect.stringMatching(/its 2 clips could not be checked: the folder E:\/caps can't be reached/), 'info']]);
+    expect(io.toast.mock.calls).toEqual([[expect.stringMatching(/^2 clips of a capture batch .* could not be checked: the folder E:\/caps can't be reached/), 'info', ...forgetButton('Forget these clips')]]);
     expect(io.toast.mock.calls[0][0]).not.toContain('on disk');
     expect(io.showResult).not.toHaveBeenCalled(); // Last Batch would show a batch of no clips
   });
@@ -415,7 +421,7 @@ describe('createBatchCatchUp', () => {
     last.selected = true;
     await c.applyBatches([batch(d, { ...waits, blocks: [], others_checked: true })]);
     expect([first.status, first.selected]).toEqual(['Pending', true]);
-    expect(io.toast).toHaveBeenLastCalledWith(expect.stringMatching(/its clip could not be checked: .* Its other clips were checked at an earlier start\.$/), 'info');
+    expect(io.toast).toHaveBeenLastCalledWith(expect.stringMatching(/^1 clip of a capture batch .* Its other clips were checked at an earlier start\.$/), 'info', ...forgetButton('Forget this clip'));
     await c.applyBatches([batch(d, { blocks: [{ ...waited, captured: true }], others_checked: true })]);
     expect([first.status, first.selected]).toEqual(['Pending', true]);
     expect([last.status, last.selected]).toEqual([HIGHLIGHT_STATUS.CAPTURED, false]);

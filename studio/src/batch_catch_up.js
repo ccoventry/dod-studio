@@ -20,7 +20,9 @@
 // A batch with clips on a drive that isn't there, its own or the project's,
 // comes back at the next start with those clips alone (`unchecked`,
 // catch_up_drives.rs): the others are dealt with now, once, and nothing is
-// said of the rest but why.
+// said of the rest but why, in one message for all batches. It has a button
+// to give those clips up (catch_up_forget.js), and stays until it is answered
+// or closed.
 //
 // Where its captured highlights are marked, in the open queue or in the file,
 // they are also unticked (batch_untick.js), as at the end of a watched one.
@@ -29,7 +31,7 @@
 // watched one's: onGameWait() for its Clips page, batch_results.js for its Last Batch.
 
 import { listen } from '@tauri-apps/api/event';
-import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
+import { catchUpUnwatchedBatches, checkWaitingClips, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { noteCapturedRange } from './captured_range.js';
@@ -42,6 +44,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
 import { createBatchUntick, untickCaptured } from './batch_untick.js';
+import { createForgetClips } from './catch_up_forget.js';
 import { batchCaughtUp } from './batch_results.js';
 import { allHighlights } from './set_aside.js';
 
@@ -50,6 +53,9 @@ const CATCH_UP_EVENT = 'batch_catch_up';
 
 /** How long the "still running in the game" toast stays up. */
 const WAITING_TOAST_MS = 10000;
+
+/** How long the message that a drive was back after all stays up. */
+const DRIVE_BACK_TOAST_MS = 8000;
 
 /** How often the wait for a project being read looks again. */
 const LOADING_POLL_MS = 50;
@@ -205,18 +211,18 @@ function toastKind(batch, result) {
 /** The catch-up toast's text for `batch` and its `result`, before its note. */
 function caughtUpText(batch, result) {
   const S = STRINGS.BATCH_CATCH_UP;
-  const { unchecked = 0, missing_folders: folders = [], others_checked: othersChecked } = batch;
-  if (unchecked > 0 && result.total === 0) return S.noneChecked(unchecked, folders) + (othersChecked ? S.OTHERS_CHECKED : '');
+  const { unchecked = 0, others_checked: othersChecked } = batch;
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
     + (result.wrongSize > 0 ? S.wrongSize(result.wrongSize) : '')
     + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
     + (othersChecked ? S.OTHERS_CHECKED : '')
-    + (unchecked > 0 ? S.someNotChecked(unchecked, folders) : '');
+    + (unchecked > 0 ? S.someNotChecked(unchecked) : '');
 }
 
 const defaultIo = {
   catchUp: catchUpUnwatchedBatches,
+  checkAgain: checkWaitingClips,
   readProject: readProjectFile,
   writeProject: writeTextFile,
   exists: filesExist,
@@ -233,10 +239,10 @@ const defaultIo = {
  *   isLoading() whether a project being opened is not the queue yet,
  *   onStatusChange() to re-render and mark the project unsaved, and for the
  *   offer to capture the rest (batch_resume.js) openProject(path),
- *   startCapture() and isCaptureBusy(). saveIfOnlyChange(change) from project_session.js saves
- *   the open project when the marks are its only change. `io` swaps the IPC,
+ *   startCapture() and isCaptureBusy(). saveIfOnlyChange(change) from
+ *   project_session.js saves the open project when the marks are its only change. `io` swaps the IPC,
  *   the toasts, the activity log (`io.log`) and Last Batch (`io.showResult`) out in
- *   tests, `resume` the offer.
+ *   tests, `resume` the offer, `forgetIo` the question and the IPC of giving clips up.
  *   `untick`'s own callback must not mark the project: applyBatch marks it once
  *   for the marks and the unticks together, and a second mark stops the save
  *   (#1984).
@@ -250,7 +256,10 @@ export function createBatchCatchUp({
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resumeIo, // the offer's dialog and toasts, for tests
   resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), isCaptureBusy, io: resumeIo }),
+  forgetIo,
 }) {
+  const waitingClips = createForgetClips({ toast: io.toast, lookAgain, ...forgetIo });
+
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
     try {
@@ -292,10 +301,14 @@ export function createBatchCatchUp({
     while (isLoading()) await io.wait(LOADING_POLL_MS);
   }
 
+  /** Toasts what came of `batch`, with `note` after it. */
+  function tell(batch, result, note = '', kind = toastKind(batch, result)) {
+    io.toast(`${caughtUpText(batch, result)}${note}`, kind);
+  }
+
   /** Toasts what applyToProjectFile() did. Resolves what applyBatch() does. */
   function reportFile(batch, { result, note, failed }) {
-    io.toast(`${caughtUpText(batch, result)}${note}`,
-      failed ? 'error' : toastKind(batch, result));
+    tell(batch, result, note, failed ? 'error' : undefined);
     return failed ? null : result;
   }
 
@@ -309,7 +322,7 @@ export function createBatchCatchUp({
     if (!(batch.blocks || []).some((block) => block.captured)) {
       const result = applyCaughtUpBatch(batch, [], {});
       logLine(STRINGS.BATCH_CATCH_UP.NOTHING_CAPTURED_LOG);
-      io.toast(caughtUpText(batch, result), toastKind(batch, result));
+      tell(batch, result);
       return result;
     }
     const project = batch.project_path;
@@ -340,26 +353,50 @@ export function createBatchCatchUp({
     else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
     else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
     logLine(line);
-    io.toast(`${caughtUpText(batch, result)}${note}`, toastKind(batch, result));
+    tell(batch, result, note);
     return result;
   }
 
-  /** Marks every batch, then offers to capture what the newest one with
-   *  clips missing never got to: one question, not one per batch. */
+  /** Marks every batch, says which clips wait for a drive, then offers to
+   *  capture what the newest one with clips missing never got to: one message
+   *  and one question, not one per batch. */
   async function applyBatches(batches) {
     applying += 1;
     try {
       let unfinished = null;
       for (const batch of batches || []) {
+        // All its clips wait for their drive: nothing to mark, and neither
+        // missing (Last Batch) nor to be captured again.
+        if (batch.unchecked > 0 && !batch.blocks?.length) continue;
         const result = await applyBatch(batch);
-        // All its clips wait for their drive: neither missing (Last Batch)
-        // nor to be captured again.
-        if (!batch.blocks?.length) continue;
         io.showResult?.(batch, getDemos());
         if (result && result.captured < result.total) unfinished = { batch, result };
       }
+      waitingClips.tell((batches || []).filter((batch) => batch.unchecked > 0));
       if (unfinished) await resume.offer(unfinished.batch, unfinished.result);
     } finally {
+      applying -= 1;
+    }
+  }
+
+  /** Looks for the clips of `waiting`, batches with clips that wait for a
+   *  drive, once more. With a drive back, the clips on it are marked, whatever
+   *  still waits is said again, and this resolves null. Otherwise it resolves
+   *  the batches that do wait: not one another window has settled since. */
+  async function lookAgain(waiting) {
+    applying += 1; // the clips it finds are still to be marked (isCatchUpPending)
+    // A drive that sleeps takes seconds.
+    const looking = io.toast(STRINGS.BATCH_CATCH_UP.LOOKING_AGAIN, 'info', 0, { sticky: true });
+    try {
+      const batches = await io.checkAgain(waiting.map((batch) => batch.session_id));
+      looking?.remove();
+      const found = batches.reduce((n, batch) => n + (batch.blocks?.length || 0), 0);
+      if (found === 0) return batches.filter((batch) => batch.unchecked > 0);
+      io.toast(STRINGS.BATCH_CATCH_UP.driveBack(found), 'info', DRIVE_BACK_TOAST_MS);
+      await applyBatches(batches);
+      return null;
+    } finally {
+      looking?.remove();
       applying -= 1;
     }
   }

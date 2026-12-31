@@ -1,7 +1,7 @@
 // messages/catch_up.rs
 // Activity-log lines of the catch-up for a batch that ran while Studio was
-// closed (`batch_catch_up.rs`, `catch_up_takes.rs`). Each function returns the
-// line only; the caller still writes it to the log (#237).
+// closed (`batch_catch_up.rs`, `catch_up_takes.rs`, `catch_up_forget.rs`). Each
+// function returns the line only; the caller still writes it to the log (#237).
 
 use native::utils::plural::{counted, plural};
 use std::fmt::Display;
@@ -122,6 +122,37 @@ pub fn nobody_stopped_the_recording(how: impl Display) -> String {
     format!("{how}, so nobody stopped the recording at the clip's end")
 }
 
+// ── catch_up_forget.rs ───────────────────────────────────────────────────
+
+/// Clips that waited for a drive, given up at the user's word. `count` is 0
+/// when the batch has been settled since the message about it.
+pub fn clips_forgotten(session: impl Display, count: usize) -> String {
+    if count == 0 {
+        return format!(
+            "[batch-catch-up] session {session}: asked to forget its clips, but none waits for a drive any more"
+        );
+    }
+    format!(
+        "[batch-catch-up] session {session}: forgot {} that waited for a drive, as asked; no start checks {} again, and no file was deleted",
+        counted(count, "clip", "clips"),
+        plural(count, "it", "them")
+    )
+}
+
+/// The waiting clips could not be given up: they still wait.
+pub fn clips_not_forgotten(session: impl Display, err: impl Display) -> String {
+    format!("[batch-catch-up] session {session}: could not forget its clips: {err}")
+}
+
+/// Why the clips can't be given up now, for the user (the page adds that they
+/// weren't).
+pub const ANOTHER_STUDIO_CHECKS_THEM: &str = "another DoD Studio window is checking them right now";
+
+/// Why the clips can't be given up now, for the user: the batch's file.
+pub fn batch_file_not_updated(path: impl Display, err: impl Display) -> String {
+    format!("{path} could not be updated: {err}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +182,14 @@ mod tests {
         assert_eq!(
             clips_out_of_reach("s1", 1, "E:/caps"),
             "[batch-catch-up] session s1: 1 clip could not be checked, as E:/caps can't be reached; a later start checks it"
+        );
+        assert_eq!(
+            clips_forgotten("s1", 1),
+            "[batch-catch-up] session s1: forgot 1 clip that waited for a drive, as asked; no start checks it again, and no file was deleted"
+        );
+        assert_eq!(
+            clips_forgotten("s1", 0),
+            "[batch-catch-up] session s1: asked to forget its clips, but none waits for a drive any more"
         );
         assert_eq!(
             games_without_hlae(2),

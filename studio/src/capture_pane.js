@@ -99,10 +99,10 @@ let startCaptureClick = null;
 
 /** Runs Start Capture Batch as its click does, every check included, for a
  *  batch Studio offers itself (batch_resume.js, #20); `one` is a highlight to
- *  capture alone. */
+ *  capture alone. The click goes past a greyed-out Start, so not with a batch on. */
 export function startCaptureFromOffer(one = null) {
   if (one) return captureOne(one);
-  return startCaptureClick ? startCaptureClick() : Promise.resolve();
+  return startCaptureClick && !isCaptureBusy() ? startCaptureClick() : Promise.resolve();
 }
 
 async function startNarrowed(start) {

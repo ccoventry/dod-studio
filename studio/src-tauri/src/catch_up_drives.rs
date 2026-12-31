@@ -3,7 +3,8 @@
 // because a drive isn't there: unplugged, asleep, or not mounted yet just
 // after Windows started. A clip on such a drive isn't a missing one, and with
 // the project's file on one no clip can be marked. Those clips stay planned,
-// and a later start looks at them (`batch_catch_up`).
+// and a later start looks at them (`batch_catch_up`), unless the user gives
+// them up (`catch_up_forget`).
 //
 // A drive is told by its letter alone: another disk that took the letter
 // counts as the drive.
