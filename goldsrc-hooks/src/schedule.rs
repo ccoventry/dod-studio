@@ -208,7 +208,8 @@ pub unsafe extern "C" fn command() {
 pub fn poll() {
     // Nothing loaded: don't touch the demo player at all. Reading its clock
     // every frame from start-up crashed demoplayer.dll before it was ready
-    // (demoplayer.dll+0x2fe6 on PRE, +0x3086 on POST, 2026-10-10).
+    // (demoplayer.dll+0x2fe6 on PRE, +0x3086 on POST, 2026-10-10); the clock
+    // now answers nothing until the first demo.
     if lock().is_none() {
         return;
     }

@@ -470,8 +470,9 @@ pub fn poll() {
     // Patches Core.dll's packet loop once viewdemo loads it, and logs each
     // load's time (#798).
     crate::fast_load::poll();
-    // Patches Core.dll's directory count read, so a cut-off demo loads after
-    // another demo (#1983).
+    // Patches how Core.dll reads a demo without a directory, so a cut-off demo
+    // loads after another demo (#1983) and past a second section mark (#2273);
+    // normally already done before the first viewdemo.
     crate::demo_directory_reset::poll();
     // Patches Core.dll's packet reader, so viewdemo plays through a stall in
     // the recorder's connection (#2297).
