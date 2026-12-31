@@ -222,7 +222,11 @@ pub fn demos_in(folder: &Path) -> Vec<PathBuf> {
     let mut demos = crate::sys::folder_walk::Walker::new()
         .skip_system_folders()
         .demos(folder);
-    demos.retain(|demo| !crate::shared::paths::is_studio_demo_filename(&file_name(demo)));
+    demos.retain(|demo| {
+        let name = file_name(demo);
+        !crate::shared::paths::is_studio_demo_filename(&name)
+            && !crate::patch::source_copies::is_copy_file_name(&name)
+    });
     crate::patch::protocol47_files::kept::without_kept_originals(demos).0
 }
 

@@ -1703,6 +1703,7 @@ fn a_batchs_own_demos_are_not_listed() {
         "dodstudio_chain_01.dem",
         "Dodstudio_Chain_02.DEM",
         "dodstudio_primer.dem",
+        "dodstudio_src_01_a.dem",
         "dodstudio_chain_x.dem",
         "mine.dem",
     ] {

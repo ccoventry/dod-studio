@@ -249,8 +249,8 @@ pub fn is_chain_demo_filename(filename: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// True for every demo Studio itself writes into the game folder: a batch's
-/// chain and primer demos ([`is_chain_demo_filename`]).
+/// True for a batch's chain and primer demos ([`is_chain_demo_filename`]). The
+/// plain copies it plays from are `patch::source_copies::is_copy_file_name`.
 pub fn is_studio_demo_filename(filename: &str) -> bool {
     let name = filename.to_ascii_lowercase();
     is_chain_demo_filename(&name) || name.strip_suffix(".dem") == Some(PRIMER_DEMO_STEM)
