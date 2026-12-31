@@ -193,7 +193,9 @@ export function createContextMenu({ doc = document } = {}) {
     // A scroll that leaves what the menu was opened on in its place closes nothing: when
     // something above a list changes height, the browser scrolls the list by as much to
     // hold its rows still. Noted before the menu covers it.
-    const stayedPut = noteWhere([doc.activeElement, doc.elementFromPoint(at.x, at.y)].filter(Boolean));
+    // An event a script makes can have no place, which `elementFromPoint` throws on.
+    const under = Number.isFinite(at.x) && Number.isFinite(at.y) ? doc.elementFromPoint(at.x, at.y) : null;
+    const stayedPut = noteWhere([doc.activeElement, under].filter(Boolean));
     const scrolledAway = (e) => { if (!stayedPut()) scrolled(e); };
     menuEl.style.left = '0px';
     menuEl.style.top = '0px';
