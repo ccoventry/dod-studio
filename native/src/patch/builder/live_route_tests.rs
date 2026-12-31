@@ -2,7 +2,7 @@
 //! its own, which Studio can point at another capture drive before the clip
 //! starts (#1489).
 
-use super::tests::{mock_config_in, streak_with_kills};
+use super::tests::{build_with_room, mock_config_in, streak_with_kills};
 use super::*;
 
 /// A batch of two clips far apart in one demo, on two capture drives in the
@@ -33,7 +33,7 @@ fn build_two_drive_batch(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new()).unwrap();
+    let (jobs, _) = build_with_room(streaks, &config, 1 << 40).unwrap();
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     (jobs, cfg, game, drives)
 }
@@ -247,8 +247,8 @@ fn build_with(
         streak_with_kills(1000, 1200, &[1000, 1200]),
         streak_with_kills(9000, 9300, &[9000, 9300]),
     ];
-    let (jobs, _) = build_batch_queue(streaks, &config, &std::collections::HashMap::new())
-        .expect("a batch dev builds builds here too");
+    let (jobs, _) =
+        build_with_room(streaks, &config, 1 << 40).expect("a batch dev builds builds here too");
     let cfg = std::fs::read_to_string(game.join("dod").join("dodstudio_helper.cfg")).unwrap();
     (jobs, cfg, game)
 }
@@ -338,6 +338,31 @@ fn the_take_links_guard_removes_the_links_of_a_batch_that_never_started() {
     assert_eq!(take_entries(&game).len(), 2);
     drop(TakeLinksGuard::new(&config.unwrap()));
     assert!(take_entries(&game).is_empty());
+}
+
+/// #2273: a batch that ended before its game started left the capture links
+/// it was built with beside `hl.exe`. They go with its guard; another batch's
+/// stays.
+#[test]
+fn the_take_links_guard_removes_the_capture_links_of_a_batch_that_never_started() {
+    let mut config = None;
+    let (_, _, game) = build_with("live_guard_capture", |c, game| {
+        c.render_while_capturing = false;
+        let another = game.join("drive_a").join("another_session");
+        std::fs::create_dir_all(&another).unwrap();
+        crate::sys::junction::create(&game.join("_dodstudio_capture_link_7"), &another).unwrap();
+        config = Some(c.clone());
+    });
+    let config = config.unwrap();
+    assert!(!batch_capture_links(&config, &game).is_empty());
+    let takes = game.join("drive_a").join("session_live");
+    assert!(takes.is_dir());
+    drop(TakeLinksGuard::new(&config));
+    assert!(batch_capture_links(&config, &game).is_empty());
+    let another = game.join("_dodstudio_capture_link_7");
+    assert!(crate::sys::junction::is_junction(&another));
+    assert!(takes.is_dir());
+    crate::sys::junction::remove(&another).unwrap();
 }
 
 /// The workspace's guard removes the batch's links when the game is done.

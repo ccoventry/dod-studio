@@ -89,7 +89,7 @@ pub fn kill_times_dropped_for_patched_obs(clips: usize) -> String {
         n => format!("{n} clips get"),
     };
     format!(
-        "[kill-times] {clips} no kill times: without Seek Between Clips the game doesn't wait for OBS to record"
+        "[kill-times] {clips} no kill times: in a patched batch the game doesn't wait for OBS to record"
     )
 }
 

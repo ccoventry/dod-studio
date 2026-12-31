@@ -128,10 +128,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
+    // Raised from 1250: the call that holds a settled take of another picture
+    // size back, its logic in wrong_size_takes.rs.
     // Raised to 1260: a take that never settles is told to the page. And to
     // 1262: it says when a clip has settled, before its render is queued, as a
     // scan leaves out the takes still being captured (takes_recording.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1262),
+    ("studio/src-tauri/src/capture_room_manager.rs", 1274),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
@@ -195,8 +197,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // that file is followed through an `exec`, not run at start, and why the
     // list is in run order; `read_config` stops loops per `exec` chain, so a
     // config exec'd twice is read at both places, and its `Walk` keeps one
-    // copy of each line read twice and bounds files and reads apart.
-    ("native/src/game_config/cfg_scan.rs", 1411),
+    // copy of each line read twice and bounds files and reads apart. Raised to
+    // 1456 (1414 plus 3%): the scan's doc comments say which folders it looks
+    // in, and why autoexec.cfg is read only where no valve.rc is.
+    ("native/src/game_config/cfg_scan.rs", 1456),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.

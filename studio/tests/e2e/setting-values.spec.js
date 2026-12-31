@@ -105,7 +105,7 @@ test('live from the game: every setting, with what the configs and lists say', a
   const asked = await page.evaluate(() =>
     window.__mockInvocations.filter((c) => c.cmd === 'setting_values').map((c) => Object.keys(c.args ?? {}).sort())
   );
-  expect(asked[0]).toEqual(['captureFps', 'customCommands', 'decalFlush', 'gamePath', 'hookRunsBatch', 'initCommands']);
+  expect(asked[0]).toEqual(['captureFps', 'customCommands', 'decalFlush', 'gamePath', 'initCommands']);
   await page.evaluate(() => document.querySelector('#setting-values-close').click());
   await expect(modal).toBeHidden();
 });

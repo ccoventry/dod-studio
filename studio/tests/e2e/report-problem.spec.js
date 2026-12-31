@@ -46,6 +46,28 @@ test('a problem in Studio ticks the activity log; the game adds the hook log; th
   expect(await ticked(page)).toEqual(['L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log']);
 });
 
+test('Tab stays in the window, and Esc closes it and keeps what was written (part of #2273)', async ({ page }) => {
+  await openDialog(page);
+  const modal = page.locator('#report-modal');
+  const text = page.locator('#report-description');
+  await expect(text).toBeFocused();
+  await page.keyboard.type('The queue is empty');
+  const last = page.locator('.report-footer button:enabled').last();
+  await last.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('input[name="report-kind"][value="problem"]')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(last).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  const before = page.locator('#add-folder-btn');
+  await before.focus();
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(text).toHaveValue('The queue is empty');
+  await page.keyboard.press('Escape');
+  await expect(before).toBeFocused();
+});
+
 test("the game's console log is ticked for the game and a capture, not for Studio, and says what goes", async ({ page }) => {
   await page.addInitScript(({ files }) => {
     const log = { path: 'G/qconsole.log', name: 'qconsole.log', kind: 'console_log', size_bytes: 4096, kept_bytes: null, modified_unix_secs: 2 };

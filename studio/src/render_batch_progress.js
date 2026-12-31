@@ -60,13 +60,16 @@ export function renderingLine(rows, seconds) {
 /// (render_scan_summary.js says the same in the toast).
 export function scanEndLine(summary, ms) {
   const R = STRINGS.RENDER;
-  const { total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0, recording = 0 } = summary || {};
+  const {
+    total = 0, added = 0, refreshed = 0, gone = 0, gone_queued: goneQueued = 0, recording = 0, out_of_reach: outOfReach = 0,
+  } = summary || {};
   const seconds = durationTextMs(ms);
-  if (total === 0 && gone === 0 && recording === 0) return R.noTakesFoundIn(seconds);
+  if (total === 0 && gone === 0 && recording === 0 && outOfReach === 0) return R.noTakesFoundIn(seconds);
   const parts = [];
   if (added > 0) parts.push(R.scanNewShort(added));
   if (refreshed > 0) parts.push(R.scanRefreshed(refreshed));
   if (gone > 0) parts.push(R.scanGone(gone, goneQueued));
+  if (outOfReach > 0) parts.push(R.scanOutOfReach(outOfReach));
   if (recording > 0) parts.push(R.scanStillRecordingShort(recording));
   return R.foundTakesIn(total, parts.length ? parts.join(', ') : R.SCAN_NONE_NEW, seconds);
 }

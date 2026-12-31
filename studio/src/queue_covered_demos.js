@@ -133,6 +133,9 @@ export function createQueueCoveredDemos({
 }) {
   // The file keys of the copies the user chose to keep.
   let kept = new Set();
+  // Staying highlights whose only marks came with a demo just added that left
+  // for theirs, which had them from the saved ones.
+  const savedOnly = new WeakSet();
 
   /** Which of `demos` are gone from disk, and which can be trusted to be the
    *  files that were scanned. Null when the disk couldn't be asked. */
@@ -243,8 +246,10 @@ export function createQueueCoveredDemos({
     const worked = moves.filter((m) => hasWork(m.from));
     const results = worked.map((m) => {
       const ontoSaved = !!added && !added.has(demo) && added.has(m.keeper) && !claimed.has(m.to);
+      const [hadWork, broughtIn] = [hasWork(m.to), isBroughtIn(m.from)];
       const result = moveOne(m, demo, { ontoSaved, unanswered: differing.has(m.to) });
       if (ontoSaved && result.moved.some((part) => SAVED_PARTS.has(part))) claimed.add(m.to);
+      if (added?.has(demo) && broughtIn && !hadWork && result.moved.length > 0) savedOnly.add(m.to);
       return result;
     });
     const differ = moves.filter((m) => differing.get(m.to)?.[0].demo === demo);
@@ -276,7 +281,11 @@ export function createQueueCoveredDemos({
       hasOwnMark: ({ to, keeper }, demo) => !!to.curation && !(!!added && added.has(keeper) && !added.has(demo) && isBroughtIn(to)),
       counts: ({ from }, demo) => !(added?.has(demo) && isBroughtIn(from)),
     });
-    const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed, differing) }));
+    // The work of demos already in the project first: marks a demo just added
+    // brought in from the saved ones must not reach the staying copy ahead of it.
+    const inOrder = [...plans].sort((a, b) => Number(!!added?.has(a.demo)) - Number(!!added?.has(b.demo)));
+    const moved = new Map(inOrder.map((plan) => [plan, movePlan(plan, added, claimed, differing)]));
+    const done = plans.map((plan) => ({ ...plan, ...moved.get(plan) }));
     const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
     const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
     const leaving = new Set(plans.map((p) => p.demo));
@@ -337,7 +346,7 @@ export function createQueueCoveredDemos({
 
   /** Moves the work set aside with `row` onto `copy` (#1972), after the row's
    *  own work if the row left. Marks brought in from the saved ones as `copy`
-   *  was added give way to it, as to a row's own work (movePlan, whose
+   *  was added, there or with a new copy that left for it, give way to it, as to a row's own work (movePlan, whose
    *  `claimed` it shares). When the work that came first, the row's own or
    *  set aside, had no mark or Kill Range, the saved one filled that in and
    *  stays. Returns whether any work moved. */
@@ -351,7 +360,7 @@ export function createQueueCoveredDemos({
     const found = [...result.carried, ...result.joined];
     if (found.length > 0) {
       renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(row, result, {
-        isSaved: (to) => added.has(copy) && !claimed.has(to) && isBroughtIn(to),
+        isSaved: (to) => added.has(copy) && !claimed.has(to) && (isBroughtIn(to) || savedOnly.has(to)),
       }));
       keepSetAside(row, result.setAside);
       found.forEach((c) => claimed.add(c.to));

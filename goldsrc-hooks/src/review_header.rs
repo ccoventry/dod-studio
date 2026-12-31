@@ -238,7 +238,7 @@ const NOTE_LINE_CHARS: usize = 60;
 /// The most lines the note takes (#1437): a very long note is cut short on
 /// the last with [`NOTE_ELLIPSIS`] rather than cover the view.
 pub(crate) const NOTE_LINES_MAX: usize = 4;
-/// Three dots, not `…`: the pre-Anniversary console font is ASCII.
+/// Three dots, not `…`, which the pre-Anniversary console font may lack.
 const NOTE_ELLIPSIS: &str = "...";
 
 /// The note's lines (#1437): the whole note, wrapped between words onto as

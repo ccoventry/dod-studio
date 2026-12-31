@@ -54,6 +54,26 @@ test('the button sits beside + Add Folder and opens with the pinned folders', as
   await expect(page.locator('#find-by-player-folders li')).toHaveText(['×D:\\pinned']);
 });
 
+test('Tab stays in the window, and Esc closes it and gives the focus back (part of #2273)', async ({ page }) => {
+  const modal = page.locator('#find-by-player-modal');
+  const button = page.locator('#find-by-player-btn');
+  const close = page.locator('#find-by-player-close-btn');
+  await button.click();
+  await expect(page.locator('#find-by-player-query')).toBeFocused();
+  await close.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#find-by-player-query')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(button).toBeFocused();
+  await button.click();
+  await close.click();
+  await expect(modal).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
 test('a search sends the SteamID64, the kinds and the folders, shows progress, then lists what it found', async ({ page }) => {
   await page.locator('#find-by-player-btn').click();
   await page.locator('#find-by-player-add-folder-btn').click();

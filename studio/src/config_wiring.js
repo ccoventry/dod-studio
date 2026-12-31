@@ -10,10 +10,10 @@ import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import {
   checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan,
 } from './ipc_bridge.js';
-import { refreshLaunchGuard } from './capture_pane.js';
+import { refreshInitCommandWarnings, refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
-import { runObsConnectionTest, startObsSetupWarnings } from './obs_connection_ui.js';
+import { runObsConnectionTest, startObsWarnings } from './obs_connection_ui.js';
 import { isNewUiShown } from './new_ui_switch.js';
 import { themedConfirm } from './themed_confirm.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
@@ -418,7 +418,13 @@ export function initConfigWiring({ persistAppSettings }) {
   // un-injects the companion DLL on the next run (see build_hlae_process).
   for (const [input] of PATH_FIELDS) {
     document.querySelector(input)
-      ?.addEventListener('change', () => { refreshPathWarnings(); persistAppSettings(); });
+      ?.addEventListener('change', async () => {
+        refreshPathWarnings();
+        await persistAppSettings();
+        // The config checks read the hook DLL from the saved settings, and it
+        // decides whether a batch can jump to its clips.
+        if (input === '#goldsrc-hooks-dll-path-input') await refreshInitCommandWarnings();
+      });
   }
   refreshPathWarnings();
 
@@ -447,7 +453,7 @@ export function initConfigWiring({ persistAppSettings }) {
   applyCaptureModeUI();
 
   document.querySelector('#obs-test-btn')?.addEventListener('click', () => runObsConnectionTest());
-  startObsSetupWarnings();
+  startObsWarnings();
 
   const obsBrowseBtn = document.querySelector('#obs-browse-btn');
   if (obsBrowseBtn) {
@@ -574,6 +580,7 @@ export function initConfigWiring({ persistAppSettings }) {
           if (inputEl) inputEl.value = path;
           await persistAppSettings();
           await refreshHookDllPicker();
+          await refreshInitCommandWarnings();
         }
       } catch (err) {
         console.error("Error selecting dodstudio_goldsrc_hooks.dll:", err);

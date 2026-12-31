@@ -529,7 +529,6 @@ pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
             &dod_dir.join("dodstudio_capture_done.cfg"),
             "Auto-clear Logs",
         );
-        remove_scratch_file(&dod_dir.join("dod_quit.cfg"), "Auto-clear Logs");
         // Legacy only: nothing has written a per-chain cfg since the helper cfg
         // absorbed those aliases. Kept so a user upgrading from a build that
         // did write them still gets them cleared, not because anything current
