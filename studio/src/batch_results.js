@@ -116,7 +116,8 @@ export function resultsOf(payload, dispatch) {
     // frozen: an OBS take recorded across a game freeze, holding a still
     // picture that long (#2388): captured, with the freeze's length. It
     // comes before short_plan: the freeze is what the row has to say.
-    status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
+    // wrong_size: the game captured another picture size than asked for.
+    status: b.wrong_size ? 'wrong_size' : b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
       : b.obs_salvaged ? 'obs_salvaged'
       : b.no_video ? 'no_video'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
@@ -125,6 +126,7 @@ export function resultsOf(payload, dispatch) {
           : !b.captured ? 'missing' : b.freeze_secs?.length ? 'frozen' : b.clip_verdict?.short ? 'short_plan' : b.rendered ? 'rendered' : b.renderable ? 'ok' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
+    wrongSize: b.wrong_size || null,
     lateMs: b.started_late_ms || null,
     freezeSecs: b.freeze_secs?.length ? b.freeze_secs : null,
     cutBy: b.cut_by || null,
@@ -242,6 +244,7 @@ function rowText(row) {
     ? S.startedLate(row.lateMs)
     : row.short
     ? S.shortTake(row.short.video_secs, row.short.audio_secs)
+    : row.status === 'wrong_size' ? S.wrongSize(row.wrongSize)
     : row.status === 'cut_short' ? S.cutShortBy(row.cutBy)
       : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
       : row.status === 'skipped' ? S.skippedByGame(row.skippedWhy)

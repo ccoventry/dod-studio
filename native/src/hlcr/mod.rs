@@ -24,6 +24,7 @@ pub mod take_plan;
 pub mod take_record;
 pub mod take_recorded;
 pub mod take_settings;
+pub mod take_size;
 pub mod take_tidy;
 pub mod take_verdict;
 pub mod take_writing;

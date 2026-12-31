@@ -1118,6 +1118,15 @@ export async function calculateExportPoolSpace(paths) {
     });
 }
 
+/** The picture sizes the screen lists for the game, as `[width, height]`. */
+export async function gameSizes() {
+  return invoke("game_sizes")
+    .catch((err) => {
+      console.error("IPC Execution Error (game_sizes):", err);
+      throw err;
+    });
+}
+
 /** For each of `paths`, the folder its files' drive is mounted at (`F:\\`),
  *  past a junction or a `subst` drive (#2056), or null: a share, or a path
  *  Windows can't place. */

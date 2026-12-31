@@ -24,6 +24,9 @@ pub enum StopReason {
     Room { clip: usize, why: String },
     /// The user asked for the batch to stop once its clip was recorded.
     AfterClip,
+    /// The game captures at another picture size than the batch asked for,
+    /// so every clip would. Holds its full sentence.
+    WrongSize(String),
 }
 
 /// The batch's stop reason, shared by the code that raises the cancel flag
