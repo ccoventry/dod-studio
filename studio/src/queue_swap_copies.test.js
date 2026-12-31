@@ -4,11 +4,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // copy of a demo queued from another folder: that queued row stands for it, by
 // the rule a piece queued before follows (#2444). With the real copies question
 // (project_demos.js) and the real carry; only the scan itself is a stand-in.
-const h = vi.hoisted(() => ({ repairFirst: null }));
+const h = vi.hoisted(() => ({ repairFirst: null, gone: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(), splitDemoAuto: vi.fn(), repairDemo: vi.fn(), demoSplitStatus: vi.fn(), demoRepairable: vi.fn(),
   locateMissingDemos: vi.fn(), matchDemoFiles: vi.fn(), changedDemos: vi.fn(),
+  filesExist: vi.fn(async (paths) => paths.map((path) => !h.gone.includes(path))),
 }));
 vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneText: vi.fn(() => 'Repaired and split') }));
 vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResult: vi.fn() }));
@@ -53,6 +54,7 @@ const lines = () => logFrontendEvent.mock.calls.map((c) => c[0]);
  * answered: what happened to the queue meanwhile.
  */
 function queueOf(demos, { copyOf = new Map(), during = null, gone = [], cancelled = false } = {}) {
+  h.gone = gone;
   const q = { demos: [...demos], takes: {}, groups: [] };
   const app = {
     getDemos: () => q.demos,

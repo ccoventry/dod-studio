@@ -294,6 +294,11 @@ export const REPAIR_STRINGS = {
     // Repair first waited on a Repair & Split started from the row: the
     // queue holds the pieces now, so the user checks the picks (#1983).
     cutOffSplitWhileWaiting: (names, preview) => `Not ${preview ? 'launched' : 'started'}: ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} repaired and split while this waited. Check the queue and ${preview ? 'launch' : 'start'} again.`,
+    // Repair first met a repair of the demo it can't wait on, started in the
+    // Demo Analyzer, Damaged Demos or the game. The first two add nothing to
+    // the queue: the row then offers the files they saved. The picks of the
+    // other demos it repaired are the user's to check, as after a split.
+    cutOffRepairedElsewhere: (names, preview) => `Not ${preview ? 'launched' : 'started'}: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} already being repaired. Once that repair ends, press Add its repair or Add its maps if ${names.length === 1 ? 'its row offers' : 'their rows offer'} one. Check the queue and ${preview ? 'launch' : 'start'} again.`,
     // `repaired`: the copies the queue holds (copiesInQueue).
     cutOffRepairsCancelled: (repaired) => `Not started: Repair first was cancelled.${repaired > 0 ? ` The ${repaired === 1 ? 'demo' : `${repaired} demos`} it repaired before that ${repaired === 1 ? 'is' : 'are'} in the queue in place of the original${repaired === 1 ? '' : 's'}.` : ''}`,
     // Repair first left picked highlights out (cut_off_demos.js

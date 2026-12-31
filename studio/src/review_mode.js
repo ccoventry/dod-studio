@@ -287,7 +287,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).
-      if (!fromGame && !(await closeGameWithOtherSettings())) return STRINGS.REVIEW.NOT_STARTED;
+      if (!fromGame && !(await closeGameWithOtherSettings(null, { button: btn }))) return STRINGS.REVIEW.NOT_STARTED;
       // Starting the game needs Steam, as for a batch or a preview (#1598);
       // a review sent to a running game doesn't.
       if (!fromGame && !(await gameRunning()) && !(await ensureSteamReady())) {

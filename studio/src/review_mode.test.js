@@ -301,6 +301,14 @@ describe('startReview and Steam (#1598)', () => {
     expect(result).toBeNull();
   });
 
+  it('names its button to the question about a game with other settings, which gives it the focus back (#2608)', async () => {
+    const { closeGameWithOtherSettings } = await import('./running_game_guard.js');
+    closeGameWithOtherSettings.mockClear();
+    const { button } = await review({ running: 'mismatch', steamReady: true });
+    expect(closeGameWithOtherSettings.mock.calls).toEqual([[null, { button }]]);
+    expect(closeGameWithOtherSettings.mock.calls[0][1].button).toBe(button);
+  });
+
   it('refuses a review that would start a game without the hook DLL, before it asks about Steam (#2273)', async () => {
     showToast.mockClear();
     const noHookDll = "DoD Studio's hook DLL isn't in C:/Studio/goldsrc-hooks, ...";

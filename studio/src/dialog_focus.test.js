@@ -468,6 +468,17 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
     expect(document.activeElement).toBe(fallback);
   });
 
+  it("a question goes back to the button that asked, greyed out before it and enabled after the answer (#2608)", () => {
+    pageButton.disabled = true;
+    document.activeElement = document.body;
+    themedConfirm('Close it and start again?', { returnTo: () => pageButton });
+    cancel.fire('click');
+    document.activeElement = document.body;
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(pageButton);
+  });
+
   it("goes to returnTo's first one on screen when the opener has gone", () => {
     const hidden = fakeElement();
     hidden.style.display = 'none';

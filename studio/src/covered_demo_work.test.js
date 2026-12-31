@@ -174,6 +174,18 @@ describe('moveWorkOverSaved', () => {
     expect(over({ curation: 'Keep', notes: 'a' }, { curation: 'Keep', notes: 'a' }).gaveWay).toBeNull();
   });
 
+  it('says which saved parts filled in, and a second copy\'s work wins over just those (#2616)', () => {
+    const to = { kills: [1, 2, 3], curation: 'Maybe', notes: 'saved', start_index: 1, end_index: 2 };
+    const first = moveWorkOverSaved({ kills: [1, 2, 3], notes: 'first' }, to, 0);
+    expect(to).toMatchObject({ curation: 'Maybe', notes: 'first', start_index: 1, end_index: 2 });
+    expect(first.stillSaved).toEqual(new Set([WORK.MARK, WORK.RANGE]));
+    const second = moveWorkOverSaved({ kills: [1, 2, 3], curation: 'Keep', notes: 'second' }, to, 0, { savedParts: first.stillSaved });
+    expect(to).toMatchObject({ curation: 'Keep', start_index: 1, end_index: 2 });
+    expect(to.notes).toMatch(/first[^]*second/);
+    expect(second.gaveWay.parts).toEqual([WORK.MARK]);
+    expect(second.stillSaved).toEqual(new Set([WORK.RANGE]));
+  });
+
   it('a tick in the project wins over a saved Skip', () => {
     const { to, gaveWay } = over({ selected: true }, { curation: 'Skip' });
     expect(to.selected).toBe(true);

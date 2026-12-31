@@ -1134,6 +1134,45 @@ describe('with the review library', () => {
     expect(full.streaks[0]).toMatchObject({ curation: 'Keep', clipName: 'better' });
   });
 
+  describe('two project copies, of which only the second has a mark (#2616)', () => {
+    /** Both leave for `full`, just added with `saved` brought in, or `there` since; `first` moves first. */
+    const settled = async (first, second, saved, there = saved) => {
+      const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
+      [[a, first], [b, second], [full, there]].forEach(([d, work]) => Object.assign(d.streaks[0], work));
+      const as = workSignature(highlightOf(1, saved));
+      const t = setup([a, b, full], { isBroughtIn: (s) => s === full.streaks[0] && workSignature(s) === as });
+      await t.copies.settleAdded([full]);
+      expect(t.names()).toEqual(['full.dem']);
+      return { to: full.streaks[0], logs: t.logs.join('\n') };
+    };
+
+    it.each([
+      ['a note', { notes: 'mine' }, { notes: 'mine' }],
+      ['a tick', { selected: true }, { selected: true }],
+    ])('its mark wins over the saved one, though the first copy moved %s there', async (_, first, kept) => {
+      const { to, logs } = await settled(first, { curation: 'Keep' }, { curation: 'Maybe' });
+      expect(to).toMatchObject({ curation: 'Keep', ...kept });
+      expect(logs).toMatch(/the project's work replaced the Review mark saved earlier for full\.dem\. Saved was: Review: Maybe/);
+      expect(logs).not.toContain('kept its own Review mark');
+    });
+
+    it('its Skip unticks nothing the first copy had ticked', async () => {
+      const { to } = await settled({ selected: true }, { curation: 'Skip' }, { curation: 'Keep' });
+      expect(to).toMatchObject({ curation: 'Keep', selected: true });
+    });
+
+    it('its note joins the first copy\'s, and the saved mark stays when neither has one', async () => {
+      const { to } = await settled({ notes: 'one' }, { notes: 'two' }, { curation: 'Maybe', notes: 'old' });
+      expect(to.curation).toBe('Maybe');
+      expect(to.notes).toMatch(/^one[^]*two$/);
+    });
+
+    it.each([['still there', { notes: 'one' }], ['taken off since', {}]])('its note joins the first copy\'s when that is what was saved, %s', async (_, there) => {
+      const { to } = await settled({ notes: 'one' }, { notes: 'two' }, { notes: 'one' }, there);
+      expect(to.notes).toMatch(/^one[^]*two$/);
+    });
+  });
+
   it('copies marked differently leave the staying one unanswered, over a saved mark too (#1590)', async () => {
     const [a, b, full] = [cut('a', [1], { playback_frames: 950 }), cut('b', [1], { playback_frames: 900 }), demoOf('full', [1, 2])];
     a.streaks[0].curation = 'Keep';

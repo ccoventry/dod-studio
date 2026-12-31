@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // before that scan's match grouping would ask to group the parts again.
 const h = vi.hoisted(() => ({ result: null }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: async () => h.result }));
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: async () => h.result, filesExist: vi.fn(async (paths) => paths.map(() => true)) }));
 vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneText: vi.fn(() => 'Repaired and split') }));
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 vi.mock('./repair_carry.js', () => ({ repairCarryReport: () => ({ log: [], toast: null }) }));
@@ -23,6 +23,7 @@ vi.mock('./queue_progress.js', async (orig) => ({
 }));
 
 import { createQueueRepair } from './queue_repair.js';
+import { filesExist } from './ipc_bridge.js';
 import { repairThenSplit } from './repair_split.js';
 import { showToast } from './toast.js';
 
@@ -165,6 +166,7 @@ describe('repairing a queued demo', () => {
     });
     const order = [];
     const t = make([p1, p2], order, { skip: 'C:\\demos\\p2_repaired_dod_flash.dem' });
+    filesExist.mockResolvedValueOnce([true, false]);
     expect(await t.repair.repairAndSplitQueuedDemo(p2)).toBe(false);
     expect(t.replaceInGroup).not.toHaveBeenCalled();
     expect(order).toEqual(['grouping']);

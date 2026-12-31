@@ -268,10 +268,12 @@ window.addEventListener("DOMContentLoaded", () => {
       const present = (await currentEnsureDemoFiles([previewDemo])) && (await currentOfferLocalCopies([previewDemo]));
       // A demo cut off before its end plays up to the cut; Repair first
       // swaps its repaired copy into the queue, which is previewed instead
-      // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.
+      // (#1983); a row's Repair & Split it waited on, or a repair elsewhere, stops it (logged). Still disabled while it repairs.
       const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
       freeButton();
-      if (!cut.go) return cut.split?.length && showToast(cutOffStopLine(cut, true), 'error');
+      const cutStop = cutOffStopLine(cut, true);
+      if (cutStop) return showToast(cutStop, 'error');
+      if (!cut.go) return;
       const toPreview = demoToPreview(previewDemo, cut);
       if (!toPreview) {
         logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(true, STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST));
