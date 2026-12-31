@@ -312,6 +312,44 @@ pub fn stops_short(
     )
 }
 
+/// How many of FFmpeg's lines [`ffmpeg_complained`] quotes: they say what is
+/// wrong with a frame, not which one, and a damaged take prints some for each.
+const COMPLAINT_LINES: usize = 3;
+
+/// A video that has all its frames, though FFmpeg printed `ffmpeg_log` on the
+/// way; `segment` is the segment's number and first frame when it was making
+/// one, which is the only place in the take there is. The log can be the end
+/// of a longer one, so what isn't quoted isn't counted. `None` when it holds
+/// no words.
+pub fn ffmpeg_complained(
+    job_id: impl Display,
+    take_folder: impl Display,
+    segment: Option<(usize, usize)>,
+    ffmpeg_log: &str,
+) -> Option<String> {
+    let lines: Vec<&str> = ffmpeg_log
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let quoted = &lines[..lines.len().min(COMPLAINT_LINES)];
+    if quoted.is_empty() {
+        return None;
+    }
+    let more = if lines.len() > quoted.len() {
+        " / and more"
+    } else {
+        ""
+    };
+    let place = segment.map_or(String::new(), |(index, first_frame)| {
+        format!(" in segment {index}, which starts at frame {first_frame}")
+    });
+    Some(format!(
+        "[render] job {job_id}: FFmpeg went on to the end but reported errors{place}. Where it couldn't read a frame of the take, the video shows the frame before it, or leaves out one at the very start or end ({take_folder}). FFmpeg said: {}{more}",
+        quoted.join(" / ")
+    ))
+}
+
 /// A segmented render that ended without its clip removed its segments.
 pub fn segments_removed(job_id: impl Display, removed: usize, why: &str) -> String {
     format!(
@@ -599,6 +637,16 @@ pub fn nvenc_cannot_encode() -> String {
     "The graphics card's NVENC encoder cannot encode this clip with this codec (the card does not support it, or the frame is too big for it): pick HEVC (NVENC), ProRes or H.264 (Software).".to_string()
 }
 
+/// Leads a failed render's text when the codec can't store a picture with an
+/// odd number of pixels across, or for H.264 (Software) down. The two named
+/// take any odd size. A retry keeps the row's codec, so the row has to go and
+/// come back with a scan.
+pub fn codec_needs_even_size(codec: &str, width: u32, height: u32) -> String {
+    format!(
+        "This take is {width}x{height}, and {codec} can't store a picture with an odd size like that. Remove this row, pick DNxHR HQ or Uncompressed RGB, then press Scan for Takes: Retry keeps the codec."
+    )
+}
+
 /// FFmpeg's end could not be awaited.
 pub fn ffmpeg_wait_failed(err: impl Display) -> String {
     format!("Failed to wait for FFmpeg: {err}")
@@ -691,6 +739,25 @@ mod tests {
         );
         let line = stops_short("7", "D:/t/take0000", short, None);
         assert!(line.ends_with("FFmpeg gave no reason"), "{line}");
+    }
+
+    #[test]
+    fn what_ffmpeg_printed_in_a_whole_render_is_quoted() {
+        let said = |segment, log| ffmpeg_complained("7", "D:/t/take0000", segment, log);
+        assert_eq!(said(None, " \n\n"), None);
+        let one = said(None, "bad magic number\n").unwrap();
+        assert!(one.contains("(D:/t/take0000)"), "{one}");
+        assert!(one.ends_with("FFmpeg said: bad magic number"), "{one}");
+        assert!(!one.contains("segment"), "{one}");
+        let four = said(Some((3, 9000)), "a\nb\nc\nd").unwrap();
+        assert!(
+            four.ends_with("FFmpeg said: a / b / c / and more"),
+            "{four}"
+        );
+        assert!(
+            four.contains("in segment 3, which starts at frame 9000"),
+            "{four}"
+        );
     }
 
     #[test]
