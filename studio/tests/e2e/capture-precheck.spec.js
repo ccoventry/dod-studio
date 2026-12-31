@@ -264,3 +264,27 @@ test('a missing hook DLL stops it before any other check', async ({ page }) => {
     expect(calls).not.toContain(later);
   }
 });
+
+test('the line under Start blames OBS only when nothing else greys Start out', async ({ page }) => {
+  await loadHarness(page);
+  const guardWith = (selected) => page.evaluate(async (ticked) => {
+    if (!document.querySelector('#config-capture-mode')) {
+      document.body.insertAdjacentHTML('beforeend',
+        '<select id="config-capture-mode"><option value="obs"></option></select><div id="disk-space-warning-banner"></div>');
+    }
+    const { setObsConnected } = await import('/src/obs_status.js');
+    const { refreshLaunchGuard } = await import('/src/capture_pane.js');
+    setObsConnected(false);
+    window.__state.currentScannedDemos[0].streaks[0].selected = ticked;
+    await refreshLaunchGuard();
+  }, selected);
+  const line = page.locator('#disk-space-warning-banner');
+
+  await guardWith(false);
+  await expect(line).toContainText('No highlights selected');
+  await expect(page.locator('#start-capture-btn')).toBeDisabled();
+
+  await guardWith(true);
+  await expect(line).toContainText('Not connected to OBS');
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+});
