@@ -569,7 +569,7 @@ export const RENDER_STRINGS = {
     TITLE: '🎬 Render Batch Interrupted',
     // The dialog's name for a screen reader, the title without its emoji.
     DIALOG_LABEL: 'Render Batch Interrupted',
-    BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
+    BODY: 'DoD Studio closed before its last render batch was done.',
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',
