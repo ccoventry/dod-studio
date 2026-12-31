@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { markBlockCaptured } from './take_index.js';
-import { batchMarkedText, createDispatches } from './capture_pane_logic.js';
+import { batchMarkedText, checkChangedProject, createDispatches } from './capture_pane_logic.js';
 
 describe('createDispatches', () => {
   it('reads a report against the batch it is about, past the starts that came to nothing since', () => {
@@ -10,6 +10,30 @@ describe('createDispatches', () => {
     expect(sent.map(({ sessionId }) => dispatches.of(sessionId))).toEqual(sent);
     expect(dispatches.of('another window')).toBeNull();
     expect(dispatches.of(undefined)).toBeNull();
+  });
+});
+
+describe('checkChangedProject', () => {
+  const nothing = { advanced: 0, markCleared: false, captured: 0 };
+
+  it('is so for a Captured clip captured again: only its new take is new', () => {
+    const streak = { player_index: 1, start_tick: 1, end_tick: 2, status: 'Captured' };
+    const dispatch = { sessionId: 's', streaks: [streak], demoPaths: ['d1'] };
+    const takeIndex = {};
+    const marked = markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0] }, dispatch, takeIndex);
+    expect(marked).toEqual({ advanced: 0, markCleared: false });
+    expect(takeIndex['s/b0']).toHaveLength(1);
+    expect(checkChangedProject({ ...marked, captured: 1 }, dispatch)).toBe(true);
+  });
+
+  it('is so when a status moved or a hand-set mark went', () => {
+    expect(checkChangedProject({ ...nothing, advanced: 1 }, null)).toBe(true);
+    expect(checkChangedProject({ ...nothing, markCleared: true }, null)).toBe(true);
+  });
+
+  it("isn't so when nothing was captured, or for another window's batch", () => {
+    expect(checkChangedProject(nothing, { sessionId: 's' })).toBe(false);
+    expect(checkChangedProject({ ...nothing, captured: 1 }, null)).toBe(false);
   });
 });
 

@@ -27,7 +27,7 @@ import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
 import { captureRateOf } from './take_record.js';
 import { effectiveAgrFps } from './agr_rate.js';
 import { STRINGS } from './strings.js';
-import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, createDispatches } from './capture_pane_logic.js';
+import { MAX_PROBLEM_PATHS_SHOWN, batchMarkedText, checkChangedProject, createDispatches } from './capture_pane_logic.js';
 import { notify, isNotificationEnabled } from './os_notifications.js';
 import { numberField } from './number_field.js';
 import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_clips.js';
@@ -54,7 +54,7 @@ import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
-import { isBatchStillRunningInGame } from './batch_catch_up.js';
+import { isBatchStillRunningInGame, onGameWait } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
@@ -457,7 +457,8 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING;
       warningEl.style.display = 'block';
-    } else if (obsNotReady) {
+    } else if (obsNotReady && !blocked) {
+      // Start connects OBS itself, so this never hides what really greys it out.
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING;
       warningEl.style.display = 'block';
@@ -489,8 +490,7 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.display = 'block';
     } else if (hasPartialProblems) {
       warningEl.style.color = 'var(--warn-orange)';
-      const wontBeUsed = problemPaths.length === 1 ? STRINGS.CAPTURE.ENTRY_WONT_BE_USED_SINGULAR : STRINGS.CAPTURE.ENTRY_WONT_BE_USED_PLURAL;
-      warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(wontBeUsed);
+      warningEl.textContent = STRINGS.CAPTURE.partialProblemsWarning(problemPaths.length);
       warningEl.style.display = 'block';
     } else if (willBeCreatedPaths.length > 0) {
       warningEl.style.color = 'var(--info-light)';
@@ -836,6 +836,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   currentGetState = getState;
   precheck = createCapturePrecheck({ startBtn, statusEl, progressContainer, refreshStart: () => refreshLaunchGuard() });
+  // Start was refused for a game that was still open, and it has closed.
+  onGameWait(() => {
+    if (!isBatchStillRunningInGame()) precheck.takeBack(STRINGS.BATCH_CATCH_UP.STILL_RUNNING_NOT_STARTED);
+  });
   captureProgress = createCaptureProgress({ statusEl, container: progressContainer, log: logFrontendEvent });
   startObsDropRate({ el: document.querySelector('#obs-drop-rate'), listen, toast: (text) => showToast(text, 'warning', 12000) });
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
@@ -971,6 +975,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
    '#config-notify-captures-done', '#config-notify-renders-done', '#config-notify-error',
    // A <select> fires `change`, not `input` — it belongs here rather than in
    // the list above, which is wired for text/number/checkbox inputs.
+   '#config-keep-game-behind', '#config-hook-runs-batch',
    '#config-capture-codec', '#config-capture-mode'].forEach(selector => {
     const el = document.querySelector(selector);
     if (el) el.addEventListener('change', () => notifySettingsChange());
@@ -1156,8 +1161,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         });
       }
 
-      // A clip captured again was Captured before, and has a new take to show and save.
-      if (advanced > 0 || markCleared || (dispatch?.oneAlone && captured > 0)) {
+      if (checkChangedProject({ advanced, markCleared, captured }, dispatch)) {
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }

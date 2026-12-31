@@ -582,6 +582,23 @@ test("Browse for hl.exe saves it and warns about an engine build the hook wasn't
     .some((c) => JSON.stringify(c.args).includes('C:/Movies/hl.exe')))).toBe(true);
 });
 
+test('a tick on Keep the Game Behind or Seek Between Clips is saved at once', async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const lastSaved = (name) => page.evaluate((key) => window.__mockInvocations
+    .filter((c) => c.cmd === 'save_settings').at(-1)?.args.settings[key], name);
+  const untick = (id) => page.evaluate((selector) => {
+    const box = document.querySelector(selector);
+    box.checked = false;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  }, id);
+
+  await untick('#config-keep-game-behind');
+  await expect.poll(() => lastSaved('keep_game_behind')).toBe(false);
+  await untick('#config-hook-runs-batch');
+  await expect.poll(() => lastSaved('hook_runs_batch')).toBe(false);
+});
+
 test('swallows reload and session shortcuts and the browser context menu', async ({ page }) => {
   await page.goto('/index.html');
   await waitForBoot(page);
