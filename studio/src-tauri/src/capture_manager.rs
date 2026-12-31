@@ -1564,6 +1564,21 @@ pub async fn start_capture_batch_impl(
             }
         };
 
+        // Before the patched copies are written: a demo with the name of one
+        // would be emptied before it is read.
+        if runtime_batch.is_none()
+            && let Err(refused) = native::patch::check_sources_not_overwritten(&patch_jobs)
+        {
+            let status = refused.to_string();
+            log_markdown(&crate::messages::capture::batch_not_started_line(&status));
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                Some(&manifest_arc),
+                PreGameEnd::Failed(status),
+            );
+        }
+
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
         // batch records them at real time, and its takes' labels say so.
         if runtime_batch.is_none() {

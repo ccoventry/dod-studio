@@ -145,10 +145,12 @@ fn wait_for_game_to_go(
 /// it) ends nothing and says so: every hl.exe in the list then was running
 /// before the launch, so none of them is the batch's to end (#1212, #1213).
 /// A game seen and already gone is left at that. A killed game can't release
-/// the mouse it confined, so once no game is left Studio does (#1095).
+/// the mouse it confined or put its acceleration back, so once no game is left
+/// Studio does (#1095). A mouse another program confines stays confined.
 pub(super) fn kill_hl_exe_and_wait(procs: &mut dyn Processes, game: &mut BatchGame) {
     procs.refresh();
     let own = game.find(&procs.games());
+    let others_mouse = own.and_then(|own| procs.mouse_held_by_another(own.pid));
     match (own, game.seen()) {
         (Some(own), _) => {
             procs.kill_pid(own.pid);
@@ -157,9 +159,13 @@ pub(super) fn kill_hl_exe_and_wait(procs: &mut dyn Processes, game: &mut BatchGa
         (None, Some(_)) => {}
         (None, None) => log_markdown(crate::messages::GAME_NEVER_SEEN_LOG),
     }
-    if procs.games().is_empty() && procs.release_cursor() {
-        log_markdown(crate::messages::MOUSE_RELEASED_LOG);
+    if !procs.games().is_empty() {
+        return;
     }
+    if procs.release_cursor(others_mouse) {
+        log_markdown(crate::messages::mouse::RELEASED_LOG);
+    }
+    procs.put_mouse_acceleration_back();
 }
 
 /// How a reused game is left when the batch ends or is cancelled:
@@ -189,6 +195,7 @@ pub(super) fn end_game(reuse_game: Option<u32>, procs: &mut dyn Processes, game:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::cursor_clip::Area;
 
     /// A batch's game is published while the batch has it, and taken back
     /// only by the batch that put it there (#1627).
@@ -225,9 +232,13 @@ mod tests {
             Ok(None)
         }
         fn kill_pid(&mut self, _pid: u32) {}
-        fn release_cursor(&mut self) -> bool {
+        fn mouse_held_by_another(&self, _pid: u32) -> Option<Area> {
+            None
+        }
+        fn release_cursor(&mut self, _others: Option<Area>) -> bool {
             false
         }
+        fn put_mouse_acceleration_back(&mut self) {}
     }
 
     /// A game still listed when the wait runs out is reported as left

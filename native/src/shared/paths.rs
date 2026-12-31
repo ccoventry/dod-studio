@@ -624,7 +624,7 @@ pub fn remove_old_previews(game_root: &Path, keep: &[&Path]) -> usize {
 
 /// `path` in a form two names of one file share: resolved, and lower-cased,
 /// as Windows names are. A path that can't be resolved is compared as given.
-fn same_file_key(path: &Path) -> PathBuf {
+pub(crate) fn same_file_key(path: &Path) -> PathBuf {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     PathBuf::from(resolved.to_string_lossy().to_lowercase())
 }

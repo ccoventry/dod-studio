@@ -50,6 +50,7 @@ pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
 pub mod menu_scale;
+pub mod mouse;
 pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
@@ -148,6 +149,13 @@ pub fn source_demo_changed(demo: impl Display) -> String {
         "{} is not the file that was scanned: it has been replaced or edited since. \
          Scan it again before capturing, so the highlights match what is in it now.",
         demo
+    )
+}
+
+pub fn source_demo_would_be_overwritten(demo: impl Display) -> String {
+    format!(
+        "{demo} has the same name as a copy this batch is about to make, so it would be \
+         overwritten. Rename it or move it to another folder, then scan it again."
     )
 }
 
@@ -1090,9 +1098,6 @@ pub fn wmi_ended_without_answer(err: impl Display, pid: u32) -> String {
 
 pub const GAME_NEVER_SEEN_LOG: &str = "[HLAE] This batch's hl.exe was never seen in the process list, so no game is ended: \
      any hl.exe open was running before the launch and isn't the batch's (#1212)";
-
-pub const MOUSE_RELEASED_LOG: &str =
-    "[capture] Released the mouse the closed game had confined to its window.";
 
 pub fn game_left_open(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] Left the game open (PID {pid}): `{lines}`")
