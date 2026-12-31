@@ -9,6 +9,7 @@ import {
   DEMO_FILTER_LINE_CONTAINS, DEMO_FILTER_WORD_STARTS_WITH,
 } from './command_suggest.js';
 import { DODSTUDIO_NAMES } from './console_commands_data.js';
+import { STRINGS } from './strings.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -150,6 +151,19 @@ describe('typing', () => {
   it('a taken name replaces the first word and keeps the rest', () => {
     expect(acceptSuggestion('mirv_fo', 'mirv_fov')).toBe('mirv_fov ');
     expect(acceptSuggestion('mirv 90', 'mirv_fov')).toBe('mirv_fov 90');
+  });
+});
+
+describe('a command that does nothing in Initial Commands', () => {
+  it('has a reason of its own in the warning', () => {
+    for (const name of NOOP_IN_INIT) expect(STRINGS.CFG.NOOP_REASONS[name], name).toBeTruthy();
+  });
+
+  it('says whose jumps ds_demo_seek_skip_between is for', () => {
+    const { level, text } = tierNote('ds_demo_seek_skip_between', { scheduled: false });
+    expect(level).toBe('noop');
+    expect(text).toContain('jumps you type');
+    expect(tierNote('mirv_movie_filename', { scheduled: false }).text).toContain('sets it before');
   });
 });
 

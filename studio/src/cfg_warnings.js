@@ -44,6 +44,7 @@ const EMPTY = {
   fatalCvars: [],
   renamed: [],
   configCfgWritable: false,
+  separateHud: false,
 };
 
 let report = EMPTY;
@@ -63,6 +64,12 @@ export function bannedCommandCount() {
     (report?.tooLongInit?.length ?? 0) +
     (report?.tooLongScheduled?.length ?? 0)
   );
+}
+
+/** Whether HLAE will write the HUD as streams of its own, as of the latest
+ *  report: the disk estimate bills each take for them. */
+export function separateHudOn() {
+  return report?.separateHud ?? false;
 }
 
 /** Bumped per scan, so only the latest one's answer is drawn. */

@@ -18,7 +18,7 @@ import { showBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
-import { refreshCfgWarnings, bannedCommandCount } from './cfg_warnings.js';
+import { refreshCfgWarnings, bannedCommandCount, separateHudOn } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
 import { renderTimingDiagram } from './timing_diagram.js';
@@ -34,7 +34,7 @@ import { requestFinishClips, finishSummary, keepRenderSettings } from './finish_
 import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile } from './command_profiles_ui.js';
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
-import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { computeRequiredCaptureBytes, bytesPerFrameFor, separateHudFactor, obsBytesPerSecond } from './capture_estimate.js';
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
@@ -54,6 +54,7 @@ import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
+import { startGameSizeCheck, syncGameSize } from './game_size_check.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
@@ -285,6 +286,7 @@ export async function refreshLaunchGuard(state) {
   // compressed (#1096) — sizing either like a frame sequence would block
   // batches that fit with room to spare.
   const captureMode = document.querySelector('#config-capture-mode')?.value;
+  const captureCodec = document.querySelector('#config-capture-codec')?.value;
   const agrMode = captureMode === 'agr';
   const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
   // Sizing a blocked (blank) AGR batch still needs some rate.
@@ -297,12 +299,9 @@ export async function refreshLaunchGuard(state) {
     captureFps: agrMode ? agrFpsVal : captureFpsVal,
     resWidth: resWidthVal,
     resHeight: resHeightVal,
-    bytesPerFrame: bytesPerFrameFor(
-      captureMode,
-      document.querySelector('#config-capture-codec')?.value,
-      resWidthVal,
-      resHeightVal,
-    ),
+    bytesPerFrame: bytesPerFrameFor(captureMode, captureCodec, resWidthVal, resHeightVal),
+    // Two streams more a take with the HUD written apart from the picture.
+    streamsFactor: separateHudFactor(captureMode, captureCodec, separateHudOn()),
     // An OBS take is billed by its length at its quality's rate (#1096).
     bytesPerSecond: captureMode === 'obs'
       ? obsBytesPerSecond(
@@ -433,6 +432,7 @@ export async function refreshLaunchGuard(state) {
   // AGR has no default to fall back on: an AGR batch needs its own rate. The
   // backend refuses a 0 rate too (start_capture_batch_impl).
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
+  const sizeWarning = syncGameSize();
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
   if (!holdsStart()) {
@@ -474,6 +474,10 @@ export async function refreshLaunchGuard(state) {
       warningEl.textContent = problemPaths.length > 0
         ? STRINGS.CAPTURE.NO_USABLE_OUTPUT_FOLDER_WARNING
         : STRINGS.CAPTURE.NO_USABLE_SPACE_WARNING;
+      warningEl.style.display = 'block';
+    } else if (sizeWarning) {
+      warningEl.style.color = 'var(--warn-orange)';
+      warningEl.textContent = sizeWarning;
       warningEl.style.display = 'block';
     } else if (makesRoom) {
       warningEl.style.color = 'var(--warn-orange)';
@@ -979,6 +983,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // above, but previously not part of AppSettings at all — reset to default
   // every restart.
   refreshLaunchGuard();
+  startGameSizeCheck(() => refreshLaunchGuard());
 
   // An error box shown by the game or HLAE after a preview or Launch Game,
   // read by the backend (native::sys::dialogs). A batch reports its own

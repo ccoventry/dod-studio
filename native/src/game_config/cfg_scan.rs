@@ -975,8 +975,8 @@ pub fn demo_filtered_commands(commands: &[String]) -> Vec<DemoFiltered> {
 /// Commands that do nothing specifically in Initial Commands (or a config
 /// the engine executes) — not because the engine drops them, but because the
 /// pipeline itself always overwrites the value before anything downstream
-/// could read it. Scheduling one instead is a different, genuinely dangerous
-/// story — see `SCHEDULED_BANNED_COMMANDS`.
+/// could read it, or never reads it (`SEEK_SKIP_CVAR`). Scheduling one instead
+/// is a different, genuinely dangerous story — see `SCHEDULED_BANNED_COMMANDS`.
 /// `ds_capture_run_in_background` and `ds_capture_stay_behind` are set by every
 /// batch after the user's own commands, the second from
 /// `PatcherConfig::keep_game_behind`.
@@ -984,7 +984,13 @@ pub const NOOP_IN_INIT_COMMANDS: &[&str] = &[
     "mirv_movie_filename",
     "ds_capture_run_in_background",
     "ds_capture_stay_behind",
+    "ds_demo_seek_skip_between",
 ];
+
+/// A batch's own seeks ignore it (`goldsrc-hooks` `demo_seek::seek_for_batch`):
+/// it is for the ones the user types. So in a config it does what it is there
+/// for, and only in Initial Commands is it reported.
+pub const SEEK_SKIP_CVAR: &str = "ds_demo_seek_skip_between";
 
 /// `NOOP_IN_INIT_COMMANDS` checked against Initial Commands. What the demo
 /// filter drops is reported separately, by `demo_filtered_commands`.
@@ -1073,17 +1079,28 @@ pub fn scan(game_dir: &Path) -> CfgScan {
     out
 }
 
-/// `scan`, reading each folder at most once per process.
+type ScanCache = std::sync::RwLock<std::collections::HashMap<PathBuf, std::sync::Arc<CfgScan>>>;
+
+fn scan_cache() -> &'static ScanCache {
+    static CACHE: std::sync::OnceLock<ScanCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Makes `scan` what [`scan_cached`] answers for `game_dir` from here on.
+pub(super) fn keep_scan(game_dir: &Path, scan: std::sync::Arc<CfgScan>) {
+    if let Ok(mut write) = scan_cache().write() {
+        write.insert(normalise(game_dir), scan);
+    }
+}
+
+/// `scan`, as it was last kept for the folder; read now when it never was.
 ///
 /// The pipeline asks per demo — once to resolve the capture FOV and once to
 /// report — so a batch of forty demos would otherwise re-read and re-parse the
-/// same configs eighty times. Configs do not change mid-batch, and if the user
-/// edits one the next run picks it up.
+/// same configs eighty times. Each batch and each config report reads them
+/// afresh first (`init_stated`), so a config edited while Studio is open counts.
 pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::RwLock<std::collections::HashMap<PathBuf, std::sync::Arc<CfgScan>>>,
-    > = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = scan_cache();
     let key = normalise(game_dir);
 
     if let Ok(read) = cache.read()

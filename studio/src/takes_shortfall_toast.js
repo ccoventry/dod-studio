@@ -3,7 +3,8 @@
 // capture_takes_verified. Each clip without a captured take falls into one
 // bucket: cut short by the batch's end (#1081), video that stops early
 // (#1105), OBS started late (#1109), failed in the game (#1401), no video
-// because HLAE's FFmpeg never started (#2082), never reached
+// because HLAE's FFmpeg never started (#2082), another picture size than asked
+// for (`wrong_size`), never reached
 // because the batch ended first (#1434), or missing. Only a real problem makes
 // it an error toast: a user's Cancel that cut one clip and left the rest
 // unreached is what they asked for, so it is an info toast. A stop for lack of
@@ -34,11 +35,12 @@ export function takeShortfall(payload, captured, total) {
     failed: failedClipCount(payload),
     // A direct-to-video take with sound and no video (#2082).
     noVideo: blocks.filter((b) => b.no_video && !b.captured).length,
+    wrongSize: blocks.filter((b) => b.wrong_size && !b.captured).length,
     notReached: blocks.filter((b) => b.not_reached).length,
     endedBy: payload?.ended_by,
   };
   counts.missing = total - captured - counts.cutShort - counts.stoppedEarly
-    - counts.startedLate - counts.obsSalvaged - counts.failed - counts.noVideo - counts.notReached;
+    - counts.startedLate - counts.obsSalvaged - counts.failed - counts.noVideo - counts.wrongSize - counts.notReached;
   return counts;
 }
 
@@ -53,7 +55,7 @@ export const isOwnStop = (by) => ['cancel', 'after_clip'].includes(by ?? 'cancel
 export function takesShortfallToast(payload, captured, total) {
   const s = takeShortfall(payload, captured, total);
   const problem = s.missing > 0 || s.stoppedEarly > 0 || s.startedLate > 0 || s.obsSalvaged > 0 || s.failed > 0
-    || s.noVideo > 0
+    || s.noVideo > 0 || s.wrongSize > 0
     || (s.cutShort > 0 && !isOwnStop(s.cutBy) && s.cutBy !== 'room')
     || (s.notReached > 0 && !isOwnStop(s.endedBy) && s.endedBy !== 'room');
   const roomStop = s.endedBy === 'room' && (s.cutShort > 0 || s.notReached > 0);

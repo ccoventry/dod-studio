@@ -298,6 +298,10 @@ pub struct CfgReport {
     /// so anything Initial or Scheduled Commands set ends up saved in it.
     /// Advisory: the app never changes the file or its attributes.
     pub config_cfg_writable: bool,
+    /// HLAE will write the HUD as streams of its own
+    /// (`crate::game_config::separate_hud`), so the Capture tab's disk
+    /// estimate bills each take for them, as the batch does.
+    pub separate_hud: bool,
 }
 
 /// Whether `<game_dir>/config.cfg` exists and is not read-only. The engine's
@@ -359,7 +363,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let Some(dir) = game_mod_dir(&request.game_path) else {
         return CfgReport::default();
     };
-    let scan = crate::game_config::cfg_scan::scan(&dir);
+    let scan = crate::game_config::init_stated::scan_for_report(&dir);
     let config_cfg_writable = config_cfg_is_writable(&dir);
     let cfg = pipeline_config(&request);
     let effective_commands = crate::game_config::final_init_commands(&cfg);
@@ -401,6 +405,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         fatal_cvars: fatal_rows(&scan),
         renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
+        separate_hud: crate::game_config::separate_hud(&cfg),
     }
 }
 
@@ -460,6 +465,7 @@ impl DemoFilter {
 fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     let mut cfg = crate::patch::PatcherConfig {
         init_commands: request.init_commands.clone(),
+        custom_commands: request.scheduled_commands.clone(),
         game_path: request.game_path.clone(),
         ..Default::default()
     };
@@ -586,7 +592,8 @@ fn banned_scheduled_rows(command_texts: &[String]) -> Vec<BannedCommandRow> {
 
 /// Commands that do nothing wherever found (see `NOOP_IN_INIT_COMMANDS`'s
 /// doc comment for why): Initial Commands first, then the value a config
-/// the engine executes leaves in effect.
+/// the engine executes leaves in effect, where it means nothing either
+/// (`SEEK_SKIP_CVAR` does).
 fn noop_rows(
     scan: &crate::game_config::cfg_scan::CfgScan,
     init_commands: &[String],
@@ -601,6 +608,9 @@ fn noop_rows(
             })
             .collect();
     for &cvar in crate::game_config::cfg_scan::NOOP_IN_INIT_COMMANDS {
+        if cvar == crate::game_config::cfg_scan::SEEK_SKIP_CVAR {
+            continue;
+        }
         if let Some(setting) = scan.effective(cvar) {
             rows.push(NoopCommandRow {
                 cvar: cvar.to_string(),

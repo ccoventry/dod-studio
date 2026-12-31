@@ -1123,6 +1123,14 @@ pub fn hlae_reusing_open_game(pid: u32) -> String {
     )
 }
 
+/// The value a batch gives the open game's HUD streams, `line`: a value typed
+/// in its console ends there, so the log says what replaced it.
+pub fn open_game_hud_streams(line: impl Display) -> String {
+    format!(
+        "[HLAE] The open game gets `{line}`, as a launch would leave it, before the batch's own commands"
+    )
+}
+
 pub fn hlae_spawned(pid: u32) -> String {
     format!("[HLAE] Spawned (PID {pid})")
 }
@@ -2354,6 +2362,10 @@ pub fn agr_capture(fps: impl Display) -> String {
          movie recorder, its picture sent to FFmpeg's null muxer)."
     )
 }
+
+pub const SEPARATE_HUD_CAPTURE: &str = "🎬 **Separate HUD** — `mirv_movie_separate_hud` is on, so \
+     HLAE writes the HUD as two streams of its own beside each clip's picture. The free space \
+     each clip needs is counted for all three.";
 
 // ── vegas.rs ─────────────────────────────────────────────────────────────
 
