@@ -766,10 +766,14 @@ fn pinned_review_done_in(text: &str) -> bool {
 
 impl AppSettings {
     pub fn load_or_default() -> Self {
-        let path = settings_path();
-        use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
-        let mut settings = match read_file(&path) {
-            Loaded::Missing => return Self::default(),
+        Self::load_from(&settings_path())
+    }
+
+    /// The settings in the file at `path`, or what stands in for them.
+    pub(crate) fn load_from(path: &std::path::Path) -> Self {
+        use crate::settings_load::{Loaded, fresh_after_unreadable, fresh_without_file, read_file};
+        let mut settings = match read_file(path) {
+            Loaded::Missing => return fresh_without_file(),
             Loaded::Unreadable(line) => {
                 native::log_markdown(&line);
                 return fresh_after_unreadable();
@@ -784,7 +788,7 @@ impl AppSettings {
             // Saved at once, so the file on disk matches what Studio
             // shows, and a one-time change is only ever said once. A
             // failed save runs it again next start, which is harmless.
-            let _ = settings.save();
+            let _ = settings.save_to(path, &crate::settings_backup::this_version());
         }
         settings
     }
@@ -812,9 +816,19 @@ impl AppSettings {
             .map_err(crate::messages::failed_to_serialize_settings)?;
         // A failed copy is logged and the save goes ahead: losing the copy
         // is better than losing the change.
-        let set_aside = backup::set_aside_if_dropped(path, &on_disk, version);
-        if let Err(e) = &set_aside {
-            native::log_markdown(&msg::backup_failed(e));
+        let set_aside = if self.kept.reset_copy_is_due() {
+            let theirs = if self.kept.wrote(&on_disk) {
+                &[]
+            } else {
+                on_disk.as_slice()
+            };
+            backup::keep_from_reset(path, theirs, version)
+        } else {
+            backup::set_aside_if_dropped(path, &on_disk, version)
+        };
+        match &set_aside {
+            Ok(()) => self.kept.reset_copy_kept(),
+            Err(e) => native::log_markdown(&msg::backup_failed(e)),
         }
         if let Err(e) = backup::before_save(path, &on_disk) {
             native::log_markdown(&msg::backup_failed(e));
