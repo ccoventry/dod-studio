@@ -73,6 +73,12 @@ describe('opening a project', () => {
     expect(markDirty).toHaveBeenCalledTimes(1);
   });
 
+  it('picks up the video of a take Studio rendered and deleted', async () => {
+    const { index, renders } = setUp([{ exists: false, renders: [finished(1)] }, { exists: false, renders: [] }]);
+    expect(await renders.pickUpTakeFolderRenders()).toEqual({ added: 1, takeKeys: ['s/b0'] });
+    expect(rendersOf(index, 's/b0')).toHaveLength(1);
+  });
+
   it("leaves out a video that can't be a render of the take as it is now (#2365)", async () => {
     const { index, renders, markDirty } = setUp([
       { exists: true, renders: [{ ...finished(1), may_be_its_render: false }] },

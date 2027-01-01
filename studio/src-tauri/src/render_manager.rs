@@ -57,6 +57,8 @@ mod clear;
 mod job_codec;
 #[path = "render_job_view.rs"]
 mod job_view;
+#[path = "render_kept_history.rs"]
+mod kept_history;
 #[path = "render_remove.rs"]
 mod remove;
 #[path = "render_start.rs"]
@@ -68,6 +70,7 @@ use autosave::{
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
+pub(crate) use kept_history::kept_history_for;
 
 #[path = "render_slots.rs"]
 mod slots;
@@ -189,6 +192,16 @@ pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<Hist
     } else {
         recorded_unix_ms(take_folder)
     };
+    history_entries(attempts, recorded, cloud)
+}
+
+/// `attempts` of the take recorded at `recorded`, with what the disk says of
+/// each.
+fn history_entries(
+    attempts: Vec<RenderAttempt>,
+    recorded: Option<u64>,
+    cloud: &mut CloudCheck,
+) -> Vec<HistoryEntry> {
     attempts
         .into_iter()
         .map(|attempt| HistoryEntry {

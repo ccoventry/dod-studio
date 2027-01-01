@@ -200,3 +200,23 @@ fn a_noted_plan_goes_into_the_clips_own_file_not_the_destinations() {
     assert_eq!(read_history(&take), []);
     assert_eq!(read_for_take(&hand_made).and_then(|m| m.plan), None);
 }
+
+/// A clip that was deleted answers from the record Studio kept of it, and one
+/// with no record from nothing: not from the Destination's file, whose
+/// renders an older build saved without a take's name.
+#[test]
+fn a_gone_clips_history_is_its_kept_record_alone() {
+    let store = Scratch::new("take_meta_save_gone_store");
+    super::super::take_record::use_store_for_test(store.path());
+    let (root, block, _take) = block_with_take("gone_history");
+    let mut hand_made = SessionMeta::new("", 0);
+    hand_made.renders.push(attempt_at(1, "all"));
+    write(&root, &hand_made).expect("the Destination's file");
+    std::fs::remove_dir_all(&block).expect("the clip goes");
+    assert_eq!(read_kept_history(&block), []);
+    let mut clip = SessionMeta::new("session_x", 120);
+    clip.renders.push(attempt_at(2, "all"));
+    super::super::take_record::keep(&block, &clip).expect("keep");
+    assert_eq!(read_kept_history(&block), clip.renders);
+    assert_eq!(read_kept_history(&block.join("take0000")), clip.renders);
+}

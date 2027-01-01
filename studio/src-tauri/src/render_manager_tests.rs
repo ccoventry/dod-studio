@@ -39,7 +39,7 @@ fn the_scan_count_is_sent_at_most_every_33_ms_and_once_at_the_end() {
     assert_eq!(throttle.last(), Some(5));
 }
 
-fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
+pub(super) fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
     RenderAttempt {
         started_unix_ms: 1,
         stream: stream.to_string(),

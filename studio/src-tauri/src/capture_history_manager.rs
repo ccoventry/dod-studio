@@ -2,9 +2,11 @@
 //! captured into. The project's take record keeps when and how a take was
 //! captured; this answers the two things only the disk knows, whether the take
 //! folder is still there and what its renders came to (#438), so the history
-//! list can mark a take gone while its line stays.
+//! list can mark a take gone while its line stays. A take Studio deleted
+//! answers from the record it kept (#1527): a clip rendered and cleaned up
+//! while its project wasn't open joins it with its video once it opens.
 
-use crate::render_manager::{HistoryEntry, history_for};
+use crate::render_manager::{HistoryEntry, history_for, kept_history_for};
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use native::hlcr::render_locate::{RecordedVideo, locate_videos};
@@ -20,21 +22,19 @@ use tauri::{AppHandle, Manager};
 pub struct TakeCaptureState {
     /// The take folder is there.
     exists: bool,
-    /// Its renders, oldest first; empty when the folder is gone.
+    /// Its renders, oldest first. Of a take that is gone, those in the record
+    /// Studio kept of it; empty when it kept none.
     renders: Vec<HistoryEntry>,
 }
 
 fn state_of(take_folder: &str, cloud: &mut CloudCheck) -> TakeCaptureState {
-    if take_folder.is_empty() || !Path::new(take_folder).is_dir() {
-        return TakeCaptureState {
-            exists: false,
-            renders: Vec::new(),
-        };
-    }
-    TakeCaptureState {
-        exists: true,
-        renders: history_for(take_folder, cloud),
-    }
+    let exists = !take_folder.is_empty() && Path::new(take_folder).is_dir();
+    let renders = if exists {
+        history_for(take_folder, cloud)
+    } else {
+        kept_history_for(take_folder, cloud)
+    };
+    TakeCaptureState { exists, renders }
 }
 
 /// One state per folder, in order. Off the main thread: a take on a sleeping
@@ -102,5 +102,30 @@ mod tests {
         let state = state_of(&dir.to_string_lossy(), &mut CloudCheck::new());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(state.exists && state.renders.is_empty());
+    }
+
+    /// Studio keeps its record in app data, under the session folder's name.
+    #[test]
+    fn a_take_studio_deleted_keeps_its_renders() {
+        use native::hlcr::take_meta::SessionMeta;
+        use native::hlcr::take_record;
+        let session = format!("dstest_gone_take_{}", std::process::id());
+        let block = Path::new("C:/made-up").join(&session).join("chain_00_b0");
+        let mut meta = SessionMeta::new(session.as_str(), 120);
+        meta.renders = serde_json::from_value(serde_json::json!([{
+            "started_unix_ms": 5,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 120,
+            "outcome": "finished",
+            "output_path": "E:/made-up/ace.mov",
+        }]))
+        .unwrap();
+        take_record::keep(&block, &meta).unwrap();
+        let state = state_of(&block.to_string_lossy(), &mut CloudCheck::new());
+        let records = take_record::store_folder().unwrap().join(session);
+        let _ = std::fs::remove_dir_all(records);
+        assert!(!state.exists);
+        assert_eq!(state.renders.len(), 1);
     }
 }

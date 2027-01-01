@@ -101,7 +101,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
     // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
     // beside "Resumable renders" (its value is kept in render_live_colours.rs).
-    ("studio/src-tauri/src/render_manager.rs", 2170),
+    // Raised to 2200 by fixes from #2273: the wiring of a deleted take's history
+    // (render_kept_history.rs) and of each render's own start (render_slots.rs),
+    // and rows found by any spelling of their take's folder.
+    ("studio/src-tauri/src/render_manager.rs", 2200),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's

@@ -473,7 +473,24 @@ pub fn read_take_history(take_folder: &Path) -> TakeHistory {
     let Some((dir, meta)) = with_file_lock(|| read_located(take_folder)) else {
         return TakeHistory::default();
     };
-    let take = TakeInRecord::of(take_folder, &dir);
+    history_in(take_folder, &dir, meta)
+}
+
+/// The render history of a take whose folder is gone, oldest first: what the
+/// record Studio kept of it says (#1527), never a file further up, which is
+/// another take's. Empty when Studio kept none.
+pub fn read_kept_history(take_folder: &Path) -> Vec<RenderAttempt> {
+    let Some(block) = super::take_record::block_folder_of(take_folder) else {
+        return Vec::new();
+    };
+    with_file_lock(|| super::take_record::read_for_take(take_folder))
+        .map(|meta| history_in(take_folder, block, meta).own)
+        .unwrap_or_default()
+}
+
+/// The history of the take at `take_folder` in `meta`, the record of `dir`.
+fn history_in(take_folder: &Path, dir: &Path, meta: SessionMeta) -> TakeHistory {
+    let take = TakeInRecord::of(take_folder, dir);
     let mut history = TakeHistory::default();
     for attempt in meta.renders {
         match take.claim(&attempt) {
