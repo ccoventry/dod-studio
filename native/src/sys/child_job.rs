@@ -125,8 +125,10 @@ impl FfmpegFamily {
     pub fn of(child: &tokio::process::Child, who: impl std::fmt::Display) -> Self {
         let job = ChildJob::new().and_then(|job| job.assign(child).map(|()| job));
         Self(
-            job.inspect_err(|e| crate::log_markdown(&crate::messages::no_ffmpeg_family(who, e)))
-                .ok(),
+            job.inspect_err(|e| {
+                crate::log_markdown(&crate::messages::ffmpeg_stall::no_ffmpeg_family(who, e))
+            })
+            .ok(),
         )
     }
 

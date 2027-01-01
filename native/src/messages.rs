@@ -509,14 +509,6 @@ pub fn not_tied_to_studio(what: &str, err: impl Display) -> String {
     )
 }
 
-/// An FFmpeg got no job object shared with the programs it starts. `who` is
-/// one of the names above, or `ffmpeg_stall`'s for a render.
-pub fn no_ffmpeg_family(who: impl Display, err: impl Display) -> String {
-    format!(
-        "{who}: Windows would not group this FFmpeg with the programs it starts ({err}); if it only starts another FFmpeg, as one from Chocolatey or Scoop does, stopping it may leave that one running"
-    )
-}
-
 /// Windows would not make Studio's job object: logged once, at the first
 /// child that would have joined it.
 pub fn no_studio_job(err: impl Display) -> String {

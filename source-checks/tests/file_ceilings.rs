@@ -142,8 +142,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // scan leaves out the takes still being captured (takes_recording.rs).
     // Raised to 1328, its size (1290) plus 3%: it keeps which takes the game
     // froze in, as it keeps the late and the salvaged ones
-    // (`clip_verdicts::frozen_take` names them).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1328),
+    // (`clip_verdicts::frozen_take` names them). Lowered to 1302, its size
+    // (1264) plus 3%: how a take settles is capture_room_settle.rs's (#2273).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1302),
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
