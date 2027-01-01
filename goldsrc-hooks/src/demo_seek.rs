@@ -77,7 +77,8 @@
 //! steps forward to the target; `rewind.rs` says why, where it starts over
 //! and how it empties the kill feed on the way, as every stepped seek does. A
 //! seek made while another is on its way counts from that one's target
-//! (`chain.rs`).
+//! (`chain.rs`). The dead bodies the steps replay get their own age at the
+//! landing (`bodies.rs`).
 //!
 //! A command after the time (`ds_demo_seek_to <seconds> <command ...>`) runs
 //! one frame after the seek lands, once the landing frame has reached the
@@ -165,6 +166,8 @@ use crate::names::console_name;
 use crate::plural::counted;
 use crate::setting::Setting;
 
+pub(crate) mod bodies;
+mod body_clock;
 mod chain;
 mod rewind;
 
@@ -205,7 +208,7 @@ struct Pending {
 
 /// How many frames a step waits for the player to send the one before it
 /// before moving on regardless: a frame the world has no new data for (a gap,
-/// or the end of the demo) is never sent.
+/// or the end of the demo) is never sent. The first waits for `bodies` too.
 const MAX_WAIT_FRAMES: u32 = 10;
 
 /// Whether the player has sent the step that set the clock to `last_set`:
@@ -224,6 +227,7 @@ static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 /// a seek starting hold it, both on this thread and never across this call.
 fn cancel_pending() -> Option<f64> {
     crate::deathmsg::seek_restamp::cancel();
+    bodies::cancel();
     PENDING
         .try_lock()
         .ok()
@@ -820,6 +824,7 @@ fn poll_pending() {
                 engine::client_cmd(&line);
             }
             let redated = crate::deathmsg::seek_restamp::land(seek.target);
+            bodies::land();
             format!(
                 "{SEEK_TO_NAME}: at {:.2} s{} after {}, {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
                 seek.target,
@@ -830,7 +835,10 @@ fn poll_pending() {
                 engine::engine_client_time().unwrap_or(-1.0)
             )
         }
-        Err(why) => format!("{SEEK_TO_NAME}: stopped stepping: {why}"),
+        Err(why) => {
+            bodies::cancel();
+            format!("{SEEK_TO_NAME}: stopped stepping: {why}")
+        }
     };
     *pending = None;
     crate::deathmsg::seek_restamp::cancel();
@@ -852,8 +860,8 @@ fn gap_landing(now: f64, frame_time: f32, frame_seq: u32, sent_seq: u32) -> Opti
 }
 
 /// Jumps the clock over a gap the demo player missed (#893). Only once
-/// `Core.dll` is in: `viewdemo` loads it, and the player's world is null
-/// before.
+/// `Core.dll` is in and the player has a world: a `viewdemo` brings both, and
+/// `demo_directory_reset` can load `Core.dll` for one that then plays nothing.
 fn skip_gap() {
     #[cfg(target_arch = "x86")]
     if let Some((from, to)) = player::skip_gap() {
@@ -912,17 +920,33 @@ pub fn player_object() -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// Whether the hook can read this game's demo player, with `clock` what
+/// [`clock`] just answered: before the session's first demo the player is
+/// there and has no clock yet.
+pub(crate) fn player_reads(clock: Option<&Clock>) -> bool {
+    clock.is_some() || player_object().is_some()
+}
+
 /// The demo player and its engine build, or why none is to be trusted.
 #[cfg(target_arch = "x86")]
 pub(crate) use player::find as player_and_build;
 
 /// The demo player's clock, or `None` with no demo player (or one of a
-/// build this was not checked against).
+/// build this was not checked against), or before its first demo.
 pub fn clock() -> Option<Clock> {
     #[cfg(target_arch = "x86")]
     return player::clock();
     #[cfg(not(target_arch = "x86"))]
     None
+}
+
+/// The demo seconds a second of the client's clock covers (`dem_speed`), or 1
+/// when the player has none worth dividing by.
+pub(crate) fn time_scale() -> f64 {
+    clock()
+        .map(|c| f64::from(c.time_scale))
+        .filter(|s| s.is_finite() && *s > 0.01)
+        .unwrap_or(1.0)
 }
 
 /// Where a POV demo's recording starts, past the gap after its LOADING frames

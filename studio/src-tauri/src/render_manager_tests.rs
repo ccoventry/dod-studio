@@ -656,6 +656,53 @@ fn a_row_whose_render_is_still_ending_is_not_taken_out() {
     assert_eq!(row_count(&manager), 0);
 }
 
+/// In that same moment the capture beside it and take cleanup still see a
+/// render: the video's size, which the room for the next clip is worked out
+/// from, isn't known yet (#2273).
+#[test]
+fn a_render_that_is_still_ending_counts_as_rendering() {
+    let (manager, _dir, _path) = recovered_manager("rm_end_still_rendering");
+    set_status(&manager, 'a', "Finished");
+    set_status(&manager, 'b', "Finished");
+    let take = lock_or_recover(&manager.jobs)[1].clip.take_folder.clone();
+    let seen = || {
+        let status = manager.renders_under(&take).remove(0).status;
+        let busy = manager.busy_take_keys().contains(&folder_key(&take));
+        (status, manager.has_pending_renders(), busy)
+    };
+
+    lock_or_recover(&manager.jobs)[1].begin_attempt(5_000);
+    assert_eq!(seen(), ("Rendering".to_string(), true, true));
+
+    lock_or_recover(&manager.jobs)[1].current_attempt = None;
+    assert_eq!(seen(), ("Finished".to_string(), false, false));
+}
+
+/// The capture beside the renders is told that a row's video stops short, as
+/// its history has it, and only of the video the row has now (#2273).
+#[test]
+fn a_takes_render_says_whether_its_video_stops_short() {
+    let (manager, _dir, _path) = recovered_manager("rm_video_stops_short");
+    let take = lock_or_recover(&manager.jobs)[1].clip.take_folder.clone();
+    let stream = attempt_stream(&lock_or_recover(&manager.jobs)[1].clip);
+    let short_after = |history: &[bool]| {
+        lock_or_recover(&manager.jobs)[1].history = history
+            .iter()
+            .map(|&stops_short| {
+                let mut render = entry(&stream, RenderOutcome::Finished, "E:/out/b.mov", true);
+                render.attempt.stops_short =
+                    stops_short.then_some(native::hlcr::take_meta::StopsShort { frames: 1, of: 9 });
+                render
+            })
+            .collect();
+        manager.renders_under(&take).remove(0).video_stops_short
+    };
+    assert!(!short_after(&[]));
+    assert!(short_after(&[true]));
+    assert!(short_after(&[false, true]));
+    assert!(!short_after(&[true, false]), "rendered whole since");
+}
+
 /// The NVENC session error says to lower Max Concurrent Renders and retry:
 /// the Start after it runs the number Settings has now, not the last scan's.
 #[test]
@@ -1682,6 +1729,7 @@ fn new_take(folder: &str) -> ScannedTake {
         finished_output: None,
         take_fps: None,
         recorded_unix_ms: None,
+        history_read_unix_ms: u64::MAX,
     }
 }
 

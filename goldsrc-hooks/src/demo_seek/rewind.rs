@@ -55,6 +55,19 @@ pub(super) fn rewind_step(now: f64, target: f64, feed_at: Option<f64>, cleared: 
     }
 }
 
+/// `step`, taken from `now`, cut to a short one where it would go past `from`:
+/// a dead body is dated by its step too, and lives longer than a kill notice
+/// (`bodies.rs`, #1601).
+pub(super) fn shortened(step: Step, now: f64, from: f64) -> Step {
+    let (Step::To(to) | Step::Land(to)) = step else {
+        return step;
+    };
+    if to <= from + 0.001 || to - now <= FEED_STEP_SECONDS + 0.001 {
+        return step;
+    }
+    Step::To((now + FEED_STEP_SECONDS).max(from))
+}
+
 /// How far a step goes once the kill feed has been emptied: the landing
 /// re-dates each kill those steps replay to the middle of the step it came in
 /// (`deathmsg::seek_restamp`), so a kill's notice is off by at most half a
@@ -70,6 +83,10 @@ pub(super) const FEED_CLEAR_FRAMES: u32 = 2;
 /// The longest notice lifetime a rewind allows for: past this, steps would
 /// replay more than a few seconds' worth of kills after the clear anyway.
 const MAX_FEED_SECONDS: f64 = 60.0;
+
+/// The longest stretch before a landing that is stepped in short steps for the
+/// dead bodies: a `cl_corpsestay` of minutes would cost hundreds of frames.
+pub(super) const MAX_SHORT_SECONDS: f64 = 60.0;
 
 /// Where a rewind to `target` empties the kill feed, for notices that live
 /// `lifetime` seconds.
@@ -246,6 +263,48 @@ mod tests {
             assert!(steps < 100, "never landed");
         }
         assert_eq!(steps, 19, "10 s in 0.5 s steps, the last one lands");
+    }
+
+    /// A step that starts just short of the stretch goes to its start, not
+    /// half a second past where it is.
+    #[test]
+    fn a_step_into_the_short_stretch_stops_at_its_start() {
+        assert_eq!(shortened(Step::To(987.0), 982.0, 984.0), Step::To(984.0));
+        assert_eq!(shortened(Step::Land(986.0), 982.0, 984.0), Step::To(984.0));
+        assert_eq!(shortened(Step::To(984.0), 979.0, 984.0), Step::To(984.0));
+        assert_eq!(shortened(Step::ClearFeed, 982.0, 984.0), Step::ClearFeed);
+    }
+
+    /// A seek to 1000 s whose bodies live 16 s: 5 s steps up to 984 s, then no
+    /// step above half a second, whatever a kill notice's lifetime is, and the
+    /// feed still emptied where that says.
+    #[test]
+    fn the_last_body_lifetime_is_stepped_in_short_steps() {
+        for notice in [0.0, 6.0, 30.0] {
+            let (target, from) = (1000.0, 984.0);
+            let at = feed_clear_at(target, Some(notice));
+            let (mut now, mut cleared, mut long) = (900.0, false, 0);
+            for _ in 0..200 {
+                match shortened(rewind_step(now, target, Some(at), cleared), now, from) {
+                    Step::ClearFeed => {
+                        assert!((now - at).abs() < 1e-6, "cleared at {now}");
+                        cleared = true;
+                    }
+                    Step::To(to) => {
+                        assert!(to <= from || to - now <= 0.501, "{now} -> {to}");
+                        long += usize::from(to - now > 0.501);
+                        now = to;
+                    }
+                    Step::Land(to) => {
+                        assert!(to - now <= 0.502, "{now} -> {to}");
+                        now = to;
+                        break;
+                    }
+                }
+            }
+            assert_eq!((now, cleared), (target, true));
+            assert!(long >= 14, "the way there is not slowed: {long}");
+        }
     }
 
     #[test]

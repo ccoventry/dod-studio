@@ -30,9 +30,9 @@ function tookAnothersKills(original, { from, to, start_index, end_index, offset 
     .some((kill) => others.some((other) => other[2] === kill[2] && sameKillGap(other[1] + offset, kill[1])));
 }
 
-/** `from` with its Kill Range in `to`'s kill numbers, for moveWork. */
-function inKillsOf(to, { from, start_index, end_index }) {
-  return { ...from, kills: to.kills || [], ...(rangeCounts(from) ? { start_index, end_index } : everyKill(to)) };
+/** `from` with its Kill Range, and its take's, in `to`'s kill numbers, for moveWork. */
+function inKillsOf(to, { from, start_index, end_index, captured }) {
+  return { ...from, kills: to.kills || [], capturedRange: captured, ...(rangeCounts(from) ? { start_index, end_index } : everyKill(to)) };
 }
 
 /**

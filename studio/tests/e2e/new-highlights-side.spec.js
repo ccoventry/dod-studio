@@ -226,6 +226,29 @@ test('the arrow opens its kills, which of them to clip, and the note, where they
   await expect(page.locator('.highlights-open')).toHaveCount(1);
 });
 
+// The take keeps the kills it was captured with, so the line says that it isn't up to date.
+test('a captured highlight whose kills are changed says so beside its status, until they are put back', async ({ page }) => {
+  const demos = makeDemos();
+  demos[0].streaks[1].capturedRange = { start: 0, end: 2 };
+  await bootSide(page, { demos });
+  const line = lines(page).nth(1);
+  const since = line.locator('.highlights-changed-since');
+  await expect(line.locator('.highlights-state-word')).toHaveText('Captured');
+  await expect(since).toBeHidden();
+  await arrow(line).click();
+  const last = line.getByRole('spinbutton', { name: 'Last kill' });
+  await last.fill('2');
+  await last.press('Tab');
+  await expect(since).toHaveText('changed since');
+  await expect(since).toHaveAttribute('title', /1–3/);
+  await arrow(line).click();
+  await expect(since).toBeVisible();
+  await expect(lines(page).nth(0).locator('.highlights-changed-since')).toBeHidden();
+  await arrow(line).click();
+  await line.getByRole('button', { name: /reset/i }).click();
+  await expect(since).toBeHidden();
+});
+
 test('Keep, Maybe and Skip are one press each, and a press on the chosen one clears it', async ({ page }) => {
   await bootSide(page);
   const line = (n) => lines(page).nth(n);
@@ -842,7 +865,10 @@ test('switched off, today\'s header, buttons and cards are back', async ({ page 
 for (const width of [300, 440, 560, 700, 1100]) {
   test(`lines with everything on them fit ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 900 });
-    await bootSide(page);
+    const demos = makeDemos();
+    demos[0].streaks[1].capturedRange = { start: 0, end: 1 };
+    await bootSide(page, { demos });
+    await expect(lines(page).nth(1).locator('.highlights-changed-since')).toBeVisible();
     await page.locator('#detail-streaks-container').evaluate((el, w) => { el.style.width = `${w}px`; }, width);
     for (const name of [NAMES.AVALANCHE, NAMES.HLTV]) {
       await openDemo(page, name);

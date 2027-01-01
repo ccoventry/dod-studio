@@ -314,15 +314,74 @@ fn nvenc_job(take_folder: &Path, export_dir: &Path, width: u32, height: u32) -> 
 
 /// Ends `job`'s render as FFmpeg's end does, its file `bytes` long.
 fn end_render(job: &RenderJob, export_dir: &Path, bytes: usize) {
+    end_render_at(job, export_dir, bytes, None);
+}
+
+/// [`end_render`] for a video that stops `short` of its take, if it does.
+fn end_render_at(
+    job: &RenderJob,
+    export_dir: &Path,
+    bytes: usize,
+    short: Option<crate::hlcr::take_meta::StopsShort>,
+) {
     let output = OutputNaming::new(job).reserve(job, export_dir, ".mp4");
     std::fs::write(&output.partial, vec![0u8; bytes]).unwrap();
-    super::ffmpeg_run::name_output(job, &output).expect("the render is named");
+    super::ffmpeg_run::name_output(job, &output, short).expect("the render is named");
 }
 
 /// Writes the take's `dodstudio_take.json`, captured at `capture_fps`.
 fn write_take_file(take_folder: &Path, capture_fps: i32) {
     let meta = crate::hlcr::take_meta::SessionMeta::new("s", capture_fps);
     crate::hlcr::take_meta::write(take_folder, &meta).unwrap();
+}
+
+/// A video that stops early is small for its take's frames: the next render
+/// keeps the raw estimate until a whole one has finished.
+#[test]
+fn a_video_that_stops_short_teaches_no_size() {
+    let root = scratch("rate_of_a_short_video");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // A frame size no other test uses, since the rates are session-wide.
+    let job = nvenc_job(&take_folder, &export_dir, 1250, 585);
+    let reserved = || reservation_at_rate(&job.clip, RenderCodec::NvencH264, "", job.fps_used);
+    let raw = 1250 * 585 * 3 * 100;
+
+    let short = crate::hlcr::take_meta::StopsShort { frames: 5, of: 100 };
+    end_render_at(&job, &export_dir, 5_000, Some(short));
+    assert_eq!(reserved(), raw);
+
+    end_render(&job, &export_dir, 100_000);
+    assert_eq!(
+        reserved(),
+        (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
+}
+
+/// Frames that outlast their sound, as when they are read at a lower rate than
+/// they were captured at, end with it: the video is whole, and its size is that
+/// of the frames it holds.
+#[test]
+fn a_video_ended_by_its_sound_teaches_the_size_of_the_frames_it_holds() {
+    let root = scratch("rate_of_a_video_ended_by_its_sound");
+    let (take_folder, export_dir) = take_dirs(&root);
+    // A frame size no other test uses, since the rates are session-wide.
+    let mut job = nvenc_job(&take_folder, &export_dir, 1250, 587);
+    job.clip.wav_file = Some("sound.wav".to_string());
+    // 0.25 s by its header: 75 of the take's 100 frames at 300 a second.
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    for part in [16u32, 0x0001_0001, 1_000, 1_000, 0x0008_0001] {
+        wav.extend_from_slice(&part.to_le_bytes());
+    }
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&250u32.to_le_bytes());
+    wav.extend_from_slice(&[0; 250]);
+    std::fs::write(take_folder.join("sound.wav"), wav).unwrap();
+
+    end_render(&job, &export_dir, 75_000);
+    assert_eq!(
+        reservation_at_rate(&job.clip, RenderCodec::NvencH264, "", job.fps_used),
+        (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
 }
 
 /// #1918 review: a take whose file says 60 fps, rendered with Render
@@ -1417,8 +1476,8 @@ fn make_bmp_take_sized(ffmpeg: &Path, take_folder: &Path, size: &str) {
     assert!(made.success());
 }
 
-/// Cancel set before FFmpeg's first progress line: killed on the first
-/// poll, its partial file removed.
+/// Cancel set before the job looks for its FFmpeg: none is started, the row
+/// never says Rendering, and nothing is written.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
@@ -1437,11 +1496,7 @@ async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
     let updates = run(clip, config, true).await;
     assert_eq!(
         describe(&updates),
-        vec![
-            "7 status Rendering",
-            "7 status Cancelled",
-            "7 finished false Cancelled by user",
-        ]
+        vec!["7 status Cancelled", "7 finished false Cancelled by user"]
     );
     assert!(files_in(&export_dir).is_empty());
 }
@@ -2097,6 +2152,87 @@ fn a_take_with_no_sound_passes_the_input_checks_and_others_without_sound_do_not(
         check_inputs(&job_for(hud, &export_dir, RenderCodec::ProRes)),
         Err(crate::messages::render::hud_needs_separate_audio())
     );
+}
+
+/// The picked FFmpeg is looked for beside the async worker: a drive that is
+/// slow to answer must not hold up the other renders. The runtime here has one
+/// worker, so the look only sees the other task's word when it isn't on it.
+#[tokio::test]
+async fn a_slow_look_for_the_ffmpeg_does_not_hold_the_worker() {
+    static OTHERS_RUN: AtomicBool = AtomicBool::new(false);
+    let is_file = |_: &Path| {
+        (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            OTHERS_RUN.load(Ordering::SeqCst)
+        })
+    };
+    let root = scratch("slow_ffmpeg_look");
+    let mut job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    job.config.ffmpeg_path = "Z:/no-such-drive/ffmpeg.exe".to_string();
+    let others = async { OTHERS_RUN.store(true, Ordering::SeqCst) };
+    let (there, ()) = tokio::join!(ffmpeg_run::ffmpeg_is_there(&job, is_file), others);
+    assert!(matches!(there, Ok(true)));
+    let there = ffmpeg_run::ffmpeg_is_there(&job, |_| false).await;
+    assert!(matches!(there, Ok(false)));
+}
+
+/// Cancel is seen while the drive is still silent.
+#[tokio::test]
+async fn cancel_ends_the_wait_for_a_slow_look_for_the_ffmpeg() {
+    static CANCEL_SEEN: AtomicBool = AtomicBool::new(false);
+    // Ends as soon as the test is done with it, or after 5 s if it waits.
+    let is_file = |_: &Path| {
+        (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            CANCEL_SEEN.load(Ordering::SeqCst)
+        })
+    };
+    let root = scratch("cancelled_ffmpeg_look");
+    let mut job = job_for(take_clip(&root), &root.join("export"), RenderCodec::ProRes);
+    job.config.ffmpeg_path = "Z:/no-such-drive/ffmpeg.exe".to_string();
+    let started = std::time::Instant::now();
+    let (there, ()) = tokio::join!(ffmpeg_run::ffmpeg_is_there(&job, is_file), async {
+        job.cancel.store(true, Ordering::Relaxed);
+    });
+    let waited = started.elapsed();
+    CANCEL_SEEN.store(true, Ordering::SeqCst);
+    assert!(there.is_err());
+    assert!(waited < std::time::Duration::from_secs(3), "{waited:?}");
+}
+
+/// A render cancelled during the look ends as cancelled, not as one that
+/// found no FFmpeg.
+#[tokio::test]
+async fn a_render_cancelled_during_the_ffmpeg_look_is_not_a_failed_one() {
+    let root = scratch("cancelled_not_failed");
+    let config = RenderConfig {
+        target_codec: RenderCodec::ProRes,
+        ffmpeg_path: "Z:/no-such-drive/ffmpeg.exe".to_string(),
+        ..source_copy_config(&root.join("export"))
+    };
+    for (cancelled, reason) in [
+        (true, crate::messages::render::CANCELLED.to_string()),
+        (
+            false,
+            crate::messages::render::ffmpeg_not_found_at(&config.ffmpeg_path),
+        ),
+    ] {
+        let (tx, rx) = mpsc::channel();
+        run_render_job(
+            "0".to_string(),
+            take_clip(&root),
+            config.clone(),
+            tx,
+            Arc::new(AtomicBool::new(cancelled)),
+            Arc::new(Mutex::new(HashMap::new())),
+        )
+        .await;
+        let ended = rx.try_iter().find_map(|update| match update {
+            RenderUpdate::Finished(_, false, reason) => reason,
+            _ => None,
+        });
+        assert_eq!(ended, Some(reason));
+    }
 }
 
 /// Skip would copy a video with no sound track: refused for a take with no

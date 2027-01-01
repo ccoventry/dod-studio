@@ -101,7 +101,8 @@ export function renameDoneLine(kind, outcome, secs) {
   const failed = outcome?.failed?.length ?? 0;
   const givenUp = outcome?.given_up?.length ?? 0;
   const line = kind === 'undo' ? STRINGS.DEMO_RENAME.putBackIn(count, secs) : STRINGS.DEMO_RENAME.renamedIn(count, secs);
-  return line + (failed ? STRINGS.DEMO_RENAME.notRenamed(failed) : '') + (givenUp ? STRINGS.DEMO_RENAME.givenUp(givenUp) : '');
+  return line + (failed ? STRINGS.DEMO_RENAME.notRenamed(failed) : '') + (givenUp ? STRINGS.DEMO_RENAME.givenUp(givenUp) : '')
+    + (outcome?.without_undo ? ` ${STRINGS.DEMO_RENAME.noUndo(outcome.without_undo, count)}` : '');
 }
 
 /** A file name made plain: letters, digits, `-` and `_` only. Anything
@@ -114,6 +115,22 @@ function plainName(name) {
     .replace(/[^A-Za-z0-9_-]+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^[_-]+|[_-]+$/g, '');
+}
+
+/** Names Windows keeps for its devices: no file can have one. */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** The longest path a new name may give a demo: programs that stop at 260
+ *  characters can't open a longer one. The number a clash adds is in it. */
+const LONGEST_PATH = 250;
+
+/** What a cut would make wrong instead of shorter. */
+const NEVER_CUT = new Set(['kills', 'deaths', 'date', 'match', 'half']);
+
+/** Whether `template` numbers or halves the demos' matches, which only the
+ *  whole folder listed together can tell. */
+export function needsWholeList(template) {
+  return parseDemoTemplate(template).parts.some((p) => p.name === 'match' || p.name === 'half');
 }
 
 function localDate(unixSecs) {
@@ -168,19 +185,28 @@ function folderOf(facts) {
 /**
  * The preview: one row per demo, in the order given.
  *
- * Row: `{ path, folder, from, to, demoType, status, numbered, error }`, where
+ * Row: `{ path, folder, from, to, demoType, status, numbered, scoreBefore,
+ * listed, error }`, where
  * `status` is `rename`, `same` (the template gives its current name),
- * `skipped` (not ticked), `unreadable` or `template` (its type's template has
- * errors). `to` is the name it ends up with.
+ * `skipped` (not ticked), `unreadable`, `template` (its type's template has
+ * errors), `partial` (its template needs the whole folder and `partial` says
+ * that the list isn't) or `toolong` (no name of it fits, `LONGEST_PATH`).
+ * `to` is the name it ends up with, `scoreBefore` says that its kills or
+ * deaths count some from before the recording, and `listed` is what native's
+ * `ListedRename` tells the demo by.
  *
  * A new name never takes one already in its folder: every demo's current
  * name there is kept free, except the demo's own (so a change of case alone
  * goes through). A clash gets `_2`, `_3`, ... and `numbered`.
  */
-export function planRenames(factsList, { povTemplate, hltvTemplate, lowercase = false, projectTeams, selected }) {
+export function planRenames(factsList, { povTemplate, hltvTemplate, lowercase = false, projectTeams, selected, partial = false }) {
   const templates = {
     pov: parseDemoTemplate(povTemplate, 'pov'),
     hltv: parseDemoTemplate(hltvTemplate, 'hltv'),
+  };
+  const unsure = {
+    pov: partial && needsWholeList(povTemplate),
+    hltv: partial && needsWholeList(hltvTemplate),
   };
   const taken = new Map();
   const takenIn = (folder) => {
@@ -194,16 +220,26 @@ export function planRenames(factsList, { povTemplate, hltvTemplate, lowercase = 
     const demoType = facts.demo_type === 'hltv' ? 'hltv' : 'pov';
     const row = {
       path: facts.path, folder, from: facts.file_name, to: facts.file_name,
-      demoType, status: 'rename', numbered: false, error: facts.error || null,
+      demoType, status: 'rename', numbered: false, scoreBefore: false, error: facts.error || null,
+      listed: { size_bytes: facts.size_bytes, modified_unix_secs: facts.modified_unix_secs },
     };
     if (!selected.has(facts.path)) return { ...row, status: 'skipped' };
     if (facts.error) return { ...row, status: 'unreadable' };
     const parsed = templates[demoType];
     if (parsed.errors.length) return { ...row, status: 'template' };
+    if (unsure[demoType]) return { ...row, status: 'partial' };
 
-    const built = plainName(buildName(parsed, demoValues(facts, projectTeams)).name);
-    const base = lowercase ? built.toLowerCase() : built;
+    // Room for `_999.dem` after it; a demo whose path is that long already
+    // gets no shorter a name for it.
+    const longest = Math.max(LONGEST_PATH, facts.path.length);
+    const maxLength = Math.max(1, longest - folder.length - '_999.dem'.length);
+    // Each value is made plain on its own: a name in another alphabet leaves
+    // nothing, and has to read as unknown (or the fallback word), not vanish.
+    const built = plainName(buildName(parsed, demoValues(facts, projectTeams), { maxLength, plain: plainName, neverCut: NEVER_CUT }).name);
+    let base = lowercase ? built.toLowerCase() : built;
     if (!base) return { ...row, status: 'template' };
+    if (RESERVED_NAME.test(base)) base += '_';
+    row.scoreBefore = !!facts.score_from_before && parsed.parts.some((p) => p.name === 'kills' || p.name === 'deaths');
     const used = takenIn(folder);
     const own = facts.file_name.toLowerCase();
     let to = `${base}.dem`;
@@ -212,12 +248,14 @@ export function planRenames(factsList, { povTemplate, hltvTemplate, lowercase = 
       row.numbered = true;
     }
     if (to === facts.file_name) return { ...row, status: 'same', numbered: false };
+    if (folder.length + to.length > longest) return { ...row, status: 'toolong', numbered: false };
     used.add(to.toLowerCase());
     return { ...row, to };
   });
 }
 
-/** The pairs to send to `demo_rename_apply`: full paths, renames only. */
+/** The pairs to send to `demo_rename_apply`: full paths, renames only, each
+ *  with what tells the listed demo from another put in its place since. */
 export function renamePairs(rows) {
-  return rows.filter((r) => r.status === 'rename').map((r) => ({ from: r.path, to: r.folder + r.to }));
+  return rows.filter((r) => r.status === 'rename').map((r) => ({ from: r.path, to: r.folder + r.to, ...r.listed }));
 }

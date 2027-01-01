@@ -37,6 +37,7 @@ fn finished() -> TakeRender {
         status: "Finished".into(),
         output_path: String::new(),
         output_size_bytes: Some(1),
+        video_stops_short: false,
     }
 }
 

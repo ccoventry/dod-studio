@@ -88,6 +88,14 @@ describe("a clip's row", () => {
     expect(view({}, [{ status: 'Queued' }]).renderable).toBe(false);
   });
 
+  it('says a Kill Range its take does not have, as a note, and not while a batch has it', () => {
+    const streak = { kills: [[1, 1, 'K98'], [2, 2, 'K98']], start_index: 0, end_index: 0, capturedRange: { start: 0, end: 1 } };
+    expect(view(streak).problems).toEqual([{ label: 'changed since', title: STRINGS.HIGHLIGHTS.changedSinceTitle(1, 2), muted: true }]);
+    expect(view(streak).status).toBe('Captured');
+    expect(view(streak, [], { spot: { kind: SPOT.NOW } }).problems).toEqual([]);
+    expect(view({ ...streak, end_index: 1 }).problems).toEqual([]);
+  });
+
   it('has its button off while its render starts', () => {
     const now = view({}, [], { starting: true });
     expect(now.action).toEqual({ id: CLIP_ACTION.RENDER, label: S.RENDER, off: true });

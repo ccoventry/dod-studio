@@ -13,6 +13,7 @@ vi.mock('./ipc_bridge.js', () => ({
   writeProjectFile: vi.fn(async () => {}),
   writeTextFile: vi.fn(async () => {}),
   catchUpUnwatchedBatches: vi.fn(),
+  checkWaitingClips: vi.fn(),
   defaultProjectsDir: vi.fn(),
   takeCaptureStates: vi.fn(async () => [{ exists: true, renders: [] }]),
   logFrontendEvent: vi.fn(),

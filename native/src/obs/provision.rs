@@ -11,8 +11,8 @@
 //! names itself sidesteps the whole problem: nothing it writes here can ever
 //! touch a setting or source the user actually built for something else.
 //! What it does change of theirs is live state: which profile and scene OBS
-//! is on, and the mute of OBS's own sound inputs (`own_sound`). That is
-//! written down and put back (`borrowed`).
+//! is on, and the mute of every sound input but ours that the clips would
+//! hold (`own_sound`). That is written down and put back (`borrowed`).
 //!
 //! **Re-verified and repaired on every connect, not created once.** Nothing
 //! stops a user opening the dod-studio profile/scene in OBS's own UI and
@@ -33,7 +33,9 @@ use std::sync::atomic::AtomicBool;
 use serde_json::json;
 
 use super::borrowed::{Loan, in_use};
-use super::client::{ObsClient, ObsError, ObsPreflight, SETTLE_WAIT_WORTH_LOGGING};
+use super::client::{
+    ObsClient, ObsError, ObsPreflight, RECORD_SETTLE_TIMEOUT, SETTLE_WAIT_WORTH_LOGGING,
+};
 use super::encoder::{self, AdvancedEncoder, ObsRecordingQuality};
 use crate::log_markdown;
 
@@ -51,8 +53,8 @@ pub const SCENE_NAME: &str = "[DoD-Studio] Capture";
 // manual setup would already be using. ensure_scene_item below still covers
 // a collision if one somehow happens anyway (reuses/re-places the existing
 // source rather than failing), this just makes it far less likely to.
-const GAME_CAPTURE_SOURCE: &str = "[DoD-Studio] Game Capture";
-const GAME_AUDIO_SOURCE: &str = "[DoD-Studio] Game Audio";
+pub(super) const GAME_CAPTURE_SOURCE: &str = "[DoD-Studio] Game Capture";
+pub(super) const GAME_AUDIO_SOURCE: &str = "[DoD-Studio] Game Audio";
 /// `title:class:executable` — DoD 1.3's hl.exe window, confirmed empirically
 /// (see module docs). If a future engine/launcher build changes any of the
 /// three, this stops matching and needs re-capturing the same way.
@@ -125,6 +127,26 @@ pub(super) fn set_up(
     }
 }
 
+/// [`set_up`] once more for the batch that has the `loan`, after its
+/// connection dropped. OBS may have closed and come back on what it last
+/// saved: another profile or scene, or the user's sound heard again. Nothing
+/// says whether it did, so all of it is made sure of, before the next
+/// recording. Fails, with OBS left as it is, while something records or
+/// streams: the user's own, since the batch's last clip gets as long to
+/// finish as before any start.
+///
+/// Gives `own_sound::mute`'s warning, as the first set-up does.
+pub(super) fn set_up_again(
+    client: &mut ObsClient,
+    loan: &mut Loan,
+    (width, height, fps): (i32, i32, i32),
+    quality: ObsRecordingQuality,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, ObsError> {
+    client.refuse_if_busy_within(cancel, RECORD_SETTLE_TIMEOUT)?;
+    ensure_dod_studio_setup(client, loan, width, height, fps, quality)
+}
+
 /// Ensures the dod-studio-owned profile, scene, sources, video settings and
 /// mute state all exist and are correct — creating anything missing,
 /// repairing anything drifted — then switches into the profile and scene.
@@ -137,9 +159,9 @@ pub(super) fn set_up(
 /// resolution, avoiding the double-scale `ObsClient::preflight` otherwise
 /// warns about.
 ///
-/// Callers must call [`refuse_if_busy`] first — this function
-/// assumes that's already been checked and switches live state
-/// unconditionally.
+/// Callers must make sure first that OBS isn't busy
+/// ([`ObsClient::refuse_if_busy`]) — this function assumes that's already
+/// been checked and switches live state unconditionally.
 fn ensure_dod_studio_setup(
     client: &mut ObsClient,
     loan: &mut Loan,
@@ -505,6 +527,7 @@ fn ensure_game_audio_source(client: &mut ObsClient) -> Result<(), ObsError> {
         )?;
     }
     ensure_scene_item(client, GAME_AUDIO_SOURCE, existed)?;
+    unmute_game_audio(client);
     // Best-effort, like the bounds above: a clip a quarter second out of sync
     // still beats no clip.
     let target = super::GAME_AUDIO_SYNC_OFFSET_MS;
@@ -520,6 +543,21 @@ fn ensure_game_audio_source(client: &mut ObsClient) -> Result<(), ObsError> {
         )),
     }
     Ok(())
+}
+
+/// Muted, it would make every clip silent. It is ours, so the mute isn't
+/// written down to be put back. Best-effort, like its offset.
+fn unmute_game_audio(client: &mut ObsClient) {
+    match super::own_sound::unmute(client, GAME_AUDIO_SOURCE) {
+        Ok(true) => log_markdown(&crate::messages::obs_setup::game_audio_unmuted(
+            GAME_AUDIO_SOURCE,
+        )),
+        Ok(false) => {}
+        Err(e) => log_markdown(&crate::messages::obs_setup::game_audio_not_unmuted(
+            GAME_AUDIO_SOURCE,
+            e,
+        )),
+    }
 }
 
 /// Makes sure `source` is actually placed in `SCENE_NAME` — only relevant

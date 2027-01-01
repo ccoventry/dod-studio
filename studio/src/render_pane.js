@@ -448,6 +448,7 @@ function renderHistoryCell(row, history, currentAttempt) {
   toggle.type = 'button';
   toggle.className = 'rj-history-toggle';
   toggle.title = STRINGS.RENDER.HISTORY_TOGGLE_TITLE;
+  toggle.setAttribute('aria-label', toggle.title);
   toggle.style.cssText = 'background: transparent; border: none; color: inherit; cursor: pointer; padding: 0 4px 0 0;';
   const list = document.createElement('div');
   list.className = 'rj-history-list';
@@ -460,6 +461,7 @@ function renderHistoryCell(row, history, currentAttempt) {
   const sync = () => {
     const open = row.dataset.historyOpen === '1';
     toggle.textContent = open ? '▾' : '▸';
+    toggle.setAttribute('aria-expanded', String(open));
     list.style.display = open ? '' : 'none';
   };
   toggle.addEventListener('click', () => {

@@ -239,11 +239,22 @@ const isOnTop = (modal) => isShown(modal)
  *  window is on top. One press closes one window. Called once per window; a
  *  control inside that has its own use for Esc stops the key, or its default. */
 export function closeOnEscape(modal, close) {
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || !isOnTop(modal)) return;
-    e.stopImmediatePropagation();
-    close();
-  });
+  document.addEventListener('keydown', (e) => closeIfOnTop(e, modal, close));
+}
+
+/** The same for a window made anew each time it opens, until the returned
+ *  function is called. Capturing, so it hears the key while a dialog drawn over
+ *  `modal` that closes itself on it still shows. */
+export function closeOnEscapeWhileOpen(modal, close) {
+  const onKey = (e) => closeIfOnTop(e, modal, close);
+  globalThis.window.addEventListener('keydown', onKey, true);
+  return () => globalThis.window.removeEventListener('keydown', onKey, true);
+}
+
+function closeIfOnTop(e, modal, close) {
+  if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || !isOnTop(modal)) return;
+  e.stopImmediatePropagation();
+  close();
 }
 
 /** Enter still held down from pressing a button repeats, and would press the

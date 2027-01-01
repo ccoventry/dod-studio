@@ -27,10 +27,13 @@ fn main() {
         );
         println!(
             "== {folder}: {seen} demos, {} with more than one map, {:.1}s",
-            found.len(),
+            found.demos.len(),
             started.elapsed().as_secs_f32()
         );
-        for d in &found {
+        for d in &found.unread {
+            println!("  {} NOT READ: {}", d.path.display(), d.error);
+        }
+        for d in &found.demos {
             print!("  {} [{}] {:?}", d.path, d.source, d.maps);
             if check {
                 match native::demo_split::demo_segments(std::path::Path::new(&d.path)) {

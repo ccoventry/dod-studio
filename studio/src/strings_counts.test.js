@@ -4,6 +4,7 @@
 // plural_brackets_js.rs keeps "word(s)" out of the text.
 import { describe, expect, it } from 'vitest';
 import { STRINGS } from './strings.js';
+import { gapsSentence } from './hd_coverage.js';
 import * as PROJECT_LOG from './project_log.js';
 
 const names = (n) => (n === 1 ? ['a.dem'] : ['a.dem', 'b.dem']);
@@ -164,14 +165,16 @@ describe('catalog text with a count (#2302)', () => {
   });
 });
 
-describe('a count shown with toLocaleString (#2302)', () => {
-  it('picks the word by the number, not its formatted text', () => {
-    const toLocaleString = Number.prototype.toLocaleString;
-    // ar-EG writes 1 as "١", which Number() reads as NaN.
-    Number.prototype.toLocaleString = function arabic() { return String(this).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]); };
+describe('a big number (part of #2273)', () => {
+  it('has commas whatever separators and digits the PC uses', () => {
+    const { toLocaleString } = Number.prototype;
+    Number.prototype.toLocaleString = function onGermanPc(locale) { return toLocaleString.call(this, locale ?? 'de-DE'); };
     try {
-      expect(STRINGS.HD.cellSummary(1, '2 MB')).toBe('١ file, 2 MB');
-      expect(STRINGS.HD.cellSummaryOf(0, 1, '2 MB')).toBe('٠ of ١ file, 2 MB');
+      expect(STRINGS.HD.cellSummary(5164, '2 MB')).toBe('5,164 files, 2 MB');
+      expect(STRINGS.HD.cellSummaryOf(1304, 5164, '2 MB')).toBe('1,304 of 5,164 files, 2 MB');
+      expect(STRINGS.HD.someOf(1304, 5164, 'map textures')).toBe('1,304 of 5,164 map textures');
+      expect(gapsSentence('ultrasharpv2', [{ asset_type: 'world', files: 1304, most: 5164 }])).toContain('1,304 of 5,164 map textures');
+      expect(STRINGS.OBS_TEST.readingClip(1200, 43053)).toContain('frame 1,200 of 43,053');
     } finally {
       Number.prototype.toLocaleString = toLocaleString;
     }

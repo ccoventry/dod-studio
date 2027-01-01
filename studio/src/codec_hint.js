@@ -1,7 +1,8 @@
 // codec_hint.js
 // The line under Render Settings' Codec picker that says what the selected
-// ProRes, Uncompressed or NVENC choice is for, so picking between sizes of
-// the same codec isn't a guess. Other codecs have no line.
+// choice is for, so picking between sizes of the same codec isn't a guess, and
+// which ones VEGAS 21 can't open (docs/intermediate_codec_comparison.md).
+// Software H.264 and Custom have no line.
 import { STRINGS } from './strings.js';
 
 const HINT_KEYS = {
@@ -13,6 +14,8 @@ const HINT_KEYS = {
   uncompressed_rgb: 'CODEC_HINT_UNCOMPRESSED_RGB',
   h264_nvenc: 'CODEC_HINT_H264_NVENC',
   hevc_nvenc: 'CODEC_HINT_HEVC_NVENC',
+  dnxhr: 'CODEC_HINT_DNXHR',
+  huffyuv: 'CODEC_HINT_HUFFYUV',
 };
 
 /** The hint for a `RenderCodec` string id, or '' when it has none. */

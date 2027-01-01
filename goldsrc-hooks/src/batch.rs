@@ -428,7 +428,8 @@ static RECORDING: AtomicBool = AtomicBool::new(false);
 /// starts in 59-85 ms (measured, `docs/obs_alternate_capture.md`). Studio's
 /// own start first waits up to 10 s for OBS to finish the last recording
 /// (#2027), then gives a start 0.75 s and a retried one 15 s more, so it
-/// can give up only after about 26 s; past 20 s the answer is lost, so the
+/// can give up only after about 26 s, or 12 s later still when it first has to
+/// reconnect to OBS; past 20 s the answer is lost, so the
 /// clip plays on and Studio's late-start check marks its take if OBS
 /// started after the clip did.
 const RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
@@ -739,8 +740,8 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             let now = load_now(frames, seen_loading, since.elapsed(), clock.as_ref());
-            if let Some((why, stop)) =
-                load_failed::why_skipped(now, clock.is_some(), crate::fast_load::pace())
+            let read = crate::demo_seek::player_reads(clock.as_ref());
+            if let Some((why, stop)) = load_failed::why_skipped(now, read, crate::fast_load::pace())
             {
                 // Stopped before the skip, so it can't read on, choppy, after
                 // the last demo or under the next one's load (#1994).

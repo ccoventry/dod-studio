@@ -12,6 +12,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./steam_guard.js', () => ({ ensureSteamReady: async () => true }));
+vi.mock('./cut_off_demos.js', async (original) => {
+  const real = await original();
+  return { ...real, confirmCutOffDemos: vi.fn(real.confirmCutOffDemos) };
+});
 
 function element(props = {}) {
   const listeners = {};
@@ -52,6 +56,7 @@ const { TRY_EVENT } = await import('./watch_in_game_logic.js');
 const { createObsCaptureTest } = await import('./obs_capture_test.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
+const { confirmCutOffDemos, cutOffStopLine } = await import('./cut_off_demos.js');
 
 const send = async (name, payload) => { for (const handler of ipc.handlers[name] || []) await handler({ payload }); };
 const highlight = (more = {}) => ({
@@ -261,6 +266,18 @@ describe('a Start refused because a batch runs', () => {
     await vi.waitFor(() => expect(start.disabled).toBe(false));
     expect(cancel.disabled).toBe(true);
     expect(isCaptureBusy()).toBe(false);
+  });
+});
+
+describe('a Start that Repair first stops', () => {
+  it('says why on the footer and sends nothing (#2618)', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }];
+    const cut = { go: false, tried: true, cancelled: false, repaired: new Map(), split: [], elsewhere: ['two_maps.dem'] };
+    confirmCutOffDemos.mockResolvedValueOnce(cut);
+    await start.click();
+    expect(page['#batch-status'].textContent).toBe(cutOffStopLine(cut, false));
+    expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
   });
 });
 

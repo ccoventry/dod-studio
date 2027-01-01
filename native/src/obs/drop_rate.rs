@@ -267,7 +267,8 @@ fn take_folder_for(directory: &str, take_folders: &[PathBuf]) -> Option<PathBuf>
         .cloned()
 }
 
-fn normalised(path: &str) -> String {
+/// `path` for comparing with OBS's spelling of it: no case, either slash.
+pub(super) fn normalised(path: &str) -> String {
     path.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
