@@ -157,7 +157,10 @@ pub(crate) fn lands_from_the_life_before(
 }
 
 pub fn use_weapon_breakdown_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
-    if let AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death_msg)) = event {
+    if let AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death_msg)) = event
+        // A suicide is neither a kill nor a team kill.
+        && death_msg.killer_client_index != death_msg.victim_client_index
+    {
         let killer = if death_msg.killer_client_index > 0 {
             state.find_player_by_wire_index(death_msg.killer_client_index)
         } else {
@@ -271,6 +274,20 @@ mod tests {
             .map(|p| (p.name.as_str(), p.teamkills, p.suicides))
             .collect();
         assert_eq!(stats, [("axis1", 1, 0), ("axis2", 0, 1), ("allies1", 0, 1)]);
+    }
+
+    #[test]
+    fn a_suicide_is_no_team_kill_with_the_weapon() {
+        let mut state = axis_and_allies();
+        for (killer, victim) in [(1, 1), (1, 2)] {
+            let Ok(msg) = UserMessage::new(b"DeathMsg", &[killer, victim, 10]) else {
+                panic!("DeathMsg did not parse");
+            };
+            use_weapon_breakdown_updates(&mut state, &AnalyzerEvent::UserMessage(msg));
+        }
+        let counts: Vec<_> = state.players[0].weapon_breakdown.values().collect();
+        assert_eq!(counts, [&(1, 0)]);
+        assert!(state.players[1].weapon_breakdown.is_empty());
     }
 
     /// One DeathMsg through mortality and kill streaks, as `run_analyzers`

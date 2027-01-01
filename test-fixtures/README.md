@@ -12,9 +12,9 @@ parsers or the analyzer on a real recording.
   (`dod_anzio`, about 5 minutes; KTP's Windows test server running
   Sturmbot 1.9 at `sys_ticrate 100`).
 - **What's in it:** 6 players (the recorder plus 5 bots, both teams), 16 kills
-  with rifle, carbine, pistol, scoped rifle, knife, spade and grenade, a team
-  kill, a 4-kill streak, 15 flag captures (2 by the recorder), a round won by
-  Axis, team and all chat, and `kill` suicides. The final scoreboard shows 21
+  with rifle, carbine, pistol, scoped rifle, knife, spade and grenade, a
+  4-kill streak, 15 flag captures (2 by the recorder), a round won by Axis,
+  team and all chat, and the recorder's 2 suicides (a grenade and `kill`). The final scoreboard shows 21
   kills: three bots were playing before recording started.
 - **Bots** have no SteamID, so the analyzer keys them by connection
   (`CONNECTION_n`). One quirk worth knowing: Cpl. Preddy was renamed and moved
