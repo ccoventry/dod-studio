@@ -490,8 +490,8 @@ class Batch:
         """Stops a group branch that was built for dev, and is used again after its PRs changed target."""
         work = [] if self.git.base == BASE else self.git.dev_work(self.git.head())
         if work:
-            raise Stop(f"{branch} holds commits of {BASE} that {self.git.base} does not have ({few(work)}): start it"
-                       " again with --rebuild --drop-joins")
+            raise Stop(f"{branch} holds commits of {BASE} that {self.git.base} does not have ({few(work)}): take them"
+                       " out, or start it again with --rebuild --drop-joins, which drops clashes solved by hand too")
 
     def stop_other_target(self, number):
         """Stops when the group's PR no longer goes where the run does: GitHub's merge takes no target."""

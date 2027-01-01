@@ -50,7 +50,7 @@ class FakeGitHub:
         return [mb.review_findings.Comment(mb.review_findings.NOTICED_LIST_SINCE, body)], set()
 
     def open_pr(self, branch, base):
-        return self.group
+        return self.group if self.group and self.group["base"]["ref"] == base else None
 
     def create_pr(self, branch, base, title, body):
         self.group = pull(900, title=title, body=body, base={"ref": base})
@@ -339,6 +339,14 @@ class ReleaseGroupTests(Quiet):
             github.on_wait = lambda g=github, o=other: g.group.update(base={"ref": o})
             self.assertIn(f"#900, the group's PR, targets {other} now, not {base}",
                           self.stops(self.batch(github, FakeGit(base)), [1]))
+
+    def test_a_second_run_goes_on_with_the_open_pr_into_the_release(self):
+        github, git = FakeGitHub(self.release_pull(1)), FakeGit(RELEASE)
+        github.results["group1"] = [{**GREEN, "Clippy": "fail"}]
+        self.stops(self.batch(github, git), [1])
+        del github.results["group1"]
+        self.batch(github, git).run([1])
+        self.assertEqual([c[0] for c in github.calls], ["create", "update", "merge"])
 
     def test_a_clash_joined_by_hand_names_the_release_branch_in_the_pr(self):
         github, git = FakeGitHub(self.release_pull(1)), FakeGit(RELEASE)
