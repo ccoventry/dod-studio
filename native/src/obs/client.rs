@@ -280,6 +280,8 @@ pub struct ObsClient {
     last_close: Option<String>,
     /// When every wait of this connection ends, whatever its own limit.
     pub(super) give_up_at: Option<Instant>,
+    /// The last `start_record` got as far as asking OBS to record.
+    pub(super) start_sent: bool,
 }
 
 impl ObsClient {
@@ -321,6 +323,7 @@ impl ObsClient {
             next_id: 0,
             last_close: None,
             give_up_at,
+            start_sent: false,
         };
 
         let hello = client
@@ -1029,8 +1032,10 @@ impl ObsClient {
         cancel: &AtomicBool,
         settle: Duration,
     ) -> Result<RecordStarted, ObsError> {
+        self.start_sent = false;
         let waited_for_previous = self.wait_for_previous_stop(cancel, settle)?;
         self.set_record_directory(dir)?;
+        self.start_sent = true;
         let asked = Instant::now();
         let started = || {
             let at = Instant::now();

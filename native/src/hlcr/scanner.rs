@@ -117,7 +117,7 @@ pub struct ClipData {
     /// Why the take is not the whole clip (`take_length::why_partial`): from
     /// the OBS state beside it (#2110), a late start, a failed stop, a
     /// recording Studio never saw stop, a state file that can't be read, or a
-    /// clip the batch's end cut (#2115); or a sound file never finished.
+    /// clip the batch's end (#2115) or its demo's cut; or a sound file never finished.
     /// The Render tab marks the row, and take cleanup never deletes the take
     /// by itself. Read by the scan; `None` for a whole take.
     #[serde(default, skip_serializing_if = "Option::is_none")]

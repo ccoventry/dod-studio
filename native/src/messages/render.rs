@@ -132,6 +132,7 @@ fn no_kill_times(why: NoKillTimes) -> &'static str {
     match why {
         NoKillTimes::NotSaved => "the take has none saved, or it came up short",
         NoKillTimes::LengthOff => "the take is not as long as planned",
+        NoKillTimes::GameFroze => "the game froze while OBS recorded it",
         NoKillTimes::LeadOff => "OBS may have started recording it earlier or later than planned",
         NoKillTimes::NoneInVideo => "every kill falls outside the take",
         NoKillTimes::SpeedChanged => {

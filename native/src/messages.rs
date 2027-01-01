@@ -951,6 +951,10 @@ pub const OBS_UNREACHABLE_LOG: &str = "[HLAE] OBS is unreachable and could not b
 
 pub const OBS_LOST_REASON: &str = "lost contact with OBS mid-batch and could not reconnect";
 
+/// [`OBS_LOST_REASON`] when OBS never answered a clip's start or stop.
+pub const OBS_LOST_WHILE_RECORDING_REASON: &str = "lost contact with OBS mid-batch and could not reconnect. \
+     OBS may still be recording: look there, and stop the recording if it is";
+
 pub fn batch_complete_log(
     after: impl Display,
     via: impl Display,
@@ -1642,7 +1646,7 @@ pub const OBS_START_CANCELLED_LOG: &str =
     "**OBS** — batch cancelled while waiting for OBS to finish the last recording; no next start";
 
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
-     take first. A `STOP_RECORD` marker was missed.";
+     take first. No `STOP_RECORD` came for it.";
 
 /// OBS's `StopRecord` failed at a clip's end and its file was salvaged
 /// (#2066): the recording had already ended, or the connection dropped.
@@ -1676,6 +1680,14 @@ pub fn obs_clip_runs_on(take: impl Display, secs: f64) -> String {
     format!(
         "**OBS** — `{take}` is whole, but its video runs on about {secs:.1} s past the clip's \
          end: the connection to OBS dropped as the clip ended, so OBS was stopped late."
+    )
+}
+
+/// A clip whose demo stopped while OBS recorded it.
+pub fn obs_clip_cut_by_demo_end(take: impl Display) -> String {
+    format!(
+        "**OBS** — `{take}` is not the whole clip: its demo stopped while OBS recorded it, so \
+         the recording was ended there."
     )
 }
 
