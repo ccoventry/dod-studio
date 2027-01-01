@@ -138,6 +138,11 @@ export function videoOf(takeIndex, keys, byTake) {
 export const decidingTake = (takeIndex, keys, byTake) =>
   byCapture(takeIndex, keys).find((key) => !isTakeGone(takeIndex, key) || videoOf(takeIndex, [key], byTake));
 
+/** The take a clip's row speaks of: the one to render, or, of a clip that is rendered,
+ *  the one that says so, which can be gone with an older one still there. */
+export const shownTake = ({ streak, keys }, takeIndex, byTake) =>
+  (clipStatus(streak) === RENDERED ? decidingTake(takeIndex, keys, byTake) : undefined) ?? keys[0];
+
 /** Whether a take is one for Blender (AGR), which has no picture to render here. */
 export const isBlenderTake = (takeIndex, take) => captureOf(takeIndex, take?.key)?.capture_mode === 'agr';
 
@@ -192,8 +197,8 @@ export function tabCounts(clips) {
 const WORK_ORDER = [PENDING, CAPTURED, RENDERED];
 
 /** `clips` in the order asked for; equal ones keep the demos' order. */
-export function sortClips(clips, sort, takeIndex) {
-  const taken = ({ keys }) => (keys.length ? capturedAtOf(takeIndex, keys[0]) ?? 1 : 0);
+export function sortClips(clips, sort, { takeIndex, byTake }) {
+  const taken = (clip) => (clip.keys.length ? capturedAtOf(takeIndex, shownTake(clip, takeIndex, byTake)) ?? 1 : 0);
   const compare = {
     [CLIP_SORT.NAME]: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
     [CLIP_SORT.KILLS]: (a, b) => (b.streak.kill_count || 0) - (a.streak.kill_count || 0),

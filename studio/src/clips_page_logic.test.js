@@ -204,7 +204,7 @@ describe('the list', () => {
       clip('clip9', { streak: { kill_count: 5 } }),
       clip('clip1', { streak: { kill_count: 3, status: 'Captured' }, keys: ['t2'] }),
     ];
-    const by = (sort) => sortClips(clips, sort, takeIndex).map((c) => c.name);
+    const by = (sort) => sortClips(clips, sort, { takeIndex, byTake: new Map() }).map((c) => c.name);
     expect(by('demos')).toEqual(['clip10', 'clip9', 'clip1']);
     expect(by('name')).toEqual(['clip1', 'clip9', 'clip10']);
     expect(by('kills')).toEqual(['clip9', 'clip10', 'clip1']);

@@ -188,7 +188,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     parts.filters.refresh(all);
     const passing = all.filter(passes);
     parts.drawTabs(passing, tab);
-    shown = sortClips(inList(all, passing), parts.filters.sort(), getTakeIndex());
+    shown = sortClips(inList(all, passing), parts.filters.sort(), { takeIndex: getTakeIndex(), byTake: source.byTake() });
     if (only) shown = [...shown.filter(({ uid }) => only.first.has(uid)), ...shown.filter(({ uid }) => !only.first.has(uid))];
     parts.rows.draw(shown, source.viewOf);
     parts.table.sayEmpty(shown.length, all.length);

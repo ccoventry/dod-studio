@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { clipView } from './clip_view.js';
 import { isRendered } from './clip_takes.js';
-import { collectClips, jobsByTake } from './clips_page_logic.js';
+import { collectClips, jobsByTake, sortClips } from './clips_page_logic.js';
 import { createGoneTakes } from './gone_takes.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { attachCaptures, capturesToSave } from './take_record.js';
@@ -99,6 +99,56 @@ describe("a clip whose newest take Studio deleted", () => {
     expect(view([job('s/b1')]).action.id).toBe('video');
     const now = { byTake: jobsByTake([job('s/b1')]), takeIndex, finished: new Set(finishedTakeFolders([job('s/b1')])) };
     expect(isRendered(clipOf(), now)).toBe(true);
+  });
+
+  describe('once it was rendered', () => {
+    const PARTIAL = { why: 'salvaged' };
+    /** `s/b2` rendered and deleted, with the row of `s/b1` as `older` has it. */
+    function rendered(older, { keys } = {}) {
+      const clip = setUp({ status: 'Rendered', ...(keys && { keys }) });
+      recordRender(clip.takeIndex, 's/b2', video(9));
+      clip.say('takes_deleted', [deleted('s/b2', { rendered: true })]);
+      return { ...clip, now: clip.view(older) };
+    }
+
+    it('its row says nothing of an older take whose render failed', () => {
+      const { now } = rendered([job('s/b1', 'Error', { partial: PARTIAL })]);
+      expect([now.failed, now.problems, now.action.label]).toEqual([false, [], S.SHOW_VIDEO]);
+      expect(now.line.text).toContain('b2');
+      expect(now.take.key).toBe('s/b1');
+    });
+
+    it('its row names it, not the older take that was never rendered', () => {
+      const { now } = rendered([job('s/b1')]);
+      expect([now.failed, now.action.label]).toEqual([false, S.SHOW_VIDEO]);
+      expect(now.line.text).toContain('b2');
+    });
+
+    it('its row is the same with no take left', () => {
+      const { now } = rendered([], { keys: ['s/b2'] });
+      expect([now.failed, now.take, now.action.label]).toEqual([false, null, S.SHOW_VIDEO]);
+      expect(now.line.text).toContain('b2');
+    });
+
+    it('a render of the older take still shows while it runs, to cancel', () => {
+      const { now } = rendered([job('s/b1', 'Rendering', { progress: 40 })]);
+      expect([now.busy, now.line.text, now.action.id]).toEqual([true, S.rendering(40), 'cancel']);
+    });
+
+    it('sorts by it, as the row says', () => {
+      const { clipOf, takeIndex } = rendered([job('s/b1')]);
+      recordTake(takeIndex, 's/b3', ['d#3'], { captured_at: 1.5 });
+      const other = { uid: 'd#3', keys: ['s/b3'], streak: { status: 'Captured' } };
+      expect(sortClips([other, clipOf()], 'take', { takeIndex, byTake: new Map() }).map(({ uid }) => uid)).toEqual(['d#1', 'd#3']);
+    });
+  });
+
+  it('deleted unrendered leaves the row to the older one: its failure, its marks and its name', () => {
+    const { say, view } = setUp();
+    say('takes_deleted', [deleted('s/b2')]);
+    const now = view([job('s/b1', 'Error', { partial: { why: 'salvaged' } })]);
+    expect([now.failed, now.action.label, now.line.text, now.problems.length]).toEqual([true, S.RENDER_AGAIN, S.RENDER_FAILED, 1]);
+    expect(view([job('s/b1')]).line.text).toContain('b1');
   });
 
   it('is still known as one after the project is saved and opened', () => {
