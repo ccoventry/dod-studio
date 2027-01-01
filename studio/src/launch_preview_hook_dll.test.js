@@ -108,6 +108,19 @@ describe('Launch Preview of a demo damaged before its map starts', () => {
   });
 });
 
+describe('Launch Preview when Repair first stops it (#2618)', () => {
+  it('says why and starts nothing', async () => {
+    const cut = { go: false, elsewhere: ['a.dem'] };
+    cutOff.confirmCutOffDemos.mockResolvedValueOnce(cut);
+    cutOff.cutOffStopLine.mockReturnValueOnce('Not launched: why');
+    await click();
+    expect(cutOff.cutOffStopLine).toHaveBeenCalledWith(cut, true);
+    expect(toast.showToast.mock.calls).toEqual([['Not launched: why', 'error']]);
+    expect(ipc.launchDemoPreview).not.toHaveBeenCalled();
+    expect(elements['#btn-launch-preview'].disabled).toBe(false);
+  });
+});
+
 describe('Launch Preview without the hook DLL (#2409)', () => {
   it('is refused before the demo file check, the Google Drive question and Repair first', async () => {
     ipc.previewHookDllMissing.mockResolvedValue(TEXT);

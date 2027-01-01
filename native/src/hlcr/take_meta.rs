@@ -69,6 +69,7 @@ pub fn is_metadata(file_name: &std::ffi::OsStr) -> bool {
     file_name.eq_ignore_ascii_case(TAKE_FILE)
         || file_name.eq_ignore_ascii_case(TAKE_FILE_PARTIAL)
         || file_name.eq_ignore_ascii_case(crate::obs::take_state::FILE)
+        || file_name.eq_ignore_ascii_case(crate::obs::take_state::FILE_PARTIAL)
 }
 
 /// How far up from a take folder to look. HLAE nests its own `take0000` inside

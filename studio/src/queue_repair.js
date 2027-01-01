@@ -302,7 +302,7 @@ export function createQueueRepair({
   // The kept line `kept(name)`, which names the row's button, or, when the
   // scan left out a file (`missing`, queue_swap.js's onMissing arguments), the
   // line saying why: deleted since, when the row offers Repair again and not
-  // `button`, or a queued identical copy that can't stand for it. Or the line for
+  // `button`, not added by the scan, or a queued identical copy that can't stand for it. Or the line for
   // a `question` (queue_marks_question.js) answered with Cancel.
   function keptLine({ kept, button }, missing, question) {
     if (!missing && question.answer === MARKS.CANCEL) return STRINGS.COVERED_DEMOS.marksCancelled;

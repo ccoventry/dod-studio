@@ -181,10 +181,34 @@ describe('swapInScanned', () => {
   it('keeps the original when a piece is gone from disk and the scan added only the other, and takes that back out', async () => {
     const onMissing = vi.fn();
     const q = queueWith([original], { adds: [piece2] });
+    filesExist.mockResolvedValueOnce([true, false]);
     expect(await swapInScanned({ ...q, getDemos: q.getDemos, onMissing }, original, paths)).toBeNull();
     expect(q.demos).toEqual([original]);
-    expect(onMissing).toHaveBeenCalledWith(['two_maps_1_dod_anzio.dem'], []);
+    expect(onMissing).toHaveBeenCalledWith(['two_maps_1_dod_anzio.dem'], [], []);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapMissingLog('two_maps.dem', ['two_maps_1_dod_anzio.dem']));
+  });
+
+  it('tells a piece the scan could not read, still there, from one that is gone (#2616)', async () => {
+    const onMissing = vi.fn();
+    const q = queueWith([original]);
+    filesExist.mockResolvedValueOnce([true, true, false]);
+    expect(await swapInScanned({ ...q, getDemos: q.getDemos, onMissing }, original, paths)).toBeNull();
+    expect(filesExist).toHaveBeenCalledWith([original.path, ...paths]);
+    expect(onMissing.mock.calls).toEqual([[['two_maps_2_dod_flash.dem'], [], ['two_maps_1_dod_anzio.dem']]]);
+    expect(logFrontendEvent.mock.calls).toEqual([
+      [STRINGS.MAIN.queueSwapMissingLog('two_maps.dem', ['two_maps_2_dod_flash.dem'])],
+      [STRINGS.MAIN.queueSwapUnreadLog('two_maps.dem', ['two_maps_1_dod_anzio.dem'])],
+    ]);
+  });
+
+  it('takes the demos it added back out before it looks which files are gone', async () => {
+    const q = queueWith([original], { adds: [piece2] });
+    filesExist.mockImplementationOnce(async () => {
+      expect(q.demos).toEqual([original]);
+      return [true, true];
+    });
+    expect(await swapInScanned(q, original, paths)).toBeNull();
+    expect(filesExist).toHaveBeenCalledTimes(1);
   });
 
   it('counts the queued row a left-out piece is an identical copy of as that piece, and says so (#2444)', async () => {
@@ -209,7 +233,7 @@ describe('swapInScanned', () => {
     expect(await swapInScanned({ ...q, getDemos: q.getDemos, onMissing }, original, paths)).toBeNull();
     expect(q.demos).toEqual([original]);
     const copies = [{ file: 'two_maps_1_dod_anzio.dem', row: 'anzio_from_usb.dem', why: COPY_UNUSED.LEFT }];
-    expect(onMissing).toHaveBeenCalledWith([], copies);
+    expect(onMissing).toHaveBeenCalledWith([], copies, []);
     expect(logFrontendEvent).toHaveBeenCalledTimes(1);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapCopyLog('two_maps.dem', copies));
     expect(STRINGS.MAIN.queueKeptMissing('two_maps.dem', 'Add its maps', [], copies)).toBe(
@@ -355,10 +379,19 @@ describe('Split Maps from the queue', () => {
 
   it('Add its maps keeps the demo, with a toast that names the gone piece, when one was deleted since', async () => {
     const q = queueWith([original], { adds: [piece2] });
+    filesExist.mockResolvedValueOnce([true, false]);
     expect(await split(q).addSplitPieces(original, ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'])).toBe(false);
     expect(q.demos).toEqual([original]);
     expect(matchSplitHighlights).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('two_maps.dem', 'Add its maps', ['two_maps_split1_anzio.dem']), 'warning', 10000);
+  });
+
+  it('Add its maps says a piece that is there but was not read could not be added, and names no button: the row may offer Split again (#2616)', async () => {
+    const q = queueWith([original], { adds: [piece2] });
+    expect(await split(q).addSplitPieces(original, ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'])).toBe(false);
+    expect(q.demos).toEqual([original]);
+    expect(showToast.mock.lastCall[0]).toBe(
+      "two_maps.dem stays in the queue: two_maps_split1_anzio.dem couldn't be added to the queue, so nothing was put in its place.");
   });
 
   it('Add its maps names the maps, not the button they would be added with, when all were deleted since', async () => {
@@ -439,6 +472,7 @@ describe('Repair and Repair & Split from the queue', () => {
     repairThenSplit.mockResolvedValueOnce({ result: { verdict: 'repaired', written: repaired.path, holes: [1] }, written: [{ path: piece.path, index: 0 }] });
     const copies = { remember: vi.fn() };
     const q = queueWith([original]);
+    filesExist.mockResolvedValueOnce([true, false]);
     expect(await repair(q, copies).repairAndSplitQueuedDemo(original)).toBe(false);
     expect(copies.remember).not.toHaveBeenCalled();
   });
@@ -483,6 +517,7 @@ describe('Repair and Repair & Split from the queue', () => {
   it('Add its repair keeps the demo, naming the copy, when the copy was deleted since', async () => {
     const copies = { remember: vi.fn() };
     const q = queueWith([original]);
+    filesExist.mockResolvedValueOnce([true, false]);
     expect(await repair(q, copies).addQueuedRepair(original, repaired.path)).toBe(true);
     expect(q.demos).toEqual([original]);
     expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('damaged.dem', 'Add its repair', ['damaged_repaired.dem']), 'warning', 10000);

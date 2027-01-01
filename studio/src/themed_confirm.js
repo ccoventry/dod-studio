@@ -96,13 +96,16 @@ function resolveAndClose(result) {
  * `destructive`: the confirm button is red, for a yes that deletes, recycles,
  * overwrites or throws work away; every other confirm uses the accent colour
  * (#880).
+ * `returnTo()`: where the focus goes back to when what had it is gone or had
+ * already lost it, as the button that asked does once it is greyed out
+ * (dialog_focus.js).
  * `replacedAnswer`: what the promise resolves to when another themedConfirm
  * takes this one's place. Left out, it then never settles
  * (themed_confirm_turn.js asks again instead).
  * `redraw`: the open question again with more in it (themed_confirm_merge.js),
  * so a dialog drawn over it stays there.
  */
-export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, replacedAnswer, redraw = false } = {}) {
+export function themedConfirm(message, { title, confirmLabel, cancelLabel, details, footer, hideCancel = false, hideConfirm = false, focusConfirm = false, destructive = false, choices = null, returnTo = null, replacedAnswer, redraw = false } = {}) {
   if (pendingResolve && pendingReplacedAnswer !== undefined) pendingResolve(pendingReplacedAnswer);
   if (!redraw) drawOverQuestion(null);
   pendingReplacedAnswer = replacedAnswer;
@@ -161,7 +164,7 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
   // Before the focus moves: the field it leaves runs its change handler then,
   // which must find this dialog open, and may ask a question of its own.
   const answer = new Promise((resolve) => { pendingResolve = resolve; });
-  takeDialogFocus(modal, focusConfirm ? okBtn : null);
+  takeDialogFocus(modal, focusConfirm ? okBtn : null, { returnTo });
   return answer;
 }
 

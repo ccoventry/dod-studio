@@ -850,6 +850,9 @@ fn our_own_file_is_recognisable_so_it_cannot_pass_as_captured_output() {
     assert!(is_metadata(std::ffi::OsStr::new(
         crate::obs::take_state::FILE
     )));
+    assert!(is_metadata(std::ffi::OsStr::new(
+        crate::obs::take_state::FILE_PARTIAL
+    )));
     assert!(!is_metadata(std::ffi::OsStr::new("00000.bmp")));
     assert!(!is_metadata(std::ffi::OsStr::new("sound.wav")));
 }

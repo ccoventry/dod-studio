@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({ written: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(), splitDemoAuto: async () => ({ written: h.written, left_out: [], cancelled: false }), demoSplitStatus: vi.fn(), demoRepairable: vi.fn(),
+  filesExist: vi.fn(async (paths) => paths.map(() => true)),
 }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 vi.mock('./split_carry.js', async (orig) => ({

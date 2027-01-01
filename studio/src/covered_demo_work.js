@@ -150,27 +150,47 @@ export function moveWork(from, to, at, { unanswered = false } = {}) {
   };
 }
 
+/** The parts of a highlight's work that can come from the saved Review marks. */
+export const SAVED_WORK = new Set([WORK.MARK, WORK.NOTE, WORK.RANGE]);
+
+/** Takes the `parts` (of SAVED_WORK) of `to`'s work off it, and returns them as
+ *  a highlight with that work alone. */
+function takeSavedOff(to, parts) {
+  const saved = { kills: to.kills };
+  if (parts.has(WORK.MARK)) {
+    saved.curation = to.curation;
+    setCuration(to, '');
+  }
+  if (parts.has(WORK.NOTE)) {
+    saved.notes = to.notes;
+    delete to.notes;
+  }
+  if (parts.has(WORK.RANGE)) {
+    Object.assign(saved, { start_index: to.start_index, end_index: to.end_index });
+    Object.assign(to, { start_index: 0, end_index: lastKill(to) });
+  }
+  return saved;
+}
+
 /**
  * moveWork onto a highlight whose mark, note and Kill Range only came from
  * the saved Review marks as its demo was added: the project's own work wins
  * over those, which can be older, and they fill in only what it leaves
  * empty. Also returns `gaveWay`: null, or `{ parts, saved }`, the saved parts
- * that were dropped and the highlight as it was saved. An `unanswered`
+ * that were dropped and the highlight as it was saved, and `stillSaved`, the
+ * saved parts that filled in: the work of a second copy wins over those too,
+ * with `savedParts` set to them. An `unanswered`
  * highlight (moveWork's) loses its saved mark too: the project's are newer.
  */
-export function moveWorkOverSaved(from, to, at, { unanswered = false } = {}) {
-  const { kills, curation, notes, start_index, end_index } = to;
-  const saved = { kills, curation, notes, start_index, end_index };
-  setCuration(to, '');
-  delete to.notes;
-  to.start_index = 0;
-  to.end_index = lastKill(to);
+export function moveWorkOverSaved(from, to, at, { unanswered = false, savedParts = SAVED_WORK } = {}) {
+  const saved = takeSavedOff(to, savedParts);
+  const { curation, notes } = saved;
   const result = moveWork(from, to, at, { unanswered });
   const ownNote = to.notes?.trim();
-  const parts = moveWork({ ...saved, notes: ownNote ? '' : notes }, to, 0, { unanswered }).behind;
+  const { moved: filledIn, behind: parts } = moveWork({ ...saved, notes: ownNote ? '' : notes }, to, 0, { unanswered });
   if (unanswered && curation) parts.unshift(WORK.MARK);
   if (ownNote && notes?.trim() && notes.trim() !== ownNote) parts.push(WORK.NOTE);
-  return { ...result, gaveWay: parts.length > 0 ? { parts, saved } : null };
+  return { ...result, gaveWay: parts.length > 0 ? { parts, saved } : null, stillSaved: new Set(filledIn) };
 }
 
 /** The fields that hold a highlight's work. */
