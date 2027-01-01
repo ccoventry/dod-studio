@@ -160,6 +160,16 @@ describe('a demo whose row was swapped while its batch ran', () => {
     expectPieceCaptured();
   });
 
+  it('split while Steam signs in: the file that was checked is captured, and the piece marked', async () => {
+    demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO })] }];
+    steam.signIn = splitDemo;
+    await start.click();
+    expect(sentPayload().streaks.map((s) => s.source_demo)).toEqual([DEMO]);
+    await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
+    await endBatch();
+    expectPieceCaptured();
+  });
+
   it('split still scanning when the batch ends: the piece comes out Captured and unticked', async () => {
     await startBatch();
     await splitDemo(endBatch);
@@ -298,6 +308,46 @@ describe('what is taken back while Steam signs in', () => {
     expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
     expect(page['#batch-status'].textContent).toContain('No highlights selected');
     expect(isCaptureBusy()).toBe(false);
+  });
+
+  it('is left out under another project name too, and of the question on map versions', async () => {
+    const streaks = two();
+    const THIRD = 'C:\\demos\\third.dem';
+    demos.push({ path: THIRD, name: THIRD, map_name: 'dod_anzio', streaks: [highlight({ selected: true })] });
+    steam.signIn = async () => { projectPath = 'C:\\projects\\renamed.dodstudio'; streaks[0].selected = false; };
+    await start.click();
+    expect(sentPayload().streak_uids).toEqual(demos.slice(1).map((demo) => streakUid(demo.path, demo.streaks[0])));
+    expect(ipc.calls.findLast(([name]) => name === 'plan_map_builds')[1]).toMatchObject({ demoPaths: [OTHER, THIRD] });
+  });
+
+  it('a clip captured alone and marked Skip: says so, not to tick one', async () => {
+    const [first] = two();
+    steam.signIn = async () => setCuration(first, 'Skip');
+    await captureOne(first);
+    expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+    expect(page['#batch-status'].textContent).toContain('marked Skip or taken out');
+  });
+
+  it('the last ticked demo, taken out while Start checks the demos: says nothing is ticked', async () => {
+    two();
+    demos.splice(1, 1);
+    ipc.answers.capture_hook_dll_missing = async () => { demos.splice(0, 1); return null; };
+    await start.click();
+    expect(ipc.calls.some(([name]) => name === 'start_capture_batch')).toBe(false);
+    expect(page['#batch-status'].textContent).toContain('No highlights selected');
+  });
+
+  it('is not another project opened meanwhile, by one never saved either', async () => {
+    const another = () => { demos = [{ path: OTHER, name: OTHER, map_name: 'dod_anzio', streaks: [highlight({ selected: true })] }]; projectPath = 'C:\\projects\\b.dodstudio'; };
+    for (const when of ['checks', 'steam']) {
+      projectPath = null;
+      const streaks = two();
+      if (when === 'checks') ipc.answers.capture_hook_dll_missing = async () => { another(); return null; };
+      else { delete ipc.answers.capture_hook_dll_missing; steam.signIn = async () => another(); }
+      await start.click();
+      expect(sentPayload().streaks).toEqual(streaks);
+      await send('capture_status', { running: false, cancelled: true });
+    }
   });
 
   it('leaves a clip captured alone, which needs no tick, and a batch whose project was closed', async () => {

@@ -238,7 +238,7 @@ describe('createBatchResume', () => {
     d[1].streaks[0].curation = 'Skip';
     await resume.offer(batch(d, { project_path: 'p.dodstudio' }), result);
     expect(app.startCapture).toHaveBeenCalledTimes(1);
-    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('1 of the 2 clips is left out'), 'warning', 12000);
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('1 of the 2 highlights is left out'), 'warning', 12000);
   });
 
   it('says so when the opened project no longer has those highlights', async () => {

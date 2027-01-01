@@ -1279,7 +1279,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // Another project opened meanwhile is not what Start was pressed for.
       const readQueueAgain = () => {
         const now = getState?.();
-        if (now && isSameProject(state.projectPath, now.projectPath)) state = now;
+        if (now && isSameProject(state, now)) state = now;
       };
       // Shows `text` as a toast and on the line, and brings Start back.
       const stopWith = (text) => {
@@ -1376,6 +1376,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // wait minutes on it: it is left out and named (#2228).
       const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some(isPicked));
       const ticked = tickedOf(state);
+      if (!ticked.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
       let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
       let pickedPaths = picked.map((d) => d.path);
@@ -1454,10 +1455,14 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // legitimate batch because the detector itself errored.
       }
 
-      const runBatch = () => {
+      // Why nothing is left to capture, or null: looked at again after each wait.
+      const nothingLeft = () => {
         const now = getState?.();
-        const queue = now && isSameProject(activePayload.project_path, now.projectPath) ? now.currentScannedDemos : null;
-        if (!dispatches.leaveOutDropped(activePayload, queue)) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        return dispatches.leaveOutDropped(activePayload, now && isSameProject(state, now) ? now.currentScannedDemos : null);
+      };
+      const runBatch = () => {
+        const why = nothingLeft();
+        if (why) return stopWith(why);
         precheck.handOver();
         showToast(STRINGS.CAPTURE.INITIALIZING_CAPTURE_BATCH, "info");
         startBtn.disabled = true;
@@ -1466,7 +1471,12 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       };
       // A game plays one version of each map (#1547): map_build_confirm.js.
       const mapVersionsStop = () => precheck.stop(STRINGS.CAPTURE_PRECHECK.MAP_VERSIONS);
-      const runInFreshGame = async () => ((await confirmMixedMapBuilds(pickedPaths, activePayload.game_path)) ? runBatch() : mapVersionsStop());
+      const runInFreshGame = async () => {
+        const why = nothingLeft();
+        if (why) return stopWith(why);
+        const paths = [...new Set(dispatches.of(activePayload.session_id).demoPaths)];
+        return (await confirmMixedMapBuilds(paths, activePayload.game_path)) ? runBatch() : mapVersionsStop();
+      };
 
       if (engineAlreadyRunning) {
         // A batch that seeks runs in an open game Studio started with the

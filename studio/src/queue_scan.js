@@ -391,9 +391,9 @@ export function createQueueScan({
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
       const openBefore = getDemos()[getSelectedDemoIdx()];
-      // Its highlights are new ones now: what is typed or picked while the copies are
-      // settled, which reads files, would go onto the old ones and be lost.
-      if (newlyScanned.includes(openBefore)) selectDemoAndRenderDetail(openBefore, getSelectedDemoIdx());
+      // Its highlights, or its demo group's, are new ones now: what is typed or picked while
+      // the copies are settled, which reads files, would go onto the old ones and be lost.
+      if (rescans.length > 0 && openBefore) selectDemoAndRenderDetail(openBefore, getSelectedDemoIdx());
       const settler = settle ?? (leaveOutCopies ? settleCopies : null);
       const { leftOut, replaced } = settle || (settler && addedDemos.length > 0)
         ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled, copies }), addedDemos, place, (marks) => takeBack(marks + 1))

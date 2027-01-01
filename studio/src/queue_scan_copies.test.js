@@ -102,7 +102,7 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
   });
 
-  it('draws the open demo it scanned again before the copies are settled, so work done meanwhile is kept', async () => {
+  it('draws the open demo again, when it or its group was scanned, before the copies are settled, so work done meanwhile is kept', async () => {
     const [old, fresh, added] = [demoOf('open', [1]), demoOf('open', [1]), demoOf('added', [8])];
     h.outcome = { demos: [fresh, added], unchanged: 0, copies: [], cancelled: false };
     const drawn = [];
@@ -111,6 +111,11 @@ describe('a scan and copies of one recording', () => {
     t.selected = 0;
     await t.scan.triggerAutoScan([old.path, added.path], { leaveOutCopies: true });
     expect(before).toEqual([[fresh, 0]]);
+    drawn.length = 0;
+    const part = demoOf('part', [3]);
+    t.demos = [part, demoOf('open', [1])];
+    await t.scan.triggerAutoScan([old.path, added.path], { leaveOutCopies: true });
+    expect(before).toEqual([[part, 0]]);
   });
 
   it('leaves the open demo open when asked to, and else opens the first it added', async () => {
