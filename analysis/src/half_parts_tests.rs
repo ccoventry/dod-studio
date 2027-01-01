@@ -311,6 +311,34 @@ fn a_pause_in_a_recording_from_a_map_load_does_not_start_it_below_zero() {
     assert_eq!(start_clock(&Features::of(&whole.analysis(), None)), 0.0);
 }
 
+/// A broken recording whose frames all say 1 ms: the second part of a half
+/// still follows the first, by the first server time it carried.
+#[test]
+fn a_second_part_whose_frames_carry_no_time_still_follows_the_first() {
+    let p1 = first_part();
+    let p2 = p1.then(15.0, 500.0);
+    let mut timeless = p2.analysis();
+    timeless.state.current_time.real_offset = Duration::from_millis(1);
+    let mut scores = crate::TeamScores::default();
+    for (time, team, score) in p2.analysis().state.team_scores.iter() {
+        let time = GameTime {
+            real_offset: Duration::from_millis(1),
+            ..time.clone()
+        };
+        scores.add_team_score(time, team.clone(), *score);
+    }
+    timeless.state.team_scores = scores;
+    // The round every analysis starts with, from before the server's clock.
+    timeless.state.rounds.push(crate::Round::Active {
+        start_time: GameTime::default(),
+        allies_kills: 0,
+        axis_kills: 0,
+    });
+    let began = start_clock(&Features::of(&timeless, None));
+    assert!((began - p2.clock_start).abs() <= 1.0, "{began}");
+    assert_eq!(check_join(&p1.analysis(), &timeless), Ok(()));
+}
+
 /// The frame that closes an older Studio's repair is at 0 s with the server's
 /// clock of the end: the repaired copy starts where its original does.
 #[test]

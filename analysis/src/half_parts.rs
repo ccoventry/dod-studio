@@ -173,8 +173,32 @@ fn was_live(a: &Analysis) -> bool {
 /// recording's length, which a KTP tech pause puts a minute early, as it
 /// freezes the server clock while the recording runs on (#1646 review: 63 s
 /// on a KTP season 9 demo).
+///
+/// A broken recording whose frames all carry the same time has nothing to tell
+/// it by. There the earliest time is the nearest known: of several as early, a
+/// chat line's before a score's or a round's.
 fn start_clock(f: &Features) -> f64 {
-    f.analysis.state.recording_began().as_secs_f64()
+    let s = &f.analysis.state;
+    let began = s.recording_began();
+    if !began.is_zero() {
+        return began.as_secs_f64();
+    }
+    let rounds = s.rounds.iter().map(|round| match round {
+        crate::Round::Active { start_time, .. } | crate::Round::Completed { start_time, .. } => {
+            start_time
+        }
+    });
+    s.chat_messages
+        .iter()
+        .map(|m| &m.time)
+        .chain(s.team_scores.iter().map(|(time, _, _)| time))
+        .chain(rounds)
+        // A time read before the first `svc_time` has no server clock yet.
+        .filter(|time| !time.viewdemo_offset.is_zero())
+        .min_by_key(|time| time.real_offset)
+        .map(|time| time.viewdemo_offset.saturating_sub(time.real_offset))
+        .unwrap_or_default()
+        .as_secs_f64()
 }
 
 /// "allied-axis" from `score(team)`, `None` unless both sides have one.
