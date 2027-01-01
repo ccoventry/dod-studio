@@ -44,13 +44,19 @@ describe("a delete's question", () => {
 });
 
 describe('a clip that counts as rendered', () => {
-  const nowOf = (jobs, takeIndex = {}) => ({ byTake: jobsByTake(jobs), takeIndex, finished: new Set(finishedTakeFolders(jobs)) });
+  const nowOf = (jobs, takeIndex = {}) => ({ byTake: jobsByTake(jobs), takeIndex, finished: new Set(finishedTakeFolders(jobs, { byVideo: true })) });
 
   it("one captured again since its render isn't", () => {
     const now = nowOf([job('new', 'Queued'), job('old', 'Finished', { history: FINISHED })]);
     expect(isRendered(clip(1, ['new', 'old'], 'Rendered'), now)).toBe(false);
     expect(isRendered(clip(1, ['old'], 'Rendered'), now)).toBe(true);
     expect(isRendered(clip(1, ['old'], 'Captured'), now)).toBe(false);
+  });
+
+  it('one of a partial take counts by its video, as its status does', () => {
+    const now = nowOf([job('a', 'Finished', { partial: { why: 'started_late', ms: 400 }, history: FINISHED }), job('b', 'Finished', { history: [{ ...FINISHED[0], may_stop_short: true }] })]);
+    expect(isRendered(clip(1, ['a'], 'Rendered'), now)).toBe(true);
+    expect(isRendered(clip(1, ['b'], 'Rendered'), now)).toBe(true);
   });
 
   it("goes by the project's own renders while the take isn't listed", () => {

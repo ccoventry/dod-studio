@@ -93,9 +93,9 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
       };
     };
     const is = (status) => ({ streak }) => clipStatus(streak) === status;
-    const now = { byTake: source.byTake(), takeIndex: getTakeIndex(), finished: new Set(finishedTakeFolders(jobs)) };
+    const now = { byTake: source.byTake(), takeIndex: getTakeIndex(), finished: new Set(finishedTakeFolders(jobs, { byVideo: true })) };
     const renderedOver = (days) => {
-      const old = new Set(finishedTakeFolders(jobs, { minAgeMs: days * DAY_MS }));
+      const old = new Set(finishedTakeFolders(jobs, { minAgeMs: days * DAY_MS, byVideo: true }));
       return ({ keys }) => old.has(takeFolderOf(getTakeIndex(), keys, source.byTake())?.folder);
     };
     const reason = jobs.length ? S.TICK_NONE_LIKE_IT : S.NEEDS_SCAN;

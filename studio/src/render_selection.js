@@ -38,18 +38,19 @@ export function wasRendered(job) {
  * take again) keeps the take unfinished. The time is the latest of those
  * attempts' start times. #716 reads the streams from the take folder; here
  * they are the take's rows, since this only picks rows to tick and Delete Take
- * still asks before anything goes.
+ * still asks before anything goes. `byVideo` asks only for the finished videos, as a
+ * clip's Rendered status does: a partial take's counts, and one that may stop early.
  */
-export function takeFinishedAt(takeJobs) {
+export function takeFinishedAt(takeJobs, { byVideo = false } = {}) {
   if (!takeJobs?.length) return null;
   let latest = 0;
   for (const j of takeJobs) {
-    if (j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING || j.partial) return null;
+    if (j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING || (j.partial && !byVideo)) return null;
     let last = null;
     for (const h of j.history || []) {
       if (!last || (h.started_unix_ms || 0) > (last.started_unix_ms || 0)) last = h;
     }
-    if (!last || last.outcome !== 'finished' || last.stops_short || last.may_stop_short
+    if (!last || last.outcome !== 'finished' || last.stops_short || (last.may_stop_short && !byVideo)
       || !last.output_exists || !isOfThisTake(last)) return null;
     latest = Math.max(latest, last.started_unix_ms || 0);
   }
@@ -60,7 +61,7 @@ export function takeFinishedAt(takeJobs) {
  * The take folders whose clips are finished (`takeFinishedAt`), and, with
  * `minAgeMs`, finished at least that long before `nowMs`.
  */
-export function finishedTakeFolders(allJobs, { minAgeMs = 0, nowMs = Date.now() } = {}) {
+export function finishedTakeFolders(allJobs, { minAgeMs = 0, nowMs = Date.now(), byVideo = false } = {}) {
   const byTake = new Map();
   for (const j of allJobs || []) {
     if (!j.take_folder) continue;
@@ -69,7 +70,7 @@ export function finishedTakeFolders(allJobs, { minAgeMs = 0, nowMs = Date.now() 
   }
   const out = new Set();
   for (const [folder, takeJobs] of byTake) {
-    const at = takeFinishedAt(takeJobs);
+    const at = takeFinishedAt(takeJobs, { byVideo });
     // No age asked: a start time ahead of this clock (another PC's, or
     // before the clock was set back) still counts.
     if (at !== null && (minAgeMs <= 0 || nowMs - at >= minAgeMs)) out.add(folder);
