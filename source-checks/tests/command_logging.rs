@@ -121,11 +121,6 @@ const NO_LOG_NEEDED: &[NoLog] = &[
         ],
     ),
     logs_in(
-        "studio/src-tauri/src/review_library.rs",
-        "reads and writes one small JSON file; review_library.js logs it",
-        &["studio/src/review_library.js"],
-    ),
-    logs_in(
         "studio/src-tauri/src/take_checks_manager.rs",
         "the take checks log in native hlcr::take_checks",
         &["native/src/hlcr/take_checks.rs"],

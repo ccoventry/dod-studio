@@ -10,8 +10,10 @@
 
 use lock_recover::lock_or_recover;
 use std::collections::BTreeMap;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,28 +24,51 @@ const VERSION: u32 = 1;
 /// One writer at a time: each update reads, changes and rewrites the file.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// How long an update waits for another Studio's, each a read and a write of
+/// one small file: one that stopped in the middle of its own must not hold
+/// these marks, or a close that waits for them.
+const WAIT_FOR_OTHERS: Duration = Duration::from_secs(2);
+const LOCK_GAP: Duration = Duration::from_millis(20);
+
 /// [`LOCK`] for another Studio's updates: the lock file beside the library at
 /// `path`, held until dropped, or the later of two would write over a mark the
-/// other just made. `None` when it can't be had: this update goes on, as the
-/// marks matter more than a second window.
-fn hold_from_other_studios(path: &Path) -> Option<std::fs::File> {
+/// other just made. `None` when it can't be had in `wait`: this update goes on,
+/// as the marks matter more than a second window.
+fn hold_from_other_studios(path: &Path, wait: Duration) -> Option<File> {
     std::fs::create_dir_all(path.parent()?).ok()?;
-    let file = std::fs::OpenOptions::new()
+    let give_up = Instant::now() + wait;
+    let opened = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .open(path.with_extension("lock"));
-    let locked = file.and_then(|file| file.lock().map(|()| file));
+    let locked = opened.and_then(|file| {
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) if Instant::now() < give_up => {
+                    std::thread::sleep(LOCK_GAP);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    });
     locked
-        .inspect_err(|e| native::log_markdown(&crate::messages::review_library_not_locked(path, e)))
+        .inspect_err(|e| {
+            native::log_markdown(&crate::messages::review_library_not_locked(path, e));
+        })
         .ok()
 }
 
 /// Reads the library at `path`, lets `change` change it and, when that answers
-/// true, writes it.
-fn update(path: &Path, change: impl FnOnce(&mut Library) -> bool) -> Result<(), String> {
+/// true, writes it. `wait` is how long another Studio's update may hold it up.
+fn update(
+    path: &Path,
+    wait: Duration,
+    change: impl FnOnce(&mut Library) -> bool,
+) -> Result<(), String> {
     let _guard = lock_or_recover(&LOCK);
-    let _others = hold_from_other_studios(path);
+    let _others = hold_from_other_studios(path, wait);
     let mut library = read(path)?;
     if change(&mut library) {
         write(path, &library)?;
@@ -164,7 +189,7 @@ pub async fn review_library_update(
     changes: BTreeMap<String, Option<Value>>,
 ) -> Result<(), String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        update(&library_path(), |library| {
+        update(&library_path(), WAIT_FOR_OTHERS, |library| {
             apply_update(library, &key, &name, changes);
             true
         })
@@ -205,7 +230,7 @@ pub fn carry_marks(pairs: &[(String, String)]) -> Result<(), String> {
     if pairs.is_empty() {
         return Ok(());
     }
-    update(&library_path(), |library| {
+    update(&library_path(), WAIT_FOR_OTHERS, |library| {
         pairs.iter().fold(false, |changed, (from, to)| {
             carry_marks_in(library, from, to) || changed
         })
@@ -311,11 +336,11 @@ mod tests {
             true
         };
         // The other Studio has read the library and not written it yet.
-        let theirs = hold_from_other_studios(&path).unwrap();
+        let theirs = hold_from_other_studios(&path, Duration::ZERO).unwrap();
         let mut their_library = read(&path).unwrap();
         std::thread::scope(|s| {
-            let ours = s.spawn(|| update(&path, |library| mark(library, "ours")));
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            let ours = s.spawn(|| update(&path, WAIT_FOR_OTHERS, |library| mark(library, "ours")));
+            std::thread::sleep(Duration::from_millis(100));
             mark(&mut their_library, "theirs");
             write(&path, &their_library).unwrap();
             drop(theirs);
@@ -323,6 +348,19 @@ mod tests {
         });
         let keys: Vec<String> = read(&path).unwrap().demos.into_keys().collect();
         assert_eq!(keys, ["ours", "theirs"]);
+    }
+
+    #[test]
+    fn an_update_goes_on_when_another_studio_never_lets_go() {
+        let dir = Scratch::new("review_library_stuck_studio");
+        let path = dir.path().join(FILE);
+        let _stuck = hold_from_other_studios(&path, Duration::ZERO).unwrap();
+        update(&path, LOCK_GAP * 2, |library| {
+            apply_update(library, "ours", "a.dem", changes(&[("h", Some(json!(1)))]));
+            true
+        })
+        .unwrap();
+        assert!(read(&path).unwrap().demos.contains_key("ours"));
     }
 
     /// Two saves at once, where the lock couldn't be had: this one's must not

@@ -402,6 +402,24 @@ fn reset_and_save(path: &Path, version: &str) {
     settings.save_to(path, version).unwrap();
 }
 
+/// Studio runs on the file at `path` and saves it with one setting changed.
+fn change_and_save(path: &Path, language: &str, version: &str) {
+    let mut file = read_json(path);
+    file["language"] = json!(language);
+    fs::write(path, file.to_string()).unwrap();
+    run_and_save(path, version);
+}
+
+/// `path` open as a backup program has it: read, sharing reads only.
+#[cfg(windows)]
+fn held_by_a_reader(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let mut shared = fs::OpenOptions::new();
+    let shared = shared.read(true).share_mode(FILE_SHARE_READ);
+    shared.open(path).unwrap()
+}
+
 /// Whether a file beside the settings holds `users`, whoever's copy it is.
 fn is_held_somewhere(dir: &Path, users: &Value) -> bool {
     let fields = |v: &Value| {
@@ -424,7 +442,96 @@ fn the_first_copy_kept_from_a_reset_outlives_later_resets() {
     }
     let kept = dir.path().join("settings.0.3.0.before-reset.1.json");
     assert_eq!(read_json(&kept), users);
-    assert_eq!(asides_in(dir.path()).len(), 3, "{:?}", names(dir.path()));
+    // The five after it kept the same settings, a reset's own.
+    assert_eq!(asides_in(dir.path()).len(), 2, "{:?}", names(dir.path()));
+    // Different ones each time: the first two and the newest two stay.
+    for n in 0..4 {
+        change_and_save(&path, &format!("redone {n}"), "0.3.0");
+        reset_and_save(&path, "0.3.0");
+    }
+    assert_eq!(read_json(&kept), users);
+    assert_eq!(asides_in(dir.path()).len(), 4, "{:?}", names(dir.path()));
+}
+
+/// The first one kept from a reset stays when its version's copies go.
+#[test]
+fn the_first_copy_kept_from_a_reset_outlives_later_versions() {
+    let dir = Scratch::new("settings_backup_reset_versions");
+    let (path, users) = saved_settings(dir.path(), "0.3.0");
+    reset_and_save(&path, "0.3.0");
+    change_and_save(&path, "redone", "0.3.0");
+    reset_and_save(&path, "0.3.0");
+    for version in ["0.3.1", "0.3.2", "0.3.3", "0.3.4"] {
+        // The trimming goes by when each was saved.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        run_and_save(&path, version);
+    }
+    let of = |name: &str| dir.path().join(name);
+    assert!(!of("settings.0.3.0.json").exists(), "trimmed");
+    assert_eq!(read_json(&of("settings.0.3.0.before-reset.1.json")), users);
+}
+
+#[test]
+fn settings_redone_after_a_reset_outlive_later_resets() {
+    let dir = Scratch::new("settings_backup_reset_redone");
+    let (path, _) = saved_settings(dir.path(), "0.3.0");
+    reset_and_save(&path, "0.3.0");
+    change_and_save(&path, "redone", "0.3.0");
+    let redone = read_json(&path);
+    for _ in 0..4 {
+        reset_and_save(&path, "0.3.0");
+    }
+    assert!(
+        is_held_somewhere(dir.path(), &redone),
+        "{:?}",
+        names(dir.path())
+    );
+}
+
+/// Each save tried while the file is held open is a reset's first one again.
+#[cfg(windows)]
+#[test]
+fn saves_that_fail_after_a_reset_keep_one_copy() {
+    let dir = Scratch::new("settings_backup_reset_failed_saves");
+    let (path, _) = saved_settings(dir.path(), "0.2.1");
+    run_and_save(&path, "0.3.0");
+    let users = read_json(&path);
+    let holder = held_by_a_reader(&path);
+    let mut settings = crate::settings_load::fresh_after_unreadable();
+    for _ in 0..5 {
+        // A save that fails leaves the settings Studio runs on as they were.
+        assert!(settings.clone().save_to(&path, "0.3.0").is_err());
+    }
+    drop(holder);
+    settings.save_to(&path, "0.3.0").unwrap();
+    assert!(
+        is_held_somewhere(dir.path(), &users),
+        "{:?}",
+        names(dir.path())
+    );
+    // This version's copy, and the older one's that stands in for it since.
+    assert_eq!(asides_in(dir.path()).len(), 2, "{:?}", names(dir.path()));
+}
+
+/// The copy can't even be read, and the file is whole again and newer.
+#[cfg(windows)]
+#[test]
+fn a_held_file_is_kept_when_this_versions_copy_is_stuck() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("settings_backup_reset_both");
+    let (path, users) = saved_settings(dir.path(), "0.3.0");
+    let mut newer = users.clone();
+    newer["language"] = json!("edited by hand");
+    fs::write(&path, newer.to_string()).unwrap();
+    let own = dir.path().join("settings.0.3.0.json");
+    let mut alone = fs::OpenOptions::new();
+    let holder = alone.read(true).share_mode(0).open(&own).unwrap();
+    let mut settings = crate::settings_load::fresh_after_unreadable();
+    settings.save_to(&path, "0.3.0").unwrap();
+    drop(holder);
+    let kept = dir.path().join("settings.0.3.0.before-reset.1.json");
+    assert_eq!(read_json(&kept), newer);
+    assert_eq!(read_json(&own), users);
 }
 
 #[test]
@@ -448,7 +555,7 @@ fn this_versions_copy_survives_a_start_with_no_settings_file() {
     let dir = Scratch::new("settings_backup_no_file");
     let (path, users) = saved_settings(dir.path(), "0.3.0");
     fs::remove_file(&path).unwrap();
-    let mut settings = crate::settings_load::fresh_without_file();
+    let mut settings = crate::settings_manager::AppSettings::load_from(&path);
     assert!(!settings.kept.take_reset_notice(), "nothing to tell");
     settings.save_to(&path, "0.3.0").unwrap();
     let kept = dir.path().join("settings.0.3.0.before-reset.1.json");
@@ -493,23 +600,24 @@ fn a_held_file_newer_than_this_versions_copy_is_kept() {
         assert_eq!(&read_json(&dir.path().join(name)), kept);
     }
     assert_eq!(asides_in(dir.path()).len(), 2);
+    for _ in 0..4 {
+        reset_and_save(&path, "0.3.0");
+    }
+    assert!(
+        is_held_somewhere(dir.path(), &newer),
+        "{:?}",
+        names(dir.path())
+    );
 }
 
 /// A backup program that reads the copy lets it be read, not moved.
 #[cfg(windows)]
 #[test]
 fn a_copy_held_open_by_a_reader_is_kept_by_copying_it() {
-    use std::os::windows::fs::OpenOptionsExt;
-    const FILE_SHARE_READ: u32 = 1;
     let dir = Scratch::new("settings_backup_reset_reader");
     let (path, users) = saved_settings(dir.path(), "0.3.0");
     let own = dir.path().join("settings.0.3.0.json");
-    let mut shared = fs::OpenOptions::new();
-    let reader = shared
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(&own)
-        .unwrap();
+    let reader = held_by_a_reader(&own);
     reset_and_save(&path, "0.3.0");
     drop(reader);
     let kept = dir.path().join("settings.0.3.0.before-reset.1.json");

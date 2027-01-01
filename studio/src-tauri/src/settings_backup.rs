@@ -15,8 +15,8 @@
 //!   new install's settings (#1820), which the first save would put over this
 //!   version's copy too. That copy, or the newest version's when this one has
 //!   none yet; and the file itself when it is whole again by that save and not
-//!   the same. The first of them and the newest two stay: the first is the one
-//!   with the user's settings when resets follow each other.
+//!   the same. The first two of them and the newest two stay: the first reset
+//!   can leave two, which hold the user's settings when more resets follow.
 //! - `settings.older.json`: the file a build from before the stamp wrote,
 //!   copied before this build first saves over it. Never replaced by a
 //!   later such file that lacks a field it has, so it stays the first one.
@@ -26,7 +26,8 @@
 //! Each save stamps the file with the version that wrote it. The three
 //! newest version copies stay (with their set-aside copies); the oldest
 //! are removed and logged, with their set-aside copies except the newest
-//! set-aside copy of all, which always stays. Only a copy whose name and stamp agree is ever
+//! set-aside copy of all and each version's first two from a reset, which
+//! always stay. Only a copy whose name and stamp agree is ever
 //! removed: a copy someone made by hand is never touched. The copies hold
 //! everything the settings do, the OBS password included.
 
@@ -51,7 +52,8 @@ const RESET: &str = "reset";
 const KEEP: usize = 3;
 /// How many set-aside copies stay per version.
 const KEEP_ASIDES: usize = 3;
-/// How many copies kept from resets stay per version beside the first one.
+/// How many copies kept from resets stay per version, of the first and of the
+/// newest ones.
 const KEEP_RESETS: usize = 2;
 
 /// This build's version, as the release workflows set it in Cargo.toml. A
@@ -121,28 +123,19 @@ pub fn last_good_copy(path: &Path, version: &str) -> Result<Option<PathBuf>, Str
 }
 
 /// Before `version` saves the settings that stand in for a file it couldn't
-/// read: keeps the user's own from that save. `on_disk` is the file now, when
-/// it isn't what this Studio saved itself. An error means this version's copy
-/// is still in the way, and this save must not refresh it.
+/// read: keeps the user's own from that save, each set of settings once.
+/// `on_disk` is the file now, when it isn't what this Studio saved itself. An
+/// error means this version's copy is still in the way, and this save must not
+/// refresh it.
 pub fn keep_from_reset(path: &Path, on_disk: &[u8], version: &str) -> Result<(), String> {
-    let good = last_good_copy(path, version)?;
-    let same = |copy: &PathBuf| fs::read(copy).is_ok_and(|b| as_object(&b) == as_object(on_disk));
-    let keeps_file = as_object(on_disk).is_some() && !good.as_ref().is_some_and(same);
-    if let Some(good) = good {
+    let copy_kept = last_good_copy(path, version).and_then(|good| match good {
+        Some(good) => keep_last_good(path, &good, version),
+        None => Ok(()),
+    });
+    if as_object(on_disk).is_some() && !is_kept_from_reset(path, on_disk, version) {
         let aside = next_aside(path, version, RESET);
-        // The newest version's copy stays where it is, for that version. This
-        // one's is copied too when a program that reads it stops the move.
-        let moved =
-            good == copy_path(path, &file_safe(version)) && fs::rename(&good, &aside).is_ok();
-        if !moved {
-            fs::copy(&good, &aside).map_err(|e| msg::copy_not_written(&aside, e))?;
-        }
-        native::log_markdown(&msg::copy_kept_from_reset(&aside));
-    }
-    if keeps_file {
-        let aside = next_aside(path, version, RESET);
-        // An object above, so the text is UTF-8. A failure is no reason to
-        // keep this version's copy, already out of the way, from this save.
+        // An object, so the text is UTF-8. A failure is no reason to hold
+        // back the refresh of this version's copy.
         native::log_markdown(
             &match replace_file(&aside, &String::from_utf8_lossy(on_disk)) {
                 Ok(()) => msg::file_kept_from_reset(&aside),
@@ -151,11 +144,38 @@ pub fn keep_from_reset(path: &Path, on_disk: &[u8], version: &str) -> Result<(),
         );
     }
     let kept = asides(path, version, Aside::Reset);
-    let between = kept.len().saturating_sub(KEEP_RESETS + 1);
+    let between = kept.len().saturating_sub(2 * KEEP_RESETS);
     for (_, old) in kept.into_iter().skip(KEEP_RESETS).take(between) {
         remove_logged(&old);
     }
+    copy_kept
+}
+
+/// Keeps `good` ([`last_good_copy`]) as a copy of `version`'s from a reset.
+fn keep_last_good(path: &Path, good: &Path, version: &str) -> Result<(), String> {
+    let text = fs::read(good).map_err(|e| msg::copy_not_read(good, e))?;
+    if is_kept_from_reset(path, &text, version) {
+        return Ok(());
+    }
+    let aside = next_aside(path, version, RESET);
+    // The newest version's copy stays where it is, for that version. This
+    // one's is copied too when a program that reads it stops the move.
+    let moved = good == copy_path(path, &file_safe(version)) && fs::rename(good, &aside).is_ok();
+    if !moved {
+        fs::write(&aside, &text).map_err(|e| msg::copy_not_written(&aside, e))?;
+    }
+    native::log_markdown(&msg::copy_kept_from_reset(&aside));
     Ok(())
+}
+
+/// Whether a copy `version` kept from a reset holds the settings in `text`:
+/// one more would push out an older one that holds others.
+fn is_kept_from_reset(path: &Path, text: &[u8], version: &str) -> bool {
+    let settings = as_object(text);
+    settings.is_some()
+        && asides(path, version, Aside::Reset)
+            .iter()
+            .any(|(_, kept)| fs::read(kept).is_ok_and(|b| as_object(&b) == settings))
 }
 
 /// Where [`before_save`] copies a settings file at `path` that isn't a JSON
@@ -347,11 +367,14 @@ fn written_copy(path: &Path) -> Option<String> {
     (file_safe(saved_by) == version).then(|| version.to_string())
 }
 
-/// Removes `version`'s set-aside copies but `spare`, logging each.
+/// Removes `version`'s set-aside copies but `spare` and the first ones kept
+/// from a reset, logging each.
 fn remove_asides(settings: &Path, version: &str, spare: Option<&Path>) {
-    for (_, aside) in asides(settings, version, Aside::Any) {
-        if Some(aside.as_path()) != spare {
-            remove_logged(&aside);
+    let resets = asides(settings, version, Aside::Reset);
+    let first = &resets[resets.len().saturating_sub(KEEP_RESETS)..];
+    for aside in asides(settings, version, Aside::Any) {
+        if !first.contains(&aside) && Some(aside.1.as_path()) != spare {
+            remove_logged(&aside.1);
         }
     }
 }
@@ -391,8 +414,8 @@ fn version_copies(settings: &Path) -> Vec<VersionCopy> {
 }
 
 /// Keeps the newest [`KEEP`] version copies beside `settings`, each with
-/// its set-aside copies; `just_made` and the newest set-aside copy of all
-/// always stay. Each removal, or a failed
+/// its set-aside copies; `just_made`, the newest set-aside copy of all and
+/// each version's first two from a reset always stay. Each removal, or a failed
 /// one, is logged.
 fn trim_copies(settings: &Path, just_made: &Path) {
     let newest_aside = newest_aside(settings);

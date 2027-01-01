@@ -766,9 +766,13 @@ fn pinned_review_done_in(text: &str) -> bool {
 
 impl AppSettings {
     pub fn load_or_default() -> Self {
-        let path = settings_path();
+        Self::load_from(&settings_path())
+    }
+
+    /// The settings in the file at `path`, or what stands in for them.
+    pub(crate) fn load_from(path: &std::path::Path) -> Self {
         use crate::settings_load::{Loaded, fresh_after_unreadable, fresh_without_file, read_file};
-        let mut settings = match read_file(&path) {
+        let mut settings = match read_file(path) {
             Loaded::Missing => return fresh_without_file(),
             Loaded::Unreadable(line) => {
                 native::log_markdown(&line);
@@ -784,7 +788,7 @@ impl AppSettings {
             // Saved at once, so the file on disk matches what Studio
             // shows, and a one-time change is only ever said once. A
             // failed save runs it again next start, which is harmless.
-            let _ = settings.save();
+            let _ = settings.save_to(path, &crate::settings_backup::this_version());
         }
         settings
     }
