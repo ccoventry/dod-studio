@@ -2,7 +2,7 @@
 //! our own trampolines, and the trampolines themselves, each of which
 //! chains to the client's real function.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use super::client_cmd::watch_client_commands;
@@ -349,13 +349,17 @@ pub(super) unsafe extern "C" fn tramp_hud_redraw(time: f32, intermission: i32) -
 
 /// A key the engine is about to run the bind of, only while keys go to the
 /// game (never the console, chat or a window's box). The review's answer
-/// keys take theirs here (#660); everything else goes to the client as is.
+/// keys take theirs here (#660), and a key bound to chat meanwhile;
+/// everything else goes to the client as is.
 pub(super) unsafe extern "C" fn tramp_hud_key_event(
     down: i32,
     key: i32,
     binding: *const c_char,
 ) -> i32 {
-    if crate::review_keys::key_event(down, key) {
+    // Safety: not null, and the engine's own NUL-terminated copy of the key's
+    // bind, which nothing changes before this call returns.
+    let bind = || (!binding.is_null()).then(|| unsafe { CStr::from_ptr(binding) });
+    if crate::review_keys::key_event(down, key, bind) {
         return 0;
     }
     let real = REAL_HUD_KEY_EVENT.load(Ordering::Acquire);

@@ -2,7 +2,7 @@
 // The toasts that name the highlights of a batch's failed and short clips
 // (#1401), from capture_takes_verified. The backend's take check puts the
 // game's verdict on each take (`clip_verdict`): `{ failed: 'no_start' }` and
-// the like for a clip with nothing usable recorded (not captured), or
+// the like for a clip with no usable video (not captured), or
 // `{ short: { recorded_secs, planned_secs, kills_outside } }` for one that
 // recorded less than planned (captured, with this warning). A
 // direct-to-video take with sound and no video (`no_video`, #2082) failed

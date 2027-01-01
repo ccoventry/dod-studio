@@ -296,7 +296,7 @@ export function createSetup({
     pickFfmpeg: () => pickExe('#ffmpeg-override-path-input', STRINGS.MAIN.SELECT_FFMPEG_EXE_TITLE),
     useHlaeFfmpeg: () => setExe('#ffmpeg-override-path-input', snapshot.hlaeBundledFfmpeg),
     setGameFolder,
-    openMovieCopy: () => movieCopy.open(),
+    openMovieCopy: () => movieCopy.open({ returnTo: () => document.querySelector('#setup-hl-movie-copy') }),
     showLanguageFile: () => {
       const path = snapshot?.gameFolderLanguage?.show;
       if (path) revealInExplorer(path).catch(() => {}); // revealInExplorer already toasts and logs the failure

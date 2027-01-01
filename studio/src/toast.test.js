@@ -83,6 +83,31 @@ describe('toast logging (#873)', () => {
     expect(container.children).toEqual([]);
   });
 
+  it('gives the focus back from its button before its work runs, so a question it opens can too (#2273)', () => {
+    const toast = showToast('A demo is damaged.', 'warning', 0, { sticky: true, action: { label: 'Repair', onClick: () => seen.push(document.activeElement) } });
+    const container = document.querySelector();
+    container.contains = (el) => toast.children.includes(el);
+    const seen = [];
+    const box = { isConnected: true, focus: () => { document.activeElement = box; } };
+    const press = (button) => {
+      container.listeners.focusin({ relatedTarget: box });
+      document.activeElement = button;
+      button.listeners.click();
+    };
+    press(toast.children[0]);
+    expect(seen).toEqual([box]);
+    press(toast.children[1]);
+    expect(document.activeElement).toBe(box);
+    // A list box would open its list; one that has gone takes no focus.
+    box.getAttribute = () => 'combobox';
+    press(toast.children[1]);
+    expect(document.activeElement).toBe(toast.children[1]);
+    box.getAttribute = () => null;
+    box.isConnected = false;
+    press(toast.children[1]);
+    expect(document.activeElement).toBe(toast.children[1]);
+  });
+
   it('while Studio closes, an error toast is logged as not shown and other kinds still show (#2012)', () => {
     setClosing(true);
     try {

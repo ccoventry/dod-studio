@@ -73,6 +73,11 @@ test.describe('Split Maps', () => {
     await three.locator('.split-go').click();
     await expect(three.locator('.split-result')).toContainText('Wrote 2 demos');
     await expect(three.locator('tbody tr').nth(0).locator('.split-map-done')).toHaveText('three_part1.dem');
+    // Another press would write "(2)" copies (#2273).
+    await expect(three.locator('.split-keep:checked')).toHaveCount(0);
+    await expect(three.locator('.split-go')).toBeDisabled();
+    await expect(three.locator('tbody tr').nth(0)).toHaveClass(/split-done/);
+    await expect(three.locator('tbody tr').nth(0)).toHaveAttribute('title', /A split already wrote this map/);
     await expect(page.locator('#footer-audit-summary')).toHaveText('Multi-map demos: 2 | Already split: 2');
     await expect(three.locator('.split-done-chip')).toHaveText('Already split');
   });

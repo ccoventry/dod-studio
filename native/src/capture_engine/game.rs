@@ -164,11 +164,8 @@ pub(super) fn kill_hl_exe_and_wait(procs: &mut dyn Processes, game: &mut BatchGa
 
 /// How a reused game is left when the batch ends or is cancelled:
 /// open, at its menu, instead of closed.
-pub(super) fn leave_game(pid: u32) {
-    let lines: Vec<String> = crate::patch::batch_reuse::LEAVE_LINES
-        .iter()
-        .map(|l| l.to_string())
-        .collect();
+fn leave_game(pid: u32, keep_game_behind: bool) {
+    let lines = crate::patch::batch_reuse::leave_lines(keep_game_behind);
     match crate::sys::game_remote::send_console_commands(pid, &lines) {
         Ok(crate::sys::game_remote::Sent::Delivered) => {
             log_markdown(&crate::messages::game_left_open(pid, lines.join("; ")))
@@ -179,9 +176,14 @@ pub(super) fn leave_game(pid: u32) {
 
 /// Ends the batch's game the way its end calls for: a borrowed game is left
 /// open, one the batch started is closed.
-pub(super) fn end_game(reuse_game: Option<u32>, procs: &mut dyn Processes, game: &mut BatchGame) {
+pub(super) fn end_game(
+    reuse_game: Option<u32>,
+    keep_game_behind: bool,
+    procs: &mut dyn Processes,
+    game: &mut BatchGame,
+) {
     match reuse_game {
-        Some(pid) => leave_game(pid),
+        Some(pid) => leave_game(pid, keep_game_behind),
         None => kill_hl_exe_and_wait(procs, game),
     }
 }

@@ -739,6 +739,15 @@ fn a_blank_settings_file_names_no_copy() {
         panic!("a blank file must read as unreadable");
     };
     assert!(!line.contains("settings.unreadable.json"), "{line}");
+
+    // With a copy from an earlier save, it says where that is.
+    let version = crate::settings_backup::this_version();
+    let copy = dir.path().join(format!("settings.{version}.json"));
+    std::fs::write(&copy, "{}").unwrap();
+    let Loaded::Unreadable(line) = read_file(&path) else {
+        panic!("a blank file must read as unreadable");
+    };
+    assert!(line.contains(&copy.display().to_string()), "{line}");
 }
 
 /// #911: settings migration 2 copied Clean clips into the file as an

@@ -8,6 +8,7 @@
 import { STRINGS } from './strings.js';
 import { borrow, button, el, find } from './shell_nodes.js';
 import { follow } from './follow.js';
+import { returnDialogFocus } from './dialog_focus.js';
 import { SETUP_LEFT } from './setup_window.js';
 
 const S = STRINGS.SETUP_PAGE;
@@ -66,10 +67,17 @@ export function createSetupPage({ openOwn, closeOwn }) {
     steps.append(el('h2', 'page-card-title', S.STEPS), list);
     page.append(steps);
     const box = find('#setup-modal .setup-modal-content');
+    // Open as the look changes: the window holds the keyboard no more.
+    returnDialogFocus(find('#setup-modal'));
     undo.push(borrow(box, page));
     // Part of a page here, no dialog.
     box.setAttribute('role', 'region');
-    undo.push(() => box.setAttribute('role', 'dialog'));
+    // Changed, not taken off: the attributes keep their order as the page closes.
+    box.setAttribute('aria-modal', 'false');
+    undo.push(() => {
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+    });
     find('#app-container').append(page);
     undo.push(() => page.remove());
 

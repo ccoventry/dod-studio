@@ -1119,7 +1119,7 @@ fn keep_game_behind_sets_stay_behind_and_never_the_speed() {
     config.keep_game_behind = false;
     let commands = final_init_commands(&config);
     assert!(
-        commands.contains(&format!("{STAY_BEHIND} 0")),
+        commands.contains(&format!("{STAY_BEHIND} 2")),
         "{commands:?}"
     );
     assert!(commands.contains(&format!("{RUN_IN_BACKGROUND} 1")));

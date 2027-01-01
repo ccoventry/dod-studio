@@ -102,7 +102,7 @@ describe('closing Studio during a batch (#545)', () => {
   it('the question no longer sends the user to Cancel Batch first, and says what a cancel keeps (#1981)', () => {
     expect(s.MESSAGE).not.toContain('Cancel Batch first');
     expect(s.MESSAGE).toContain('clips already captured');
-    expect(s.MESSAGE).toContain('cuts short the clip recording now');
+    expect(s.MESSAGE).toContain('cuts short the clip being captured now');
   });
 
   it('Close, keep capturing closes and leaves the batch running (#1981)', async () => {

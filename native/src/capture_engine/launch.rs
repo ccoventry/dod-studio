@@ -379,7 +379,7 @@ mod tests {
         );
         assert_eq!(
             plan.early_lines,
-            lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"])
+            lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 2"])
         );
     }
 
@@ -420,7 +420,7 @@ mod tests {
             lines(&[
                 "mirv_movie_separate_hud 0",
                 "ds_capture_run_in_background 1",
-                "ds_capture_stay_behind 0"
+                "ds_capture_stay_behind 2"
             ])[..]
         );
     }

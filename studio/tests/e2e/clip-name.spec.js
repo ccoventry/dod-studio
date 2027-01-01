@@ -82,8 +82,8 @@ test('the chips sit in the same rows as Rename Demos, plus Highlight (#751)', as
   await expect(page.locator('.placeholder-chip-group[data-group="player"] .clip-name-chip')).toHaveText(['{name}', '{full_name}']);
   await expect(page.locator('.placeholder-chip-group[data-group="highlight"] .clip-name-chip'))
     .toHaveText(['{kills}', '{headshots}', '{weapons}', '{first_weapon}', '{victims}', '{first_victim}', '{row}', '{time}']);
-  // {kills} counts something else in Rename Demos, and says so.
-  await expect(page.locator('.clip-name-chip:text-is("{kills}")')).toHaveAttribute('title', /Rename Demos/);
+  // {kills} counts the Kill Range, not the scoreboard, and says so (#2273: no word of a tool that is off).
+  await expect(page.locator('.clip-name-chip:text-is("{kills}")')).toHaveAttribute('title', /in the chosen Kill Range, not the player's kills on the scoreboard/);
   await expect(page.locator('.clip-name-chip:text-is("{player}")')).toHaveCount(0);
 });
 

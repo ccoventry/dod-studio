@@ -98,6 +98,11 @@ pub enum NoKillTimes {
     /// OBS's start left the video with more or less ahead of the clip than
     /// planned (`ObsTakeState::lead_ms`).
     LeadOff,
+    /// The game froze while OBS recorded the take, which adds the freeze to
+    /// the video: the kills after it come that much later than planned, and
+    /// the take doesn't say where in it the freeze was
+    /// (`ObsTakeState::frozen_ms`).
+    GameFroze,
     /// Every kill falls outside the video.
     NoneInVideo,
     /// The take's own commands changed the game's speed ([`SPEED_SETTINGS`]).
@@ -130,8 +135,12 @@ pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTi
         return Err(NoKillTimes::SpeedChanged);
     }
     let plan = meta.plan.ok_or(NoKillTimes::NotSaved)?;
-    if lead_is_off(&plan, take_state::read_for_take(take_folder).as_ref()) {
+    let obs_state = take_state::read_for_take(take_folder);
+    if lead_is_off(&plan, obs_state.as_ref()) {
         return Err(NoKillTimes::LeadOff);
+    }
+    if obs_state.is_some_and(|state| state.frozen_ms.is_some()) {
+        return Err(NoKillTimes::GameFroze);
     }
     let recorded = super::scanner::take_frame_count(take_folder)
         .zip(fps.filter(|&fps| fps > 0).map(f64::from));
