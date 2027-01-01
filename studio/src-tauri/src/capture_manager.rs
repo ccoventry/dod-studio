@@ -2040,7 +2040,7 @@ pub async fn start_capture_batch_impl(
                             records.clip_stopped();
                             let clip = after_clip.clip_recorded(tick);
                             clips.clip_recorded(clip, secs(started));
-                            crate::takes_recording::clip_stopped(room.is_some());
+                            crate::takes_recording::clip_stopped();
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
