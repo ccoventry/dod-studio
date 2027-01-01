@@ -70,7 +70,7 @@ use autosave::{
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
-pub(crate) use kept_history::kept_history_for;
+pub(crate) use kept_history::clip_history_for;
 
 #[path = "render_slots.rs"]
 mod slots;

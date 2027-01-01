@@ -6,7 +6,7 @@
 //! answers from the record it kept (#1527): a clip rendered and cleaned up
 //! while its project wasn't open joins it with its video once it opens.
 
-use crate::render_manager::{HistoryEntry, history_for, kept_history_for};
+use crate::render_manager::{HistoryEntry, clip_history_for};
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use native::hlcr::render_locate::{RecordedVideo, locate_videos};
@@ -29,12 +29,10 @@ pub struct TakeCaptureState {
 
 fn state_of(take_folder: &str, cloud: &mut CloudCheck) -> TakeCaptureState {
     let exists = !take_folder.is_empty() && Path::new(take_folder).is_dir();
-    let renders = if exists {
-        history_for(take_folder, cloud)
-    } else {
-        kept_history_for(take_folder, cloud)
-    };
-    TakeCaptureState { exists, renders }
+    TakeCaptureState {
+        exists,
+        renders: clip_history_for(take_folder, cloud),
+    }
 }
 
 /// One state per folder, in order. Off the main thread: a take on a sleeping
@@ -127,6 +125,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(records);
         assert!(!state.exists);
         assert_eq!(state.renders.len(), 1);
+    }
+
+    /// A Destination's own file is that of a take captured there by hand. An
+    /// older build saved that take's renders with no name to tell them by.
+    #[test]
+    fn a_clip_with_no_file_of_its_own_has_none_of_the_destinations_renders() {
+        use native::hlcr::take_meta::{self, SessionMeta};
+        let destination = crate::test_support::Scratch::new("history_no_own_file");
+        let block = destination.path().join("session_1").join("chain_00_b0");
+        std::fs::create_dir_all(block.join("take0000")).unwrap();
+        let mut meta = SessionMeta::new("", 0);
+        meta.renders = serde_json::from_value(serde_json::json!([{
+            "started_unix_ms": 5,
+            "stream": "all",
+            "codec": "prores",
+            "fps": 120,
+            "outcome": "finished",
+            "output_path": "E:/made-up/ace.mov",
+        }]))
+        .unwrap();
+        take_meta::write(destination.path(), &meta).unwrap();
+        let state = state_of(&block.to_string_lossy(), &mut CloudCheck::new());
+        assert!(state.exists && state.renders.is_empty());
     }
 
     /// A project knows a clip by its block folder, and the game puts the
