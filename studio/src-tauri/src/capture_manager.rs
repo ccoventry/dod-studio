@@ -1927,6 +1927,15 @@ pub async fn start_capture_batch_impl(
                         }),
                     );
                 };
+                // The clip after the `done` ones, of `demo` (1-based).
+                let emit_capturing = |done: u32, demo: u32, left: Option<u64>| {
+                    let status = crate::messages::capturing_clip(
+                        done + 1,
+                        total_batch_clips,
+                        &demo_name(demo),
+                    );
+                    emit_step("capturing", done, status, left);
+                };
                 while let Ok(event) = engine_rx.recv() {
                     match event {
                         EngineEvent::Starting(_) => {
@@ -1984,16 +1993,10 @@ pub async fn start_capture_batch_impl(
                             clip_count_this_demo,
                         ) => {
                             clips.fast_forward_to(clip_idx, clip_count_this_demo);
-                            let current_demo = demo_name(job_idx);
                             if total_batch_clips > 0 {
-                                emit_step(
-                                    "capturing",
+                                emit_capturing(
                                     clips.done,
-                                    crate::messages::capturing_clip(
-                                        clips.done + 1,
-                                        total_batch_clips,
-                                        &current_demo,
-                                    ),
+                                    job_idx,
                                     clips.seconds_left(secs(started)),
                                 );
                             }
@@ -2021,6 +2024,15 @@ pub async fn start_capture_batch_impl(
                                 room.clip_started(tick);
                             }
                             let clip = after_clip.clip_started(tick);
+                            if clips.clip_started(clip)
+                                && let Some(playing) = records.demo()
+                            {
+                                emit_capturing(
+                                    clips.done,
+                                    playing,
+                                    clips.seconds_left(secs(started)),
+                                );
+                            }
                             let _ = app_emitter
                                 .emit("capture_clip_started", serde_json::json!({ "clip": clip }));
                         }
