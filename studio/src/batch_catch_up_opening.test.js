@@ -104,16 +104,24 @@ describe("a batch caught up on while its project is being opened", () => {
   it('marks the open project too when it was opened while the file was being marked', async () => {
     let t;
     // The open reads the file as it was, just before the marks are written.
-    const writeProject = async (path, text) => {
-      await t.session.openProject(PATH);
-      disk.files[path] = text;
+    let opened = false;
+    const readProject = async (path) => {
+      const text = disk.files[path];
+      if (!opened) {
+        opened = true;
+        await t.session.openProject(PATH);
+      }
+      return text;
     };
-    t = studio({ io: { writeProject } });
+    t = studio({ io: { readProject } });
     await t.catchUp.applyBatches([batch]);
     await settle();
     expect(statusIn(t.demos())).toBe('Captured');
     expect(statusIn(JSON.parse(disk.files[PATH]).demos)).toBe('Captured');
     expect(t.toast).toHaveBeenCalledTimes(1);
+    // The file the project was read from is not what it saves over, but the
+    // marks are this Studio's own: no other version to keep.
+    expect(Object.keys(disk.files).filter((path) => path.includes('before-save'))).toEqual([]);
   });
 
   it('waits for every file being read when a second project is opened meanwhile', async () => {
@@ -172,14 +180,16 @@ describe('a batch whose marks wait behind other work on the open project', () =>
     let done;
     // The batch's project opens just before the marks are written to its file, and
     // work on it is then still going on when the marks' turn would come.
-    const writeProject = async (path, text) => {
-      disk.files[path] = text;
-      if (done) return;
-      await t.session.openProject(PATH);
-      t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
-      await settle();
+    const readProject = async (path) => {
+      const text = disk.files[path];
+      if (!done) {
+        await t.session.openProject(PATH);
+        t.session.saveIfOnlyChange(() => new Promise((resolve) => { done = resolve; }), { madeChange: () => false });
+        await settle();
+      }
+      return text;
     };
-    t = studio({ io: { writeProject } });
+    t = studio({ io: { readProject } });
     const marking = t.catchUp.applyBatches([batch]);
     while (!done) await settle();
     for (let i = 0; i < 4; i += 1) await settle();

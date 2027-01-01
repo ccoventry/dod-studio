@@ -11,8 +11,9 @@ import {
   projectNeedsCopyLine, projectSavedBehindLine, NEW_SESSION_LINE, rendersSavedOnOpenLine,
 } from './project_log.js';
 import {
-  openProjectText, buildProjectFile, saveProjectFile, isNewerProject, canSaveOver, isProjectData, textMark, ProjectFileError,
+  openProjectText, buildProjectFile, saveProjectFile, isNewerProject, canSaveOver, isProjectData, ProjectFileError,
 } from './project_file.js';
+import { savesEnded, textMark } from './project_file_writes.js';
 import { updateSummary } from './project_migrations.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { clearCheckedPaths } from './master_pane.js';
@@ -250,21 +251,21 @@ export function createProjectSession({
     if (!quiet) showToast(STRINGS.PROJECT_FILE.updatedToast(summary, backup), 'success', UPDATE_TOAST_MS);
   }
 
-  // Writes the project to `path`, and when that can't be done offers Save a
-  // copy, since nothing else lets the user save elsewhere and the work would
-  // stay stuck in memory. Resolves `{ filePath, backedUp }`, or null when the
-  // copy is cancelled. A quiet save has nobody to ask: it throws.
-  async function writeOrOfferCopy(path, projectFile, quiet) {
+  // Writes `save` (snapshotToSave) to its file, and when that can't be done
+  // offers Save a copy, since nothing else lets the user save elsewhere and the
+  // work would stay stuck in memory. Resolves `{ filePath, backedUp }`, or null
+  // when the copy is cancelled. A quiet save has nobody to ask: it throws.
+  async function writeOrOfferCopy(save, quiet) {
+    const { target, file, knownMark: known } = save;
     try {
-      const known = path === currentSessionPath ? knownMark : null;
-      return { filePath: path, backedUp: await saveProjectFile(path, projectFile, { knownMark: known }) };
+      return { filePath: target, backedUp: await saveProjectFile(target, file, { knownMark: known }) };
     } catch (err) {
       if (quiet || !(err instanceof ProjectFileError)) throw err;
-      logFrontendEvent(projectFailedLine('save the project', path, err.message));
+      logFrontendEvent(projectFailedLine('save the project', target, err.message));
       showToast(err.message, 'error', UPDATE_TOAST_MS);
-      const copy = await pickSaveFile(projectCopyDialogOptions(path));
+      const copy = await pickSaveFile(projectCopyDialogOptions(target));
       if (!copy) return null;
-      return { filePath: copy, backedUp: await saveProjectFile(copy, projectFile) };
+      return { filePath: copy, backedUp: await saveProjectFile(copy, file) };
     }
   }
 
@@ -288,25 +289,18 @@ export function createProjectSession({
       return true;
     }
     const project = projectCount;
+    let target = currentSessionPath;
     try {
-      const target = await saveTarget(quiet);
+      target = await saveTarget(quiet);
       if (!target) return false;
-      return await inSaveTurn(() => writeSession(target, { quiet, project }));
+      if (projectCount !== project) throw new Error('another one was opened while the Save dialog was up');
+      return await writeSession(snapshotToSave(target), quiet);
     } catch (err) {
       console.error("Save project error:", err);
-      logFrontendEvent(projectFailedLine('save the project', currentSessionPath, err));
+      logFrontendEvent(projectFailedLine('save the project', target, err));
       if (!quiet) showToast(err instanceof ProjectFileError ? err.message : STRINGS.MAIN.SAVE_PROJECT_ERROR, 'error');
       return false;
     }
-  }
-
-  // One write at a time, so a save knows the file the one before it left.
-  let saveTurn = Promise.resolve();
-
-  function inSaveTurn(write) {
-    const run = saveTurn.then(write);
-    saveTurn = run.catch(() => {}); // the caller gets the rejection; the next save only waits for the end
-    return run;
   }
 
   /** What a save writes: the project as it is now. */
@@ -341,34 +335,45 @@ export function createProjectSession({
     }, openedFile);
   }
 
-  // Writes the project `project` (projectCount when its save was asked for) to
-  // `target`. Another one can take its place while the Save dialog is open or
-  // a slow drive writes: then nothing of this save may reach the new one, whose
+  /** The project as it is when its save is asked for. The write can wait
+   *  behind another one, or take minutes on a slow drive, and the queue may be
+   *  cleared or replaced by then: nothing is read from the project again. */
+  function snapshotToSave(target) {
+    const takes = pruneTakeIndex(getTakeIndex(), collectAllUids());
+    return {
+      target,
+      project: projectCount,
+      pathBefore: currentSessionPath,
+      knownMark: target === currentSessionPath ? knownMark : null,
+      changes: changeCount,
+      ownChanges: ownChangeCount,
+      demoCount: getDemos().length,
+      takes,
+      file: projectAsSaved(takes),
+    };
+  }
+
+  // Writes `save` (snapshotToSave). Another project can take its place while a
+  // slow drive writes: then nothing of this save may reach the new one, whose
   // next save would go over this one's file.
-  async function writeSession(target, { quiet, project }) {
-    if (projectCount !== project) {
-      logFrontendEvent(projectFailedLine('save the project', target, 'another one was opened before its turn to be written'));
-      return false;
-    }
-    const changesInThisSave = changeCount;
-    const ownChangesInThisSave = ownChangeCount;
-    const pathBefore = currentSessionPath;
-    const demoCount = getDemos().length;
-    const prunedTakes = pruneTakeIndex(getTakeIndex(), collectAllUids());
-    const projectFile = projectAsSaved(prunedTakes);
-    const written = await writeOrOfferCopy(target, projectFile, quiet);
+  async function writeSession(save, quiet) {
+    const written = await writeOrOfferCopy(save, quiet);
     if (!written) return false;
     const { filePath, backedUp } = written;
+    const { pathBefore, demoCount } = save;
     if (backedUp?.otherVersion) showToast(STRINGS.PROJECT_FILE.otherVersionToast(backedUp.backup), 'warning', UPDATE_TOAST_MS);
-    if (projectCount !== project) {
+    if (projectCount !== save.project) {
       logFrontendEvent(projectSavedBehindLine(filePath, demoCount));
+      if (!quiet) showToast(STRINGS.MAIN.projectSavedToast(filePath), 'success');
+      // A new file, so Open Recent is where the user can find it again.
+      if (!quiet && filePath !== pathBefore) onProjectFile(filePath);
       return true;
     }
     currentSessionPath = filePath;
-    knownMark = textMark(projectFile.json);
+    knownMark = textMark(save.file.json);
     // A mark that landed during the write isn't in the file.
-    hasUnsavedChanges = changeCount !== changesInThisSave;
-    ownChangesInFile = ownChangesInThisSave;
+    hasUnsavedChanges = changeCount !== save.changes;
+    ownChangesInFile = save.ownChanges;
     fileCount += 1;
     updateSessionFileIndicator();
     logFrontendEvent(projectSavedLine(filePath, demoCount));
@@ -382,8 +387,8 @@ export function createProjectSession({
       onProjectFile(filePath);
     }
     // The save is done: a failed summary mustn't report it as failed.
-    if (backedUp && !backedUp.otherVersion) {
-      await reportUpdate(filePath, prunedTakes, backedUp.backup, quiet)
+    if (backedUp && backedUp.fromSchema < save.file.schema) {
+      await reportUpdate(filePath, save.takes, backedUp.backup, quiet)
         .catch((err) => logFrontendEvent(projectFailedLine('summarise the update of', filePath, err)));
     }
     return true;
@@ -417,6 +422,15 @@ export function createProjectSession({
     if (!(await requestUnsavedChangesConfirmation())) return false;
     // Split all or Repair all may have started a job while the prompt was up.
     return !refuseWhileDemosComeIn();
+  }
+
+  /** confirmReplaceProject() again once the next project's file is read: a
+   *  slow drive leaves time to start a scan, or to edit the project that is
+   *  still open. `changesBefore` is changeCount when the read began, so what
+   *  the user was asked about then is not asked about twice. */
+  async function mayStillReplace(changesBefore) {
+    if (changeCount !== changesBefore) return confirmReplaceProject();
+    return !refuseReplace();
   }
 
   // Set from Load Session's click or Open Recent until the unsaved-changes
@@ -453,7 +467,7 @@ export function createProjectSession({
     }
     // Asked again: Split all or Repair all may have started a job while the
     // dialog was up.
-    if (selected && !refuseWhileDemosComeIn()) await loadProjectFile(selected);
+    if (selected && !refuseWhileDemosComeIn()) await loadProjectFile(selected, { askAgain: true });
   });
 
   /** Opens the project at `path` as Load Session would once its file is
@@ -469,7 +483,7 @@ export function createProjectSession({
     } finally {
       choosing = false;
     }
-    return confirmed ? loadProjectFile(path) : false;
+    return confirmed ? loadProjectFile(path, { askAgain: true }) : false;
   }
 
   // The renders the take folders hold that the project doesn't (#1264): their
@@ -561,13 +575,18 @@ export function createProjectSession({
   // picker. Resolves whether it loaded. `quiet`, for Rescan Recent Sessions
   // working through each one (#938): no toasts, no move to the top of Open
   // Recent, no missing-demo search and no rescan offer (it rescans them
-  // itself). `rescanOffer: false` leaves out only the offer.
-  async function openProjectFile(selected, { quiet = false, rescanOffer = !quiet } = {}) {
+  // itself). `rescanOffer: false` leaves out only the offer. `askAgain`, for an
+  // open the user asked for: mayStillReplace() once the file is read.
+  async function openProjectFile(selected, { quiet = false, rescanOffer = !quiet, askAgain = false } = {}) {
     openProgress.opening();
     let loading = true;
     filesLoading += 1;
     const loaded = () => { if (loading) filesLoading -= 1; loading = false; };
+    const changesBefore = changeCount;
     try {
+      // A save of this very file still being written comes first, or the
+      // project would open as it was before it.
+      await savesEnded(selected);
       const text = await readProjectFile(selected);
       const opened = openProjectText(text);
       const { data } = opened;
@@ -576,6 +595,16 @@ export function createProjectSession({
       // and the next save would put them in it.
       if (!isProjectData(data)) throw new ProjectFileError(STRINGS.PROJECT_FILE.notAProject(fileNameOf(selected)));
       refreshSavedHighlights(data.demos);
+      // Tolerant: a 0.10.0 project file has no takeIndex at all — load
+      // as empty rather than reject the file. Auto-Rendered just won't
+      // retroactively apply to takes captured before this existed.
+      const takeIndex = data.takeIndex || {};
+      attachCaptures(takeIndex, data.takeCaptures);
+      attachRenders(takeIndex, data.takeRenders);
+      // Tolerant the same way: a project saved before the Teams list
+      // (#445) has no `teams`, and loads with none named or merged.
+      const teams = normalizeProjectTeams(data.teams);
+      if (askAgain && !(await mayStillReplace(changesBefore))) return false;
       openedFile = opened;
       knownMark = textMark(text);
       projectCount += 1;
@@ -595,16 +624,8 @@ export function createProjectSession({
       // An older project's hlaePath / hlPath are ignored: Settings own
       // those paths, and applying them here silently switched the game
       // install (a PRE project opened on a POST setup).
-      // Tolerant: a 0.10.0 project file has no takeIndex at all — load
-      // as empty rather than reject the file. Auto-Rendered just won't
-      // retroactively apply to takes captured before this existed.
-      const takeIndex = data.takeIndex || {};
-      attachCaptures(takeIndex, data.takeCaptures);
-      attachRenders(takeIndex, data.takeRenders);
       setTakeIndex(takeIndex);
-      // Tolerant the same way: a project saved before the Teams list
-      // (#445) has no `teams`, and loads with none named or merged.
-      setProjectTeams(normalizeProjectTeams(data.teams));
+      setProjectTeams(teams);
       // A project saved before #828 has no `review`: the HLTV box goes
       // back to its default, nobody picked.
       setReviewSettings(data.review);

@@ -1,10 +1,11 @@
 // A save and an open never cost the user the work of another project: a file
 // that isn't a project isn't opened, a save under way stays with its own
-// project, and what another window saved into the file is kept.
+// project, an open asks again once a slow drive has read its file, and what
+// another window saved into the file is kept.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const disk = vi.hoisted(() => ({ files: new Map(), holdWrite: null, holdExists: null }));
+const disk = vi.hoisted(() => ({ files: new Map(), holdWrite: null, failHeld: null }));
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -14,7 +15,7 @@ vi.mock('./ipc_bridge.js', () => ({
     return disk.files.get(path);
   }),
   writeProjectFile: vi.fn(async (path, text) => {
-    if (disk.holdWrite) await disk.holdWrite;
+    if (disk.holdWrite) await Promise.race([disk.holdWrite, new Promise((_, reject) => { disk.failHeld = reject; })]);
     disk.files.set(path, text);
   }),
   defaultProjectsDir: vi.fn(async () => 'D:/p'),
@@ -32,11 +33,22 @@ vi.mock('./project_open_progress.js', () => ({
   createProjectOpenProgress: () => ({ opening() {}, opened() {}, searching: () => () => {}, searched() {} }),
 }));
 
-globalThis.document = { querySelector: () => null };
+// The controls a test clicks: their listeners, by selector.
+const clicks = new Map();
+const control = (selector) => ({
+  disabled: false,
+  addEventListener: (type, fn) => { if (type === 'click') clicks.set(selector, fn); },
+});
+const modal = { style: { display: 'none' } };
+const controls = Object.fromEntries(['#unsaved-changes-discard-btn', '#unsaved-changes-cancel-btn', '#load-project-btn']
+  .map((selector) => [selector, control(selector)]));
+globalThis.document = { querySelector: (selector) => (selector === '#unsaved-changes-modal' ? modal : controls[selector] ?? null) };
 
 const { createProjectSession } = await import('./project_session.js');
 const { showToast } = await import('./toast.js');
-const { pickSaveFile } = await import('./pick_path.js');
+const { pickPath, pickSaveFile } = await import('./pick_path.js');
+const { logFrontendEvent, readProjectFile, writeProjectFile } = await import('./ipc_bridge.js');
+const { STRINGS } = await import('./strings.js');
 
 const demo = (name) => ({ path: `D:/demos/${name}.dem`, name: `${name}.dem`, streaks: [] });
 const project = (...names) => JSON.stringify({
@@ -47,6 +59,8 @@ const demosIn = (path) => JSON.parse(disk.files.get(path)).demos.map((d) => d.na
 /** A Studio window: its queue and take index, and the session over them. */
 function openWindow() {
   const state = { demos: [], takeIndex: {} };
+  const scanning = { now: false };
+  const onProjectFile = vi.fn();
   const session = createProjectSession({
     getDemos: () => state.demos,
     replaceDemos: (d) => { state.demos = d; },
@@ -56,14 +70,17 @@ function openWindow() {
     getProjectTeams: () => null,
     setProjectTeams: () => {},
     checkMissingDemos: async () => {},
+    refuseDuringScan: () => scanning.now,
+    onProjectFile,
   });
-  return { state, session, names: () => state.demos.map((d) => d.name) };
+  return { state, session, scanning, onProjectFile, names: () => state.demos.map((d) => d.name) };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   disk.files.clear();
   disk.holdWrite = null;
+  modal.style.display = 'none';
 });
 
 describe('a file that is not a project', () => {
@@ -73,6 +90,7 @@ describe('a file that is not a project', () => {
     ['demos that are no list', '{"schema":2,"demos":{}}'],
     ['a demo that is no demo', '{"schema":2,"demos":[null]}'],
     ['null', 'null'],
+    ['a take index that is none', '{"schema":2,"demos":[],"takeIndex":5,"takeCaptures":{"a":{}}}'],
   ])('%s leaves the open project as it is', async (_, text) => {
     const { session, names, state } = openWindow();
     disk.files.set('D:/p/mine.dodstudio', project('mine'));
@@ -91,45 +109,48 @@ describe('a file that is not a project', () => {
   });
 });
 
+/** Holds every write to the disk until the returned call lets them go. */
+function holdWrites() {
+  let release;
+  disk.holdWrite = new Promise((resolve) => { release = resolve; });
+  return () => { disk.holdWrite = null; release(); };
+}
+const writes = (n) => vi.waitFor(() => expect(writeProjectFile).toHaveBeenCalledTimes(n));
+const copiesOf = (stem) => [...disk.files.keys()].filter((path) => path.includes(`${stem}.before-save-`));
+const A = 'D:/p/a.dodstudio';
+const B = 'D:/p/b.dodstudio';
+
 describe('a save still being written', () => {
-  const held = () => {
-    let release;
-    disk.holdWrite = new Promise((resolve) => { release = resolve; });
-    return () => { disk.holdWrite = null; release(); };
-  };
+  /** A window with `a` open and its save held up. */
+  async function savingA() {
+    const window = openWindow();
+    disk.files.set(A, project('a'));
+    disk.files.set(B, project('b'));
+    await window.session.loadProjectFile(A);
+    window.session.markProjectDirty();
+    const release = holdWrites();
+    const saving = window.session.saveProjectSession();
+    await writes(1);
+    return { ...window, release, saving };
+  }
 
   it('stays with its own project when another one opens meanwhile', async () => {
-    const { session, names, state } = openWindow();
-    disk.files.set('D:/p/a.dodstudio', project('a'));
-    disk.files.set('D:/p/b.dodstudio', project('b'));
-    await session.loadProjectFile('D:/p/a.dodstudio');
-    session.markProjectDirty();
-    const release = held();
-    const saving = session.saveProjectSession();
-    await vi.waitFor(async () => {
-      const { writeProjectFile } = await import('./ipc_bridge.js');
-      expect(writeProjectFile).toHaveBeenCalled();
-    });
-    await session.loadProjectFile('D:/p/b.dodstudio');
+    const { session, names, state, release, saving } = await savingA();
+    await session.loadProjectFile(B);
     release();
-    await saving;
+    expect(await saving).toBe(true);
     expect(names()).toEqual(['b.dem']);
-    expect(session.currentPath()).toBe('D:/p/b.dodstudio');
+    expect(session.currentPath()).toBe(B);
     state.demos.push(demo('b2'));
     session.markProjectDirty();
     await session.saveProjectSession();
-    expect(demosIn('D:/p/a.dodstudio')).toEqual(['a.dem']);
-    expect(demosIn('D:/p/b.dodstudio')).toEqual(['b.dem', 'b2.dem']);
+    expect(demosIn(A)).toEqual(['a.dem']);
+    expect(demosIn(B)).toEqual(['b.dem', 'b2.dem']);
+    expect(copiesOf('b')).toEqual([]);
   });
 
   it('does not become the file of a new session', async () => {
-    const { session, state } = openWindow();
-    disk.files.set('D:/p/a.dodstudio', project('a'));
-    await session.loadProjectFile('D:/p/a.dodstudio');
-    session.markProjectDirty();
-    const release = held();
-    const saving = session.saveProjectSession();
-    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    const { session, state, release, saving } = await savingA();
     await session.newSession({ quiet: true });
     release();
     await saving;
@@ -138,26 +159,196 @@ describe('a save still being written', () => {
     session.markProjectDirty();
     pickSaveFile.mockResolvedValueOnce(null);
     await session.saveProjectSession();
-    expect(demosIn('D:/p/a.dodstudio')).toEqual(['a.dem']);
+    expect(demosIn(A)).toEqual(['a.dem']);
+  });
+
+  it('a second save writes the project as it was when it was asked for', async () => {
+    const { session, state, release, saving } = await savingA();
+    state.demos.push(demo('edit'));
+    session.markProjectDirty();
+    const second = session.saveProjectSession();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    state.demos = [];
+    session.markProjectDirty();
+    release();
+    expect(await saving).toBe(true);
+    expect(await second).toBe(true);
+    expect(demosIn(A)).toEqual(['a.dem', 'edit.dem']);
+    expect(session.needsSavePrompt()).toBe(true);
+    expect(copiesOf('a')).toEqual([]);
+  });
+
+  it('a save waiting its turn is still written when another project opens', async () => {
+    const { session, state, release, saving } = await savingA();
+    state.demos.push(demo('edit'));
+    session.markProjectDirty();
+    const second = session.saveProjectSession();
+    await session.loadProjectFile(B);
+    release();
+    await saving;
+    expect(await second).toBe(true);
+    expect(demosIn(A)).toEqual(['a.dem', 'edit.dem']);
+    expect(demosIn(B)).toEqual(['b.dem']);
+    expect(copiesOf('a')).toEqual([]);
+  });
+
+  it('holds up no save of another project', async () => {
+    const { session, state, release, saving } = await savingA();
+    await session.loadProjectFile(B);
+    const stuck = disk.holdWrite;
+    disk.holdWrite = null;
+    state.demos.push(demo('b2'));
+    session.markProjectDirty();
+    expect(await session.saveProjectSession()).toBe(true);
+    expect(demosIn(B)).toEqual(['b.dem', 'b2.dem']);
+    disk.holdWrite = stuck;
+    release();
+    await saving;
+  });
+
+  it('is in the project when that is opened again before it ends', async () => {
+    const window = openWindow();
+    disk.files.set(A, project('a'));
+    await window.session.loadProjectFile(A);
+    window.state.demos.push(demo('edit'));
+    window.session.markProjectDirty();
+    const release = holdWrites();
+    const saving = window.session.saveProjectSession();
+    await writes(1);
+    const reopened = window.session.loadProjectFile(A);
+    release();
+    await saving;
+    await reopened;
+    expect(window.names()).toEqual(['a.dem', 'edit.dem']);
+  });
+
+  it('a first save that ends behind a new session says where it went', async () => {
+    const window = openWindow();
+    window.state.demos.push(demo('first'));
+    window.session.markProjectDirty();
+    pickSaveFile.mockResolvedValueOnce('D:/p/first.dodstudio');
+    const release = holdWrites();
+    const saving = window.session.saveProjectSession();
+    await writes(1);
+    await window.session.newSession({ quiet: true });
+    release();
+    await saving;
+    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.projectSavedToast('D:/p/first.dodstudio'), 'success');
+    expect(window.onProjectFile).toHaveBeenCalledWith('D:/p/first.dodstudio');
+  });
+
+  it('that fails after another project opened is logged by its own file', async () => {
+    const { session, saving } = await savingA();
+    await session.loadProjectFile(B);
+    disk.failHeld(new Error('the drive is gone'));
+    pickSaveFile.mockResolvedValueOnce(null);
+    await saving;
+    const failed = logFrontendEvent.mock.calls.map(([line]) => line).filter((line) => line.includes('could not save'));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toContain(`could not save the project ${A}`);
   });
 });
 
-describe('a project another window saved since', () => {
-  it("is kept beside the file before this window's save replaces it", async () => {
-    const [one, two] = [openWindow(), openWindow()];
-    const path = 'D:/p/a.dodstudio';
-    disk.files.set(path, project('a'));
-    await one.session.loadProjectFile(path);
-    await two.session.loadProjectFile(path);
-    two.state.demos.push(demo('from_two'));
-    two.session.markProjectDirty();
-    await two.session.saveProjectSession();
-    const savedByTwo = disk.files.get(path);
+describe('a project being read from a slow drive', () => {
+  /** A window with `a` open, asked to open `b`, whose read waits. */
+  async function openingB() {
+    const window = openWindow();
+    disk.files.set(A, project('a'));
+    disk.files.set(B, project('b'));
+    await window.session.loadProjectFile(A);
+    let arrives;
+    readProjectFile.mockImplementationOnce(() => new Promise((resolve) => { arrives = () => resolve(project('b')); }));
+    const opening = window.session.openProject(B);
+    await vi.waitFor(() => expect(arrives).toBeTypeOf('function'));
+    return { ...window, opening, arrives };
+  }
 
-    one.state.demos.push(demo('from_one'));
-    one.session.markProjectDirty();
-    await one.session.saveProjectSession();
-    expect(demosIn(path)).toEqual(['a.dem', 'from_one.dem']);
-    expect([...disk.files.values()]).toContain(savedByTwo);
+  it('does not take the place of one a scan was started in meanwhile', async () => {
+    const { names, scanning, opening, arrives } = await openingB();
+    scanning.now = true;
+    arrives();
+    expect(await opening).toBe(false);
+    expect(names()).toEqual(['a.dem']);
+  });
+
+  it('asks before it replaces an edit made meanwhile', async () => {
+    const { session, names, opening, arrives } = await openingB();
+    session.markProjectDirty();
+    arrives();
+    await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+    clicks.get('#unsaved-changes-cancel-btn')();
+    expect(await opening).toBe(false);
+    expect(names()).toEqual(['a.dem']);
+  });
+});
+
+describe('a scan started while the unsaved-changes prompt is up', () => {
+  it.each([
+    ['another project', (session) => session.openProject(B)],
+    ['a new session', (session) => session.newSession()],
+  ])('keeps the project from %s', async (_, replace) => {
+    const { session, names, scanning } = openWindow();
+    disk.files.set(A, project('a'));
+    disk.files.set(B, project('b'));
+    await session.loadProjectFile(A);
+    session.markProjectDirty();
+    const replacing = replace(session);
+    await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+    scanning.now = true;
+    clicks.get('#unsaved-changes-discard-btn')();
+    await replacing;
+    expect(names()).toEqual(['a.dem']);
+  });
+});
+
+it('a scan started while the Open dialog is up keeps the project', async () => {
+  const { session, names, scanning } = openWindow();
+  disk.files.set(A, project('a'));
+  disk.files.set(B, project('b'));
+  await session.loadProjectFile(A);
+  pickPath.mockImplementationOnce(async () => { scanning.now = true; return B; });
+  await clicks.get('#load-project-btn')();
+  expect(names()).toEqual(['a.dem']);
+});
+
+describe("a project's file changed outside this window", () => {
+  const outside = () => disk.files.set(A, project('a', 'from_outside'));
+  async function withA() {
+    const window = openWindow();
+    disk.files.set(A, project('a'));
+    await window.session.loadProjectFile(A);
+    return window;
+  }
+  const edit = ({ state, session }, name) => { state.demos.push(demo(name)); session.markProjectDirty(); };
+
+  it('is kept beside it before the save replaces it, and the user is told', async () => {
+    const window = await withA();
+    outside();
+    const theirs = disk.files.get(A);
+    edit(window, 'mine');
+    await window.session.saveProjectSession();
+    expect(demosIn(A)).toEqual(['a.dem', 'mine.dem']);
+    const [copy] = copiesOf('a');
+    expect(disk.files.get(copy)).toBe(theirs);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.PROJECT_FILE.otherVersionToast(copy), 'warning', expect.any(Number));
+  });
+
+  it('saving again and again in one window keeps no copy', async () => {
+    const window = await withA();
+    for (const name of ['one', 'two', 'three']) {
+      edit(window, name);
+      await window.session.saveProjectSession();
+    }
+    expect(copiesOf('a')).toEqual([]);
+  });
+
+  it('a file picked for a new session is the user\'s to replace', async () => {
+    const window = await withA();
+    await window.session.newSession({ quiet: true });
+    outside();
+    edit(window, 'new');
+    pickSaveFile.mockResolvedValueOnce(A);
+    await window.session.saveProjectSession();
+    expect(copiesOf('a')).toEqual([]);
   });
 });

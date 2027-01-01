@@ -40,6 +40,7 @@ import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { noteCapturedRange } from './captured_range.js';
 import { captureOf, captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
 import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
+import { textMark } from './project_file_writes.js';
 import { updateSummary } from './project_migrations.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -284,7 +285,8 @@ export function createBatchCatchUp({
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
     try {
-      const opened = openProjectText(await io.readProject(path));
+      const text = await io.readProject(path);
+      const opened = openProjectText(text);
       const { data } = opened;
       data.takeIndex = data.takeIndex || {};
       attachCaptures(data.takeIndex, data.takeCaptures);
@@ -297,7 +299,7 @@ export function createBatchCatchUp({
       }
       data.takeCaptures = capturesToSave(data.takeIndex);
       const raised = await saveProjectFile(path, buildProjectFile(data, opened),
-        { read: io.readProject, write: io.writeProject, exists: io.exists });
+        { knownMark: textMark(text), read: io.readProject, write: io.writeProject, exists: io.exists });
       if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };
