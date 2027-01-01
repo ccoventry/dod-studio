@@ -63,21 +63,6 @@ const WINDOWED: &[(&str, &str, &str)] = &[
         "Explorer",
     ),
     (
-        "studio/src-tauri/src/audit_manager.rs",
-        "\"explorer\"",
-        "Explorer",
-    ),
-    (
-        "studio/src-tauri/src/audit_manager.rs",
-        "\"open\"",
-        "macOS's open, built only off Windows",
-    ),
-    (
-        "studio/src-tauri/src/audit_manager.rs",
-        "\"xdg-open\"",
-        "Linux's xdg-open, built only off Windows",
-    ),
-    (
         "studio/src-tauri/src/audit_cmd.rs",
         "\"explorer\"",
         "Explorer",

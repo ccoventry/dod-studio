@@ -180,6 +180,21 @@ test('save hands the backend the 1024x768 drawing and format, for dod/overviews'
   expect(await page.evaluate(() => window.__hdBytes)).toBe(4096 * 3072 * 4);
 });
 
+test('the saved overview has a right-click menu, until another map is open (#1111)', async ({ page }) => {
+  await loadHarness(page);
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.click('#ov-save-btn');
+  const status = page.locator('#ov-save-status');
+  await expect(status).toContainText('Saved the overview');
+  await status.click({ button: 'right' });
+  await expect(page.locator('.context-menu')).toHaveAccessibleName(/^Actions for dod_test\.\w+$/);
+  await page.keyboard.press('Escape');
+  await expect(status).toHaveAttribute('tabindex', '0');
+  await page.locator('.ov-map-row').filter({ hasNotText: 'dod_test' }).first().click();
+  await expect(status).not.toHaveAttribute('data-file-path');
+  await expect(status).not.toHaveAttribute('tabindex');
+});
+
 test('the high-quality copy can be left out', async ({ page }) => {
   await loadHarness(page);
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();

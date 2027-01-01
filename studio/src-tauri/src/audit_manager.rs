@@ -693,49 +693,6 @@ fn remember_contents_of(cache: &mut KeyCache, path: &Path) {
     }
 }
 
-/// Reveals a file in the OS file explorer, selecting it if the platform
-/// supports that. Mirrors dev's `views/auditor.rs` cross-platform match.
-pub fn reveal_in_explorer_impl(path: String) -> Result<(), String> {
-    let path_buf = PathBuf::from(&path);
-
-    if !path_buf.exists() {
-        return Err(crate::messages::path_no_longer_exists(&path));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg("/select,")
-            .arg(&path_buf)
-            .spawn()
-            .map_err(crate::messages::failed_to_open_explorer)?;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg("-R")
-            .arg(&path_buf)
-            .spawn()
-            .map_err(crate::messages::failed_to_open_finder)?;
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        // Linux fallback: no universal "select this file" behavior, so just
-        // open the parent directory via the desktop's default file manager.
-        let parent = path_buf
-            .parent()
-            .ok_or(crate::messages::NO_PARENT_DIRECTORY_FOR_PATH)?;
-        std::process::Command::new("xdg-open")
-            .arg(parent)
-            .spawn()
-            .map_err(crate::messages::failed_to_open_folder)?;
-    }
-
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "audit_manager_tests.rs"]
 mod tests;

@@ -22,6 +22,13 @@ export const SHARED_STRINGS = {
     mergedAskedAgainLog: (name, count) => `[dialog] "${name}" asked again with ${counted(count, 'item', 'items')}, after another dialog took its place`,
     mergedDroppedLog: (name) => `[dialog] "${name}" not asked: nothing it listed is in the queue any more`,
   },
+  // ── A file's or folder's right-click menu (file_menu.js, #1111) ───────────
+  FILE_MENU: {
+    PLAY: 'Play',
+    PLAY_TITLE: "Opens the finished video in the PC's own player. A big ProRes file may not play smoothly there.",
+    SHOW_IN_FOLDER: 'Show in folder',
+    copiedLog: (path) => `Right-click menu: copied the path ${path}.`,
+  },
   // ── Unsaved-changes prompt on window close ─────────────
   UNSAVED_CHANGES_MODAL: {
     TITLE: 'Unsaved Changes',

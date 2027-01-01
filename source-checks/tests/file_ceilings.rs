@@ -120,7 +120,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // with the demos a scan read going into the memory of the demos Studio
     // opened (#1584), whose own code is known_demos_cmd.rs.
     ("studio/src-tauri/src/scan_manager.rs", 1240),
-    ("studio/src-tauri/src/audit_manager.rs", 760),
+    // Lowered from 760 to its size (698) plus 3% once the Explorer call moved
+    // to reveal_file.rs.
+    ("studio/src-tauri/src/audit_manager.rs", 719),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.

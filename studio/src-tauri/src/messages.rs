@@ -791,28 +791,15 @@ pub fn audit_folder_not_found(path: &Path) -> String {
 pub const NO_AUDIT_FOLDERS: &str = "Add a folder to check, or choose All drives.";
 
 pub fn path_no_longer_exists(path: &str) -> String {
-    format!("Path no longer exists: {}", path)
+    format!("There is nothing at {path}: it was moved, deleted or not made yet.")
+}
+
+pub fn explorer_cannot_show(path: &str, err: impl Display) -> String {
+    format!("Explorer can't show {path}: {err}")
 }
 
 pub fn failed_to_open_explorer(err: impl Display) -> String {
     format!("Failed to open Explorer: {}", err)
-}
-
-// These three are the macOS and Linux arms of `audit_manager::reveal_in_explorer`
-// (its `#[cfg(target_os = "macos")]` and `#[cfg(not(any(windows, macos)))]`
-// blocks), so a Windows build has no call to them. Allowed rather than gated,
-// so the tests below keep covering the wording on every platform.
-#[allow(dead_code, reason = "called only on macOS")]
-pub fn failed_to_open_finder(err: impl Display) -> String {
-    format!("Failed to open Finder: {}", err)
-}
-
-#[allow(dead_code, reason = "called only on Linux")]
-pub const NO_PARENT_DIRECTORY_FOR_PATH: &str = "No parent directory for path";
-
-#[allow(dead_code, reason = "called only on Linux")]
-pub fn failed_to_open_folder(err: impl Display) -> String {
-    format!("Failed to open folder: {}", err)
 }
 
 // ── map_manager.rs ───────────────────────────────────────────────────────
