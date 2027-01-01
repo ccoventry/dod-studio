@@ -675,6 +675,7 @@ unsafe fn start(
     let name = unsafe { name_of(sfx) };
     if hands_on(kind, flags) {
         crate::anim_fix::on_server_sound(entnum, name);
+        crate::spectator_grenade::on_server_sound(entnum, name);
     }
     let muted = {
         // Never waits: the only writer is the per-frame poll on this same
@@ -856,13 +857,14 @@ fn hands_on(kind: Kind, flags: i32) -> bool {
     kind == Kind::Dynamic && flags & SND_STOP == 0
 }
 
-/// Redirects the calls the first time either setting, the log or
-/// `ds_spec_match_pov` is on, then reads each map's own names as it loads.
+/// Redirects the calls the first time either setting, the log,
+/// `ds_spec_match_pov` or `ds_spec_grenade_cam` is on, then reads each map's own names as it loads.
 /// Every frame, from `commands::poll`, on the engine thread.
 pub fn poll() {
     if REDIRECTED.load(Ordering::Acquire) == 0 {
-        if GAVE_UP.load(Ordering::Relaxed) || !(any_on() || logging() || crate::anim_fix::enabled())
-        {
+        let wanted =
+            any_on() || logging() || crate::anim_fix::enabled() || crate::spectator_grenade::on();
+        if GAVE_UP.load(Ordering::Relaxed) || !wanted {
             return;
         }
         let line = match redirect() {
@@ -904,7 +906,7 @@ pub fn status() -> String {
         0 if GAVE_UP.load(Ordering::Relaxed) => {
             "could not find the svc sound calls (see the log)".into()
         }
-        0 => "not installed yet (it installs the first time a mute, its log or ds_spec_match_pov is on)".into(),
+        0 => "not installed yet (it installs the first time a mute, its log, ds_spec_match_pov or ds_spec_grenade_cam is on)".into(),
         n => format!(
             "installed ({} hw.dll), {} muted this session",
             BUILDS[n - 1].name,

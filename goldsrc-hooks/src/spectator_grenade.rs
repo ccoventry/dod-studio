@@ -1,0 +1,724 @@
+//! `ds_spec_grenade_cam`: puts the view on a thrown grenade and keeps it
+//! there until it blows up, so a movie can ride along and HLAE's
+//! `mirv_camexport_mode` can save where the grenade was (part of #466).
+//!
+//! | value | whose next grenade |
+//! | --- | --- |
+//! | `0` | off, the view is the game's |
+//! | `1` | the player being watched, in first person or a chase camera |
+//! | `2` | anyone |
+//! | a name, or part of one | that player |
+//! | `#5` | player number 5 (`ds_hud_deathmsg players` lists them) |
+//!
+//! Which grenade, and for how long, is [`ride`]: one grenade from its first
+//! throw to its blast, through every hand that picks it up on the way. One
+//! already out when the setting goes on, or where a seek lands, is taken too,
+//! from there on. After
+//! the blast the view stays where it went off until the value is set to `0`
+//! or changed, or the demo jumps or another one plays; then the next grenade
+//! is taken.
+//!
+//! ## What it reads
+//!
+//! - **The grenade**: every entity the engine is about to draw passes
+//!   `HUD_AddEntity` ([`before_add_entity`]) with the place it is drawn at
+//!   this frame, before the view is worked out. Its `owner` is the thrower.
+//!   A model hidden with `ds_map_hide_asset` is followed all the same.
+//! - **A pickup**: `items/weaponpickup.wav` on a player, in the update the
+//!   grenade leaves in ([`on_server_sound`]). When the server's sounds
+//!   can't be heard, who stands there with a grenade in hand.
+//! - **A first throw**: `weapons/grenthrow.wav` on the thrower, which a live
+//!   grenade thrown again doesn't make.
+//! - **The blast**: the `events/effects/explosion.sc` event's own sound,
+//!   where the grenade was ([`on_event_sound`]).
+//! - **The hand**: [`hand`]. With no grenade model drawn in it, the holder's
+//!   own eyes.
+//!
+//! ## What it writes
+//!
+//! Only this frame's view, after `client.dll`'s own `V_CalcRefdef`, and
+//! `simorg` with it, so the engine draws the players and models around the
+//! grenade and not those around the camera it left (`spectator_chase_pvs`
+//! has that story); Free Look gets its own spot back afterwards. HLAE reads
+//! the view after this, so its camera export holds it, and its own camera
+//! path still wins. Meanwhile nobody's zoom shows (`hltv_fov::hold_zooms`).
+//! [`handover`] says on which frame a ride starts and ends.
+//!
+//! It patches nothing of its own, but leans on what other modules have put
+//! in: `map_sounds`' hook on the server's sounds for the pickups, which
+//! turning this on installs, and `studio_draw`'s for the hand and for what
+//! stays undrawn.
+//!
+//! The grenade the view is inside is not drawn, nor is its holder; the
+//! player watched in first person, whom the game leaves out, is.
+//!
+//! It works in an HLTV demo, and in a POV demo played with `dem_forcehltv 1`
+//! while the recording player's game was being sent the grenade. When the
+//! demo has no blast for it, the view stays and the console says so. A POV demo
+//! played as recorded, and live play, are left alone.
+
+use std::cell::RefCell;
+use std::ffi::CStr;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+use crate::commands::console_print;
+use crate::engine::{self, ClEntityS, RefParamsPartial, Vec3};
+use crate::hltv_fov;
+use crate::names::console_name;
+use crate::playback_jump::{PlaybackClock, jumped};
+use crate::setting::Cvar;
+
+mod hand;
+mod handover;
+mod ride;
+#[cfg(test)]
+mod ride_tests;
+mod whose;
+
+use hand::Hand;
+use handover::{Handover, Lent, Look, left_out};
+use ride::{Frame, Grenade, News, Person, Ride, V, View, Whose};
+use whose::{Ask, Fit};
+
+/// The cvar: whose next grenade the view rides.
+pub const NAME: &str = console_name!("spec_grenade_cam");
+pub static CVAR: Cvar = Cvar::new();
+
+/// Whether the value asks for a grenade and a demo plays as HLTV: nothing
+/// else here does any work without it.
+static ON: AtomicBool = AtomicBool::new(false);
+/// Whether the view is on a grenade this frame.
+static AWAY: AtomicBool = AtomicBool::new(false);
+/// Whether the next frame is to be got ready for a grenade's view.
+static WANTED: AtomicBool = AtomicBool::new(false);
+/// The grenade the view is inside, or -1.
+static INSIDE: AtomicI32 = AtomicI32::new(-1);
+/// The in-eye player [`draws_anyway`] let through for this frame, or -1.
+static LET_THROUGH: AtomicI32 = AtomicI32::new(-1);
+/// The in-eye player let through for a frame that is theirs after all, or -1.
+static HIDE_AGAIN: AtomicI32 = AtomicI32::new(-1);
+
+/// The sound of a player picking something up.
+const PICKUP_SAMPLE: &[u8] = b"weaponpickup.wav";
+/// The sound of a grenade's first throw.
+const THROW_SAMPLE: &[u8] = b"grenthrow.wav";
+/// In the name of every explosion's sample.
+const BLAST_SAMPLE: &[u8] = b"explo";
+/// How long the view stays where the grenade was picked up for a first draw
+/// of it in the hand. After that, the holder's eyes.
+const HAND_SECONDS: f64 = 0.1;
+/// How often a name is looked for, and the player found checked.
+const NAME_SECONDS: f64 = 1.0;
+/// The eye above a player's origin: standing, and in the small hull.
+const STANDING_EYE: f32 = 22.0;
+const CROUCHED_EYE: f32 = 18.0;
+
+struct State {
+    ride: Ride,
+    hand: Hand,
+    clock: PlaybackClock,
+    /// The value as last read, and what it asks for.
+    text: Vec<u8>,
+    ask: Ask,
+    /// The player a name was last found to be, and when.
+    named: (f64, Option<i32>),
+    /// What was last said of the name.
+    told_fit: Option<Fit>,
+    /// The play of a demo the "not in this demo" line was said in.
+    told_play: Option<u64>,
+    /// This frame's entities, gathered until the view is worked out.
+    grenades: Vec<Grenade>,
+    people: Vec<(Person, V)>,
+    /// Who holds it, and since when.
+    held: Option<(i32, f64)>,
+    handover: Handover,
+    lent: Lent,
+    /// The player who recorded the POV demo playing, once it has been read.
+    recorder: Option<i32>,
+}
+
+thread_local! {
+    /// The engine thread's only.
+    static STATE: RefCell<State> = const { RefCell::new(State::new()) };
+}
+
+impl State {
+    const fn new() -> Self {
+        Self {
+            ride: Ride::new(),
+            hand: Hand::NONE,
+            clock: PlaybackClock::NONE,
+            text: Vec::new(),
+            ask: Ask::Off,
+            named: (0.0, None),
+            told_fit: None,
+            told_play: None,
+            grenades: Vec::new(),
+            people: Vec::new(),
+            held: None,
+            handover: Handover::NONE,
+            lent: Lent::NONE,
+            recorder: None,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.ride.restart();
+        self.held = None;
+        // A name is looked for again at once.
+        self.named = (f64::NEG_INFINITY, None);
+    }
+}
+
+/// Runs `with` on the state, or nothing when this thread is already in it.
+fn with_state<R>(with: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|state| {
+        state
+            .try_borrow_mut()
+            .ok()
+            .map(|mut state| with(&mut state))
+    })
+}
+
+/// Whether a grenade is asked for while a demo plays as HLTV.
+#[inline]
+pub fn on() -> bool {
+    ON.load(Ordering::Relaxed)
+}
+
+/// Whether the frame being drawn has the view on a grenade.
+pub fn away() -> bool {
+    AWAY.load(Ordering::Relaxed)
+}
+
+fn vector(v: &Vec3) -> V {
+    [v.x, v.y, v.z]
+}
+
+fn report(line: &str) {
+    unsafe { crate::debug::report(&format!("spectator_grenade: {line}")) };
+}
+
+/// An entity the engine is about to add to the frame: notes a thrown grenade
+/// and a player. Call it only while [`on`].
+///
+/// # Safety
+///
+/// On the engine's thread; `entity` is the engine's `cl_entity_t` for this
+/// call, or null.
+pub unsafe fn before_add_entity(entity: *const ClEntityS, model: &str) {
+    // Safety: the caller's.
+    let Some(entity) = (unsafe { entity.as_ref() }) else {
+        return;
+    };
+    if entity.player != 0 {
+        let person = person(entity);
+        with_state(|state| {
+            state.people.retain(|(p, _)| p.index != person.0.index);
+            state.people.push(person);
+        });
+        return;
+    }
+    let owner = entity.curstate.owner;
+    if !(1..=32).contains(&owner) || !crate::anim_fix::is_world_grenade(model) {
+        return;
+    }
+    let grenade = Grenade {
+        index: entity.index,
+        owner,
+        drawn: vector(&entity.origin),
+        newest: vector(&entity.curstate.origin),
+    };
+    with_state(|state| {
+        state.grenades.retain(|g| g.index != grenade.index);
+        state.grenades.push(grenade);
+    });
+}
+
+/// Whether a player has a live grenade in hand still. The client can hold a
+/// living player as dead for a whole life in a POV demo played as HLTV
+/// (`forcehltv_camera`), so their health has to say so too.
+fn has_it(grenade_in_hand: bool, dead: Option<bool>, health: Option<i32>) -> bool {
+    grenade_in_hand
+        && !(dead == Some(true) && health.is_none_or(crate::forcehltv_camera::dead_by_health))
+}
+
+/// A player as the rules want them, and where their eyes are.
+fn person(entity: &ClEntityS) -> (Person, V) {
+    let in_hand = engine::engine_studio().is_some_and(|studio| {
+        // Safety: the engine's own accessor, with the index the demo sent;
+        // null for one it has no model for.
+        let held = unsafe { (studio.get_model_by_index)(entity.curstate.weaponmodel).as_ref() };
+        held.is_some_and(|model| hand::is_held_grenade(&model.name_str()))
+    });
+    let base = engine::client_module_base();
+    let dead = base.and_then(|base| crate::player_info::is_dead(base, entity.index));
+    let health = base.and_then(|base| crate::player_info::health(base, entity.index));
+    let origin = vector(&entity.origin);
+    let eye = if entity.curstate.usehull == 1 {
+        CROUCHED_EYE
+    } else {
+        STANDING_EYE
+    };
+    (
+        Person {
+            index: entity.index,
+            // Where a POV demo's file has its recorder, should the demo
+            // player not have put them in their place.
+            origin: (origin != [0.0; 3]).then_some(origin),
+            // As the in-eye camera reads them.
+            looking: [
+                crate::spectator_eye::prone_pitch::view_degrees(entity.angles.x),
+                entity.angles.y,
+            ],
+            holds_grenade: has_it(in_hand, dead, health),
+        },
+        [origin[0], origin[1], origin[2] + eye],
+    )
+}
+
+/// Whether the client left out a player who should be drawn: the one watched
+/// in first person, while the view is away on a grenade.
+///
+/// # Safety
+///
+/// As [`before_add_entity`].
+pub unsafe fn draws_anyway(entity: *const ClEntityS) -> bool {
+    if !WANTED.load(Ordering::Relaxed) {
+        return false;
+    }
+    // Safety: the caller's.
+    let Some(entity) = (unsafe { entity.as_ref() }) else {
+        return false;
+    };
+    let theirs =
+        entity.player != 0 && crate::spectator_target::in_eye_target() == Some(entity.index);
+    if theirs {
+        LET_THROUGH.store(entity.index, Ordering::Relaxed);
+    }
+    theirs
+}
+
+/// The player who recorded the POV demo playing as HLTV, as its file says.
+/// The first ask has it read.
+fn recorder() -> Option<i32> {
+    if crate::forcehltv_now::loaded_forced() != Some(true) {
+        return None;
+    }
+    match crate::lookahead::recording()? {
+        crate::lookahead::Recording::Pov { recorder } => Some(recorder),
+        crate::lookahead::Recording::Spectator => None,
+    }
+}
+
+/// A sound the server started on `entity`.
+pub fn on_server_sound(entity: i32, sample: &[u8]) {
+    if on() && sample.ends_with(PICKUP_SAMPLE) {
+        with_state(|state| {
+            state.recorder = recorder();
+            state.ride.note_pickup(entity);
+        });
+    } else if on() && sample.ends_with(THROW_SAMPLE) {
+        with_state(|state| state.ride.note_throw(entity));
+    }
+}
+
+/// A sound one of the game's events plays for `entity` at a place: the blast,
+/// when it is an explosion's.
+///
+/// # Safety
+///
+/// `origin` is null or three floats.
+pub unsafe fn on_event_sound(entity: i32, sample: &[u8], origin: *const f32) {
+    let blast = || {
+        sample
+            .windows(BLAST_SAMPLE.len())
+            .any(|part| part == BLAST_SAMPLE)
+    };
+    if !on() || origin.is_null() || !blast() {
+        return;
+    }
+    // Safety: the caller's.
+    let at = unsafe { [*origin, *origin.add(1), *origin.add(2)] };
+    with_state(|state| state.ride.note_blast(entity, at));
+}
+
+/// Whether [`leaves_out_part`] has anything to say this frame.
+#[inline]
+pub fn leaves_any_out() -> bool {
+    away() || HIDE_AGAIN.load(Ordering::Relaxed) >= 0
+}
+
+/// A part of a model the renderer is about to draw: whether it stays
+/// undrawn, as the grenade's holder does. Call it only while
+/// [`leaves_any_out`].
+///
+/// # Safety
+///
+/// As [`hand::part_drawn`].
+pub unsafe fn leaves_out_part(entity: *const ClEntityS, header: *const u8) -> bool {
+    // Safety: the caller's.
+    let Some(index) = (unsafe { entity.as_ref() }).map(|entity| entity.index) else {
+        return false;
+    };
+    let (inside, hide_again) = (
+        INSIDE.load(Ordering::Relaxed),
+        HIDE_AGAIN.load(Ordering::Relaxed),
+    );
+    if left_out(index, away(), inside, hide_again) {
+        return true;
+    }
+    let Some(studio) = engine::engine_studio().filter(|_| away()) else {
+        return false;
+    };
+    // Safety: the caller's.
+    with_state(|state| unsafe { hand::part_drawn(studio, entity, header, &mut state.hand) })
+        .unwrap_or(false)
+}
+
+/// Runs after `client.dll`'s own `V_CalcRefdef` and everything else that
+/// moves the camera, before the frame's position is recorded.
+///
+/// # Safety
+///
+/// On the engine's thread; `pparams` is the engine's `ref_params_s` for this
+/// view, valid for the call, or null.
+pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool) {
+    if !main_view {
+        return;
+    }
+    // Safety: the caller's.
+    let Some(params) = (unsafe { pparams.as_mut() }) else {
+        return;
+    };
+    let view = with_state(|state| {
+        let ride = state.frame();
+        state.grenades.clear();
+        state.people.clear();
+        let zoom_back = hltv_fov::hold_zooms(ride.is_some());
+        let view = state.handover.next(ride, zoom_back);
+        WANTED.store(state.handover.wanted(), Ordering::Relaxed);
+        if ride.is_some() || view.is_none() {
+            INSIDE.store(state.ride.rides().unwrap_or(-1), Ordering::Relaxed);
+            hand::follow(state.ride.holder());
+        }
+        view
+    })
+    .flatten();
+    let was_away = AWAY.swap(view.is_some(), Ordering::Relaxed);
+    let let_through = LET_THROUGH.swap(-1, Ordering::Relaxed);
+    let hide_again = if view.is_some() { -1 } else { let_through };
+    HIDE_AGAIN.store(hide_again, Ordering::Relaxed);
+
+    let play = crate::demo_locate::plays();
+    let roaming = crate::spectator_target::is_roaming();
+    if let Some((at, [pitch, yaw])) = view {
+        if !was_away && roaming {
+            with_state(|state| state.lent.keep(play, params.simorg));
+        }
+        crate::view_override::place(params, at, [pitch, yaw, 0.0]);
+        params.simorg = at;
+    } else if was_away
+        && let Some(spot) = with_state(|state| state.lent.give_back(play)).flatten()
+        && roaming
+    {
+        // The client has just worked its view out from the blast's place.
+        for (axis, spot) in spot.into_iter().enumerate() {
+            params.vieworg[axis] += spot - params.simorg[axis];
+        }
+        params.simorg = spot;
+    }
+}
+
+impl State {
+    /// This frame's view, when it is on a grenade: where, and the pitch and
+    /// yaw it looks.
+    fn frame(&mut self) -> Option<Look> {
+        self.read_value();
+        let plays = self.ask != Ask::Off && self.demo_will_do();
+        if ON.swap(plays, Ordering::Relaxed) != plays || !plays {
+            self.restart();
+            // Asked early, so the file is read before the first pickup.
+            self.recorder = if plays { recorder() } else { None };
+        }
+        if !plays {
+            // Nothing is followed meanwhile, so nothing has jumped by then.
+            self.clock = PlaybackClock::NONE;
+            return None;
+        }
+        let clock = PlaybackClock::now();
+        if let Some(why) = jumped(&self.clock, &clock) {
+            report(&format!("the next grenade again -- {why}"));
+            self.restart();
+            self.recorder = recorder();
+        } else if self.clock.of_another_clock(&clock) {
+            self.restart();
+        }
+        self.clock = clock;
+        let time = clock.seconds();
+        let whose = self.whose(time);
+        let people: Vec<Person> = self.people.iter().map(|(person, _)| *person).collect();
+        let view = self.ride.step(&Frame {
+            time,
+            whose,
+            grenades: &self.grenades,
+            people: &people,
+            recorder: self.recorder,
+            sounds_heard: crate::map_sounds::server_sounds_heard(),
+        });
+        for news in self.ride.take_news() {
+            tell(&news);
+        }
+        match view? {
+            View::At(at, looking) => {
+                self.held = None;
+                Some((at, looking))
+            }
+            View::InHand(by) => Some(self.in_hand(by, time)),
+        }
+    }
+
+    /// Reads the cvar's text, and starts over when it changed.
+    fn read_value(&mut self) {
+        let cvar = CVAR.ptr();
+        // Safety: a registered cvar lives until the client shuts down, when
+        // `ptr` is null; its string is the engine's NUL-terminated copy.
+        let text = unsafe {
+            match cvar.as_ref() {
+                Some(cvar) if !cvar.string.is_null() => CStr::from_ptr(cvar.string).to_bytes(),
+                _ => b"0",
+            }
+        };
+        if text == self.text {
+            return;
+        }
+        self.text = text.to_vec();
+        self.ask = whose::parse(&String::from_utf8_lossy(text));
+        if let Ask::BareNumber(number) = &self.ask {
+            say(&bare_number_line(number));
+            self.ask = Ask::Off;
+        }
+        self.restart();
+        self.told_play = None;
+        self.told_fit = None;
+    }
+
+    /// Whether the playing demo is one this works in; says so once when it
+    /// isn't.
+    fn demo_will_do(&mut self) -> bool {
+        if engine::spectating_a_demo() {
+            return true;
+        }
+        let play = crate::demo_locate::plays();
+        if engine::playing_demo() && self.told_play != Some(play) {
+            self.told_play = Some(play);
+            say(POV_LINE);
+        }
+        false
+    }
+
+    fn whose(&mut self, time: f64) -> Whose {
+        match &self.ask {
+            Ask::Anyone => Whose::Anyone,
+            Ask::Watched => Whose::Player(crate::spectator_target::watched()),
+            Ask::Number(number) => Whose::Player(Some(*number)),
+            Ask::Name(name) => {
+                let (at, found) = self.named;
+                if !self.ride.waits() || (0.0..NAME_SECONDS).contains(&(time - at)) {
+                    return Whose::Player(found);
+                }
+                let players = players();
+                if found.is_some_and(|number| whose::still_fits(&players, name, number)) {
+                    self.named.0 = time;
+                } else {
+                    let fit = whose::fit(&players, name);
+                    if self.told_fit.as_ref() != Some(&fit) {
+                        say(&fit_line(name, &fit));
+                    }
+                    let one = match fit {
+                        Fit::One(number) => Some(number),
+                        Fit::Nobody | Fit::Several(_) => None,
+                    };
+                    self.told_fit = Some(fit);
+                    self.named = (time, one);
+                }
+                Whose::Player(self.named.1)
+            }
+            Ask::Off | Ask::BareNumber(_) => Whose::Player(None),
+        }
+    }
+
+    /// The view while `by` holds the grenade.
+    fn in_hand(&mut self, by: i32, time: f64) -> Look {
+        let since = match self.held {
+            Some((who, since)) if who == by => since,
+            _ => {
+                self.held = Some((by, time));
+                self.hand = Hand::NONE;
+                time
+            }
+        };
+        // Once they no longer have it, or with no place for them, the view
+        // waits where it was.
+        let holder = self.people.iter().find(|(p, _)| p.index == by);
+        if let Some((person, eyes)) = holder.filter(|(p, _)| p.holds_grenade)
+            && let Some(origin) = person.origin
+        {
+            let place = self
+                .hand
+                .place(by, origin, person.looking[1])
+                .or_else(|| (time - since > HAND_SECONDS).then_some(*eyes));
+            if let Some(at) = place {
+                self.ride.held_at(at, person.looking);
+            }
+        }
+        self.ride.last()
+    }
+}
+
+/// Every player's number and the name on the scoreboard.
+fn players() -> Vec<(i32, String)> {
+    (1..=32)
+        .filter_map(|number| Some((number, name_of(number)?)))
+        .collect()
+}
+
+fn name_of(number: i32) -> Option<String> {
+    let name = crate::player_names::shown_name(engine::engfuncs()?, number)?;
+    Some(name.to_string_lossy().into_owned())
+}
+
+/// `m00cat (player 13)`, for the lines below.
+fn called(number: i32) -> String {
+    match name_of(number) {
+        Some(name) => format!("{name} (player {number})"),
+        None => format!("player {number}"),
+    }
+}
+
+const POV_LINE: &str = "works in HLTV demos. This is a player's own recording: type dem_forcehltv 1 and load it again to use it here";
+
+fn bare_number_line(number: &str) -> String {
+    format!(
+        "for a player's number put # in front, like #{number} (ds_hud_deathmsg players lists them)"
+    )
+}
+
+fn fit_line(wanted: &str, fit: &Fit) -> String {
+    match fit {
+        Fit::One(number) => format!("waiting for {}'s next grenade", called(*number)),
+        Fit::Nobody => format!("nobody called \"{wanted}\" is in this demo yet"),
+        Fit::Several(numbers) => {
+            let names: Vec<String> = numbers.iter().map(|n| called(*n)).collect();
+            format!(
+                "\"{wanted}\" fits {}; type more of the name",
+                names.join(", ")
+            )
+        }
+    }
+}
+
+/// What the console hears of `news`: only of a demo that can't say what
+/// became of the grenade. An HLTV demo can leave one out too
+/// (`docs/goldsrc_projectile_kills.md`).
+fn console_line(news: &News) -> Option<String> {
+    match news {
+        News::Lost { .. } => Some(
+            "the demo has no blast for this grenade, so the view stays where it was last seen".into(),
+        ),
+        News::EndedUnseen { .. } => Some(
+            "the demo doesn't show what became of this grenade after it was picked up, so the view stays here"
+                .into(),
+        ),
+        News::Taken { .. }
+        | News::PickedUp { .. }
+        | News::ThrownAgain { .. }
+        | News::WentOff { .. } => None,
+    }
+}
+
+/// A line in the console, and in the log.
+fn say(line: &str) {
+    console_print(&format!("{NAME}: {line}\n"));
+    report(line);
+}
+
+/// Logs what happened to the grenade, and says what [`console_line`] has.
+/// Its times count from when the view took it: its first throw, unless it was
+/// already out.
+fn tell(news: &News) {
+    match news {
+        News::Taken { index, owner } => {
+            report(&format!("on {}'s grenade, entity {index}", called(*owner)))
+        }
+        News::PickedUp { by, age } => report(&format!("{age:.2} s: picked up by {}", called(*by))),
+        News::ThrownAgain { index, by, age } => report(&format!(
+            "{age:.2} s: thrown again by {}, entity {index}",
+            called(*by)
+        )),
+        News::WentOff { age, heard: true } => report(&format!("{age:.2} s: went off")),
+        News::WentOff { age, heard: false } => report(&format!(
+            "{age:.2} s: gone as its fuse ran out, no blast in the demo"
+        )),
+        News::EndedUnseen { age } => report(&format!("{age:.2} s: never thrown again")),
+        News::Lost { age } => report(&format!("{age:.2} s: gone, no blast and no pickup")),
+    }
+    if let Some(line) = console_line(news) {
+        say(&line);
+    }
+}
+
+/// One line for `ds_debug_status`, while the setting is on.
+pub fn status_line() -> Option<String> {
+    with_state(|state| {
+        if state.ask == Ask::Off {
+            return None;
+        }
+        let now = match (state.ride.rides(), state.ride.holder()) {
+            _ if !on() => "no HLTV demo is playing".to_string(),
+            (Some(index), _) => format!("on grenade {index}"),
+            (None, Some(by)) => format!("on the grenade {} holds", called(by)),
+            (None, None) if away() => "where the last one ended".to_string(),
+            (None, None) => "waiting for a grenade".to_string(),
+        };
+        Some(format!(
+            "grenade camera: {NAME} = {} -- {now}",
+            String::from_utf8_lossy(&state.text)
+        ))
+    })
+    .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lines_say_what_to_do() {
+        assert!(bare_number_line("5").contains("#5"));
+        assert!(fit_line("x", &Fit::Nobody).contains("\"x\""));
+        let several = fit_line("dice", &Fit::Several(vec![3, 5]));
+        assert!(several.contains("player 3, player 5"), "{several}");
+    }
+
+    #[test]
+    fn the_console_hears_of_a_grenade_the_demo_loses_and_of_no_other() {
+        assert!(console_line(&News::Lost { age: 5.9 }).is_some());
+        assert!(console_line(&News::EndedUnseen { age: 5.9 }).is_some());
+        for heard in [true, false] {
+            assert_eq!(console_line(&News::WentOff { age: 5.1, heard }), None);
+        }
+        assert_eq!(console_line(&News::PickedUp { by: 3, age: 0.1 }), None);
+    }
+
+    #[test]
+    fn a_stale_death_does_not_empty_the_hand() {
+        assert!(has_it(true, Some(false), Some(100)));
+        assert!(has_it(true, None, None));
+        // The table has them as dead from before the recording.
+        assert!(has_it(true, Some(true), Some(100)));
+        assert!(!has_it(true, Some(true), Some(0)));
+        assert!(!has_it(true, Some(true), Some(1)), "a body");
+        assert!(!has_it(false, Some(false), Some(100)));
+    }
+}

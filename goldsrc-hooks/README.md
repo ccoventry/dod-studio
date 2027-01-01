@@ -145,6 +145,12 @@ is the complete list):
   which `V_CalcRefdef` never reaches for a spectator. A movie wants it, a
   shoutcast does not, so it is not part of `spec_match_pov`. See
   `docs/goldsrc_spectator_camera.md`.
+- **Grenade camera** (`ds_spec_grenade_cam`): the view rides a thrown
+  grenade from its first throw to its blast, through every hand that picks it
+  up on the way. `1` the watched player's next one, `2` anyone's, or a
+  player's name or `#number`. No code patch of its own: it uses `map_sounds`'
+  hook on the server's sounds and `studio_draw`'s on the model parts. See
+  `docs/goldsrc_spectator_camera.md`.
 - **Model flicker fix** (`ds_player_fix_model_flicker`, on by default as a
   fault fix, #2042): in
   an HLTV demo under `viewdemo` above the packet rate, the client clock steps

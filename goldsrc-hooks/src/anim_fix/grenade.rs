@@ -538,7 +538,7 @@ fn wind_up_after_catch(viewmodel_name: &str) -> f64 {
 }
 
 /// Whether a model is a grenade lying or flying in the world.
-fn is_world_grenade(model_name: &str) -> bool {
+pub(crate) fn is_world_grenade(model_name: &str) -> bool {
     matches!(
         model_stem(model_name),
         "grenade" | "stick" | "mills" | "mills2"

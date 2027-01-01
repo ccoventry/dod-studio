@@ -23,6 +23,11 @@ const COMMANDS = {
   ds_spec_skip_recorded_gun_resets: { title: "Skip the demo's gun resets", what: "With Match the player's own view on, the gun no longer snaps back to idle in the middle of a draw, shot or reload." },
   ds_spec_lock: { title: 'Stay on the player who died', what: "Keeps the camera on the player you're watching when they die. Without it, the game moves to the next player four seconds later.", note: "Studio turns this on itself when it captures an HLTV demo." },
   ds_spec_deathcam: { title: "Show the player's death cam", what: "When the player you're watching dies, shows the death cam their own recording shows, then their eyes again." },
+  ds_spec_grenade_cam: {
+    title: 'Ride a grenade', what: "Puts the view on a player's next grenade and keeps it there until it blows up, even while someone holds it.",
+    lines: ["The player you're watching", 'Anyone', 'A player, by name or part of it', 'A player, by number', 'Back to your own view'],
+    note: 'The view stays at the blast until you set 0. A POV demo needs dem_forcehltv 1, and the view waits where the demo leaves the grenade out.',
+  },
   ds_spec_target: {
     title: 'Watch a player', what: 'Puts the camera on a player by their number, 1 to 32.',
     lines: ['Watch player 5', "List every player's number, in the console"],

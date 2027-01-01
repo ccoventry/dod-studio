@@ -216,7 +216,15 @@ fn layout(anchor: (i32, i32), name: Option<(i32, i32)>, bar: Option<(i32, i32)>)
 pub(crate) unsafe fn draw(intermission: i32) {
     let show = Show::from_value(CVAR.value().unwrap_or(0.0));
     ENABLED.store(show.names || show.health, Ordering::Relaxed);
-    let added = ADDED.swap(0, Ordering::Relaxed);
+    let mut added = ADDED.swap(0, Ordering::Relaxed);
+    // `spectator_grenade` can have let the in-eye player through for a frame
+    // that turned out to be seen through their eyes.
+    if added != 0
+        && !crate::spectator_grenade::away()
+        && let Some(bit) = crate::spectator_target::in_eye_target().and_then(player_bit)
+    {
+        added &= !bit;
+    }
     let wanted = (show.names || show.health) && added != 0 && intermission == 0;
     #[cfg(target_arch = "x86")]
     if wanted {

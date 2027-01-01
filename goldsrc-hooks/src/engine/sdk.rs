@@ -664,7 +664,7 @@ impl StudioSeqDescPartial {
 }
 
 /// Partial mirror of `engine_studio_api_s` (`common/r_studioint.h`) up
-/// through `GetViewInfo` -- the functions this crate calls, in order.
+/// through `StudioGetBoneTransform` -- the functions this crate calls, in order.
 #[repr(C)]
 pub struct EngineStudioApiPartial {
     _slots_before: [*mut c_void; 3], // Mem_Calloc, Cache_Check, LoadCacheFile
@@ -677,7 +677,17 @@ pub struct EngineStudioApiPartial {
     /// `void GetViewInfo(float *origin, float *upv, float *rightv, float *vpnv)`:
     /// the frame's render origin and axes (`r_origin`, `vup`, `vright`, `vpn`).
     pub get_view_info: unsafe extern "C" fn(*mut f32, *mut f32, *mut f32, *mut f32),
+    _slots_before_bone_transform: [*mut c_void; 3], // GetChromeSprite .. GetAliasScale
+    /// Slot 16: where each bone of the model being drawn is, the engine's own
+    /// array of `MAXSTUDIOBONES` (128) three-by-four matrices.
+    pub studio_get_bone_transform: unsafe extern "C" fn() -> *const [[f32; 4]; 3],
 }
+
+const _: () = assert!(
+    std::mem::offset_of!(EngineStudioApiPartial, studio_get_bone_transform)
+        == 16 * size_of::<*mut c_void>(),
+    "StudioGetBoneTransform is slot 16 of r_studioint.h's table"
+);
 
 impl EngineStudioApiPartial {
     /// GetCurrentEntity, PlayerInfo, GetPlayerState, GetViewEntity, GetTimes,

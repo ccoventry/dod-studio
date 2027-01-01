@@ -21,6 +21,13 @@ pub struct PlaybackClock {
 }
 
 impl PlaybackClock {
+    /// Before any frame: nothing has jumped from here.
+    pub const NONE: Self = Self {
+        client: 0.0,
+        world: None,
+        play: 0,
+    };
+
     /// The clocks now. Engine thread.
     pub fn now() -> Self {
         Self {
@@ -30,6 +37,17 @@ impl PlaybackClock {
                 .map(|clock| (clock.now, f64::from(clock.time_scale))),
             play: crate::demo_locate::plays(),
         }
+    }
+
+    /// The demo's own seconds, which stand still in a pause and only step back
+    /// in a seek; without `viewdemo`'s demo player, the playback clock.
+    pub fn seconds(&self) -> f64 {
+        self.world.map_or(self.client, |(seconds, _)| seconds)
+    }
+
+    /// Whether [`Self::seconds`] of these two are of different clocks.
+    pub fn of_another_clock(&self, other: &Self) -> bool {
+        self.world.is_some() != other.world.is_some()
     }
 }
 
@@ -60,6 +78,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_seconds_are_the_demos_where_there_is_a_demo_player() {
+        let with = PlaybackClock {
+            client: 5.0,
+            world: Some((50.0, 1.0)),
+            play: 1,
+        };
+        let without = PlaybackClock {
+            world: None,
+            ..with
+        };
+        assert_eq!((with.seconds(), without.seconds()), (50.0, 5.0));
+        assert!(with.of_another_clock(&without));
+        assert!(!with.of_another_clock(&with));
+    }
+
+    #[test]
     fn a_seek_another_play_or_a_capped_frame_is_a_jump() {
         let at = |client: f64, world: f64| PlaybackClock {
             client,
@@ -67,6 +101,7 @@ mod tests {
             play: 1,
         };
         assert_eq!(jumped(&at(0.0, 0.0), &at(5.0, 50.0)), None, "first frame");
+        assert_eq!(jumped(&PlaybackClock::NONE, &at(5.0, 50.0)), None);
         assert_eq!(jumped(&at(5.0, 50.0), &at(5.01, 50.01)), None);
         assert!(
             jumped(&at(5.0, 50.0), &at(5.01, 60.0)).is_some(),

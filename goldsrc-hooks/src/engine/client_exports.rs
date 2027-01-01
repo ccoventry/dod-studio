@@ -256,8 +256,9 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 /// crawling player's held pitch for the frame (`spectator_eye`), runs
 /// `client.dll`'s own `V_CalcRefdef`, then puts a chase camera's position where the engine culls an HLTV demo's entities from
 /// (`spectator_chase_pvs`), lets the spectated view
-/// replace the camera for a dead player (`spectator_deathcam`, before the
-/// position is recorded, so the recorded view is the drawn one), adjust the
+/// replace the camera for a dead player (`spectator_deathcam`) or a thrown
+/// grenade (`spectator_grenade`), both before the position is recorded, so
+/// the recorded view is the drawn one, adjust the
 /// viewmodel it just placed (`spectator_gun`) and keep its live bob for a POV
 /// demo (`pov_live_bob`). A POV demo's crosshair takes the main view's
 /// velocity (`pov_crosshair_gap`).
@@ -287,6 +288,8 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     }
     unsafe { crate::spectator_chase_pvs::after_calc_refdef(pparams, main_view) };
     unsafe { crate::spectator_deathcam::after_calc_refdef(pparams) };
+    // Last of those that move the camera: a grenade's view wins.
+    unsafe { crate::spectator_grenade::after_calc_refdef(pparams, main_view) };
     if !pparams.is_null() {
         // Safety: the engine's ref_params_s for this view, valid for the call.
         crate::position::record(unsafe { &*pparams });
@@ -401,6 +404,12 @@ pub(super) unsafe extern "C" fn tramp_hud_add_entity(
         } else {
             crate::hide_asset::DrawnAs::Entity
         };
+        // Types 0 and 1 are ET_NORMAL and ET_PLAYER. Before the hidden
+        // models go, so a grenade is followed when its model is one of them.
+        // Safety: the engine's own `cl_entity_t` for this call.
+        if matches!(entity_type, 0 | 1) && crate::spectator_grenade::on() {
+            unsafe { crate::spectator_grenade::before_add_entity(ent as *const ClEntityS, &name) };
+        }
         if crate::hide_asset::should_hide(&name, drawn_as) {
             return 0;
         }
@@ -413,7 +422,11 @@ pub(super) unsafe extern "C" fn tramp_hud_add_entity(
         return 1;
     }
     let real: HudAddEntityFn = unsafe { std::mem::transmute(real) };
-    let drawn = unsafe { real(entity_type, ent, modelname) };
+    let mut drawn = unsafe { real(entity_type, ent, modelname) };
+    // Safety: as above.
+    if drawn == 0 && unsafe { crate::spectator_grenade::draws_anyway(ent as *const ClEntityS) } {
+        drawn = 1;
+    }
     if drawn != 0 {
         // Safety: the engine's own `cl_entity_t` for this call. The client's
         // answer counts: it drops the player an HLTV camera watches in-eye.

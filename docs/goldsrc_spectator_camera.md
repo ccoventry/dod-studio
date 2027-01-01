@@ -10,8 +10,9 @@ were `goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`.
 Another,
 `ds_spec_fix_chase_culling` (on by default, a fault fix, #2042), makes the chase cameras
 draw the players around them (#918), and `ds_spec_fix_stuck_pitch` (on by
-default, #1958, last section) keeps the in-eye view from staying level after a
-POV demo.
+default, #1958) keeps the in-eye view from staying level after a POV demo.
+`ds_spec_grenade_cam` (last section) takes the view off the players
+altogether and puts it on a thrown grenade.
 
 ---
 
@@ -932,3 +933,132 @@ was dead, killed by slot 3: with nobody in the viewer's slot
 (`wsod25_grp2_h1_warchyld`), with a player in it (`solifotw-pb2`), and switched
 in place by `ds_demo_forcehltv_now`. At `1` the in-eye pitch is the recorded one
 in all three.
+
+---
+
+## The grenade camera (part of #466)
+
+`ds_spec_grenade_cam` puts the view on a thrown grenade and keeps it there
+until it blows up. A cvar, off by default; its values are in
+`dodstudio_commands.md`. The code is `goldsrc-hooks/src/spectator_grenade.rs`
+(what the engine has each frame, and the view) and `spectator_grenade/`:
+`ride.rs` (which grenade, on plain numbers), `hand.rs` (where it is in a
+hand), `handover.rs` (when the view changes over) and `whose.rs` (whose next
+one).
+
+### One grenade is several entities
+
+A thrown grenade is an entity (`w_grenade`, `w_stick`, `w_mills`) with its
+thrower as `owner`, and it is in the demo only while it is out. A player who
+primes one rolls it out, which lights its fuse, catches it with USE and throws
+it again; anyone in reach can pick a live one up. Each pickup takes the entity
+out of the demo and the next throw is a new one. So an entity number does not
+follow a grenade: over 56 HLTV demos 82% of the throws after a pickup came
+under another number, and the rest under the same one by chance.
+
+What does follow it, over 498 demos (56 HLTV, 438 POV):
+
+- **Who picked it up.** The server plays `items/weaponpickup.wav` on them in
+  the update the grenade leaves in. In the HLTV demos they are the nearest
+  player in 99.7% of 14,157 pickups. 81 of those took someone else's.
+- **Their next grenade is that one.** The live grenade is what they hold, so
+  nothing else can be thrown first. 99.9% of the next throws in the HLTV demos
+  came with no throw sound.
+- **The fuse says it was the same one.** First throw to blast, with a pickup
+  between, is 5.15 s in the middle and 5.08 to 5.20 s for 98% of 27,996.
+  A throw with the throw sound has only just been lit, so it is never the live
+  one.
+  Only a grenade with the throw sound as it appears is known to be seen from
+  its first throw; the others were already out.
+- **The blast** is `events/effects/explosion.sc`, with the grenade's own
+  entity number and place.
+
+The probe is `analysis/examples/live_grenade_probe.rs`. It also puts the ride's
+own rules on every grenade a demo shows from its first throw: in the two
+fixtures 8 of 9 rides end at the grenade's own blast, and one with the holder
+never throwing it again.
+
+### What a demo leaves out
+
+- **The grenade itself, often for the last half second.** In the two POV demos
+  under `test-fixtures/` 6 of the 16 grenades stop being sent 0.18 to 0.54 s
+  before their blast, up to 165 units from it. Others are left out for a
+  moment and come back, 0.77 s later at most.
+- **The blast.** An HLTV demo drops many of the events the game sends (about
+  60% of the gunshots in one, `goldsrc_hltv_missing_gunshots.md`), and the
+  blast with them: of 13,250 grenades in the 56 HLTV demos 45% go just as
+  their fuse runs out (5.16 s in the middle) with no blast in the demo.
+- **The whole grenade**, in some HLTV demos (`goldsrc_projectile_kills.md`).
+
+### How a ride ends
+
+So a grenade that is gone is waited for, with the view where it was last seen,
+until its fuse is out (5.4 s after the view took it). It can come back, under
+the same number and owner. But the engine gives a number out again after half
+a second, often to the same player's next grenade: one that comes back later
+than that beside its thrower is a new one, and a blast under its number counts
+only within 400 units of where it was last seen. The ride ends with:
+
+- **The blast**: the sound of an explosion, for the grenade's own number or
+  where it was. One before a pickup was another grenade's; a gun picked up
+  beside the blast makes the pickup's sound too, so then only someone with a
+  grenade in hand has it.
+- **The fuse**: one that goes, or whose holder's hand is suddenly empty, 4.9 s
+  or more after its first throw went off. The log says the demo has no blast.
+- **Lost**: its fuse is out with no blast and no pickup.
+- **Never thrown again**: picked up, and its holder's next throw never came
+  before the fuse was out. A live grenade can't be put away, so a holder seen
+  with something else threw it where the demo doesn't show it yet, or died
+  with it: the view waits. One seen with a grenade again after 1.5 s has
+  another one. A holder is seen without one for 1.35 s at most before 99% of
+  the next throws. In a POV demo played as HLTV the client can hold a living
+  player as dead (`forcehltv_camera.rs`), so their health has to say so too.
+
+The last two say so in the console. Under `viewdemo` the times are the demo
+player's clock, which stands still in a pause; `playdemo` has none, and there
+they are the playback's.
+
+One that is already out when the setting goes on, or where a seek lands,
+counts as the next one: a seek into the middle of a flight then works, and the
+times logged count from there.
+
+### In the hand
+
+The demo says who holds it, not where. The place is read from the draw: when
+the renderer hands the engine the held grenade's model, every bone is posed,
+and the middle of the model's points is where the grenade is. That is after
+the frame's view has been worked out, so the distance from the holder is kept,
+turned with the way they face, and added to where they are on the next frame.
+Until the first draw (one frame) the view stays where the grenade was picked
+up, and with none for 0.1 s it goes to the holder's eyes. Once drawn, the last
+distance stands until the next draw: the engine skips a player outside the
+view, and this view looks away from its holder. The holder is posed but not
+drawn, as a throw swings the hand behind their head.
+
+A POV demo's file has its recorder at the map's origin, with what they hold but
+no place, and some demos leave them out altogether. Played with
+`dem_forcehltv 1` the demo player most likely puts them where the recorded view
+was (ReHLDS's does), and then their hand is followed like anyone's. If it
+didn't, the view waits where they picked the grenade up.
+
+### What it takes from the player who was watched
+
+In first person the picture has the watched player's zoom, and a sniper's
+scope with it. While the view is on a grenade every zoom is kept out of the
+client's table and put back after (`hltv_fov::hold_zooms`). Free Look flies on
+from `simorg`, which the view writes so that the right players are drawn, so
+its own spot is kept and put back too.
+
+The client picks a frame's zoom, and leaves the watched player out of it,
+before the view is worked out. So a ride shows from the second frame it has a
+place to be, and one that ends while anyone is zoomed keeps its last view for
+one frame (`spectator_grenade/handover.rs`).
+
+### HLAE
+
+HLAE reads the view after `V_CalcRefdef`, so `mirv_camexport_mode 1` saves
+this one, and its own `mirv_campath` still wins over it. HLAE can list
+entities (`mirv_showentities`: number, model, distance) and turn the view
+towards one (`mirv_entity_jump <number>`, `mirv_aim_layers` and
+`+mirv_aim`), but nothing of it moves the camera with an entity, and the number
+is another one after each pickup.

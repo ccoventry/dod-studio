@@ -1,16 +1,16 @@
 //! The engine's drawing of one part of a model (`StudioDrawPoints`), wrapped
-//! for everything that draws a model another way: x-ray's silhouettes
-//! (`spec_xray`).
+//! for everything that draws a model another way or leaves it out: x-ray's
+//! silhouettes (`spec_xray`) and the grenade camera (`spectator_grenade`).
 //!
 //! The client copies the engine's `engine_studio_api_t` and calls through the
 //! copy, so [`install`] puts ours in two of its slots before that:
 //! `StudioDrawPoints`, and `StudioSetHeader`, which says whose part comes
-//! next. With nothing using it, a part is drawn as the engine does.
+//! next. With neither feature in use, a part is drawn as the engine does.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
-use crate::engine::{ClEntityS, EngineStudioApiPartial};
+use crate::engine::{self, ClEntityS, EngineStudioApiPartial};
 
 /// The two slots in `engine_studio_api_t` (`r_studioint.h`).
 const SLOT_STUDIO_DRAW_POINTS: usize = 25;
@@ -98,6 +98,14 @@ unsafe extern "C" fn draw_points() {
     // Safety: the engine's own function, which takes no arguments.
     let real: DrawPointsFn = unsafe { std::mem::transmute(real) };
     let header = HEADER.load(Ordering::Relaxed);
+    if crate::spectator_grenade::leaves_any_out()
+        && let Some(studio) = engine::engine_studio()
+        // Safety: the entity being drawn and its model's header, both the
+        // engine's for this call.
+        && unsafe { crate::spectator_grenade::leaves_out_part(current_entity(studio), header) }
+    {
+        return;
+    }
     // Safety: on the engine's thread, inside the client's own call.
     unsafe { crate::spec_xray::draw_points(header, || real()) };
 }

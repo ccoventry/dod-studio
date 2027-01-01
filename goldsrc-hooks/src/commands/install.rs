@@ -236,6 +236,10 @@ pub fn install() {
     if let Some(deathcam) = register(crate::spectator_deathcam::NAME, "0") {
         crate::spectator_deathcam::CVAR.set(deathcam);
     }
+    // Text: 0 off, 1 or 2, or a player's name or #number.
+    if let Some(grenade) = register(crate::spectator_grenade::NAME, "0") {
+        crate::spectator_grenade::CVAR.set(grenade);
+    }
     if let Some(icons) = register(crate::overview_players::NAME, "0") {
         crate::overview_players::CVAR.set(icons);
     }

@@ -147,6 +147,9 @@ fn status_text() -> String {
     if let Some(deathcam) = crate::spectator_deathcam::status_line() {
         lines.push(deathcam);
     }
+    if let Some(grenade) = crate::spectator_grenade::status_line() {
+        lines.push(grenade);
+    }
     lines.push(crate::deathmsg::status().trim_end().to_string());
     // Always shown (#430): the one fact that decides how big HD textures can
     // get before the game runs out of memory.

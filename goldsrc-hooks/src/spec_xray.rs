@@ -166,12 +166,7 @@ unsafe fn silhouette_for(flags: i32) -> Option<Silhouette> {
     // Safety: the entity being drawn, valid for this call.
     let index = unsafe { (*ent).index };
     let team = player_info::team(base, index);
-    if !gets_silhouette(
-        index,
-        team,
-        player_info::is_dead(base, index),
-        crate::spectator_target::in_eye_target(),
-    ) {
+    if !gets_silhouette(index, team, player_info::is_dead(base, index), in_eye()) {
         return None;
     }
     let colour = team.and_then(team_colour)?;
@@ -342,6 +337,19 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
     }
 }
 
+/// The player the in-eye camera looks out of, whose own body isn't drawn:
+/// nobody while a grenade has the view (`spectator_grenade`).
+fn in_eye() -> Option<i32> {
+    looked_out_of(
+        crate::spectator_target::in_eye_target(),
+        crate::spectator_grenade::away(),
+    )
+}
+
+fn looked_out_of(in_eye: Option<i32>, view_away: bool) -> Option<i32> {
+    in_eye.filter(|_| !view_away)
+}
+
 /// Puts `dev_overview` back before the view is set up and drawn, in case the
 /// last entity added was a player [`after_add_entity`] let through.
 pub fn before_calc_refdef() {
@@ -425,6 +433,15 @@ mod tests {
             "not a player slot"
         );
         assert!(!gets_silhouette(33, allies, Some(false), None));
+    }
+
+    /// On a grenade, the player watched in first person is drawn like any
+    /// other, so they get a silhouette like any other.
+    #[test]
+    fn nobody_is_looked_out_of_while_the_view_is_on_a_grenade() {
+        assert_eq!(looked_out_of(Some(5), false), Some(5));
+        assert_eq!(looked_out_of(Some(5), true), None);
+        assert_eq!(looked_out_of(None, true), None);
     }
 
     #[test]

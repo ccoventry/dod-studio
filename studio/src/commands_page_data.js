@@ -36,6 +36,7 @@ export const COMMAND_GROUPS = [
       onOff('ds_spec_skip_recorded_gun_resets', '1', { works: 'HLTV' }),
       onOff('ds_spec_lock', '0', { works: 'HLTV' }),
       onOff('ds_spec_deathcam', '0', { works: 'HLTV' }),
+      lines('ds_spec_grenade_cam', ['ds_spec_grenade_cam 1', 'ds_spec_grenade_cam 2', 'ds_spec_grenade_cam m00cat', 'ds_spec_grenade_cam #5', 'ds_spec_grenade_cam 0'], { def: '0', works: 'HLTV' }),
       lines('ds_spec_target', ['ds_spec_target 5', 'ds_hud_deathmsg players'], { works: 'HLTV' }),
       onOff('ds_spec_hide_bars', '0', { works: 'SPEC', compare: true }),
       onOff('ds_spec_hud_below_bar', '0', { works: 'SPEC' }),
