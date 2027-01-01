@@ -168,12 +168,12 @@ test("a map whose edits can't be opened now stays closed, so a click can't repla
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
   await expect(page.locator('.toast', { hasText: "dod_test wasn't opened" })).toBeVisible();
   await expect(page.locator('#ov-building')).toBeHidden();
-  await page.locator('#ov-canvas').click({ position: { x: 200, y: 200 } });
-  await page.waitForTimeout(600); // longer than a change waits before it saves
+  await expect(page.locator('#ov-canvas')).toBeHidden();
   expect(await calls(page, 'overview_save_edits')).toHaveLength(0);
 
   await page.evaluate(() => { window.__mockInvokeHandlers.overview_load_edits = window.__loadEdits; });
   await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await expect(page.locator('#ov-canvas')).toBeVisible();
   await page.selectOption('#ov-theme', 'grey');
   await expect.poll(() => page.evaluate(() => window.__savedEdits?.dod_test?.theme)).toBe('grey');
 });
