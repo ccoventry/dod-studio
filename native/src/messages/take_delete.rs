@@ -61,6 +61,10 @@ pub fn could_not_delete(path: impl Display, err: impl Display) -> String {
     format!("Couldn't delete {path}: {err}")
 }
 
+/// Why a file or folder wasn't deleted: it can't be found, nor can its drive,
+/// so it is still there.
+pub const OUT_OF_REACH: &str = "it can't be reached (is its drive connected?)";
+
 /// The take's record couldn't be kept in app data (#1527), so its folder stays.
 pub fn could_not_keep_record(folder: impl Display, err: impl Display) -> String {
     format!(

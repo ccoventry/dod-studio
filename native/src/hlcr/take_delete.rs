@@ -27,6 +27,7 @@ use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
 use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, open_to_delete, retry_while_in_use};
+use crate::sys::file_presence::{FilePresence, FolderLook};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -448,7 +449,7 @@ pub fn delete_take_permanently(
     contents_in_delete_order(&plan.recycle)
         .and_then(|contents| {
             check_none_held(&contents)?;
-            remove_contents(&contents)
+            remove_all(&plan.recycle, &contents)
         })
         .map_err(|(path, e)| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     Ok(plan)
@@ -527,6 +528,25 @@ fn first_kept(path: &PathBuf) -> Option<Refused> {
         }
         open_to_delete(&path).err().map(|e| (path, e))
     })
+}
+
+/// Removes `contents`, what `paths` hold, for good ([`remove_contents`]). A
+/// drive that goes meanwhile leaves nothing to find at any of them, as if all
+/// had gone, so the folder above each is asked for at the end.
+fn remove_all(paths: &[PathBuf], contents: &[PathBuf]) -> Result<(), Refused> {
+    remove_contents(contents)?;
+    let mut presence = FilePresence::new();
+    let is_out_of_reach = |path: &&PathBuf| {
+        path.parent()
+            .is_some_and(|above| presence.look_at_folder(above) == FolderLook::OutOfReach)
+    };
+    match paths.iter().find(is_out_of_reach) {
+        Some(path) => Err((
+            path.clone(),
+            std::io::Error::other(crate::messages::take_delete::OUT_OF_REACH),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Removes `contents` for good, in order. Fails with the path that couldn't
