@@ -19,9 +19,9 @@
 // highlights, or none, and putting the whole file back has to bring the work
 // back too (#1972). Every later rescan looks for those again.
 
-import { UNCARRIED_REASON, followedWithoutWork, hasWork, matchByKills, workLossLines } from './split_carry.js';
+import { UNCARRIED_REASON, followedWithoutWork, hasWork, matchByKills, matchHighlights, workLossLines } from './split_carry.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
-import { hasKillClock } from './kill_clock.js';
+import { KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -33,54 +33,7 @@ function idIn(streak) {
   return `${streak.player_index}#${kills[0]?.[0] ?? streak.start_tick}#${kills.at(-1)?.[0] ?? streak.end_tick}`;
 }
 
-/** Where `from`'s kills sit in the one highlight of `fresh` that has them all at
- *  the same ticks with any others between, or null: a newer Studio can read a kill
- *  an older one missed in the middle of a life (#2273). Every tick being the same says it
- *  is the same moment, so the victims, whose names it may read now, aren't
- *  compared. */
-function withMoreBetween(from, fresh) {
-  const kills = from.kills || [];
-  const found = (fresh?.streaks || []).filter((s) => s.player_index === from.player_index).flatMap((to) => {
-    let next = 0;
-    const at = kills.map((kill) => {
-      const k = (to.kills || []).findIndex((other, i) => i >= next && other[0] === kill[0] && other[2] === kill[2]);
-      next = k < 0 ? Infinity : k + 1;
-      return k;
-    });
-    return at.length > 0 && !at.includes(-1) ? [{ to, at }] : [];
-  });
-  return found.length === 1 ? found[0] : null;
-}
-
-/** Puts those of `entries`, `{ from, reason }`, that `fresh` has at their own ticks
- *  (withMoreBetween) in `result.carried`, and returns the rest. `isOnlyApart`: only
- *  where a kill came between them, which matchByKills can't find. */
-function findByTicks(fresh, entries, taken, result, isOnlyApart) {
-  return entries.filter((entry) => {
-    const { from } = entry;
-    const found = entry.reason === UNCARRIED_REASON.TAKEN ? null : withMoreBetween(from, fresh);
-    if (!found || (isOnlyApart && found.at.every((k, i) => i === 0 || k === found.at[i - 1] + 1))) return true;
-    const { to, at } = found;
-    if (taken?.has(to)) {
-      entry.reason = UNCARRIED_REASON.TAKEN;
-      return true;
-    }
-    taken?.add(to);
-    const range = from.capturedRange;
-    const captured = range && at[range.start] !== undefined && at[range.end] !== undefined
-      ? { start: at[range.start], end: at[range.end] } : null;
-    result.carried.push({
-      from, to, piece: fresh, narrowed: false, captured, at,
-      start_index: at[from.start_index ?? 0] ?? at[0],
-      end_index: at[from.end_index ?? at.length - 1] ?? at.at(-1),
-    });
-    return false;
-  });
-}
-
-/** Finds each of `worked` in `fresh`: by its id, then by its kills, and by their
- *  ticks: first where a kill came between them, as another life can look like
- *  the old one, else for what the kills don't tell. `all` has
+/** Finds each of `worked` in `fresh`: by its id, then by its kills (matchHighlights). `all` has
  *  every highlight of the scans before, and `taken` is matchByKills'. What it
  *  found stays in `worked`'s order: of work set aside, the newest is first. */
 function findIn(all, fresh, worked, taken) {
@@ -102,19 +55,15 @@ function findIn(all, fresh, worked, taken) {
       rest.push(from);
     }
   });
-  const left = findByTicks(fresh, rest.map((from) => ({ from })), taken, result, true);
-  const isTaken = ({ reason }) => reason === UNCARRIED_REASON.TAKEN;
-  const unplaced = left.filter((entry) => !isTaken(entry)).map(({ from }) => from);
-  if (unplaced.length > 0) matchByKills(all, [fresh], unplaced, taken, result);
-  result.uncarried = [...left.filter(isTaken), ...findByTicks(fresh, result.uncarried, taken, result, false)];
+  matchHighlights(all, [fresh], rest, { taken, result });
   const place = new Map(worked.map((s, i) => [s, i]));
   result.carried.sort((a, b) => place.get(a.from) - place.get(b.from));
   return result;
 }
 
 /** Whether `fresh` is the recording `previous` listed, moved as a whole (its start
- *  cut off): two or more lives of two or more kills that fit it, on a clock that
- *  runs, say so, as matchByKills takes only matches moved by one offset. The
+ *  cut off): two or more lives of two or more kills moved by the very same time
+ *  (a cut moves every kill alike), on a clock that runs, say so. The
  *  lives with no work on them say it too, but not the ones set aside, which can
  *  be another recording's. */
 function isMovedAsAWhole(previous, fresh) {
@@ -122,7 +71,8 @@ function isMovedAsAWhole(previous, fresh) {
   const own = { streaks: previous?.streaks || [] };
   const lives = { carried: [], uncarried: [] };
   matchByKills(own, [fresh], own.streaks.filter((s) => (s.kills || []).length > 1), null, lives);
-  return lives.carried.length > 1;
+  const moved = lives.carried.map((c) => c.offset).sort((a, b) => a - b);
+  return moved.some((offset, i) => i > 0 && offset - moved[i - 1] <= KILL_TIME_TOLERANCE_SECONDS);
 }
 
 /** withinRecording for the demo's own work. Whether the file moved as a whole is

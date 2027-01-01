@@ -2,14 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Which row a demo scanned again goes to: the one it has, however its path is
 // written, and none when the user took the demo out while it was read.
-const h = vi.hoisted(() => ({ finish: null, known: null }));
+const h = vi.hoisted(() => ({ finish: null, known: null, log: [] }));
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
   scanDirectory: (_id, _paths, known) => new Promise((resolve) => { h.known = known; h.finish = resolve; }),
   cancelScan: vi.fn(),
-  logFrontendEvent: vi.fn(),
+  logFrontendEvent: (line) => h.log.push(line),
 }));
 vi.mock('./master_pane.js', () => ({ renderMasterList: vi.fn() }));
 vi.mock('./map_warnings.js', () => ({ refreshMapWarnings: vi.fn() }));
@@ -89,6 +89,7 @@ describe('a queued demo scanned again', () => {
     const again = [demo('D:\\a.dem', '1-a'), demo('D:\\b.dem', '2-b')];
     await scan(demos, ['D:\\a.dem', 'D:\\b.dem'], again, () => demos.splice(0, 1));
     expect(demos.map((d) => d.path)).toEqual(['D:\\b.dem']);
+    expect(h.log.join('\n')).toContain('2 demos read, 0 unchanged, 1 left out as removed from the queue meanwhile');
   });
 
   it('comes back for a swap, which asked for it itself', async () => {

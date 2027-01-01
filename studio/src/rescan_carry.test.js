@@ -103,6 +103,12 @@ describe('carrying work across a rescan', () => {
       const result = matchRescanHighlights({ ...demo([from]), file_key: made }, { ...demo([gained, lookalike]), file_key: now });
       expect(result.carried).toEqual([expect.objectContaining({ from, to: gained, start_index: 0, end_index: 2 })]);
     });
+    // A lone kill whose victim has another name now, in a life that gained one after it.
+    const lone = hl([[1000, 10, 'K98']], { victims: ['Player 40'], notes: 'n', source_key: KEY });
+    const longer = hl([[1000, 10, 'K98'], [1200, 12, 'BAR']], { victims: ['Andr\u{fffd}', 'z'] });
+    const unnamed = hl([[9000, 90, 'K98']], { victims: [undefined] });
+    expect(matchRescanHighlights({ ...demo([lone]), file_key: KEY }, { ...demo([longer, unnamed]), file_key: KEY }).carried)
+      .toEqual([expect.objectContaining({ from: lone, to: longer, start_index: 0, end_index: 0 })]);
     // Set aside with the demo, it comes back to its own life too.
     const aside = hl([[1000, 10, 'K98'], [1300, 13, 'K98']], { victims: ['x', 'y'], curation: 'Keep', source_key: KEY });
     expect(matchRescanHighlights({ ...demo([]), setAside: [aside] }, { ...demo([gained, lookalike]), file_key: KEY }).carried.map((c) => c.to)).toEqual([gained]);
@@ -138,6 +144,11 @@ describe('carrying work across a rescan', () => {
     // Nor do lives that each moved by something else, or a clock that stands still.
     const apart = cut.map((s, i) => hl(s.kills.map(([tick, secs, weapon]) => [tick, secs + i * 200, weapon])));
     expect(carried(worked(), apart)).toBe(0);
+    // A cut moves every kill alike: two lives of another recording that fit within a
+    // second of each other don't.
+    const nameless = (streaks) => streaks.map((s) => ({ ...s, victims: undefined }));
+    const near = cut.map((s, i) => hl(s.kills.map(([tick, secs, weapon]) => [tick, secs + i * 0.4, weapon])));
+    expect(carried(nameless(worked()), nameless(near))).toBe(0);
     const still = (streaks) => streaks.map((s, i) => ({ ...s, kills: s.kills.map(([tick, , weapon]) => [tick, 5, `${weapon} ${i}`]) }));
     expect(carried(still(worked()), still(cut))).toBe(0);
   });

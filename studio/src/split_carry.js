@@ -27,6 +27,7 @@ import { noteCapturedRange } from './captured_range.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
+import { KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
 import { clockRound } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
@@ -211,13 +212,13 @@ export function matchSplitHighlights(original, pieces) {
   const result = { carried: [], uncarried: [], holder: candidates[0] };
   const found = { carried: [], uncarried: [] };
   const taken = new Set();
-  matchByKills(all, candidates, own, taken, result);
-  matchByKills(all, candidates, aside, null, found);
+  matchHighlights(all, candidates, own, { taken, result, isSameMoment: isSameKillIn });
+  matchHighlights(all, candidates, aside, { taken: null, result: found, isSameMoment: isSameKillIn });
   // By the original's key, as the pieces have their own.
   const { carried, uncarried } = withinRecording(found, original.file_key);
   result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u })));
   const picked = { carried: [], uncarried: [] };
-  matchByKills(all, candidates, pick, null, picked);
+  matchHighlights(all, candidates, pick, { taken: null, result: picked, isSameMoment: isSameKillIn });
   return Object.assign(addSetAside(result, { carried, uncarried: [] }, taken), { pick: picked.carried });
 }
 
@@ -290,6 +291,73 @@ export function matchByKills(original, candidates, worked, taken, result) {
     taken?.add(range.target);
     result.carried.push({ from, to: range.target, piece: places[0].piece, offset: places[0].offset, ...range });
   });
+}
+
+/** Where `from`'s kills sit in the one highlight of `pieces` that has them all at
+ *  their own moments (`isSameMoment(kill, other, { piece, isRenamed })`, `isRenamed`:
+ *  the two name another victim), with any others between,
+ *  or null: a newer Studio can read a kill an older one missed in the middle of
+ *  a life (#2273). `isPlain` when matchByKills sees it too: none came between,
+ *  and no victim has another name now. */
+function withMoreBetween(from, pieces, isSameMoment) {
+  const kills = from.kills || [];
+  const found = pieces.flatMap((piece) => (piece.streaks || []).filter((s) => s.player_index === from.player_index).flatMap((to) => {
+    let next = 0;
+    const isRenamed = (k, i) => Boolean(from.victims?.[i] && to.victims?.[k] && from.victims[i] !== to.victims[k]);
+    const at = kills.map((kill, n) => {
+      const k = (to.kills || []).findIndex((other, i) => i >= next && other[2] === kill[2] && isSameMoment(kill, other, { piece, isRenamed: isRenamed(i, n) }));
+      next = k < 0 ? Infinity : k + 1;
+      return k;
+    });
+    if (at.length === 0 || at.includes(-1)) return [];
+    return [{ to, at, piece, isPlain: at.every((k, i) => (i === 0 || k === at[i - 1] + 1) && !isRenamed(k, i)) }];
+  }));
+  return found.length === 1 ? found[0] : null;
+}
+
+const isSameTick = (kill, other) => kill[0] === other[0];
+
+/**
+ * matchByKills, and the kills' own moments (withMoreBetween) where those say
+ * more: first for a life the kills alone can't show, as another life can look
+ * like the old one, then for what matchByKills didn't find, or not in one place
+ * alone. `taken` and `result` are matchByKills'.
+ */
+export function matchHighlights(original, candidates, worked, { taken, result, isSameMoment = isSameTick }) {
+  const look = (entries, skipsPlain) => entries.filter((entry) => {
+    const { from } = entry;
+    const found = entry.reason === UNCARRIED_REASON.TAKEN ? null : withMoreBetween(from, candidates, isSameMoment);
+    if (!found || (skipsPlain && found.isPlain)) return true;
+    const { to, at, piece } = found;
+    if (taken?.has(to)) {
+      entry.reason = UNCARRIED_REASON.TAKEN;
+      return true;
+    }
+    taken?.add(to);
+    const range = from.capturedRange;
+    const captured = range && at[range.start] !== undefined && at[range.end] !== undefined
+      ? { start: at[range.start], end: at[range.end] } : null;
+    result.carried.push({
+      from, to, piece, narrowed: false, captured, at, offset: to.kills[at[0]][1] - from.kills[0][1],
+      start_index: at[from.start_index ?? 0] ?? at[0],
+      end_index: at[from.end_index ?? at.length - 1] ?? at.at(-1),
+    });
+    return false;
+  });
+  const isTaken = ({ reason }) => reason === UNCARRIED_REASON.TAKEN;
+  const left = look(worked.map((from) => ({ from })), true);
+  const found = { carried: result.carried, uncarried: [] };
+  const unplaced = left.filter((entry) => !isTaken(entry)).map(({ from }) => from);
+  if (unplaced.length > 0) matchByKills(original, candidates, unplaced, taken, found);
+  result.uncarried.push(...left.filter(isTaken), ...look(found.uncarried, false));
+}
+
+/** Whether a kill of a split or repaired demo is the original's: at its tick, or,
+ *  as Repair can move the ticks and keeps the times, at its time on a clock that
+ *  runs. A different victim is a different kill. */
+function isSameKillIn([tick, secs], [otherTick, otherSecs], { piece, isRenamed }) {
+  if (isRenamed) return false;
+  return tick === otherTick || (Math.abs(secs - otherSecs) <= KILL_TIME_TOLERANCE_SECONDS && hasKillClock(piece));
 }
 
 /**
