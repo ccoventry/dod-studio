@@ -163,6 +163,17 @@ describe('review_event for a highlight no longer in the queue (#2252)', () => {
       expect(streak).toMatchObject({ curation: 'Keep', notes: 'typed here', start_index: 1, end_index: 1 });
     });
 
+    it('a long note goes to the game as far as it can send it back, so letters taken out there are out once', async () => {
+      const letters = Array.from({ length: 600 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('');
+      const streak = { ...streakAt(0), notes: letters };
+      const { onEvent } = await reviewing([streak]);
+      const box = startHighlightReview.mock.calls.at(-1)[0][0].note;
+      expect(box).toBe(letters.slice(0, 500));
+      onEvent({ payload: { kind: 'started', count: 1 } });
+      onEvent(answer(streak, { note: box.slice(5) }));
+      expect(streak.notes).toBe(letters.slice(5));
+    });
+
     it('a Kill Range and note put back here to what the review was sent stay', async () => {
       const streak = { ...streakAt(0), notes: 'old' };
       const { onEvent } = await reviewing([streak]);

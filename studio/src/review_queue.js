@@ -286,6 +286,10 @@ function asGameNote(note) {
   return [...line].slice(0, GAME_NOTE_MAX).join('').trim();
 }
 
+/** `highlights` as the game gets them: a note is cut to what the game can send back. Its box
+ *  would show all of it, and what was typed or taken out past that would be lost there. */
+export const forGame = (highlights) => highlights.map((h) => ({ ...h, note: asGameNote(h.note) }));
+
 /** What of `note` the game never had: all past the characters it keeps. */
 function pastGameNote(note) {
   return [...String(note || '').replace(/^[\s\p{Cc}]+/u, '')].slice(GAME_NOTE_MAX).join('');

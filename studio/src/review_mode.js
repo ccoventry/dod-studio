@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { reviewHookDllRefusal } from './hook_dll_check.js';
-import { buildReviewQueue, countForReview, heldByGame, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS, REVIEW_ORDER } from './review_queue.js';
+import { buildReviewQueue, countForReview, forGame, heldByGame, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS, REVIEW_ORDER } from './review_queue.js';
 import { keepHeld, readHeld } from './review_held_store.js';
 import { likelyTicks } from './review_settings.js';
 import { tickedKinds } from './likely_keeps.js';
@@ -355,7 +355,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       keepHeld(holds);
       let started;
       try {
-        started = await startHighlightReview(highlights, gap, startFrom, id);
+        started = await startHighlightReview(forGame(highlights), gap, startFrom, id);
       } catch (err) {
         keepHeld(held);
         throw err;
