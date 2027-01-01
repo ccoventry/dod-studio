@@ -855,7 +855,7 @@ fn update_file(
     let Some((target, mut meta)) = history_file(take_folder, dirs) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "the take's dodstudio_take.json is unreadable or from a newer build; left as it is",
+            "the take's dodstudio_take.json, or the record Studio kept of it, is unreadable or from a newer build; left as it is",
         ));
     };
     meta.format = FORMAT;

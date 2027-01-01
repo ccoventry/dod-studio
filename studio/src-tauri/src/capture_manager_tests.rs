@@ -211,8 +211,6 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
     assert_eq!(kept.renders, vec![attempt]);
 }
 
-/// The plan a block was built with is written beside its take (#1084),
-/// where the take checks read it back.
 #[test]
 fn a_clip_never_captured_is_not_rendered_by_the_destinations_file() {
     use native::hlcr::take_meta::{self, SessionMeta};
@@ -236,6 +234,8 @@ fn a_clip_never_captured_is_not_rendered_by_the_destinations_file() {
     assert!(!verified[0].captured && !verified[0].rendered);
 }
 
+/// The plan a block was built with is written beside its take (#1084),
+/// where the take checks read it back.
 #[test]
 fn a_blocks_plan_is_recorded_beside_its_take() {
     use native::hlcr::take_meta;

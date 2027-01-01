@@ -72,10 +72,12 @@ export function capturedAtOf(takeIndex, takeKey) {
 }
 
 /**
- * When the session that captured `takeKey` began, which no render of the take can be
- * older than; undefined when neither its folder nor its key says. The name holds the
- * PC's local time, and reads as later than it was on one that has gone west since:
- * never after the time noted as the take was checked, then.
+ * When the session that captured `takeKey` began, which no render of the
+ * take can be older than; undefined when neither its folder nor its key says.
+ * The name holds the PC's local time, and reads as later than it was on one
+ * that has gone west since: never after the time noted as the take was
+ * checked, then. A render from before that, or any early one of a take with
+ * no noted time, can then be left out, and its clip stays Captured.
  */
 export function sessionBeganAt(takeIndex, takeKey) {
   const record = captureOf(takeIndex, takeKey);

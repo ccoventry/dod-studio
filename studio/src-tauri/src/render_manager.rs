@@ -184,7 +184,8 @@ pub struct HistoryEntry {
     may_be_its_render: bool,
 }
 
-/// The render history of a take, or of the takes in a block folder. `cloud` is the caller's one check for all its takes.
+/// The render history of a take, or of the takes in a block folder. `cloud` is
+/// the caller's one check for all its takes.
 pub(crate) fn history_for(take_folder: &str, cloud: &mut CloudCheck) -> Vec<HistoryEntry> {
     let take_folder = std::path::Path::new(take_folder);
     let attempts = native::hlcr::take_meta::read_history(take_folder);

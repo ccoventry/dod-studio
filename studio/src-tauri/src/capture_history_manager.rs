@@ -128,6 +128,7 @@ mod tests {
         assert!(!state.exists);
         assert_eq!(state.renders.len(), 1);
     }
+
     /// A project knows a clip by its block folder, and the game puts the
     /// frames in a `take0000` below it: those date the clip, so another
     /// take's render in its file isn't taken for its own (#2365).

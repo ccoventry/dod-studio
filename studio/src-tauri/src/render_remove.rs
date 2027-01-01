@@ -1,8 +1,8 @@
 // studio/src-tauri/src/render_remove.rs
 //
 // Taking rows out of the render list: the Remove commands' own rows, those of
-// a take that is deleted, and the counting every removal shares. A child module of `render_manager`, which
-// owns the job list.
+// a take that is deleted, and the counting every removal shares. A child
+// module of `render_manager`, which owns the job list.
 
 use super::{RenderJobRuntime, RenderManager};
 use lock_recover::lock_or_recover;
