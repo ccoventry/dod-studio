@@ -7,7 +7,7 @@
 //! ground crouch coming, or off POV's curve with one coming, going by a read
 //! of each flip that knows what comes after it ([`settles_into_a_crouch`]).
 //! How the replay works and what it found are in
-//! `docs/goldsrc_spectator_camera.md` ("Measuring the reach rule").
+//! `docs/goldsrc_spectator_camera.md` ("Measuring it").
 //!
 //!     cargo test --release -p goldsrc-hooks --lib crouch_replay -- --ignored --nocapture
 //!
@@ -15,14 +15,17 @@
 //! re-measures the survey behind [`CROUCH_MOTION_LIMIT`].
 //!
 //! Demos come from `DOD_ANALYSIS_DEMOS` (one or more folders, `;`-separated),
-//! else the PRE and POST installs' `dod` folders. Each of [`DEMOS`] found in
-//! one of them is read; the test fails when none is.
+//! else the PRE and POST installs' `dod` folders. Each of [`DEMOS`] and
+//! [`FIXTURES`] found in one of them is read; the test fails when none is.
+//! [`the_fixture_demos_players_keep_the_step_out_of_the_camera`] is a short
+//! run over the tracked ones that needs no installs.
 
+use super::tests::pushed;
 use super::*;
 use dem::open_demo_from_bytes;
 use dem::types::{Delta, EngineMessage, FrameData, MessageData, NetMessage};
-use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// The survey's 13 HLTV demos: 157 player-halves of 97 player names.
 const DEMOS: [&str; 13] = [
@@ -41,6 +44,10 @@ const DEMOS: [&str; 13] = [
     "philan_day1_hltv-draft-forgotten_vs_lanballers_rr2_half1.dem",
 ];
 
+/// The tracked demos in `test-fixtures/`: POV recordings, for the other
+/// players in them.
+const FIXTURES: [&str; 2] = ["ci_fixture.dem", "dodstudio_benchmark_anzio.dem"];
+
 /// Frames whose `shown` is further than this from the reference are bad.
 const BAD_UNITS: f32 = 2.0;
 
@@ -48,19 +55,28 @@ const BAD_UNITS: f32 = 2.0;
 #[derive(Clone, Copy, Debug)]
 struct Snap {
     t: f32,
+    /// `origin[0]` and `origin[1]`.
+    across: [f32; 2],
     z: f32,
     small: bool,
+    /// Its history entry's time (`curstate.animtime`), on the same clock.
+    entry_at: f32,
 }
 
 /// One replay setting: the frame rate, the chance of a hitch on each frame
-/// and its length, how late after its `msg_time` a snapshot is seen, and
-/// `ex_interp`.
+/// and its length, how late after its `msg_time` a snapshot is seen,
+/// `ex_interp`, and how far the engine's own timing is from what the ease
+/// takes it to be.
+#[derive(Debug)]
 struct Setting {
     fps: f32,
     hitch_chance: f32,
     hitch: (f32, f32),
     late: f32,
     interp: f32,
+    /// The engine draws this much after the clock less `ex_interp`: up to a
+    /// snapshot either way in game (`prone_pitch`).
+    draws_off: f32,
 }
 
 const fn setting(fps: f32, hitch_chance: f32, late: f32, interp: f32) -> Setting {
@@ -70,10 +86,18 @@ const fn setting(fps: f32, hitch_chance: f32, late: f32, interp: f32) -> Setting
         hitch: (0.03, 0.15),
         late,
         interp,
+        draws_off: 0.0,
     }
 }
 
-const SETTINGS: [Setting; 12] = [
+const fn drawing_off(draws_off: f32, setting: Setting) -> Setting {
+    Setting {
+        draws_off,
+        ..setting
+    }
+}
+
+const SETTINGS: [Setting; 16] = [
     setting(20.0, 0.0, 0.0, 0.1),
     setting(20.0, 0.0, 0.02, 0.1),
     setting(30.0, 0.0, 0.02, 0.1),
@@ -86,6 +110,10 @@ const SETTINGS: [Setting; 12] = [
     setting(20.0, 0.0, 0.02, 0.05),
     setting(60.0, 0.02, 0.02, 0.05),
     setting(144.0, 0.0, 0.02, 0.05),
+    drawing_off(-0.03, setting(144.0, 0.0, 0.02, 0.1)),
+    drawing_off(-0.015, setting(144.0, 0.0, 0.02, 0.1)),
+    drawing_off(0.015, setting(144.0, 0.0, 0.02, 0.1)),
+    drawing_off(0.03, setting(144.0, 0.0, 0.02, 0.1)),
 ];
 
 fn demo_folders() -> Vec<PathBuf> {
@@ -124,7 +152,7 @@ fn raw(delta: &Delta, name: &str) -> Option<u32> {
 fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
     let demo = open_demo_from_bytes(bytes).unwrap();
     let mut names: HashMap<u16, String> = HashMap::new();
-    let mut state: HashMap<u16, (f32, bool)> = HashMap::new();
+    let mut state: HashMap<u16, ([f32; 3], bool, f32)> = HashMap::new();
     let mut streams: HashMap<u16, Vec<Snap>> = HashMap::new();
     let mut svc: Option<(f32, f32)> = None;
     let mut last_frame_time = f32::NEG_INFINITY;
@@ -153,12 +181,23 @@ fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
                     if !(1..=32).contains(&entity) {
                         return;
                     }
-                    let s = state.entry(entity).or_insert((0.0, false));
-                    if let Some(v) = raw(d, "origin[2]") {
-                        s.0 = f32::from_bits(v);
+                    let s = state.entry(entity).or_insert(([0.0; 3], false, 0.0));
+                    for (axis, name) in ["origin[0]", "origin[1]", "origin[2]"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if let Some(v) = raw(d, name) {
+                            s.0[axis] = f32::from_bits(v);
+                        }
                     }
                     if let Some(v) = raw(d, "usehull") {
                         s.1 = v == 1;
+                    }
+                    // Sent as hundredths of a second before the packet's own
+                    // `svc_time`, cut to one.
+                    if let (Some(v), Some((server, _))) = (raw(d, "animtime"), svc) {
+                        let hundredths = (server * 100.0).floor() - f32::from_bits(v);
+                        s.2 = hundredths / 100.0;
                     }
                     let Some(t) = clock else {
                         return;
@@ -167,8 +206,10 @@ fn player_streams(bytes: &[u8]) -> Vec<(String, Vec<Snap>)> {
                     if stream.last().is_none_or(|last| t > last.t) {
                         stream.push(Snap {
                             t,
-                            z: s.0,
+                            across: [s.0[0], s.0[1]],
+                            z: s.0[2],
                             small: s.1,
+                            entry_at: s.2,
                         });
                     }
                 };
@@ -220,6 +261,21 @@ impl Snap {
             small_hull: self.small,
         }
     }
+
+    fn origin(self) -> [f32; 3] {
+        [self.across[0], self.across[1], self.z]
+    }
+
+    /// As the hook reads it.
+    fn seen(self) -> Seen {
+        Seen {
+            snapshot: self.snapshot(),
+            entry: Entry {
+                time: self.entry_at,
+                origin: self.origin(),
+            },
+        }
+    }
 }
 
 /// The ease's ground test ([`is_ground_flip`]), on snapshot `k` against the
@@ -229,61 +285,83 @@ fn ground_flip_at(s: &[Snap], k: usize) -> bool {
     is_ground_flip(older, s[k - 1].snapshot(), s[k].snapshot())
 }
 
-/// What `shown` is with the render time known: a ground step from snapshot
-/// `a` to `b` shows `(r - a) / (b - a)` of itself at render time `r`.
-struct Reference {
-    base: f32,
-    /// (start, end, into the small hull)
-    pending: VecDeque<(f32, f32, bool)>,
-    next: usize,
+/// The engine's side of a replay: the position history it draws the origin
+/// from, and how much of the hull's step each of its entries stands for.
+struct Engine<'a> {
+    snaps: &'a [Snap],
+    /// The snapshots with an entry, in the order they were pushed: one whose
+    /// animtime did not change gets none.
+    pushed: Vec<usize>,
+    /// The last flip in the air, or snapshot the ease started over at: every
+    /// entry before it stands for its hull.
+    settled: usize,
 }
 
-impl Reference {
-    fn new() -> Self {
+impl<'a> Engine<'a> {
+    fn new(snaps: &'a [Snap]) -> Self {
         Self {
-            base: 0.0,
-            pending: VecDeque::new(),
-            next: 0,
+            snaps,
+            pushed: vec![0],
+            settled: 0,
         }
     }
 
-    fn reset(&mut self, small: bool, arrived: usize) {
-        self.pending.clear();
-        self.base = if small { HULL_STEP } else { 0.0 };
-        self.next = arrived + 1;
+    /// Snapshot `k` arrives, the one after the last.
+    fn arrive(&mut self, k: usize) {
+        let s = self.snaps;
+        if self
+            .pushed
+            .last()
+            .is_none_or(|&last| s[last].entry_at != s[k].entry_at)
+        {
+            self.pushed.push(k);
+        }
+        if s[k].small != s[k - 1].small && !ground_flip_at(s, k) {
+            self.settled = k;
+        }
     }
 
-    fn shown(&mut self, s: &[Snap], arrived: usize, r: f32) -> f32 {
-        while self.next <= arrived {
-            let k = self.next;
-            self.next += 1;
-            if k == 0 || s[k].small == s[k - 1].small {
-                continue;
-            }
-            if ground_flip_at(s, k) {
-                self.pending.push_back((s[k - 1].t, s[k].t, s[k].small));
+    /// The two snapshots drawn between at render time `r`, and how far: from
+    /// the newest back, the first entry before it and the one pushed after.
+    /// Past the newest it carries on along the last two for up to a fifth of
+    /// their gap, then holds (see the test `Sim::between`).
+    fn between(&self, r: f32) -> (usize, usize, f32) {
+        let s = self.snaps;
+        let older = self.pushed.iter().rposition(|&k| s[k].entry_at < r);
+        let (a, b, most) = match (older, self.pushed.as_slice()) {
+            (Some(i), pushed) if i + 1 < pushed.len() => (pushed[i], pushed[i + 1], 1.0),
+            (Some(_), [.., a, b]) => (*a, *b, 1.2),
+            (_, pushed) => (pushed[0], pushed[0], 0.0),
+        };
+        let span = s[b].entry_at - s[a].entry_at;
+        let along = if span > 0.0 {
+            ((r - s[a].entry_at) / span).clamp(0.0, most)
+        } else {
+            1.0
+        };
+        (a, b, along)
+    }
+
+    fn origin(&self, (a, b, along): (usize, usize, f32)) -> [f32; 3] {
+        let (from, to) = (self.snaps[a].origin(), self.snaps[b].origin());
+        std::array::from_fn(|k| from[k] + (to[k] - from[k]) * along)
+    }
+
+    /// How much of the step that origin has in it.
+    fn shown(&self, (a, b, along): (usize, usize, f32)) -> f32 {
+        let step = |k: usize| {
+            if self.snaps[k.max(self.settled)].small {
+                HULL_STEP
             } else {
-                self.pending.clear();
-                self.base = if s[k].small { HULL_STEP } else { 0.0 };
+                0.0
             }
-        }
-        while let Some(&(a, b, small)) = self.pending.front() {
-            if r >= b {
-                self.base = if small { HULL_STEP } else { 0.0 };
-                self.pending.pop_front();
-                continue;
-            }
-            if r <= a {
-                return self.base;
-            }
-            let f = (r - a) / (b - a);
-            return if small {
-                HULL_STEP * f
-            } else {
-                HULL_STEP * (1.0 - f)
-            };
-        }
-        self.base
+        };
+        step(a) + (step(b) - step(a)) * along.min(1.0)
+    }
+
+    fn history(&self) -> History {
+        let entries = self.pushed.iter().rev();
+        History::new(entries.map(|&k| pushed(self.snaps[k].seen().entry)))
     }
 }
 
@@ -388,7 +466,7 @@ fn upcoming_down(downs: &[f32], newest: f32, late: f32) -> Option<f64> {
 fn replay(s: &[Snap], setting: &Setting, seed: u64, look_ahead: LookAhead) -> Counts {
     let mut rng = Rng(seed | 1);
     let mut ease = CrouchEase::new();
-    let mut reference = Reference::new();
+    let mut engine = Engine::new(s);
     let flips = flips_down(s);
     // The timeline's ground crouches, read with the ease's own test, as
     // `lookahead::timeline` lists them.
@@ -405,52 +483,33 @@ fn replay(s: &[Snap], setting: &Setting, seed: u64, look_ahead: LookAhead) -> Co
     // When the newest hull flip seen arrived: the ease is still moving for a
     // moment after one, which the depth counts leave out.
     let mut last_flip = f64::NEG_INFINITY;
-    let mut lo = 0usize;
     let end = f64::from(s[s.len() - 1].t);
     let mut t = f64::from(s[0].t + setting.late);
     while t <= end {
         while arrived + 1 < s.len() && f64::from(s[arrived + 1].t + setting.late) <= t {
             arrived += 1;
+            engine.arrive(arrived);
             if s[arrived].small != s[arrived - 1].small {
                 last_flip = f64::from(s[arrived].t + setting.late);
             }
         }
-        // The drawn origin: a lerp at the render time over the snapshots
-        // seen so far; past the newest it carries on along the last two for
-        // up to a fifth of their gap, then holds (as the game's does, see
-        // the test `Sim::drawn`).
-        let r = (t - f64::from(setting.interp)) as f32;
-        lo = lo.min(arrived);
-        while lo < arrived && s[lo + 1].t <= r {
-            lo += 1;
-        }
-        let drawn_z = if lo < arrived {
-            let (a, b) = (s[lo], s[lo + 1]);
-            a.z + (b.z - a.z) * ((r - a.t) / (b.t - a.t)).clamp(0.0, 1.0)
-        } else if lo > 0 {
-            let (a, b) = (s[lo - 1], s[lo]);
-            a.z + (b.z - a.z) * ((r - a.t) / (b.t - a.t)).clamp(0.0, 1.2)
-        } else {
-            s[lo].z
-        };
-        let snapshot = |k: usize| Snapshot {
-            msg_time: s[k].t,
-            z: s[k].z,
-            small_hull: s[k].small,
-        };
+        let r = (t - f64::from(setting.interp) + f64::from(setting.draws_off)) as f32;
+        let drawn = engine.between(r);
         let frame = Frame {
             time: t,
+            interp: f64::from(setting.interp),
             target: 3,
-            drawn_z,
-            snapshot: snapshot(arrived),
-            previous: snapshot(arrived.saturating_sub(1)),
+            drawn: engine.origin(drawn),
+            newest: s[arrived].seen(),
+            previous: s[arrived.saturating_sub(1)].seen(),
+            history: engine.history(),
             upcoming_down: upcoming_down(&downs, s[arrived].t, setting.late),
         };
         if ease.starts_over(&frame) {
-            reference.reset(s[arrived].small, arrived);
+            engine.settled = arrived;
         }
         let shown = ease.eye_height(&frame) - STAND_EYE + ease.depth;
-        let truth = reference.shown(s, arrived, r);
+        let truth = engine.shown(drawn);
         counts.frames += 1;
         counts.bad += u64::from((shown - truth).abs() > BAD_UNITS);
         if look_ahead == LookAhead::On && !s[arrived].small && t - last_flip > 0.2 {
@@ -470,36 +529,65 @@ fn replay(s: &[Snap], setting: &Setting, seed: u64, look_ahead: LookAhead) -> Co
     counts
 }
 
+/// A demo's players with enough snapshots to replay.
+fn streams_of(path: &Path) -> Vec<(String, Vec<Snap>)> {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut streams = player_streams(&bytes);
+    streams.retain(|(_, s)| s.len() >= 10);
+    streams
+}
+
+fn replay_all(streams: &[(String, Vec<Snap>)], setting: &Setting, look_ahead: LookAhead) -> Counts {
+    let mut counts = Counts::default();
+    for (i, (_, s)) in streams.iter().enumerate() {
+        counts += replay(s, setting, i as u64 * 31 + 7, look_ahead);
+    }
+    counts
+}
+
+/// The players in the tracked demos, at the settings #1792 was worst at: slow
+/// frames, a short `ex_interp`, and hitches that hide snapshots.
+#[test]
+fn the_fixture_demos_players_keep_the_step_out_of_the_camera() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-fixtures");
+    let streams: Vec<_> = FIXTURES
+        .iter()
+        .flat_map(|name| streams_of(&folder.join(name)))
+        .collect();
+    assert!(streams.len() >= 15, "{} players", streams.len());
+    for (setting, most) in [
+        (setting(20.0, 0.0, 0.02, 0.1), 0),
+        (setting(60.0, 0.02, 0.02, 0.1), 0),
+        (setting(60.0, 0.02, 0.02, 0.05), 0),
+    ] {
+        let bad = replay_all(&streams, &setting, LookAhead::Off).bad;
+        assert!(bad <= most, "{setting:?}: {bad} frames off");
+    }
+}
+
 #[test]
 #[ignore = "replays the survey's HLTV demos: DOD_ANALYSIS_DEMOS or the PRE and POST installs' dod folders"]
 fn crouch_replay_over_real_hltv_demos() {
     let folders = demo_folders();
+    let find = |name: &str| folders.iter().map(|f| f.join(name)).find(|p| p.is_file());
     let mut streams = vec![];
     let mut demos = 0;
-    for name in DEMOS {
-        let Some(path) = folders.iter().map(|f| f.join(name)).find(|p| p.is_file()) else {
+    for name in DEMOS.into_iter().chain(FIXTURES) {
+        let Some(path) = find(name) else {
             println!("not found: {name}");
             continue;
         };
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         demos += 1;
-        for (player, s) in player_streams(&bytes) {
-            if s.len() >= 10 {
-                streams.push((name, player, s));
-            }
-        }
+        streams.extend(streams_of(&path));
     }
     assert!(
         demos > 0,
         "none of the survey's demos in {folders:?} (set DOD_ANALYSIS_DEMOS)"
     );
-    let mut players: Vec<&str> = streams.iter().map(|(_, p, _)| p.as_str()).collect();
+    let mut players: Vec<&str> = streams.iter().map(|(p, _)| p.as_str()).collect();
     players.sort_unstable();
     players.dedup();
-    let seconds: f32 = streams
-        .iter()
-        .map(|(_, _, s)| s[s.len() - 1].t - s[0].t)
-        .sum();
+    let seconds: f32 = streams.iter().map(|(_, s)| s[s.len() - 1].t - s[0].t).sum();
     println!(
         "{demos} demos, {} player-halves, {} player names, {:.1} hours",
         streams.len(),
@@ -507,22 +595,19 @@ fn crouch_replay_over_real_hltv_demos() {
         seconds / 3600.0
     );
     println!(
-        "fps\thitch chance\tlate (s)\tex_interp\tframes\tbad frames\
+        "fps\thitch chance\tlate (s)\tex_interp\tdraws off (s)\tframes\tbad frames\
          \twith look-ahead: bad frames\tsunk for nothing\toff POV's curve"
     );
     for setting in &SETTINGS {
-        let (mut off, mut on) = (Counts::default(), Counts::default());
-        for (i, (_, _, s)) in streams.iter().enumerate() {
-            let seed = i as u64 * 31 + 7;
-            off += replay(s, setting, seed, LookAhead::Off);
-            on += replay(s, setting, seed, LookAhead::On);
-        }
+        let off = replay_all(&streams, setting, LookAhead::Off);
+        let on = replay_all(&streams, setting, LookAhead::On);
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             setting.fps,
             setting.hitch_chance,
             setting.late,
             setting.interp,
+            setting.draws_off,
             off.frames,
             off.bad,
             on.bad,
@@ -541,13 +626,11 @@ const MOTION_SURVEY_EXTRA: [&str; 4] = [
     "philan_day3_hltv-semis-dice_vs_icyhot_armory_half1.dem",
 ];
 
-/// The origin's motion in the snapshot before snapshot `k - 1`, as
-/// [`is_ground_flip`] takes it out of the step: 0 across a gap.
+/// The motion before snapshot `k`'s flip, as [`is_ground_flip`] takes it out
+/// of the step.
 fn motion_before_flip(s: &[Snap], k: usize) -> f32 {
-    match k.checked_sub(2) {
-        Some(o) if s[k - 1].t - s[o].t <= SNAPSHOT_GAP_SECONDS => s[k - 1].z - s[o].z,
-        _ => 0.0,
-    }
+    let older = k.checked_sub(2).map(|o| s[o].snapshot());
+    motion_before(older, s[k - 1].snapshot())
 }
 
 /// [`is_ground_flip`]'s step test without the motion limit: what the ease

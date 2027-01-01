@@ -167,6 +167,12 @@ def check(path, pattern, in_eye_at, je_at, ids):
     ]
 
 
+# The hardware gate and the zoom-settled test (+0x46718): `test eax, eax;
+# jne +2; xor bl, bl; cmp edi, ebp; jne <no scope>; test bl, bl; je <no
+# scope>`. Not patched: drawn_fov.rs relies on it to hold the scope back.
+SETTLE_PATTERN = "85 C0 75 02 32 DB 3B FD ?? ?? ?? ?? ?? ?? 84 DB 0F 84"
+
+
 def check_view_operands(path):
     """The angle copy reads v_angles and the quad placement reads v_origin:
     the six absolute operands demo_scope.rs repoints. v_angles is what
@@ -192,10 +198,7 @@ def check_view_operands(path):
         problems.append(f"origin reads {[hex(a) for a in origin]}, not v_origin {v_origin:#x}")
     if angles != [v_angles, v_angles + 4, v_angles + 8]:
         problems.append(f"angle copy reads {[hex(a) for a in angles]}, not v_angles {v_angles:#x}")
-    m = re.search(r'const SETTLE_PATTERN: &str = "([^"]*)";', text)
-    if not m:
-        return [f"{path}: no SETTLE_PATTERN in {RUST}"]
-    settle_hits = [h.start() for h in compile_pattern(m.group(1)).finditer(image)]
+    settle_hits = [h.start() for h in compile_pattern(SETTLE_PATTERN).finditer(image)]
     settle = settle_hits[0] if len(settle_hits) == 1 else None
     if settle is None:
         problems.append(f"SETTLE_PATTERN matches {len(settle_hits)} times, expected 1")

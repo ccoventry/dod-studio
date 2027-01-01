@@ -202,6 +202,17 @@ pub(crate) fn step_for(raw: f32, current: f32) -> Step {
     }
 }
 
+/// How many times wider the engine draws a FOV on a view of `aspect` (width
+/// over height), in tangent terms: 1 unless `widens`
+/// (`gl_widescreen_yfov`, [`widens`]) and the view is wider than 4:3.
+pub(crate) fn widening(aspect: f32, widens: bool) -> f32 {
+    if widens && aspect > WIDEN_ABOVE {
+        aspect / WIDEN_ABOVE
+    } else {
+        1.0
+    }
+}
+
 /// The gun's projection scales `(m[0], m[5])` for a FOV of `fov` degrees,
 /// beside the view's own `(m[0], m[5])`, read as the engine reads `fov`:
 /// across the view's width, or, with `widens` (`gl_widescreen_yfov`) and a
@@ -215,10 +226,7 @@ pub(crate) fn gun_scale(fov: f32, view: (f32, f32), widens: bool) -> Option<(f32
     // width / height: m[5] = 1 / tan(half the vertical FOV), m[0] the same
     // across.
     let aspect = vy / vx;
-    let mut tan_across = (fov.to_radians() / 2.0).tan();
-    if widens && aspect > WIDEN_ABOVE {
-        tan_across *= aspect / WIDEN_ABOVE;
-    }
+    let tan_across = (fov.to_radians() / 2.0).tan() * widening(aspect, widens);
     let sx = 1.0 / tan_across;
     Some((sx, sx * aspect))
 }
@@ -230,14 +238,17 @@ fn fov_of(sx: f32) -> f32 {
 
 /// Whether the gun draws on the view's own projection this frame, as stock:
 /// while a sniper scope is zoomed in, read from the HUD's FOV (`hud_fov`)
-/// and the view's `m[0]` (`view_sx`). A HUD zoom the frame is not drawn
+/// and the view's `(m[0], m[5])`. A HUD zoom the frame is not drawn
 /// with (HLAE's `mirv_fov`) leaves the gun on its set FOV.
-pub(crate) fn follows_view(hud_fov: i32, view_sx: f32) -> bool {
-    view_sx.is_finite() && view_sx > 0.0 && crate::demo_scope::drawn_zoomed(hud_fov, 1.0 / view_sx)
+pub(crate) fn follows_view(hud_fov: i32, view: (f32, f32), widens: bool) -> bool {
+    let (sx, sy) = view;
+    sx.is_finite()
+        && sx > 0.0
+        && crate::demo_scope::drawn_zoomed(hud_fov, 1.0 / sx, widening(sy / sx, widens))
 }
 
 /// [`follows_view`] for this frame; never while the HUD's FOV is unknown.
-fn scope_zoomed(view_sx: f32) -> bool {
+fn scope_zoomed(view: (f32, f32), widens: bool) -> bool {
     let at = HUD_FOV_AT.load(Ordering::Relaxed);
     if at == 0 {
         return false;
@@ -245,7 +256,7 @@ fn scope_zoomed(view_sx: f32) -> bool {
     // Safety: `gHUD.m_iFOV`, client.dll's own int, read on the engine's
     // thread; client.dll stays loaded for the session.
     let hud_fov = unsafe { std::ptr::read_unaligned(at as *const i32) };
-    follows_view(hud_fov, view_sx)
+    follows_view(hud_fov, view, widens)
 }
 
 /// Finds `gHUD.m_iFOV` once, the first time the cvar is on.
@@ -303,7 +314,7 @@ unsafe extern "C" fn draw_view_model() {
 }
 
 /// Whether `gl_widescreen_yfov` widens the view, looking it up once.
-fn widens() -> bool {
+pub(crate) fn widens() -> bool {
     if !YFOV_LOOKED.load(Ordering::Relaxed) {
         let Some(engfuncs) = engine::engfuncs() else {
             return false;
@@ -472,7 +483,7 @@ mod gl {
                     let mut view = [0f32; 16];
                     (self.get_floatv)(GL_PROJECTION_MATRIX, view.as_mut_ptr());
                     super::LAST_VIEW_FOV.store(super::fov_of(view[0]).to_bits(), Ordering::Relaxed);
-                    let zoomed = super::scope_zoomed(view[0]);
+                    let zoomed = super::scope_zoomed((view[0], view[5]), widens);
                     super::LAST_ZOOMED.store(zoomed, Ordering::Relaxed);
                     if zoomed {
                         return None;
@@ -613,6 +624,11 @@ mod tests {
         assert!(step_for(110.0, 70.0).apply);
     }
 
+    /// The scales of a square view, which nothing widens.
+    fn square(sx: f32) -> (f32, f32) {
+        (sx, sx)
+    }
+
     /// `m[0]` for a horizontal FOV of `fov`.
     fn sx_of(fov: f32) -> f32 {
         1.0 / (fov.to_radians() / 2.0).tan()
@@ -621,30 +637,30 @@ mod tests {
     #[test]
     fn a_zoomed_scope_draws_the_gun_as_stock() {
         // The scope's 20, drawn at 20, or widened a little for 16:9.
-        assert!(follows_view(20, sx_of(20.0)));
-        assert!(follows_view(20, sx_of(26.4)));
+        assert!(follows_view(20, square(sx_of(20.0)), false));
+        assert!(follows_view(20, square(sx_of(26.4)), false));
         // A scope of another rifle's zoom.
-        assert!(follows_view(45, sx_of(45.0)));
+        assert!(follows_view(45, square(sx_of(45.0)), false));
     }
 
     #[test]
     fn unzoomed_the_gun_keeps_its_set_fov() {
         // The HUD at 90: no zoom, whatever the view.
         for view in [90.0, 106.26, 110.0, 20.0] {
-            assert!(!follows_view(90, sx_of(view)), "{view}");
+            assert!(!follows_view(90, square(sx_of(view)), false), "{view}");
         }
         // HLAE's mirv_fov holds the world at 90 while the HUD zooms: the
         // world does not zoom, so neither does the gun.
-        assert!(!follows_view(20, sx_of(90.0)));
-        assert!(!follows_view(20, sx_of(110.0)));
+        assert!(!follows_view(20, square(sx_of(90.0)), false));
+        assert!(!follows_view(20, square(sx_of(110.0)), false));
         // The HUD a frame ahead of the drawn zoom.
-        assert!(!follows_view(20, sx_of(88.0)));
+        assert!(!follows_view(20, square(sx_of(88.0)), false));
     }
 
     #[test]
     fn a_projection_that_is_not_a_perspective_is_not_a_zoom() {
         for sx in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-            assert!(!follows_view(20, sx), "{sx}");
+            assert!(!follows_view(20, square(sx), false), "{sx}");
         }
     }
 

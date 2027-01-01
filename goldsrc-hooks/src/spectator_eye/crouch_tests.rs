@@ -17,10 +17,23 @@ struct Sim {
     arrives_after: f32,
     /// `ex_interp`: the game draws the origin this far behind the clock.
     interp: f32,
+    /// How long before its `msg_time` a snapshot's entry in the engine's
+    /// position history is: 0.007 s at the median in game, up to 0.041 s.
+    entries_early: f32,
+    /// How far the engine's draw time is from the clock less `ex_interp`:
+    /// up to a snapshot either way in game (`prone_pitch`).
+    draws_off: f32,
+    /// How fast the player moves across the ground, units a second.
+    walks: f32,
 }
 
 const SNAP: f32 = 1.0 / 30.0;
 const INTERP: f32 = 0.1;
+
+/// An entry of the position history; the crouch doesn't look at its pitch.
+pub(super) fn pushed(entry: Entry) -> Pushed {
+    Pushed { entry, pitch: 0.0 }
+}
 
 impl Sim {
     fn new() -> Self {
@@ -30,6 +43,9 @@ impl Sim {
             timeline: vec![],
             arrives_after: 0.0,
             interp: INTERP,
+            entries_early: 0.0,
+            draws_off: 0.0,
+            walks: 0.0,
         }
     }
 
@@ -49,46 +65,111 @@ impl Sim {
             .unwrap_or(0)
     }
 
-    /// The game's drawn origin at `t`: lerp at `t - interp` over the
-    /// snapshots it has. Past the newest it carries on along the last two
-    /// for up to a fifth of their gap, then holds: what the per-frame traces
-    /// showed on POST and PRE at `ex_interp 0.05` (3.6 units past an 18-unit
-    /// step at most, #1793).
-    fn drawn(&self, t: f32) -> f32 {
-        let r = t - self.interp;
-        let seen = &self.snapshots[..=self.newest_seen(t)];
-        let i = seen.iter().rposition(|s| s.msg_time <= r).unwrap_or(0);
-        let (a, b, most) = match seen.get(i + 1) {
-            Some(b) => (seen[i], *b, 1.0),
-            None if i > 0 => (seen[i - 1], seen[i], 1.2),
-            None => return seen[i].z,
+    /// The two snapshots the game draws the origin between at `t`, and how
+    /// far between them: at `t - interp` over the entries it has. Past the
+    /// newest it carries on along the last two for up to a fifth of their
+    /// gap, then holds: what the per-frame traces showed on POST and PRE at
+    /// `ex_interp 0.05` (3.6 units past an 18-unit step at most, #1793).
+    fn between(&self, t: f32) -> (usize, usize, f32) {
+        let r = t - self.interp + self.draws_off;
+        let newest = self.newest_seen(t);
+        let at = |k: usize| self.snapshots[k].msg_time - self.entries_early;
+        let i = (0..newest + 1).rposition(|k| at(k) <= r).unwrap_or(0);
+        let (a, b, most) = if i < newest {
+            (i, i + 1, 1.0)
+        } else if i > 0 {
+            (i - 1, i, 1.2)
+        } else {
+            return (i, i, 0.0);
         };
-        let f = ((r - a.msg_time) / (b.msg_time - a.msg_time)).clamp(0.0, most);
-        a.z + (b.z - a.z) * f
+        (a, b, ((r - at(a)) / (at(b) - at(a))).clamp(0.0, most))
+    }
+
+    /// The game's drawn height at `t`.
+    fn drawn(&self, t: f32) -> f32 {
+        let (a, b, f) = self.between(t);
+        let (a, b) = (self.snapshots[a].z, self.snapshots[b].z);
+        a + (b - a) * f
+    }
+
+    /// The hull's step as the drawn origin has it at `t`, by the snapshots'
+    /// hulls alone: right where every flip is on the ground.
+    fn step_drawn(&self, t: f32) -> f32 {
+        let (a, b, f) = self.between(t);
+        let step = |k: usize| {
+            if self.snapshots[k].small_hull {
+                HULL_STEP
+            } else {
+                0.0
+            }
+        };
+        step(a) + (step(b) - step(a)) * f.min(1.0)
+    }
+
+    /// Snapshot `n` as the hook reads it.
+    fn seen(&self, n: usize) -> Seen {
+        let snapshot = self.snapshots[n];
+        Seen {
+            snapshot,
+            entry: Entry {
+                time: snapshot.msg_time - self.entries_early,
+                origin: [self.walks * snapshot.msg_time, 0.0, snapshot.z],
+            },
+        }
     }
 
     /// Camera height above the ground (standing origin 100 = feet 64).
     fn camera(&mut self, t: f32) -> f32 {
         let n = self.newest_seen(t);
-        let snapshot = self.snapshots[n];
-        let previous = self.snapshots[n.saturating_sub(1)];
-        let drawn_z = self.drawn(t);
+        let newest = self.seen(n);
+        let (a, b, f) = self.between(t);
+        let (a, b) = (self.seen(a).entry.origin, self.seen(b).entry.origin);
+        let drawn: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f);
         // Snapshots arrive `arrives_after` past their msg_time here.
+        let after = newest.snapshot.msg_time;
         let upcoming_down = self
             .timeline
             .iter()
             .copied()
-            .find(|f| *f > snapshot.msg_time && *f <= snapshot.msg_time + LOOK_AHEAD_SECONDS)
+            .find(|f| *f > after && *f <= after + LOOK_AHEAD_SECONDS)
             .map(|f| f64::from(f + self.arrives_after));
         let frame = Frame {
             time: f64::from(t),
+            interp: f64::from(self.interp),
             target: 3,
-            drawn_z,
-            snapshot,
-            previous,
+            drawn,
+            newest,
+            previous: self.seen(n.saturating_sub(1)),
+            history: History::new((0..=n).rev().map(|k| pushed(self.seen(k).entry))),
             upcoming_down,
         };
-        drawn_z + self.ease.eye_height(&frame) - 64.0
+        drawn[2] + self.ease.eye_height(&frame) - 64.0
+    }
+
+    /// The part of the hull's step the ease takes out of the camera at `t`.
+    fn step_shown(&mut self, t: f32) -> f32 {
+        let added = self.camera(t) - (self.drawn(t) - 64.0);
+        added - STAND_EYE + self.ease.depth
+    }
+}
+
+/// Every frame from `window.0` to `window.1` at `fps` takes out what the
+/// drawn origin has of the hull's step, give or take `within` units.
+fn assert_step_shown_as_drawn(
+    sim: &mut Sim,
+    window: (f32, f32),
+    fps: f32,
+    within: f32,
+    case: &str,
+) {
+    let mut t = window.0;
+    while t <= window.1 {
+        let (shown, drawn) = (sim.step_shown(t), sim.step_drawn(t));
+        assert!(
+            (shown - drawn).abs() <= within,
+            "{case}, {t:.3}: {shown:.2} of the step taken out, {drawn:.2} drawn"
+        );
+        t += 1.0 / fps;
     }
 }
 
@@ -124,6 +205,17 @@ fn snapshot(msg_time: f32, z: f32, small_hull: bool) -> Snapshot {
         msg_time,
         z,
         small_hull,
+    }
+}
+
+/// The same, with its history entry at its message's time.
+fn seen(msg_time: f32, z: f32, small_hull: bool) -> Seen {
+    Seen {
+        snapshot: snapshot(msg_time, z, small_hull),
+        entry: Entry {
+            time: msg_time,
+            origin: [0.0, 0.0, z],
+        },
     }
 }
 
@@ -269,6 +361,40 @@ fn at_the_slowest_snapshot_rate_surveyed_a_duck_after_a_pop_is_in_the_air() {
         Some(snapshot(1.0, 100.0, false)),
         snapshot(1.054, 114.5, false),
         snapshot(1.108, 111.5, true)
+    ));
+}
+
+#[test]
+fn a_crouch_held_for_one_snapshot_flips_on_the_ground_both_ways() {
+    let (stand, crouched) = (snapshot(1.0, 100.0, false), snapshot(1.033, 82.0, true));
+    assert!(is_ground_flip(None, stand, crouched));
+    assert!(is_ground_flip(
+        Some(stand),
+        crouched,
+        snapshot(1.066, 100.0, false)
+    ));
+}
+
+/// A crouched player standing for one snapshot, then in the small hull with
+/// no step (going prone fits, #1900): not a crouch.
+#[test]
+fn a_small_hull_with_no_step_after_a_stand_up_is_not_on_the_ground() {
+    assert!(!is_ground_flip(
+        Some(snapshot(1.0, 82.0, true)),
+        snapshot(1.033, 100.0, false),
+        snapshot(1.066, 100.0, true)
+    ));
+}
+
+#[test]
+fn a_duck_for_one_snapshot_in_the_air_is_in_the_air_both_ways() {
+    // Falling 3 units a snapshot.
+    let (stand, ducked) = (snapshot(1.0, 100.0, false), snapshot(1.033, 97.0, true));
+    assert!(!is_ground_flip(None, stand, ducked));
+    assert!(!is_ground_flip(
+        Some(stand),
+        ducked,
+        snapshot(1.066, 94.0, false)
     ));
 }
 
@@ -475,18 +601,12 @@ fn a_new_player_starts_where_the_game_has_him() {
     run(&mut sim, 0.5, 1.15, 120.0);
     let mut frame = Frame {
         time: 1.16,
+        interp: f64::from(INTERP),
         target: 7,
-        drawn_z: 82.0,
-        snapshot: Snapshot {
-            msg_time: 1.15,
-            z: 82.0,
-            small_hull: true,
-        },
-        previous: Snapshot {
-            msg_time: 1.12,
-            z: 82.0,
-            small_hull: true,
-        },
+        drawn: [0.0, 0.0, 82.0],
+        newest: seen(1.15, 82.0, true),
+        previous: seen(1.12, 82.0, true),
+        history: History::new(std::iter::empty()),
         upcoming_down: None,
     };
     assert_eq!(sim.ease.eye_height(&frame), 18.0);
@@ -984,59 +1104,41 @@ fn a_flip_seen_late_at_a_50_ms_interpolation_keeps_the_crouch_height() {
 }
 
 #[test]
-fn two_flips_in_one_frame_start_the_second_from_the_last_drawn_origin() {
-    // At a height below 0, so a `last_drawn_z` lost to `settle` (0) is far
-    // from the step's start. One frame, 0.09 s after the last, sees a crouch
-    // with no origin step (read as in the air: the ease settles) and the
-    // stand-up after it, already 4 units across.
+fn two_flips_in_one_frame_show_the_second_as_it_is_drawn() {
+    // One frame, 0.09 s after the last, sees a crouch with no origin step
+    // (read as in the air: the ease settles) and the stand-up after it,
+    // already 4 units across.
     let mut ease = CrouchEase::new();
-    let stand = |t: f32| Snapshot {
-        msg_time: t,
-        z: -400.0,
-        small_hull: false,
-    };
     let mut frame = Frame {
         time: 1.00,
+        interp: f64::from(INTERP),
         target: 3,
-        drawn_z: -400.0,
-        snapshot: stand(0.98),
-        previous: stand(0.95),
+        drawn: [0.0, 0.0, -400.0],
+        newest: seen(0.98, -400.0, false),
+        previous: seen(0.95, -400.0, false),
+        history: History::new(std::iter::empty()),
         upcoming_down: None,
     };
     assert_eq!(ease.eye_height(&frame), 22.0);
     frame.time = 1.05;
     assert_eq!(ease.eye_height(&frame), 22.0);
-    frame.previous = Snapshot {
-        msg_time: 1.02,
-        z: -400.0,
-        small_hull: true,
-    };
-    frame.snapshot = Snapshot {
-        msg_time: 1.05,
-        z: -382.0,
-        small_hull: false,
-    };
-    let mut heights = vec![];
-    let mut t = 1.14f64;
-    while t < 1.45 {
-        frame.time = t;
-        frame.drawn_z = (-400.0 + 4.0 + 140.0 * (t - 1.14) as f32).min(-382.0);
-        heights.push((t, ease.eye_height(&frame)));
-        t += 1.0 / 120.0;
+    frame.previous = seen(1.02, -400.0, true);
+    frame.newest = seen(1.05, -382.0, false);
+    for i in 0..30 {
+        frame.time = 1.127 + f64::from(i) / 120.0;
+        let along = ((frame.time as f32 - INTERP - 1.02) / 0.03).clamp(0.0, 1.2);
+        frame.drawn[2] = -400.0 + 18.0 * along;
+        let added = ease.eye_height(&frame);
+        let want = STAND_EYE + HULL_STEP * (1.0 - along.min(1.0)) - ease.depth;
+        assert!((added - want).abs() < 0.01, "{}: {added}", frame.time);
     }
-    // Read as reached, the step is crossed with the drawn origin and the
-    // camera is back at standing height 0.16 s later, not 0.35 s.
-    let (_, at) = heights.iter().find(|(t, _)| *t >= 1.30).unwrap();
-    assert!((at - 22.0).abs() < 0.01, "0.16 s after the stand-up: {at}");
 }
 
 /// `wsod25_grp1_h1_hltv`, dicE Gorilla, about 2313.6 s on the server clock:
 /// walking down a slope, a duck-tap's pop (up 17.5 in one snapshot), then the
 /// hull flips with a 1-unit drop as he ducks in the air. Before #1900 the
-/// ground test read that as a crouch's 18-unit step (#1792's case 2), and a
-/// wider reach rule than the one in `shown` showed the step before the drawn
-/// origin got there, the camera up to 18 too high. It is now left to the
-/// game, with the look-ahead and without.
+/// ground test read that as a crouch's 18-unit step (#1792's case 2). It is
+/// left to the game, with the look-ahead and without.
 #[test]
 fn a_duck_after_a_duck_taps_pop_on_a_slope_is_left_to_the_game() {
     for look_ahead in [false, true] {
@@ -1083,13 +1185,10 @@ fn duck_tap_on_a_slope() -> Sim {
 
 /// `wsod25_grp1_h1_hltv`, gskiLL motiv, 425.87-426.42 s on the server clock:
 /// a 0.1 s crouch walking up a gentle ramp. The crouched origin rises off
-/// the down step's end, so that step is never seen fully crossed and waits
-/// for its give-up. The stand-up step queued behind it must then be read
-/// from where the drawn origin was when it arrived (at its start), not from
-/// where it got to while waiting (past its start), or it waits out its own
-/// give-up too, the camera 18 above standing height 0.1 s longer.
+/// the down step's end, which it was once waited to reach: the camera stayed
+/// up to 18 above standing height for 0.35 s (#1792's case 1).
 #[test]
-fn a_short_crouch_on_a_rising_ramp_is_back_at_standing_height_when_its_first_step_is_given_up() {
+fn a_short_crouch_on_a_rising_ramp_shows_its_steps_as_they_are_drawn() {
     let mut sim = Sim::new();
     sim.arrives_after = 0.02;
     // Times from 425.8652 s.
@@ -1121,16 +1220,9 @@ fn a_short_crouch_on_a_rising_ramp_is_back_at_standing_height_when_its_first_ste
     ] {
         sim.snap(t, z, small);
     }
-    let down_arrives = 0.1546 + 0.02;
-    for (t, cam) in run(&mut sim, 0.05, 0.75, 144.0) {
-        let added = cam - (sim.drawn(t) - 64.0);
-        if t > down_arrives + STEP_GIVE_UP_SECONDS as f32 + 0.01 {
-            assert!(
-                (added - 22.0).abs() < 0.6,
-                "{:.3} s after the down flip: {added:.2} added",
-                t - down_arrives
-            );
-        }
+    for fps in [20.0, 60.0, 144.0] {
+        sim.ease = CrouchEase::new();
+        assert_step_shown_as_drawn(&mut sim, (0.05, 0.75), fps, 0.1, &format!("{fps} fps"));
     }
 }
 
@@ -1138,11 +1230,10 @@ fn a_short_crouch_on_a_rising_ramp_is_back_at_standing_height_when_its_first_ste
 /// on the server clock: a crouched fall lands at -351.84, bounces and
 /// settles at -351.19, and the stand-up's flip follows one snapshot later.
 /// On its way down to the landing the drawn origin passes -351.19, the
-/// stand-up step's start, while still in an earlier interval, and a frame
-/// there can read the step as reached early (the known bound in `shown`).
-/// This pins how far that goes: under 8 units off, for under 0.2 s.
+/// stand-up step's start, in an earlier interval: not the step (#1792's
+/// case 4).
 #[test]
-fn a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most() {
+fn a_stand_up_right_after_a_crouched_landing_shows_its_step_as_it_is_drawn() {
     const SNAPSHOTS: [(f32, f32, bool); 40] = [
         (0.7003, -328.84, true),
         (0.7087, -330.75, true),
@@ -1185,8 +1276,6 @@ fn a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most() {
         (1.1178, -327.88, false),
         (1.1263, -327.84, false),
     ];
-    // The step: from the last crouched snapshot to the first standing one.
-    let (step_start, step_end) = (0.8527f32, 0.8622f32);
     for fps in [60.0, 120.0, 144.0, 300.0] {
         for arrives_after in [0.0, 0.02] {
             for phase in 0..8 {
@@ -1195,25 +1284,173 @@ fn a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most() {
                 for (t, z, small) in SNAPSHOTS {
                     sim.snap(t, z, small);
                 }
-                let (mut worst, mut off_for) = (0.0f32, 0.0f32);
-                let mut t = 0.75 + phase as f32 * 0.002;
-                while t <= 1.12 {
-                    let added = sim.camera(t) - (sim.drawn(t) - 64.0);
-                    let shown = added - STAND_EYE + sim.ease.depth;
-                    // What the drawn origin really shows of the step.
-                    let r = t - sim.interp;
-                    let across = ((r - step_start) / (step_end - step_start)).clamp(0.0, 1.0);
-                    let error = (shown - HULL_STEP * (1.0 - across)).abs();
-                    worst = worst.max(error);
-                    if error > 2.0 {
-                        off_for += 1.0 / fps;
-                    }
-                    t += 1.0 / fps;
-                }
+                let from = 0.75 + phase as f32 * 0.002;
                 let case = format!("{fps} fps, {arrives_after} s late, phase {phase}");
-                assert!(worst < 8.0, "{case}: {worst:.2} units off");
-                assert!(off_for < 0.2, "{case}: over 2 units off for {off_for:.3} s");
+                assert_step_shown_as_drawn(&mut sim, (from, 1.12), fps, 0.6, &case);
             }
         }
     }
+}
+
+/// A crouch held for one snapshot, on flat ground (#1792's case 1).
+#[test]
+fn a_crouch_tapped_for_one_snapshot_shows_both_steps_as_they_are_drawn() {
+    for phase in 0..10 {
+        for fps in [20.0, 60.0, 144.0] {
+            let mut sim = crouch(1.0, 1.0 + 0.5 * SNAP, 2.0);
+            assert_eq!(sim.snapshots.iter().filter(|s| s.small_hull).count(), 1);
+            let from = 0.5 + phase as f32 * 0.005;
+            let case = format!("{fps} fps, phase {phase}");
+            assert_step_shown_as_drawn(&mut sim, (from, 1.9), fps, 0.1, &case);
+        }
+    }
+}
+
+/// Snapshots 1/30 s apart of a player moving `rise` units a snapshot up to
+/// the one at 1.0, then flat, whose hull is `small` up to a flip `after`
+/// snapshots later and the other from it on.
+fn ramp_then_flip(rise: f32, small: bool, after: usize) -> Sim {
+    let mut sim = Sim::new();
+    for i in 0..90 {
+        let small = small != (i > 30 + after);
+        let ground = 100.0 + rise * i.min(30) as f32;
+        sim.snap(
+            i as f32 * SNAP,
+            ground - if small { HULL_STEP } else { 0.0 },
+            small,
+        );
+    }
+    sim
+}
+
+/// #1792's case 3: the drawn origin comes toward the step's start from the
+/// side the step goes to, and the first frame after the flip is already
+/// inside it, so its height alone doesn't say it left the ramp.
+#[test]
+fn a_flip_seen_late_at_the_end_of_a_ramp_shows_its_step_as_it_is_drawn() {
+    // A crouch at the top of a ramp climbed standing, and a stand-up at the
+    // bottom of one crouch-walked down.
+    for (rise, small) in [(3.0, false), (-3.0, true)] {
+        for after in [0, 1] {
+            for walks in [0.0, 90.0] {
+                let case = format!("rising {rise}, flip {after} later, walking {walks}");
+                let sim = || {
+                    let mut sim = ramp_then_flip(rise, small, after);
+                    sim.walks = walks;
+                    sim
+                };
+                let flip = (31 + after) as f32 * SNAP;
+                // 120 fps with a hitch over the flip. It swallows the first
+                // snapshot after it too, so a walking player's way between
+                // the ones either side is a guess: within a unit.
+                let within = if walks > 0.0 { 1.0 } else { 0.1 };
+                let mut hitched = sim();
+                run(&mut hitched, 0.5, flip - 0.005, 120.0);
+                assert_step_shown_as_drawn(&mut hitched, (flip + 0.085, 2.5), 120.0, within, &case);
+                // 20 fps, snapshots seen 0.03 s late.
+                for phase in 0..5 {
+                    let mut slow = sim();
+                    slow.arrives_after = 0.03;
+                    let from = 0.5 + phase as f32 * 0.01;
+                    assert_step_shown_as_drawn(&mut slow, (from, 2.5), 20.0, 0.1, &case);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_crouch_one_snapshot_after_the_last_stair_shows_its_step_as_it_is_drawn() {
+    let mut sim = Sim::new();
+    for i in 0..90 {
+        let small = i >= 32;
+        let stairs = if i >= 30 { 18.0 } else { 0.0 };
+        let hull = if small { HULL_STEP } else { 0.0 };
+        sim.snap(i as f32 * SNAP, 100.0 + stairs - hull, small);
+    }
+    let flip = 32.0 * SNAP;
+    run(&mut sim, 0.5, flip - 0.005, 120.0);
+    assert_step_shown_as_drawn(&mut sim, (flip + 0.085, 2.5), 120.0, 0.1, "after a stair");
+}
+
+/// With the engine drawing up to a snapshot away from where the clock puts
+/// it, and its entries up to 0.041 s before their messages, a crouch and the
+/// stand-up after it on flat ground are read right, and on a walked ramp
+/// within the ramp's own rise a snapshot.
+#[test]
+fn a_draw_time_a_snapshot_off_the_clock_keeps_the_step_as_it_is_drawn() {
+    for draws_off in [-0.03, -0.015, 0.015, 0.03] {
+        for entries_early in [0.007, 0.041] {
+            for (rise, within) in [(0.0, 0.1), (3.0, 3.0)] {
+                let mut sim = ramp_then_flip(rise, false, 0);
+                sim.walks = 90.0;
+                sim.draws_off = draws_off;
+                sim.entries_early = entries_early;
+                let case = format!("{draws_off} s off, entries {entries_early} s early, {rise} up");
+                assert_step_shown_as_drawn(&mut sim, (0.5, 2.5), 144.0, within, &case);
+            }
+        }
+    }
+}
+
+/// On flat ground at 100 updates a second, crouched from 1.0 s to 2.0 s.
+fn crouch_at_a_hundred_updates() -> Sim {
+    let mut sim = Sim::new();
+    for i in 0..300 {
+        let t = i as f32 * 0.01;
+        let small = (1.0..2.0).contains(&t);
+        sim.snap(t, if small { 82.0 } else { 100.0 }, small);
+    }
+    sim
+}
+
+/// A 20 fps frame at 100 updates a second never sees three of the five
+/// snapshots it brings (#1792): the crouch and the stand-up are read from the
+/// engine's position history.
+#[test]
+fn a_flip_among_snapshots_no_frame_sees_is_still_followed() {
+    for (fps, phase) in [(20.0, 0.0), (20.0, 0.013), (20.0, 0.031), (30.0, 0.007)] {
+        let mut sim = crouch_at_a_hundred_updates();
+        let case = format!("{fps} fps from {phase}");
+        assert_step_shown_as_drawn(&mut sim, (0.5 + phase, 2.6), fps, 0.01, &case);
+    }
+}
+
+/// One 0.12 s frame over the flip: the snapshots either side of it are too
+/// far apart to say anything about the step between them (#1792).
+#[test]
+fn a_hitch_over_a_crouch_on_flat_ground_still_eases_it() {
+    for flip in [1.0, 2.0] {
+        let mut sim = crouch_at_a_hundred_updates();
+        for (from, to) in [(flip - 0.4, flip - 0.06), (flip + 0.06, flip + 0.4)] {
+            let case = format!("the flip at {flip}, from {from}");
+            assert_step_shown_as_drawn(&mut sim, (from, to), 300.0, 0.01, &case);
+        }
+    }
+}
+
+/// Another player's entries say nothing of this one's, even where the two
+/// stood in the same place at the same time.
+#[test]
+fn a_switch_of_player_forgets_the_last_one_s_step() {
+    let mut sim = crouch(1.0, 10.0, 3.0);
+    run(&mut sim, 0.5, 1.02, 120.0);
+    let frame = |time: f64, z: f32, newest: Seen, previous: Seen| Frame {
+        time,
+        interp: f64::from(INTERP),
+        target: 7,
+        drawn: [0.0, 0.0, z],
+        newest,
+        previous,
+        history: History::new(std::iter::empty()),
+        upcoming_down: None,
+    };
+    let (standing, crouched) = (seen(1.03, 100.0, false), seen(1.06, 82.0, true));
+    let first = frame(1.04, 100.0, standing, seen(1.0, 100.0, false));
+    assert_eq!(sim.ease.eye_height(&first), 22.0);
+    // Half way through the crouch, with the engine drawing 0.02 s ahead of
+    // its clock: the last player's crouch was drawn there then.
+    let half_way = frame(1.125, 91.0, crouched, standing);
+    let shown = sim.ease.eye_height(&half_way) - STAND_EYE + sim.ease.depth;
+    assert!((shown - 9.0).abs() < 0.01, "{shown}");
 }

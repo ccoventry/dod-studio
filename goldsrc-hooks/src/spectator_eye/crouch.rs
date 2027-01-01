@@ -38,14 +38,13 @@
 //! The same value goes in both of the game's heights, so it doesn't matter
 //! which branch the latest snapshot's `usehull` picks.
 //!
-//! `shown` is read off the origin itself: across the step, the interpolated
-//! origin goes from the last standing snapshot's height to the first
-//! crouched one's, so how far along it is says how much of the step it
-//! shows. The hard part is telling when the drawn origin has reached the
-//! step rather than still being in an earlier interval, from frames that see
-//! the flip late or far apart: `shown` has the rule, and
-//! `docs/goldsrc_spectator_camera.md` what it gets right and wrong over real
-//! demos.
+//! `shown` is worked out the way the engine draws the origin: the two
+//! snapshots it is drawing between, and how far between them it is
+//! ([`super::hull_shown`]). `docs/goldsrc_spectator_camera.md` has how often
+//! that is wrong over real demos.
+
+use super::history::{Entry, History, Pushed};
+use super::hull_shown::HullShown;
 
 /// The standing eye, above the origin.
 const STAND_EYE: f32 = 22.0;
@@ -53,7 +52,7 @@ const STAND_EYE: f32 = 22.0;
 /// plus the 4 between the two eyes.
 const FULL_DEPTH: f32 = 22.0;
 /// The hull's origin step: the small hull's origin is this much lower.
-const HULL_STEP: f32 = 18.0;
+pub(crate) const HULL_STEP: f32 = 18.0;
 /// POV's duck time: the camera reaches crouch height this long after the key.
 const DUCK_SECONDS: f64 = 0.4;
 /// Getting up, POV's camera rises this much on the first frame...
@@ -91,12 +90,6 @@ const STEP_TOLERANCE: f32 = 3.5;
 /// `crouch_motion_split_over_real_hltv_demos` (ignored) prints this split
 /// and each demo's snapshot interval.
 const CROUCH_MOTION_LIMIT: f32 = 9.0;
-/// The drawn origin this close to the last snapshot before a flip has
-/// reached the step.
-const REACHED_UNITS: f32 = 1.0;
-/// A step not crossed after this long is taken as crossed: the interpolation
-/// is at most 0.1 s behind, so only a missed snapshot gets here.
-const STEP_GIVE_UP_SECONDS: f64 = 0.35;
 /// A frame further than this from the last, either way, is a seek: the
 /// camera settles where the game puts it, with no ease across it.
 const SEEK_SECONDS: f64 = 0.25;
@@ -134,20 +127,33 @@ const MISSED_START_SECONDS: f64 = 0.1;
 pub(crate) struct Frame {
     /// `ref_params_s::time`, the demo clock.
     pub time: f64,
+    /// How far behind `time` the engine draws: `ex_interp`.
+    pub interp: f64,
     /// Entity index of the player whose eyes the camera is in.
     pub target: i32,
-    /// The interpolated origin's height, where the game draws him this frame.
-    pub drawn_z: f32,
-    /// The newest snapshot of him.
-    pub snapshot: Snapshot,
+    /// The interpolated origin, where the game draws the player this frame.
+    pub drawn: [f32; 3],
+    /// The newest snapshot of the player.
+    pub newest: Seen,
     /// The newest snapshot's predecessor, so a frame that two snapshots
     /// arrived in still sees the flip between them.
-    pub previous: Snapshot,
+    pub previous: Seen,
+    /// The engine's position history, for the snapshots a frame that more
+    /// than two arrived in never sees.
+    pub history: History,
     /// When his next ground crouch's flip will arrive, on this clock
     /// (`time`), when the demo file says one comes within
     /// [`LOOK_AHEAD_SECONDS`] of the newest snapshot (`crate::lookahead`);
     /// `None` without a timeline.
     pub upcoming_down: Option<f64>,
+}
+
+/// A snapshot as the game holds it, and its entry in the engine's position
+/// history.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seen {
+    pub snapshot: Snapshot,
+    pub entry: Entry,
 }
 
 /// What one snapshot says about the player.
@@ -163,30 +169,6 @@ pub(crate) struct Snapshot {
     pub small_hull: bool,
 }
 
-/// The hull's origin step at one flip, until the drawn origin has crossed it.
-#[derive(Clone, Copy, Debug)]
-struct Step {
-    /// The last snapshot's height before the flip and the first after it.
-    from_z: f32,
-    to_z: f32,
-    into_small_hull: bool,
-    /// When the flip arrived, on the demo clock.
-    arrived: f64,
-    /// How far across the drawn origin has got, 0 to 1; never goes back.
-    crossed: f32,
-    /// Whether the drawn origin has reached `from_z`. Until it does it is
-    /// still in an earlier snapshot interval and shows none of the step.
-    reached: bool,
-    /// The drawn origin's height above `from_z` on the frame before the flip
-    /// arrived: on a hitch the frame that sees the flip can already be
-    /// part-way across (#1791). Kept as it was: `reached` is checked on every
-    /// frame while the step is first in line, so later frames add nothing,
-    /// and a step waiting behind another that took the latest frame instead
-    /// would start from wherever the drawn origin had got to, often past its
-    /// start, and wait out its give-up.
-    offset_before: f32,
-}
-
 /// Where `depth` is heading.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ease {
@@ -198,20 +180,15 @@ enum Ease {
     Up { since: f64, from: f32 },
 }
 
-/// Steps waiting to be crossed: two flips inside one interpolation window
-/// is the most a player can do (a crouch tapped and let go).
-const STEPS_KEPT: usize = 4;
-
 #[derive(Debug)]
 pub(crate) struct CrouchEase {
     target: i32,
     last_time: f64,
     last_drawn_z: f32,
     /// The two newest snapshots seen, newest last.
-    snapshots: [Option<Snapshot>; 2],
-    steps: [Option<Step>; STEPS_KEPT],
-    /// The part of the step shown by everything already crossed: 0 or 18.
-    settled_shown: f32,
+    snapshots: [Option<Seen>; 2],
+    /// How much of the hull's step the drawn origin shows.
+    hull: HullShown,
     depth: f32,
     ease: Ease,
     /// When this ease started watching (a new player or a seek): a
@@ -224,6 +201,30 @@ pub(crate) struct CrouchEase {
 impl Default for CrouchEase {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The motion the player already had before a flip, so a slope or a fall
+/// isn't read as part of its step: from `older` to `before`, 0 across a gap.
+/// Where the hull changed between those two as well (a crouch held for one
+/// snapshot), its own step is not motion: read as motion, the 18 units down
+/// made the stand-up after them look like a 36-unit step, and the camera
+/// followed the drawn origin down and back up (#1792's case 1).
+fn motion_before(older: Option<Snapshot>, before: Snapshot) -> f32 {
+    let Some(older) = older.filter(|o| before.msg_time - o.msg_time <= SNAPSHOT_GAP_SECONDS) else {
+        return 0.0;
+    };
+    let motion = before.z - older.z;
+    let step = match (older.small_hull, before.small_hull) {
+        (false, true) => -HULL_STEP,
+        (true, false) => HULL_STEP,
+        _ => 0.0,
+    };
+    // In the air the hull changes with no step: whichever leaves less.
+    if (motion - step).abs() < motion.abs() {
+        motion - step
+    } else {
+        motion
     }
 }
 
@@ -240,11 +241,7 @@ pub(crate) fn is_ground_flip(older: Option<Snapshot>, before: Snapshot, flip: Sn
     if flip.msg_time - before.msg_time > SNAPSHOT_GAP_SECONDS {
         return false;
     }
-    // The motion the player already had, so a slope or a fall isn't read as
-    // part of the step.
-    let motion = older
-        .filter(|o| before.msg_time - o.msg_time <= SNAPSHOT_GAP_SECONDS)
-        .map_or(0.0, |o| before.z - o.z);
+    let motion = motion_before(older, before);
     // A duck-tap's pop is an 18-unit rise in one snapshot, and the duck that
     // follows it in the air barely moves the origin: taken out as motion,
     // the pop makes that duck look like a crouch's 18-unit step (#1900).
@@ -278,8 +275,7 @@ impl CrouchEase {
             last_time: f64::NEG_INFINITY,
             last_drawn_z: 0.0,
             snapshots: [None; 2],
-            steps: [None; STEPS_KEPT],
-            settled_shown: 0.0,
+            hull: HullShown::new(),
             depth: 0.0,
             ease: Ease::Still,
             started_at: f64::NEG_INFINITY,
@@ -287,26 +283,25 @@ impl CrouchEase {
         }
     }
 
-    /// Forgets everything: the camera goes where the game puts it for
-    /// `small_hull`, at once. The last frame's drawn origin is kept: a flip
-    /// noted after this one in the same frame starts its step from it.
+    /// The camera goes where the game puts it for `small_hull`, at once.
     pub(crate) fn settle(&mut self, small_hull: bool) {
-        let (target, started_at, last_drawn_z) = (self.target, self.started_at, self.last_drawn_z);
-        *self = Self::new();
-        self.target = target;
-        self.started_at = started_at;
-        self.last_drawn_z = last_drawn_z;
-        self.settled_shown = if small_hull { HULL_STEP } else { 0.0 };
+        self.hull.settle(small_hull);
         self.depth = if small_hull { FULL_DEPTH } else { 0.0 };
+        self.ease = Ease::Still;
+        self.pre_eased = None;
     }
 
     /// The height to add to the drawn origin this frame. Call once per
     /// rendered frame; a second call for the same `time` changes nothing.
     pub(crate) fn eye_height(&mut self, frame: &Frame) -> f32 {
         let now = if self.starts_over(frame) {
-            self.settle(frame.snapshot.small_hull);
+            let small_hull = frame.newest.snapshot.small_hull;
+            self.hull.clear();
             self.target = frame.target;
-            self.snapshots = [Some(frame.previous), Some(frame.snapshot)];
+            self.snapshots = [Some(frame.previous), Some(frame.newest)];
+            self.hull.push(frame.previous.entry, small_hull);
+            self.hull.push(frame.newest.entry, small_hull);
+            self.settle(small_hull);
             self.started_at = frame.time;
             frame.time
         } else {
@@ -314,16 +309,18 @@ impl CrouchEase {
             // times a second above its packet rate (#927); the ease holds
             // still through those rather than run backwards.
             let now = frame.time.max(self.last_time);
+            self.note_hidden(frame, now);
             self.note_snapshot(frame.previous, now);
-            self.note_snapshot(frame.snapshot, now);
+            self.note_snapshot(frame.newest, now);
             now
         };
         self.last_time = now;
-        self.last_drawn_z = frame.drawn_z;
+        self.last_drawn_z = frame.drawn[2];
+        let drawn_at = frame.time - frame.interp;
         self.look_ahead(frame, now);
         self.depth = self.depth_at(now);
-        let shown = self.shown(frame.drawn_z, now);
-        STAND_EYE + shown - self.depth
+        self.hull.forget_before(drawn_at);
+        STAND_EYE + self.hull.at(drawn_at, frame.drawn) - self.depth
     }
 
     /// A new player, a seek or a teleport: nothing before it says anything
@@ -333,48 +330,73 @@ impl CrouchEase {
         let newest = self.snapshots[1];
         frame.target != self.target
             || !(-SEEK_SECONDS..=SEEK_SECONDS).contains(&gap)
-            || newest.is_some_and(|s| frame.snapshot.msg_time < s.msg_time)
-            || (frame.drawn_z - self.last_drawn_z).abs() > TELEPORT_UNITS
+            || newest.is_some_and(|s| frame.newest.snapshot.msg_time < s.snapshot.msg_time)
+            || (frame.drawn[2] - self.last_drawn_z).abs() > TELEPORT_UNITS
     }
 
-    fn note_snapshot(&mut self, snapshot: Snapshot, now: f64) {
-        let [older, newest] = self.snapshots;
-        let Some(newest) = newest else {
-            self.snapshots = [None, Some(snapshot)];
+    /// Notes the snapshots that arrived this frame before the two it sees,
+    /// from the engine's position history: a frame longer than two snapshots
+    /// (a hitch, or 20 to 30 fps at 100 updates a second). Without them a
+    /// flip among them was judged across the gap, and the step was taken out
+    /// of the camera before it was drawn (#1792).
+    ///
+    /// The history has no hull. Where it changed over them it is taken to
+    /// have changed at the entry whose height moved most like the hull's step;
+    /// a crouch that both starts and ends among them is not seen.
+    fn note_hidden(&mut self, frame: &Frame, now: f64) {
+        let Some(noted) = self.snapshots[1] else {
             return;
         };
-        if snapshot.msg_time <= newest.msg_time {
+        let (from, to) = (noted.snapshot, frame.previous.snapshot);
+        if to.msg_time <= from.msg_time {
             return;
         }
-        self.snapshots = [Some(newest), Some(snapshot)];
-        if snapshot.small_hull == newest.small_hull {
+        let hidden = frame.history.hidden(noted.entry, frame.previous.entry);
+        if hidden.is_empty() {
             return;
         }
-        if !is_ground_flip(older, newest, snapshot) {
+        let height = |i: usize| match i.checked_sub(1) {
+            None => from.z,
+            Some(i) => hidden.get(i).map_or(to.z, |pushed| pushed.entry.origin[2]),
+        };
+        let step = if to.small_hull { -HULL_STEP } else { HULL_STEP };
+        let unlike_the_step = |i: usize| (height(i) - height(i - 1) - step).abs();
+        let first_in_the_new_hull = (1..=hidden.len() + 1)
+            .min_by(|&a, &b| unlike_the_step(a).total_cmp(&unlike_the_step(b)))
+            .unwrap_or(1);
+        let apart = (to.msg_time - from.msg_time) / (hidden.len() + 1) as f32;
+        for (i, &Pushed { entry, .. }) in (1..).zip(hidden) {
+            let snapshot = Snapshot {
+                msg_time: from.msg_time + apart * i as f32,
+                z: entry.origin[2],
+                small_hull: if i < first_in_the_new_hull {
+                    from.small_hull
+                } else {
+                    to.small_hull
+                },
+            };
+            self.note_snapshot(Seen { snapshot, entry }, now);
+        }
+    }
+
+    fn note_snapshot(&mut self, seen: Seen, now: f64) {
+        let snapshot = seen.snapshot;
+        let [older, newest] = self.snapshots;
+        let newest_snapshot = newest.map(|n| n.snapshot);
+        if newest_snapshot.is_some_and(|n| snapshot.msg_time <= n.msg_time) {
+            return;
+        }
+        self.snapshots = [newest, Some(seen)];
+        let older = older.map(|o| o.snapshot);
+        let flipped = newest_snapshot.filter(|n| n.small_hull != snapshot.small_hull);
+        let on_the_ground = flipped.is_some_and(|before| is_ground_flip(older, before, snapshot));
+        if flipped.is_some() && !on_the_ground {
             // In the air (or after a gap): the game's own heights are right.
             self.settle(snapshot.small_hull);
-            self.snapshots = [Some(newest), Some(snapshot)];
-            return;
         }
-        let new_step = Step {
-            from_z: newest.z,
-            to_z: snapshot.z,
-            into_small_hull: snapshot.small_hull,
-            arrived: now,
-            crossed: 0.0,
-            reached: false,
-            // `last_drawn_z` is still the frame before this one's.
-            offset_before: self.last_drawn_z - newest.z,
-        };
-        match self.steps.iter_mut().find(|s| s.is_none()) {
-            Some(free) => *free = Some(new_step),
-            // More flips than a player can make in one window: something
-            // else is going on, so let the game have it.
-            None => {
-                self.settle(snapshot.small_hull);
-                self.snapshots = [Some(newest), Some(snapshot)];
-                return;
-            }
+        self.hull.push(seen.entry, snapshot.small_hull);
+        if !on_the_ground {
+            return;
         }
         self.depth = self.depth_at(now);
         self.pre_eased = None;
@@ -394,9 +416,9 @@ impl CrouchEase {
     /// Starts the ease into a ground crouch the demo file says is coming, so
     /// it ends as the flip arrives (POV's ease ends at the flip), and backs
     /// out of one whose flip didn't come or that the file stops promising.
-    /// Only from standing still, with nothing in flight, and only for an
-    /// ease this view was there to see start: after a seek into the middle
-    /// of one, or a timeline that lands mid-crouch, the flip is waited for.
+    /// Only from standing still, and only for an ease this view was there to
+    /// see start: after a seek into the middle of one, or a timeline that
+    /// lands mid-crouch, the flip is waited for.
     fn look_ahead(&mut self, frame: &Frame, now: f64) {
         if let Some(flip) = self.pre_eased {
             let withdrawn = now < flip - WITHDRAWN_SECONDS
@@ -416,8 +438,7 @@ impl CrouchEase {
         let Some(flip) = frame.upcoming_down else {
             return;
         };
-        let standing =
-            !frame.snapshot.small_hull && self.steps[0].is_none() && self.depth_at(now) <= 0.0;
+        let standing = !frame.newest.snapshot.small_hull && self.depth_at(now) <= 0.0;
         let start = flip - LEAD_SECONDS;
         let on_time = (start..=start + MISSED_START_SECONDS).contains(&now);
         if standing && on_time && start >= self.started_at {
@@ -444,61 +465,6 @@ impl CrouchEase {
                 let pov_left = (FULL_DEPTH - risen).max(0.0);
                 pov_left.min(from)
             }
-        }
-    }
-
-    /// How much of the hull's step the drawn origin shows: 0 standing, 18
-    /// crouched. Crosses the waiting steps in order, as the interpolation
-    /// does.
-    fn shown(&mut self, drawn_z: f32, now: f64) -> f32 {
-        loop {
-            let Some(step) = self.steps[0].as_mut() else {
-                return self.settled_shown;
-            };
-            // Climbing (or dropping) into the flip, the drawn origin can be
-            // between the two snapshots' heights while still in an earlier
-            // interval: a crouch at the top of a stair climb read 16 of 18
-            // crossed before this. It has reached the step once it is at
-            // `from_z`, was there on the frame before the flip arrived, or
-            // has passed it since that frame. After a hitch, or with frames
-            // further apart than the snapshots, the first frame to see the
-            // flip can already be several units into the step, with the
-            // frame before it still at `from_z` (#1791: read as not there
-            // yet, the camera sat 18 units under crouch height for 0.35 s).
-            //
-            // Known bound: the drawn origin can pass `from_z` while still in
-            // an earlier interval (a crouched landing just before a stand-up,
-            // a crouch-jump onto a ledge), and the step is then read as
-            // reached early. Over the survey's real demos (#1793) that put the camera
-            // at most 7.4 units off for 0.07-0.2 s
-            // (`a_stand_up_right_after_a_crouched_landing_is_off_by_a_few_units_at_most`).
-            let timed_out = now - step.arrived >= STEP_GIVE_UP_SECONDS;
-            let offset = drawn_z - step.from_z;
-            let span = step.to_z - step.from_z;
-            step.reached |= offset.abs() <= REACHED_UNITS
-                || step.offset_before.abs() <= REACHED_UNITS
-                || step.offset_before * offset < 0.0;
-            if !step.reached && !timed_out {
-                return self.settled_shown;
-            }
-            let along = if span.abs() > f32::EPSILON {
-                ((drawn_z - step.from_z) / span).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            step.crossed = step.crossed.max(along);
-            let into_small_hull = step.into_small_hull;
-            let crossed = step.crossed;
-            if crossed < 1.0 && !timed_out {
-                return if into_small_hull {
-                    HULL_STEP * crossed
-                } else {
-                    HULL_STEP * (1.0 - crossed)
-                };
-            }
-            self.settled_shown = if into_small_hull { HULL_STEP } else { 0.0 };
-            self.steps.rotate_left(1);
-            self.steps[STEPS_KEPT - 1] = None;
         }
     }
 }

@@ -1,11 +1,11 @@
-//! When the scope draws in a POV demo: when the frame is drawn zoomed.
+//! When the scope draws in a demo: when the frame is drawn zoomed.
 //!
 //! `DrawTriApiScope` draws only once "the zoom has settled": the HUD's FOV
 //! (`gHUD.m_iFOV`, `client+0x1082e4`, what the quads are sized for) must
 //! equal `in_fov` (`client+0x18a85c`), which `CHud::UpdateClientData`
 //! (`+0x3a2aa`) copies from the engine's client data at the start of the
-//! frame, before `Think` works out this frame's FOV. In a POV demo neither
-//! is reliably the FOV the frame is drawn with:
+//! frame, before `Think` works out this frame's FOV. In a demo neither is
+//! reliably the FOV the frame is drawn with:
 //!
 //! - `2021draft-rd1-harrington-axis` (#933): the HUD has the zoom (20) a
 //!   frame before the frame is drawn zoomed; `in_fov` follows the drawn FOV
@@ -16,18 +16,25 @@
 //!   At 60 fps that shows on the scope-ins whose zoom lands between two
 //!   captured frames' worth of recorded frames, not on the others.
 //!
-//! So in a POV demo the test's `in_fov` read (`fld [in_fov]` at the
+//! - HLTV, in-eye: the HUD takes the watched player's FOV from the `HLTV`
+//!   message, while `in_fov` keeps the spectator's 90, so the two never meet
+//!   and the scope would never draw. With the test gone, the first frame of
+//!   a scope-in, which has the HUD's zoom and is still drawn at 90, showed a
+//!   tiny scope in a black screen (#1738).
+//!
+//! So in every demo the test's `in_fov` read (`fld [in_fov]` at the
 //! function's entry, `+0x46696`, its only reader) is pointed at
 //! [`DRAWN_FOV`], which [`measure`] fills just before the scope is drawn:
 //! the HUD's FOV when the frame is drawn zoomed, measured from the engine's
 //! own projection (`WorldToScreen`), and 0 (no match) when it isn't. The
-//! scope then draws on exactly the frames drawn zoomed, whichever of the
-//! two values runs late. HLTV keeps the stock read: there the test is
-//! removed outright (`skip_settle_check`).
+//! scope then never draws on a frame drawn unzoomed, whichever of the two
+//! values runs late. (A zoomed frame can still go without it: once the HUD
+//! has left the zoom, the client's own test for a FOV under 90 ends it.)
 
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
+use crate::gun_fov::{widening, widens};
 use crate::scan;
 
 /// `DrawTriApiScope`'s entry (`+0x46696`): `fld [in_fov]; push ebx; push
@@ -83,7 +90,7 @@ pub(crate) fn hud_fov_address() -> Result<usize, String> {
     }
 }
 
-/// Points the test's `in_fov` read at [`DRAWN_FOV`] (`drawn`, a POV demo)
+/// Points the test's `in_fov` read at [`DRAWN_FOV`] (`drawn`, a demo)
 /// or back at `in_fov`. Returns whether it wrote.
 pub(super) fn point(drawn: bool) -> Result<bool, String> {
     super::point_operands(
@@ -98,23 +105,23 @@ pub(super) fn point(drawn: bool) -> Result<bool, String> {
 
 /// Whether a frame whose projection reaches `drawn_tan` (`tan` of half its
 /// horizontal FOV) is drawn zoomed to the HUD's `hud_fov`: nearer, in
-/// tangent terms, to the zoom than to an unzoomed 90. A zoomed frame is
-/// `hud_fov` wide, or a little wider when the engine widens it for the
-/// screen (`gl_widescreen_yfov`); an unzoomed one is 90 or wider (HLAE's
-/// `mirv_fov 105`). `ds_view_gun_fov` asks the same of the gun's frame
-/// (#1407).
-pub(crate) fn drawn_zoomed(hud_fov: i32, drawn_tan: f32) -> bool {
+/// tangent terms, to the zoom than to an unzoomed 90, both drawn `widening`
+/// times wider for the screen (`gun_fov::widening`). An unzoomed frame can be
+/// wider still (HLAE's `mirv_fov 105`). `ds_view_gun_fov` asks the same of
+/// the gun's frame (#1407).
+pub(crate) fn drawn_zoomed(hud_fov: i32, drawn_tan: f32, widening: f32) -> bool {
     if !(1..90).contains(&hud_fov) || !drawn_tan.is_finite() || drawn_tan <= 0.0 {
         return false;
     }
     let hud_tan = (hud_fov as f32 / 2.0).to_radians().tan();
-    // The geometric midpoint of hud_tan and tan(45) = 1.
-    drawn_tan * drawn_tan < hud_tan
+    // The geometric midpoint of hud_tan and tan(45) = 1, widened.
+    drawn_tan * drawn_tan < hud_tan * widening * widening
 }
 
-/// `tan` of half the drawn frame's horizontal FOV, from where the engine's
-/// projection puts a point 45 degrees to the right of the view.
-fn drawn_tan() -> Option<f32> {
+/// `tan` of half the drawn frame's horizontal and vertical FOV, from where the
+/// engine's projection puts a point 45 degrees to the right of the view and 45
+/// degrees above it.
+fn drawn_tans() -> Option<(f32, f32)> {
     let engfuncs = engine::engfuncs()?;
     let studio = engine::engine_studio()?;
     let tri = engfuncs.p_tri_api;
@@ -131,16 +138,39 @@ fn drawn_tan() -> Option<f32> {
             forward.as_mut_ptr(),
         )
     };
-    let point: [f32; 3] = std::array::from_fn(|k| origin[k] + forward[k] * 8.0 + right[k] * 8.0);
+    let point: [f32; 3] =
+        std::array::from_fn(|k| origin[k] + forward[k] * 8.0 + right[k] * 8.0 + up[k] * 8.0);
     let mut screen = [0f32; 3];
     // Safety: the engine's TriAPI, three floats in and out, on its thread.
     let behind = unsafe { ((*tri).world_to_screen)(point.as_ptr(), screen.as_mut_ptr()) } != 0;
-    // The point is at x = 1 / tan(half FOV) on the screen (-1..1).
-    (!behind && screen[0] > 0.0).then(|| 1.0 / screen[0])
+    // The point is at x = 1 / tan(half FOV) on the screen (-1..1), and y the
+    // same of the vertical one.
+    (!behind && screen[0] > 0.0 && screen[1] > 0.0).then(|| (1.0 / screen[0], 1.0 / screen[1]))
+}
+
+/// The FOV the HUD's is compared with for a frame whose projection reaches
+/// `drawn`, `tan` of half its FOV across and up, on a screen the engine
+/// `widens` for ([`crate::gun_fov::widens`]): the HUD's own when the frame is
+/// drawn zoomed, 0 when it isn't. A frame that can't be measured is compared
+/// with `in_fov`, as the stock test does, or passes where `in_fov` is no guide
+/// (`None`: HLTV, where it stays at the spectator's 90).
+fn compared_fov(
+    hud_fov: i32,
+    drawn: Option<(f32, f32)>,
+    widens: bool,
+    in_fov: impl FnOnce() -> Option<i32>,
+) -> i32 {
+    let zoomed =
+        |(across, up): (f32, f32)| drawn_zoomed(hud_fov, across, widening(across / up, widens));
+    match drawn {
+        Some(tans) if zoomed(tans) => hud_fov,
+        Some(_) => 0,
+        None => in_fov().unwrap_or(hud_fov),
+    }
 }
 
 /// Fills [`DRAWN_FOV`] for this frame, just before the client draws the
-/// scope. Only while the read points at it (a POV demo, the setting on).
+/// scope. Only while the read points at it (a demo, the setting on).
 pub(super) fn measure() {
     let at = ENTRY_ADDRESS.load(Ordering::Acquire);
     let hud = HUD_FOV_ADDRESS.load(Ordering::Acquire);
@@ -154,20 +184,15 @@ pub(super) fn measure() {
     }
     // Safety: `gHUD.m_iFOV`, the client's own data, read on its thread.
     let hud_fov = unsafe { std::ptr::read_unaligned(hud as *const i32) };
-    let fov = match drawn_tan() {
-        Some(tan) if drawn_zoomed(hud_fov, tan) => hud_fov,
-        Some(_) => 0,
-        // No measure: what the stock test reads.
-        None => {
-            let stock = STOCK_IN_FOV[0].load(Ordering::Acquire) as usize;
-            if stock == 0 {
-                return;
-            }
-            // Safety: `in_fov`, the client's own float, kept from the stock
-            // operand.
-            unsafe { std::ptr::read_unaligned(stock as *const f32) as i32 }
+    let fov = compared_fov(hud_fov, drawn_tans(), widens(), || {
+        if !crate::anim_fix::pov_demo_playing() {
+            return None;
         }
-    };
+        let stock = STOCK_IN_FOV[0].load(Ordering::Acquire) as usize;
+        // Safety: `in_fov`, the client's own float, kept from the stock
+        // operand.
+        (stock != 0).then(|| unsafe { std::ptr::read_unaligned(stock as *const f32) } as i32)
+    });
     DRAWN_FOV[0].store((fov as f32).to_bits(), Ordering::Relaxed);
     LAST.store(fov, Ordering::Relaxed);
 }
@@ -189,11 +214,8 @@ mod tests {
         (fov / 2.0).to_radians().tan()
     }
 
-    /// The horizontal FOV a 4:3 `fov` becomes at 16:9 with the vertical
-    /// one kept (`gl_widescreen_yfov 1`).
-    fn widened(fov: f32) -> f32 {
-        tan_of(fov) * (16.0 / 9.0) / (4.0 / 3.0)
-    }
+    /// How much wider than 4:3 the screens are: 4:3, 16:9, 21:9 and 32:9.
+    const SCREENS: [f32; 4] = [1.0, 4.0 / 3.0, 1.75, 8.0 / 3.0];
 
     #[test]
     fn the_operands_follow_their_opcodes() {
@@ -211,31 +233,74 @@ mod tests {
 
     #[test]
     fn a_zoomed_frame_draws_the_scope() {
+        // As wide as the FOV says, or widened (`gl_widescreen_yfov 1`).
         for hud in [20, 25, 40, 55] {
-            let fov = hud as f32;
-            assert!(drawn_zoomed(hud, tan_of(fov)), "{hud}, as is");
-            assert!(drawn_zoomed(hud, widened(fov)), "{hud}, widened");
-        }
-    }
-
-    #[test]
-    fn an_unzoomed_frame_holds_it_back() {
-        // #933: the HUD has the zoom while the frame is still drawn at 90,
-        // at 105 under mirv_fov, or widened for 16:9.
-        for hud in [20, 25, 40, 55] {
-            for drawn in [tan_of(90.0), tan_of(105.0), widened(90.0)] {
-                assert!(!drawn_zoomed(hud, drawn), "{hud} on {drawn}");
+            for wide in SCREENS {
+                let drawn = tan_of(hud as f32) * wide;
+                assert!(drawn_zoomed(hud, drawn, wide), "{hud}, {wide} times wider");
             }
         }
     }
 
     #[test]
+    fn an_unzoomed_frame_holds_it_back() {
+        // #933: the HUD has the zoom while the frame is still drawn at 90, or
+        // at 105 under mirv_fov, widened or not.
+        for hud in [20, 25, 40, 55] {
+            for drawn in [tan_of(90.0), tan_of(105.0)] {
+                for wide in SCREENS {
+                    let zoomed = drawn_zoomed(hud, drawn * wide, wide);
+                    assert!(!zoomed, "{hud} on {drawn}, {wide} times wider");
+                }
+            }
+        }
+        // DoD's own zoom, at a mirv_fov that isn't widened with the rest.
+        assert!(!drawn_zoomed(20, tan_of(105.0), 8.0 / 3.0));
+    }
+
+    #[test]
+    fn a_wide_screen_is_measured_from_the_frame() {
+        // 32:9 with `gl_widescreen_yfov 1`: a zoom to 20 keeps the height a
+        // 4:3 view has at 20.
+        let (across, up) = (tan_of(20.0) * 8.0 / 3.0, tan_of(20.0) * 0.75);
+        assert_eq!(compared_fov(20, Some((across, up)), true, || None), 20);
+        // With it off the FOV is across the width.
+        let (across, up) = (tan_of(20.0), tan_of(20.0) * 9.0 / 32.0);
+        assert_eq!(compared_fov(20, Some((across, up)), false, || None), 20);
+    }
+
+    #[test]
+    fn a_scope_in_waits_for_the_first_zoomed_frame() {
+        // #1738: the watched player's zoom reaches the HUD while the frame
+        // is still drawn at 90. No `in_fov` here, as in an HLTV demo.
+        let drawn = [90.0, 90.0, 20.0, 20.0, 90.0];
+        let hud = [90, 20, 20, 20, 90];
+        let shown: Vec<bool> = std::iter::zip(hud, drawn)
+            .map(|(hud, fov)| {
+                // The client's own two tests: a zoom on the HUD, and a match.
+                (1..90).contains(&hud)
+                    && compared_fov(hud, Some((tan_of(fov), tan_of(fov))), false, || None) == hud
+            })
+            .collect();
+        assert_eq!(shown, [false, false, true, true, false]);
+    }
+
+    #[test]
+    fn a_frame_that_cannot_be_measured_goes_by_the_kind_of_demo() {
+        // A POV demo: the stock test's `in_fov`.
+        assert_eq!(compared_fov(20, None, false, || Some(90)), 90);
+        assert_eq!(compared_fov(20, None, false, || Some(20)), 20);
+        // HLTV has none to go by: the scope draws rather than never.
+        assert_eq!(compared_fov(20, None, false, || None), 20);
+    }
+
+    #[test]
     fn no_zoom_on_the_hud_draws_nothing() {
         for hud in [0, 90, 105, -3] {
-            assert!(!drawn_zoomed(hud, tan_of(20.0)), "{hud}");
+            assert!(!drawn_zoomed(hud, tan_of(20.0), 1.0), "{hud}");
         }
         for bad in [0.0, -0.2, f32::NAN, f32::INFINITY] {
-            assert!(!drawn_zoomed(20, bad), "{bad}");
+            assert!(!drawn_zoomed(20, bad, 1.0), "{bad}");
         }
     }
 }
