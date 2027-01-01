@@ -787,12 +787,13 @@ fn note_resumed(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, kept: bool) {
     }
 }
 
-/// Notes in row `id`'s history that the video of its render in progress stops
-/// before its take does; the row shows it from there.
-fn note_stops_short(
+/// Notes what the renderer said of row `id`'s render in progress on its history:
+/// that its video stops before its take does, or may. Take cleanup keeps the
+/// take for it, and the row shows the first.
+fn note_on_render(
     jobs: &Mutex<Vec<RenderJobRuntime>>,
     id: &str,
-    short: native::hlcr::take_meta::StopsShort,
+    note: impl FnOnce(&mut RenderAttempt),
 ) {
     if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id)
         && let Some(started) = job.current_attempt
@@ -802,7 +803,7 @@ fn note_stops_short(
             .rev()
             .find(|h| h.attempt.started_unix_ms == started)
     {
-        entry.attempt.stops_short = Some(short);
+        note(&mut entry.attempt);
     }
 }
 
@@ -923,7 +924,11 @@ fn apply_render_update(
             None
         }
         RenderUpdate::StopsShort(id, short) => {
-            note_stops_short(jobs, &id, short);
+            note_on_render(jobs, &id, |render| render.stops_short = Some(short));
+            None
+        }
+        RenderUpdate::MayStopShort(id) => {
+            note_on_render(jobs, &id, |render| render.may_stop_short = true);
             None
         }
         RenderUpdate::Frames(id, frames) => {
@@ -1274,6 +1279,7 @@ fn spawn_scheduler(
                                 output_path: String::new(),
                                 output_size_bytes: None,
                                 stops_short: None,
+                                may_stop_short: false,
                                 error: None,
                                 // `record_render_start` names the take (#2316)
                                 // and fills in when it was recorded (#2365).

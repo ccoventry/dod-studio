@@ -482,6 +482,14 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                     );
                     continue;
                 }
+                Some(KeptAfterFinish::MayStopShort) => {
+                    log_markdown(
+                        &crate::messages::take_cleanup::take_cleanup_stays_may_stop_short(
+                            path.display(),
+                        ),
+                    );
+                    continue;
+                }
             }
             // The Delete Take check first, so a take that won't be deleted
             // (say, rendered from outside the Destinations folders) keeps its

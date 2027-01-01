@@ -101,7 +101,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // take as Finished (the rule is `native`'s, `take_recorded::may_be_its_render`).
     // Raised to 2170 by #2128: "Colours" is handed to each render as it starts,
     // beside "Resumable renders" (its value is kept in render_live_colours.rs).
-    ("studio/src-tauri/src/render_manager.rs", 2170),
+    // Raised to 2180 by part of #2273: the renderer's word that a video may stop
+    // before its take does, which nobody can count, is noted beside "stops
+    // short" (`note_on_render`; the rule is `native`'s, `renderer::stops_short`).
+    ("studio/src-tauri/src/render_manager.rs", 2180),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's

@@ -14,6 +14,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         output_path: output.to_string(),
         output_size_bytes: None,
         stops_short: None,
+        may_stop_short: false,
         error: None,
         take: None,
         take_recorded_unix_ms: None,
@@ -187,6 +188,40 @@ fn a_take_whose_video_stops_short_is_never_cleaned_up() {
     let render = json["renders"][0].as_object_mut().unwrap();
     assert!(render.remove("stops_short").is_some());
     std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(kept_after_finish(&take, in_place), None);
+    assert_eq!(to_make_room().len(), 1);
+}
+
+/// An OBS take nobody can count, whose render FFmpeg printed an error for:
+/// kept the same way, until a later render of it goes through clean.
+#[test]
+fn a_take_whose_video_may_stop_short_is_never_cleaned_up() {
+    let capture = Scratch::new("take_cleanup_may_stop_short");
+    let video = capture.join("a.mov");
+    std::fs::write(&video, b"video").unwrap();
+    let video = video.to_string_lossy().into_owned();
+    let take = capture.join("session_1").join("b0").join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), b"BM").unwrap();
+    std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+    let render = |started, may_stop_short| {
+        let attempt = RenderAttempt {
+            may_stop_short,
+            ..attempt("all", started, RenderOutcome::Finished, &video)
+        };
+        take_meta::record_render_start(&take, &attempt).unwrap();
+        take_meta::record_render_end(&take, &attempt).unwrap();
+    };
+    let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
+
+    render(100, true);
+    assert_eq!(
+        kept_after_finish(&take, in_place),
+        Some(KeptAfterFinish::MayStopShort)
+    );
+    assert!(to_make_room().is_empty());
+
+    render(200, false);
     assert_eq!(kept_after_finish(&take, in_place), None);
     assert_eq!(to_make_room().len(), 1);
 }

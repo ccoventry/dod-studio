@@ -264,6 +264,7 @@ mod tests {
                 output_path: "D:/clips/a.mov".into(),
                 output_size_bytes: Some(10),
                 stops_short: None,
+                may_stop_short: false,
                 error: None,
                 take: None,
                 take_recorded_unix_ms: None,

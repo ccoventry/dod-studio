@@ -385,6 +385,20 @@ pub fn ffmpeg_complained(
     ))
 }
 
+/// A video nobody can count (its take's length can't be read, or custom
+/// arguments may have changed it) for which FFmpeg printed `ffmpeg_log`. `None`
+/// when the log holds no words.
+pub fn may_stop_short(
+    job_id: impl Display,
+    take_folder: impl Display,
+    ffmpeg_log: &str,
+) -> Option<String> {
+    let said = quoted_complaints(ffmpeg_log)?;
+    Some(format!(
+        "[render] job {job_id}: FFmpeg went on to the end but reported errors, and this take's length can't be checked against the video's, so the video may stop early. The video is kept, and take cleanup leaves the take alone ({take_folder}). FFmpeg said: {said}"
+    ))
+}
+
 /// The segments' join went through, though FFmpeg printed `ffmpeg_log` on the
 /// way. `None` when the log holds no words.
 pub fn join_complained(

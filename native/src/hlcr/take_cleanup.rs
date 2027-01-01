@@ -22,8 +22,8 @@
 //! (#2115) or its demo's cutting it, a failed stop, a recording Studio never
 //! saw stop, or a state file that can't be read, #2110; or a sound file never
 //! finished), however its render went: only the user deletes that one. Nor is
-//! a take whose video stops before it does (`take_meta::StopsShort`): it
-//! couldn't be read whole.
+//! a take whose video stops before it does (`take_meta::StopsShort`), or may
+//! (`RenderAttempt::may_stop_short`): it couldn't be read whole.
 //! Takes side by side in one folder share its history (#2316): an attempt
 //! there that no take owns keeps the take it may belong to while it is the
 //! newest on its stream.
@@ -127,6 +127,7 @@ pub fn finished_at(
         let last = last_attempt(history, stream)?;
         let verified = last.outcome == RenderOutcome::Finished
             && last.stops_short.is_none()
+            && !last.may_stop_short
             && !last.output_path.is_empty()
             && output_exists(last);
         if !verified {
@@ -177,6 +178,7 @@ pub fn clip_moved(
         };
         if last.outcome != RenderOutcome::Finished
             || last.stops_short.is_some()
+            || last.may_stop_short
             || last.output_path.is_empty()
         {
             return false;
@@ -217,6 +219,9 @@ pub enum KeptAfterFinish {
     /// A stream's finished video stops before the take does: the take
     /// couldn't be read whole, so its files are still the only whole copy.
     StopsShort(take_meta::StopsShort),
+    /// The same, for a video nobody can count: FFmpeg printed an error while
+    /// it read the take.
+    MayStopShort,
 }
 
 /// Whether the take at `take_folder`, whose jobs all finished, stays rather
@@ -236,10 +241,13 @@ pub fn kept_after_finish(
     if !held && finished_at(&counted, &streams, output_exists).is_some() {
         return None;
     }
-    let short = streams
-        .iter()
-        .find_map(|stream| last_attempt(&counted, stream)?.stops_short);
-    Some(short.map_or(KeptAfterFinish::Unfinished, KeptAfterFinish::StopsShort))
+    let short = streams.iter().find_map(|stream| {
+        let last = last_attempt(&counted, stream)?;
+        last.stops_short
+            .map(KeptAfterFinish::StopsShort)
+            .or(last.may_stop_short.then_some(KeptAfterFinish::MayStopShort))
+    });
+    Some(short.unwrap_or(KeptAfterFinish::Unfinished))
 }
 
 /// A take folder's path as a comparable key: the scanner and the Render tab

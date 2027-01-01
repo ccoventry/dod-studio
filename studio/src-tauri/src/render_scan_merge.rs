@@ -315,6 +315,7 @@ fn with_ends_known(
             read.attempt.output_path = end.output_path;
             read.attempt.output_size_bytes = end.output_size_bytes;
             read.attempt.stops_short = end.stops_short;
+            read.attempt.may_stop_short = end.may_stop_short;
             read.attempt.error = end.error;
             read.output_exists = ended.output_exists;
         }
@@ -814,6 +815,7 @@ mod tests {
                 output_path: output_path.to_string(),
                 output_size_bytes: Some(4),
                 stops_short: None,
+                may_stop_short: false,
                 error: None,
                 take: None,
                 take_recorded_unix_ms: None,
@@ -865,6 +867,7 @@ mod tests {
         let mut ended = row("3", "T:/a", "Finished");
         ended.history = vec![finished_render(5_000, "V:/a.mov", true)];
         ended.history[0].attempt.stops_short = Some(short);
+        ended.history[0].attempt.may_stop_short = true;
         let mut take = scanned("T:/a", 300);
         take.history = vec![started(1_000), started(5_000)];
 
@@ -873,13 +876,14 @@ mod tests {
         let told: Vec<_> = rows[0]
             .history
             .iter()
-            .map(|h| (h.attempt.outcome, h.attempt.stops_short))
+            .map(|h| &h.attempt)
+            .map(|a| (a.outcome, a.stops_short, a.may_stop_short))
             .collect();
         assert_eq!(
             told,
             [
-                (RenderOutcome::Started, None),
-                (RenderOutcome::Finished, Some(short))
+                (RenderOutcome::Started, None, false),
+                (RenderOutcome::Finished, Some(short), true)
             ]
         );
     }
@@ -1395,6 +1399,7 @@ mod tests {
             output_path: video.to_string_lossy().into_owned(),
             output_size_bytes: Some(4),
             stops_short: None,
+            may_stop_short: false,
             error: None,
             take: None,
             take_recorded_unix_ms: None,

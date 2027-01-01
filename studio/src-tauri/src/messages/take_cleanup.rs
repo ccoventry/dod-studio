@@ -55,6 +55,13 @@ pub fn take_cleanup_stays_stops_short(
     )
 }
 
+/// A take left alone because its video may stop before it does.
+pub fn take_cleanup_stays_may_stop_short(take_folder: impl Display) -> String {
+    format!(
+        "[take-cleanup] {take_folder} stays: FFmpeg reported errors while it rendered and its video can't be checked against it, so it is only deleted by hand (Delete Take)."
+    )
+}
+
 /// A partial take left alone after its clip finished (#2110): only the
 /// user deletes it.
 pub fn take_cleanup_stays_partial(

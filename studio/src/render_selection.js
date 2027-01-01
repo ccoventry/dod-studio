@@ -48,7 +48,8 @@ export function takeFinishedAt(takeJobs) {
     for (const h of j.history || []) {
       if (!last || (h.started_unix_ms || 0) > (last.started_unix_ms || 0)) last = h;
     }
-    if (!last || last.outcome !== 'finished' || last.stops_short || !last.output_exists || !isOfThisTake(last)) return null;
+    if (!last || last.outcome !== 'finished' || last.stops_short || last.may_stop_short
+      || !last.output_exists || !isOfThisTake(last)) return null;
     latest = Math.max(latest, last.started_unix_ms || 0);
   }
   return latest;
