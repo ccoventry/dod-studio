@@ -91,17 +91,11 @@ describe('the marks of a batch in the open project', () => {
     expect(settled()).toEqual(['session_a']);
   });
 
-  it("go when Studio closes with Don't Save, noted before it is gone", async () => {
-    let noted;
-    batchMarksSaved.mockImplementationOnce(() => new Promise((resolve) => { noted = resolve; }));
-    const answer = vi.fn();
-    session.requestUnsavedChangesConfirmation({ closing: true }).then(answer);
-    const clicked = dontSave();
-    await vi.waitFor(() => expect(settled()).toEqual(['session_a']));
-    expect(answer).not.toHaveBeenCalled();
-    noted();
-    await clicked;
-    await vi.waitFor(() => expect(answer).toHaveBeenCalledWith('discard'));
+  it("stay after Don't Save on the way out, which something else can still stop", async () => {
+    const answer = session.requestUnsavedChangesConfirmation({ closing: true });
+    await dontSave();
+    expect(await answer).toBe('discard');
+    expect(settled()).toEqual([]); // close_guard.js gives them up as Studio ends
   });
 
   it("stay when the project that would take its place can't be opened", async () => {

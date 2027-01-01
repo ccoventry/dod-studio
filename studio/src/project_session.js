@@ -759,7 +759,6 @@ export function createProjectSession({
   // closing is a binary "keep the work or don't" rather than a "confirm a
   // removal."
   let pendingUnsavedChangesResolve = null;
-  let promptCloses = false; // whether the open prompt guards closing Studio
   const unsavedChangesModal = document.querySelector('#unsaved-changes-modal');
 
   // The line saying what Save would do: the loaded project file, a copy of
@@ -774,7 +773,6 @@ export function createProjectSession({
   function requestUnsavedChangesConfirmation({ closing = false } = {}) {
     if (pendingUnsavedChangesResolve) logFrontendEvent(STRINGS.UNSAVED_CHANGES_MODAL.DROPPED_LOG);
     pendingUnsavedChangesResolve?.(false);
-    promptCloses = closing;
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
       drawOverQuestion(unsavedChangesModal);
@@ -796,10 +794,7 @@ export function createProjectSession({
 
   if (unsavedChangesModal) {
     document.querySelector('#unsaved-changes-cancel-btn')?.addEventListener('click', () => closeUnsavedPrompt(false));
-    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', async () => {
-      if (promptCloses) await projectLeft(); // noted before Studio is gone
-      closeUnsavedPrompt('discard');
-    });
+    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', () => closeUnsavedPrompt('discard'));
     document.querySelector('#unsaved-changes-save-btn')?.addEventListener('click', async () => {
       const saved = await saveProjectSession();
       if (!saved) return; // Save-As cancelled/failed — leave the modal open

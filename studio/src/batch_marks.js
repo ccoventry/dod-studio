@@ -49,8 +49,10 @@ export function projectSavedWith(changes) {
   settleWhere((batch) => batch.changes <= changes);
 }
 
-/** The open project goes without a save: another takes its place, or Studio
- *  closes and the user chose Don't Save. Resolves once that is noted. */
+/** The open project goes without a save, by the user's choice: another takes
+ *  its place, or Studio ends. Called once nothing can keep it open any more:
+ *  a crash after a cancelled close still has its marks made again. Resolves
+ *  once that is noted. */
 export function projectLeft() {
   return settleWhere(() => true);
 }
