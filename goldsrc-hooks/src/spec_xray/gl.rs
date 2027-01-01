@@ -3,8 +3,13 @@
 //! reads, a little see-through, with no outline of its own; no depth writes
 //! and the depth test turned round; all put back afterwards. And fog for the
 //! players drawn after the solid entities (#1603). From `opengl32.dll`'s own
-//! exports (and `glBlendColor` from the driver), the engine's GL, on the
+//! exports (and `glActiveTexture` from the driver), the engine's GL, on the
 //! engine's thread.
+//!
+//! The colour comes from texture units 0 and 1, never from fog or a blend
+//! colour, which come after every texture unit: HLAE's alpha matte turns an
+//! entity white with a texture on unit 2, and only what is before it turns
+//! white too (#1759).
 
 #![cfg_attr(
     not(target_arch = "x86"),
@@ -13,26 +18,25 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-/// What the pass draws: the player's colour and whether players in plain view
-/// get an outline too (`ds_spec_xray_show 2`).
+/// What the pass draws: the player's colour, whether players in plain view
+/// get an outline too (`ds_spec_xray_show 2`), and whether the silhouette is
+/// solid instead of a little see-through (`hlae_matte.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Look {
     pub(super) colour: [u8; 3],
     pub(super) outline_in_view: bool,
+    pub(super) solid: bool,
 }
 
 /// Runs `draw` (the renderer's `StudioDrawPlayer`) with the pass's common
 /// state, then puts it back. Each `StudioDrawPoints` call inside it goes
-/// through [`draw_steps`], which draws the look's steps. `false` when GL is
-/// not available (nothing drawn).
+/// through [`draw_steps`], which draws the look's steps. `false` when GL or
+/// its second texture unit is not available (nothing drawn).
 ///
 /// Safety: on the engine's thread, with its GL context current.
 pub(super) unsafe fn silhouette_pass(look: Look, draw: impl FnOnce()) -> bool {
     match imp::get() {
-        Some(gl) => {
-            unsafe { silhouette_pass_on(gl, look, draw) };
-            true
-        }
+        Some(gl) => unsafe { silhouette_pass_on(gl, look, draw) },
         None => false,
     }
 }
@@ -56,27 +60,26 @@ pub(super) fn in_pass() -> bool {
     PASS.active.load(Ordering::Relaxed)
 }
 
-/// For `ds_debug_status`: which silhouette this session draws, by whether
-/// the driver gave `glBlendColor`.
-pub(super) fn blend_colour_status() -> &'static str {
-    blend_colour_words(imp::blend_colour_found())
+/// For `ds_debug_status`: whether this session can draw silhouettes.
+pub(super) fn driver_status() -> &'static str {
+    driver_words(imp::active_texture_found())
 }
 
 /// The status words for `found`: `None` before the first pass asked.
-fn blend_colour_words(found: Option<bool>) -> &'static str {
+fn driver_words(found: Option<bool>) -> &'static str {
     match found {
-        None => "glBlendColor not asked yet",
-        Some(true) => "see-through (glBlendColor found)",
-        Some(false) => "opaque (no glBlendColor from the driver)",
+        None => "GL not asked yet",
+        Some(true) => "coloured by texture unit (glActiveTexture found)",
+        Some(false) => "none can be drawn (no glActiveTexture from the driver)",
     }
 }
 
-/// The hook-log line for the first `glBlendColor` lookup.
-fn blend_colour_log_line(found: bool) -> &'static str {
+/// The hook-log line for the first `glActiveTexture` lookup.
+fn driver_log_line(found: bool) -> &'static str {
     if found {
-        "x-ray: glBlendColor found: silhouettes are see-through"
+        "x-ray: glActiveTexture found: silhouettes can be drawn"
     } else {
-        "x-ray: the driver gives no glBlendColor: silhouettes are opaque"
+        "x-ray: the driver gives no glActiveTexture: no silhouettes this session"
     }
 }
 
@@ -131,13 +134,7 @@ const GL_TEXTURE_2D: u32 = 0x0de1;
 const GL_FOG: u32 = 0x0b60;
 const GL_BLEND: u32 = 0x0be2;
 const GL_FOG_BIT: u32 = 0x0080;
-const GL_FOG_MODE: u32 = 0x0b65;
-const GL_FOG_START: u32 = 0x0b63;
-const GL_FOG_END: u32 = 0x0b64;
-const GL_FOG_COLOR: u32 = 0x0b66;
-const GL_FOG_COORD_SRC: u32 = 0x8450;
-const GL_FRAGMENT_DEPTH: u32 = 0x8452;
-const GL_LINEAR: u32 = 0x2601;
+const GL_TEXTURE_BIT: u32 = 0x0004_0000;
 const GL_FRONT: u32 = 0x0404;
 const GL_BACK: u32 = 0x0405;
 const GL_FRONT_AND_BACK: u32 = 0x0408;
@@ -150,64 +147,75 @@ const GL_LESS: u32 = 0x0201;
 const GL_GREATER: u32 = 0x0204;
 const GL_GEQUAL: u32 = 0x0206;
 const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
-const GL_CONSTANT_COLOR: u32 = 0x8001;
-const GL_ONE_MINUS_CONSTANT_ALPHA: u32 = 0x8004;
+const GL_ONE: u32 = 1;
+const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303;
+const GL_ACTIVE_TEXTURE: u32 = 0x84e0;
+const GL_TEXTURE0: u32 = 0x84c0;
+const GL_TEXTURE1: u32 = 0x84c1;
+const GL_TEXTURE_BINDING_2D: u32 = 0x8069;
 const GL_TEXTURE_ENV: u32 = 0x2300;
+const GL_TEXTURE_ENV_COLOR: u32 = 0x2201;
 const GL_TEXTURE_ENV_MODE: u32 = 0x2200;
 const GL_COMBINE: i32 = 0x8570;
 const GL_COMBINE_RGB: u32 = 0x8571;
 const GL_COMBINE_ALPHA: u32 = 0x8572;
 const GL_RGB_SCALE: u32 = 0x8573;
+const GL_ALPHA_SCALE: u32 = 0x0d1c;
 const GL_SOURCE0_RGB: u32 = 0x8580;
+const GL_SOURCE1_RGB: u32 = 0x8581;
+const GL_SOURCE2_RGB: u32 = 0x8582;
 const GL_SOURCE0_ALPHA: u32 = 0x8588;
+const GL_OPERAND0_RGB: u32 = 0x8590;
+const GL_OPERAND1_RGB: u32 = 0x8591;
+const GL_OPERAND2_RGB: u32 = 0x8592;
+const GL_OPERAND0_ALPHA: u32 = 0x8598;
+const GL_INTERPOLATE: i32 = 0x8575;
+const GL_CONSTANT: i32 = 0x8576;
 const GL_PRIMARY_COLOR: i32 = 0x8577;
+const GL_PREVIOUS: i32 = 0x8578;
+const GL_SRC_COLOR: i32 = 0x0300;
+const GL_SRC_ALPHA: i32 = 0x0302;
 const GL_REPLACE: i32 = 0x1e01;
+const GL_MODULATE: i32 = 0x2100;
 
-/// The texture unit's settings the silhouette changes, put back after the
-/// pass. Saved and set one by one, never with `GL_TEXTURE_BIT`: that would
-/// also put back the texture binding, behind the engine's record of what it
-/// last bound, so its next draw of that skin would skip the bind.
-const TEX_ENV_SAVED: [u32; 6] = [
-    GL_TEXTURE_ENV_MODE,
-    GL_COMBINE_RGB,
-    GL_SOURCE0_RGB,
-    GL_COMBINE_ALPHA,
-    GL_SOURCE0_ALPHA,
-    GL_RGB_SCALE,
+/// The unit that works out the shade: the engine's own, with the skin bound.
+const SHADE_UNIT: u32 = GL_TEXTURE0;
+/// The unit that puts the colour and the opacity on the shade. Not a later
+/// one: HLAE's alpha matte puts its white on unit 2.
+const TINT_UNIT: u32 = GL_TEXTURE1;
+
+/// The shade unit's combiner: the unit's constant colour where the engine's
+/// light (the vertex colour) is full, its constant alpha where there is none,
+/// in between by the light, all taken twice and clamped at full
+/// ([`shade_constant`]). The skin is never read. No alpha setting: the tint
+/// unit replaces the alpha.
+const SHADE_ENV: [(u32, i32); 9] = [
+    (GL_TEXTURE_ENV_MODE, GL_COMBINE),
+    (GL_COMBINE_RGB, GL_INTERPOLATE),
+    (GL_SOURCE0_RGB, GL_CONSTANT),
+    (GL_OPERAND0_RGB, GL_SRC_COLOR),
+    (GL_SOURCE1_RGB, GL_CONSTANT),
+    (GL_OPERAND1_RGB, GL_SRC_ALPHA),
+    (GL_SOURCE2_RGB, GL_PRIMARY_COLOR),
+    (GL_OPERAND2_RGB, GL_SRC_COLOR),
+    (GL_RGB_SCALE, LIGHT_GAIN),
 ];
 
-/// How many times a step takes the engine's light before fog. `GL_RGB_SCALE`
-/// takes only 1, 2 or 4, so it is a choice, not a number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LightGain {
-    /// Texturing off: the fragment is the vertex colour as it is.
-    Once,
-    /// Texturing on, the combiner passing the vertex colour alone, doubled.
-    Twice,
-}
-
-impl LightGain {
-    /// `GL_RGB_SCALE` for this gain.
-    fn scale(self) -> i32 {
-        match self {
-            Self::Once => 1,
-            Self::Twice => 2,
-        }
-    }
-}
-
-/// What [`TEX_ENV_SAVED`] is set to for `gain`: the combiner passes the
-/// vertex colour (the engine's light) alone, scaled, whatever skin is bound.
-fn tex_env_for_gain(gain: LightGain) -> [i32; 6] {
-    [
-        GL_COMBINE,
-        GL_REPLACE,
-        GL_PRIMARY_COLOR,
-        GL_REPLACE,
-        GL_PRIMARY_COLOR,
-        gain.scale(),
-    ]
-}
+/// The tint unit's combiner: the shade times the unit's constant colour, and
+/// the constant's alpha as the fragment's.
+const TINT_ENV: [(u32, i32); 11] = [
+    (GL_TEXTURE_ENV_MODE, GL_COMBINE),
+    (GL_COMBINE_RGB, GL_MODULATE),
+    (GL_SOURCE0_RGB, GL_PREVIOUS),
+    (GL_OPERAND0_RGB, GL_SRC_COLOR),
+    (GL_SOURCE1_RGB, GL_CONSTANT),
+    (GL_OPERAND1_RGB, GL_SRC_COLOR),
+    (GL_RGB_SCALE, 1),
+    (GL_COMBINE_ALPHA, GL_REPLACE),
+    (GL_SOURCE0_ALPHA, GL_CONSTANT),
+    (GL_OPERAND0_ALPHA, GL_SRC_ALPHA),
+    (GL_ALPHA_SCALE, 1),
+];
 
 /// The in-view outline's line width per pixel of picture height: 3 px at
 /// 1080 lines, of which the outer half shows past the player, whatever the
@@ -231,9 +239,9 @@ const LIGHT_SHARE: f32 = 0.65;
 /// more opaque; at 0.8 that showed as patchy facets on a near player.
 const OPACITY: f32 = 0.85;
 /// The engine's light on a model sits mostly between a third and a half of
-/// full, so taken as it is the silhouette comes out dark; the texture unit's
-/// combiner takes it twice, clamped at full, before fog mixes it.
-const LIGHT_GAIN: LightGain = LightGain::Twice;
+/// full, so taken as it is the silhouette comes out dark; the shade unit
+/// takes it twice, clamped at full. `GL_RGB_SCALE` takes only 1, 2 or 4.
+const LIGHT_GAIN: i32 = 2;
 
 /// The look of the pass running now, for [`draw_steps`]: set by
 /// [`silhouette_pass_on`] for its length. Engine thread only; atomics so it
@@ -242,15 +250,13 @@ struct Pass {
     active: AtomicBool,
     colour: AtomicU32,
     outline_in_view: AtomicBool,
+    solid: AtomicBool,
     /// The depth test for "behind what is drawn" ([`behind`]).
     behind: AtomicU32,
     /// The frame's own depth test: "in front of what is drawn".
     in_front: AtomicU32,
     /// The in-view outline's line width ([`line_width`]), as `f32` bits.
     width: AtomicU32,
-    /// Whether the driver gave `glBlendColor`: without it the silhouette is
-    /// opaque ([`paint`]).
-    see_through: AtomicBool,
 }
 
 impl Pass {
@@ -259,6 +265,7 @@ impl Pass {
         Look {
             colour: [r, g, b],
             outline_in_view: self.outline_in_view.load(Ordering::Relaxed),
+            solid: self.solid.load(Ordering::Relaxed),
         }
     }
 
@@ -266,16 +273,16 @@ impl Pass {
         f32::from_bits(self.width.load(Ordering::Relaxed))
     }
 
-    fn start(&self, look: Look, depth: Depth, width: f32, see_through: bool) {
+    fn start(&self, look: Look, depth: Depth, width: f32) {
         self.width.store(width.to_bits(), Ordering::Relaxed);
         let [r, g, b] = look.colour;
         self.colour
             .store(u32::from_le_bytes([r, g, b, 0]), Ordering::Relaxed);
         self.outline_in_view
             .store(look.outline_in_view, Ordering::Relaxed);
+        self.solid.store(look.solid, Ordering::Relaxed);
         self.behind.store(depth.behind, Ordering::Relaxed);
         self.in_front.store(depth.in_front, Ordering::Relaxed);
-        self.see_through.store(see_through, Ordering::Relaxed);
         self.active.store(true, Ordering::Relaxed);
     }
 
@@ -295,11 +302,15 @@ static PASS: Pass = Pass {
     active: AtomicBool::new(false),
     colour: AtomicU32::new(0),
     outline_in_view: AtomicBool::new(false),
+    solid: AtomicBool::new(false),
     behind: AtomicU32::new(GL_GREATER),
     in_front: AtomicU32::new(GL_LESS),
     width: AtomicU32::new(0),
-    see_through: AtomicBool::new(false),
 };
+
+/// The texture bound on the tint unit, or 0 before the first pass: a unit
+/// with none is skipped by GL. Its content is never read ([`TINT_ENV`]).
+static STAND_IN: AtomicU32 = AtomicU32::new(0);
 
 /// The two depth tests the steps use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,83 +375,54 @@ fn steps(look: Look, depth: Depth) -> impl Iterator<Item = Step> {
 /// The colour state a step draws with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Paint {
-    fog_colour: [f32; 4],
-    fog_start: f32,
-    fog_end: f32,
-    /// `glBlendColor` for blending `GL_CONSTANT_COLOR`,
-    /// `GL_ONE_MINUS_CONSTANT_ALPHA`; `None` for no blending.
-    blend: Option<[f32; 4]>,
-    /// How many times the engine's light is taken before fog ([`LIGHT_GAIN`]
-    /// for the silhouette).
-    light_gain: LightGain,
+    /// The shade unit's constant colour ([`shade_constant`]).
+    shade: [f32; 4],
+    /// The tint unit's constant: the colour times the opacity, and the
+    /// opacity.
+    tint: [f32; 4],
+    /// Laid over the picture at the tint's opacity, or painted over it.
+    blend: bool,
 }
 
-/// What `kind` paints in the team `colour`; `see_through` when the driver has
-/// `glBlendColor`.
+/// What `kind` paints for `look`.
 ///
 /// The fragment the engine draws, with the skin left out, is its own lighting
-/// of the model, the vertex colour (for the silhouette taken [`LIGHT_GAIN`]
-/// times by the texture unit's combiner). Fog mixes it with the fog colour by
-/// a factor that is the same at every distance ([`fog_range`]):
-/// - the outline: all fog colour, the flat team colour;
+/// of the model, the vertex colour. The shade unit makes a grey of it, and the
+/// tint unit multiplies that by the team colour and the opacity:
+/// - the outline: no light in the shade, so the flat team colour;
 /// - the silhouette: `1 - LIGHT_SHARE` of white plus `LIGHT_SHARE` of the
-///   light, a grey from dim to full; blending then multiplies it by the team
-///   colour and lays it over the picture at [`OPACITY`]. So a part the engine
+///   light taken [`LIGHT_GAIN`] times, a grey from dim to full, in the team
+///   colour, laid over the picture at [`OPACITY`]. So a part the engine
 ///   lights more (an arm turned to the light in front of a chest turned away)
-///   is a lighter shade of the same colour, never another hue. Without
-///   `glBlendColor` the fog colour is the team colour instead: opaque, and
-///   the light lifts it towards white rather than darkening it.
-fn paint(kind: Kind, colour: [u8; 3], see_through: bool) -> Paint {
-    match kind {
-        Kind::Outline => {
-            let (fog_start, fog_end) = fog_range(0.0);
-            Paint {
-                fog_colour: rgba(colour),
-                fog_start,
-                fog_end,
-                blend: None,
-                light_gain: LightGain::Once,
-            }
-        }
-        Kind::Silhouette => {
-            let (fog_start, fog_end) = fog_range(LIGHT_SHARE);
-            if see_through {
-                let [r, g, b, _] = rgba(colour);
-                Paint {
-                    fog_colour: [1.0; 4],
-                    fog_start,
-                    fog_end,
-                    blend: Some([r * OPACITY, g * OPACITY, b * OPACITY, OPACITY]),
-                    light_gain: LIGHT_GAIN,
-                }
-            } else {
-                Paint {
-                    fog_colour: rgba(colour),
-                    fog_start,
-                    fog_end,
-                    blend: None,
-                    light_gain: LIGHT_GAIN,
-                }
-            }
-        }
+///   is a lighter shade of the same colour, never another hue.
+///
+/// The colour already holds the opacity, so blending adds it whole and only
+/// dims the picture under it (`GL_ONE`, `GL_ONE_MINUS_SRC_ALPHA`). HLAE's
+/// alpha matte swaps the colour for white and leaves the alpha: added whole,
+/// that white is full white, not 85 % of it.
+fn paint(kind: Kind, look: Look) -> Paint {
+    let (light_share, opacity) = match kind {
+        Kind::Outline => (0.0, 1.0),
+        Kind::Silhouette if look.solid => (LIGHT_SHARE, 1.0),
+        Kind::Silhouette => (LIGHT_SHARE, OPACITY),
+    };
+    let [r, g, b] = look.colour.map(|c| c as f32 / 255.0 * opacity);
+    Paint {
+        shade: shade_constant(light_share),
+        tint: [r, g, b, opacity],
+        blend: opacity < 1.0,
     }
 }
 
-/// How far linear fog's ramp runs (`end - start`), in units of eye distance:
-/// so far that over a map's whole depth (8192 units at most) the factor moves
-/// by less than 1 %, a constant for all purposes.
-const FOG_SPAN: f32 = 1.0e6;
-
-/// Linear fog's `start` and `end` for a fog factor of `keep` at every
-/// distance (`keep` of the fragment's own colour, the rest fog colour). For
-/// 0 the fog ends before the eye (`start` -2, `end` -1), exactly 0 everywhere.
-fn fog_range(keep: f32) -> (f32, f32) {
-    if keep <= 0.0 {
-        (-2.0, -1.0)
-    } else {
-        let end = keep * FOG_SPAN;
-        (end - FOG_SPAN, end)
-    }
+/// The shade unit's constant for a shade with `share` of the light in it: in
+/// its colour the shade at full light before the clamp, in its alpha the
+/// shade with no light, `1 - share`, both divided by [`LIGHT_GAIN`], which
+/// the unit multiplies back.
+fn shade_constant(share: f32) -> [f32; 4] {
+    let gain = LIGHT_GAIN as f32;
+    let unlit = (1.0 - share) / gain;
+    let lit = unlit + share;
+    [lit, lit, lit, unlit]
 }
 
 /// The in-view outline's line width for a picture `height` pixels tall: 2 to
@@ -449,12 +431,6 @@ fn line_width(height: i32) -> f32 {
     (height.max(0) as f32 * LINE_PER_HEIGHT)
         .round()
         .clamp(LINE_WIDTH_MIN, LINE_WIDTH_MAX)
-}
-
-/// `colour` as GL's four floats, opaque.
-fn rgba(colour: [u8; 3]) -> [f32; 4] {
-    let [r, g, b] = colour.map(|c| c as f32 / 255.0);
-    [r, g, b, 1.0]
 }
 
 /// The few GL calls the pass and the fog switch make: the engine's GL in
@@ -472,20 +448,25 @@ trait GlCalls {
     unsafe fn disable(&self, cap: u32);
     unsafe fn push_attrib(&self, mask: u32);
     unsafe fn pop_attrib(&self);
-    unsafe fn fog_i(&self, name: u32, value: u32);
-    unsafe fn fog_f(&self, name: u32, value: f32);
-    unsafe fn fog_colour(&self, value: [f32; 4]);
     unsafe fn polygon_mode(&self, face: u32, mode: u32);
     unsafe fn line_width(&self, width: f32);
     unsafe fn blend_func(&self, src: u32, dst: u32);
-    /// Whether [`GlCalls::blend_colour`] does anything: `glBlendColor` is not
-    /// one of `opengl32.dll`'s exports, the driver hands it out.
-    unsafe fn has_blend_colour(&self) -> bool;
-    unsafe fn blend_colour(&self, value: [f32; 4]);
-    /// `glGetTexEnviv(GL_TEXTURE_ENV, name)`.
-    unsafe fn get_tex_env(&self, name: u32) -> i32;
+    /// Whether [`GlCalls::active_texture`] does anything: `glActiveTexture` is
+    /// not one of `opengl32.dll`'s exports, the driver hands it out.
+    unsafe fn has_active_texture(&self) -> bool;
+    /// The unit the texture calls below are for.
+    unsafe fn active_texture(&self, unit: u32);
+    unsafe fn is_texture(&self, id: u32) -> bool;
+    /// Binds `GL_TEXTURE_2D` on the active unit.
+    unsafe fn bind_texture(&self, id: u32);
+    /// A new one-texel texture, its content left undefined, bound on the
+    /// active unit. One texel is complete under every filter, so it needs no
+    /// mipmaps and no filter set.
+    unsafe fn make_texture(&self) -> u32;
     /// `glTexEnvi(GL_TEXTURE_ENV, name, value)`.
     unsafe fn tex_env(&self, name: u32, value: i32);
+    /// `glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, value)`.
+    unsafe fn tex_env_colour(&self, value: [f32; 4]);
 
     unsafe fn get_integer(&self, name: u32) -> i32 {
         let mut value = [0i32];
@@ -504,15 +485,9 @@ fn behind(depth_func: u32) -> u32 {
     }
 }
 
-/// The capability the pass switches and puts back: texture, off for the
-/// outline, on for the silhouette with the combiner passing only the
-/// engine's light, never the skin ([`tex_env_for_gain`]). Blending is set per
-/// step and goes back with `GL_COLOR_BUFFER_BIT`.
-const TEXTURE_SWITCH: u32 = GL_TEXTURE_2D;
-
-/// The attribute groups saved round the pass: fog (on or off and its
-/// settings) and the colour buffer's (blending on or off, its function and
-/// constant colour).
+/// The attribute groups saved round the pass: fog (on or off) and the colour
+/// buffer's (blending on or off and its function). The texture units go back
+/// after each part ([`with_units_saved`]).
 const PASS_ATTRIBS: u32 = GL_FOG_BIT | GL_COLOR_BUFFER_BIT;
 
 /// [`silhouette_pass`] on `gl`: saves the state the steps change, draws,
@@ -520,8 +495,11 @@ const PASS_ATTRIBS: u32 = GL_FOG_BIT | GL_COLOR_BUFFER_BIT;
 /// as the engine or a map set them.
 ///
 /// Safety: as [`silhouette_pass`].
-unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce()) {
+unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce()) -> bool {
     unsafe {
+        if !gl.has_active_texture() {
+            return false;
+        }
         let func = gl.get_integer(GL_DEPTH_FUNC) as u32;
         let mask = gl.get_boolean(GL_DEPTH_WRITEMASK);
         let mut polygon = [GL_FILL as i32; 2];
@@ -529,15 +507,8 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         let width = gl.get_float(GL_LINE_WIDTH);
         let mut viewport = [0i32; 4];
         gl.get_integers(GL_VIEWPORT, &mut viewport);
-        let texture_was_on = gl.is_enabled(TEXTURE_SWITCH);
-        let tex_env = TEX_ENV_SAVED.map(|name| gl.get_tex_env(name));
         gl.push_attrib(PASS_ATTRIBS);
-        PASS.start(
-            look,
-            Depth::for_frame(func),
-            line_width(viewport[3]),
-            gl.has_blend_colour(),
-        );
+        PASS.start(look, Depth::for_frame(func), line_width(viewport[3]));
         draw();
         PASS.end();
         gl.line_width(width);
@@ -545,13 +516,49 @@ unsafe fn silhouette_pass_on(gl: &impl GlCalls, look: Look, draw: impl FnOnce())
         gl.depth_mask(mask);
         gl.depth_func(func);
         gl.pop_attrib();
-        for (name, value) in TEX_ENV_SAVED.iter().zip(tex_env) {
-            gl.tex_env(*name, value);
-        }
-        if texture_was_on {
-            gl.enable(TEXTURE_SWITCH);
+    }
+    true
+}
+
+/// Runs `draw`, one part's steps, with the stand-in texture on the tint unit,
+/// and puts every texture unit back after it. `draw` gets the unit the engine
+/// has active, the one it binds skins on.
+///
+/// Round each part and not the whole pass: between them the renderer runs,
+/// and a unit it switches itself (multitexture off after the world) must stay
+/// as it left it. The unit active at the end and the skin bound on it stay
+/// too: the engine keeps a record of both and skips a bind it thinks is made,
+/// so putting back the skin from before the part would leave its next draw
+/// with the wrong one.
+///
+/// Safety: as [`silhouette_pass`].
+unsafe fn with_units_saved(gl: &impl GlCalls, draw: impl FnOnce(u32)) {
+    unsafe {
+        let engine_unit = gl.get_integer(GL_ACTIVE_TEXTURE) as u32;
+        gl.push_attrib(GL_TEXTURE_BIT);
+        gl.active_texture(TINT_UNIT);
+        bind_stand_in(gl);
+        gl.active_texture(engine_unit);
+        draw(engine_unit);
+        let unit = gl.get_integer(GL_ACTIVE_TEXTURE) as u32;
+        let skin = gl.get_integer(GL_TEXTURE_BINDING_2D) as u32;
+        gl.pop_attrib();
+        gl.active_texture(unit);
+        gl.bind_texture(skin);
+    }
+}
+
+/// Binds [`STAND_IN`] on the active unit, making it first when there is none
+/// or its GL context is gone (a video mode change).
+///
+/// Safety: as [`silhouette_pass`].
+unsafe fn bind_stand_in(gl: &impl GlCalls) {
+    let known = STAND_IN.load(Ordering::Relaxed);
+    unsafe {
+        if known != 0 && gl.is_texture(known) {
+            gl.bind_texture(known);
         } else {
-            gl.disable(TEXTURE_SWITCH);
+            STAND_IN.store(gl.make_texture(), Ordering::Relaxed);
         }
     }
 }
@@ -578,13 +585,17 @@ unsafe fn draw_steps_in_pass(gl: &impl GlCalls, draw: impl Fn()) {
     if !in_pass() {
         return;
     }
-    let pass = PassNow {
-        look: PASS.look(),
-        depth: PASS.depth(),
-        width: PASS.width(),
-        see_through: PASS.see_through.load(Ordering::Relaxed),
+    unsafe {
+        with_units_saved(gl, |engine_unit| {
+            let pass = PassNow {
+                look: PASS.look(),
+                depth: PASS.depth(),
+                width: PASS.width(),
+                engine_unit,
+            };
+            draw_steps_on(gl, pass, draw)
+        })
     };
-    unsafe { draw_steps_on(gl, pass, draw) };
 }
 
 /// The running pass, as its steps read it.
@@ -593,7 +604,7 @@ struct PassNow {
     look: Look,
     depth: Depth,
     width: f32,
-    see_through: bool,
+    engine_unit: u32,
 }
 
 /// One model part's steps on `gl`: each step sets the whole of the pass's
@@ -604,46 +615,47 @@ struct PassNow {
 /// Safety: as [`draw_steps`].
 unsafe fn draw_steps_on(gl: &impl GlCalls, pass: PassNow, draw: impl Fn()) {
     for step in steps(pass.look, pass.depth) {
-        let paint = paint(step.kind, pass.look.colour, pass.see_through);
-        unsafe { apply(gl, step, paint, pass.width) };
+        unsafe { apply(gl, step, paint(step.kind, pass.look), pass) };
         draw();
     }
 }
 
-/// Sets the state one step draws with: texture off, or on with the combiner
-/// passing only the engine's light when `paint` takes it twice; fog as
-/// `paint` says, its blending or none, no depth writes, the outline's line
-/// width, the step's depth test and polygon mode.
+/// Sets the state one step draws with: the two texture units as `paint` says
+/// and the engine's own active again, its blending or none, no fog, no depth
+/// writes, the outline's line width, the step's depth test and polygon mode.
 ///
 /// Safety: as [`draw_steps`].
-unsafe fn apply(gl: &impl GlCalls, step: Step, paint: Paint, width: f32) {
+unsafe fn apply(gl: &impl GlCalls, step: Step, paint: Paint, pass: PassNow) {
     unsafe {
-        if paint.light_gain != LightGain::Once {
-            gl.enable(GL_TEXTURE_2D);
-            for (name, value) in TEX_ENV_SAVED.iter().zip(tex_env_for_gain(paint.light_gain)) {
-                gl.tex_env(*name, value);
-            }
+        set_unit(gl, SHADE_UNIT, &SHADE_ENV, paint.shade);
+        set_unit(gl, TINT_UNIT, &TINT_ENV, paint.tint);
+        gl.active_texture(pass.engine_unit);
+        if paint.blend {
+            gl.enable(GL_BLEND);
+            gl.blend_func(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
-            gl.disable(GL_TEXTURE_2D);
+            gl.disable(GL_BLEND);
         }
-        match paint.blend {
-            Some(constant) => {
-                gl.enable(GL_BLEND);
-                gl.blend_func(GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_ALPHA);
-                gl.blend_colour(constant);
-            }
-            None => gl.disable(GL_BLEND),
-        }
-        gl.enable(GL_FOG);
-        gl.fog_i(GL_FOG_MODE, GL_LINEAR);
-        gl.fog_i(GL_FOG_COORD_SRC, GL_FRAGMENT_DEPTH);
-        gl.fog_f(GL_FOG_START, paint.fog_start);
-        gl.fog_f(GL_FOG_END, paint.fog_end);
-        gl.fog_colour(paint.fog_colour);
+        gl.disable(GL_FOG);
         gl.depth_mask(0);
-        gl.line_width(width);
+        gl.line_width(pass.width);
         gl.depth_func(step.depth_func);
         gl.polygon_mode(GL_FRONT_AND_BACK, step.polygon_mode);
+    }
+}
+
+/// Turns texture `unit` on with the combiner settings `env` and `constant`,
+/// and leaves it active.
+///
+/// Safety: as [`draw_steps`].
+unsafe fn set_unit(gl: &impl GlCalls, unit: u32, env: &[(u32, i32)], constant: [f32; 4]) {
+    unsafe {
+        gl.active_texture(unit);
+        gl.enable(GL_TEXTURE_2D);
+        for &(name, value) in env {
+            gl.tex_env(name, value);
+        }
+        gl.tex_env_colour(constant);
     }
 }
 
@@ -664,9 +676,13 @@ unsafe fn with_pass_fog_on(gl: &impl GlCalls, in_pass: Fog, draw: impl FnOnce())
 
 #[cfg(target_arch = "x86")]
 mod imp {
+    use std::ffi::c_void;
     use std::sync::OnceLock;
 
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+
+    const GL_RGBA: u32 = 0x1908;
+    const GL_UNSIGNED_BYTE: u32 = 0x1401;
 
     type GetIntegervFn = unsafe extern "system" fn(u32, *mut i32);
     type GetFloatvFn = unsafe extern "system" fn(u32, *mut f32);
@@ -675,23 +691,27 @@ mod imp {
     type MaskFn = unsafe extern "system" fn(u8);
     type IsEnabledFn = unsafe extern "system" fn(u32) -> u8;
     type VoidFn = unsafe extern "system" fn();
-    type FogiFn = unsafe extern "system" fn(u32, i32);
-    type FogfFn = unsafe extern "system" fn(u32, f32);
-    type FogfvFn = unsafe extern "system" fn(u32, *const f32);
     type PolygonModeFn = unsafe extern "system" fn(u32, u32);
     type FloatFn = unsafe extern "system" fn(f32);
     type BlendFuncFn = unsafe extern "system" fn(u32, u32);
-    type BlendColorFn = unsafe extern "system" fn(f32, f32, f32, f32);
     type WglGetProcAddressFn = unsafe extern "system" fn(*const u8) -> usize;
 
-    type GetTexEnvivFn = unsafe extern "system" fn(u32, u32, *mut i32);
     type TexEnviFn = unsafe extern "system" fn(u32, u32, i32);
+    type TexEnvfvFn = unsafe extern "system" fn(u32, u32, *const f32);
+    type BindTextureFn = unsafe extern "system" fn(u32, u32);
+    type GenTexturesFn = unsafe extern "system" fn(i32, *mut u32);
+    type TexImage2dFn =
+        unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
 
     pub(super) struct Gl {
-        get_tex_enviv: GetTexEnvivFn,
         tex_envi: TexEnviFn,
-        blend_func: BlendFuncFn,
+        tex_envfv: TexEnvfvFn,
+        bind_texture: BindTextureFn,
+        gen_textures: GenTexturesFn,
+        tex_image_2d: TexImage2dFn,
+        is_texture: IsEnabledFn,
         wgl_get_proc_address: WglGetProcAddressFn,
+        blend_func: BlendFuncFn,
         get_integerv: GetIntegervFn,
         get_floatv: GetFloatvFn,
         get_booleanv: GetBooleanvFn,
@@ -702,9 +722,6 @@ mod imp {
         is_enabled: IsEnabledFn,
         push_attrib: EnumFn,
         pop_attrib: VoidFn,
-        fogi: FogiFn,
-        fogf: FogfFn,
-        fogfv: FogfvFn,
         polygon_mode: PolygonModeFn,
         line_width: FloatFn,
     }
@@ -754,18 +771,6 @@ mod imp {
             unsafe { (self.pop_attrib)() }
         }
 
-        unsafe fn fog_i(&self, name: u32, value: u32) {
-            unsafe { (self.fogi)(name, value as i32) }
-        }
-
-        unsafe fn fog_f(&self, name: u32, value: f32) {
-            unsafe { (self.fogf)(name, value) }
-        }
-
-        unsafe fn fog_colour(&self, value: [f32; 4]) {
-            unsafe { (self.fogfv)(super::GL_FOG_COLOR, value.as_ptr()) }
-        }
-
         unsafe fn polygon_mode(&self, face: u32, mode: u32) {
             unsafe { (self.polygon_mode)(face, mode) }
         }
@@ -778,54 +783,87 @@ mod imp {
             unsafe { (self.blend_func)(src, dst) }
         }
 
-        unsafe fn get_tex_env(&self, name: u32) -> i32 {
-            let mut value = 0i32;
-            unsafe { (self.get_tex_enviv)(super::GL_TEXTURE_ENV, name, &mut value) };
-            value
+        unsafe fn has_active_texture(&self) -> bool {
+            active_texture(self).is_some()
+        }
+
+        unsafe fn active_texture(&self, unit: u32) {
+            if let Some(active_texture) = active_texture(self) {
+                unsafe { active_texture(unit) }
+            }
+        }
+
+        unsafe fn is_texture(&self, id: u32) -> bool {
+            unsafe { (self.is_texture)(id) != 0 }
+        }
+
+        unsafe fn bind_texture(&self, id: u32) {
+            unsafe { (self.bind_texture)(super::GL_TEXTURE_2D, id) }
+        }
+
+        unsafe fn make_texture(&self) -> u32 {
+            let mut id = 0u32;
+            unsafe {
+                (self.gen_textures)(1, &mut id);
+                self.bind_texture(id);
+                (self.tex_image_2d)(
+                    super::GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA as i32,
+                    1,
+                    1,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    std::ptr::null(),
+                );
+            }
+            id
         }
 
         unsafe fn tex_env(&self, name: u32, value: i32) {
             unsafe { (self.tex_envi)(super::GL_TEXTURE_ENV, name, value) }
         }
 
-        unsafe fn has_blend_colour(&self) -> bool {
-            blend_color(self).is_some()
-        }
-
-        unsafe fn blend_colour(&self, [r, g, b, a]: [f32; 4]) {
-            if let Some(blend_color) = blend_color(self) {
-                unsafe { blend_color(r, g, b, a) }
+        unsafe fn tex_env_colour(&self, value: [f32; 4]) {
+            unsafe {
+                (self.tex_envfv)(
+                    super::GL_TEXTURE_ENV,
+                    super::GL_TEXTURE_ENV_COLOR,
+                    value.as_ptr(),
+                )
             }
         }
     }
 
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
-    static BLEND_COLOR: OnceLock<Option<BlendColorFn>> = OnceLock::new();
+    static ACTIVE_TEXTURE: OnceLock<Option<EnumFn>> = OnceLock::new();
 
-    /// `glBlendColor` (GL 1.4), from the driver through `wglGetProcAddress`,
-    /// asked for once, inside the first pass, where the engine's context is
+    /// `glActiveTexture` (GL 1.3), from the driver through `wglGetProcAddress`,
+    /// asked for once, by the first pass, where the engine's context is
     /// current (the driver answers only then).
-    fn blend_color(gl: &Gl) -> Option<BlendColorFn> {
-        *BLEND_COLOR.get_or_init(|| {
+    fn active_texture(gl: &Gl) -> Option<EnumFn> {
+        *ACTIVE_TEXTURE.get_or_init(|| {
             // Safety: the export's own signature; the name is NUL-terminated.
-            let found = unsafe { (gl.wgl_get_proc_address)(c"glBlendColor".as_ptr() as *const u8) };
+            let found =
+                unsafe { (gl.wgl_get_proc_address)(c"glActiveTexture".as_ptr() as *const u8) };
             // Some drivers answer 1, 2, 3 or -1 for "no such function".
-            let blend_color = if matches!(found, 0..=3) || found == usize::MAX {
+            let active_texture = if matches!(found, 0..=3) || found == usize::MAX {
                 None
             } else {
-                // Safety: the driver's glBlendColor, stdcall.
-                Some(unsafe { std::mem::transmute::<usize, BlendColorFn>(found) })
+                // Safety: the driver's glActiveTexture, stdcall.
+                Some(unsafe { std::mem::transmute::<usize, EnumFn>(found) })
             };
-            let line = super::blend_colour_log_line(blend_color.is_some());
+            let line = super::driver_log_line(active_texture.is_some());
             // Safety: once per process, on the engine's thread.
             unsafe { crate::debug::report(line) };
-            blend_color
+            active_texture
         })
     }
 
-    /// Whether the driver gave `glBlendColor`, once a pass has asked.
-    pub(super) fn blend_colour_found() -> Option<bool> {
-        BLEND_COLOR.get().map(Option::is_some)
+    /// Whether the driver gave `glActiveTexture`, once a pass has asked.
+    pub(super) fn active_texture_found() -> Option<bool> {
+        ACTIVE_TEXTURE.get().map(Option::is_some)
     }
 
     fn load() -> Option<Gl> {
@@ -840,9 +878,13 @@ mod imp {
         unsafe {
             use std::mem::transmute as t;
             Some(Gl {
-                get_tex_enviv: t::<usize, GetTexEnvivFn>(proc(c"glGetTexEnviv")?),
                 tex_envi: t::<usize, TexEnviFn>(proc(c"glTexEnvi")?),
                 blend_func: t::<usize, BlendFuncFn>(proc(c"glBlendFunc")?),
+                tex_envfv: t::<usize, TexEnvfvFn>(proc(c"glTexEnvfv")?),
+                bind_texture: t::<usize, BindTextureFn>(proc(c"glBindTexture")?),
+                gen_textures: t::<usize, GenTexturesFn>(proc(c"glGenTextures")?),
+                tex_image_2d: t::<usize, TexImage2dFn>(proc(c"glTexImage2D")?),
+                is_texture: t::<usize, IsEnabledFn>(proc(c"glIsTexture")?),
                 wgl_get_proc_address: t::<usize, WglGetProcAddressFn>(proc(c"wglGetProcAddress")?),
                 get_integerv: t::<usize, GetIntegervFn>(proc(c"glGetIntegerv")?),
                 get_floatv: t::<usize, GetFloatvFn>(proc(c"glGetFloatv")?),
@@ -854,9 +896,6 @@ mod imp {
                 is_enabled: t::<usize, IsEnabledFn>(proc(c"glIsEnabled")?),
                 push_attrib: t::<usize, EnumFn>(proc(c"glPushAttrib")?),
                 pop_attrib: t::<usize, VoidFn>(proc(c"glPopAttrib")?),
-                fogi: t::<usize, FogiFn>(proc(c"glFogi")?),
-                fogf: t::<usize, FogfFn>(proc(c"glFogf")?),
-                fogfv: t::<usize, FogfvFn>(proc(c"glFogfv")?),
                 polygon_mode: t::<usize, PolygonModeFn>(proc(c"glPolygonMode")?),
                 line_width: t::<usize, FloatFn>(proc(c"glLineWidth")?),
             })
@@ -890,27 +929,29 @@ mod imp {
         unsafe fn disable(&self, _cap: u32) {}
         unsafe fn push_attrib(&self, _mask: u32) {}
         unsafe fn pop_attrib(&self) {}
-        unsafe fn fog_i(&self, _name: u32, _value: u32) {}
-        unsafe fn fog_f(&self, _name: u32, _value: f32) {}
-        unsafe fn fog_colour(&self, _value: [f32; 4]) {}
         unsafe fn polygon_mode(&self, _face: u32, _mode: u32) {}
         unsafe fn line_width(&self, _width: f32) {}
         unsafe fn blend_func(&self, _src: u32, _dst: u32) {}
-        unsafe fn has_blend_colour(&self) -> bool {
+        unsafe fn has_active_texture(&self) -> bool {
             false
         }
-        unsafe fn blend_colour(&self, _value: [f32; 4]) {}
-        unsafe fn get_tex_env(&self, _name: u32) -> i32 {
+        unsafe fn active_texture(&self, _unit: u32) {}
+        unsafe fn is_texture(&self, _id: u32) -> bool {
+            false
+        }
+        unsafe fn bind_texture(&self, _id: u32) {}
+        unsafe fn make_texture(&self) -> u32 {
             0
         }
         unsafe fn tex_env(&self, _name: u32, _value: i32) {}
+        unsafe fn tex_env_colour(&self, _value: [f32; 4]) {}
     }
 
     pub(super) fn get() -> Option<&'static Gl> {
         None
     }
 
-    pub(super) fn blend_colour_found() -> Option<bool> {
+    pub(super) fn active_texture_found() -> Option<bool> {
         None
     }
 }

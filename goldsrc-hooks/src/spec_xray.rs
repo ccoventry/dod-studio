@@ -12,14 +12,15 @@
 //! `strafe_twitch`), [`before_player_drawn`] draws him once more as a
 //! silhouette: his own model, nothing pushed out (#1742), in his team's
 //! colour shaded by the engine's own lighting of the model and a little
-//! see-through, with no outline of its own (`gl.rs`), the depth test turned
-//! round (`GL_GREATER`) so it only lands where something already drawn is in
-//! front of it. A player in the open gets none, a player behind a wall shows
-//! through it, and one half behind a crate shows only where the crate hides
-//! him. Drawn first, before the player himself, his own body never counts as
-//! a wall. With `2` the model is also drawn as lines in the team's colour
-//! where he is in view; the player then draws over their inner half, which
-//! leaves an outline round him (#1743).
+//! see-through (solid in HLAE's key matte, `hlae_matte.rs`), with no
+//! outline of its own (`gl.rs`), the depth test turned round (`GL_GREATER`)
+//! so it only lands where something already drawn is in front of it. A player
+//! in the open gets none, a player behind a wall shows through it, and one
+//! half behind a crate shows only where the crate hides him. Drawn first,
+//! before the player himself, his own body never counts as a wall. With `2`
+//! the model is also drawn as lines in the team's colour where he is in view;
+//! the player then draws over their inner half, which leaves an outline round
+//! him (#1743).
 //!
 //! "Already drawn" has to include every solid brush entity (crates, doors,
 //! `func_wall`s), which the engine draws in one pass with the players, in
@@ -34,7 +35,7 @@
 //! renderer's draw is saved once and put back after it. For each of those
 //! draws the model's masked and additive texture flags are off
 //! (`textures.rs`: they would turn depth writes back on), and `r_shadows` is
-//! 0 for the pass (the engine's shadow would come out in the team colour).
+//! 0 for the pass (the engine would draw the player's shadow in it too).
 //!
 //! An HLTV demo drops every entity outside the camera's PVS before the
 //! renderer sees it; [`after_add_entity`] lets the players through, so the
@@ -53,9 +54,10 @@ use crate::setting::Setting;
 pub mod colour;
 mod defer;
 mod gl;
+mod hlae_matte;
 mod textures;
 
-pub use defer::{defer, flush as before_normal_triangles, mark_flush_hooked, mark_view_hooked};
+pub use defer::{defer, mark_flush_hooked, mark_view_hooked};
 
 /// The setting: 0 off, 1 players behind walls show through as silhouettes,
 /// 2 and players in view get an outline too.
@@ -273,11 +275,13 @@ pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut 
     let Some(Silhouette { ent, colour, .. }) = (unsafe { silhouette_for(flags) }) else {
         return;
     };
+    let engfuncs = engine::engfuncs();
     let look = gl::Look {
         colour,
         outline_in_view: outlines_in_view(XRAY.value()),
+        solid: engfuncs.is_some_and(hlae_matte::draws_solid),
     };
-    let shadows = engine::engfuncs().map_or(std::ptr::null_mut(), shadows_cvar);
+    let shadows = engfuncs.map_or(std::ptr::null_mut(), shadows_cvar);
     // Safety: the entity being drawn, valid for this call, and `r_shadows`'
     // cvar_t (or null), which the engine keeps for good: both put back as
     // soon as the pass ends, on the engine's thread. The draw is the
@@ -345,8 +349,8 @@ unsafe fn held<T: Copy, R>(slot: *mut T, during: T, draw: impl FnOnce() -> R) ->
 
 /// `r_shadows`' cvar, found once. Held at 0 for the pass: the engine's
 /// `GL_StudioDrawShadow` (PRE `hw+0x88370`, POST `hw+0x1f3e60`) runs after
-/// each part with the pass's fog still on, which would draw every x-rayed
-/// player's shadow in his team's colour, in plain view on the floor.
+/// each part with its own depth test, which would draw every x-rayed player's
+/// shadow with the pass's state too, in plain view on the floor.
 fn shadows_cvar(e: &engine::ClEngineFuncsPartial) -> *mut CvarSPartial {
     let known = SHADOWS.load(Ordering::Relaxed);
     if !known.is_null() {
@@ -417,11 +421,22 @@ pub unsafe fn after_add_entity(drawn: bool, ent: *const ClEntityS) {
 /// last entity added was a player [`after_add_entity`] let through.
 pub fn before_calc_refdef() {
     defer::forget();
+    hlae_matte::view_set_up();
     let cvar = DEV_OVERVIEW.load(Ordering::Relaxed);
     if OVERVIEW_SET.swap(false, Ordering::Relaxed) && !cvar.is_null() {
         // Safety: `dev_overview`'s cvar_t, which the engine keeps for good.
         unsafe { (*cvar).value = 0.0 };
     }
+}
+
+/// Draws the players held back from the solid entities (#1603), at the start
+/// of `HUD_DrawNormalTriangles`.
+///
+/// Safety: on the engine's thread, from `HUD_DrawNormalTriangles`, with its
+/// GL context current.
+pub unsafe fn before_normal_triangles() {
+    // Safety: as the function's.
+    hlae_matte::draw_held_in_view(|| unsafe { defer::flush() });
 }
 
 /// The engine's `StudioDrawPoints`, as the client calls it. During our pass
@@ -473,10 +488,11 @@ pub fn status() -> String {
         return "not installed (the studio API was never handed over)".to_string();
     }
     format!(
-        "{} player {} drawn so far, {}, {}",
+        "{} player {} drawn so far, {}, {}, {}",
         PASSES.load(Ordering::Relaxed),
         plural(PASSES.load(Ordering::Relaxed), "silhouette", "silhouettes"),
-        gl::blend_colour_status(),
+        gl::driver_status(),
+        hlae_matte::status(),
         defer::status()
     )
 }
@@ -576,6 +592,17 @@ mod tests {
         };
         assert_eq!(during, [0, 0, 0x02], "no depth writes from the Luger");
         assert_eq!(textures::made_up::flags_of(&bytes, 3), before);
+    }
+
+    #[test]
+    fn each_view_the_engine_sets_up_starts_hlaes_view_count() {
+        let source = include_str!("spec_xray.rs");
+        let body = source
+            .split("pub fn before_calc_refdef() {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next())
+            .unwrap();
+        assert!(body.contains("hlae_matte::view_set_up();"), "{body}");
     }
 
     #[test]
