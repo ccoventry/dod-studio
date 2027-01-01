@@ -5,8 +5,8 @@
 // the one Highlight Details shows, so a project keeps it.
 
 import { button, el, find } from './shell_nodes.js';
-import { deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
-import { clipStatus, roomTexts, takeFolderOf, tickWords } from './clips_page_logic.js';
+import { awaitsRender, deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
+import { areTakesGone, clipStatus, roomTexts, takeFolderOf, tickWords } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { finishedTakeFolders } from './render_selection.js';
@@ -106,7 +106,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
       focusFirst: e.detail === 0,
       items: [
         item(S.TICK_PENDING, is(HIGHLIGHT_STATUS.PENDING)),
-        item(S.TICK_CAPTURED, is(HIGHLIGHT_STATUS.CAPTURED)),
+        item(S.TICK_CAPTURED, (clip) => awaitsRender(clip, getTakeIndex())),
         item(S.TICK_RENDERED, (clip) => isRendered(clip, now)),
         { separator: true },
         item(S.TICK_RENDERED_DAY, renderedOver(1), reason),
@@ -125,7 +125,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
 
   function whyNoDelete(ticked, rendering) {
     if (rendering) return S.TAKE_IN_RENDER;
-    return ticked.some(({ keys }) => keys.length) ? S.NEEDS_SCAN : S.NEEDS_TICK_WITH_TAKE;
+    return ticked.some(({ keys }) => keys.length && !areTakesGone(getTakeIndex(), keys)) ? S.NEEDS_SCAN : S.NEEDS_TICK_WITH_TAKE;
   }
 
   function drawRoom() {

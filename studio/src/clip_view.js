@@ -4,12 +4,12 @@
 // doing, and the one thing the row's button does next.
 
 import {
-  canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
+  areTakesGone, canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
 import { changedSinceCapture } from './captured_range.js';
 import { CURATION } from './take_index.js';
-import { capturedAtOf, isTakeGone } from './take_record.js';
+import { capturedAtOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { formatWhen } from './render_history.js';
 import { noSoundMark } from './no_sound_take.js';
@@ -83,9 +83,10 @@ function changedSince(streak) {
 }
 
 /** Why its take can't be rendered or opened here, or ''. */
-function takeReason({ take, needsScan, forBlender }) {
+function takeReason({ take, needsScan, takeDeleted, forBlender }) {
   if (forBlender) return S.BLENDER_TAKE;
   if (take) return '';
+  if (takeDeleted) return S.TAKE_DELETED;
   return needsScan ? S.NEEDS_SCAN : S.NO_TAKE;
 }
 
@@ -106,7 +107,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : renderState(jobs, running);
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
-  const needsScan = !take && keys.some((key) => !isTakeGone(takeIndex, key));
+  const takeDeleted = areTakesGone(takeIndex, keys);
+  const needsScan = !take && keys.length > 0 && !takeDeleted;
   const place = placeInBatch(spot, status);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';
@@ -127,8 +129,9 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     // A clip in the batch has nothing to do but wait for it.
     action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
     renderable: canRender({ streak, take, state, forBlender }),
-    renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, needsScan, forBlender }),
+    renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, needsScan, takeDeleted, forBlender }),
     needsScan,
+    takeDeleted,
     busy: state?.kind === 'rendering' || state?.kind === 'queued',
     failed: state?.kind === 'failed',
     dimmed: isDimmed(clip),

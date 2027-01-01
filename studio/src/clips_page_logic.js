@@ -108,6 +108,9 @@ export function renderState(jobs, running) {
   return null;
 }
 
+/** Whether a clip had a take and each one it had was deleted. */
+export const areTakesGone = (takeIndex, keys) => keys.length > 0 && keys.every((key) => isTakeGone(takeIndex, key));
+
 /** The folder of a clip's newest take that is there and has one: the render list's, else
  *  the project's. */
 export function takeFolderOf(takeIndex, keys, byTake) {
@@ -221,8 +224,9 @@ export function roomTexts(required, free) {
 
 /** What the main button does and on how many clips, with why not when it can't:
  *  `{ mode, count, reason }`. `rendersAfter`: the settings render what a batch captures. */
-export function runState({ renderOnly, rendersAfter, ticked, toRender, needsScan, captureReason, renderReason }) {
-  const none = needsScan ? S.NEEDS_SCAN : S.NOTHING_TO_RENDER;
+export function runState({ renderOnly, rendersAfter, ticked, toRender, needsScan, takeDeleted, captureReason, renderReason }) {
+  const noTake = takeDeleted ? S.TICKED_TAKE_DELETED : S.NOTHING_TO_RENDER;
+  const none = needsScan ? S.NEEDS_SCAN : noTake;
   if (renderOnly) return { mode: RUN.RENDER, count: toRender, reason: toRender ? renderReason : none };
   return { mode: rendersAfter ? RUN.CAPTURE_AND_RENDER : RUN.CAPTURE, count: ticked, reason: captureReason };
 }

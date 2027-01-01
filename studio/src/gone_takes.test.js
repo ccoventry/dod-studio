@@ -52,7 +52,7 @@ describe("a clip whose newest take Studio deleted", () => {
     const { say, view } = setUp({ keys: ['s/b1'] });
     say('takes_deleted', [deleted('s/b1')]);
     const now = view();
-    expect([now.take, now.renderable, now.action, now.needsScan, now.renderReason]).toEqual([null, false, null, false, S.NO_TAKE]);
+    expect([now.take, now.renderable, now.action, now.needsScan, now.renderReason]).toEqual([null, false, null, false, S.TAKE_DELETED]);
   });
 
   it('counts again once a scan finds it, put back from the Recycle Bin', () => {

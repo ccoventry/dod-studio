@@ -85,7 +85,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
 
   function deleteItem(clip, view) {
     const bin = jobsOf(clip).map((job) => jobButton(job, 'delete-take')).find(Boolean);
-    const unlisted = view.take || view.needsScan ? S.NEEDS_SCAN : S.NO_TAKE;
+    const unlisted = view.take || view.needsScan ? S.NEEDS_SCAN : view.renderReason;
     const reason = bin ? bin.disabled && bin.title : unlisted;
     const remove = () => deleteTakes([view.take.folder], notesFor(clip, view.take.folder));
     return { label: S.DELETE_TAKE, title: S.DELETE_TAKE_TITLE, danger: true, disabled: reason, onSelect: remove };
