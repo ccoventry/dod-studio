@@ -98,10 +98,13 @@ pub(crate) unsafe fn note_added(entity: *const crate::engine::ClEntityS) {
     }
 }
 
-/// `added` less the players whose bodies are not in the picture.
-fn without(added: u32, undrawn: [Option<i32>; 3]) -> u32 {
-    undrawn
-        .into_iter()
+/// `added` less the players whose bodies are not in the picture: `undrawn`
+/// while the view is `away` on a grenade, else the in-eye one, whom
+/// `spectator_grenade` can have let through for a frame that turned out to be
+/// seen through their eyes.
+fn in_the_picture(added: u32, away: bool, in_eye: Option<i32>, undrawn: [Option<i32>; 2]) -> u32 {
+    let out = if away { undrawn } else { [in_eye, None] };
+    out.into_iter()
         .flatten()
         .filter_map(player_bit)
         .fold(added, |added, bit| added & !bit)
@@ -227,12 +230,12 @@ pub(crate) unsafe fn draw(intermission: i32) {
     ENABLED.store(show.names || show.health, Ordering::Relaxed);
     let mut added = ADDED.swap(0, Ordering::Relaxed);
     if added != 0 {
-        // `spectator_grenade` can have let the in-eye player through for a
-        // frame that turned out to be seen through their eyes.
-        let in_eye =
-            crate::spectator_target::in_eye_target().filter(|_| !crate::spectator_grenade::away());
-        let [holder, viewer] = crate::spectator_grenade::undrawn_players();
-        added = without(added, [in_eye, holder, viewer]);
+        added = in_the_picture(
+            added,
+            crate::spectator_grenade::away(),
+            crate::spectator_target::in_eye_target(),
+            crate::spectator_grenade::undrawn_while_away(),
+        );
     }
     let wanted = (show.names || show.health) && added != 0 && intermission == 0;
     #[cfg(target_arch = "x86")]
@@ -416,9 +419,15 @@ mod tests {
     fn a_player_who_is_not_drawn_has_no_plate() {
         let bit = |index| player_bit(index).expect("a player");
         let added = bit(3) | bit(7) | bit(13);
-        assert_eq!(without(added, [None; 3]), added);
-        assert_eq!(without(added, [Some(3), None, Some(13)]), bit(7));
-        assert_eq!(without(added, [Some(0), Some(40), Some(9)]), added);
+        // On a grenade: its holder's and the viewer's slot's go, and who was
+        // watched in first person is back in the picture.
+        let away = |undrawn| in_the_picture(added, true, Some(7), undrawn);
+        assert_eq!(away([Some(3), Some(13)]), bit(7));
+        assert_eq!(away([None; 2]), added);
+        assert_eq!(away([Some(0), Some(40)]), added);
+        let in_eye = |who| in_the_picture(added, false, who, [Some(3), Some(13)]);
+        assert_eq!(in_eye(Some(7)), bit(3) | bit(13));
+        assert_eq!(in_eye(None), added);
     }
 
     #[test]

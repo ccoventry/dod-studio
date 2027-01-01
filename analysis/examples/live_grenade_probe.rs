@@ -504,6 +504,7 @@ fn frame<'a>(
         grenades,
         people,
         recorder: i32::try_from(recorder).ok(),
+        viewer: None,
         sounds_heard: true,
     }
 }

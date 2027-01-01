@@ -48,6 +48,7 @@ impl Play {
             grenades,
             people: &self.people,
             recorder: Some(12),
+            viewer: Some(14),
             sounds_heard: self.sounds_heard,
         })
     }
@@ -300,6 +301,8 @@ fn it_can_go_off_in_the_hand() {
         play.ride.take_news()[..],
         [.., News::WentOff { .. }]
     ));
+    // Not on to where it was caught.
+    assert_eq!(place(play.pass(1.0, &[])), [10.0, 0.0, 40.0]);
 }
 
 /// A throw after the fuse has run out is another grenade.
@@ -338,6 +341,21 @@ fn a_pickup_by_the_recorder_of_a_pov_demo_counts() {
     assert_eq!(play.frame(&[]), Some(View::InHand(12)));
     // Nor what they hold, so they have it until the fuse is out.
     assert_eq!(play.pass(4.0, &[]), Some(View::InHand(12)));
+}
+
+/// Nor for another player who has the viewer's slot.
+#[test]
+fn a_pickup_by_who_has_the_viewers_slot_counts_and_their_throw_is_followed() {
+    let mut play = Play::of(Whose::Anyone);
+    play.people.push(Person {
+        origin: None,
+        ..player(14, [0.0; 3])
+    });
+    play.pass(0.1, &[grenade(210, 3, [500.0, 0.0, 0.0])]);
+    play.picks_up(14);
+    assert_eq!(play.pass(1.0, &[]), Some(View::InHand(14)));
+    play.frame(&[grenade(222, 14, [510.0, 0.0, 50.0])]);
+    assert_eq!(play.ride.rides(), Some(222));
 }
 
 /// Another player the demo has no place for could be anywhere.

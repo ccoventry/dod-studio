@@ -34,7 +34,7 @@ ds_spec_grenade_cam 0
 - `hud_draw 0` hides the HUD, which still belongs to the player you were watching.
 - Demos often leave a grenade out just before it blows up. The view then waits where it was last seen. If the demo loses the grenade long before its fuse is out and never shows the blast, the console says so.
 - While a review runs, the review has the camera. The command waits until it's over.
-- A POV demo only holds a grenade while the player's own game was sent it. In some of them the game doesn't know where the recording player is: while they hold the grenade, the view waits where they caught it.
+- A POV demo only holds a grenade while the player's own game was sent it. In some of them the game doesn't know where the recording player is: while they hold the grenade, the view waits where they caught it. If they catch their own throw at once, the view only starts at their next throw.
 - Put quotes around a name with a space: `ds_spec_grenade_cam "big joe"`.
 
 ## Related

@@ -256,7 +256,14 @@ fn has_it(grenade_in_hand: bool, dead: Option<bool>, health: Option<i32>) -> boo
 /// someone's, the recorder's too (`docs/goldsrc_forcehltv_pov.md`). They
 /// are then drawn where the last frame's view was, not where they are.
 fn viewer() -> Option<i32> {
-    engine::local_player().map(|entity| entity.index)
+    player_numbered(engine::local_player()?.index)
+}
+
+/// An entity's number, when it is a player's. One the engine has not filled in
+/// yet reads 0, as the viewer's can in a real HLTV demo, and shells and gibs
+/// have that number too.
+fn player_numbered(index: i32) -> Option<i32> {
+    (1..=32).contains(&index).then_some(index)
 }
 
 /// The place of a player's entity, when it is theirs: not for one at the map's
@@ -266,14 +273,10 @@ fn own_place(index: i32, origin: V, viewer: Option<i32>) -> Option<V> {
     (origin != [0.0; 3] && viewer != Some(index)).then_some(origin)
 }
 
-/// The players left undrawn while the view is on a grenade, who get no name
-/// plate either.
-pub fn undrawn_players() -> [Option<i32>; 2] {
-    if away() {
-        [hand::holder(), viewer()]
-    } else {
-        [None; 2]
-    }
+/// The players left undrawn while the view is on a grenade ([`away`]), who get
+/// no name plate then either.
+pub fn undrawn_while_away() -> [Option<i32>; 2] {
+    [hand::holder(), viewer()]
 }
 
 /// A player as the rules want them, and where their eyes are.
@@ -507,26 +510,10 @@ impl State {
             self.clock = PlaybackClock::NONE;
             return None;
         }
-        let clock = PlaybackClock::now();
-        if let Some(why) = jumped(&self.clock, &clock) {
-            // A seek is many small ones.
-            if !self.ride.waits() {
-                report(&format!("the next grenade again -- {why}"));
-            }
-            self.restart();
-            self.recorder = recorder();
-            // A seek is a jump a frame until it is there. What is out on the
-            // way is not what the viewer went for.
-            self.clock = clock;
+        if !self.follows_at(PlaybackClock::now()) {
             return None;
-        } else if went_back(&self.clock, &clock) {
-            report("the next grenade again -- the demo went back a little");
-            self.restart();
-        } else if self.clock.of_another_clock(&clock) {
-            self.restart();
         }
-        self.clock = clock;
-        let time = clock.seconds();
+        let time = self.clock.seconds();
         if self.about == Line::Reply
             && self.ask == Ask::Watched
             && crate::spectator_target::watched().is_none()
@@ -541,6 +528,7 @@ impl State {
             grenades: &self.grenades,
             people: &people,
             recorder: self.recorder,
+            viewer: viewer(),
             sounds_heard: crate::map_sounds::server_sounds_heard(),
         });
         for news in self.ride.take_news() {
@@ -553,6 +541,30 @@ impl State {
             }
             View::InHand(by) => Some(self.in_hand(by, time)),
         }
+    }
+
+    /// On to this frame's clock, starting over when the demo didn't just run
+    /// on: whether a grenade can be followed in this frame. Not in one that
+    /// jumped: a seek is a jump a frame until it is there, and what is out on
+    /// the way is not what the viewer went for.
+    fn follows_at(&mut self, clock: PlaybackClock) -> bool {
+        let before = std::mem::replace(&mut self.clock, clock);
+        if let Some(why) = jumped(&before, &clock) {
+            // A seek is many small ones.
+            if !self.ride.waits() {
+                report(&format!("the next grenade again -- {why}"));
+            }
+            self.restart();
+            self.recorder = recorder();
+            return false;
+        }
+        if went_back(&before, &clock) {
+            report("the next grenade again -- the demo went back a little");
+            self.restart();
+        } else if before.of_another_clock(&clock) {
+            self.restart();
+        }
+        true
     }
 
     /// A line about the value, in the console and the log.
@@ -755,6 +767,93 @@ mod tests {
         // The engine has them where the view was, which would follow itself.
         assert_eq!(own_place(13, at, Some(13)), None);
         assert_eq!(own_place(13, [0.0; 3], None), None, "the recorder's");
+    }
+
+    #[test]
+    fn only_a_players_number_is_the_viewers() {
+        assert_eq!(player_numbered(1), Some(1));
+        assert_eq!(player_numbered(32), Some(32));
+        // Not filled in, and shells have it too: nothing of that number goes.
+        assert_eq!(player_numbered(0), None);
+        assert!(!left_out((0, false), true, 210, -1, player_numbered(0)));
+        assert_eq!(player_numbered(33), None);
+    }
+
+    fn thrown() -> Grenade {
+        Grenade {
+            index: 210,
+            owner: 3,
+            drawn: [0.0; 3],
+            newest: [30.0, 0.0, 0.0],
+        }
+    }
+
+    fn holder(origin: V) -> Person {
+        Person {
+            index: 3,
+            origin: Some(origin),
+            looking: [0.0; 2],
+            holds_grenade: true,
+        }
+    }
+
+    fn step(state: &mut State, time: f64, grenades: &[Grenade], people: &[Person]) {
+        state.ride.step(&Frame {
+            time,
+            whose: Whose::Anyone,
+            grenades,
+            people,
+            recorder: None,
+            viewer: None,
+            sounds_heard: true,
+        });
+    }
+
+    #[test]
+    fn nothing_is_followed_in_a_frame_that_jumped() {
+        let at = |client, seconds| PlaybackClock {
+            client,
+            world: Some((seconds, 1.0)),
+            play: 1,
+        };
+        let mut state = State::new();
+        state.clock = at(5.0, 50.0);
+        step(&mut state, 50.0, &[thrown()], &[]);
+        assert!(state.follows_at(at(5.01, 50.01)), "it ran on");
+        assert!(!state.ride.waits());
+        // A seek, a jump a frame.
+        assert!(!state.follows_at(at(5.02, 60.0)));
+        assert!(state.ride.waits(), "the grenade is let go");
+        assert!(!state.follows_at(at(5.03, 70.0)));
+        assert!(state.follows_at(at(5.04, 70.01)), "there");
+    }
+
+    /// Where the view is `seconds` after the pickup, with the grenade never
+    /// drawn in the hand.
+    fn undrawn_in_hand(state: &mut State, seconds: f64) -> V {
+        let (origin, eyes) = ([64.0, 0.0, 0.0], [64.0, 0.0, 22.0]);
+        state.people = vec![(holder(origin), eyes)];
+        state.in_hand(3, 100.0);
+        state.in_hand(3, 100.0 + seconds).0
+    }
+
+    #[test]
+    fn one_never_seen_in_the_air_is_at_its_holders_eyes_at_once() {
+        let eyes = [64.0, 0.0, 22.0];
+        let mut state = State::new();
+        state.ride.note_throw(3);
+        state.ride.note_pickup(3);
+        step(&mut state, 100.0, &[], &[holder([64.0, 0.0, 0.0])]);
+        assert!(state.ride.only_seen_in_hand());
+        assert_eq!(undrawn_in_hand(&mut state, 0.01), eyes);
+        // One that was seen waits where it was caught first.
+        let mut state = State::new();
+        step(&mut state, 99.98, &[thrown()], &[]);
+        state.ride.note_pickup(3);
+        step(&mut state, 99.99, &[], &[holder([64.0, 0.0, 0.0])]);
+        assert_eq!(state.ride.holder(), Some(3));
+        assert_eq!(undrawn_in_hand(&mut state, 0.01), [30.0, 0.0, 0.0]);
+        assert_eq!(undrawn_in_hand(&mut state, 2.0 * HAND_SECONDS), eyes);
     }
 
     #[test]

@@ -106,6 +106,8 @@ pub struct Frame<'a> {
     /// The player who recorded a POV demo. Its file has no place for them,
     /// and some leave them out, so they can be missing from `people`.
     pub recorder: Option<i32>,
+    /// The player in the viewer's own slot, who has no place either.
+    pub viewer: Option<i32>,
     /// Whether the server's sounds are heard at all. Without them a pickup
     /// is told from who stands there with a grenade in hand.
     pub sounds_heard: bool,
@@ -262,7 +264,8 @@ impl Ride {
 
     /// Something exploded at `at`: the grenade, when it is `entity`, or when
     /// that is where the grenade is and no other one is `entity`. The game's
-    /// client says 0 for every explosion, whatever the demo has.
+    /// client says 0 for every explosion, whatever the demo has, so another
+    /// grenade's blast within [`BLAST_REACH`] counts as this one's.
     pub fn note_blast(&mut self, entity: i32, at: V) {
         let far = match self.phase {
             Phase::Flying { .. } => apart(at, self.newest).min(apart(at, self.at)),
@@ -574,8 +577,8 @@ impl Ride {
     }
 
     /// The player whose pickup sound came as the grenade left, the nearest
-    /// when two did. A POV demo has no place for its recorder, who counts
-    /// too, last.
+    /// when two did. A POV demo can have no place for its recorder or for who
+    /// has the viewer's slot: they count too, last.
     fn picked_up_by(&self, frame: &Frame, left: f64) -> Option<i32> {
         self.pickups
             .iter()
@@ -583,7 +586,7 @@ impl Ride {
             .filter_map(|(_, player)| {
                 let far = match person(frame, *player).and_then(|p| p.origin) {
                     Some(origin) => apart(origin, self.newest),
-                    None if frame.recorder == Some(*player) => PICKUP_REACH,
+                    None if [frame.recorder, frame.viewer].contains(&Some(*player)) => PICKUP_REACH,
                     None => return None,
                 };
                 Some((far, *player))

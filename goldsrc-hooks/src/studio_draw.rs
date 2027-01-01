@@ -41,7 +41,8 @@ pub fn installed() -> bool {
 
 /// Puts [`draw_points`] in `StudioDrawPoints`' slot of the engine's studio
 /// API, [`set_header`] in `StudioSetHeader`'s and [`check_bbox`] in
-/// `StudioCheckBBox`'s, before `HUD_GetStudioModelInterface` hands it to the client (which copies it).
+/// `StudioCheckBBox`'s, before `HUD_GetStudioModelInterface` hands it to the
+/// client (which copies it).
 ///
 /// Safety: `pstudio` must be the engine's `engine_studio_api_t`.
 pub unsafe fn install(pstudio: *mut EngineStudioApiPartial) {
@@ -108,15 +109,19 @@ unsafe extern "C" fn check_bbox() -> i32 {
     let real: CheckBboxFn = unsafe { std::mem::transmute(real) };
     // Safety: on the engine's thread, inside the client's own call.
     let in_view = unsafe { real() };
-    if in_view == 0
-        && crate::spectator_grenade::follows_a_hand()
-        && let Some(studio) = engine::engine_studio()
-        // Safety: the entity being drawn, the engine's for this call.
-        && unsafe { crate::spectator_grenade::needs_posed(current_entity(studio)) }
-    {
-        return 1;
-    }
-    in_view
+    posed(in_view, || {
+        crate::spectator_grenade::follows_a_hand()
+            && engine::engine_studio().is_some_and(|studio| {
+                // Safety: the entity being drawn, the engine's for this call.
+                unsafe { crate::spectator_grenade::needs_posed(current_entity(studio)) }
+            })
+    })
+}
+
+/// What [`check_bbox`] answers: the engine's own answer, or yes for a model
+/// out of the view that `needed` says has to be posed.
+fn posed(in_view: i32, needed: impl FnOnce() -> bool) -> i32 {
+    if in_view == 0 && needed() { 1 } else { in_view }
 }
 
 /// The engine's `StudioDrawPoints`, as the client calls it.
@@ -149,5 +154,17 @@ unsafe extern "C" fn set_header(header: *mut c_void) {
         // Safety: the engine's own function, with the client's argument.
         let real: SetHeaderFn = unsafe { std::mem::transmute(real) };
         unsafe { real(header) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_out_of_the_view_is_posed_when_it_is_needed() {
+        assert_eq!(posed(0, || true), 1);
+        assert_eq!(posed(0, || false), 0);
+        assert_eq!(posed(1, || unreachable!("in the view anyway")), 1);
     }
 }

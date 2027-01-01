@@ -1007,9 +1007,10 @@ with no number once its fuse is out, counts only within 400 units of where it
 was last seen. The ride ends with:
 
 - **The blast**: the sound of an explosion, for the grenade's own number or
-  where it was. One before a pickup was another grenade's; a gun picked up
-  beside the blast makes the pickup's sound too, so then only someone with a
-  grenade in hand has it.
+  where it was. The client plays nearly all of them with no number, so another
+  grenade's within 64 units ends the ride too. One before a pickup was another
+  grenade's; a gun picked up beside the blast makes the pickup's sound too, so
+  then only someone with a grenade in hand has it.
 - **The fuse**: one that goes, or whose holder's hand is suddenly empty, 4.9 s
   or more after its first throw went off. The log says the demo has no blast.
 - **Lost**: its fuse is out with no blast and no pickup.
@@ -1071,12 +1072,14 @@ no place, and some demos leave them out altogether. Played with
 `dem_forcehltv 1` the demo player most likely puts them where the recorded view
 was (ReHLDS's does), and then their hand is followed like anyone's. One case is
 different: a recorder, or any other player, in the last slot, which is the
-viewer's own there (`goldsrc_forcehltv_pov.md`). That player is
-drawn where the last frame's view was, most likely from `cl.simorg`. Followed, the view was at their
-eyes, 22 units over its own last place, on every frame: it climbed 6,900 units
-in 1.1 s (`dodstudio_benchmark_anzio`, recorder in slot 12 of 13). So they
+viewer's own there (`goldsrc_forcehltv_pov.md`). That player is drawn where the
+last frame's view was, most likely from `cl.simorg`. Followed, the view was at
+their eyes, 22 units over its own last place, on every frame: it climbed 6,900
+units in 1.1 s (`dodstudio_benchmark_anzio`, recorder in slot 12 of 13). So they
 count as having no place, the view waits where they picked the grenade up, and
-their body, which would be in front of the view, is left out.
+their body, which would be in front of the view, is left out. A throw of their
+own that they catch before the demo has shown it has no such place either, and
+is followed from their next throw on.
 
 ### What it takes from the player who was watched
 
