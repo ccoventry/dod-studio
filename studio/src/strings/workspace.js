@@ -209,6 +209,9 @@ export const WORKSPACE_STRINGS = {
     needsNewerBuild: (path) => `Not saved: ${path} needs a newer DoD Studio to save over it. Use Save a copy.`,
     newerOnDisk: (path) => `Not saved: a newer DoD Studio saved ${path} after you opened it, and saving here would erase what it added. Save a copy, or open the file again.`,
     writeFailed: (path, err) => `Not saved: could not write ${path}: ${err}`,
+    notAProject: (name) => `${name} isn't a DoD Studio project, or it is damaged, so it wasn't opened. What was open before still is.`,
+    otherVersionToast: (backup) => `This project's file was changed outside this window, most likely by a second DoD Studio window. Your version is saved, and the other one is kept as ${backup}`,
+    otherVersionNote: (backup) => `It was saved at the same moment, most likely by another DoD Studio window: that version is kept as ${backup}`,
     CANT_CHECK: 'could not check whether the file is there',
     NO_BACKUP_NAME: 'no backup could be made without overwriting an earlier one',
     noMigrationStep: (schema) => `This build has no way to update a project from format ${schema}.`,
@@ -493,6 +496,7 @@ export const WORKSPACE_STRINGS = {
       + `split ${plural(n, 'it', 'them')} to capture the maps after it`,
     RELOCATE_CANCEL_PLAIN: 'Cancel',
     LOAD_PROJECT_ERROR: 'Error loading project session.',
+    SCAN_HOLDS_PROJECT: 'Demos are being scanned: this project stays open until they are in it. Cancel Scan stops the scan.',
 
     // The queue's progress line through a scan (#951): queue_progress.js.
     SCAN_STARTING: 'Looking for demos…',

@@ -8,7 +8,9 @@ vi.mock('./ipc_bridge.js', () => ({
 const {
   SAVE_LEVEL, ProjectFileError, schemaOf, saveNeedsOf, openProjectText, isNewerProject, canSaveOver,
   buildProjectFile, localDate, backupPath, freeBackupPath, writeProjectBackup, saveProjectFile,
+  isProjectData,
 } = await import('./project_file.js');
+const { textMark } = await import('./project_file_writes.js');
 const { CURRENT_SCHEMA } = await import('./project_migrations.js');
 const { projectSchema1 } = await import('./test_fixtures/project_schema1.js');
 const { STRINGS } = await import('./strings.js');
@@ -245,6 +247,66 @@ describe('saveProjectFile', () => {
     await expect(saveProjectFile(PATH, built(), io)).rejects.toThrow('newer DoD Studio');
     expect(io.disk.get(PATH)).toBe(text);
     expect(io.disk.size).toBe(1);
+  });
+});
+
+describe('a file changed since the save\'s own copy of it', () => {
+  const built = (name) => buildProjectFile({ demos: [{ path: name }] });
+  const text = (name) => built(name).json;
+  const copies = (io) => [...io.disk.keys()].filter((p) => p.includes('.before-'));
+
+  it('is kept once when the write fails and the save is tried again', async () => {
+    const path = 'D:/p/tried_again.dodstudio';
+    const io = fakeDisk({ [path]: text('theirs') });
+    const write = io.write;
+    io.write = async (p, t) => { if (p === path) throw new Error('disk full'); return write(p, t); };
+    const save = () => saveProjectFile(path, built('mine'), { ...io, knownMark: textMark(text('opened')) });
+    await expect(save()).rejects.toThrow('disk full');
+    await expect(save()).rejects.toThrow('disk full');
+    expect(copies(io)).toHaveLength(1);
+    io.write = write;
+    expect(await save()).toEqual({ backup: copies(io)[0], fromSchema: CURRENT_SCHEMA, otherVersion: true });
+    expect(copies(io)).toHaveLength(1);
+    // A copy the user removed since holds nothing any more.
+    io.disk.delete(copies(io)[0]);
+    io.disk.set(path, text('theirs'));
+    await save();
+    expect(copies(io)).toHaveLength(1);
+  });
+
+  it('is not one of this window\'s own saves in line', async () => {
+    const path = 'D:/p/between.dodstudio';
+    const io = fakeDisk({ [path]: text('opened') });
+    const save = (name, from) => saveProjectFile(path, built(name), { ...io, knownMark: textMark(text(from)) });
+    await save('first', 'opened');
+    await save('second', 'opened'); // asked for before the first was written
+    await save('third', 'first'); // after it, while the second was being written
+    expect(copies(io)).toEqual([]);
+  });
+
+  it('is still kept after a hundred of a day', async () => {
+    const path = 'D:/p/in_turn.dodstudio';
+    const io = fakeDisk({ [path]: text('opened') });
+    let second = 0;
+    io.now = () => new Date(2026, 10, 6, 12, 0, second).getTime();
+    for (; second < 120; second += 1) {
+      io.disk.set(path, text(`theirs ${second}`));
+      await saveProjectFile(path, built('mine'), { ...io, knownMark: textMark(text('opened')) });
+    }
+    expect(copies(io)).toHaveLength(120);
+  });
+
+  it('is told of when the save raises its format too', async () => {
+    const path = 'D:/p/raised.dodstudio';
+    const io = fakeDisk({ [path]: SCHEMA1_TEXT });
+    const backed = await saveProjectFile(path, built('mine'), { ...io, knownMark: textMark('opened') });
+    expect(backed).toEqual({ backup: copies(io)[0], fromSchema: 1, otherVersion: true });
+  });
+});
+
+describe('isProjectData', () => {
+  it('takes a demo with no highlights list, or a null one', () => {
+    expect(isProjectData({ demos: [{ path: 'a' }, { path: 'b', streaks: null }, { path: 'c', streaks: [] }] })).toBe(true);
   });
 });
 

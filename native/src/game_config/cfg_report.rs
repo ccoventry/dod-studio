@@ -305,7 +305,7 @@ fn config_cfg_is_writable(game_dir: &Path) -> bool {
 /// back, so they come earlier — then everything set after it, nearest first.
 /// Which one is first matters: only the first command to touch a cvar displaces
 /// what the configs and init commands left it at. The rest displace each other.
-fn application_order(commands: &[CustomCommand]) -> Vec<&CustomCommand> {
+pub(super) fn application_order(commands: &[CustomCommand]) -> Vec<&CustomCommand> {
     let is_after = |c: &CustomCommand| c.relation == CommandRelation::After;
     let mut before: Vec<&CustomCommand> = commands.iter().filter(|c| !is_after(c)).collect();
     before.sort_by(|a, b| {
@@ -353,6 +353,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let config_cfg_writable = config_cfg_is_writable(&dir);
     let cfg = pipeline_config(&request);
     let effective_commands = crate::game_config::final_init_commands(&cfg);
+    let rule_commands = without_resent_sound_export(&value_rule_commands(&cfg), &cfg);
     let init_commands = &request.init_commands;
     let command_texts: Vec<String> = request
         .scheduled_commands
@@ -365,7 +366,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let values = value_rules(ValueRuleInputs {
         game_dir: &dir,
         scan: &scan,
-        effective_commands: &value_rule_commands(&cfg),
+        effective_commands: &rule_commands,
         init_commands,
         scheduled_commands: &request.scheduled_commands,
         flagged: &flagged_cvars(&custom, &banned_scheduled),
@@ -393,6 +394,25 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         config_cfg_writable,
         separate_hud: crate::game_config::separate_hud(&cfg),
     }
+}
+
+/// `effective_commands` ([`value_rule_commands`]) without Studio's copy of a
+/// config's own `mirv_movie_export_sound`
+/// (`sound_export::resent_config_command`), for the value rules: it changes
+/// nothing the configs set, so a conflict between the user's own files stays
+/// theirs and unreported (#2300). The setting values view still lists it.
+fn without_resent_sound_export(
+    effective_commands: &[String],
+    cfg: &crate::patch::PatcherConfig,
+) -> Vec<String> {
+    let resent = crate::game_config::sound_export::resent_config_command(cfg);
+    let typed = cfg.init_commands.len();
+    effective_commands
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| *i < typed || resent.as_ref() != Some(*c))
+        .map(|(_, c)| c.clone())
+        .collect()
 }
 
 /// The `hl.exe` a configured game path names, without the spaces or quotes a
@@ -670,7 +690,9 @@ struct ValueRuleInputs<'a> {
     game_dir: &'a Path,
     scan: &'a crate::game_config::cfg_scan::CfgScan,
     /// Initial Commands as the engine receives them, the app's own included
-    /// but for a config's `r_decals` sent again ([`value_rule_commands`]).
+    /// but for a config's `r_decals` sent again ([`value_rule_commands`]),
+    /// and, in the value rules, its sound export value sent again
+    /// ([`without_resent_sound_export`]).
     effective_commands: &'a [String],
     /// Initial Commands as the user typed them.
     init_commands: &'a [String],
@@ -737,7 +759,9 @@ pub(crate) struct StatedForView {
 pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForView> {
     use crate::game_config::cfg_scan::{StatedValue, ValueSource, assigned_cvar, stated_values};
     let dir = game_mod_dir(&request.game_path)?;
-    let scan = crate::game_config::cfg_scan::scan(&dir);
+    // Read afresh and kept, as in `cfg_report`, so the sound export value
+    // Studio sends again agrees with the files' rows (#2300).
+    let scan = crate::game_config::init_stated::scan_for_report(&dir);
     let cfg = pipeline_config(request);
     let effective_commands = value_rule_commands(&cfg);
     let command_texts: Vec<String> = request

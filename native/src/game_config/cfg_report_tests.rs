@@ -1539,6 +1539,84 @@ fn the_old_bob_name_is_named_with_its_new_name() {
     );
 }
 
+// ── Studio's copy of a config's sound export value (#2300) ─────────────────
+
+/// `config.cfg` sets `mirv_movie_export_sound` to `config` and then execs
+/// `movie.cfg`, which sets it to `movie`.
+fn fake_game_with_sound_export(tag: &str, config: &str, movie: &str) -> (Scratch, String) {
+    let root = Scratch::new(format_args!("cfgrep_sound_{tag}"));
+    let dod = root.join("dod");
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::write(
+        dod.join("config.cfg"),
+        format!("mirv_movie_export_sound {config}\nexec movie.cfg\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dod.join("movie.cfg"),
+        format!("mirv_movie_export_sound {movie}\n"),
+    )
+    .unwrap();
+    let exe = root.join("hl.exe");
+    std::fs::write(&exe, b"").unwrap();
+    (root, exe.to_string_lossy().to_string())
+}
+
+fn sound_report(game: String, init: &[&str]) -> CfgReport {
+    report_for(
+        game,
+        init.iter().map(|s| s.to_string()).collect(),
+        vec![],
+        Some(120),
+        Some(true),
+        true,
+    )
+}
+
+#[test]
+fn studio_sending_a_config_s_own_sound_value_again_is_no_conflict() {
+    // Only the user's own files disagree: Studio's resent 1 changes nothing.
+    let (_root, game) = fake_game_with_sound_export("resent", "0", "1");
+    let r = sound_report(game.clone(), &[]);
+    assert!(
+        conflict(&r, "mirv_movie_export_sound").is_none(),
+        "{:?}",
+        r.conflicts
+    );
+    // Show Setting Values still lists Studio's line.
+    let view = stated_for_view(&CfgReportRequest {
+        game_path: game,
+        init_commands: vec![],
+        scheduled_commands: vec![],
+        capture_fps: Some(120),
+        decal_flush: Some(true),
+        hook_runs_batch: true,
+    })
+    .expect("game folder");
+    let (_, pool) = view
+        .pool
+        .iter()
+        .find(|(cvar, _)| cvar.eq_ignore_ascii_case("mirv_movie_export_sound"))
+        .expect("a pool row");
+    let app: Vec<&str> = pool
+        .iter()
+        .filter(|v| v.source == crate::game_config::cfg_scan::ValueSource::App)
+        .map(|v| v.value.as_str())
+        .collect();
+    assert_eq!(app, ["1"]);
+}
+
+#[test]
+fn an_initial_sound_value_against_a_config_s_is_still_a_conflict() {
+    let (_root, game) = fake_game_with_sound_export("initial", "1", "1");
+    let r = sound_report(game, &["mirv_movie_export_sound 0"]);
+    assert!(
+        conflict(&r, "mirv_movie_export_sound").is_some(),
+        "{:?}",
+        r.conflicts
+    );
+}
+
 /// The Capture tab bills a take for its HUD streams by this flag, so it finds
 /// the command where the batch does: Initial Commands and Scheduled ones.
 #[test]
