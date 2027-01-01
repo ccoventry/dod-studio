@@ -40,7 +40,7 @@ const control = (selector) => ({
   addEventListener: (type, fn) => { if (type === 'click') clicks.set(selector, fn); },
 });
 const modal = { style: { display: 'none' } };
-const controls = Object.fromEntries(['#unsaved-changes-discard-btn', '#unsaved-changes-cancel-btn', '#load-project-btn']
+const controls = Object.fromEntries(['#unsaved-changes-discard-btn', '#unsaved-changes-cancel-btn', '#unsaved-changes-save-btn', '#load-project-btn']
   .map((selector) => [selector, control(selector)]));
 globalThis.document = { querySelector: (selector) => (selector === '#unsaved-changes-modal' ? modal : controls[selector] ?? null) };
 
@@ -90,6 +90,7 @@ describe('a file that is not a project', () => {
     ['demos that are no list', '{"schema":2,"demos":{}}'],
     ['a demo that is no demo', '{"schema":2,"demos":[null]}'],
     ['null', 'null'],
+    ['a take index that is a list', '{"schema":2,"demos":[],"takeIndex":[]}'],
     ['a take index that is none', '{"schema":2,"demos":[],"takeIndex":5,"takeCaptures":{"a":{}}}'],
   ])('%s leaves the open project as it is', async (_, text) => {
     const { session, names, state } = openWindow();
@@ -192,6 +193,51 @@ describe('a save still being written', () => {
     expect(copiesOf('a')).toEqual([]);
   });
 
+  it('three saves in line, and a file that is listed already, leave no copy and Open Recent as it is', async () => {
+    const { session, state, onProjectFile, release, saving } = await savingA();
+    const inLine = ['two', 'three'].map((name) => {
+      state.demos.push(demo(name));
+      session.markProjectDirty();
+      return session.saveProjectSession();
+    });
+    await session.loadProjectFile(B);
+    onProjectFile.mockClear();
+    release();
+    await Promise.all([saving, ...inLine]);
+    expect(demosIn(A)).toEqual(['a.dem', 'two.dem', 'three.dem']);
+    expect(copiesOf('a')).toEqual([]);
+    expect(onProjectFile).not.toHaveBeenCalled();
+  });
+
+  it('that is quiet and fails is logged by its own file', async () => {
+    const window = openWindow();
+    disk.files.set(A, project('a'));
+    disk.files.set(B, project('b'));
+    await window.session.loadProjectFile(A);
+    window.session.markProjectDirty();
+    holdWrites();
+    const saving = window.session.saveProjectSession({ quiet: true });
+    await writes(1);
+    await window.session.loadProjectFile(B);
+    disk.failHeld(new Error('the drive is gone'));
+    expect(await saving).toBe(false);
+    const failed = logFrontendEvent.mock.calls.map(([line]) => line).filter((line) => line.includes('could not save'));
+    expect(failed).toEqual([expect.stringContaining(`could not save the project ${A}`)]);
+  });
+
+  it('is not started for a project replaced while its Save dialog was up', async () => {
+    const window = openWindow();
+    window.state.demos.push(demo('first'));
+    window.session.markProjectDirty();
+    pickSaveFile.mockImplementationOnce(async () => {
+      await window.session.newSession({ quiet: true });
+      return 'D:/p/first.dodstudio';
+    });
+    expect(await window.session.saveProjectSession()).toBe(false);
+    expect(disk.files.size).toBe(0);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.SAVE_PROJECT_ERROR, 'error');
+  });
+
   it('holds up no save of another project', async () => {
     const { session, state, release, saving } = await savingA();
     await session.loadProjectFile(B);
@@ -282,6 +328,59 @@ describe('a project being read from a slow drive', () => {
   });
 });
 
+describe('the open project, opened again on a slow drive', () => {
+  /** A window with `a` open and being read again, an edit made meanwhile. */
+  async function reopeningA() {
+    const window = openWindow();
+    disk.files.set(A, project('a'));
+    await window.session.loadProjectFile(A);
+    const asItWas = disk.files.get(A);
+    let arrives;
+    readProjectFile.mockImplementationOnce(() => new Promise((resolve) => { arrives = () => resolve(asItWas); }));
+    const opening = window.session.openProject(A);
+    await vi.waitFor(() => expect(arrives).toBeTypeOf('function'));
+    window.state.demos.push(demo('edit'));
+    window.session.markProjectDirty();
+    return { ...window, opening, arrives };
+  }
+
+  it('has the edit saved at the prompt', async () => {
+    const { names, opening, arrives } = await reopeningA();
+    arrives();
+    await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+    await clicks.get('#unsaved-changes-save-btn')();
+    expect(await opening).toBe(true);
+    expect(names()).toEqual(['a.dem', 'edit.dem']);
+  });
+
+  it('has the edit saved with Ctrl+S, and asks nothing', async () => {
+    const { session, names, opening, arrives } = await reopeningA();
+    const release = holdWrites();
+    const saving = session.saveProjectSession();
+    await writes(1);
+    arrives();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(modal.style.display).toBe('none');
+    release();
+    await saving;
+    expect(await opening).toBe(true);
+    expect(names()).toEqual(['a.dem', 'edit.dem']);
+  });
+});
+
+it("Don't Save is asked for once", async () => {
+  const { session, names } = openWindow();
+  disk.files.set(A, project('a'));
+  disk.files.set(B, project('b'));
+  await session.loadProjectFile(A);
+  session.markProjectDirty();
+  const opening = session.openProject(B);
+  await vi.waitFor(() => expect(modal.style.display).toBe('flex'));
+  clicks.get('#unsaved-changes-discard-btn')();
+  expect(await opening).toBe(true);
+  expect(names()).toEqual(['b.dem']);
+});
+
 describe('a scan started while the unsaved-changes prompt is up', () => {
   it.each([
     ['another project', (session) => session.openProject(B)],
@@ -307,6 +406,16 @@ it('a scan started while the Open dialog is up keeps the project', async () => {
   disk.files.set(B, project('b'));
   await session.loadProjectFile(A);
   pickPath.mockImplementationOnce(async () => { scanning.now = true; return B; });
+  await clicks.get('#load-project-btn')();
+  expect(names()).toEqual(['a.dem']);
+});
+
+it('a scan started while the file picked with Ctrl+O is read keeps the project', async () => {
+  const { session, names, scanning } = openWindow();
+  disk.files.set(A, project('a'));
+  await session.loadProjectFile(A);
+  pickPath.mockResolvedValueOnce(B);
+  readProjectFile.mockImplementationOnce(async () => { scanning.now = true; return project('b'); });
   await clicks.get('#load-project-btn')();
   expect(names()).toEqual(['a.dem']);
 });
@@ -340,6 +449,52 @@ describe("a project's file changed outside this window", () => {
       await window.session.saveProjectSession();
     }
     expect(copiesOf('a')).toEqual([]);
+  });
+
+  it('is kept when it changed since a first save too', async () => {
+    const window = openWindow();
+    edit(window, 'a');
+    pickSaveFile.mockResolvedValueOnce(A);
+    await window.session.saveProjectSession();
+    outside();
+    edit(window, 'mine');
+    await window.session.saveProjectSession();
+    expect(copiesOf('a')).toHaveLength(1);
+  });
+
+  it.each([
+    ['changed outside', outside, 1],
+    ['deleted outside', () => disk.files.delete(A), 0],
+  ])('two saves waiting together over one %s keep only the other version', async (how, change, copies) => {
+    // Names no other test saves: this window's own writes are known by their text.
+    const [one, two] = [`one ${how}`, `two ${how}`];
+    const window = await withA();
+    change();
+    edit(window, one);
+    const release = holdWrites();
+    const first = window.session.saveProjectSession();
+    await writes(1);
+    edit(window, two);
+    const second = window.session.saveProjectSession();
+    release();
+    await Promise.all([first, second]);
+    expect(demosIn(A)).toEqual(['a.dem', `${one}.dem`, `${two}.dem`]);
+    expect(copiesOf('a')).toHaveLength(copies);
+  });
+
+  it('is told apart from a save that raises the format', async () => {
+    const said = () => showToast.mock.calls.map(([text]) => text);
+    const window = await withA();
+    outside();
+    edit(window, 'mine');
+    await window.session.saveProjectSession();
+    expect(said().some((text) => text.startsWith('Updated:'))).toBe(false);
+    vi.clearAllMocks();
+    disk.files.set(A, JSON.stringify({ version: '0.12.0', demos: [] })); // saved by an older build
+    edit(window, 'again');
+    await window.session.saveProjectSession();
+    expect(said().some((text) => text.startsWith('Updated:'))).toBe(true);
+    expect(said().some((text) => text.includes('changed outside this window'))).toBe(true);
   });
 
   it('a file picked for a new session is the user\'s to replace', async () => {

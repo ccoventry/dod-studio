@@ -39,8 +39,7 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
 import { noteCapturedRange } from './captured_range.js';
 import { captureOf, captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
-import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
-import { textMark } from './project_file_writes.js';
+import { openProjectText, buildProjectFile, changeProjectFile } from './project_file.js';
 import { updateSummary } from './project_migrations.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -285,21 +284,25 @@ export function createBatchCatchUp({
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
     try {
-      const text = await io.readProject(path);
-      const opened = openProjectText(text);
-      const { data } = opened;
-      data.takeIndex = data.takeIndex || {};
-      attachCaptures(data.takeIndex, data.takeCaptures);
-      const result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
-      // One captured alone was not taken for its tick.
-      const ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
-      if (ticks?.unticked > 0) result.changed = true;
+      let data;
+      let result;
+      let ticks;
+      const raised = await changeProjectFile(path, (text) => {
+        const opened = openProjectText(text);
+        ({ data } = opened);
+        data.takeIndex = data.takeIndex || {};
+        attachCaptures(data.takeIndex, data.takeCaptures);
+        result = applyCaughtUpBatch(batch, data.demos || [], data.takeIndex);
+        // One captured alone was not taken for its tick.
+        ticks = batch.one_alone ? null : untickCaptured(data.demos, batch);
+        if (ticks?.unticked > 0) result.changed = true;
+        if (!result.changed) return null;
+        data.takeCaptures = capturesToSave(data.takeIndex);
+        return buildProjectFile(data, opened);
+      }, { read: io.readProject, write: io.writeProject, exists: io.exists });
       if (!result.changed) {
         return { result, note: ` ${STRINGS.BATCH_CATCH_UP.nothingToMarkIn(fileNameOf(path) || path)}` };
       }
-      data.takeCaptures = capturesToSave(data.takeIndex);
-      const raised = await saveProjectFile(path, buildProjectFile(data, opened),
-        { knownMark: textMark(text), read: io.readProject, write: io.writeProject, exists: io.exists });
       if (ticks?.unticked > 0) logLine(STRINGS.BATCH_UNTICK.fileLogLine(fileNameOf(path) || path, ticks.unticked, ticks.shortLeft));
       const note = ` ${STRINGS.BATCH_CATCH_UP.projectUpdated(fileNameOf(path) || path)}`;
       if (!raised) return { result, note };

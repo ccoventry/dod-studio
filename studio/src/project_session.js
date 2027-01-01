@@ -13,7 +13,7 @@ import {
 import {
   openProjectText, buildProjectFile, saveProjectFile, isNewerProject, canSaveOver, isProjectData, ProjectFileError,
 } from './project_file.js';
-import { savesEnded, textMark } from './project_file_writes.js';
+import { savesAsked, savesEnded, textMark } from './project_file_writes.js';
 import { updateSummary } from './project_migrations.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { clearCheckedPaths } from './master_pane.js';
@@ -269,6 +269,9 @@ export function createProjectSession({
     }
   }
 
+  // Saves asked for and not ended yet (snapshotToSave).
+  const savesUnderWay = new Set();
+
   // Save Project Session — also called from the Clear All modal's "Save
   // Session First" action, so it lives here as a plain function rather than
   // only inline in the button's click handler. Returns whether it actually
@@ -294,7 +297,9 @@ export function createProjectSession({
       target = await saveTarget(quiet);
       if (!target) return false;
       if (projectCount !== project) throw new Error('another one was opened while the Save dialog was up');
-      return await writeSession(snapshotToSave(target), quiet);
+      const save = snapshotToSave(target);
+      savesUnderWay.add(save);
+      return await writeSession(save, quiet).finally(() => savesUnderWay.delete(save));
     } catch (err) {
       console.error("Save project error:", err);
       logFrontendEvent(projectFailedLine('save the project', target, err));
@@ -427,10 +432,32 @@ export function createProjectSession({
   /** confirmReplaceProject() again once the next project's file is read: a
    *  slow drive leaves time to start a scan, or to edit the project that is
    *  still open. `changesBefore` is changeCount when the read began, so what
-   *  the user was asked about then is not asked about twice. */
+   *  the user was asked about then is not asked about twice; nor is a change
+   *  a save under way has, which is written whatever opens. */
   async function mayStillReplace(changesBefore) {
-    if (changeCount !== changesBefore) return confirmReplaceProject();
-    return !refuseReplace();
+    const isBeingSaved = [...savesUnderWay].some((save) => save.project === projectCount && save.changes === changeCount);
+    if (changeCount === changesBefore || isBeingSaved) return !refuseReplace();
+    return confirmReplaceProject();
+  }
+
+  /** The file at `path`: `{ opened, mark }`, openProjectText's answer and the
+   *  textMark of the text, or null when the open project stays after all (mayStillReplace, with `askAgain`).
+   *  Read after this window's saves of that very file, and again when one was
+   *  asked for during the read: the project would open as it was before it. */
+  async function readToOpen(path, askAgain) {
+    for (;;) {
+      const changesBefore = changeCount;
+      await savesEnded(path);
+      const saves = savesAsked(path);
+      const text = await readProjectFile(path);
+      const opened = openProjectText(text);
+      // Before anything of the open project is replaced: a file that can't be
+      // applied whole would leave its demos on screen with this file's name,
+      // and the next save would put them in it.
+      if (!isProjectData(opened.data)) throw new ProjectFileError(STRINGS.PROJECT_FILE.notAProject(fileNameOf(path)));
+      if (askAgain && !(await mayStillReplace(changesBefore))) return null;
+      if (savesAsked(path) === saves) return { opened, mark: textMark(text) };
+    }
   }
 
   // Set from Load Session's click or Open Recent until the unsaved-changes
@@ -582,18 +609,11 @@ export function createProjectSession({
     let loading = true;
     filesLoading += 1;
     const loaded = () => { if (loading) filesLoading -= 1; loading = false; };
-    const changesBefore = changeCount;
     try {
-      // A save of this very file still being written comes first, or the
-      // project would open as it was before it.
-      await savesEnded(selected);
-      const text = await readProjectFile(selected);
-      const opened = openProjectText(text);
+      const read = await readToOpen(selected, askAgain);
+      if (!read) return false;
+      const { opened } = read;
       const { data } = opened;
-      // Before anything of the open project is replaced: a file that can't be
-      // applied whole would leave its demos on screen with this file's name,
-      // and the next save would put them in it.
-      if (!isProjectData(data)) throw new ProjectFileError(STRINGS.PROJECT_FILE.notAProject(fileNameOf(selected)));
       refreshSavedHighlights(data.demos);
       // Tolerant: a 0.10.0 project file has no takeIndex at all — load
       // as empty rather than reject the file. Auto-Rendered just won't
@@ -604,9 +624,8 @@ export function createProjectSession({
       // Tolerant the same way: a project saved before the Teams list
       // (#445) has no `teams`, and loads with none named or merged.
       const teams = normalizeProjectTeams(data.teams);
-      if (askAgain && !(await mayStillReplace(changesBefore))) return false;
       openedFile = opened;
-      knownMark = textMark(text);
+      knownMark = read.mark;
       projectCount += 1;
       newerNoticePending = isNewerProject(opened);
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));

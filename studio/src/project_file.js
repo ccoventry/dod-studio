@@ -242,7 +242,11 @@ async function writeInTurn(path, built, knownMark, io) {
   } catch (err) {
     throw new ProjectFileError(STRINGS.PROJECT_FILE.writeFailed(path, err?.message || err));
   }
-  if (before) noteOwnWrite(path, before.mark, textMark(built.json));
+  const written = textMark(built.json);
+  if (before) noteOwnWrite(path, before.mark, written);
+  // What was on disk may not be the file this save goes back to (changed or
+  // deleted outside): the next save in line goes back to that one too.
+  if (knownMark !== null) noteOwnWrite(path, knownMark, written);
   return before?.backed ?? null;
 }
 
@@ -259,4 +263,18 @@ async function writeInTurn(path, built, knownMark, io) {
  */
 export function saveProjectFile(path, built, { knownMark = null, ...overrides } = {}) {
   return inFileTurn(path, () => writeInTurn(path, built, knownMark, { ...defaultIo, ...overrides }));
+}
+
+/**
+ * Writes what `change` makes of the project file at `path`: no save of this
+ * window comes between the read and the write, which would lose it.
+ * `change(text)` returns what buildProjectFile does, or null to leave the file.
+ * Resolves and throws as saveProjectFile does; `overrides` likewise.
+ */
+export function changeProjectFile(path, change, overrides = {}) {
+  const io = { ...defaultIo, ...overrides };
+  return inFileTurn(path, async () => {
+    const built = change(await io.read(path));
+    return built ? writeInTurn(path, built, null, io) : null;
+  });
 }

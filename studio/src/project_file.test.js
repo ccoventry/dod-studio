@@ -267,6 +267,11 @@ describe('a file changed since the save\'s own copy of it', () => {
     io.write = write;
     expect(await save()).toEqual({ backup: copies(io)[0], fromSchema: CURRENT_SCHEMA, otherVersion: true });
     expect(copies(io)).toHaveLength(1);
+    // A copy the user removed since holds nothing any more.
+    io.disk.delete(copies(io)[0]);
+    io.disk.set(path, text('theirs'));
+    await save();
+    expect(copies(io)).toHaveLength(1);
   });
 
   it('is still kept after a hundred of a day', async () => {

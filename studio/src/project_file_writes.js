@@ -14,17 +14,25 @@ export function textMark(text) {
 }
 
 const turns = new Map(); // pathKey -> the end of the last save asked for on that file
+const asked = new Map(); // pathKey -> how many saves of that file were asked for
 
-/** Runs `work`, a save of `path`, once the saves asked for before it have ended.
+/** Runs `work`, a save of `path` or a read and the save that goes back to it, once the saves asked for before it have ended.
  *  Another file's never waits: a drive that stopped answering holds only its
  *  own projects. Resolves or rejects as `work` does. */
 export function inFileTurn(path, work) {
   const key = pathKey(path);
+  asked.set(key, savesAsked(path) + 1);
   const run = (turns.get(key) ?? Promise.resolve()).then(work);
   const ended = run.catch(() => {}); // the caller gets the rejection; the next one only waits for the end
   turns.set(key, ended);
   ended.then(() => { if (turns.get(key) === ended) turns.delete(key); });
   return run;
+}
+
+/** How many saves of `path` this window was asked for, to tell whether one
+ *  came in since a read of it began. */
+export function savesAsked(path) {
+  return asked.get(pathKey(path)) ?? 0;
 }
 
 /** Resolves once the saves of `path` asked for so far have ended. */
