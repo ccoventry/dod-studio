@@ -52,8 +52,8 @@ pub fn update_check_result(channel: &str, found: Option<(&str, &str)>) -> String
     }
 }
 
-/// A release on the build's own channel older than the running one, refused
-/// so it can't roll the build back (#2163). The check then says up to date.
+/// A release older than the running one, refused so it can't roll the build
+/// back (#2163). The check then says up to date.
 pub fn older_update_refused(channel: &str, remote: impl Display, current: impl Display) -> String {
     format!("[update] {channel} channel: {remote} is older than the running {current}, not offered")
 }
