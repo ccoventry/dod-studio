@@ -32,28 +32,14 @@ pub struct ValueSourceRow {
 
 impl From<&crate::game_config::cfg_scan::StatedValue> for ValueSourceRow {
     fn from(v: &crate::game_config::cfg_scan::StatedValue) -> Self {
-        use crate::game_config::cfg_scan::ValueSource;
+        use crate::game_config::cfg_scan::{ValueSource, display_name};
         let (kind, file, line, offset_seconds) = match &v.source {
-            ValueSource::Config { file, line } => (
-                "config",
-                Some(
-                    file.file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| file.to_string_lossy().to_string()),
-                ),
-                Some(*line),
-                None,
-            ),
-            ValueSource::Exec { file, line } => (
-                "exec",
-                Some(
-                    file.file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| file.to_string_lossy().to_string()),
-                ),
-                Some(*line),
-                None,
-            ),
+            ValueSource::Config { file, line } => {
+                ("config", Some(display_name(file)), Some(*line), None)
+            }
+            ValueSource::Exec { file, line } => {
+                ("exec", Some(display_name(file)), Some(*line), None)
+            }
             ValueSource::StudioSettings { line } => ("studioSettings", None, Some(*line), None),
             ValueSource::Initial => ("initial", None, None, None),
             ValueSource::App => ("app", None, None, None),

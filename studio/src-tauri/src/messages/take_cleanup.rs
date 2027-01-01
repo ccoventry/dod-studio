@@ -67,6 +67,7 @@ pub fn take_cleanup_stays_partial(
             format!("OBS started recording {ms} ms after the clip began")
         }
         PartialTake::CutByBatchEnd => "the batch ended while this clip recorded".to_string(),
+        PartialTake::CutByDemoEnd => "its demo stopped while this clip recorded".to_string(),
         PartialTake::Salvaged => "OBS's stop failed at the clip's end".to_string(),
         PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
         PartialTake::Unreadable => "its OBS state file can't be read".to_string(),

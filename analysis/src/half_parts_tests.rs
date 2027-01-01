@@ -274,6 +274,84 @@ fn a_part_after_a_map_reload_is_not_a_continuation() {
     assert_eq!(joined(&p1, &p2), Err(NotJoined::ClockWentBack));
 }
 
+/// The recorder joins mid-round, so the demo's first time is that round's
+/// start, replayed with the clock of a minute and a half before.
+#[test]
+fn a_round_replayed_from_before_the_recording_does_not_move_its_start() {
+    let p2 = Part {
+        scores: None,
+        ..first_part().then(20.0, 500.0)
+    };
+    for replayed_at_ms in [400, 1200] {
+        let mut joined_late = p2.analysis();
+        joined_late.state.rounds.push(crate::Round::Completed {
+            start_time: GameTime {
+                real_offset: Duration::from_millis(replayed_at_ms),
+                viewdemo_offset: Duration::from_secs_f64(p2.clock_start - 90.0),
+                frame_index: 0,
+            },
+            end_time: at(p2.clock_start + 60.0, p2.clock_start),
+            winner_stats: None,
+        });
+        let began = start_clock(&Features::of(&joined_late, None));
+        assert!((began - p2.clock_start).abs() < 0.1, "{began}");
+    }
+}
+
+/// A recording begun at a map load with a minute's pause in it has no time
+/// before the load: a copy that ends ahead of the pause has the same start.
+#[test]
+fn a_pause_in_a_recording_from_a_map_load_does_not_start_it_below_zero() {
+    let whole = Part {
+        clock_start: 0.0,
+        pause_secs: 60.0,
+        scores: None,
+        ..first_part()
+    };
+    assert_eq!(start_clock(&Features::of(&whole.analysis(), None)), 0.0);
+}
+
+/// A broken recording whose frames all say 1 ms: the second part of a half
+/// still follows the first, by the first server time it carried.
+#[test]
+fn a_second_part_whose_frames_carry_no_time_still_follows_the_first() {
+    let p1 = first_part();
+    let p2 = p1.then(15.0, 500.0);
+    let mut timeless = p2.analysis();
+    timeless.state.current_time.real_offset = Duration::from_millis(1);
+    let mut scores = crate::TeamScores::default();
+    for (time, team, score) in p2.analysis().state.team_scores.iter() {
+        let time = GameTime {
+            real_offset: Duration::from_millis(1),
+            ..time.clone()
+        };
+        scores.add_team_score(time, team.clone(), *score);
+    }
+    timeless.state.team_scores = scores;
+    // The round every analysis starts with, from before the server's clock.
+    timeless.state.rounds.push(crate::Round::Active {
+        start_time: GameTime::default(),
+        allies_kills: 0,
+        axis_kills: 0,
+    });
+    let began = start_clock(&Features::of(&timeless, None));
+    assert!((began - p2.clock_start).abs() <= 1.0, "{began}");
+    assert_eq!(check_join(&p1.analysis(), &timeless), Ok(()));
+}
+
+/// The frame that closes an older Studio's repair is at 0 s with the server's
+/// clock of the end: the repaired copy starts where its original does.
+#[test]
+fn a_repaired_copy_closed_at_0_s_starts_with_its_original() {
+    let whole = Part {
+        clock_start: 0.0,
+        ..first_part()
+    };
+    let mut repaired = whole.analysis();
+    repaired.state.current_time.real_offset = Duration::ZERO;
+    assert_eq!(start_clock(&Features::of(&repaired, None)), 0.0);
+}
+
 #[test]
 fn an_overlapping_recording_is_not_a_continuation() {
     let p1 = first_part();

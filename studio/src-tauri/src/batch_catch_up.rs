@@ -87,14 +87,13 @@ pub struct CatchUpStart {
     pub waiting_for_game: bool,
 }
 
-/// Planned manifests in `dir` that can be mapped back to highlights. One
-/// written before the highlight ids existed cannot, and is left alone; a
-/// Test Capture's never marks a highlight or feeds its take back (#2113).
+/// Planned manifests in `dir` that can be mapped back to highlights
+/// ([`can_be_caught_up`](crate::manifest_file::can_be_caught_up)). Any other
+/// is left alone.
 fn catchable_in(dir: &Path) -> Vec<(CaptureManifest, Option<Waiting>)> {
     crate::manifest_file::read_planned_and_waiting_in(dir)
         .into_iter()
-        .filter(|(m, _)| !m.streak_uids.is_empty() && !m.blocks.is_empty())
-        .filter(|(m, _)| !crate::test_capture::is_test_session(&m.session_id))
+        .filter(|(m, _)| crate::manifest_file::can_be_caught_up(m))
         .collect()
 }
 
