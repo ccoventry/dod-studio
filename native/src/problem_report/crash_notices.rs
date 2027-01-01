@@ -156,13 +156,16 @@ pub fn load_state(path: &Path) -> Result<CrashNoticeState, CrashNoticeError> {
 
 /// What can still be read of a state file that doesn't parse whole (one notice
 /// with a value a newer Studio wrote, say): the user's choice, the last look
-/// and the notices this version knows. `None` when it isn't JSON, or holds no
-/// choice.
+/// and the notices this version knows. A choice it doesn't know reads as the
+/// default. `None` when it isn't JSON.
 fn salvage(path: &Path) -> Option<CrashNoticeState> {
     let text = std::fs::read_to_string(path).ok()?;
     let saved: serde_json::Value = serde_json::from_str(&text).ok()?;
     Some(CrashNoticeState {
-        prompt: serde_json::from_value(saved.get("prompt")?.clone()).ok()?,
+        prompt: saved
+            .get("prompt")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
         last_scan_unix_secs: saved.get("last_scan_unix_secs").and_then(|v| v.as_i64()),
         pending: saved
             .get("pending")

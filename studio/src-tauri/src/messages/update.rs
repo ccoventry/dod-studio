@@ -97,6 +97,11 @@ pub fn other_windows_open_log(others: usize) -> String {
     )
 }
 
+/// Studio's own path can't be read, so its other windows can't be told.
+pub fn other_windows_unknown(err: impl Display) -> String {
+    format!("[update] could not look for other windows of this DoD Studio: {err}")
+}
+
 /// The install failed after Studio's window was hidden for it, and the window
 /// could not be shown again (#2080).
 pub fn window_not_shown_again(err: impl Display) -> String {

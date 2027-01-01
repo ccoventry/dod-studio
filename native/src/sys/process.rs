@@ -264,14 +264,20 @@ pub fn others_running(exe: &std::path::Path) -> Vec<u32> {
     let Some(name) = exe.file_name().map(|n| n.to_string_lossy().into_owned()) else {
         return Vec::new();
     };
-    let path = exe.to_string_lossy();
+    // The file itself: one started through a link or a `subst` drive has
+    // another path, and is the same one to an installer.
+    let file = |path: &std::path::Path| {
+        let found = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        found.to_string_lossy().to_lowercase()
+    };
+    let own = file(exe);
     launches_of(&[&name])
         .into_iter()
         .filter(|p| p.pid != std::process::id())
         .filter(|p| {
             p.exe
                 .as_ref()
-                .is_some_and(|e| e.eq_ignore_ascii_case(&path))
+                .is_some_and(|e| file(std::path::Path::new(e)) == own)
         })
         .map(|p| p.pid)
         .collect()
@@ -439,10 +445,15 @@ mod tests {
             .spawn()
             .unwrap();
         let found = others_running(&exe);
+        // The same file by another path.
+        let folder = exe.parent().unwrap();
+        let round = folder.join("..").join(folder.file_name().unwrap());
+        let found_round = others_running(&round.join(exe.file_name().unwrap()));
         let elsewhere = others_running(&exe.with_file_name("no-such-folder").join("x.exe"));
         second.kill().unwrap();
         second.wait().unwrap();
         assert!(found.contains(&second.id()), "{found:?}");
+        assert_eq!(found_round, found);
         assert!(!found.contains(&std::process::id()));
         assert!(elsewhere.is_empty());
     }

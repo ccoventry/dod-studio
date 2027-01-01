@@ -370,7 +370,8 @@ function createProblemReport(deps) {
 
   /** Opens the dialog as a problem report from `where`, starting with
    *  `description` (a crash's report, crash_notice.js, whose `crashId` it is
-   *  about). A text the user wrote and hasn't saved or sent is kept as it is:
+   *  about). An earlier crash's text, looked at and not saved or sent, stays
+   *  above it. A text the user wrote and hasn't saved or sent is kept as it is:
    *  then, and while a report is being saved or sent, this resolves false. */
   async function openFor({ where: place, description: text, crashId = null }) {
     const box = $('#report-description');
@@ -381,8 +382,8 @@ function createProblemReport(deps) {
         const input = document.querySelector(`input[name="${name}"][value="${value}"]`);
         if (input) input.checked = true;
       }
-      box.value = text;
-      crash = { id: crashId, text };
+      box.value = [description().trim(), text].filter(Boolean).join('\n\n');
+      crash = { id: crashId, text: box.value };
       applyPreticks();
     }
     await open();

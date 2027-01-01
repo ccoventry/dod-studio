@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) })
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ setTitle: async () => {} }) }));
 vi.mock('./ipc_bridge.js', () => ({
   checkForUpdate: vi.fn((channel) => ipc.checks[channel]()),
-  downloadUpdate: vi.fn(() => new Promise(() => {})),
+  downloadUpdate: vi.fn(),
   installUpdate: vi.fn(),
   restartApp: vi.fn(),
   getAppVersion: vi.fn(async () => null),
@@ -27,6 +27,7 @@ const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
 let elements;
 let initUpdater;
 let checkForUpdate;
+let downloadUpdate;
 const at = (id) => (elements[id] ??= element());
 function element() {
   return { style: {}, handlers: {}, addEventListener(type, fn) { (this.handlers[type] ??= []).push(fn); }, fire(type) { (this.handlers[type] || []).forEach((fn) => fn()); } };
@@ -45,7 +46,8 @@ beforeEach(async () => {
   vi.stubEnv('DEV', false);
   vi.stubGlobal('document', { querySelector: at });
   ({ initUpdater } = await import('./updater_pane.js'));
-  ({ checkForUpdate } = await import('./ipc_bridge.js'));
+  ({ checkForUpdate, downloadUpdate } = await import('./ipc_bridge.js'));
+  downloadUpdate.mockReset().mockImplementation(() => new Promise(() => {}));
   checkForUpdate.mockClear();
   ipc.checks = {
     experimental: async () => ({ version: '0.3.1-30', current_version: '0.3.1-29' }),
@@ -60,7 +62,7 @@ afterEach(() => {
 
 async function startOn(channel) {
   at('#config-update-channel').value = channel;
-  await initUpdater({ settings: { update_channel: channel }, persistSettings: async () => {}, prepareToQuit: async () => true });
+  await initUpdater({ settings: { update_channel: channel }, persistSettings: async () => {}, prepareToQuit: async () => true, isReviewing: () => false });
   await settle();
 }
 
@@ -95,6 +97,39 @@ describe('the update offer and the picked channel', () => {
     pick('stable');
     await settle();
     expect(at('#update-status-text').textContent).toBe(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADING);
+    expect(checkForUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('Check Now leaves the status of a download under way alone', async () => {
+    await startOn('experimental');
+    at('#download-install-update-btn').fire('click');
+    await settle();
+    at('#check-updates-now-btn').fire('click');
+    await settle();
+    expect(at('#update-status-text').textContent).toBe(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADING);
+    expect(checkForUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a channel picked during a download that then stops is asked for its own', async () => {
+    let stop;
+    downloadUpdate.mockImplementation(() => new Promise((_, reject) => { stop = reject; }));
+    await startOn('experimental');
+    at('#download-install-update-btn').fire('click');
+    await settle();
+    pick('stable');
+    stop(new Error('connection lost'));
+    await settle();
+    expect(checkForUpdate.mock.calls.map(([channel]) => channel)).toEqual(['experimental', 'stable']);
+    expect(offered()).toBe(false);
+    expect(chip().hidden).toBe(true);
+  });
+
+  it('a download that stops on the same channel keeps its offer', async () => {
+    downloadUpdate.mockRejectedValue(new Error('connection lost'));
+    await startOn('experimental');
+    at('#download-install-update-btn').fire('click');
+    await settle();
+    expect(offered()).toBe(true);
     expect(checkForUpdate).toHaveBeenCalledTimes(1);
   });
 

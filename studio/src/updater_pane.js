@@ -24,7 +24,8 @@ function setStatus(text) {
 // The version a check found, the one whose download is kept, and whether it is
 // installed: shown on the menu bar's update button (#868), and kept so a later check neither notifies
 // again for the same version nor undoes "Restart to update".
-const found = { version: null, downloaded: null, older: false, ready: false, batchRunning: false };
+// `channel`: the one it was found on.
+const found = { version: null, channel: null, downloaded: null, older: false, ready: false, batchRunning: false };
 let notifiedVersion = null;
 // True from Download & Install's click until it ends: that button stays
 // disabled through it whatever a batch does, a second press does nothing, and
@@ -119,7 +120,8 @@ function clearOffer() {
 /** Another channel was picked: what was found on the last one is not its
  *  newest, and Download & Install would still install it. The offer goes at
  *  once, and the picked channel is asked for its own. Not over a download
- *  under way, or an update that waits for its restart. */
+ *  under way, which asks once it has stopped (beginDownloadAndInstall), or an
+ *  update that waits for its restart. */
 function channelChanged() {
   if (installing || found.ready) return;
   clearOffer();
@@ -160,6 +162,7 @@ async function checkForUpdatesNow(channel = currentChannel()) {
       : STRINGS.UPDATE_MODAL.STATUS_AVAILABLE(info.version));
     showPendingNotes(info.notes);
     if (downloadBtn) downloadBtn.style.display = 'inline-block';
+    found.channel = channel;
     setFooterButtonState(true, info.version, older);
     // Once per version: the check runs again every few hours (#868). An older
     // version is no news.
@@ -246,6 +249,7 @@ async function beginDownloadAndInstall({ isAtWindow, readyToInstall }) {
     if (downloadBtn) downloadBtn.disabled = found.batchRunning;
     if (progressContainer) progressContainer.style.display = 'none';
     setStatus(status);
+    if (found.version && found.channel !== currentChannel()) channelChanged();
   };
   try {
     await downloadUpdate();
@@ -402,7 +406,7 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
   // the channel are read each time, so unticking it stops these too; and
   // nothing re-checks over a download, or an update waiting for its restart.
   setInterval(() => {
-    if (found.ready || installing) return;
+    if (found.ready) return;
     if (document.querySelector('#config-auto-check-updates')?.checked === false) return;
     checkForUpdatesNow();
   }, RECHECK_MS);

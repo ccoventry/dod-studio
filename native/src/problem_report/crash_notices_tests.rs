@@ -338,6 +338,27 @@ fn new_crash_dumps_are_found_but_not_freeze_dumps_unfinished_ones_others_or_olde
 /// A notice a newer Studio wrote, with a value this one doesn't know, costs
 /// that notice alone, not the user's "Don't ask again".
 #[test]
+fn a_choice_it_does_not_know_leaves_the_crashes_waiting() {
+    let dir = Scratch::new("crash_notices_newer_choice");
+    let path = dir.path().join(STATE_FILE_NAME);
+    for prompt in [r#""prompt":"weekly","#, ""] {
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{{prompt}"last_scan_unix_secs":100,"pending":[
+                {{"id":"a.dmp","source":"relay","at_unix_secs":50,"detail":null,"dump":null}},
+                {{"id":"b.dmp","source":"game","at_unix_secs":60,"detail":null,"dump":null}}]}}"#
+            ),
+        )
+        .unwrap();
+        let (state, _) = load_or_start_afresh(&path).unwrap();
+        assert_eq!(state.prompt, CrashPrompt::Ask);
+        assert_eq!(state.last_scan_unix_secs, Some(100));
+        assert_eq!(state.pending, [notice("b.dmp", 60)]);
+    }
+}
+
+#[test]
 fn one_notice_it_does_not_know_leaves_the_choice_and_the_others() {
     let dir = Scratch::new("crash_notices_newer");
     let path = dir.path().join(STATE_FILE_NAME);

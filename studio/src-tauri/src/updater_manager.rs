@@ -143,7 +143,7 @@ pub async fn check_for_update(
 ) -> Result<Option<UpdateInfo>, String> {
     let channel = Channel::parse(&channel)?;
     let endpoint = endpoint_for_channel(channel)?;
-    let check = state.checks.fetch_add(1, Ordering::SeqCst) + 1;
+    let check = begin_check(&state.checks);
     let quitting = app.clone();
     let updater = app
         .updater_builder()
@@ -187,7 +187,6 @@ pub async fn check_for_update(
             .map(|u| (u.current_version.as_str(), u.version.as_str())),
     ));
 
-    let newest = state.checks.load(Ordering::SeqCst) == check;
     match update {
         Some(update) => {
             let info = UpdateInfo {
@@ -196,15 +195,11 @@ pub async fn check_for_update(
                 notes: update.body.clone(),
                 pub_date: update.date.map(|d| d.to_string()),
             };
-            if newest {
-                *lock_or_recover(&state.pending) = Some(update);
-            }
+            keep_if_newest(&state.pending, &state.checks, check, Some(update));
             Ok(Some(info))
         }
         None => {
-            if newest {
-                *lock_or_recover(&state.pending) = None;
-            }
+            keep_if_newest(&state.pending, &state.checks, check, None);
             Ok(None)
         }
     }
@@ -217,15 +212,37 @@ fn pending_update<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
     lock_or_recover(slot).clone()
 }
 
+/// Counts a check as it begins. Returns its number.
+fn begin_check(checks: &AtomicU64) -> u64 {
+    checks.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Keeps what the check number `check` found as the pending update, unless a
+/// later check has begun since.
+fn keep_if_newest<T>(slot: &Mutex<Option<T>>, checks: &AtomicU64, check: u64, found: Option<T>) {
+    let mut pending = lock_or_recover(slot);
+    if checks.load(Ordering::SeqCst) == check {
+        *pending = found;
+    }
+}
+
 /// Refuses an install while another window of this Studio is open. The
 /// installer closes every process of the file it replaces and asks nobody
 /// (Tauri's `CheckIfAppIsRunning`, with the `/P` the updater passes), so that
 /// window's unsaved project, its renders and its watch over a batch would go
 /// without a word.
 fn refuse_other_windows() -> Result<(), String> {
-    let others = std::env::current_exe()
-        .map(|exe| native::sys::process::others_running(&exe).len())
-        .unwrap_or(0);
+    match std::env::current_exe() {
+        Ok(exe) => refuse_others(native::sys::process::others_running(&exe).len()),
+        // Without the path no update could ever be installed if this refused.
+        Err(e) => {
+            native::log_markdown(&crate::messages::update::other_windows_unknown(e));
+            Ok(())
+        }
+    }
+}
+
+fn refuse_others(others: usize) -> Result<(), String> {
     if others == 0 {
         return Ok(());
     }
@@ -519,8 +536,9 @@ pub fn restart_app(app: AppHandle) {
 
 #[cfg(test)]
 mod pending_update_tests {
-    use super::pending_update;
+    use super::{begin_check, keep_if_newest, pending_update, refuse_others};
     use std::sync::Mutex;
+    use std::sync::atomic::AtomicU64;
 
     /// A download that fails leaves the update for Download & Install's retry.
     #[test]
@@ -529,6 +547,27 @@ mod pending_update_tests {
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&Mutex::new(None::<&str>)), None);
+    }
+
+    /// The channel picked before answers late: what it found isn't installed.
+    #[test]
+    fn a_check_that_ends_after_a_later_one_keeps_nothing() {
+        let (slot, checks) = (Mutex::new(None), AtomicU64::new(0));
+        let first = begin_check(&checks);
+        let second = begin_check(&checks);
+        keep_if_newest(&slot, &checks, second, Some("0.3.0"));
+        keep_if_newest(&slot, &checks, first, Some("0.3.1-30"));
+        assert_eq!(pending_update(&slot), Some("0.3.0"));
+        keep_if_newest(&slot, &checks, first, None);
+        assert_eq!(pending_update(&slot), Some("0.3.0"));
+        keep_if_newest(&slot, &checks, second, None);
+        assert_eq!(pending_update(&slot), None);
+    }
+
+    #[test]
+    fn another_window_refuses_the_install_and_is_counted() {
+        assert!(refuse_others(0).is_ok());
+        assert!(refuse_others(2).unwrap_err().contains("2 more windows"));
     }
 }
 

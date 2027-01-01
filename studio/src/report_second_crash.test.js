@@ -77,6 +77,7 @@ it('after one crash was reported and sent, Review on the next crash opens a repo
   expect(backend.sent.length).toBe(1);
   await s.crash('crash_2.dmp', 21, 40, 'client.dll+0x2222');
   expect(q('#report-description').value).toContain('client.dll+0x2222');
+  expect(q('#report-description').value).not.toContain('hw.dll+0x1111');
 });
 
 it('a first crash only looked at, never sent: Review on the second does not file the first one as the second', async () => {
@@ -85,6 +86,10 @@ it('a first crash only looked at, never sent: Review on the second does not file
   await s.crash('crash_2.dmp', 21, 40, 'client.dll+0x2222');
   await q('#report-send-btn').fire('click'); await settle();
   expect(backend.prepared.at(-1).crash_id).toBe('crash_2.dmp');
+  // Nothing asks about the first one any more, so the report names both.
+  const text = q('#report-description').value;
+  expect(text.indexOf('hw.dll+0x1111')).toBeGreaterThan(-1);
+  expect(text.indexOf('client.dll+0x2222')).toBeGreaterThan(text.indexOf('hw.dll+0x1111'));
 });
 
 it('a report the user wrote stays, and the crash it is not in stays waiting', async () => {
