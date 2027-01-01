@@ -1672,7 +1672,7 @@ fn init_obj(i: &[u8]) -> IResult<&[u8], InitObj> {
 fn motd(i: &[u8]) -> IResult<&[u8], Motd> {
     all_consuming((
         le_u8.map(|v| v != 0),
-        many0(le_u8).map_res(String::from_utf8),
+        many0(le_u8).map(|bytes| lossy(&bytes)),
     ))
     .map(|(is_terminal, text)| Motd { is_terminal, text })
     .parse(i)

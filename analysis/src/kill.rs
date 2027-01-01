@@ -227,9 +227,7 @@ pub fn use_teamkill_and_suicide_updates(state: &mut AnalyzerState, event: &Analy
             .and_then(|p| p.team.clone())
     };
     let is_teamkill = match (team_of(killer_slot), team_of(victim_slot)) {
-        (Some(killer), Some(victim)) => {
-            killer == victim && matches!(killer, Team::Allies | Team::British | Team::Axis)
-        }
+        (Some(killer), Some(victim)) => killer == victim && killer.is_playing(),
         _ => false,
     };
     if is_teamkill && let Some(killer) = state.find_player_by_client_index_mut(killer_slot) {

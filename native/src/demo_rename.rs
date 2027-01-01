@@ -163,7 +163,7 @@ pub fn facts_from(path: &Path, analysis: &Analysis) -> DemoFacts {
             },
             name: &p.name,
             steam_id: analysis::steam_id_of(&p.id.to_string()),
-            team: p.team.clone(),
+            team: analysis::side_played(state, p).cloned(),
             kills: p.stats.1,
             deaths: p.stats.2,
             score_from_before: p.has_pre_demo_activity,

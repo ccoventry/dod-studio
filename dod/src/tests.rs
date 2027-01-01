@@ -905,7 +905,9 @@ fn motd() {
     assert_eq!(m.text, "");
 
     assert!(!parses("MOTD", &[]));
-    assert!(!parses("MOTD", &[0, 0xff]));
+
+    let m = parse_as!("MOTD", b"\0Caf\xe9".to_vec(), Motd);
+    assert_eq!(m.text, "Caf\u{fffd}");
 }
 
 #[test]

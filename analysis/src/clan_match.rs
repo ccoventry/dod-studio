@@ -166,7 +166,7 @@ mod tests {
         let mut player = Player::new_mock(0, "player");
         player.update_session_stats(3, 0, 0);
         state.players.push(player);
-        let mut at = |state: &mut AnalyzerState, secs: u64, message: Option<RoundState>| {
+        let at = |state: &mut AnalyzerState, secs: u64, message: Option<RoundState>| {
             state.current_time.viewdemo_offset = Duration::from_secs(secs);
             // Time passing is what ends a wait.
             let tick =

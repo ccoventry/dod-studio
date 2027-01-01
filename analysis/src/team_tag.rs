@@ -97,7 +97,10 @@ pub fn clean_tag(part: &[char]) -> String {
 }
 
 /// The side `player` played: their team at the end of the demo, or for one who
-/// had gone to the spectators by then, the side of their last kill or death.
+/// had gone to the spectators by then, the side of their last kill or death. So
+/// it is the demo's last half, as the other players' teams are, and not the
+/// side with the most kills and deaths, by which `match_group` tells which half
+/// a demo is.
 pub fn side_played<'a>(state: &'a AnalyzerState, player: &'a Player) -> Option<&'a Team> {
     let playing = |team: &'a Option<Team>| team.as_ref().filter(|t| t.is_playing());
     playing(&player.team).or_else(|| {
@@ -301,5 +304,34 @@ mod tests {
                 ("Axis".to_string(), Some("AB".to_string()))
             ]
         );
+    }
+
+    /// A demo of both halves: the other players' teams are the second half's.
+    #[test]
+    fn a_player_who_swapped_sides_and_ends_as_spectator_counts_on_the_last_one() {
+        let mut state = AnalyzerState::default();
+        for (slot, team) in [(0, Team::Axis), (1, Team::Allies)] {
+            let mut player = Player::new_mock(slot, &format!("player {slot}"));
+            player.team = Some(team);
+            state.players.push(player);
+        }
+        for _half in 0..2 {
+            let Ok(kill) = dod::UserMessage::new(b"DeathMsg", &[1, 2, 10]) else {
+                panic!("DeathMsg did not parse");
+            };
+            let event = crate::AnalyzerEvent::UserMessage(kill);
+            crate::position::use_position_updates(&mut state, &event);
+            let (first, second) = state.players.split_at_mut(1);
+            std::mem::swap(&mut first[0].team, &mut second[0].team);
+        }
+        for player in &mut state.players {
+            player.team = Some(Team::Spectators);
+        }
+        let sides: Vec<_> = state
+            .players
+            .iter()
+            .map(|p| side_played(&state, p).cloned())
+            .collect();
+        assert_eq!(sides, [Some(Team::Allies), Some(Team::Axis)]);
     }
 }

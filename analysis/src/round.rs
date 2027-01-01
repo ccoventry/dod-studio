@@ -219,4 +219,26 @@ mod tests {
             [Some((Team::Allies, 0)), None]
         );
     }
+
+    /// A draw has no winner, as a round the recording was cut off in.
+    #[test]
+    fn a_demo_that_ends_after_a_draw_did_not_end_early() {
+        let ended_early = |last: Option<RoundState>| {
+            let mut state = AnalyzerState::default();
+            let run = |state: &mut AnalyzerState, event: AnalyzerEvent| {
+                state.current_time.frame_index += 1;
+                use_rounds_updates(state, &event);
+                crate::finalization::use_general_finalization(state, &event);
+            };
+            run(&mut state, AnalyzerEvent::Initialization);
+            if let Some(last) = last {
+                let message = UserMessage::RoundState(last);
+                run(&mut state, AnalyzerEvent::UserMessage(message));
+            }
+            run(&mut state, AnalyzerEvent::Finalization);
+            state.ended_early
+        };
+        assert!(ended_early(None));
+        assert!(!ended_early(Some(RoundState::Draw)));
+    }
 }
