@@ -123,7 +123,7 @@ pub use crate::{
     position::{KillPosition, PlayerPose, kill_at},
     recorder_shot::RecorderShot,
     round::{Round, clock_span},
-    team_tag::{TeamTag, detect_team_tag, team_tags},
+    team_tag::{TeamTag, detect_team_tag, side_played, team_tags},
     travel::Travel,
     view_turn::ViewTurn,
 };

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { matchSplitHighlights, applyCarriedWork, carryReport, hasWork, keepQueuedPieceWork, UNCARRIED_REASON } from './split_carry.js';
 import { applyMatchedWork } from './set_aside_work.js';
+import { noteSent } from './batch_highlights.js';
 import { STRINGS } from './strings.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
@@ -128,6 +129,33 @@ describe('matching a split demo\'s highlights (#217)', () => {
     const result = matchSplitHighlights(demo('a.dem', [one, two]), [piece('p.dem', [hl([[100, 10, 'K98']], { victims: [] })])]);
     expect(result.carried).toHaveLength(1);
     expect(result.uncarried).toEqual([{ from: two, reason: UNCARRIED_REASON.TAKEN }]);
+  });
+});
+
+describe('a life the new file is read with more kills in', () => {
+  const kills = [[1000, 10, 'K98'], [1200, 12, 'BAR'], [1500, 15, 'K98']];
+  const from = hl([kills[0], kills[2]], { curation: 'Keep', start_index: 0, end_index: 1 });
+  const lookalike = hl([[9000, 90, 'K98'], [9500, 95, 'K98']]);
+  const match = (streaks) => matchSplitHighlights(demo('D:/whole.dem', [from]), [piece('D:/whole_split1.dem', streaks)]);
+
+  it('keeps its work, also with another life that looks like the old one', () => {
+    const to = hl(kills);
+    [[to], [to, lookalike]].forEach((streaks) => {
+      expect(match(streaks)).toMatchObject({ carried: [{ from, to, start_index: 0, end_index: 2 }], setAside: [] });
+    });
+  });
+
+  it('is found by the times where Repair moved the ticks, on a clock that runs', () => {
+    const moved = hl(kills.map(([tick, secs, weapon]) => [tick + 300, secs, weapon]));
+    expect(match([moved, lookalike]).carried.map((c) => c.to)).toEqual([moved]);
+    // So is work set aside with the demo, and a highlight a batch was sent with.
+    const sent = hl(from.kills);
+    noteSent([sent]);
+    const result = matchSplitHighlights({ ...demo('D:/whole.dem', [sent]), setAside: [from] }, [piece('D:/whole_repaired.dem', [moved])]);
+    expect([result.carried, result.pick].map((l) => l.map((c) => [c.from, c.to]))).toEqual([[[from, moved]], [[sent, moved]]]);
+    const stuck = (s) => hl(s.kills.map(([tick, , weapon]) => [tick + 300, 10, weapon]));
+    const old = hl([[1000, 10, 'K98'], [1500, 10, 'K98']], { curation: 'Keep' });
+    expect(matchSplitHighlights(demo('D:/whole.dem', [old]), [piece('D:/whole_repaired.dem', [stuck(moved)])]).carried).toEqual([]);
   });
 });
 

@@ -78,8 +78,7 @@ fn weapon_breakdowns() {
         (Weapon::Garand, (4, 0)),
         (Weapon::Kabar, (2, 0)),
         (Weapon::M1911, (1, 0)),
-        (Weapon::Mk2Grenade, (1, 1)),
-        (Weapon::Unknown, (0, 1)),
+        (Weapon::Mk2Grenade, (1, 0)),
     ]
     .into();
     assert_eq!(player("CI_FIXTURE DEMO TESTER").weapon_breakdown, recorder);

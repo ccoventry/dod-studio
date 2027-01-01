@@ -25,6 +25,13 @@ export function queuedDemo(demo, outdated) {
   return { ...knownDemo(demo), modified_unix_secs: demo.modified_unix_secs ?? undefined, outdated };
 }
 
+/** The queue's rows as a scan takes them. Of two rows for one file, either one
+ *  that isn't current (`isCurrent(demo)`) has the file read. */
+export function queuedDemos(demos, isCurrent) {
+  const outdated = new Set(demos.filter((d) => !isCurrent(d)).map((d) => pathKey(d.path)));
+  return demos.map((d) => queuedDemo(d, outdated.has(pathKey(d.path))));
+}
+
 /** Whether both demos' ends are known and differ: not one file, whatever
  *  their keys say. */
 export function endsDiffer(a, b) {

@@ -4,9 +4,8 @@
 //! those takes out, and take clean-up leaves them alone.
 
 use crate::capture_manager::{CaptureManager, CaptureManifest, Records};
-use crate::capture_room_manager::SETTLE_LIMIT;
 use lock_recover::lock_or_recover;
-use native::hlcr::take_writing::{BatchOf, CaptureLook, ClosedBy, WatchedBlocks};
+use native::hlcr::take_writing::{BatchOf, CaptureLook, WatchedBlocks};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -22,7 +21,7 @@ pub(crate) fn batch_claimed() {
 
 /// `DEMO_START`: ends a clip the last demo left recording.
 pub(crate) fn demo_started() {
-    WATCHED.stopped(ClosedBy::Time, Instant::now());
+    WATCHED.stopped(Instant::now());
 }
 
 /// `START_RECORD`, already counted in `records`: `manifest` says which
@@ -37,21 +36,26 @@ pub(crate) fn clip_started(manifest: &Mutex<Option<CaptureManifest>>, records: R
     }
 }
 
-/// `STOP_RECORD`. `settles`: Render While Capturing waits for the take to
-/// stop changing, for [`SETTLE_LIMIT`] at most, and then calls
-/// [`clip_settled`].
-pub(crate) fn clip_stopped(settles: bool) {
-    let closed_by = if settles {
-        ClosedBy::Settling(SETTLE_LIMIT)
-    } else {
-        ClosedBy::Time
-    };
-    WATCHED.stopped(closed_by, Instant::now());
+/// `STOP_RECORD`.
+pub(crate) fn clip_stopped() {
+    WATCHED.stopped(Instant::now());
+}
+
+/// Render While Capturing, told of that stop after [`clip_stopped`], starts to
+/// wait for the take in `block_folder` to stop changing. It then calls
+/// [`clip_settled`] or [`clip_never_settled`].
+pub(crate) fn clip_settling(block_folder: &Path) {
+    WATCHED.settling(block_folder);
 }
 
 /// Render While Capturing saw the take in `block_folder` stop changing.
 pub(crate) fn clip_settled(block_folder: &Path) {
     WATCHED.settled(block_folder);
+}
+
+/// Render While Capturing gave up on the take in `block_folder`.
+pub(crate) fn clip_never_settled(block_folder: &Path) {
+    WATCHED.never_settled(block_folder, Instant::now());
 }
 
 /// The batch this Studio runs, at one moment.

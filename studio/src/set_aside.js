@@ -29,9 +29,9 @@ export function keepSetAside(demo, highlights) {
 }
 
 /**
- * `found`, the matches by kills for work set aside, with only those within
- * the recording it was made on: a row can hold work of two demos that were at
- * its path in turn, and a highlight of one or two kills fits another demo, or
+ * `found`, the matches by kills for a row's own work or work set aside, with
+ * only those within the recording it was made on: a row can hold work of two
+ * demos that were at its path in turn, and a highlight of one or two kills fits another demo, or
  * another moment of its own, easily. Proof is a kill at the same tick, give or
  * take what a cut moves it by, or at the same time, which Repair keeps where
  * it moves the ticks, when the file's clock runs (#920). The rest stays set

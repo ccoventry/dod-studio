@@ -203,6 +203,13 @@ pub enum Team {
     British,
 }
 
+impl Team {
+    /// Whether this is a side of the match, not the spectators or nobody's.
+    pub fn is_playing(&self) -> bool {
+        matches!(self, Team::Allies | Team::British | Team::Axis)
+    }
+}
+
 /// A player class, as the mod numbers them.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Class {
@@ -1224,8 +1231,7 @@ pub struct YouDied {}
 
 fn wrapped_string<T>(i: &[u8], f: fn(String) -> T) -> IResult<&[u8], T> {
     all_consuming(many0(le_u8))
-        .map_res(String::from_utf8)
-        .map(f)
+        .map(|bytes| f(lossy(&bytes)))
         .parse(i)
 }
 
@@ -1234,8 +1240,15 @@ fn null_string(i: &[u8]) -> IResult<&[u8], String> {
         tag("\x00").map(|_| vec![]),
         terminated(take_until("\x00"), tag("\x00")).map(Vec::from),
     ))
-    .map_res(String::from_utf8)
+    .map(|bytes| lossy(&bytes))
     .parse(i)
+}
+
+/// Text as the game wrote it. Player names and chat in an old game's code page
+/// are not UTF-8, and a name can be cut inside a letter: the odd bytes are
+/// replaced rather than the whole message refused.
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn class(i: &[u8]) -> IResult<&[u8], Class> {
@@ -1659,7 +1672,7 @@ fn init_obj(i: &[u8]) -> IResult<&[u8], InitObj> {
 fn motd(i: &[u8]) -> IResult<&[u8], Motd> {
     all_consuming((
         le_u8.map(|v| v != 0),
-        many0(le_u8).map_res(String::from_utf8),
+        many0(le_u8).map(|bytes| lossy(&bytes)),
     ))
     .map(|(is_terminal, text)| Motd { is_terminal, text })
     .parse(i)
