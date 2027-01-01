@@ -16,6 +16,7 @@ pub mod renderer;
 pub mod scanner;
 pub mod take_checks;
 pub mod take_cleanup;
+mod take_contents;
 pub mod take_delete;
 pub mod take_frames;
 pub mod take_length;

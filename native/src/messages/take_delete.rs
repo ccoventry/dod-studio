@@ -74,6 +74,14 @@ pub fn became_unreadable(file: impl Display) -> String {
     format!("{file} can no longer be read")
 }
 
+/// Automatic take cleanup leaves the take at `folder` alone for `file` in it,
+/// which would go with it.
+pub fn stays_for_a_file(folder: impl Display, file: impl Display) -> String {
+    format!(
+        "[take-cleanup] {folder} stays: it holds a file that isn't part of the capture ({file}), so it is only deleted by hand (Delete Take)."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

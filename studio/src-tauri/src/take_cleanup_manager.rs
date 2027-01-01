@@ -482,6 +482,13 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                     );
                     continue;
                 }
+                Some(KeptAfterFinish::HoldsOtherFile(file)) => {
+                    log_markdown(&native::messages::take_delete::stays_for_a_file(
+                        path.display(),
+                        file.display(),
+                    ));
+                    continue;
+                }
                 Some(KeptAfterFinish::MayStopShort) => {
                     log_markdown(
                         &crate::messages::take_cleanup::take_cleanup_stays_may_stop_short(

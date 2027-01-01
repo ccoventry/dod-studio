@@ -24,16 +24,22 @@
 //! finished), however its render went: only the user deletes that one. Nor is
 //! a take whose video stops before it does (`take_meta::StopsShort`), or may
 //! (`RenderAttempt::may_stop_short`): it couldn't be read whole.
+//! Nor is a take whose folder holds a file no render covers: the finished video
+//! itself, rendered into it, or a user's own (`take_contents`).
 //! Takes side by side in one folder share its history (#2316): an attempt
 //! there that no take owns keeps the take it may belong to while it is the
 //! newest on its stream.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use lock_recover::lock_or_recover;
 
 use crate::hlcr::render_locate::own_video_in_place;
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
+use crate::hlcr::take_contents::other_file_in;
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_length::why_partial;
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
@@ -205,7 +211,7 @@ pub fn streams_on_disk(take_folder: &Path) -> Vec<String> {
 }
 
 /// Why "After a clip is finished" keeps a take all of whose jobs finished.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeptAfterFinish {
     /// A take that is not the whole clip (`take_length::why_partial`, #2110):
     /// rendered by hand it is still the only copy of what was recorded, so
@@ -222,11 +228,15 @@ pub enum KeptAfterFinish {
     /// The same, for a video nobody can count: FFmpeg printed an error while
     /// it read the take.
     MayStopShort,
+    /// Its folder holds this file, which isn't part of the capture and would go
+    /// with it: a video rendered into the take, or a user's own.
+    HoldsOtherFile(PathBuf),
 }
 
 /// Whether the take at `take_folder`, whose jobs all finished, stays rather
 /// than going after its clip finished, and why. Reads the take's OBS state, its
-/// sound file's header, its render history and its streams from the disk.
+/// sound file's header, its render history, its streams and its files' names
+/// from the disk.
 pub fn kept_after_finish(
     take_folder: &Path,
     output_exists: impl FnMut(&RenderAttempt) -> bool,
@@ -239,7 +249,7 @@ pub fn kept_after_finish(
     let streams = streams_on_disk(take_folder);
     let held = held_by_uncertain(&counted, &history.uncertain, &streams);
     if !held && finished_at(&counted, &streams, output_exists).is_some() {
-        return None;
+        return other_file_in(take_folder).map(KeptAfterFinish::HoldsOtherFile);
     }
     let short = streams.iter().find_map(|stream| {
         let last = last_attempt(&counted, stream)?;
@@ -468,7 +478,8 @@ pub struct FinishedTake {
 }
 
 /// Every take under `capture_dirs` whose clip is finished, oldest first,
-/// leaving out the folders in `busy` (keys from `folder_key`): a take queued
+/// leaving out one that holds a file no render covers (`take_contents`), and the
+/// folders in `busy` (keys from `folder_key`): a take queued
 /// or rendering may have an older finished render in its history, and is
 /// still never eligible.
 pub fn finished_takes(capture_dirs: &[PathBuf], busy: &HashSet<String>) -> Vec<FinishedTake> {
@@ -515,6 +526,10 @@ fn scan_takes(
             continue;
         }
         if let Some(at) = finished_at(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
+            if let Some(file) = other_file_in(take) {
+                say_once_it_stays(take, &file);
+                continue;
+            }
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),
                 finished_unix_ms: at,
@@ -529,6 +544,19 @@ fn scan_takes(
             .then_with(|| a.take_folder.cmp(&b.take_folder))
     });
     (takes, moved)
+}
+
+/// Logs that the take at `take_folder` stays for `file`, once while Studio
+/// runs: a held capture looks for finished takes again and again.
+fn say_once_it_stays(take_folder: &Path, file: &Path) {
+    static SAID: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let said = SAID.get_or_init(Mutex::default);
+    if lock_or_recover(said).insert(take_folder.to_path_buf()) {
+        crate::log_markdown(&crate::messages::take_delete::stays_for_a_file(
+            take_folder.display(),
+            file.display(),
+        ));
+    }
 }
 
 /// What a job about to start needs: the drives it writes to, the pieces it

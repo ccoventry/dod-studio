@@ -226,6 +226,67 @@ fn a_take_whose_video_may_stop_short_is_never_cleaned_up() {
     assert_eq!(to_make_room().len(), 1);
 }
 
+/// "Delete permanently" took the take folder whole: with the finished video
+/// itself when it was rendered into it, and with the files a user kept there.
+#[test]
+fn a_take_holding_its_own_video_or_a_users_file_is_never_cleaned_up() {
+    let capture = Scratch::new("take_cleanup_other_files");
+    let take = capture.join("session_1").join("b0").join("take0000");
+    for folder in ["all", "dodstudio_preview/all", "hudcolor"] {
+        std::fs::create_dir_all(take.join(folder)).unwrap();
+    }
+    // What a capture, Studio and Windows leave there.
+    for file in [
+        "all/00000.bmp",
+        "all/00001.BMP",
+        "all/Thumbs.db",
+        "sound.wav",
+        "desktop.ini",
+        "dodstudio_obs_take.json.partial",
+        "dodstudio_preview/all/frame_0.jpg",
+        "dodstudio_preview/all/checks.json",
+    ] {
+        std::fs::write(take.join(file), b"x").unwrap();
+    }
+    let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
+    let render_to = |started, video: PathBuf| {
+        std::fs::write(&video, b"video").unwrap();
+        let video = video.to_string_lossy().into_owned();
+        let attempt = attempt("all", started, RenderOutcome::Finished, &video);
+        take_meta::record_render_start(&take, &attempt).unwrap();
+        take_meta::record_render_end(&take, &attempt).unwrap();
+    };
+    render_to(100, capture.join("clip.mp4"));
+    assert_eq!(kept_after_finish(&take, in_place), None);
+    assert_eq!(to_make_room().len(), 1);
+
+    for file in [
+        "edit.veg",
+        "all/note.txt",
+        "all/clip.mp4",
+        "voice.wav",
+        "hudcolor/plan.txt",
+        "mine/a/b.txt",
+    ] {
+        let file = take.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"mine").unwrap();
+        assert_eq!(
+            kept_after_finish(&take, in_place),
+            Some(KeptAfterFinish::HoldsOtherFile(file.clone()))
+        );
+        assert!(to_make_room().is_empty(), "{file:?}");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    render_to(200, take.join("clip.mp4"));
+    assert_eq!(
+        kept_after_finish(&take, in_place),
+        Some(KeptAfterFinish::HoldsOtherFile(take.join("clip.mp4")))
+    );
+    assert!(to_make_room().is_empty());
+}
+
 #[test]
 fn a_hud_pair_needs_both_halves_finished() {
     let s = streams(&["all", "hud:hudcolor"]);
