@@ -71,12 +71,17 @@ describe('the confirm', () => {
     expect(confirmContent(sizes, fmt, 0, ['One.', 'Two.']).footer).toMatch(/^One\. Two\. The space comes back/);
   });
 
-  it('says how many takes have no finished video on disk now', () => {
+  // An older version's render under a clip's own name, and a video that stops early, are on
+  // disk and counted here too: the words say what was checked, not that there is no video.
+  it('says how many takes have no video Studio can confirm', () => {
     const [a, b] = sizes;
     const withVideo = (take, has) => ({ ...take, has_finished_video: has });
     expect(confirmContent([withVideo(a, true), withVideo(b, false)], fmt, 0, ['Note.']).footer)
-      .toMatch(/^1 of these 2 takes has no finished video\. Note\. The space/);
-    expect(confirmContent([withVideo(b, false)], fmt).footer).toMatch(/^This take has no finished video\. The space/);
+      .toMatch(/^Studio can't confirm that 1 of these 2 takes has a complete finished video\. Note\. The space/);
+    expect(confirmContent([withVideo(a, false), withVideo(b, false)], fmt).footer)
+      .toMatch(/^Studio can't confirm that 2 of these 2 takes have a complete finished video\. The space/);
+    expect(confirmContent([withVideo(b, false)], fmt).footer)
+      .toMatch(/^Studio can't confirm that this take has a complete finished video\. The space/);
     expect(confirmContent([withVideo(a, true)], fmt).footer).toMatch(/^The space/);
   });
 

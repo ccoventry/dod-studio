@@ -270,8 +270,8 @@ export const RENDER_STRINGS = {
       ? 'Its queued render is removed from the queue.'
       : `${n} queued renders are removed from the queue.`),
     takesWithoutVideo: (n, total) => (total === 1
-      ? 'This take has no finished video.'
-      : `${n} of these ${total} takes ${plural(n, 'has', 'have')} no finished video.`),
+      ? "Studio can't confirm that this take has a complete finished video."
+      : `Studio can't confirm that ${n} of these ${total} takes ${plural(n, 'has', 'have')} a complete finished video.`),
     DELETE_TAKE_CONFIRM_BUTTON: 'Move to Recycle Bin',
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,

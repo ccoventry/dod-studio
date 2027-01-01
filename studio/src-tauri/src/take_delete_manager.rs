@@ -61,8 +61,10 @@ impl TakeSize {
 pub struct MeasuredTake {
     #[serde(flatten)]
     pub size: TakeSize,
-    /// Each of its streams has a finished video on disk now. A row can't say:
-    /// it holds what was there when it was scanned or rendered.
+    /// Each of its streams surely has a complete finished video on disk now,
+    /// by clean-up's rule: false too for one that stops early, and for an older
+    /// version's render that can't be told to be the take's own. A row can't
+    /// say: it holds what was there when it was scanned or rendered.
     pub has_finished_video: bool,
 }
 
