@@ -32,8 +32,8 @@ pub fn reservation_released(
 pub const NO_EXPORT_FOLDER: &str =
     "Not rendered: there is no export folder. Add one in Configuration → Render Settings.";
 
-pub fn output_folder_not_made(err: impl Display) -> String {
-    format!("Failed to create output folder: {err}")
+pub fn output_folder_not_made(dir: impl Display, err: impl Display) -> String {
+    format!("Failed to create output folder {dir}: {err}")
 }
 
 pub const CANCELLED: &str = "Cancelled by user";

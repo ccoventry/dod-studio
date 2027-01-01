@@ -466,7 +466,10 @@ pub async fn run_render_job(
         return;
     };
     if let Err(e) = std::fs::create_dir_all(&output_folder) {
-        job.refuse(crate::messages::render::output_folder_not_made(e));
+        job.refuse(crate::messages::render::output_folder_not_made(
+            output_folder.display(),
+            e,
+        ));
         return;
     }
     let naming = OutputNaming::new(&job);

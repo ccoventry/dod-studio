@@ -1372,6 +1372,23 @@ async fn a_job_too_big_for_every_export_folder_is_refused_with_the_space_it_need
     );
 }
 
+/// The only export folder can't be made: the refusal says which one it is.
+#[tokio::test]
+async fn an_export_folder_that_cannot_be_made_is_named() {
+    let root = scratch("export_not_made");
+    let (take_folder, _) = take_dirs(&root);
+    std::fs::write(take_folder.join("all/video.mp4"), b"whole video").unwrap();
+    let mut clip = take_clip(&take_folder);
+    clip.video_file = Some("video.mp4".to_string());
+    std::fs::write(root.join("a_file"), b"").unwrap();
+    let exports = root.join("a_file").join("exports");
+    let updates = run(clip, source_copy_config(&exports), false).await;
+    let (finished, reason) = last_finished(&updates).unwrap();
+    let reason = reason.unwrap();
+    let named = format!("Failed to create output folder {}: ", exports.display());
+    assert!(!finished && reason.starts_with(&named), "{reason}");
+}
+
 /// Custom with no arguments is refused after the export folder is
 /// picked, with nothing written into it.
 #[tokio::test]
