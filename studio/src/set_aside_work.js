@@ -68,7 +68,7 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
     Object.assign(entry, { behind, overruled, clip, clipDiffers, gaveWay, originalWins: wins, own });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
   });
-  [...result.carried, ...result.joined].forEach(({ to }) => noteRangeGiven(to));
+  [...result.carried, ...result.joined].forEach(({ from, to }) => noteRangeGiven(from, to));
   return renames;
 }
 

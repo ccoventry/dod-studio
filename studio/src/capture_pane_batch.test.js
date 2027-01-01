@@ -217,8 +217,13 @@ describe('a demo whose row was swapped while its batch ran', () => {
 
   it('split while Steam signs in and then widened to every kill: the row keeps that, and says what was captured', async () => {
     const life = { kills: [[9000, 90, 'K98'], [9300, 93, 'BAR'], [9600, 96, 'BAR']] };
-    for (const [before, after] of [[{ end_index: 1 }, { end_index: 2 }], [{ start_index: 1, end_index: 2 }, { start_index: 0 }]]) {
-      demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO, ...life, ...before })] }];
+    const queued = { path: PIECE, name: 'two_maps_map1.dem', map_name: 'dod_anzio' };
+    for (const [before, after, more = []] of [
+      [{ end_index: 1 }, { end_index: 2 }], [{ start_index: 1, end_index: 2 }, { start_index: 0 }],
+      // Onto a piece that was there already, with a note of its own.
+      [{ end_index: 1 }, { end_index: 2 }, [{ ...queued, streaks: [highlight({ status: undefined, ...life, end_index: 2, notes: 'mine' })] }]],
+    ]) {
+      demos = [{ path: DEMO, name: 'two_maps.dem', map_name: 'dod_anzio', streaks: [highlight({ selected: true, source_demo: DEMO, ...life, ...before })] }, ...more];
       steam.signIn = async () => { await splitDemo(undefined, { ...life, end_index: 2 }); Object.assign(demos[0].streaks[0], after); };
       await start.click();
       await send('capture_status', { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing' });
