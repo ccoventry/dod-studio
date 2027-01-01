@@ -11,7 +11,16 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-// ── Internal helper ───────────────────────────────────────────────────────────
+// ── Internal helpers ──────────────────────────────────────────────────────────
+
+/// The error a patch ends with when its batch is cancelled. Callers tell a
+/// cancel from a failure by its kind.
+fn cancelled() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Interrupted,
+        crate::messages::PATCH_CANCELLED,
+    )
+}
 
 /// An error, not a panic, for a command too long for one ConsoleCommand frame.
 /// Release builds abort on panic (#225), so this used to take the whole app
@@ -173,7 +182,7 @@ impl StreamPatcher {
             config,
             crate::decals::Cancel::new(cancel_token),
         )
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::Interrupted, "Cancelled by user"))?;
+        .map_err(|_| cancelled())?;
         let source_demo: &std::path::Path = match &cleaned_source {
             Some(c) => c.path(),
             None => std::path::Path::new(&job.source_demo),
@@ -299,10 +308,7 @@ impl StreamPatcher {
 
         loop {
             if cancel_token.load(Ordering::Relaxed) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "Cancelled by user",
-                ));
+                return Err(cancelled());
             }
 
             let pos = reader.stream_position().unwrap_or(0);

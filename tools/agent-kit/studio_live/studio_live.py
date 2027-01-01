@@ -27,6 +27,7 @@ stopped by PID, never the user's Studio or the user's settings.
         launch (#1923). A hook DLL from before #1923 ignores it and uses the
         user's %APPDATA%\dod-studio; its log has no "data folder:" line.
     studio_live.py start <worktree> <live-dir> --vite-port 5222 --cdp-port 9322 [--exe EXE] [--fresh]
+                         [--desktop NAME]
         Starts Vite and the Studio exe with CDP on that port; PIDs and the
         user's settings.json hash go in <live-dir>\state.json. `--fresh` starts
         it with no settings file at all, as a new install's first run, in a
@@ -36,9 +37,18 @@ stopped by PID, never the user's Studio or the user's settings.
         for a game test, `seed` with the values under test set instead. (Seeding
         only the safety settings would not help: a file without `decal_flush`
         loads it on, as an older install's does, so it is no longer a first run.)
+        `--desktop dod-test` puts Studio on a Windows desktop of its own by that
+        name, where the user never sees it, with the page kept awake as if it
+        showed. If its window opens on the user's desktop all the same, before
+        `start` returns, Studio is ended and `start` fails (exit 1; `stop` still
+        ends Vite). studio.log is not written then. Drive it over CDP; a native
+        file dialog is out of dlg.ps1's reach there. Only Studio is hidden: don't
+        count on a game it starts landing on that desktop too.
     studio_live.py stop <live-dir>
         Closes Studio (WM_CLOSE on its own windows, then its PID), stops Vite's
         PID tree, and fails loudly (exit 3) if the user's settings.json changed.
+        A Studio started with `--desktop` is ended by its PID at once: a
+        WM_CLOSE doesn't reach another desktop.
     studio_live.py status <live-dir>
 
 Then drive it with `node cdp.cjs --port 9322 -e "return document.title"` and
@@ -59,7 +69,9 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import hidden_desktop  # noqa: E402
 import kit_paths  # noqa: E402
+from mouse_guard import refuse_desktop  # noqa: E402
 
 PATHS_RS = Path("native/src/shared/paths.rs")
 LIVE_ENV = "DS_LIVE_APPDATA"
@@ -72,7 +84,15 @@ PATCHED_FNS = (
 )
 CREATE_NO_WINDOW = 0x08000000
 WM_CLOSE = 0x0010
+# The class of a 16x16 helper window of tao, Tauri's window library. It counts as visible, and after a
+# WM_CLOSE to it Studio can't close any more ("failed to send message to the webview").
+EVENT_LOOP_WINDOW = "Tao Thread Event Target"
 EXIT_SETTINGS_CHANGED = 3
+# Chromium, which WebView2 is, slows down a page whose window it takes for covered or hidden.
+KEEP_PAGE_AWAKE = ("--disable-backgrounding-occluded-windows --disable-background-timer-throttling "
+                   "--disable-renderer-backgrounding")
+# How long after its page answers a hidden Studio's window could still show on the user's desktop.
+HIDDEN_SETTLE_S = 2
 # Seeded into every throwaway Studio: nothing that reaches out, nothing that pops up over
 # the page the test drives, the game stays behind the user's windows, and nothing writes
 # to, deletes from or scans the user's own folders (output folders are set per live dir
@@ -211,7 +231,7 @@ def pid_alive(pid):
 
 
 def close_windows_of(pid):
-    """Posts WM_CLOSE to every top-level window `pid` owns (the title bar's X)."""
+    """Posts WM_CLOSE to every top-level window `pid` owns (the title bar's X) but its event loop's."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -222,7 +242,10 @@ def close_windows_of(pid):
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value == pid and user32.IsWindowVisible(hwnd):
-            found.append(hwnd)
+            kind = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, kind, len(kind))
+            if kind.value != EVENT_LOOP_WINDOW:
+                found.append(hwnd)
         return True
 
     user32.EnumWindows(proc(visit), 0)
@@ -283,6 +306,11 @@ def cmd_seed(args):
     print(f"  captures {settings['target_drives']}; renders {settings['render_export_dirs']}")
 
 
+def browser_arguments(cdp_port, desktop=None):
+    """What WebView2 is started with; on a hidden `desktop` its page is kept awake."""
+    return f"--remote-debugging-port={cdp_port}" + (f" {KEEP_PAGE_AWAKE}" if desktop else "")
+
+
 def default_exe(worktree):
     target = Path(os.environ.get("CARGO_TARGET_DIR") or Path(worktree) / "target")
     return target / "debug" / "desktop-studio.exe"
@@ -297,6 +325,8 @@ def prepare_fresh(live):
 
 
 def cmd_start(args):
+    if args.desktop is not None and (why := refuse_desktop(args.desktop, hidden_desktop.USERS_DESKTOP)):
+        raise Refused(why)
     user_file = kit_paths.studio_appdata() / "settings.json"
     live = check_live_dir(args.live_dir, kit_paths.studio_appdata())
     worktree = Path(args.worktree)
@@ -322,13 +352,39 @@ def cmd_start(args):
         raise Refused(f"Vite never answered on {args.vite_port}; see {live / 'vite.log'}")
     env = {**os.environ, LIVE_ENV: str(live),
            "WEBVIEW2_USER_DATA_FOLDER": str(live / "webview"),
-           "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={args.cdp_port}"}
-    state["studio_pid"] = spawn([str(exe)], worktree / "studio" / "src-tauri", env, live / "studio.log")
+           "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": browser_arguments(args.cdp_port, args.desktop)}
+    cwd = worktree / "studio" / "src-tauri"
+    hidden = None
+    if args.desktop:
+        try:
+            hidden = hidden_desktop.Program([exe], cwd, env, args.desktop)
+        except OSError as why:
+            kill_tree(state["vite_pid"])
+            raise Refused(f"no hidden Studio: {why}") from why
+        state["studio_pid"], state["desktop"] = hidden.pid, args.desktop
+    else:
+        state["studio_pid"] = spawn([str(exe)], cwd, env, live / "studio.log")
     (live / "state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
     cdp_up = wait_for_url(f"http://127.0.0.1:{args.cdp_port}/json/version", 90)
     print(f"Studio PID {state['studio_pid']}, Vite PID {state['vite_pid']}, CDP "
           f"{'up' if cdp_up else 'NOT up'} on {args.cdp_port}; state in {live / 'state.json'}")
+    if hidden and not stayed_hidden(hidden, args.desktop):
+        return 1
     return 0 if cdp_up else 1
+
+
+def stayed_hidden(program, desktop):
+    """Gives a late window the time to show, and says whether Studio runs and kept off the user's
+    desktop."""
+    time.sleep(HIDDEN_SETTLE_S)
+    if not program.kept_hidden():
+        print("FAIL: Studio opened a window on the user's desktop and was ended; `stop` ends Vite")
+        return False
+    if not program.running():
+        print("FAIL: Studio has already exited; `stop` ends Vite")
+        return False
+    print(f'Studio is on the desktop "{desktop}"; no window of it showed on the user\'s')
+    return True
 
 
 def cmd_stop(args):
@@ -336,10 +392,11 @@ def cmd_stop(args):
     state = json.loads((live / "state.json").read_text(encoding="utf-8"))
     studio = state.get("studio_pid")
     if studio and pid_alive(studio):
-        close_windows_of(studio)
-        end = time.time() + 15
-        while time.time() < end and pid_alive(studio):
-            time.sleep(0.5)
+        if not state.get("desktop"):
+            close_windows_of(studio)
+            end = time.time() + 15
+            while time.time() < end and pid_alive(studio):
+                time.sleep(0.5)
         if pid_alive(studio):
             kill_tree(studio)
     if state.get("vite_pid"):
@@ -383,6 +440,7 @@ def main(argv=None):
     s.add_argument("--cdp-port", type=int, required=True)
     s.add_argument("--exe")
     s.add_argument("--fresh", action="store_true")
+    s.add_argument("--desktop", metavar="NAME", help="a Windows desktop of its own to hide Studio on")
     s = sub.add_parser("stop")
     s.add_argument("live_dir")
     s = sub.add_parser("status")

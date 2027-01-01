@@ -420,6 +420,16 @@ fn pending_take(take: &TakeFacts) -> PendingTake {
     }
 }
 
+/// What a take's videos hold, for the clip bytes a take's bytes come to
+/// (`OutputRatio`). `None` until all its renders have finished, and for one
+/// whose video stops before the take does: it is too small for the whole take,
+/// and later clips would be given too little room.
+fn whole_video_bytes(renders: &[TakeRender]) -> Option<u64> {
+    let is_whole = |r: &TakeRender| r.status == "Finished" && !r.video_stops_short;
+    (!renders.is_empty() && renders.iter().all(is_whole))
+        .then(|| renders.iter().filter_map(|r| r.output_size_bytes).sum())
+}
+
 /// What a running batch's Render While Capturing needs; one per batch.
 pub(crate) struct CaptureRoom {
     app: AppHandle,
@@ -863,12 +873,7 @@ impl CaptureRoom {
             .filter_map(|(index, raw)| {
                 let block = blocks.get(index)?;
                 let renders = render.renders_under(&block.folder.to_string_lossy());
-                (!renders.is_empty() && renders.iter().all(|r| r.status == "Finished")).then(|| {
-                    (
-                        raw,
-                        renders.iter().filter_map(|r| r.output_size_bytes).sum(),
-                    )
-                })
+                Some((raw, whole_video_bytes(&renders)?))
             })
             .collect();
         let mut state = self.lock();

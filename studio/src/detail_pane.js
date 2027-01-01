@@ -25,7 +25,7 @@ import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberS
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
-import { redrawKeepingFocus } from './redraw_focus.js';
+import { redrawKeepingFocus, waitsForTyping } from './redraw_focus.js';
 import { afterMove } from './press_wait.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
@@ -65,8 +65,8 @@ function liveParts() {
 let detailPlayer = '';
 // Optional callback supplied by main.js — re-runs capture_pane.js's disk
 // space launch guard, since toggling a streak's selection changes the
-// required-bytes side of that comparison. Fired on every renderDetailView()
-// call, including pure re-renders (selecting a different demo, a capture/
+// required-bytes side of that comparison. Fired on every draw of the view,
+// including pure re-renders (selecting a different demo, a capture/
 // render finishing) — NOT a signal that something was edited. See
 // currentOnDirty below for that.
 let currentOnSelectionChange = null;
@@ -370,8 +370,18 @@ function tellLook() {
   currentLook?.drawn({ demos: currentParts, name: view ? groupName(view) : currentDemo?.name, whole: !view || view.parts.length === view.count });
 }
 
+/** Draws `demo`'s list. A take or a render that lands draws the open demo again: the
+ *  keyboard keeps its place then, and a box being typed in is waited for. */
 export function renderDetailView(demo, selectedDemoIdx) {
-  drawDetailView(demo, selectedDemoIdx);
+  const parts = demo && demo === currentDemo ? liveParts() : [];
+  const isSameList = parts.length > 0 && parts.length === currentParts.length && parts.every((part, i) => part === currentParts[i]);
+  [currentDemo, currentDemoIdx] = [demo, selectedDemoIdx];
+  if (!isSameList) draw();
+  else if (!waitsForTyping(document.querySelector('#detail-streaks-container'), '.highlight-card', redraw)) redraw();
+}
+
+function draw() {
+  drawDetailView(currentDemo);
   tellLook();
 }
 
@@ -383,7 +393,7 @@ function tell() {
 
 /** Draws the open demo's list again; the keyboard keeps its place in it. */
 function redraw() {
-  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', () => renderDetailView(currentDemo, currentDemoIdx));
+  redrawKeepingFocus(document.querySelector('#detail-streaks-container'), '.highlight-card', draw);
 }
 
 /** For a change to what the list shows: drawn again, then heard of. */
@@ -415,9 +425,7 @@ function drawLookList(container, rows, { groupView, showPlayer, damageWarning, a
   lookList.fill(container, { list, warning: damageWarning, after, hltvDemo, picked: detailPlayer });
 }
 
-function drawDetailView(demo, selectedDemoIdx) {
-  currentDemo = demo;
-  currentDemoIdx = selectedDemoIdx;
+function drawDetailView(demo) {
   const groupView = demo ? currentViewOf(demo) : null;
   currentParts = groupView?.parts || (demo ? [demo] : []);
   // A demo with no single recorder (an HLTV demo) lists every player's

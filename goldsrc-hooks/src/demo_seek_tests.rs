@@ -306,10 +306,13 @@ fn a_rewind_counts_as_sent_once_the_clock_it_sent_at_falls() {
 #[test]
 fn loading_another_demo_drops_a_seek_still_on_its_way() {
     let _one_at_a_time = lock_or_recover(&PENDING_TEST_LOCK);
+    let _bodies_too = lock_or_recover(&bodies::tests::STATE_TEST_LOCK);
     let mut seek = Pending::new(939.0, Some("spec_mode 4".into()), 300.0);
     seek.steps = 60;
     *PENDING.lock().unwrap() = Some(seek);
+    bodies::tests::hold_notes();
     assert_eq!(cancel_pending(), Some(939.0));
+    assert!(!bodies::tests::holds_notes(), "nor its dead bodies' ages");
     assert!(!seeking());
     assert_eq!(cancel_pending(), None);
 }

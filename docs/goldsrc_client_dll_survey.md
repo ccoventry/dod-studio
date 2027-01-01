@@ -403,9 +403,11 @@ checked by eye:
 - `cl_dynamiclights` (archived, default `1`): checked before each dynamic
   light the client makes; 0 skips them.
 - `cl_corpsestay` (archived, default `10`): how long a dead body (the
-  `ClCorpse` temp entity, callbacks at `+0x4a30`) lies before it sinks into
-  the ground, in seconds. It is read when the body is made and again each
-  frame.
+  `ClCorpse` temp entity, made at `+0x4aa0`, callbacks at `+0x4a30`) lies
+  before it sinks into the ground, in seconds, on top of 1 s that always comes
+  first. It then sinks 5 units a second for 5 s. The cvar is read when the body
+  is made and again each frame. The fields it is kept in:
+  `goldsrc-hooks/src/demo_seek/body_clock.rs`.
 - `cl_particlefx` (archived): 0 turns particle effects off; DoD's rain and snow only run at 2 (the weather updater skips below 2, `client+0x4c942`, found in #1129). Both movie installs' `config.cfg` set 1.
 - `room_off` (engine, `hw.dll`): 1 turns off the room reverb (DSP).
 - `max_rubble` (not archived, default `240`): its reader was not traced, so

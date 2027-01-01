@@ -16,6 +16,7 @@ import { createReviewLibrary, highlightId, libraryEntry } from './review_library
 import { heldByCopies } from './same_highlight.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
+import { showToast } from './toast.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 
 const damage = { read_up_to_secs: 700, bytes_unread: 9_000_000, reason: 'a gap' };
@@ -444,6 +445,30 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
       await library.flush();
       expect(t.names()).toEqual(['other.dem', 'stick.dem']);
       expect([...saved.values()]).toEqual([expect.objectContaining({ curation: 'Keep', notes: 'mine' })]);
+    });
+
+    it('says which demos got saved marks only when the copy stays (#2273)', async () => {
+      const heard = async (whole) => {
+        const stick = stickOf([1]);
+        [stick, whole].forEach((d) => d.streaks.forEach((s) => { s.source_key = d.file_key; }));
+        const saved = { ...wholeOf([1]).streaks[0], curation: 'Keep' };
+        const bridge = {
+          get: async (keys) => (keys.includes('200-whole') ? { '200-whole': { highlights: { [highlightId(saved)]: libraryEntry(saved) } } } : {}),
+          update: async () => {},
+        };
+        let t = null;
+        const library = createReviewLibrary({ getDemos: () => t.demos, bridge, saveDelayMs: 0, log: () => {}, settled: () => t.copies.settled() });
+        t = bring(stick, whole, { isBroughtIn: library.isBroughtIn, lookedUp: library.lookedUp });
+        library.noteLoaded();
+        t.onLook = () => { library.sync(); };
+        showToast.mockClear();
+        await t.copies.switchCopy(stick);
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+        expect(whole.streaks[0].curation).toBe('Keep');
+        return showToast.mock.calls.map(([text]) => text);
+      };
+      expect(await heard(wholeOf([1, 2], { damage }))).toEqual([]);
+      expect(await heard(wholeOf([1, 2]))).toEqual(['Brought in your saved Review marks: 1 highlight in whole.dem.']);
     });
 
     it('Undo keeps it once one of them has other work', async () => {

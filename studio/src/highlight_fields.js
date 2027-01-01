@@ -74,10 +74,12 @@ export function wireClipName(card, { demo, streak, projectTeams, onChange }) {
     const typed = e.target.value.trim();
     if (typed) streak.clipName = typed;
     else delete streak.clipName;
-    e.target.value = typed;
+    e.target.value = e.target.defaultValue = typed;
     refreshClipNamePreview();
     onChange();
   });
+  // The name as entered last, which tells one being typed (redraw_focus.js).
+  input.defaultValue = input.value;
 }
 
 /** The note. `onTyped()` runs shortly after typing stops, not per keystroke, and not only

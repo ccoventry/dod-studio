@@ -29,8 +29,13 @@ describe('codecHint', () => {
     expect(codecHint('prores_422')).toContain('ProRes LT');
   });
 
+  it.each(['dnxhr', 'huffyuv'])("says VEGAS 21 can't open %s, and what to pick for it", (codec) => {
+    expect(codecHint(codec)).toContain("VEGAS 21 can't open it");
+    expect(codecHint(codec)).toContain(STRINGS.RENDER.CODEC_PRORES_422.split(' (')[0]);
+  });
+
   it('has none for other codecs', () => {
-    expect(codecHint('dnxhr')).toBe('');
+    expect(codecHint('h264')).toBe('');
     expect(codecHint('custom')).toBe('');
     expect(codecHint(undefined)).toBe('');
   });
@@ -74,7 +79,7 @@ describe('startCodecHint', () => {
     change('prores_lt');
     expect(hint.textContent).toBe(STRINGS.RENDER.CODEC_HINT_PRORES_LT);
 
-    change('dnxhr');
+    change('h264');
     expect(hint.hidden).toBe(true);
   });
 });
