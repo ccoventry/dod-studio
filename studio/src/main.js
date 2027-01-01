@@ -178,7 +178,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     onProjectFile: (path) => recentProjects.remember(path), onSavedAs: setBatchProject,
     offerConvert: createProjectConvert({ persist: () => persistAppSettings() }).offerConvert,
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
-    refuseDuringBatch: batchGuard.refuseDuringBatch,
+    refuseDuringBatch: batchGuard.refuseDuringBatch, refuseDuringScan: () => refuseDuringScan(),
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
     getDemoGroups: demoGroups.getState, setDemoGroups: (raw) => { demoGroups.setState(raw); queueAttention.reset(); },
     offerCopies: () => coveredDemos.offerOnOpen(), getKeptCopies: () => coveredDemos.getKept(), setKeptCopies: (raw) => coveredDemos.setKept(raw),
@@ -373,7 +373,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Add Demo Files / Add Folder, Cancel Scan and the scan itself:
   // queue_scan.js. Declared before anything can start a scan; the earlier
   // callers above reach triggerAutoScan and scanFor through closures.
-  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
+  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning, refuseDuringScan } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
     getSelectedDemoIdx: queue.getSelectedIdx,

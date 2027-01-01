@@ -19,6 +19,7 @@ import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
 import { fileNameOf, namesApart, samePath } from './path_display.js';
+import { SCAN_HOLDS_PROJECT_LINE } from './project_log.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
 import { forgetRepairTry } from './repair_status.js';
@@ -144,6 +145,9 @@ export function createQueueScan({
   // Scans running or waiting their turn: the buttons are disabled, and a
   // drop waits (#530). Scans run one at a time (`triggerAutoScan`).
   let scansInFlight = 0;
+  // Those whose demos aren't in the queue yet: they go into whichever project
+  // is open when they come, so the project they were added to stays open.
+  let scansToMerge = 0;
   let scanChain = Promise.resolve();
 
   // Draws the queue as it stands: after a failed scan, in place of the
@@ -209,7 +213,13 @@ export function createQueueScan({
       }));
     }
     scansInFlight += 1;
-    const run = scanChain.then(() => runScan(pathsToScan, options));
+    scansToMerge += 1;
+    let waiting = true;
+    const onMerged = () => {
+      if (waiting) scansToMerge -= 1;
+      waiting = false;
+    };
+    const run = scanChain.then(() => runScan(pathsToScan, { ...options, onMerged })).finally(onMerged);
     scanChain = run.catch(() => {}); // keeps the chain alive; the caller of the run handles its error
     // The copies question waits for the user, so it comes after this
     // scan's turn, not inside it: the next scan need not wait for an answer.
@@ -237,6 +247,8 @@ export function createQueueScan({
   // result is the paths of the demos this scan put in as new rows (not the
   // ones it rescanned), and `onAdded(added)` hears them as soon as they are
   // in, so a caller whose wait rejects later still knows them (queue_swap.js).
+  // `onMerged()` is told once its demos are in and the copies settled: another
+  // project can be opened from then on (refuseDuringScan).
   // `beforeGrouping(demos, { cancelled, copies })` is handed the demos the scan put
   // in the queue, in the scan's turn before the match grouping runs: a demo
   // that stands in for another (a repair's, #2081) takes its place in its
@@ -250,7 +262,7 @@ export function createQueueScan({
   // and would be left out as its copy (#21).
   async function runScan(pathsToScan, {
     pickedFiles = false, leaveOutCopies = false, settle = null, besides = null, staysOpen = false, within = null, onScanId = null, onAdded = null,
-    beforeGrouping = null,
+    beforeGrouping = null, onMerged = () => {},
   } = {}) {
     const addedDemos = [];
     const addedPaths = () => addedDemos.map((d) => d.path);
@@ -429,6 +441,7 @@ export function createQueueScan({
         document.querySelector('#hl-path-input')?.value?.trim() || ''
       );
       refreshTeamsPane();
+      onMerged();
       // Which match and half each demo is (#685), from the analyzer cache
       // the scan just warmed: the scan's last step, on its bar (#951). It
       // takes a moment, more when the queue is grouped by match and some
@@ -572,5 +585,14 @@ export function createQueueScan({
     for (const folder of [...folders].reverse()) await rememberRecentFolder(folder);
   }
 
-  return { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning: () => scansInFlight > 0 };
+  /** While a scan's demos are still to come in, refuses to put another project
+   *  in this one's place, with a toast, and returns true (project_session.js). */
+  function refuseDuringScan() {
+    if (scansToMerge === 0) return false;
+    logFrontendEvent(SCAN_HOLDS_PROJECT_LINE);
+    showToast(STRINGS.MAIN.SCAN_HOLDS_PROJECT, 'warning', 8000);
+    return true;
+  }
+
+  return { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, refuseDuringScan, isScanning: () => scansInFlight > 0 };
 }
