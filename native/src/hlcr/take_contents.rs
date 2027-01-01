@@ -1,7 +1,7 @@
 //! What a take folder holds besides its capture (part of #2273): a render made
 //! into the take itself, or a file the user keeps there. Automatic take
 //! cleanup deletes the folder whole, and no render covers such a file, so the
-//! take stays.
+//! take stays; Delete Take says that the file goes too.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ fn is_made_by_windows(name: &OsStr) -> bool {
 /// Windows put there, or what can't be read there; `None` when there is none.
 /// The capture's are each stream's numbered frames or its video, and the sound
 /// it renders with. A link counts as a file and isn't followed.
-pub(super) fn other_file_in(take_folder: &Path) -> Option<PathBuf> {
+pub fn other_file_in(take_folder: &Path) -> Option<PathBuf> {
     let Ok(entries) = std::fs::read_dir(take_folder) else {
         return Some(take_folder.to_path_buf());
     };

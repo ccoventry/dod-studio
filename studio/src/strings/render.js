@@ -272,6 +272,8 @@ export const RENDER_STRINGS = {
     takesWithoutVideo: (n, total) => (total === 1
       ? "Studio can't confirm that this take has a complete finished video."
       : `Studio can't confirm that ${n} of these ${total} takes ${plural(n, 'has', 'have')} a complete finished video.`),
+    takesWithOtherFiles: (n, total) => `${total === 1 ? 'This take holds' : `${n} of these ${total} takes ${plural(n, 'holds', 'hold')}`} `
+      + "files that aren't part of the capture (a finished video, say), and they go too.",
     DELETE_TAKE_CONFIRM_BUTTON: 'Move to Recycle Bin',
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,
