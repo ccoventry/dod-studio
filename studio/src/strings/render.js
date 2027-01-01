@@ -592,15 +592,18 @@ export const RENDER_STRINGS = {
   // ── Closing while renders or a combine run (render_close_prompt.js, #1439, #1496) ──
   RENDER_CLOSE_MODAL: {
     title: (running, combining) => (running === 0 && combining ? 'Combine running' : 'Renders running'),
-    message: (running, combining = false) => {
-      if (running === 0) {
-        return 'A combine is running. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.';
-      }
+    // `forUpdate`: an update asks, whose installer ends Studio before the
+    // unfinished files can be removed (updater_manager.rs).
+    message: (running, combining = false, forUpdate = false) => {
       const renders = `${running === 1 ? 'A render is' : `${running} renders are`} running`;
-      if (combining) {
-        return `${renders}, and a combine. Closing DoD Studio stops them and removes the unfinished files.`;
+      const what = running === 0 ? 'A combine is running' : `${renders}${combining ? ', and a combine' : ''}`;
+      const them = running > 1 || (running === 1 && combining) ? 'them' : 'it';
+      if (forUpdate) return `${what}. Going on closes DoD Studio, which stops ${them}; an unfinished video can stay in its folder.`;
+      if (running === 0) {
+        return `${what}. Closing DoD Studio stops it and removes the unfinished video; a file already under its name stays as it was.`;
       }
-      return `${renders}. Closing DoD Studio stops ${running === 1 ? 'it' : 'them'} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
+      if (combining) return `${what}. Closing DoD Studio stops them and removes the unfinished files.`;
+      return `${what}. Closing DoD Studio stops ${them} and removes the unfinished clip${running === 1 ? '' : 's'}.`;
     },
     closeButton: (running, combining) => {
       if (running === 0) return 'Stop combine and close';
